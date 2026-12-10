@@ -132,9 +132,8 @@ impl<'a> ModelKeyScope<'a> {
         value: &impl Encode,
     ) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
         self.poll()?;
-        let bytes =
-            encode_admitted(value, self.identity.input_bytes, &mut ModelKeyReserve(self))
-                .map_err(|error| self.encoding(error))?;
+        let bytes = encode_admitted(value, self.identity.input_bytes, &mut ModelKeyReserve(self))
+            .map_err(|error| self.encoding(error))?;
         self.poll()?;
         Ok(bytes)
     }

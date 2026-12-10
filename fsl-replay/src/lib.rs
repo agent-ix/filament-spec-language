@@ -282,10 +282,10 @@ pub use crate::proof_result::certificate_refusals::CheckerResourceRefusal;
 pub use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
 pub use crate::proof_result::certificate_refusals::TaskProductKeyRefusal;
 pub use crate::proof_result::certificate_refusals::TaskProductWireError;
+pub use crate::proof_result::claim_forms::ClosedFormAnalysis;
 pub use crate::reference_codec::{
     TaskProductReferenceError, ZoneCertificateReferenceError, ZoneCertificateWireError,
 };
-pub use crate::proof_result::claim_forms::ClosedFormAnalysis;
 pub use admitted::{
     compile_admitted, AdmittedComposite, AdmittedCompositeForm, AdmittedContext, AdmittedDimension,
     AdmittedDimensionEquivalence, AdmittedEnum, AdmittedEnumCase, AdmittedLookupRefusal,
@@ -363,8 +363,9 @@ pub use certificate::subject::{
 pub use certificate::task_product::{
     TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskJobPhase, TaskLiveJob,
-    TaskPendingBudgetChange, TaskProductCertificate, TaskProductShapeReason, TaskProductShapeRefusal, TaskQueueBound,
-    TaskSchedulerControl, TaskSubtraction, TaskTimeProgress, TaskTransitionTemplate,
+    TaskPendingBudgetChange, TaskProductCertificate, TaskProductShapeReason,
+    TaskProductShapeRefusal, TaskQueueBound, TaskSchedulerControl, TaskSubtraction,
+    TaskTimeProgress, TaskTransitionTemplate,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
 pub use certificate::zone_certificate::{
@@ -374,8 +375,8 @@ pub use certificate::zone_certificate::{
     FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
     QuotientInitial, QuotientStop, QuotientVertex, RefinementIdentity, RefinementPart, SilentMove,
     StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphPart, TaskProductQuotient,
-    TaskReplayResourceRefusal, TaskReplayResources, ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateRequest, ZoneCertificateVerdict,
-    ZoneObligation, UNDEFINED_POSITION_STATE,
+    TaskReplayResourceRefusal, TaskReplayResources, ZoneCertificate, ZoneCertificateRefusal,
+    ZoneCertificateRequest, ZoneCertificateVerdict, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
@@ -393,9 +394,17 @@ pub use filament_checked::integer_division::AdmittedIntegerDivision;
 /// The semantic owner's division-definition admission and closed definition references.
 pub use fsl_semantics::value::{admit_integer_division, DefinitionReference, DefinitionRole};
 
+pub use crate::proof_result::hybrid_record::{
+    ExactCheck, ExactRecord, ReplayRecord, StaticCheck, StaticReplay,
+};
 pub use crate::proof_result::solver_basis::BoundDimension;
+pub use crate::proof_result::solver_basis::ClaimHorizon;
 pub use crate::proof_result::solver_basis::NegativeHorizon;
+pub use crate::proof_result::solver_basis::SolverCoverage;
 pub use crate::proof_result::solver_basis::SolverHorizon;
+pub use crate::proof_result::solver_basis::SolverMethod;
+pub use crate::proof_result::solver_basis::SolverOutcome;
+pub use crate::proof_result::solver_basis::SolverStop;
 pub use compile::{compile_package, CompileRequest, CompileUnit};
 pub use composite::{
     CompositeEvidence, CompositeIdentity, CompositeParityClaim, CompositeParityReport,
@@ -420,31 +429,27 @@ pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use hybrid::{
     check_exact_hybrid_plan_certificate, hybrid_locus_site, hybrid_locus_wire,
     settle_hybrid_candidates, AdmittedHybridProcessItem, AdmittedHybridProcessRequest,
-    BudgetRefusal, CertificateRecord, CertificateStatus, ClaimHorizon, HybridAnswer,
-    HybridEntryRefusal, HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule,
-    HybridPlanSolveRequest, HybridPlanVerdict, HybridProcessDependency,
-    HybridProcessDependencyPackage, HybridProcessItem, HybridProcessPackageContext,
-    HybridProcessRequest, HybridProcessRequestRefusal, HybridProcessStage, HybridProvider,
-    HybridSettlement, HybridSolveRequest, HybridVerdict, OptionRefusal, SolverBudget,
-    SolverCoverage, SolverMethod, SolverOutcome, SolverResult, SolverStop, UnsupportedConstruct,
-    HYBRID_CERTIFICATE_CHECKER,
+    BudgetRefusal, CertificateRecord, CertificateStatus, HybridAnswer, HybridEntryRefusal,
+    HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule, HybridPlanSolveRequest,
+    HybridPlanVerdict, HybridProcessDependency, HybridProcessDependencyPackage, HybridProcessItem,
+    HybridProcessPackageContext, HybridProcessRequest, HybridProcessRequestRefusal,
+    HybridProcessStage, HybridProvider, HybridSettlement, HybridSolveRequest, HybridVerdict,
+    OptionRefusal, SolverBudget, SolverResult, UnsupportedConstruct, HYBRID_CERTIFICATE_CHECKER,
 };
 pub use hybrid_replay::{
     admit as admit_hybrid_trace, check_certificate as check_hybrid_certificate, exact_replay,
     polynomial_class_gap, read_certificate as read_hybrid_certificate, static_replay,
     Acceptance as HybridCertificateAcceptance, CertificateOutcome as HybridCertificateOutcome,
-    CertificateRefusal as HybridCertificateRefusal, Decisive as HybridDecisive, ExactCheck,
-    ExactGap, ExactInterval, ExactReal, ExactRecord, ExactReplay, ExpansionGap,
-    Expect as HybridCertificateExpect, ExpressionLocus, ExpressionSite, Fired as HybridFired,
-    HybridBox, HybridCertificate, HybridCertificateBody, HybridCertificateBox,
-    HybridCertificateRule, HybridCertificateStep, HybridCounterexample, HybridCounterexampleKind,
-    HybridReplayMeter, HybridReplayRefusal, HybridTrace, HybridWireRefusal,
-    InitialHull as HybridInitialHull, Interval as HybridInterval, JsonPointer,
-    ModelReader as HybridModelReader, ProbeOutcome as HybridProbeOutcome,
+    CertificateRefusal as HybridCertificateRefusal, Decisive as HybridDecisive, ExactGap,
+    ExactInterval, ExactReal, ExactReplay, ExpansionGap, Expect as HybridCertificateExpect,
+    ExpressionLocus, ExpressionSite, Fired as HybridFired, HybridBox, HybridCertificate,
+    HybridCertificateBody, HybridCertificateBox, HybridCertificateRule, HybridCertificateStep,
+    HybridCounterexample, HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal,
+    HybridTrace, HybridWireRefusal, InitialHull as HybridInitialHull, Interval as HybridInterval,
+    JsonPointer, ModelReader as HybridModelReader, ProbeOutcome as HybridProbeOutcome,
     ProofCoverage as HybridProofCoverage, ReadStop as HybridReadStop,
-    Rejection as HybridCertificateRejection, ReplayRecord, Root, StaticCheck, StaticReplay,
-    TermLocus, TraceBefore, TraceFault, TraceJump, TraceRefusal, TraceState, Tri as HybridTri,
-    UndefinedCause, UndefinedInstant, UndefinedPackage,
+    Rejection as HybridCertificateRejection, Root, TermLocus, TraceBefore, TraceFault, TraceJump,
+    TraceRefusal, TraceState, Tri as HybridTri, UndefinedCause, UndefinedInstant, UndefinedPackage,
 };
 pub use identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, TracePosition};
 pub use limits::{
@@ -705,28 +710,28 @@ pub use probability_certificate::{
     ActivationPhase, BoundMembers, CertificateRole, ChainRefusal, ClaimBinding, ClaimClock,
     ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
     ExactProbabilityAcceptance, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
-    ExactProbabilityValue, GeneralLongRunControl,
-    GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
-    LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
-    MeasureProbabilityDocument, OnEachInstances, OnEachOutcome, OnEachWindowActivation,
-    OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot,
-    ProbabilisticCounterexample, ProbabilityCertificateDocument,
-    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
-    ProbabilityCertificateRule, ProbabilityConditional, ProbabilityDocumentError,
-    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityDocumentPathSegment,
-    ProbabilityDocumentWireLocus, ProbabilityKeyAdmission, ProbabilityLimitReading,
-    ProbabilityObjective, ProbabilityPackageRequest, ProbabilityProductKey,
-    ProbabilityProofDocument, ProbabilityRewardObjective, ProbabilitySourceError,
-    ProbabilitySourceLimits, ProbabilitySourceRequest, ProbabilityStateEvent,
-    ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityValueFreeAcceptance,
-    ProbabilityWitnessError, ProbabilityWitnessPath, ProbabilityWitnessReplay,
-    ProbabilityWitnessStep, ProofProfile, RegionClock, RegionKey, ReproducedProbabilityWitness,
-    ReproducedTimedChain, ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument,
-    ResetLongRunInterval, ResetLongRunProjection, ResetLongRunRealization, ResetLongRunScope,
-    ResetLongRunSide, TimedChain, TimedChainBranch, TimedChainState, TimedProbabilityForm,
-    TimedProbabilityObjective, TimedProbabilityRoute, ValueBoundsMeasureCertificate,
-    ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
-    WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
+    ExactProbabilityValue, GeneralLongRunControl, GeneralLongRunDocument, LongRunOptimization,
+    LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent, LongRunProbabilityDocument,
+    MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument, OnEachInstances,
+    OnEachOutcome, OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset,
+    OnEachWindowResetPolicy, OnEachWindowRoot, ProbabilisticCounterexample,
+    ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
+    ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityConditional,
+    ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
+    ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus, ProbabilityKeyAdmission,
+    ProbabilityLimitReading, ProbabilityObjective, ProbabilityPackageRequest,
+    ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
+    ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
+    ProbabilityStateEvent, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
+    ProbabilityValueFreeAcceptance, ProbabilityWitnessError, ProbabilityWitnessPath,
+    ProbabilityWitnessReplay, ProbabilityWitnessStep, ProofProfile, RegionClock, RegionKey,
+    ReproducedProbabilityWitness, ReproducedTimedChain, ResetLongRunAnchor, ResetLongRunControl,
+    ResetLongRunDocument, ResetLongRunInterval, ResetLongRunProjection, ResetLongRunRealization,
+    ResetLongRunScope, ResetLongRunSide, TimedChain, TimedChainBranch, TimedChainState,
+    TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
+    ValueBoundsMeasureCertificate, ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate,
+    ValueBoundsProbabilityProofDocument, WeightedLongRunProbabilityDocument,
+    WorkloadFreeDelayRefusal,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{

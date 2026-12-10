@@ -26,13 +26,13 @@ use fsl_eval::simulation::model::{PlaceConstraint, TimedSystem};
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
-use crate::reference_codec::{ZoneCertificateReferenceError, ZoneCertificateWireError};
 use super::{CertEdge, CertNode, DivergenceWitness, DivergentTarget, ZoneCertificate};
 use crate::certificate::task_product::{
     child, member, refuse, source_transition, source_transition_wire, TaskProductCertificate,
     TaskProductShapeReason, TaskProductShapeRefusal, TaskTransitionTemplate, WireResources,
 };
 use crate::certificate::zone::LuBounds;
+use crate::reference_codec::{ZoneCertificateReferenceError, ZoneCertificateWireError};
 use crate::shared_wire::DbmBound;
 
 fn native_edge_wire(edge: &CertEdge, source: bool) -> Result<Value, ZoneCertificateWireError> {

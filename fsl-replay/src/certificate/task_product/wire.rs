@@ -20,11 +20,11 @@ use super::{
     TaskSubtraction, TaskTimeProgress, TaskTransitionTemplate,
 };
 use crate::certificate::closure::CertificateRejection;
+use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::proof_result::certificate_refusals::TaskProductWireError;
 use crate::reference_codec::TaskProductReferenceError;
-use crate::task_transition::{action_name, ACTIONS};
-use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::shared_wire::{RationalObject, TransitionIdentity, WireDefect, WireDefectKind};
+use crate::task_transition::{action_name, ACTIONS};
 use crate::TaskTransitionAction;
 
 mod resources;

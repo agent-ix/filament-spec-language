@@ -180,37 +180,13 @@ held_by = ["#4555", "#4939"]
 note = "spine -> engine; function or constant, body not checked"
 
 [[item]]
-item = "hybrid_replay::ExactRecord"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
 item = "hybrid_replay::HybridCounterexample"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
 
 [[item]]
-item = "hybrid_replay::ReplayRecord"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "hybrid_replay::StaticReplay"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
 item = "hybrid_replay::trace::HybridTrace"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "hybrid::SolverMethod"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"

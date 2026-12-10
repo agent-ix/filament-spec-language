@@ -35340,7 +35340,6 @@ baseline	fsl-replay	enum	execute::state_clause::ClauseIdentityMismatch
 origin	fsl-replay	enum	execute::value_parity::ValueParityResult
 baseline	fsl-replay	enum	execute::value_parity::ValueParityResult
 origin	fsl-replay	enum	hybrid::ClaimHorizon
-baseline	fsl-replay	enum	hybrid::ClaimHorizon
 origin	fsl-replay	enum	hybrid::process_request::HybridProcessRequestRefusal
 baseline	fsl-replay	enum	hybrid::process_request::HybridProcessRequestRefusal
 origin	fsl-replay	enum	hybrid::provider::HybridEntryRefusal
@@ -35350,11 +35349,8 @@ baseline	fsl-replay	enum	hybrid::provider::HybridPlanVerdict
 origin	fsl-replay	enum	hybrid::provider::HybridVerdict
 baseline	fsl-replay	enum	hybrid::provider::HybridVerdict
 origin	fsl-replay	enum	hybrid_replay::ExactRecord
-baseline	fsl-replay	enum	hybrid_replay::ExactRecord
 origin	fsl-replay	enum	hybrid_replay::StaticCheck
-baseline	fsl-replay	enum	hybrid_replay::StaticCheck
 origin	fsl-replay	enum	hybrid_replay::StaticReplay
-baseline	fsl-replay	enum	hybrid_replay::StaticReplay
 origin	fsl-replay	enum	hybrid_replay::certificate::Acceptance
 baseline	fsl-replay	enum	hybrid_replay::certificate::Acceptance
 origin	fsl-replay	enum	hybrid_replay::certificate::CertificateOutcome
@@ -37013,9 +37009,7 @@ baseline	fsl-replay	field	hybrid_replay::HybridReplayMeter::consumed
 origin	fsl-replay	field	hybrid_replay::HybridReplayMeter::work_units
 baseline	fsl-replay	field	hybrid_replay::HybridReplayMeter::work_units
 origin	fsl-replay	field	hybrid_replay::ReplayRecord::exact
-baseline	fsl-replay	field	hybrid_replay::ReplayRecord::exact
 origin	fsl-replay	field	hybrid_replay::ReplayRecord::static_outcome
-baseline	fsl-replay	field	hybrid_replay::ReplayRecord::static_outcome
 origin	fsl-replay	field	hybrid_replay::UndefinedInstant::locus
 baseline	fsl-replay	field	hybrid_replay::UndefinedInstant::locus
 origin	fsl-replay	field	hybrid_replay::UndefinedInstant::state
@@ -42347,7 +42341,6 @@ baseline	fsl-replay	method	execute::value_parity::ValueParityReport::terminal_va
 origin	fsl-replay	method	execute::value_parity::ValueParityResult::terminal_value
 baseline	fsl-replay	method	execute::value_parity::ValueParityResult::terminal_value
 origin	fsl-replay	method	hybrid::ClaimHorizon::of
-baseline	fsl-replay	method	hybrid::ClaimHorizon::of
 origin	fsl-replay	method	hybrid::HybridSettlement::from_provider_counterexample
 baseline	fsl-replay	method	hybrid::HybridSettlement::from_provider_counterexample
 origin	fsl-replay	method	hybrid::SolverBudget::from_request
@@ -42365,14 +42358,10 @@ baseline	fsl-replay	method	hybrid::SolverBudget::steps
 origin	fsl-replay	method	hybrid::SolverBudget::time_seconds
 baseline	fsl-replay	method	hybrid::SolverBudget::time_seconds
 origin	fsl-replay	method	hybrid::SolverCoverage::covers
-baseline	fsl-replay	method	hybrid::SolverCoverage::covers
 origin	fsl-replay	method	hybrid::SolverHorizon::seconds
 origin	fsl-replay	method	hybrid::SolverMethod::as_str
-baseline	fsl-replay	method	hybrid::SolverMethod::as_str
 origin	fsl-replay	method	hybrid::SolverMethod::is_sound_for
-baseline	fsl-replay	method	hybrid::SolverMethod::is_sound_for
 origin	fsl-replay	method	hybrid::SolverOutcome::trace
-baseline	fsl-replay	method	hybrid::SolverOutcome::trace
 origin	fsl-replay	method	hybrid::SolverResult::settle
 baseline	fsl-replay	method	hybrid::SolverResult::settle
 origin	fsl-replay	method	hybrid::SolverResult::settle_certified
@@ -42434,7 +42423,6 @@ baseline	fsl-replay	method	hybrid::provider::HybridPlanSchedule::elapsed
 origin	fsl-replay	method	hybrid::provider::HybridPlanSchedule::to_wire
 baseline	fsl-replay	method	hybrid::provider::HybridPlanSchedule::to_wire
 origin	fsl-replay	method	hybrid_replay::ExactCheck::number
-baseline	fsl-replay	method	hybrid_replay::ExactCheck::number
 origin	fsl-replay	method	hybrid_replay::HybridCounterexample::from_wire
 baseline	fsl-replay	method	hybrid_replay::HybridCounterexample::from_wire
 origin	fsl-replay	method	hybrid_replay::HybridCounterexample::from_wire_with
@@ -42444,7 +42432,6 @@ baseline	fsl-replay	method	hybrid_replay::HybridCounterexample::to_wire
 origin	fsl-replay	method	hybrid_replay::HybridReplayMeter::consumed
 baseline	fsl-replay	method	hybrid_replay::HybridReplayMeter::consumed
 origin	fsl-replay	method	hybrid_replay::StaticCheck::number
-baseline	fsl-replay	method	hybrid_replay::StaticCheck::number
 origin	fsl-replay	method	hybrid_replay::UndefinedCause::spelling
 baseline	fsl-replay	method	hybrid_replay::UndefinedCause::spelling
 origin	fsl-replay	method	hybrid_replay::certificate::Rule::is_proof_rule
@@ -54102,7 +54089,6 @@ baseline	fsl-replay	struct	hybrid::provider::OptionRefusal
 origin	fsl-replay	struct	hybrid::provider::UnsupportedConstruct
 baseline	fsl-replay	struct	hybrid::provider::UnsupportedConstruct
 origin	fsl-replay	struct	hybrid_replay::ReplayRecord
-baseline	fsl-replay	struct	hybrid_replay::ReplayRecord
 origin	fsl-replay	struct	hybrid_replay::UndefinedInstant
 baseline	fsl-replay	struct	hybrid_replay::UndefinedInstant
 origin	fsl-replay	struct	hybrid_replay::UndefinedPackage
@@ -56342,19 +56328,12 @@ baseline	fsl-replay	variant	hybrid::BudgetRefusal::OutOfDomain
 origin	fsl-replay	variant	hybrid::BudgetRefusal::UnknownMember
 baseline	fsl-replay	variant	hybrid::BudgetRefusal::UnknownMember
 origin	fsl-replay	variant	hybrid::ClaimHorizon::ModelSteps
-baseline	fsl-replay	variant	hybrid::ClaimHorizon::ModelSteps
 origin	fsl-replay	variant	hybrid::ClaimHorizon::ModelTime
-baseline	fsl-replay	variant	hybrid::ClaimHorizon::ModelTime
 origin	fsl-replay	variant	hybrid::SolverMethod::DeltaComplete
-baseline	fsl-replay	variant	hybrid::SolverMethod::DeltaComplete
 origin	fsl-replay	variant	hybrid::SolverMethod::FlowpipeUnrounded
-baseline	fsl-replay	variant	hybrid::SolverMethod::FlowpipeUnrounded
 origin	fsl-replay	variant	hybrid::SolverOutcome::DeltaSat
-baseline	fsl-replay	variant	hybrid::SolverOutcome::DeltaSat
 origin	fsl-replay	variant	hybrid::SolverOutcome::EnclosureMeetsUnsafe
-baseline	fsl-replay	variant	hybrid::SolverOutcome::EnclosureMeetsUnsafe
 origin	fsl-replay	variant	hybrid::SolverOutcome::Unsat
-baseline	fsl-replay	variant	hybrid::SolverOutcome::Unsat
 origin	fsl-replay	variant	hybrid::process_request::HybridProcessRequestRefusal::Budget
 baseline	fsl-replay	variant	hybrid::process_request::HybridProcessRequestRefusal::Budget
 origin	fsl-replay	variant	hybrid::process_request::HybridProcessRequestRefusal::ClaimMismatch
@@ -56394,19 +56373,13 @@ baseline	fsl-replay	variant	hybrid::provider::HybridVerdict::Solved
 origin	fsl-replay	variant	hybrid::provider::HybridVerdict::Unsupported
 baseline	fsl-replay	variant	hybrid::provider::HybridVerdict::Unsupported
 origin	fsl-replay	variant	hybrid_replay::ExactCheck::Dwell
-baseline	fsl-replay	variant	hybrid_replay::ExactCheck::Dwell
 origin	fsl-replay	variant	hybrid_replay::ExactCheck::Initial
-baseline	fsl-replay	variant	hybrid_replay::ExactCheck::Initial
 origin	fsl-replay	variant	hybrid_replay::ExactCheck::Jump
-baseline	fsl-replay	variant	hybrid_replay::ExactCheck::Jump
 origin	fsl-replay	variant	hybrid_replay::ExactCheck::Loop
-baseline	fsl-replay	variant	hybrid_replay::ExactCheck::Loop
 origin	fsl-replay	variant	hybrid_replay::ExactGap::RecursiveCall
 baseline	fsl-replay	variant	hybrid_replay::ExactGap::RecursiveCall
 origin	fsl-replay	variant	hybrid_replay::ExactRecord::NotExact
-baseline	fsl-replay	variant	hybrid_replay::ExactRecord::NotExact
 origin	fsl-replay	variant	hybrid_replay::ExactRecord::NotReproduced
-baseline	fsl-replay	variant	hybrid_replay::ExactRecord::NotReproduced
 origin	fsl-replay	variant	hybrid_replay::ExactReplay::NotExact
 baseline	fsl-replay	variant	hybrid_replay::ExactReplay::NotExact
 origin	fsl-replay	variant	hybrid_replay::ExpressionSite::Activation
@@ -56416,21 +56389,13 @@ baseline	fsl-replay	variant	hybrid_replay::ExpressionSite::Capture
 origin	fsl-replay	variant	hybrid_replay::ExpressionSite::ClaimAtom
 baseline	fsl-replay	variant	hybrid_replay::ExpressionSite::ClaimAtom
 origin	fsl-replay	variant	hybrid_replay::StaticCheck::End
-baseline	fsl-replay	variant	hybrid_replay::StaticCheck::End
 origin	fsl-replay	variant	hybrid_replay::StaticCheck::Initial
-baseline	fsl-replay	variant	hybrid_replay::StaticCheck::Initial
 origin	fsl-replay	variant	hybrid_replay::StaticCheck::Invariant
-baseline	fsl-replay	variant	hybrid_replay::StaticCheck::Invariant
 origin	fsl-replay	variant	hybrid_replay::StaticCheck::Jump
-baseline	fsl-replay	variant	hybrid_replay::StaticCheck::Jump
 origin	fsl-replay	variant	hybrid_replay::StaticCheck::Loop
-baseline	fsl-replay	variant	hybrid_replay::StaticCheck::Loop
 origin	fsl-replay	variant	hybrid_replay::StaticCheck::Time
-baseline	fsl-replay	variant	hybrid_replay::StaticCheck::Time
 origin	fsl-replay	variant	hybrid_replay::StaticReplay::Consistent
-baseline	fsl-replay	variant	hybrid_replay::StaticReplay::Consistent
 origin	fsl-replay	variant	hybrid_replay::StaticReplay::Inconsistent
-baseline	fsl-replay	variant	hybrid_replay::StaticReplay::Inconsistent
 origin	fsl-replay	variant	hybrid_replay::certificate::Acceptance::Proof
 baseline	fsl-replay	variant	hybrid_replay::certificate::Acceptance::Proof
 origin	fsl-replay	variant	hybrid_replay::certificate::Acceptance::Witness
@@ -75293,3 +75258,38 @@ baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateWireError::S
 baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateWireError::Transition	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Transition
 baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateWireError::Unspelled	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Unspelled
 baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateWireError::Unsupported	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Unsupported
+baseline	fsl-replay	enum	proof_result::hybrid_record::ExactRecord	replaces	fsl-replay	enum	hybrid_replay::ExactRecord
+baseline	fsl-replay	enum	proof_result::hybrid_record::StaticCheck	replaces	fsl-replay	enum	hybrid_replay::StaticCheck
+baseline	fsl-replay	enum	proof_result::hybrid_record::StaticReplay	replaces	fsl-replay	enum	hybrid_replay::StaticReplay
+baseline	fsl-replay	enum	proof_result::solver_basis::ClaimHorizon	replaces	fsl-replay	enum	hybrid::ClaimHorizon
+baseline	fsl-replay	field	proof_result::hybrid_record::ReplayRecord::exact	replaces	fsl-replay	field	hybrid_replay::ReplayRecord::exact
+baseline	fsl-replay	field	proof_result::hybrid_record::ReplayRecord::static_outcome	replaces	fsl-replay	field	hybrid_replay::ReplayRecord::static_outcome
+baseline	fsl-replay	method	proof_result::hybrid_record::ExactCheck::number	replaces	fsl-replay	method	hybrid_replay::ExactCheck::number
+baseline	fsl-replay	method	proof_result::hybrid_record::StaticCheck::number	replaces	fsl-replay	method	hybrid_replay::StaticCheck::number
+baseline	fsl-replay	method	proof_result::solver_basis::ClaimHorizon::of	replaces	fsl-replay	method	hybrid::ClaimHorizon::of
+baseline	fsl-replay	method	proof_result::solver_basis::SolverCoverage::covers	replaces	fsl-replay	method	hybrid::SolverCoverage::covers
+baseline	fsl-replay	method	proof_result::solver_basis::SolverMethod::as_str	replaces	fsl-replay	method	hybrid::SolverMethod::as_str
+baseline	fsl-replay	method	proof_result::solver_basis::SolverMethod::is_sound_for	replaces	fsl-replay	method	hybrid::SolverMethod::is_sound_for
+baseline	fsl-replay	method	proof_result::solver_basis::SolverOutcome::trace	replaces	fsl-replay	method	hybrid::SolverOutcome::trace
+baseline	fsl-replay	struct	proof_result::hybrid_record::ReplayRecord	replaces	fsl-replay	struct	hybrid_replay::ReplayRecord
+baseline	fsl-replay	variant	proof_result::hybrid_record::ExactCheck::Dwell	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Dwell
+baseline	fsl-replay	variant	proof_result::hybrid_record::ExactCheck::Initial	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Initial
+baseline	fsl-replay	variant	proof_result::hybrid_record::ExactCheck::Jump	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Jump
+baseline	fsl-replay	variant	proof_result::hybrid_record::ExactCheck::Loop	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Loop
+baseline	fsl-replay	variant	proof_result::hybrid_record::ExactRecord::NotExact	replaces	fsl-replay	variant	hybrid_replay::ExactRecord::NotExact
+baseline	fsl-replay	variant	proof_result::hybrid_record::ExactRecord::NotReproduced	replaces	fsl-replay	variant	hybrid_replay::ExactRecord::NotReproduced
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::End	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::End
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Initial	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Initial
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Invariant	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Invariant
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Jump	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Jump
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Loop	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Loop
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Time	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Time
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticReplay::Consistent	replaces	fsl-replay	variant	hybrid_replay::StaticReplay::Consistent
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticReplay::Inconsistent	replaces	fsl-replay	variant	hybrid_replay::StaticReplay::Inconsistent
+baseline	fsl-replay	variant	proof_result::solver_basis::ClaimHorizon::ModelSteps	replaces	fsl-replay	variant	hybrid::ClaimHorizon::ModelSteps
+baseline	fsl-replay	variant	proof_result::solver_basis::ClaimHorizon::ModelTime	replaces	fsl-replay	variant	hybrid::ClaimHorizon::ModelTime
+baseline	fsl-replay	variant	proof_result::solver_basis::SolverMethod::DeltaComplete	replaces	fsl-replay	variant	hybrid::SolverMethod::DeltaComplete
+baseline	fsl-replay	variant	proof_result::solver_basis::SolverMethod::FlowpipeUnrounded	replaces	fsl-replay	variant	hybrid::SolverMethod::FlowpipeUnrounded
+baseline	fsl-replay	variant	proof_result::solver_basis::SolverOutcome::DeltaSat	replaces	fsl-replay	variant	hybrid::SolverOutcome::DeltaSat
+baseline	fsl-replay	variant	proof_result::solver_basis::SolverOutcome::EnclosureMeetsUnsafe	replaces	fsl-replay	variant	hybrid::SolverOutcome::EnclosureMeetsUnsafe
+baseline	fsl-replay	variant	proof_result::solver_basis::SolverOutcome::Unsat	replaces	fsl-replay	variant	hybrid::SolverOutcome::Unsat

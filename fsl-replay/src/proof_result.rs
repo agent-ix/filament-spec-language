@@ -44,6 +44,7 @@ pub(crate) mod certificate_refusals;
 pub(crate) mod claim_forms;
 mod cross_check;
 pub(crate) mod cross_check_vocabulary;
+pub(crate) mod hybrid_record;
 #[cfg(test)]
 mod hyper_retention_tests;
 pub(crate) use basis_wire::serialize_bounded_solver;
