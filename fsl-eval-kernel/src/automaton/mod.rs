@@ -40,8 +40,8 @@ pub use gba::{Gba, GbaBuilder, Transition};
 pub use key::{
     invariant_atom, is_safety_translated, is_safety_translated_from_source, AutomatonStateKey,
     ContextActivation, ContextBinding, ContextBindingValue, ContextRoot, KeyRefusal, NotTranslated,
-    SafetyItem, SafetyState, SafetyStates, SafetyTranslation, StateContext, TranslationRefusal,
-    AUTOMATON_STATE_KEY_V1,
+    SafetyItem, SafetyState, SafetyStates, SafetyTranslation, StateContext, SubjectKind,
+    TranslationRefusal, AUTOMATON_STATE_KEY_V1,
 };
 pub use key_buchi::{BuchiPhase, BuchiState, BuchiStates};
 pub use key_state::{
