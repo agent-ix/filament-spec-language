@@ -465,7 +465,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
     let observation = ClauseSelectionInput::PreCall {
         snapshot: snapshot_ref.clone(),
         self_object: Some(SelectedObject {
-            population: HISTORY.to_owned(),
+            population: fsl_semantics::model::key::PopulationKey::decode(HISTORY.to_owned()),
             key: "d1".to_owned(),
         }),
         parameters: BTreeMap::new(),
