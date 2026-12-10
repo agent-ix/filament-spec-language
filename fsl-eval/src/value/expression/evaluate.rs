@@ -93,6 +93,7 @@ use filament_semantic_value::stop::{outcome_from_stop, outcome_into_stop, Stop};
 use fsl_foundation::diagnostic::{kernel_refusal_record, Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ObservedRead};
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::OutOfRange;
 use fsl_semantics::model::population::PopulationBinding;
 use fsl_semantics::source::Operator;
@@ -591,7 +592,7 @@ pub(super) fn authored_bound_refusal(
     bound: &AuthoredBound,
 ) -> Result<Option<Refusal>, InternalFault> {
     let Some(count) = objects
-        .population_size(&bound.population.node)
+        .population_size(&PopulationKey::from_declaration(&bound.population))
         .filter(|count| *count > bound.maximum)
     else {
         return Ok(None);
@@ -1959,7 +1960,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .population_provenance(population_node)
             .ok_or_else(unavailable)?;
         if !objects
-            .population_members(&provenance.declaration().node)
+            .population_members(&PopulationKey::from_declaration(provenance.declaration()))
             .is_some_and(|members| members.contains(owner))
         {
             return Err(unavailable());
@@ -3668,8 +3669,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     ) -> Result<(), Halt> {
         let listed = objects
             .population_completeness()
-            .contains_key(&population.node);
-        if !objects.population_complete(&population.node) {
+            .contains_key(&PopulationKey::from_declaration(population));
+        if !objects.population_complete(&PopulationKey::from_declaration(population)) {
             return Err(Halt::Family(FamilyResult::Refused(Box::new(
                 NamedPopulationIncomplete {
                     population: population.node.clone(),
@@ -4151,7 +4152,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         self.log_reference_membership_read(node, objects, populations);
                         let reference = populations.iter().find_map(|population| {
                             objects
-                                .population_members(&population.node)
+                                .population_members(&PopulationKey::from_declaration(population))
                                 .into_iter()
                                 .flatten()
                                 .find(|reference| {
@@ -6495,7 +6496,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     fn population_objects(&mut self, node: N, population: &DeclarationKey) -> Result<Value, Halt> {
         let objects = self.objects_for(node)?;
         let members = objects
-            .population_members(&population.node)
+            .population_members(&PopulationKey::from_declaration(population))
             .ok_or_else(|| invariant("population-members-unobserved"))?;
         let ValueType::Collection(result_type) = node.value_type() else {
             return Err(invariant("population-objects-collection-result-expected"));
@@ -6579,7 +6580,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let objects = self.objects_for(node)?;
         Self::require_complete_population(objects, population)?;
         objects
-            .population_members(&population.node)
+            .population_members(&PopulationKey::from_declaration(population))
             .ok_or_else(|| invariant("named-population-unobserved"))
     }
 
@@ -7068,7 +7069,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 .ok_or_else(|| invariant("attribute-slot-unresolved"))?;
             return Err(Halt::Family(FamilyResult::Undefined(Box::new(
                 StateModelUndefined::AbsentKey {
-                    binding: binding.clone(),
+                    binding: binding.as_str().to_owned(),
                     key: render_identity(reference.object().as_str().as_bytes()),
                 },
             ))));
@@ -7227,7 +7228,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             if let Some(declared) = declared_population(operand) {
                 let objects = self.objects_for(node)?;
                 break objects
-                    .population_node(declared)
+                    .population_node(&PopulationKey::decode(declared.to_owned()))
                     .filter(|key| objects.population_provenance(key).is_some())
                     .map(|population| {
                         ReferenceOrigins::from_occurrences(vec![
@@ -8093,7 +8094,7 @@ mod clock_reference_tests {
         let objects = observation.environment();
         let population = crate::test_native_clock::node(crate::test_native_clock::CLOCKS, "calls");
         let owner = objects
-            .population_members(&population)
+            .population_members(&PopulationKey::decode(population.clone()))
             .expect("actual population")
             .first()
             .expect("actual admitted owner")
@@ -8101,7 +8102,7 @@ mod clock_reference_tests {
         let origins = ReferenceOrigins::from_occurrences(vec![ReferenceOccurrence {
             path: Vec::new(),
             population: objects
-                .population_node(&population)
+                .population_node(&PopulationKey::decode(population.clone()))
                 .expect("original admitted population authority")
                 .clone(),
         }]);

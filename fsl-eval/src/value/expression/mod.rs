@@ -104,6 +104,7 @@ use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedLimits, SuppliedPhase, SuppliedRun, SuppliedStop,
 };
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::SelfKind;
 use ix_trace_rs::implements;
 use s6a::{ReferenceEvaluation, S6aFamilyKind};
@@ -168,7 +169,10 @@ fn protocol_reference_failure(
     };
     let locus = match record.fields.get("population") {
         Some(population) if matches!(record.catalog.code(), "incomplete_population") => {
-            match authority.environment().population_node(population) {
+            match authority
+                .environment()
+                .population_node(&PopulationKey::decode(population.clone()))
+            {
                 Some(node) => CallAdmissionLocus::Population(node.clone()),
                 None => {
                     return CallFailure::Fault(InternalFault::new(

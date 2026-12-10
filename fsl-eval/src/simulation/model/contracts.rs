@@ -7,6 +7,7 @@ use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{ObjectReference, Outcome, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_semantics::model::observation::{AdmissionUsage, AdmittedObservations, SelfKind};
+use fsl_semantics::model::key::PopulationKey;
 
 use ix_trace_rs::implements;
 
@@ -87,7 +88,7 @@ pub(super) fn invariant_observations(
         self_population: walk
             .observation
             .environment
-            .population_node(&walk.rows[row].population.node)
+            .population_node(&PopulationKey::from_declaration(&walk.rows[row].population))
             .cloned(),
         invocation: None,
         self_kind: SelfKind::Object,

@@ -3259,7 +3259,9 @@ impl<'a> ModelSystem<'a> {
                 )?;
                 for population in &populations {
                     for object in environment
-                        .population_members(&population.key.node)
+                        .population_members(&fsl_semantics::model::key::PopulationKey::from_declaration(
+                            &population.key,
+                        ))
                         .into_iter()
                         .flatten()
                     {
