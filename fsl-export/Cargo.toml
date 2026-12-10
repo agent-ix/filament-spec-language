@@ -8,6 +8,7 @@ license = "AGPL-3.0-or-later"
 description = "ADR-043 producer-side TLA+ and Lean export lowering"
 
 [dependencies]
+filament-checked = { workspace = true }
 filament-contract-model = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }

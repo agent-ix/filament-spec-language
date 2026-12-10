@@ -13,13 +13,13 @@ use super::{
     defer_at, define, mangle, parameters, refusal, refuse, render, Definition, ExprId, Graph,
     Input, Lower, Piece, Refusal, Target,
 };
+use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{CheckedOperationInterval, CheckedProtocolActivation};
 use filament_walk::{walk, Arena, Children, Id, Walk};
 use fsl_package::checked_views::{
     temporal_subject, ActivationArgument, FormulaNodeUse, FormulaOperation, OperatorDirection,
 };
 use fsl_package::{CheckedTimeSourceKind, TimedModelNodes};
-use fsl_semantics::check::TemporalProfile;
 use ix_trace_rs::implements;
 use std::ops::ControlFlow;
 use std::rc::Rc;
