@@ -362,14 +362,7 @@ fn run_with_host(
     }
     let versions = Value::Object(versions);
     let maximum = overrides.spine_limits().evidence.max_artifact;
-    let mut inputs = std::collections::BTreeMap::new();
-    for name in ["artifact", "trace"] {
-        if let Some(path) = body.get(name).and_then(Value::as_str) {
-            let bytes = artifact::read(directory, path, maximum)
-                .map_err(|error| refuse(&format!("/{name}"), "invalid-value", error.to_string()))?;
-            inputs.insert(name.to_owned(), bytes);
-        }
-    }
+    let inputs = read_artifact_inputs(directory, body, maximum)?;
     let context = fsl_export::evidence::settle::SettleContext::new(
         member,
         &assembled,
@@ -395,6 +388,22 @@ fn run_with_host(
             unreachable!("only selected evidence backends are settled")
         }
     }
+}
+
+fn read_artifact_inputs(
+    directory: &Path,
+    body: &serde_json::Map<String, Value>,
+    maximum: u64,
+) -> Result<std::collections::BTreeMap<String, Vec<u8>>> {
+    let mut inputs = std::collections::BTreeMap::new();
+    for name in ["artifact", "trace"] {
+        if let Some(path) = body.get(name).and_then(Value::as_str) {
+            let bytes = artifact::read(directory, path, maximum)
+                .map_err(|error| refuse(&format!("/{name}"), "invalid-value", error.to_string()))?;
+            inputs.insert(name.to_owned(), bytes);
+        }
+    }
+    Ok(inputs)
 }
 
 #[cfg(test)]
