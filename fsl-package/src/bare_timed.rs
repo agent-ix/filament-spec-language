@@ -14,7 +14,7 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, ValueForm,
 };
 use filament_exact::{Integer, Rational, ValueType};
-use fsl_semantics::check::ModelTimeSource;
+use fsl_semantics::check::{package_clause_operation, package_predicate_node, ModelTimeSource};
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::{
     package_alternative, package_constraint, package_guard, package_invariant, package_part,
@@ -131,7 +131,7 @@ impl BarePackage<'_> {
         if binders.len() != parameter_types.len() {
             return Err(fault("timed-predicate-types-match-binders"));
         }
-        let provisional = filament_checked::construct::package_predicate(
+        let provisional = package_predicate_node(
             expression.clone(),
             binders.len(),
             binders.clone(),
@@ -165,7 +165,7 @@ impl BarePackage<'_> {
             .and_then(|binder| projected.projection().local_slot(binder))
             .is_some_and(|slot| projected.projection().reads_local(slot));
         let runtime_slots = runtime_binders.len();
-        let package = filament_checked::construct::package_predicate(
+        let package = package_predicate_node(
             expression,
             runtime_slots,
             runtime_binders,
@@ -412,7 +412,7 @@ impl BarePackage<'_> {
                     .cloned()
                     .ok_or_else(bad)?;
                 Ok((
-                    filament_checked::construct::clause_operation(frame.declaring, declaration),
+                    package_clause_operation(frame.declaring, declaration),
                     *index,
                     clause.name.clone(),
                     clause.context.clone(),

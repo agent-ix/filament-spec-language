@@ -838,17 +838,18 @@ pub(super) fn write_claim_bodies(
             claim_binding("delays", claim_aggregate(delays)),
         ];
         members.extend(stated);
+        let temporal_profile = if matches!(claim.form(), ProbForm::LongRunFraction { .. }) {
+            let profile = facts.profile().ok_or(EmitRefusal::SourceMapInvariant)?;
+            Some(filament_contract_model::CheckedArtifactRef {
+                authority: profile.authority().into(),
+                identity: profile.identity().into(),
+            })
+        } else {
+            None
+        };
         let body = CheckedTerm::Aggregate {
             members,
-            temporal_profile: matches!(claim.form(), ProbForm::LongRunFraction { .. })
-                .then(|| {
-                    let profile = facts.profile()?;
-                    Some(filament_contract_model::CheckedArtifactRef {
-                        authority: profile.authority().into(),
-                        identity: profile.identity().into(),
-                    })
-                })
-                .flatten(),
+            temporal_profile,
         };
         let written = nodes
             .iter_mut()

@@ -8992,15 +8992,14 @@ fn clock_control_profile(
 fn select_probability_formula_profiles(
     graph: &CheckedGraph,
     profiles: &mut Vec<filament_contract_model::CheckedSelection>,
-) {
+) -> Result<(), EmitRefusal> {
     let definitions = graph
         .probabilistic_model()
         .claims()
         .iter()
         .enumerate()
-        .filter_map(|(index, claim)| {
-            let profile = graph.probabilistic_facts().claim(index)?.profile()?;
-            (fsl_semantics::check::claim_bounded_measure(claim)
+        .filter(|(_, claim)| {
+            fsl_semantics::check::claim_bounded_measure(claim)
                 || matches!(
                     claim.form(),
                     ProbForm::LongRunFraction { .. }
@@ -9008,10 +9007,17 @@ fn select_probability_formula_profiles(
                             event: Event::Formula { .. },
                             ..
                         }
-                ))
-            .then_some((profile.authority(), profile.identity()))
+                )
         })
-        .collect::<std::collections::BTreeSet<_>>();
+        .map(|(index, _)| {
+            let profile = graph
+                .probabilistic_facts()
+                .claim(index)
+                .and_then(|facts| facts.profile())
+                .ok_or(EmitRefusal::SourceMapInvariant)?;
+            Ok((profile.authority(), profile.identity()))
+        })
+        .collect::<Result<std::collections::BTreeSet<_>, EmitRefusal>>()?;
     for (authority, identity) in definitions {
         let selection = filament_contract_model::CheckedSelection {
             role: filament_contract_model::CheckedSelectionRole::TemporalProfile,
@@ -9024,6 +9030,7 @@ fn select_probability_formula_profiles(
             profiles.push(selection);
         }
     }
+    Ok(())
 }
 
 /// Whether a written node is a protocol `control`, decoded through IR's closed
@@ -9409,7 +9416,7 @@ fn emit_package_nodes(
     move_model_roots_to_end(&mut nodes, &mut source_map);
     map_embedded_body_to_original(graph, &mut nodes, &mut source_map, &mut sources)?;
     let (profile_selections, laws) =
-        lock_profile_selections(graph, &order, &emitted_refinements, &nodes);
+        lock_profile_selections(graph, &order, &emitted_refinements, &nodes)?;
 
     let (edition, definition_selections) =
         catalog_selections(graph.header_layers(), &laws, graph.extension_selections());
@@ -9982,7 +9989,7 @@ fn lock_profile_selections(
     order: &[&Candidate<'_>],
     emitted_refinements: &[(&CheckedRefinement, &RefinementFacts)],
     nodes: &[CheckedSemanticNodeV2],
-) -> (Vec<CheckedSelection>, Vec<DefinitionReference>) {
+) -> Result<(Vec<CheckedSelection>, Vec<DefinitionReference>), EmitRefusal> {
     let (mut profile_selections, mut laws) = split_laws(order);
     for composition in graph.compositions() {
         if let Some(profile) = composition.composition_profile() {
@@ -10015,7 +10022,7 @@ fn lock_profile_selections(
             agent_ix_selection(CheckedSelectionRole::TemporalProfile, profile.identity()),
         );
     }
-    select_probability_formula_profiles(graph, &mut profile_selections);
+    select_probability_formula_profiles(graph, &mut profile_selections)?;
     // A finite trace-set clause names its profile in its body aggregate, so the
     // lock selects that same profile here for the member to resolve against.
     for hyper in graph.finite_hyper_clauses() {
@@ -10041,7 +10048,7 @@ fn lock_profile_selections(
             ),
         );
     }
-    (profile_selections, laws)
+    Ok((profile_selections, laws))
 }
 
 /// What one time source's emission reads and never changes.

@@ -16,13 +16,12 @@ use filament_semantic_value::fairness::{
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
-use filament_checked::construct;
 use filament_checked::model::probabilistic::{
     Bound, CheckedTemporalFormula, ModelSubjectRef, ProbScheduler,
 };
 use fsl_semantics::check::{
-    package_temporal_formula, PackageFormulaNode, PackageProbabilityClaimBody,
-    PackageProbabilityClaimForm,
+    package_probabilistic_predicate, package_temporal_formula, PackageFormulaNode,
+    PackageProbabilityClaimBody, PackageProbabilityClaimForm,
 };
 use std::collections::BTreeMap;
 
@@ -91,9 +90,9 @@ impl BarePackage<'_> {
                 {
                     conditions.insert(
                         index,
-                        construct::checked_probabilistic_predicate(
-                            None,
-                            Some((claim.clone(), predicate.clone())),
+                        package_probabilistic_predicate(
+                            claim.clone(),
+                            predicate.clone(),
                             projected.projection().frame_slots(),
                         ),
                     );

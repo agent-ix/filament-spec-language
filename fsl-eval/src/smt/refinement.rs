@@ -99,11 +99,12 @@ fn out_of_fragment(clause: &str, form: &'static str) -> SmtEncodingRefusal {
 }
 
 /// The authored spelling of the step row at `position`.
-fn step_spelling(facts: &RefinementFacts, position: u64) -> &str {
+fn step_spelling(facts: &RefinementFacts, position: u64) -> Result<&str, SmtEncodingRefusal> {
     usize::try_from(position)
         .ok()
         .and_then(|position| facts.step(position))
-        .map_or("", |step| step.spelling())
+        .map(|step| step.spelling())
+        .ok_or_else(|| SmtEncodingRefusal::fault("every step row has its source facts"))
 }
 
 /// The refinement `request` names.
@@ -176,7 +177,7 @@ pub fn encode_refinement_query(
     let operation = match row {
         None => None,
         Some((position, row)) => {
-            let spelling = step_spelling(facts, position);
+            let spelling = step_spelling(facts, position)?;
             if matches!(row.target(), CheckedStepTarget::Any) {
                 return Err(Refusal::RefinementAnyRow { row: position }.into());
             }
@@ -245,7 +246,7 @@ pub fn encode_refinement_query(
     }
     let negated = match (row, operation) {
         (Some((position, row)), Some(operation)) => {
-            let spelling = step_spelling(facts, position);
+            let spelling = step_spelling(facts, position)?;
             check_domains(&concrete)?;
             let built = applications(&concrete, u64::MAX)?;
             let before = Views::of(StateRef::Copy(first.clone()));
