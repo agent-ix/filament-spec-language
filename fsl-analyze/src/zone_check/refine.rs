@@ -79,6 +79,11 @@ use super::search::{
     not_simulated, widen, ZoneArrival, Halt, Inserted, Judged, Run, Searched, ZoneCheckLimit,
     ZoneCheckLimits, ZoneCheckRefusal, ZoneStats, ZoneStop, ZoneUndecided,
 };
+
+pub use fsl_replay::outcome::engine::zone::{
+    TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome, TimedRefinementStop,
+    TimedRefinementUndecided, TimedSafetyOutcome,
+};
 use super::Dbm;
 
 type GuardCoverGroup = (Vec<usize>, Option<Vec<Vec<PlaceConstraint>>>);
@@ -99,136 +104,6 @@ pub struct TimedRefinementRequest<'a, S> {
     pub abstract_initial: Vec<DocumentRef>,
     /// EN-6's budgets.
     pub limits: ZoneCheckLimits,
-}
-
-/// Why the safety half decided nothing.
-#[derive(Debug)]
-pub enum TimedRefinementUndecided {
-    /// The zone search decided nothing.
-    Zone(ZoneUndecided),
-    /// A mapping row or step-row argument was refused or incomplete, or a
-    /// contract conjunction of either model was undecided (FR-142).
-    Undetermined(Undetermined),
-}
-
-/// Why the safety half stopped with no verdict.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TimedRefinementStop {
-    /// An EN-6 budget or the caller's cancellation.
-    Zone(ZoneStop),
-    /// A run budget of `check_initial` or `check_step` (FR-142).
-    Step(ReachedLimit),
-}
-
-/// The safety half of a timed refinement (FSpec FR-430, FR-142 Outputs).
-#[derive(Debug)]
-pub enum TimedSafetyOutcome<S> {
-    /// Every reachable product state was examined and every initial state
-    /// and every discrete edge with a time-divergent pre-state passed.
-    Holds {
-        /// FR-244's certificate in its refinement form.
-        certificate: Box<ZoneCertificate<ItemObligation<S>>>,
-        /// The run's counts.
-        stats: ZoneStats,
-    },
-    /// The first failing initial state or admitted edge in breadth-first
-    /// order, its counterexample a finite timed prefix with exact delays
-    /// (FR-241), its `refinement` member set.
-    Violated {
-        /// The counterexample.
-        counterexample: Box<TemporalCounterexample>,
-        /// The run's counts.
-        stats: ZoneStats,
-    },
-    /// The run decided nothing.
-    Undecided {
-        /// Why.
-        cause: TimedRefinementUndecided,
-        /// The run's counts.
-        stats: ZoneStats,
-    },
-    /// The run stopped.
-    Stopped {
-        /// Why.
-        cause: TimedRefinementStop,
-        /// The run's counts.
-        stats: ZoneStats,
-    },
-    /// An internal fault of the evaluator; the item settles `failed`
-    /// (FSpec FR-383).
-    Fault {
-        /// The fault.
-        fault: InternalFault,
-        /// The run's counts.
-        stats: ZoneStats,
-    },
-}
-
-/// A timed refinement's outcome (FSpec FR-430; FR-142 and FR-143
-/// Outputs).
-#[derive(Debug)]
-pub struct TimedRefinementOutcome<S> {
-    /// The safety half.
-    pub safety: TimedSafetyOutcome<S>,
-    /// The liveness half: `None` with `F_A` empty or when the safety half is
-    /// other than `Holds`, and `Checked` when it holds.
-    pub liveness: Option<TimedLivenessHalf>,
-}
-
-/// The liveness half of a timed refinement (FR-143 Outputs, ADR-020 RE-1).
-#[derive(Debug)]
-pub enum TimedLivenessHalf {
-    /// The second phase ran on the symbolic product.
-    Checked(TimedLivenessOutcome),
-    /// The liveness half is not decided for this subject: a timed abstract
-    /// side under a tick source (the safety half is decided).
-    Refused(ZoneCheckRefusal),
-}
-
-/// The second phase's outcome over a timed concrete subject: only
-/// time-divergent concrete behaviours are read (ADR-026 TS-4).
-#[derive(Debug)]
-pub enum TimedLivenessOutcome {
-    /// Every time-divergent behaviour of the concrete subject that is fair
-    /// under `F_C` satisfies `F_A`. Each variant's counts are the liveness
-    /// product's own, not the safety half's. It has no certificate, since the core
-    /// has no checker for it (ADR-020 CT-4), so its `proved` is
-    /// `Uncertified`.
-    Holds {
-        /// The run's counts.
-        stats: ZoneStats,
-    },
-    /// A timed lasso with positive loop delay, fair under `F_C`, on which a
-    /// class of `F_A` is enabled as required by its weak or strong fairness
-    /// and never taken: its failure is `Divergence` or `AbstractUnfair`
-    /// (FR-143, FR-241).
-    Violated {
-        /// The counterexample.
-        counterexample: Box<TemporalCounterexample>,
-        /// The run's counts.
-        stats: ZoneStats,
-    },
-    /// The run decided nothing.
-    Undecided {
-        /// Why.
-        cause: TimedRefinementUndecided,
-        /// The run's counts.
-        stats: ZoneStats,
-    },
-    /// The run stopped.
-    Stopped {
-        /// Why.
-        cause: TimedRefinementStop,
-        /// The run's counts.
-        stats: ZoneStats,
-    },
-    /// An internal fault of the evaluator.
-    Fault {
-        /// The fault.
-        fault: InternalFault,
-        /// The run's counts.
-        stats: ZoneStats,
-    },
 }
 
 /// Why EN-6 does not take a timed refinement.

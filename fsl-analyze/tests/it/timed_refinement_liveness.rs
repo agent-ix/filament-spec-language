@@ -965,7 +965,7 @@ fn the_item_keeps_the_safety_record_unless_safety_is_proved() {
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
 
-    use fsl_analyze::analyze::settlement::zone_check::settle_timed_refinement;
+    use fsl_replay::settle::zone_check::settle_timed_refinement;
     use fsl_replay::{
         CertificateLocus, CertificateRejection, CertificateRule, InconclusiveCause, TerminalValue,
         ZoneCertificateVerdict,

@@ -355,14 +355,16 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
                 let mut fresh = Vec::new();
                 for zone in zones {
                     let mut here = zone.clone();
-                    intersect(&mut here, &self.graph.nodes[node].zone)?;
+                    intersect(&mut here, &self.graph.nodes[node].zone)
+                        .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
                     if here.is_empty() {
                         continue;
                     }
                     for (other, word) in &seen {
                         self.charge_step()?;
                         let mut both = here.clone();
-                        intersect(&mut both, other)?;
+                        intersect(&mut both, other)
+                            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
                         if !both.is_empty() {
                             let word = *word;
                             return self.two_paths(node, both, &words, (word, at)).map(Some);
@@ -437,7 +439,8 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
     /// Every valuation of `state` within its time invariants.
     fn within_invariants(&self, state: usize) -> Result<Dbm, ZoneCheckRefusal> {
         let mut zone = Dbm::universe(self.dim);
-        constrain_at(&mut zone, &self.states[state].invariants, &self.graph.scale)?;
+        constrain_at(&mut zone, &self.states[state].invariants, &self.graph.scale)
+            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
         Ok(zone)
     }
 
@@ -490,7 +493,7 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
                 }
                 self.charge_step()
             }
-        })
+        }, |_| ZoneCheckRefusal::Fault("dbm-shape"))
     }
 
     /// Whether some zone of `zones` meets one the forward search reached at
@@ -505,7 +508,8 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
             for zone in zones.get(&node.state).into_iter().flatten() {
                 self.charge_step()?;
                 let mut both = zone.clone();
-                intersect(&mut both, &node.zone)?;
+                intersect(&mut both, &node.zone)
+                    .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
                 if !both.is_empty() {
                     return Ok(true);
                 }
@@ -545,13 +549,18 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
         let source = &self.states[moved.source];
         let scale = &self.graph.scale;
         let mut zone = landing.clone();
-        constrain_at(&mut zone, &self.states[moved.target].invariants, scale)?;
-        let mut zone = preimage_step_clocks(&zone, &moved.step, scale)?;
-        constrain_at(&mut zone, self.part(taken)?, scale)?;
-        constrain_at(&mut zone, &source.invariants, scale)?;
+        constrain_at(&mut zone, &self.states[moved.target].invariants, scale)
+            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
+        let mut zone = preimage_step_clocks(&zone, &moved.step, scale)
+            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
+        constrain_at(&mut zone, self.part(taken)?, scale)
+            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
+        constrain_at(&mut zone, &source.invariants, scale)
+            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
         if source.elapses && !zone.is_empty() {
             zone.down();
-            constrain_at(&mut zone, &source.invariants, scale)?;
+            constrain_at(&mut zone, &source.invariants, scale)
+                .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
         }
         Ok(zone)
     }
@@ -567,10 +576,13 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
         self.charge_step()?;
         let moved = &self.moves[taken];
         let mut next = zone.clone();
-        constrain_at(&mut next, self.part(taken)?, scale)?;
+        constrain_at(&mut next, self.part(taken)?, scale)
+            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
         if !next.is_empty() {
-            apply_step_clocks(&mut next, &moved.step, scale)?;
-            constrain_at(&mut next, &self.states[moved.target].invariants, scale)?;
+            apply_step_clocks(&mut next, &moved.step, scale)
+                .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
+            constrain_at(&mut next, &self.states[moved.target].invariants, scale)
+                .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
         }
         Ok(next)
     }
@@ -578,10 +590,12 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
     /// `zone` closed under the delays `state` allows.
     fn settle(&self, state: usize, zone: &mut Dbm, scale: &BigInt) -> Result<(), ZoneCheckRefusal> {
         let state = &self.states[state];
-        constrain_at(zone, &state.invariants, scale)?;
+        constrain_at(zone, &state.invariants, scale)
+            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
         if state.elapses && !zone.is_empty() {
             zone.up();
-            constrain_at(zone, &state.invariants, scale)?;
+            constrain_at(zone, &state.invariants, scale)
+                .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
         }
         Ok(())
     }
@@ -626,7 +640,8 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
                 self.settle(target, &mut next, &scale)?;
                 for (index, place) in self.timed.places().iter().enumerate() {
                     if !self.timed.live(place, &self.states[target].state) {
-                        next.free(index + 1)?;
+                        next.free(index + 1)
+                            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
                     }
                 }
                 if next.is_empty() {
@@ -638,7 +653,8 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
                         &reached[other].zone,
                         &self.graph.lower,
                         &self.graph.upper,
-                    )? {
+                    )
+                    .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))? {
                         covered = true;
                         break;
                     }
@@ -834,7 +850,8 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
                 &mut before,
                 &self.states[state].invariants,
                 &self.graph.scale,
-            )?;
+            )
+            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
             candidates.push(before);
         }
         let (stem, clocks) = self
@@ -869,7 +886,8 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
         let scale = &self.graph.scale * &factor;
         let mut zone = Dbm::zero(self.dim);
         for (place, value) in clocks.iter().enumerate() {
-            zone.reset(place + 1, &scaled(value, &scale))?;
+            zone.reset(place + 1, &scaled(value, &scale))
+                .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
         }
         self.settle(state, &mut zone, &scale)?;
         let mut at = state;
@@ -896,7 +914,8 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
                     // too.
                     let mut onward = onward.clone();
                     onward.scale_by(&factor);
-                    intersect(&mut onward, &landed)?;
+                    intersect(&mut onward, &landed)
+                        .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
                     if !onward.is_empty() {
                         self.settle(target, &mut onward, &scale)?;
                         chosen = Some((taken, onward));
@@ -947,7 +966,7 @@ mod tests {
         // and nothing is split.
         let held: Vec<Dbm> = (0..100_000).map(|index| unit(2 * index + 1)).collect();
         let point = Dbm::zero(2);
-        let rest = subtract(&point, &held, &mut |_| Ok::<_, ZoneCheckRefusal>(()));
+        let rest = subtract(&point, &held, &mut |_| Ok::<_, ZoneCheckRefusal>(() ), |_| ZoneCheckRefusal::Fault("dbm-shape"));
         assert_eq!(
             rest.expect("the nonintersecting held zones leave the point"),
             vec![point]
@@ -957,7 +976,7 @@ mod tests {
         let rest = subtract(&Dbm::universe(2), &held, &mut |split| match split {
             Split::Piece(pieces) if pieces > 100 => Err(stopped()),
             Split::Piece(_) | Split::Read => Ok(()),
-        });
+        }, |_| ZoneCheckRefusal::Fault("dbm-shape"));
         assert!(matches!(
             rest,
             Err(ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(
