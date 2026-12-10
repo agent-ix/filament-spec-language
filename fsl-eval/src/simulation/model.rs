@@ -98,6 +98,56 @@ pub(crate) use key_budget::{
 pub use key_budget::{
     ModelKeyBudget, ModelKeyError, ModelKeyExpansionError, ModelKeyPurpose, ModelKeyResultBudget,
 };
+
+/// Retain canonical key bytes under the operation's existing resource controls.
+/// The input `Vec` was admitted by its producer; this function charges the two
+/// shared allocations made by `StateKey::from_canonical_bytes`.
+///
+/// # Errors
+/// Returns the original model-key denial or cancellation result.
+#[implements("FR-120-AC-42")]
+pub fn from_canonical_bytes_with_budget(
+    bytes: Vec<u8>,
+    budget: &mut dyn ModelKeyBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<crate::simulation::StateKey, ModelKeyError> {
+    use filament_exact::{IntegerDecimalBudget, Reservation};
+    use std::alloc::Layout;
+    use std::sync::atomic::AtomicUsize;
+
+    let poll = || {
+        cancel.poll();
+        cancel
+            .tripped()
+            .map_or(Ok(()), |cause| Err(ModelKeyError::Cancelled(cause)))
+    };
+    let shared_layout = |payload: Layout| {
+        Layout::new::<[AtomicUsize; 2]>()
+            .extend(payload)
+            .map(|(layout, _)| layout.pad_to_align().size())
+            .map_err(|_| ModelKeyError::SizeOverflow)
+    };
+    poll()?;
+    let byte_layout = Layout::array::<u8>(bytes.len()).map_err(|_| ModelKeyError::SizeOverflow)?;
+    let shared_bytes = shared_layout(byte_layout)?;
+    let storage_layout = crate::simulation::StateKey::storage_layout();
+    let shared_storage = shared_layout(storage_layout)?;
+    let work = bytes
+        .len()
+        .checked_add(storage_layout.size())
+        .and_then(|work| u64::try_from(work).ok())
+        .ok_or(ModelKeyError::SizeOverflow)?;
+    IntegerDecimalBudget::work(budget, work).map_err(|_| ModelKeyError::Denied)?;
+    poll()?;
+    Reservation::reserve(budget, shared_bytes).map_err(|_| ModelKeyError::Denied)?;
+    poll()?;
+    Reservation::reserve(budget, shared_storage).map_err(|_| ModelKeyError::Denied)?;
+    poll()?;
+    let key = crate::simulation::StateKey::from_canonical_bytes(bytes);
+    poll()?;
+    Ok(key)
+}
+
 pub(crate) mod probabilistic;
 mod reference_bindings;
 mod restore;

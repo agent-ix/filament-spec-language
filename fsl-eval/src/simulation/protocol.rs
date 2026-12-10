@@ -5056,7 +5056,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .map_err(|error| scope.fail(error))?;
             writer.end_object()
         })?;
-        let result = crate::simulation::StateKey::from_canonical_bytes_with_budget(
+        let result = crate::simulation::model::from_canonical_bytes_with_budget(
             bytes,
             &mut ProtocolModelBudget(&scope),
             cancel,
