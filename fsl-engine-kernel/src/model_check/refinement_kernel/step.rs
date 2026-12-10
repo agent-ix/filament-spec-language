@@ -1762,156 +1762,19 @@ fn decide_step(
                 pass_with_states(taken, pre.abstract_states.clone())
             })
         }
-        StepTarget::Any => {
-            if stuttered && !hidden {
-                return pass_with_states(Taken::Stutter, pre.abstract_states.clone());
-            }
-            // The members after the step: the set itself for a stutter, and
-            // every successor of a member whose visible part is the mapped
-            // one.
-            let mut next: Vec<ModelState> = if stuttered {
-                pre.abstract_states.clone()
-            } else {
-                Vec::new()
-            };
-            let mut matched = Vec::new();
-            let mut candidate_steps = Vec::new();
-            if hidden && stuttered {
-                candidate_steps = match candidate_stutters(abstract_system, &pre.abstract_states) {
-                    Ok(steps) => steps,
-                    Err(verdict) => return verdict,
-                };
-            }
-            let mut undecided = false;
-            let mapped_keys: Vec<fsl_eval::simulation::StateKey> =
-                match completions(abstract_system, &mapped) {
-                    Ok(states) => states
-                        .iter()
-                        .filter_map(|state| abstract_system.state_key_of(state).ok())
-                        .map(|(bytes, _)| {
-                            fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
-                        })
-                        .collect(),
-                    Err(verdict) => return verdict,
-                };
-            for (pre_candidate, candidate) in pre.abstract_states.iter().enumerate() {
-                let expansion = match abstract_system.expand_state(candidate) {
-                    Ok(expansion) => expansion,
-                    Err(stop) => return stop_verdict(abstract_system, stop),
-                };
-                *abstract_successors = abstract_successors
-                    .saturating_add(u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX));
-                for (transition, successor) in &expansion.successors {
-                    let visible = visible_part(refinement, successor.state());
-                    match abstract_system.state_key_of(&visible) {
-                        Ok((key, _)) if key == after_key => {
-                            matched.push(transition.clone());
-                            if hidden {
-                                let Ok((pre_key, _)) = abstract_system.state_key_of(candidate)
-                                else {
-                                    return fault("candidate-state-encodes");
-                                };
-                                let Ok((post_key, _)) =
-                                    abstract_system.state_key_of(successor.state())
-                                else {
-                                    return fault("candidate-state-encodes");
-                                };
-                                candidate_steps.push(CandidateStep {
-                                    pre_candidate,
-                                    pre_state: pre_key,
-                                    transition: Some(transition.clone()),
-                                    post_state: post_key,
-                                    post_candidate: usize::MAX,
-                                });
-                            }
-                            next.push(successor.state().clone());
-                        }
-                        Ok(_) => {}
-                        Err(_) => return fault("successor-encodes"),
-                    }
-                }
-                // A contract conjunction with no value refutes (ADR-018 UE-6,
-                // ADR-020 RE-5): a precondition for every candidate, a
-                // postcondition for one whose visible part is the mapped one.
-                let relevant_undefined = expansion.findings.iter().find_map(|finding| {
-                    let contract = finding.undefined_contract()?;
-                    match finding {
-                        ModelFinding::ContractUndetermined { candidate, .. }
-                            if candidate
-                                .as_ref()
-                                .is_none_or(|key| mapped_keys.contains(key)) =>
-                        {
-                            Some(contract)
-                        }
-                        _ => None,
-                    }
-                });
-                if let Some(contract) = relevant_undefined {
-                    let Ok((pre_key, _)) = abstract_system.state_key_of(candidate) else {
-                        return fault("candidate-state-encodes");
-                    };
-                    return StepVerdict::Undefined(Box::new(UndefinedEvaluation::of_contract(
-                        step.position,
-                        fsl_eval::simulation::StateKey::from_canonical_bytes(pre_key),
-                        contract,
-                    )));
-                }
-                // An undecided precondition enables its successors in doubt;
-                // an undecided postcondition matters only for a candidate
-                // whose visible part is the mapped one.
-                undecided |= expansion.findings.iter().any(|finding| {
-                    matches!(
-                        finding,
-                        ModelFinding::ContractUndetermined { candidate, .. }
-                            if candidate.as_ref().is_none_or(|key| mapped_keys.contains(key))
-                    )
-                });
-            }
-            // A successor whose contracts did not decide may be a member of
-            // the set, so the set is not known (AX-2).
-            if hidden && undecided {
-                return StepVerdict::Undetermined(Undetermined::UndecidedSuccessor);
-            }
-            if next.is_empty() {
-                if undecided {
-                    return StepVerdict::Undetermined(Undetermined::UndecidedSuccessor);
-                }
-                return fails(RefinementFailure::NoAbstractMatch {
-                    position: step.position,
-                });
-            }
-            let next = match if hidden && merge_candidate_states {
-                sorted_merged_candidates(abstract_system, next, &mut candidate_steps)
-            } else if hidden {
-                sorted_with_duplicate_candidates(abstract_system, next, &candidate_steps)
-            } else {
-                sorted(abstract_system, next)
-            } {
-                Ok(next) => next,
-                Err(verdict) => return verdict,
-            };
-            if hidden && !merge_candidate_states {
-                if let Err(verdict) =
-                    assign_post_candidates(abstract_system, &next, &mut candidate_steps)
-                {
-                    return verdict;
-                }
-            }
-            if stuttered {
-                return if hidden {
-                    pass_with_states(Taken::CandidateSteps(candidate_steps), next)
-                } else {
-                    pass_with_states(Taken::Stutter, next)
-                };
-            }
-            if hidden {
-                return pass_with_states(Taken::CandidateSteps(candidate_steps), next);
-            }
-            match canonical(abstract_system, matched) {
-                Ok(matched) => pass_with_states(Taken::Abstract(matched), next),
-                Err(verdict) => verdict,
-            }
-        }
+        StepTarget::Any => decide_any_step(
+            refinement,
+            abstract_system,
+            pre,
+            step,
+            after_key,
+            &mapped,
+            hidden,
+            stuttered,
+            merge_candidate_states,
+            abstract_successors,
+            pass_with_states,
+        ),
         StepTarget::Node { .. } => {
             if !allow_protocol_node {
                 return fault("a-protocol-node-row-needs-a-protocol-abstract-subject");
@@ -1942,6 +1805,163 @@ fn decide_step(
                 pass_with_states,
             )
         }
+    }
+}
+
+fn decide_any_step(
+    refinement: &dyn RefinementRead,
+    abstract_system: &ModelSystem<'_>,
+    pre: &RefinementPosition,
+    step: &ConcreteStep<'_>,
+    after_key: Vec<u8>,
+    mapped: &MappedState,
+    hidden: bool,
+    stuttered: bool,
+    merge_candidate_states: bool,
+    abstract_successors: &mut u64,
+    pass_with_states: impl Fn(Taken, Vec<ModelState>) -> StepVerdict,
+) -> StepVerdict {
+    if stuttered && !hidden {
+        return pass_with_states(Taken::Stutter, pre.abstract_states.clone());
+    }
+    // The members after the step: the set itself for a stutter, and
+    // every successor of a member whose visible part is the mapped
+    // one.
+    let mut next: Vec<ModelState> = if stuttered {
+        pre.abstract_states.clone()
+    } else {
+        Vec::new()
+    };
+    let mut matched = Vec::new();
+    let mut candidate_steps = Vec::new();
+    if hidden && stuttered {
+        candidate_steps = match candidate_stutters(abstract_system, &pre.abstract_states) {
+            Ok(steps) => steps,
+            Err(verdict) => return verdict,
+        };
+    }
+    let mut undecided = false;
+    let mapped_keys: Vec<fsl_eval::simulation::StateKey> =
+        match completions(abstract_system, &mapped) {
+            Ok(states) => states
+                .iter()
+                .filter_map(|state| abstract_system.state_key_of(state).ok())
+                .map(|(bytes, _)| fsl_eval::simulation::StateKey::from_canonical_bytes(bytes))
+                .collect(),
+            Err(verdict) => return verdict,
+        };
+    for (pre_candidate, candidate) in pre.abstract_states.iter().enumerate() {
+        let expansion = match abstract_system.expand_state(candidate) {
+            Ok(expansion) => expansion,
+            Err(stop) => return stop_verdict(abstract_system, stop),
+        };
+        *abstract_successors = abstract_successors
+            .saturating_add(u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX));
+        for (transition, successor) in &expansion.successors {
+            let visible = visible_part(refinement, successor.state());
+            match abstract_system.state_key_of(&visible) {
+                Ok((key, _)) if key == after_key => {
+                    matched.push(transition.clone());
+                    if hidden {
+                        let Ok((pre_key, _)) = abstract_system.state_key_of(candidate) else {
+                            return fault("candidate-state-encodes");
+                        };
+                        let Ok((post_key, _)) = abstract_system.state_key_of(successor.state())
+                        else {
+                            return fault("candidate-state-encodes");
+                        };
+                        candidate_steps.push(CandidateStep {
+                            pre_candidate,
+                            pre_state: pre_key,
+                            transition: Some(transition.clone()),
+                            post_state: post_key,
+                            post_candidate: usize::MAX,
+                        });
+                    }
+                    next.push(successor.state().clone());
+                }
+                Ok(_) => {}
+                Err(_) => return fault("successor-encodes"),
+            }
+        }
+        // A contract conjunction with no value refutes (ADR-018 UE-6,
+        // ADR-020 RE-5): a precondition for every candidate, a
+        // postcondition for one whose visible part is the mapped one.
+        let relevant_undefined = expansion.findings.iter().find_map(|finding| {
+            let contract = finding.undefined_contract()?;
+            match finding {
+                ModelFinding::ContractUndetermined { candidate, .. }
+                    if candidate
+                        .as_ref()
+                        .is_none_or(|key| mapped_keys.contains(key)) =>
+                {
+                    Some(contract)
+                }
+                _ => None,
+            }
+        });
+        if let Some(contract) = relevant_undefined {
+            let Ok((pre_key, _)) = abstract_system.state_key_of(candidate) else {
+                return fault("candidate-state-encodes");
+            };
+            return StepVerdict::Undefined(Box::new(UndefinedEvaluation::of_contract(
+                step.position,
+                fsl_eval::simulation::StateKey::from_canonical_bytes(pre_key),
+                contract,
+            )));
+        }
+        // An undecided precondition enables its successors in doubt;
+        // an undecided postcondition matters only for a candidate
+        // whose visible part is the mapped one.
+        undecided |= expansion.findings.iter().any(|finding| {
+            matches!(
+                finding,
+                ModelFinding::ContractUndetermined { candidate, .. }
+                    if candidate.as_ref().is_none_or(|key| mapped_keys.contains(key))
+            )
+        });
+    }
+    // A successor whose contracts did not decide may be a member of
+    // the set, so the set is not known (AX-2).
+    if hidden && undecided {
+        return StepVerdict::Undetermined(Undetermined::UndecidedSuccessor);
+    }
+    if next.is_empty() {
+        if undecided {
+            return StepVerdict::Undetermined(Undetermined::UndecidedSuccessor);
+        }
+        return fails(RefinementFailure::NoAbstractMatch {
+            position: step.position,
+        });
+    }
+    let next = match if hidden && merge_candidate_states {
+        sorted_merged_candidates(abstract_system, next, &mut candidate_steps)
+    } else if hidden {
+        sorted_with_duplicate_candidates(abstract_system, next, &candidate_steps)
+    } else {
+        sorted(abstract_system, next)
+    } {
+        Ok(next) => next,
+        Err(verdict) => return verdict,
+    };
+    if hidden && !merge_candidate_states {
+        if let Err(verdict) = assign_post_candidates(abstract_system, &next, &mut candidate_steps) {
+            return verdict;
+        }
+    }
+    if stuttered {
+        return if hidden {
+            pass_with_states(Taken::CandidateSteps(candidate_steps), next)
+        } else {
+            pass_with_states(Taken::Stutter, next)
+        };
+    }
+    if hidden {
+        return pass_with_states(Taken::CandidateSteps(candidate_steps), next);
+    }
+    match canonical(abstract_system, matched) {
+        Ok(matched) => pass_with_states(Taken::Abstract(matched), next),
+        Err(verdict) => verdict,
     }
 }
 

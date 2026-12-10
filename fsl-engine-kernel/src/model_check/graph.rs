@@ -1084,27 +1084,15 @@ where
             };
         }
         if workers > 1 {
-            let queued = queue.peek_front(workers.saturating_sub(1))?;
-            let batch_capacity = workers.min(queued.len().saturating_add(1));
-            let mut batch = Vec::with_capacity(batch_capacity);
-            batch.push(
-                graph.states[source.0]
-                    .state
-                    .as_ref()
-                    .expect("frontier states retain their payload")
-                    .clone(),
-            );
-            batch.extend(queued.iter().filter_map(|id| {
-                let state = &graph.states[*id];
-                (!max_depth.is_some_and(|horizon| state.depth >= horizon)).then(|| {
-                    state
-                        .state
-                        .as_ref()
-                        .expect("frontier payload exists")
-                        .clone()
-                })
-            }));
-            prefetch(system, &batch, workers);
+            prefetch_frontier(
+                system,
+                &graph,
+                &mut queue,
+                source,
+                workers,
+                max_depth,
+                &mut prefetch,
+            )?;
         }
         let source_state = graph.states[source.0]
             .state
@@ -1120,51 +1108,26 @@ where
                 };
             }
         };
-        let mut successors = Vec::with_capacity(expansion.successors.len());
-        for (transition, state) in expansion.successors {
-            let (state, permutation) = match canonical(system, group, state, identity_limits) {
-                Ok(canonical) => canonical,
-                Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
-                Err(ModelKeyExpansionError::Expansion(stop)) => {
-                    let cause = stop.cause;
-                    break 'run Outcome::Stopped {
-                        stats: graph.stats(transitions),
-                        frontier: graph.frontier(source, &mut queue)?,
-                        cause,
-                    };
-                }
-            };
-            let order = encode(&transition, identity_limits)?;
-            let state_key = key(&state)?;
-            if fingerprint_options.is_some() {
-                fingerprint_key_inputs = fingerprint_key_inputs.saturating_add(1);
-                graph.fingerprint_key_inputs = fingerprint_key_inputs;
-                if let (Some(options), Some(accounting)) =
-                    (fingerprint_options, accounting.as_deref_mut())
-                {
-                    crate::analyze::accounting::update(accounting, |record| {
-                        record.add_fingerprint_key_inputs(
-                            options.bits.get(),
-                            &options.seed.bytes(),
-                            1,
-                        )
-                    });
-                }
+        let mut successors = match canonicalize_successors(
+            system,
+            group,
+            identity_limits,
+            fingerprint_options,
+            &key,
+            expansion.successors,
+            &mut fingerprint_key_inputs,
+            &mut graph.fingerprint_key_inputs,
+            &mut accounting,
+        )? {
+            Ok(successors) => successors,
+            Err(cause) => {
+                break 'run Outcome::Stopped {
+                    stats: graph.stats(transitions),
+                    frontier: graph.frontier(source, &mut queue)?,
+                    cause,
+                };
             }
-            let state_identity = fingerprint_options.map_or_else(
-                || state_key.clone(),
-                |options| fingerprint(options, &state_key),
-            );
-            successors.push((
-                order,
-                state_key,
-                state_identity,
-                transition,
-                state,
-                permutation,
-            ));
-        }
-        successors.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        };
         if let Some(ample) = ample {
             let mut candidates = Vec::with_capacity(successors.len());
             for (_, _, state_identity, transition, ..) in &successors {
@@ -1261,6 +1224,113 @@ where
         outcome,
         fingerprint_key_inputs,
     })
+}
+
+type CanonicalSuccessor<S> = (
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    <S as TransitionSystem>::TransitionId,
+    <S as TransitionSystem>::State,
+    Permutation,
+);
+
+fn canonicalize_successors<S, Key>(
+    system: &S,
+    group: &SymmetryGroup,
+    identity_limits: IdentityLimits,
+    fingerprint_options: Option<FingerprintOptions>,
+    key: &Key,
+    raw: Vec<(
+        <S as TransitionSystem>::TransitionId,
+        <S as TransitionSystem>::State,
+    )>,
+    fingerprint_key_inputs: &mut u64,
+    graph_fingerprint_key_inputs: &mut u64,
+    accounting: &mut Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<Result<Vec<CanonicalSuccessor<S>>, CatalogCode>, RetainError>
+where
+    S: RetainedTransitionSystem,
+    Key: for<'a> Fn(
+        &'a <S as TransitionSystem>::State,
+    ) -> Result<Vec<u8>, filament_canonical::Error>,
+{
+    let mut successors = Vec::with_capacity(raw.len());
+    for (transition, state) in raw {
+        let (state, permutation) = match canonical(system, group, state, identity_limits) {
+            Ok(canonical) => canonical,
+            Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
+            Err(ModelKeyExpansionError::Expansion(stop)) => return Ok(Err(stop.cause)),
+        };
+        let order = encode(&transition, identity_limits)?;
+        let state_key = key(&state)?;
+        if let Some(options) = fingerprint_options {
+            *fingerprint_key_inputs = fingerprint_key_inputs.saturating_add(1);
+            *graph_fingerprint_key_inputs = *fingerprint_key_inputs;
+            if let Some(accounting) = accounting.as_deref_mut() {
+                crate::analyze::accounting::update(accounting, |record| {
+                    record.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
+                });
+            }
+        }
+        let state_identity = fingerprint_options.map_or_else(
+            || state_key.clone(),
+            |options| fingerprint(options, &state_key),
+        );
+        successors.push((
+            order,
+            state_key,
+            state_identity,
+            transition,
+            state,
+            permutation,
+        ));
+    }
+    successors.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    Ok(Ok(successors))
+}
+
+fn prefetch_frontier<S, Prefetch>(
+    system: &S,
+    graph: &RetainedGraph<
+        <S as TransitionSystem>::State,
+        <S as TransitionSystem>::TransitionId,
+        <S as TransitionSystem>::Finding,
+        <S as RetainedTransitionSystem>::Reconstruction,
+    >,
+    queue: &mut Frontier,
+    source: ProductStateId,
+    workers: usize,
+    max_depth: Option<usize>,
+    prefetch: &mut Prefetch,
+) -> Result<(), SpillStorageError>
+where
+    S: RetainedTransitionSystem,
+    S::State: Clone,
+    Prefetch: for<'a, 'b> FnMut(&'a S, &'b [S::State], usize),
+{
+    let queued = queue.peek_front(workers.saturating_sub(1))?;
+    let batch_capacity = workers.min(queued.len().saturating_add(1));
+    let mut batch = Vec::with_capacity(batch_capacity);
+    batch.push(
+        graph.states[source.0]
+            .state
+            .as_ref()
+            .expect("frontier states retain their payload")
+            .clone(),
+    );
+    batch.extend(queued.iter().filter_map(|id| {
+        let state = &graph.states[*id];
+        (!max_depth.is_some_and(|horizon| state.depth >= horizon)).then(|| {
+            state
+                .state
+                .as_ref()
+                .expect("frontier payload exists")
+                .clone()
+        })
+    }));
+    prefetch(system, &batch, workers);
+    Ok(())
 }
 
 fn intern_transition<S, T, F, R>(
