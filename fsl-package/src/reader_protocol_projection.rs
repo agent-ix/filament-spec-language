@@ -8321,7 +8321,11 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             objects.population_completeness(),
             legacy_objects.population_completeness()
         );
-        assert!(objects.population_complete("ix://acme/orders/widgets"));
+        assert!(
+            objects.population_complete(&fsl_semantics::model::key::PopulationKey::decode(
+                "ix://acme/orders/widgets".to_owned()
+            ))
+        );
         assert_eq!(views.len(), 1);
         assert_eq!(views[0].model_selection().identity, "acme/orders");
         let ValueType::Reference(expected) =

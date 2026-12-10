@@ -36,15 +36,16 @@ use fsl_package::{
     TerminalResolveRefusal, UnreadModelForm,
 };
 use fsl_semantics::model::domain_package::DomainPackage;
-use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::model::observation::{AdmittedObservations, ModelSelections};
-use fsl_semantics::model::state::StateModel;
 use fsl_semantics::model::footprint::{
     derive_atom_reads, derive_attempt_footprint_fallback_with_reference_literals,
     derive_constraint_reads, derive_footprint, derive_guard_reads, derive_node_reads,
     derive_selected_footprint_with_reference_literals, derive_slot_reads, reference_literals_of,
     FootprintRefusal, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
 };
+use fsl_semantics::model::key::PopulationKey;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::model::observation::{AdmittedObservations, ModelSelections};
+use fsl_semantics::model::state::StateModel;
 
 use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::CheckedBody;
@@ -1996,7 +1997,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         clause: &NodeKey,
         index: usize,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &super::ReferenceBindings,
@@ -2025,7 +2026,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         atom: &crate::value::HoldsAtom,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -2054,7 +2055,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         clause: &NodeKey,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
@@ -2104,7 +2105,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         atom: &crate::value::HoldsAtom,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -2151,7 +2152,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         clause: &NodeKey,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
@@ -3030,7 +3031,7 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         atom: &crate::value::HoldsAtom,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -3063,7 +3064,7 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         clause: &NodeKey,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
@@ -3135,7 +3136,7 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         atom: &crate::value::HoldsAtom,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -3186,7 +3187,7 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         clause: &NodeKey,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
@@ -3983,7 +3984,7 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         atom: &crate::value::HoldsAtom,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -4017,7 +4018,7 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clause: &NodeKey,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
@@ -4089,7 +4090,7 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         atom: &crate::value::HoldsAtom,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -4141,7 +4142,7 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clause: &NodeKey,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
@@ -4904,7 +4905,7 @@ impl ModelEvaluator for BarePackage<'_> {
         clause: &NodeKey,
         index: usize,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &super::ReferenceBindings,

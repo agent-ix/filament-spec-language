@@ -71,7 +71,9 @@ fn pre_snapshot() -> (DocumentRef, Vec<u8>) {
 
 fn self_child() -> SelectedObject {
     SelectedObject {
-        population: config_version_population_identity(),
+        population: fsl_semantics::model::key::PopulationKey::decode(
+            config_version_population_identity(),
+        ),
         key: "child".to_owned(),
     }
 }
@@ -237,13 +239,17 @@ fn a_precondition_over_an_invocation_reads_no_result_value() {
         input: ClauseSelectionInput::PreCall {
             snapshot: pre.clone(),
             self_object: Some(SelectedObject {
-                population: config_version_population_identity(),
+                population: fsl_semantics::model::key::PopulationKey::decode(
+                    config_version_population_identity(),
+                ),
                 key: "a".to_owned(),
             }),
             parameters: BTreeMap::from([(
                 identifier("target"),
                 SnapshotValue::reference(SelectedObject {
-                    population: config_version_population_identity(),
+                    population: fsl_semantics::model::key::PopulationKey::decode(
+                        config_version_population_identity(),
+                    ),
                     key: "c".to_owned(),
                 }),
             )]),

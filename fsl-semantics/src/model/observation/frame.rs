@@ -27,7 +27,7 @@ use super::relationships::{first_link_change, LinkFinding, RawEntry};
 use super::{
     caller_budget_record, fault, refuse, view_of, AdmissionFailure, AdmissionRecord, DocumentRef,
     FrameChange, FrameVerdict, FrameWitness, LinkDifference, ModelView, SelectedObject,
-    SnapshotValue, INSUFFICIENT_NEXT_CHARGE,
+    PopulationKey, SnapshotValue, INSUFFICIENT_NEXT_CHARGE,
 };
 use crate::model::accounting::{
     Charge, ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
@@ -73,7 +73,7 @@ impl FrameBinding<'_> {
     /// The receiver's identity when it is in population `name`.
     fn receiver_in(&self, name: &str) -> Option<&str> {
         self.receiver
-            .filter(|receiver| receiver.population == name)
+            .filter(|receiver| receiver.population.as_str() == name)
             .map(|receiver| receiver.key.as_str())
     }
 
@@ -82,7 +82,7 @@ impl FrameBinding<'_> {
     fn arguments_in(&self, name: &str) -> Vec<(String, String)> {
         self.arguments
             .iter()
-            .filter(|(_, object)| object.population == name)
+            .filter(|(_, object)| object.population.as_str() == name)
             .map(|(parameter, object)| (parameter.clone(), object.key.clone()))
             .collect()
     }
@@ -312,7 +312,7 @@ fn run<'a>(
     let keys_in = |declared: &[SelectedObject], name: &str| -> Vec<String> {
         declared
             .iter()
-            .filter(|object| object.population == name)
+            .filter(|object| object.population.as_str() == name)
             .map(|object| object.key.clone())
             .collect()
     };
@@ -423,7 +423,7 @@ pub(super) fn enforce(
         FrameStop::Denied(incomplete) => refuse(budget_record(&incomplete)),
         FrameStop::Link(link) => refuse(
             super::admission_record(Code::FrameViolation, "unauthorized-change")
-                .with("population", link.source.population.clone())
+                .with("population", link.source.population.as_str())
                 .with("relationship", link.relationship.node.clone())
                 .with("source", link.source.key.clone())
                 .with("target", link.target.key.clone())
@@ -673,7 +673,7 @@ pub(super) fn verdict(
         invocation: documents.invocation.clone(),
         pre: documents.pre.clone(),
         post: documents.post.clone(),
-        population: population.to_owned(),
+        population: PopulationKey::decode(population.to_owned()),
         change,
     })))
 }

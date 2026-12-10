@@ -3673,7 +3673,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         if !objects.population_complete(&PopulationKey::from_declaration(population)) {
             return Err(Halt::Family(FamilyResult::Refused(Box::new(
                 NamedPopulationIncomplete {
-                    population: population.node.clone(),
+                    population: PopulationKey::from_declaration(population),
                     listed,
                 },
             ))));

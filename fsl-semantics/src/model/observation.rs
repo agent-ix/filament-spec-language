@@ -262,7 +262,7 @@ impl AnchorKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectedObject {
     /// The population identity.
-    pub population: String,
+    pub population: PopulationKey,
     /// The object's declared key.
     pub key: String,
 }
@@ -335,7 +335,7 @@ impl ClauseSelection {
         let rename = |name: &str| names.resolve(name);
         let object = |object: &Option<SelectedObject>| {
             object.as_ref().map(|object| SelectedObject {
-                population: rename(&object.population),
+                population: PopulationKey::decode(rename(object.population.as_str())),
                 key: object.key.clone(),
             })
         };
@@ -1295,7 +1295,7 @@ impl SnapshotValue {
     pub(super) fn rename_populations(&mut self, rename: &dyn Fn(&str) -> String) {
         for node in &mut self.nodes {
             if let RawNode::Reference(selected) = node {
-                selected.population = rename(&selected.population);
+                selected.population = PopulationKey::decode(rename(selected.population.as_str()));
             }
         }
     }
@@ -1830,7 +1830,7 @@ fn structure_identity<'t>(
                 RawForm::Absent => done.push(intern(interner, vec![b'a'])),
                 RawForm::Reference(reference) => {
                     let mut bytes = vec![b'r'];
-                    text(&mut bytes, &reference.population);
+        text(&mut bytes, reference.population.as_str());
                     text(&mut bytes, &reference.key);
                     done.push(intern(interner, bytes));
                 }
@@ -3701,7 +3701,7 @@ fn admit_invariant(
         types,
         snapshot,
         &read.identity,
-        Some(&self_object.population),
+        Some(self_object.population.as_str()),
         named,
         ancestor_steps,
     )?;
@@ -3717,7 +3717,7 @@ fn admit_invariant(
     )?;
     let self_population = environment
         .environment
-        .population_node(&PopulationKey::decode(self_object.population.clone()))
+        .population_node(&self_object.population)
         .cloned();
 
     Ok(AdmittedObservations {
@@ -4558,7 +4558,7 @@ fn admit_pre_call(
         .and_then(|object| {
             admitted
                 .environment
-                .population_node(&PopulationKey::decode(object.population.clone()))
+                .population_node(&object.population)
         })
         .cloned();
     let observation = Observation {
@@ -4663,7 +4663,7 @@ fn admit_operation(
             admitted
                 .pre
                 .environment
-                .population_node(&PopulationKey::decode(object.population.clone()))
+                .population_node(&object.population)
         })
         .cloned();
     let usage = admitted.usage();
@@ -4847,7 +4847,7 @@ pub struct FrameWitness {
     /// The post selection.
     pub post: DocumentRef,
     /// The population the change is in.
-    pub population: String,
+    pub population: PopulationKey,
     /// The change, with the frame permission it was checked against.
     pub change: FrameChange,
 }
@@ -5014,7 +5014,7 @@ pub fn admit_frame_invocation<'a, 't>(
             admitted
                 .pre
                 .environment
-                .population_node(&PopulationKey::decode(object.population.clone()))
+                .population_node(&object.population)
         })
         .cloned();
     let usage = admitted.usage();

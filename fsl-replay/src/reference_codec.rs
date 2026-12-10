@@ -3251,7 +3251,7 @@ mod tests {
                 view,
                 checked.graph().scope().types(),
                 environment,
-                population,
+                &fsl_semantics::model::key::PopulationKey::decode(population.to_owned()),
                 &["a", object_key],
             )
             .expect("population facts come from the admitted snapshot");

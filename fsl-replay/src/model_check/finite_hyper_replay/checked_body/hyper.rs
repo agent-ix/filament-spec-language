@@ -47,7 +47,7 @@ impl<'a> Context<'a> {
             match binding {
                 HyperSlot::Bound(value) => values.push(value),
                 HyperSlot::Absent { key, population } => {
-                    absent.push((slot, population, key.clone()));
+                    absent.push((slot, population.as_str().to_owned(), key.clone()));
                     values.push(Value::Reference(key));
                 }
             }

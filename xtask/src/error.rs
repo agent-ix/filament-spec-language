@@ -42,6 +42,8 @@ pub enum Code {
     MergeGateRecipe,
     /// `cargo xtask proofs` could not run Kani or a harness failed.
     Proofs,
+    /// ADR-045 typed-identifier inventory or source scan failed.
+    TypedIdentifiers,
 }
 
 impl Code {
@@ -62,6 +64,7 @@ impl Code {
             Self::ExamplesCheck => "examples-check",
             Self::MergeGateRecipe => "merge-gate-recipe",
             Self::Proofs => "proofs",
+            Self::TypedIdentifiers => "typed-identifiers",
         }
     }
 }
@@ -78,6 +81,9 @@ pub enum Error {
     /// A command-line invocation was malformed.
     #[error("usage: {0}")]
     Usage(&'static str),
+    /// A typed-identifier inventory could not be read or parsed.
+    #[error("typed-identifiers: {0}")]
+    TypedIdentifiers(String),
     /// A required conformance cargo invocation could not be spawned.
     #[error("conformance: cannot spawn cargo for {selection}: {source}")]
     ConformanceSpawn {
@@ -474,6 +480,7 @@ impl Error {
             | Self::ProofsFailed { .. }
             | Self::ProofsNoHarnesses { .. }
             | Self::ProofsMetadata(_) => Code::Proofs,
+            Self::TypedIdentifiers(_) => Code::TypedIdentifiers,
         }
     }
 
@@ -504,6 +511,7 @@ impl Error {
             | Code::TestSuites
             | Code::MergeGateRecipe
             | Code::Proofs
+            | Code::TypedIdentifiers
             | Code::ExamplesCheck => 1,
             Code::Usage | Code::Io | Code::Metadata => 2,
             Code::ConsumerFacades => 2,

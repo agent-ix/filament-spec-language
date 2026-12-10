@@ -779,7 +779,7 @@ pub(super) struct ObjectRefWire {
 impl ObjectRefWire {
     fn typed(&self) -> SelectedObject {
         SelectedObject {
-            population: self.population.clone(),
+            population: fsl_semantics::model::key::PopulationKey::decode(self.population.clone()),
             key: self.key.clone(),
         }
     }
@@ -788,7 +788,7 @@ impl ObjectRefWire {
 impl From<&SelectedObject> for ObjectRefWire {
     fn from(value: &SelectedObject) -> Self {
         Self {
-            population: value.population.clone(),
+            population: value.population.as_str().to_owned(),
             key: value.key.clone(),
         }
     }
@@ -977,7 +977,7 @@ impl From<&FrameWitness> for FrameWitnessRecord {
             invocation: DocumentRefWire::from(&value.invocation),
             pre: DocumentRefWire::from(&value.pre),
             post: DocumentRefWire::from(&value.post),
-            population: value.population.clone(),
+            population: value.population.as_str().to_owned(),
             change: FrameChangeWire::from(&value.change),
         }
     }
@@ -1006,7 +1006,7 @@ impl FrameWitnessRecord {
             invocation: self.invocation.typed(),
             pre: self.pre.typed(),
             post: self.post.typed(),
-            population: self.population.clone(),
+            population: fsl_semantics::model::key::PopulationKey::decode(self.population.clone()),
             change: self.change.typed(),
         })
     }

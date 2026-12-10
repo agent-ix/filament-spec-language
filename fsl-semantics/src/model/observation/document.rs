@@ -281,7 +281,7 @@ impl ReadDocument {
         let names = super::DeclarationNames::new(views);
         let rename = |name: &str| names.resolve(name);
         let rename_object = |object: &mut SelectedObject| {
-            object.population = rename(&object.population);
+            object.population = PopulationKey::decode(rename(object.population.as_str()));
         };
         let rename_fields = |fields: &mut Vec<(String, SnapshotValue)>| {
             for (_, value) in fields {
@@ -682,7 +682,10 @@ fn read_object_ref(
         .and_then(|value| value.as_str())
         .ok_or_else(|| missing_member(field))?
         .to_owned();
-    Ok(SelectedObject { population, key })
+    Ok(SelectedObject {
+        population: PopulationKey::decode(population),
+        key,
+    })
 }
 
 /// The reference a document names itself by, from its root `identity`.
@@ -1369,7 +1372,7 @@ impl<'a> References<'a> {
     ) {
         if let Some((subtree, collection)) = boundary {
             self.origins.unavailable(subtree, collection);
-        } else if let Some(population) = self.population_nodes.get(&reference.population) {
+        } else if let Some(population) = self.population_nodes.get(reference.population.as_str()) {
             self.origins.reference(prefix, population.clone());
         }
     }
@@ -1508,7 +1511,7 @@ impl<'a> References<'a> {
         let target = object_reference(self.views, declared, &reference.key)
             .map_err(|_| admission_record(Code::InvalidRuntimeInput, "wrong-value-kind"))?;
         self.unresolved
-            .push((reference.population.clone(), target.clone()));
+            .push((reference.population.as_str().to_owned(), target.clone()));
         Ok(target)
     }
 
@@ -1541,8 +1544,8 @@ impl<'a> References<'a> {
         let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
         let identity = super::decode_clock_identity(&reference.key, limits)?;
         let (Some(node), Some(declaration)) = (
-            self.population_nodes.get(&reference.population),
-            self.population_keys.get(&reference.population),
+            self.population_nodes.get(reference.population.as_str()),
+            self.population_keys.get(reference.population.as_str()),
         ) else {
             return Err(admission_record(Code::InvalidRuntimeInput, "invalid-value"));
         };
@@ -1580,7 +1583,7 @@ impl<'a> References<'a> {
             {
                 let members = self
                     .population_members
-                    .get(&reference.population)
+                    .get(reference.population.as_str())
                     .map(Vec::as_slice)
                     .unwrap_or_default();
                 members
@@ -1616,7 +1619,7 @@ impl<'a> References<'a> {
         )
         .map_err(|_| admission_record(Code::InvalidRuntimeInput, "invalid-value"))?;
         self.clock_references
-            .push((reference.population.clone(), admitted.clone()));
+            .push((reference.population.as_str().to_owned(), admitted.clone()));
         Ok(admitted)
     }
 }
@@ -3506,7 +3509,7 @@ fn collect_references(raw: &SnapshotValue, into: &mut Vec<(String, String)>) {
     while let Some(form) = pending.pop() {
         match form {
             RawForm::Reference(reference) => {
-                into.push((reference.population.clone(), reference.key.clone()));
+                into.push((reference.population.as_str().to_owned(), reference.key.clone()));
             }
             RawForm::Present(inner) => pending.push(inner.form()),
             // Pushed last-first, so the first item walks first.
@@ -3552,7 +3555,7 @@ fn collect_object_references(
         match (form, &value_type) {
             (RawForm::Reference(reference), ValueType::Reference(target)) => {
                 if !crate::model::clock_reference::is_clock_type(target) {
-                    into.push((reference.population.clone(), reference.key.clone()));
+                    into.push((reference.population.as_str().to_owned(), reference.key.clone()));
                 }
             }
             (RawForm::Present(inner), ValueType::Option(payload)) => {

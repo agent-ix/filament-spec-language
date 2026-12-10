@@ -15,8 +15,8 @@ use filament_exact::CollectionKind;
 use ix_trace_rs::implements;
 
 use super::{
-    collection_kind_of_tag, NativeKind, NativeObject, RawNativeKind, RawNode, SelectedObject,
-    SnapshotValue,
+    collection_kind_of_tag, NativeKind, NativeObject, PopulationKey, RawNativeKind, RawNode,
+    SelectedObject, SnapshotValue,
 };
 
 /// One value of a document read by `filament-canonical`.
@@ -376,7 +376,7 @@ pub(super) fn read_raw_value<E>(
                 finished = Some(push(
                     &mut nodes,
                     RawNode::Reference(SelectedObject {
-                        population: population.to_owned(),
+                        population: PopulationKey::decode(population.to_owned()),
                         key: key.to_owned(),
                     }),
                 ));

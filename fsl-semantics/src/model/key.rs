@@ -26,7 +26,7 @@ use filament_canonical::{Encode, Error, FixedShape, Limits, Sink, Writer};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{InvalidNodeKey, NodeKey, OriginalDeclarationKey};
 use ix_trace_rs::implements;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 mod preparation;
 
@@ -49,7 +49,8 @@ pub use filament_exact::EffectiveId;
 /// The declaration-node text used to identify a population in snapshots.
 /// Its ordering is the ordering of that text, preserving map iteration and
 /// canonical snapshot bytes.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
 pub struct PopulationKey(String);
 
 impl PopulationKey {
@@ -612,5 +613,24 @@ mod declaration_identity_tests {
             declaration_identity_text_with(&key, |_| Err(Error::Allocation { requested: 64 }));
 
         assert!(matches!(result, Err(Error::Allocation { requested: 64 })));
+    }
+}
+
+#[cfg(test)]
+mod population_key_tests {
+    use super::PopulationKey;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn transparent_population_key_preserves_text_order_and_map_bytes() {
+        let a = PopulationKey::decode("a".to_owned());
+        let b = PopulationKey::decode("b".to_owned());
+        assert!(a < b);
+        assert_eq!(serde_json::to_vec(&a).unwrap(), br#""a""#);
+
+        let mut map = BTreeMap::new();
+        map.insert(b, 2_u8);
+        map.insert(a, 1_u8);
+        assert_eq!(serde_json::to_vec(&map).unwrap(), br#"{"a":1,"b":2}"#);
     }
 }

@@ -25,6 +25,7 @@ use fsl_eval::simulation::model::{
     ModelSystem, ReferenceBindings,
 };
 use fsl_eval::temporal::AtomReading;
+use fsl_semantics::model::key::PopulationKey;
 use ix_trace_rs::implements;
 
 use crate::certificate::subject::SubjectPackage;
@@ -204,7 +205,7 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
                     .map_err(|_| broken("instance-key-names-a-reference"))?;
                 Ok(HyperSlot::Absent {
                     key,
-                    population: instance.population.node.clone(),
+                    population: PopulationKey::from_declaration(&instance.population),
                 })
             }
         }

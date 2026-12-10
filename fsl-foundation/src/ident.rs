@@ -4,9 +4,11 @@
 use alloc::string::String;
 use core::fmt;
 use filament_exact::Identifier;
+use serde::{Deserialize, Serialize};
 
 /// One authored population name segment.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
 pub struct PopulationName(String);
 
 impl PopulationName {
@@ -18,6 +20,12 @@ impl PopulationName {
     /// The authored population text.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl fmt::Display for PopulationName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
