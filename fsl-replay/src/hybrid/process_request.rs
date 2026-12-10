@@ -216,7 +216,13 @@ pub enum HybridProcessRequestRefusal {
     ResultCause(#[from] PluginResultRefusal),
     /// The typed plugin cause was refused, retaining its exact original native source.
     #[error("the plugin result cause was refused: {0}")]
-    ResultInconclusive(#[from] PluginInconclusiveRefused),
+    ResultInconclusive(Box<PluginInconclusiveRefused>),
+}
+
+impl From<PluginInconclusiveRefused> for HybridProcessRequestRefusal {
+    fn from(refusal: PluginInconclusiveRefused) -> Self {
+        Self::ResultInconclusive(Box::new(refusal))
+    }
 }
 
 /// The serialized FR-331 request body for a process hybrid provider.
@@ -548,7 +554,9 @@ impl AdmittedHybridProcessRequest {
             return Err(HybridProcessRequestRefusal::ResultMismatch);
         }
         TerminalRecord::from_plugin_inconclusive(item.request_index, backend, cause)
-            .map_err(HybridProcessRequestRefusal::ResultInconclusive)
+            .map_err(|refusal| {
+                HybridProcessRequestRefusal::ResultInconclusive(Box::new(refusal))
+            })
     }
 }
 
