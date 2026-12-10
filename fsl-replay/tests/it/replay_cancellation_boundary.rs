@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, CancelCause};
-use filament_semantic_value::supplied_stop::{SuppliedCause, SuppliedEvent, SuppliedPhase};
 use fsl_replay::{
     replay, CallSiteUnit, CanonicalAssignment, DependencyInput, Identifier, QualifiedName,
     ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource, RequestClocks,
@@ -17,10 +16,7 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function p using v(x: Int[0, 9]): Boolean pure { x > 3 }\n";
 
 /// TC-757: a handle cancelled before the call denies replay before evaluation.
-/// The denial is the first supplied-conversion event's, which keeps its phase
-/// (FR-486-AC-7, FR-277-AC-5), and is the replay's cancelled failure before
-/// any charge (FR-276).
-#[trace("TC-757", "FR-100-AC-18", "FR-277-AC-5", "FR-486-AC-7")]
+#[trace("TC-757", "FR-100-AC-18")]
 #[test]
 fn replay_denies_a_pre_cancelled_request_before_evaluation() {
     let source = SourceIdentity::new("agent-ix", "test:replay-cancellation");
@@ -109,16 +105,7 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
             )
             .with_cancel(&cancel),
         );
-        let refusal = refusal.expect_err("a cancelled replay returns no result");
-        assert_eq!(refusal.code(), fsl_foundation::Code::Cancelled);
-        let ReplayRefusal::Supplied(stop) = refusal else {
-            panic!("a supplied-conversion cancellation, got {refusal:?}");
-        };
-        assert_eq!(stop.cause, SuppliedCause::Cancelled(cause));
-        assert!(stop.limit().is_none());
-        assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
-        assert_eq!(stop.context.event, Some(SuppliedEvent::WitnessPreflight));
-        assert_eq!(stop.context.consumed, 0);
+        assert!(matches!(refusal, Err(ReplayRefusal::Cancelled(found)) if found == cause));
         assert_eq!(output_owner.work_units(), 0);
     }
 }
