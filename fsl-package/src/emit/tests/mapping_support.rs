@@ -10,7 +10,7 @@ use super::temporal_clause::{
     admit, compile, declared, declared_on, evidence, unit, EVENT, INFINITE,
 };
 use super::*;
-use crate::checked_v2::V2ReadRefusal;
+use crate::read::V2ReadRefusal;
 use crate::checked_views::{
     mapping_support, temporal_subject, ActivationArgument, Classification, Closure, MappingRefusal,
     Support, Target, Unmatched, ViewRefusal, OUTSTANDING_PREMISES,

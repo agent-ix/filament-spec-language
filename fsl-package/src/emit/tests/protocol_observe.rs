@@ -48,7 +48,7 @@ fn admitted_with_package(
             domain_document().to_vec(),
         )
         .expect("a fresh evidence key");
-    let checked = crate::checked_v2::read_checked_package_v2(
+    let checked = crate::read::read_checked_package_v2(
         emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),

@@ -221,7 +221,7 @@ mod tests {
         // The published state-transition fixture has two state-clause claim
         // regions at source offsets 25 and 27; the transition's later claim
         // is a different form. Use the actual strict reader's native graph.
-        let (nodes, source_map) = crate::checked_v2::tests::admitted_fixture_graph(
+        let (nodes, source_map) = crate::read::tests::admitted_fixture_graph(
             "fixtures/positive-state-transition.json",
             None,
         );

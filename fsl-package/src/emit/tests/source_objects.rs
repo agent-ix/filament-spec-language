@@ -410,10 +410,10 @@ pub(super) fn read_correspondence(
     evidence
         .insert_domain_package_document(package_identity(document), document.to_vec())
         .expect("the selected TC-195 model document is reader evidence");
-    let read = crate::checked_v2::read_checked_package_v2(
+    let read = crate::read::read_checked_package_v2(
         emission.package().bytes(),
         library(),
-        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::read::V2ReadLimits::fixture(),
         &evidence,
     )
     .expect("IR and the FSL typed model-correspondence projection admit");
@@ -876,10 +876,10 @@ fn a_source_object_package_reads_back_only_the_selected_models_rows() {
 
     let (source_only, _) = correspondence_unit(false, WIDGET);
     source_object_node(&wire(&source_only), "Widget");
-    let read = crate::checked_v2::read_checked_package_v2(
+    let read = crate::read::read_checked_package_v2(
         source_only.package().bytes(),
         library(),
-        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::read::V2ReadLimits::fixture(),
         source_only.evidence(),
     )
     .expect("the source-only package reads");
@@ -948,7 +948,7 @@ fn tc195_reader_refuses_a_malformed_derivation_ordinal() {
 
     assert_eq!(
         read_mutated_correspondence(&edited, &document, &emission),
-        Read::Refused(crate::checked_v2::V2ReadRefusal::Fault(
+        Read::Refused(crate::read::V2ReadRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
                 "I2",
                 "admitted-model-correspondence-has-closed-preimage-shape",
@@ -1006,7 +1006,7 @@ fn tc195_reader_refuses_an_integer_member_retyped_as_text() {
 
     assert_eq!(
         read_mutated_correspondence(&edited, &document, &emission),
-        Read::Refused(crate::checked_v2::V2ReadRefusal::Fault(
+        Read::Refused(crate::read::V2ReadRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
                 "I2",
                 "admitted-model-correspondence-has-closed-preimage-shape",
@@ -1029,7 +1029,7 @@ fn tc195_reader_refuses_an_inherit_parent_with_the_wrong_original() {
 
     assert_eq!(
         read_mutated_correspondence(&edited, &document, &emission),
-        Read::Refused(crate::checked_v2::V2ReadRefusal::Fault(
+        Read::Refused(crate::read::V2ReadRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
                 "I2",
                 "admitted-model-correspondence-has-closed-preimage-shape",
@@ -1707,7 +1707,7 @@ fn a_source_object_node_with_a_model_owner_is_malformed_wire() {
         "identity": "test/orders",
         "node": "ix://test/orders/Order",
     });
-    let Read::Refused(crate::checked_v2::V2ReadRefusal::Envelope { refusal, .. }) =
+    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) =
         read_edited(&edited)
     else {
         panic!("the I2 reader refuses a source object with a model owner");
@@ -1737,7 +1737,7 @@ fn an_object_type_node_with_a_source_owner_and_no_declaration_is_malformed_wire(
         .as_object_mut()
         .expect("a node is an object")
         .remove("declaration");
-    let Read::Refused(crate::checked_v2::V2ReadRefusal::Envelope { refusal, .. }) =
+    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) =
         read_edited(&edited)
     else {
         panic!("the I2 reader refuses the node");
@@ -1803,7 +1803,7 @@ fn a_protocol_over_a_source_object_names_its_node_and_joins_its_source_owner() {
 
     let mut edited = wire.clone();
     edited["semantic_graph"]["nodes"][order]["owner"]["authority"] = json!("elsewhere");
-    let Read::Refused(crate::checked_v2::V2ReadRefusal::Envelope { refusal, .. }) =
+    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) =
         read_edited(&edited)
     else {
         panic!("an owner joining no lock source is refused");
@@ -1845,7 +1845,7 @@ fn source_operation_effects_and_clause_functions_carry_the_source_forms() {
 
 /// The code, cause and first locus of FSL's strict I2 refusal of `wire`.
 fn refused(wire: &Value) -> (Value, Option<Value>, Option<String>) {
-    let Read::Refused(crate::checked_v2::V2ReadRefusal::Envelope { refusal, .. }) =
+    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) =
         read_edited(wire)
     else {
         panic!("the I2 reader refuses the edited package");

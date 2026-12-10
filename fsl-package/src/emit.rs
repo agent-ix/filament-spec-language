@@ -74,7 +74,7 @@ use ix_trace_rs::string_edge;
 
 use super::{CheckedPackage, EmittedPackage};
 use crate::checked::EmitLimits;
-use crate::checked_v2::{
+use crate::read::{
     CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedResetTarget,
     ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPlaces, ClockResetNode,
     TimeInvariantNode, TimedModelNodes, TimedNodeMetadata, UrgencyNode,
@@ -446,7 +446,7 @@ pub enum EmitRefusal {
     /// bounded model field passed to an `Integer` parameter is refused. The
     /// reader's refusal is carried whole; its code is this refusal's code.
     #[error("the tick-monitor plan cannot be written: the base package is refused ({0})")]
-    MonitorBaseRefused(#[source] Box<crate::checked_v2::V2ReadRefusal>),
+    MonitorBaseRefused(#[source] Box<crate::read::V2ReadRefusal>),
     /// The plan-root writer found a name or selection declared more than
     /// once and refuses to bind the first (FSpec FR-487).
     #[error("the tick-monitor plan cannot be written: {name} is declared more than once")]
@@ -6332,7 +6332,7 @@ fn inspection_source_map(
         );
         let mut regions = Vec::with_capacity(entry.regions.len());
         for region in &entry.regions {
-            let source = crate::checked_v2::raw_source_ref(&region.source)
+            let source = crate::read::raw_source_ref(&region.source)
                 .map_err(|_| EmitRefusal::SourceMapInvariant)?;
             regions.push(
                 SourceRegion::new(source, region.start, region.end)
@@ -8494,7 +8494,7 @@ pub fn emit_timed_models(
         .first()
         .ok_or(EmitRefusal::SourceMapInvariant)
         .and_then(|source| {
-            crate::checked_v2::raw_source_ref(source).map_err(|_| EmitRefusal::SourceMapInvariant)
+            crate::read::raw_source_ref(source).map_err(|_| EmitRefusal::SourceMapInvariant)
         })?;
     let ids = &StructuralIds::default();
     let expected = base

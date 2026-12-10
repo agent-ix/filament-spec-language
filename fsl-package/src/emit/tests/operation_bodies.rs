@@ -624,7 +624,7 @@ pub(super) fn set_clause(wire: &mut Value, function: usize, clause: &str) {
 }
 
 pub(super) fn refusal_of(read: Read) -> filament_contract_model::CheckedPackageRefusal {
-    let Read::Refused(crate::checked_v2::V2ReadRefusal::Envelope { refusal, .. }) = read else {
+    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) = read else {
         panic!("the edited package is refused with an envelope");
     };
     *refusal

@@ -22,7 +22,7 @@ use crate::protocol_selection::{self, ProtocolSlotDescriptor, Selected, SlotSele
 use crate::CheckedPackage;
 
 #[cfg(feature = "std")]
-use crate::checked_v2::AdmittedPackageRead;
+use crate::read::AdmittedPackageRead;
 #[cfg(feature = "std")]
 use crate::reader_protocol_projection::{ReaderProtocolSlots, ReaderSlot};
 

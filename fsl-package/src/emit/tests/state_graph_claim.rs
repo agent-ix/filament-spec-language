@@ -10,7 +10,7 @@ use filament_semantic_value::checking::CheckMode;
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::checked_v2::{
+use crate::read::{
     clause_roots, resolve_clause_root, resolve_state_graph_root, state_graph_roots,
     ClauseRootUnresolved, StateGraphKind, StateGraphRoot, V2ReadRefusal,
 };
@@ -88,7 +88,7 @@ fn read_bytes(bytes: &[u8], wire: &Value) -> Read {
 pub(super) fn admit(
     compiled: &Compiled,
 ) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
-    crate::checked_v2::read_checked_package_v2(
+    crate::read::read_checked_package_v2(
         compiled.emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),

@@ -5,7 +5,7 @@
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::checked_v2::{read_checked_package_v2, TimedModelNodes};
+use crate::read::{read_checked_package_v2, TimedModelNodes};
 use crate::emit::timed_models_of;
 use filament_contract_model::CheckedPackageEvidence;
 use filament_semantic_value::checking::CheckMode;
@@ -619,7 +619,7 @@ fn a_clock_place_reads_back() {
     };
     assert_eq!(
         place.path,
-        [crate::checked_v2::ClockPathStep::Field("x".to_owned())]
+        [crate::read::ClockPathStep::Field("x".to_owned())]
     );
 }
 
@@ -1145,10 +1145,10 @@ fn urgency_declarations_emit_and_read_back() {
     let [when, operation] = timed.urgencies.as_slice() else {
         panic!("two urgencies: {:?}", timed.urgencies);
     };
-    let crate::checked_v2::UrgencyNode::When { .. } = when else {
+    let crate::read::UrgencyNode::When { .. } = when else {
         panic!("the first is `when`: {when:?}");
     };
-    let crate::checked_v2::UrgencyNode::Operation {
+    let crate::read::UrgencyNode::Operation {
         model,
         operation_name,
         ..

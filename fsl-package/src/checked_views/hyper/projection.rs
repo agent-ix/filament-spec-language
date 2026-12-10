@@ -111,7 +111,7 @@ impl BarePackage<'_> {
         else {
             return Err(malformed(claim));
         };
-        let graph = crate::checked_v2::wire_graph(self.package()).map_err(|_| malformed(claim))?;
+        let graph = crate::read::wire_graph(self.package()).map_err(|_| malformed(claim))?;
         let nodes: BTreeMap<_, _> = self
             .package()
             .resolved_graph()

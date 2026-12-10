@@ -1526,7 +1526,7 @@ fn the_lock_views_return_the_selections_and_refuse_an_absent_one() {
     .expect("the root links");
     let emission = emit(&root);
     let mut evidence = read_evidence(&emission);
-    crate::checked_v2::supply_closure(
+    crate::read::supply_closure(
         &root,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         crate::V2ReadLimits::fixture(),

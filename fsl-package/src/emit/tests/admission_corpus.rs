@@ -27,7 +27,7 @@ use fsl_forms::TypeFormHead;
 use super::super::extent_agreement::{package_declaring, records};
 use super::variant_types::fixture as variant_fixture;
 use super::*;
-use crate::checked_v2::{read_checked_package_v2, V2Read, V2ReadRefusal};
+use crate::read::{read_checked_package_v2, V2Read, V2ReadRefusal};
 use fsl_foundation::diagnostic::{StageFailure, Staged};
 
 /// FR-108's ConfigVersion unit text and domain package (TC-469), the datum
@@ -1986,14 +1986,14 @@ fn import_protocol_dependency(
     let emission = emit_checked(&package).expect("dependency emits");
     let library = fsl_semantics::library::LibraryName::new("test/protocol-dependency")
         .expect("library identity");
-    let mut admitted = crate::checked_v2::AdmittedPackages::default();
-    let view = crate::checked_v2::read_import_view(
+    let mut admitted = crate::read::AdmittedPackages::default();
+    let view = crate::read::read_import_view(
         &package,
         &emission,
         library.clone(),
         &dependency_models,
         &mut admitted,
-        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::read::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
     )
     .expect("dependency import view is admitted");
@@ -2292,10 +2292,10 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     dependency_evidence
         .insert_domain_package_document(package_identity(&documents[0]), documents[0].clone())
         .expect("dependency domain evidence");
-    let dependency_read = crate::checked_v2::read_checked_package_v2(
+    let dependency_read = crate::read::read_checked_package_v2(
         dependency_emission.package.bytes(),
         library.clone(),
-        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::read::V2ReadLimits::fixture(),
         &dependency_evidence,
     )
     .expect("dependency emission reads back")
@@ -2310,10 +2310,10 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     root_evidence
         .insert_dependency_package(library.as_str(), dependency_read.clone())
         .expect("dependency package evidence");
-    crate::checked_v2::read_checked_package_v2(
+    crate::read::read_checked_package_v2(
         root_emission.package.bytes(),
         fsl_semantics::library::LibraryName::new("test/root").unwrap(),
-        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::read::V2ReadLimits::fixture(),
         &root_evidence,
     )
     .expect("root dependency protocol refinement reads back");
@@ -2594,14 +2594,14 @@ fn assert_dependency_node_rows_check_the_receiver() {
         .expect("dependency checks"),
     ));
     let dependency_emission = emit_checked(&dependency).expect("dependency emits");
-    let mut admitted = crate::checked_v2::AdmittedPackages::default();
-    let view = crate::checked_v2::read_import_view(
+    let mut admitted = crate::read::AdmittedPackages::default();
+    let view = crate::read::read_import_view(
         &dependency,
         &dependency_emission,
         library.clone(),
         &dependency_models,
         &mut admitted,
-        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::read::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
     )
     .expect("dependency import view");

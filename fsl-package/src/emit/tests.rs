@@ -105,7 +105,7 @@ pub(crate) fn temporal_span(
 fn node_id(key: impl std::borrow::Borrow<NodeKey>) -> CheckedNodeId {
     fsl_semantics::check::wire_id::structural_id(key.borrow())
 }
-use crate::checked_v2::{read_v2, Read, V2ReadLimits};
+use crate::read::{read_v2, Read, V2ReadLimits};
 
 mod abstraction;
 use emission::{
@@ -1346,7 +1346,7 @@ fn an_inline_nested_application_argument_is_a_malformed_wire() {
         &read_evidence(&emission),
     );
     match outcome {
-        Read::Refused(crate::checked_v2::V2ReadRefusal::Envelope { refusal, .. }) => {
+        Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) => {
             assert_eq!(
                 refusal.code,
                 filament_contract_model::CheckedPackageRefusalCode::MalformedWire
@@ -2381,7 +2381,7 @@ fn the_package_crate_builds_no_term_and_mints_no_key() {
         "NodeKey::from(",
     ];
     let mut scanned = 0;
-    for file in ["lib.rs", "checked.rs", "checked_v2.rs", "emit.rs"] {
+    for file in ["lib.rs", "checked.rs", "read.rs", "emit.rs"] {
         let text = std::fs::read_to_string(root.join(file)).unwrap();
         let shipped = text.split("#[cfg(test)]").next().unwrap();
         for token in forbidden {
@@ -3292,7 +3292,7 @@ fn the_strict_reader_decides_every_text_literal_vector_as_specified() {
                 "{id}: expected Verified, got {outcome:?}"
             ),
             _ => match outcome {
-                Read::Refused(crate::checked_v2::V2ReadRefusal::Envelope { refusal, .. }) => {
+                Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) => {
                     assert_eq!(
                         serde_json::to_value(refusal.code).unwrap(),
                         case["code"],
@@ -4011,7 +4011,7 @@ fn fresh_dependency_chain_emission_reuses_every_publicly_linked_snapshot() {
 fn read_linked(package: &CheckedPackage) {
     let emission = emit(package);
     let mut evidence = read_evidence(&emission);
-    crate::checked_v2::supply_closure(
+    crate::read::supply_closure(
         package,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         crate::V2ReadLimits::fixture(),

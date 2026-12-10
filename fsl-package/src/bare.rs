@@ -29,7 +29,7 @@ use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
-use crate::checked_v2::wire_graph;
+use crate::read::wire_graph;
 
 #[cfg(test)]
 mod world_agreement_tests;

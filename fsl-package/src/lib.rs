@@ -4,7 +4,7 @@
 //! ADR-011 §6.1 layer 4, `package` (ADR-011 §7.3 X-7): the S4
 //! in-process [`CheckedPackage`]/[`EmittedPackage`] typestate (ADR-013 T-1,
 //! FR-087, the `checked` module), the
-//! `filament.checked-package/v2` I2 byte reader (`checked_v2`, ADR-011 §4) and
+//! `filament.checked-package/v2` I2 byte reader (`read`, ADR-011 §4) and
 //! the v2 emitter (`emit`, ADR-011 T-8, M-4).
 //!
 //! This crate depends on layer 3 (`fsl-semantics`), F (`fsl-foundation`), K
@@ -15,7 +15,7 @@
 
 // NFR-015: with `std` disabled the crate is `no_std` + `alloc` and keeps the
 // in-memory checked-IR path; the `filament.checked-package/v2` emitter and reader
-// (`emit`, `checked_v2`) and the dependency-bearing `link_with` need
+// (`emit`, `read`) and the dependency-bearing `link_with` need
 // `filament-contract-model` and are behind `std`.
 extern crate alloc;
 
@@ -128,7 +128,8 @@ mod bare_world;
 pub use bare_synthesis::{is_plan_synthesis, BareSynthesis, BareSynthesisObjective};
 mod checked;
 #[cfg(feature = "std")]
-mod checked_v2;
+#[path = "checked_v2.rs"]
+mod read;
 #[cfg(feature = "std")]
 pub mod checked_views;
 #[cfg(feature = "std")]
@@ -161,9 +162,6 @@ pub use source_model_read::{SourceModel, SourceModelFault, UnreadSourceParameter
 pub mod number;
 #[cfg(feature = "std")]
 mod protocol_activation;
-pub mod protocol_artifact_v1;
-#[cfg(feature = "std")]
-pub mod protocol_artifact_v2;
 #[cfg(feature = "std")]
 mod protocol_occurrence;
 #[cfg(feature = "std")]
@@ -207,7 +205,7 @@ pub use checked::{CheckedPackage, ResolvedDependency};
 #[cfg(feature = "std")]
 pub use checked::{EmitLimits, EmittedPackage, Import, LinkRefusal};
 #[cfg(feature = "std")]
-pub use checked_v2::{
+pub use read::{
     checked_package_refusal_code, clause_roots, hyper_roots, read_evaluation_emission,
     read_evaluation_package, read_hybrids, read_import_view, read_terminal, read_terminals,
     resolve_clause_root, resolve_hyper_root, resolve_schedulability_root, resolve_state_graph_root,
@@ -415,7 +413,7 @@ pub mod test_support {
     /// How many strict `filament.checked-package/v2` reads the calling thread
     /// has started; a test takes the difference across one operation.
     pub fn strict_read_count() -> usize {
-        crate::checked_v2::strict_read_count()
+        crate::read::strict_read_count()
     }
     /// Timings for major S4 emission subphases, in microseconds.
     #[derive(Clone, Copy, Debug, Default)]

@@ -38,7 +38,7 @@ use crate::bare::BarePackage;
 use crate::bare_slot::{
     BareProtocolPreparationError, BareSelectionFailure, SlotAdmission, SlotFailure,
 };
-use crate::checked_v2::{wire_graph, wire_graph_with};
+use crate::read::{wire_graph, wire_graph_with};
 use crate::checked_views::{temporal_subject, ActivationArgument, FormulaOperation};
 use crate::native_row::{self, NativeRowError};
 use crate::protocol_selection::SlotSelectionFailure;
@@ -2570,7 +2570,7 @@ impl<'p> BarePackage<'p> {
         let application = self
             .node_key(&row.application)
             .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
-        let region = crate::checked_v2::source_region(&row.region)
+        let region = crate::read::source_region(&row.region)
             .map_err(|_| OccurrenceSourceRefusal::MissingRegion)?;
         let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
             application,

@@ -110,7 +110,7 @@ impl EmissionGraph {
             let locus = SourceUseLocus::CanonicalNode(holder);
             budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
             poll()?;
-            if let Some(wrapper) = crate::checked_v2::emitted_hyper_wrapper(&graph, holder, node)
+            if let Some(wrapper) = crate::read::emitted_hyper_wrapper(&graph, holder, node)
                 .map_err(|_| EmitRefusal::SourceMapInvariant)?
             {
                 reserve_metadata_slot(&mut wrappers, budget, locus)?;
@@ -152,17 +152,17 @@ impl EmissionGraph {
                 )?;
             }
             let identity = if let Some(identity) =
-                crate::checked_v2::emitted_clause_identity(&graph, holder, node)
+                crate::read::emitted_clause_identity(&graph, holder, node)
                     .map_err(|_| EmitRefusal::SourceMapInvariant)?
             {
                 Some(identity)
             } else if let Some(identity) =
-                crate::checked_v2::emitted_state_graph_identity(&graph, holder, node)
+                crate::read::emitted_state_graph_identity(&graph, holder, node)
                     .map_err(|_| EmitRefusal::SourceMapInvariant)?
             {
                 Some(identity)
             } else {
-                crate::checked_v2::emitted_hyper_identity(node)
+                crate::read::emitted_hyper_identity(node)
             };
             let Some(identity) = identity else {
                 continue;

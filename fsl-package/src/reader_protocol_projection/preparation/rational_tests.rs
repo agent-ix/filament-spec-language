@@ -32,7 +32,7 @@ fn admitted_parts(literal: &str) -> (Integer, Integer) {
     .expect("the real typed literal emits");
     let package = match filament_contract_model::read_checked_package(
         emission.package().bytes(),
-        crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+        crate::read::V2ReadLimits::fixture().for_ir(),
         emission.evidence(),
     ) {
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,

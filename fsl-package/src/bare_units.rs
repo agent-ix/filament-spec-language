@@ -21,7 +21,7 @@ use fsl_semantics::value::{
 };
 use ix_trace_rs::implements;
 
-use crate::checked_v2::wire_graph;
+use crate::read::wire_graph;
 
 /// Admitted nominal definitions retained for the complete runtime world.
 #[derive(Clone, Debug, Default)]
@@ -107,7 +107,7 @@ impl UnitDefinitions {
             if regions.next().is_some() {
                 return None;
             }
-            let region = crate::checked_v2::source_region(region).ok()?;
+            let region = crate::read::source_region(region).ok()?;
             Some(TimeNominalOrigin::Source {
                 owner: owner.clone(),
                 qualified_declaration: qualified.to_vec(),
@@ -632,7 +632,7 @@ mod tests {
         {
             evidence.support_feature(feature.as_str().expect("a feature identity"));
         }
-        let crate::checked_v2::Read::Verified { admitted, .. } = crate::checked_v2::read_v2(
+        let crate::read::Read::Verified { admitted, .. } = crate::read::read_v2(
             emission.package().bytes(),
             LibraryName::new(emission.package().name()).expect("the package name"),
             crate::V2ReadLimits::fixture(),
@@ -837,13 +837,13 @@ mod tests {
         evidence
             .insert_dependency_package(dependency.name(), (*dependency).clone())
             .expect("the actual admitted dependency evidence");
-        let read = crate::checked_v2::read_v2(
+        let read = crate::read::read_v2(
             &bytes,
             LibraryName::new(root.name()).expect("the importing identity"),
             crate::V2ReadLimits::fixture(),
             &evidence,
         );
-        let crate::checked_v2::Read::Verified { admitted, .. } = read else {
+        let crate::read::Read::Verified { admitted, .. } = read else {
             panic!("the selected dependency package must admit: {read:?}");
         };
         assert_eq!(admitted.direct_dependencies().len(), 1);

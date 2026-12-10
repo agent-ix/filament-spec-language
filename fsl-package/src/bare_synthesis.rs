@@ -12,7 +12,7 @@ use ix_trace_rs::implements;
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_term::{fault, walk_failure};
-use crate::checked_v2::wire_graph;
+use crate::read::wire_graph;
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::reader_protocol_projection::{BareWalker, ReaderProtocolProjection};
 
@@ -494,7 +494,7 @@ fn parse_objective(term: &CheckedTerm) -> Option<(&str, &str, &CheckedNodeId)> {
 fn malformed(package: &CheckedPackageV2, declaration: &CheckedNodeId) -> BareSelectionFailure {
     use crate::protocol_selection::SlotSelectionFailure;
 
-    let key = crate::checked_v2::wire_graph(package)
+    let key = crate::read::wire_graph(package)
         .ok()
         .and_then(|graph| graph.key(declaration).ok());
     match key {

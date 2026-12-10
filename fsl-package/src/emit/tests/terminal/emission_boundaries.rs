@@ -5,7 +5,7 @@ use super::*;
 
 const MIRROR: &str = "model Mirror = \"example/config-version\";\n";
 
-fn terminal_rows(compiled: &Compiled) -> Vec<crate::checked_v2::ReadTerminal> {
+fn terminal_rows(compiled: &Compiled) -> Vec<crate::read::ReadTerminal> {
     read_terminals(&admit(compiled)).expect("the emitted terminal rows read")
 }
 

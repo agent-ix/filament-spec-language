@@ -13,7 +13,7 @@ use super::protocol_reference::clause_argument;
 use super::protocol_terminal::argument as named_argument;
 use super::reachability::{lower_with, Lowered};
 use super::*;
-use crate::checked_v2::V2ReadRefusal;
+use crate::read::V2ReadRefusal;
 use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
 use filament_contract_model::{
     ProtocolCorrelationGroup, ProtocolCorrelationProvenance, ProtocolCorrelationReadError,
@@ -1716,7 +1716,7 @@ fn admitted_config(declarations: &str) -> Value {
             domain_document().to_vec(),
         )
         .expect("a fresh evidence key");
-    crate::checked_v2::read_checked_package_v2(
+    crate::read::read_checked_package_v2(
         emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),

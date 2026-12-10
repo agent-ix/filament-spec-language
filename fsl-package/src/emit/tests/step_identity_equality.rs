@@ -284,7 +284,7 @@ fn a_bare_identity_equality_is_admitted() {
 #[ix_trace_rs::trace("FSpec-TC-2068", "FSpec-FR-322-AC-481")]
 #[test]
 fn a_bare_identity_equality_refuses_another_operation_family() {
-    use crate::checked_v2::V2ReadRefusal;
+    use crate::read::V2ReadRefusal;
     use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
 
     let (emission, document) = emitted(BARE);
@@ -325,7 +325,7 @@ fn a_bare_identity_equality_refuses_another_operation_family() {
 #[ix_trace_rs::trace("FSpec-TC-2068", "FSpec-FR-322-AC-481")]
 #[test]
 fn a_bare_identity_equality_refuses_bytes_and_another_identity_kind() {
-    use crate::checked_v2::V2ReadRefusal;
+    use crate::read::V2ReadRefusal;
     use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
     let clause = r#"temporal Same using T over (view: M::OrderView) clock "model-steps" on origin {
       capture sent: Option<filament::protocol::Message> = filament::protocol::message(OrderFlow::Requested);
@@ -482,7 +482,7 @@ fn with_projected_atom(clause: &str, inspect: impl FnOnce(&crate::ReaderProtocol
         .iter()
         .position(|entry| entry.kind() == Some(crate::checked_views::FormulaOperation::Holds))
         .expect("holds atom");
-    let key = crate::checked_v2::wire_graph(&admitted)
+    let key = crate::read::wire_graph(&admitted)
         .unwrap()
         .key(&clause.declaration)
         .unwrap();

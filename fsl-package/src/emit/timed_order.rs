@@ -220,7 +220,7 @@ impl<'g> Graph<'g> {
             });
         }
         let rank =
-            crate::checked_v2::ClockComparison::from_wire(text(binding(body, "comparison")?)?)
+            crate::read::ClockComparison::from_wire(text(binding(body, "comparison")?)?)
                 .ok_or(OrderFault::Malformed)? as u64;
         Ok(ClockConstraintOrder::new(
             path,
@@ -645,7 +645,7 @@ fn number(value: u64) -> Token {
 
 fn comparison(term: &CheckedTerm, key: &mut Vec<Token>) -> Result<(), OrderFault> {
     // The comparisons are declared in their rank.
-    let rank = crate::checked_v2::ClockComparison::from_wire(text(term)?)
+    let rank = crate::read::ClockComparison::from_wire(text(term)?)
         .ok_or(OrderFault::Malformed)? as u64;
     key.push(number(rank));
     Ok(())
@@ -745,7 +745,7 @@ mod tests {
     /// The FSpec checked-package V2 proposal directory, materialized from the
     /// published files; the view lives as long as the returned handle.
     fn proposals() -> (tempfile::TempDir, std::path::PathBuf) {
-        let view = crate::checked_v2::tests::fspec_directory();
+        let view = crate::read::tests::fspec_directory();
         let proposals = view.path().join("proposals/checked-package-v2");
         (view, proposals)
     }
@@ -761,7 +761,7 @@ mod tests {
         fixture: &str,
         patch: Option<&Value>,
     ) -> (Vec<CheckedSemanticNodeV2>, Vec<CheckedSourceMapEntry>) {
-        crate::checked_v2::tests::admitted_fixture_graph(fixture, patch)
+        crate::read::tests::admitted_fixture_graph(fixture, patch)
     }
 
     /// A model-correspondence body is not a timed aggregate order-key term.
@@ -1045,7 +1045,7 @@ mod tests {
             let fixture = case["fixture"]
                 .as_str()
                 .unwrap_or("fixtures/positive-timed-clause-nodes.json");
-            let outcome = crate::checked_v2::tests::read_fixture_graph(fixture, case.get("patch"));
+            let outcome = crate::read::tests::read_fixture_graph(fixture, case.get("patch"));
             if case["schema"] == "invalid" && case.get("expected").is_none() {
                 let Err((code, locus)) = outcome else {
                     panic!("{id}: expected a typed refusal");
