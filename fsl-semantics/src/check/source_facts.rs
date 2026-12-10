@@ -456,8 +456,10 @@ impl SourceFactsCell {
                 )
             })
             .collect();
+        // `None` is for no nodes only, and `body` has at least its root: a
+        // body with no node would have nothing to relocate.
         self.with(|facts| facts.rebuild(body, nodes))
-            .expect("a body holds its root node")
+            .unwrap_or_else(|| body.clone())
     }
 
     /// Cut `body` back to the node `root` and the nodes stored before it,
