@@ -4,7 +4,7 @@
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::checked_v2::{read_checked_package_v2, TimedModelNodes};
+use crate::read::{read_checked_package_v2, TimedModelNodes};
 use filament_contract_model::CheckedPackageEvidence;
 use filament_semantic_value::checking::CheckMode;
 
@@ -227,7 +227,7 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
     );
     assert_eq!(
         timed.source.kind,
-        crate::checked_v2::CheckedTimeSourceKind::Dense
+        crate::read::CheckedTimeSourceKind::Dense
     );
     assert!(timed.clock_places.is_empty());
     assert!(timed.resets.is_empty());
@@ -569,7 +569,7 @@ fn a_tick_time_source_emits_its_exact_period_and_operation_anchor() {
     };
     assert_eq!(
         timed.source.kind,
-        crate::checked_v2::CheckedTimeSourceKind::Tick
+        crate::read::CheckedTimeSourceKind::Tick
     );
     assert_eq!(timed.source.period.as_deref(), Some("1/1"));
     assert!(timed.source.operation.is_some());

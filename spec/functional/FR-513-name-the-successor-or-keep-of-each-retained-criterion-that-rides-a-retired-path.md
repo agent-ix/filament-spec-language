@@ -33,7 +33,7 @@ criteria whose only tests ride on the native, composed or protocol-artifact
 paths. This requirement gives each of the criteria below one disposition:
 **Successor** (new criteria here or an existing spine criterion, with its test)
 or **Keep until green** (the legacy code and test stay until the named
-successor is green, as FR-499's rows state; there is no permanent keep). No criterion is dropped.
+successor is green, as FR-499's rows state; there is no permanent keep). Criteria retired by an accepted architecture decision are recorded separately below.
 
 ## Behavior
 
@@ -52,12 +52,12 @@ successor is green, as FR-499's rows state; there is no permanent keep). No crit
 | FR-046-AC-7 | Successor | FR-513-AC-6. |
 | FR-046-AC-8 | Successor | FR-513-AC-7. |
 | FR-056-AC-8 | Successor | FR-513-AC-8. |
-| FR-050-AC-2, AC-3 | Successor (emission and code table) and Keep until green (legacy reader) | Emission: FR-513-AC-9. Code vocabulary: FR-513-AC-17 owns all `v2.header.*` and `v2.binding.*` strings; the legacy `Refusal::code` delegates to that table. The legacy reader and its `Refusal::code` are deleted (QSL-1808; filament-protocol stopped matching on them in QSL-1501). |
+| FR-050-AC-2, AC-3 | Successor (emission and code table) and Keep until green (legacy reader) | Emission: FR-513-AC-9. The legacy reader and its `Refusal::code` are deleted (QSL-1808; filament-protocol stopped matching on them in QSL-1501). |
 | FR-050-AC-5 | Successor | FR-513-AC-10. |
 | FR-054-AC-1 to AC-4 | Successor (derived relation) and Keep until green (`/3` reader) | Derived relation: FR-513-AC-11. `protocol_artifact::v3` and TC-143 are deleted (QSL-1808) behind the green derived-relation tests; the checked-package reader refuses a `filament.checked-package` version other than `v2`. |
 | FR-048-AC-4 | Successor | FR-513-AC-12. |
 | FR-048-AC-9 | Successor | FR-513-AC-13. |
-| FR-049-AC-2, AC-5 | Successor (spine admission and versioned kind vocabulary) and Keep until green (legacy wire API) | Admission: FR-513-AC-14. The exact `ArtifactKind::{Population, Window}` and `BindingKind::{Population, Window, Clock}` spellings are owned by `fsl_package::protocol_artifact_v1` (FR-513-AC-16); the legacy root wire enums delegate these spellings to that API. The compatibility wire API and TC-136 remain until QSL-1501 repoints filament-protocol. |
+| FR-049-AC-2, AC-5 | Successor (spine admission) | Admission: FR-513-AC-14. The unused `protocol_artifact_v1` vocabulary had no consumer and is retired under ADR-043/QSL-4441. |
 
 ## Acceptance Criteria
 
@@ -77,9 +77,14 @@ successor is green, as FR-499's rows state; there is no permanent keep). No crit
 | FR-513-AC-12 | In a choice or repeat guard, a `visible` atom that the owner cannot causally see (a binder of another branch, a success-only effect binder, a value owned by another role) refuses at S3 with the FR-218 visible-entry typed cause, also when it appears only in an operand a short-circuit would skip. A same-spelled name of another owner is not a visible-entry case: if its binder is simultaneously active, the later binder refuses `ambiguous_declaration`/`ambiguous-name` at that binder, naming the earlier active binder (FR-113); disjoint or ended binder scopes may reuse a name. A guard that reads a name bound only in another protocol refuses `missing_declaration`/`missing-name` at the read as an out-of-scope read (FR-218-AC-17, AC-18), except that such a name in an operand a literal `true or` or `false and` skips refuses `ill_typed` (FR-013-AC-3). | Test (TC-1308) |
 | FR-513-AC-13 | The emitted package of a protocol unit is read by Contract IR's reader independently of FSL and admitted; changing the source identity, the domain-package identity or the result identity, or re-serialising the bytes non-canonically, is refused by the reader. | Test (TC-1308) |
 | FR-513-AC-14 | FR-106 admission refuses a duplicate, surplus, foreign or wrong-type member of a snapshot or population, keeps population, window and clock inputs distinct, refuses a duplicate storage key, and admits distinct observation occurrences of one observation under their complete observation, model, universe, object-type and object identity; evaluation of a dereference to a target absent from a complete population is `undefined` with reason `absent-key`, and to a target of an unavailable membership or closure is the incomplete unavailable outcome (FR-049-AC-5). | Test (TC-1308) |
-| FR-513-AC-15 | `quire matrix` lists FR-050-AC-2, AC-3, FR-054-AC-1 to AC-4, FR-049-AC-2 and AC-5, and FR-513-AC-17 each with a tagged test in a checked-package, evaluation or replay crate (`fsl-package`, `fsl-eval`, `fsl-replay`); the compiled-protocol readers and their tests are deleted (QSL-1808), so no retained criterion rides a deleted path and none is untagged. | Test (TC-1308) |
-| FR-513-AC-16 | The versioned `fsl_package::protocol_artifact_v1` API serializes and deserializes exactly `ArtifactKind::{Population, Window}` as `population` and `window`, and `BindingKind::{Population, Window, Clock}` as `population`, `window` and `clock`; each kind round-trips to the same variant, every other string is refused, and the legacy root wire enums serialize the overlapping values from this API. | Test (TC-136) |
-| FR-513-AC-17 | The versioned `fsl_package::protocol_artifact_v2::RefusalCode` table owns every exact `v2.header.*` and `v2.binding.*` spelling. The legacy v2 reader, its `Refusal::code` and the other `v2.*` code families are deleted (QSL-1808; QSL-1501 repointed filament-protocol). | Test (TC-1308) |
+| FR-513-AC-15 | `quire matrix` lists FR-050-AC-2, AC-3, FR-054-AC-1 to AC-4, and FR-049-AC-2 and AC-5 each with a tagged test in a checked-package, evaluation or replay crate (`fsl-package`, `fsl-eval`, `fsl-replay`); the compiled-protocol readers and their tests are deleted (QSL-1808), so no retained criterion rides a deleted path and none is untagged. | Test (TC-1308) |
+
+## Retired criteria
+
+| ID | Disposition | Reason |
+| -- | -- | -- |
+| FR-513-AC-16 | Retired with ADR-043 (QSL-4441) | No producer, reader or consumer uses the unused `protocol_artifact_v1` module; its two integration tests are deleted with the API. |
+| FR-513-AC-17 | Retired with ADR-043 (QSL-4441) | No producer, reader or consumer uses the unused `protocol_artifact_v2` code table; its integration test is deleted with the API. |
 
 ## Dependencies
 

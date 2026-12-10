@@ -29,7 +29,7 @@ use fsl_semantics::value::Member;
 use ix_trace_rs::string_edge;
 
 use crate::checked::CheckedPackage;
-use crate::checked_v2::wire_graph;
+use crate::read::wire_graph;
 
 /// Why a protocol node could not be read into the occurrence schema.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]

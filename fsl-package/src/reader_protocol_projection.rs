@@ -516,7 +516,7 @@ impl ReaderProtocolProjection {
                         && row.role == filament_contract_model::CheckedOccurrenceRole::Expression
                 }) {
                     for region in &row.regions {
-                        let region = crate::checked_v2::source_region(region).map_err(|_| {
+                        let region = crate::read::source_region(region).map_err(|_| {
                             crate::occurrence_source::OccurrenceSourceRefusal::MissingRegion
                         })?;
                         if region.source() != declaration.source()
@@ -1234,19 +1234,19 @@ pub(crate) fn project_package(
     dependencies: &[(&CheckedPackageV2, &crate::Emission)],
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
-    use crate::checked_v2::EvaluationWitnessSupplier;
+    use crate::read::EvaluationWitnessSupplier;
     let mut index = source_index(admitted, emission, identities, budget)?;
     for (admitted, emission) in dependencies {
-        let supplied = crate::checked_v2::SourceWitnessSupplier::new(emission)
+        let supplied = crate::read::SourceWitnessSupplier::new(emission)
             .supply(admitted, budget)
             .map_err(|failure| match failure {
-                crate::checked_v2::WitnessSupplyFailure::Exhausted(native) => {
+                crate::read::WitnessSupplyFailure::Exhausted(native) => {
                     PackageRefusal::Exhausted((*native).into())
                 }
-                crate::checked_v2::WitnessSupplyFailure::Rows(rows) => {
+                crate::read::WitnessSupplyFailure::Rows(rows) => {
                     PackageRefusal::Exhausted(rows.into())
                 }
-                crate::checked_v2::WitnessSupplyFailure::Fault => {
+                crate::read::WitnessSupplyFailure::Fault => {
                     PackageRefusal::Fault(fault("dependency-emission-witness-is-admitted"))
                 }
             })?;
@@ -1536,7 +1536,7 @@ impl<'wire> WireIndex<'wire> {
         admitted: &'wire CheckedPackageV2,
         projections: std::borrow::Cow<'wire, ExactProjections>,
     ) -> Result<Self, InternalFault> {
-        let graph = crate::checked_v2::wire_graph(admitted)
+        let graph = crate::read::wire_graph(admitted)
             .map_err(|_| fault("reader-protocol-graph-has-structural-keys"))?;
         Self::from_graph(equality, identities, admitted, projections, graph, None)
             .map_err(|_| fault("reader-protocol-graph-has-structural-keys"))
@@ -1552,7 +1552,7 @@ impl<'wire> WireIndex<'wire> {
         projections: std::borrow::Cow<'wire, ExactProjections>,
         budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
     ) -> Result<Self, crate::wire_id::WireGraphPreparationError> {
-        let graph = crate::checked_v2::wire_graph_with(admitted, budget)?;
+        let graph = crate::read::wire_graph_with(admitted, budget)?;
         Self::from_graph(
             equality,
             identities,
@@ -6493,7 +6493,7 @@ pub(crate) fn node_value_type(
             ))
     {
         let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
-        return crate::checked_v2::decimal_range_type_using(
+        return crate::read::decimal_range_type_using(
             index.admitted,
             declaration,
             index.preparation,
@@ -6509,7 +6509,7 @@ pub(crate) fn node_value_type(
         // nested in an option, collection, tuple, record or map is refused
         // like the sibling scalar forms.
         let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
-        return crate::checked_v2::float_rounding_type_using(
+        return crate::read::float_rounding_type_using(
             index.admitted,
             declaration,
             index.preparation,
@@ -6562,7 +6562,7 @@ pub(crate) fn node_value_type(
         }
         Some(CheckedNodeKind::ScalarType(ScalarTypeForm::CompoundUnit)) if unresolved => {
             let unit_node = scalar_at.ok_or(TypeError::Unsupported)?;
-            let unit = crate::checked_v2::compound_unit_using(
+            let unit = crate::read::compound_unit_using(
                 index.admitted,
                 unit_node,
                 index.graph,
@@ -6872,11 +6872,7 @@ pub(crate) fn declared_value_type(
             text_bounds_type(index, leaf)?
         }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::DecimalRange)) => {
-            crate::checked_v2::decimal_range_type_using(
-                index.admitted,
-                &leaf.node_id,
-                index.preparation,
-            )?
+            crate::read::decimal_range_type_using(index.admitted, &leaf.node_id, index.preparation)?
         }
         // Bounds no layer took are a map's.
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::CollectionBounds)) => {
@@ -6891,7 +6887,7 @@ pub(crate) fn declared_value_type(
                 .ok_or_else(|| fault("reader-unit-has-exact-identity"))?,
         ),
         Some(CheckedNodeKind::ScalarType(ScalarTypeForm::CompoundUnit)) => ValueType::Quantity(
-            crate::checked_v2::compound_unit_using(
+            crate::read::compound_unit_using(
                 index.admitted,
                 &leaf.node_id,
                 index.graph,
@@ -7587,8 +7583,7 @@ fn literal_value_using(
             let scale = u32::try_from(scale).ok()?;
             let decimal = filament_exact::Decimal::new(coefficient, scale);
             let ValueType::Decimal(ref domain) =
-                crate::checked_v2::decimal_range_type_using(index.admitted, type_id, preparation)
-                    .ok()?
+                crate::read::decimal_range_type_using(index.admitted, type_id, preparation).ok()?
             else {
                 return None;
             };
@@ -8058,7 +8053,7 @@ mod order_tests {
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8079,7 +8074,7 @@ mod order_tests {
             .unwrap();
         let names = admitted.temporal_clause_names().unwrap();
         assert_eq!(names.len(), 2);
-        let graph = crate::checked_v2::wire_graph(&admitted).unwrap();
+        let graph = crate::read::wire_graph(&admitted).unwrap();
         let mut regions = Vec::new();
         for name in names {
             let claim = OccurrenceKey::new(
@@ -8125,7 +8120,7 @@ mod order_tests {
                     .unwrap();
                 assert_eq!(
                     region,
-                    crate::checked_v2::source_region(&expected.region).unwrap()
+                    crate::read::source_region(&expected.region).unwrap()
                 );
                 assert_eq!(
                     projection.nodes[projection.root()]
@@ -8194,7 +8189,7 @@ mod order_tests {
                 assert_eq!(formula_row.application, *formula.node);
                 assert_eq!(
                     whole,
-                    crate::checked_v2::source_region(&formula_row.region).unwrap()
+                    crate::read::source_region(&formula_row.region).unwrap()
                 );
                 assert!(text[usize::try_from(whole.start()).unwrap()
                     ..usize::try_from(whole.end()).unwrap()]
@@ -8241,7 +8236,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8261,7 +8256,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             )
             .unwrap();
         let name = &admitted.temporal_clause_names().unwrap()[0];
-        let graph = crate::checked_v2::wire_graph(&admitted).unwrap();
+        let graph = crate::read::wire_graph(&admitted).unwrap();
         let claim = OccurrenceKey::new(
             graph.key(&name.declaration).unwrap(),
             filament_exact::Origin::new(filament_exact::Role::new("claim"), name.occurrence),
@@ -8408,7 +8403,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             &evidence,
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8432,7 +8427,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             .iter()
             .position(|entry| entry.kind() == Some(crate::checked_views::FormulaOperation::Holds))
             .unwrap();
-        let key = crate::checked_v2::wire_graph(&admitted)
+        let key = crate::read::wire_graph(&admitted)
             .unwrap()
             .key(clause)
             .unwrap();
@@ -8594,7 +8589,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = crate::emit(&checked, &request).unwrap();
         let package = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8644,7 +8639,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = crate::emit(&checked, &request).unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8796,7 +8791,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             serde_json::json!(["18446744073709551616"]);
         let package = match filament_contract_model::read_checked_package(
             &serde_json::to_vec(&wire).unwrap(),
-            crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,

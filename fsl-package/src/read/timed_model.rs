@@ -1470,7 +1470,7 @@ mod intake_proofs {
 
     /// The admitted graph nodes of the published fixture `fixture`.
     fn fixture_nodes(fixture: &str) -> Vec<CheckedSemanticNodeV2> {
-        crate::checked_v2::tests::admitted_fixture_graph(fixture, None).0
+        crate::read::tests::admitted_fixture_graph(fixture, None).0
     }
 
     /// FSpec FR-322-AC-261, FR-322-AC-266 (TC-367 CK-32): the clause

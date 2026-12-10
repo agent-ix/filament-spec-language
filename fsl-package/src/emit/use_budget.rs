@@ -2,7 +2,7 @@
 //! The single caller-owned allowance of one consuming-use emission.
 
 use filament_contract_model::{
-    CheckedNodeId, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+    CheckedNodeId, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
 };
 use filament_exact::Cancel;
 use fsl_semantics::check::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
@@ -10,18 +10,7 @@ use ix_trace_rs::implements;
 
 use super::use_locations::UseProducerBudget;
 use super::{EmitLimits, EmitRefusal};
-
-/// One source preparation and its later emissions share this original owner.
-/// Repeated emissions continue its cumulative ledger prefix. Their native limits
-/// and explicit cancellation handle must match this operation; output byte
-/// limits remain per emission. Source-only checking needs no emission owner.
-pub struct UseEmissionBudget {
-    ledger: NativeJoinBudget,
-    cancel: Cancel,
-    first_denial: Option<SourceUseLocus>,
-    prepared_graph: Option<fsl_semantics::check::SourceUseIdentity>,
-    retention_grant: Option<std::sync::Arc<std::sync::Mutex<UseEmissionBudget>>>,
-}
+use crate::UseEmissionBudget;
 
 impl UseEmissionBudget {
     pub(crate) fn cancel(&self) -> Cancel {
@@ -48,22 +37,6 @@ impl UseEmissionBudget {
         crate::native_row::items(&mut self.ledger, native_locus(locus), count)
             .map_err(|error| self.denied(error, locus))?;
         self.poll()
-    }
-
-    #[implements("FR-531-AC-68")]
-    /// Create the caller's original allowance and share its cancellation identity.
-    /// This owner is created before source capture and moved into prepared linking.
-    pub fn new(limits: EmitLimits, cancel: &Cancel) -> Self {
-        Self {
-            ledger: NativeJoinBudget::new(
-                limits.use_location_work_units,
-                limits.use_location_storage,
-            ),
-            cancel: cancel.clone(),
-            first_denial: None,
-            prepared_graph: None,
-            retention_grant: None,
-        }
     }
 
     /// Check original forms and admit their sparse authored interval captures.

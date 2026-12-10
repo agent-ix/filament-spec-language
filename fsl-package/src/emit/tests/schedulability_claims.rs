@@ -700,7 +700,7 @@ fn mixed_unit() -> String {
 #[test]
 fn the_schedulability_lookup_resolves_its_triple_and_takes_only_its_own_form() {
     use super::state_graph_claim::{admit, claim_of, compile, key as node_key};
-    use crate::checked_v2::{
+    use crate::read::{
         clause_roots, resolve_clause_root, resolve_schedulability_root, resolve_state_graph_root,
         schedulability_roots, state_graph_roots, ClauseRootUnresolved,
     };

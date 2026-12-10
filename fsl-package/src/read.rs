@@ -13,9 +13,8 @@ use std::sync::Arc;
 
 use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadLimits, CheckedPackageRefusal,
-    CheckedPackageRefusalCode, CheckedPackageV2, CheckedSourceMapEntry, CheckedSourceRef,
-    CheckedSourceRegion, CHECKED_PACKAGE_V2,
+    CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageRefusalCode, CheckedPackageV2,
+    CheckedSourceMapEntry, CheckedSourceRef, CheckedSourceRegion,
 };
 
 use crate::wire_id::{WireGraph, WireIdError};
@@ -32,8 +31,13 @@ use fsl_foundation::{Setting, SettingLimits, DEFAULT_I2_READ_STORAGE_BYTES};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage, LibraryRefusal};
 use fsl_semantics::model::intake::ModelPackageInput;
 
+pub use crate::base::{SourceMapDefect, UnsupportedWire, V2ReadRefusal};
+pub(crate) use crate::V2ReadLimits;
+
 use crate::checked::{CheckedPackage, EmitLimits};
-use crate::emit::{emit, Emission, EmitRefusal, TemporalClockSelection};
+use crate::emit::Emission;
+use crate::EmitRefusal;
+use crate::TemporalClockSelection;
 use filament_exact::{NodeKey, Origin, Role};
 
 mod clause_root;
@@ -138,338 +142,6 @@ pub(crate) fn read_v2(
         Err(StageFailure::Cancelled(cause)) => Read::Cancelled(cause),
         Err(StageFailure::Fault(fault)) => Read::Fault(fault),
     }
-}
-
-/// Every ceiling of one `read_checked_package_v2` call (see the module
-/// doc's "Ceilings" section). Each field is used exactly as the caller
-/// supplies it: an implementation ceiling is not a domain bound (NFR-001).
-/// There is no depth ceiling (FR-264). Every field is named by its `i2.*`
-/// setting (FR-255). The type has no `Default`: the
-/// native-join storage ceiling is the caller's to state (FR-531, FR-358), so
-/// [`Self::bounded`] takes it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct V2ReadLimits {
-    /// Offered bytes, checked here and handed to IR as its `bytes`
-    /// (`i2.input_bytes`). Defaults to 16 MiB.
-    pub artifact_bytes: usize,
-    /// IR's semantic-graph node ceiling (`i2.nodes`).
-    pub nodes: u64,
-    /// IR's graph dependency-edge ceiling (`i2.edges`).
-    pub edges: u64,
-    /// IR's combined semantic-occurrence and source-map-entry ceiling
-    /// (`i2.occurrences`).
-    pub occurrences: u64,
-    /// IR's diagnostic-entry ceiling (`i2.diagnostics`).
-    pub diagnostics: u64,
-    /// IR's semantic-term validation-visit ceiling (`i2.work_units`). The
-    /// native identity joins of one pass share this as their work ceiling.
-    pub work: u64,
-    /// The logical-storage ceiling the native identity joins of one pass
-    /// share (FR-358): owned containers, rows, keys, handles and copied
-    /// bytes, not allocator bytes and not [`Self::artifact_bytes`]. It is
-    /// required and raised by `i2.native_join_storage`.
-    pub storage: u64,
-    /// Heap bytes requested by strict V2 reads (`i2.read_storage_bytes`).
-    /// Defaults to the published 16 MiB when an outer caller uses
-    /// [`Self::bounded`].
-    pub read_storage_bytes: u64,
-}
-
-/// The finite work and logical-storage ceilings of one pass of native
-/// identity joins (FR-358), for an outer entry that owns no reader limits.
-/// The type has no `Default`: every constructor states both ceilings.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NativeJoinLimits {
-    /// Native inspection and validation steps.
-    pub work: u64,
-    /// Logical ownership units: containers, rows, keys, handles and copied
-    /// bytes.
-    pub storage: u64,
-}
-
-impl NativeJoinLimits {
-    /// The original configured ceilings of the caller's budget, including
-    /// charges admitted before the current join.
-    #[must_use]
-    pub fn from_budget(budget: &filament_contract_model::NativeJoinBudget) -> Self {
-        Self::new(budget.work_limit(), budget.storage_limit())
-    }
-
-    /// Map an exhausted native join using this pass's original ceilings and
-    /// the budget's first unpaid charge. A bound retained by the owner refusal
-    /// remains authoritative.
-    /// Returns `None` for a non-budget error or a budget without a recorded
-    /// unpaid charge. `native` and `budget` must come from the same pass.
-    pub fn refusal(
-        self,
-        native: impl Into<crate::NativeJoinFailure>,
-        budget: &filament_contract_model::NativeJoinBudget,
-    ) -> Option<crate::NativeJoinLimitError> {
-        let native = native.into();
-        let setting = native.setting()?;
-        let unpaid = budget.first_unpaid()?;
-        let (bound, consumed) = match unpaid.kind {
-            filament_contract_model::NativeJoinChargeKind::Work => {
-                (self.work, budget.consumed().work)
-            }
-            filament_contract_model::NativeJoinChargeKind::Storage => {
-                (self.storage, budget.consumed().storage)
-            }
-        };
-        let bound = match native.native() {
-            crate::NativeJoinFailure::Projection(error) => error.configured_bound.unwrap_or(bound),
-            crate::NativeJoinFailure::Rows(error) => error.configured_bound().unwrap_or(bound),
-            crate::NativeJoinFailure::Equality(_)
-            | crate::NativeJoinFailure::Limit(_)
-            | crate::NativeJoinFailure::SourceEnum(_)
-            | crate::NativeJoinFailure::UnitDefinitions { .. }
-            | crate::NativeJoinFailure::PopulationCatalog { .. } => bound,
-        };
-        let actual = u128::from(consumed).saturating_add(unpaid.amount);
-        Some(crate::NativeJoinLimitError {
-            native,
-            limit: fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, actual),
-        })
-    }
-
-    /// Limits of `work` steps and `storage` units.
-    #[must_use]
-    pub const fn new(work: u64, storage: u64) -> Self {
-        Self { work, storage }
-    }
-
-    /// A new budget of these limits for one pass. The pass entry calls this
-    /// once and threads the same budget through every join (FR-358).
-    #[must_use]
-    pub fn budget(self) -> filament_contract_model::NativeJoinBudget {
-        filament_contract_model::NativeJoinBudget::new(self.work, self.storage)
-    }
-}
-
-impl V2ReadLimits {
-    /// The reader's ceilings at IR's bounded reader limits and 16 MiB of
-    /// input, with the caller's native-join `storage` ceiling.
-    #[must_use]
-    pub fn bounded(storage: u64) -> Self {
-        let ir = CheckedPackageReadLimits::bounded();
-        Self {
-            artifact_bytes: 16_777_216,
-            nodes: ir.nodes,
-            edges: ir.edges,
-            occurrences: ir.occurrences,
-            diagnostics: ir.diagnostics,
-            work: ir.work,
-            storage,
-            read_storage_bytes: DEFAULT_I2_READ_STORAGE_BYTES,
-        }
-    }
-
-    /// Explicit finite limits for a fixture: IR's bounded reader limits and a
-    /// native-join storage ceiling of 2^24 logical units. Public only under
-    /// `test-support` (and in this crate's tests); a production entry states
-    /// its own ceilings through [`Self::bounded`].
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn fixture() -> Self {
-        Self::bounded(1 << 24)
-    }
-
-    /// The native-join limits of a pass over a package read under these
-    /// limits: [`Self::work`] and [`Self::storage`] (FR-358).
-    #[must_use]
-    pub const fn native_join_limits(&self) -> NativeJoinLimits {
-        NativeJoinLimits::new(self.work, self.storage)
-    }
-
-    /// The native-join and strict-read budget of a pass over a package read
-    /// under these limits; every join and read charge shares this value.
-    #[must_use]
-    #[implements("FR-255-AC-51")]
-    pub fn native_join_budget(&self) -> filament_contract_model::NativeJoinBudget {
-        self.native_join_limits()
-            .budget()
-            .with_read_storage_limit(self.read_storage_bytes)
-    }
-
-    /// These limits with the native-join storage ceiling set to `bound`.
-    #[must_use]
-    pub const fn with_storage(mut self, bound: u64) -> Self {
-        self.storage = bound;
-        self
-    }
-
-    /// These limits with `i2.read_storage_bytes` set to `bound`.
-    #[implements("FR-255-AC-51")]
-    #[must_use]
-    pub const fn with_read_storage_bytes(mut self, bound: u64) -> Self {
-        self.read_storage_bytes = bound;
-        self
-    }
-
-    /// These limits with `i2.input_bytes` set to `bound`.
-    #[must_use]
-    pub const fn with_artifact_bytes(mut self, bound: usize) -> Self {
-        self.artifact_bytes = bound;
-        self
-    }
-
-    /// These limits with `i2.nodes` set to `bound`.
-    #[must_use]
-    pub const fn with_nodes(mut self, bound: u64) -> Self {
-        self.nodes = bound;
-        self
-    }
-
-    /// These limits with `i2.edges` set to `bound`.
-    #[must_use]
-    pub const fn with_edges(mut self, bound: u64) -> Self {
-        self.edges = bound;
-        self
-    }
-
-    /// These limits with `i2.occurrences` set to `bound`.
-    #[must_use]
-    pub const fn with_occurrences(mut self, bound: u64) -> Self {
-        self.occurrences = bound;
-        self
-    }
-
-    /// These limits with `i2.diagnostics` set to `bound`.
-    #[must_use]
-    pub const fn with_diagnostics(mut self, bound: u64) -> Self {
-        self.diagnostics = bound;
-        self
-    }
-
-    /// These limits with `i2.work_units` set to `bound`.
-    #[must_use]
-    pub const fn with_work(mut self, bound: u64) -> Self {
-        self.work = bound;
-        self
-    }
-
-    /// The ceilings IR's reader receives: every field passed through
-    /// unchanged.
-    #[must_use]
-    pub fn for_ir(self) -> CheckedPackageReadLimits {
-        CheckedPackageReadLimits {
-            bytes: u64::try_from(self.artifact_bytes).unwrap_or(u64::MAX),
-            nodes: self.nodes,
-            edges: self.edges,
-            occurrences: self.occurrences,
-            diagnostics: self.diagnostics,
-            work: self.work,
-        }
-    }
-}
-
-/// ADR-013 O-22: IR refused the artifact's contract version.
-/// `unknown_wire`/`unsupported-wire`, naming the version IR read and the one
-/// this reader admits.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UnsupportedWire {
-    /// The `contract_version` IR read.
-    pub actual: Box<str>,
-}
-
-impl CatalogCoded for UnsupportedWire {
-    fn catalog_code(&self) -> CatalogCode {
-        CatalogCode::new("unknown_wire", "unsupported-wire")
-    }
-
-    /// The catalog row's payload: the actual selected wire and the expected
-    /// one (FR-096).
-    fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
-        Some(BTreeMap::from([
-            ("actual", self.actual.to_string()),
-            ("expected", CHECKED_PACKAGE_V2.to_owned()),
-        ]))
-    }
-}
-
-/// Why the reader could not admit the offered bytes (ADR-011 §4). Distinct
-/// from a [`LimitExceeded`]: a refusal names a defect in the input, never a
-/// resource ceiling (FR-322-AC-9).
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum V2ReadRefusal {
-    /// IR refused the contract version (ADR-013 O-22), located at the
-    /// artifact's `/contract_version`.
-    #[error("unsupported contract version {:?}", wire.actual)]
-    UnsupportedVersion {
-        /// The version IR read.
-        wire: UnsupportedWire,
-        /// `Locus::Artifact` at IR's pointer, `/contract_version`.
-        locus: Box<Locus>,
-    },
-    /// Strict checked-package admission refused the wire, carrying the shared
-    /// closed refusal code, the pointer of the value it refused, and (where
-    /// IR determined one) the paired cause tag and offending node key.
-    /// Covers envelope-shape, canonical-form, semantic-graph
-    /// and lock refusals -- every I04 refusal this slice does not classify
-    /// more specifically than IR itself already does. `malformed_wire`,
-    /// `duplicate_member` and `unknown_member`
-    /// all name defects in the wire's own envelope shape and share
-    /// `Code::InvalidPackage`; `noncanonical_wire` is the native catalog's
-    /// own code (FSpec FR-271) and maps to `Code::NoncanonicalWire`. This
-    /// crate does not mirror IR's own closed refusal-code vocabulary with a
-    /// duplicate set of variants (team decision, no-copy rule).
-    #[error("checked-package/v2 wire refused ({refusal:?})")]
-    Envelope {
-        /// Shared reader refusal, including FSL's plan-candidate type rule.
-        /// Boxed: this refusal is the largest payload, and
-        /// every read's `Result` carries this type.
-        refusal: Box<CheckedPackageRefusal>,
-        /// `Locus::Artifact` at IR's pointer; `None` when IR refused the
-        /// bytes at no value (malformed JSON, non-canonical bytes).
-        locus: Option<Box<Locus>>,
-    },
-    /// `library` refused the structural import view derived from an admitted
-    /// package's declaration names and node identities.
-    /// Boxed: `LibraryRefusal` is the largest refusal, and every read's
-    /// `Result` carries this type.
-    #[error(transparent)]
-    Structural(Box<LibraryRefusal>),
-    /// The admitted wire claims a different name from the source manifest.
-    #[error("checked package name {actual:?} differs from selected library {expected}")]
-    IdentityMismatch {
-        /// The library identity requested by the import.
-        expected: LibraryName,
-        /// The name carried by the admitted wire.
-        actual: Box<str>,
-        /// The FR-001 artifact locus of the package name that disagreed.
-        locus: Box<Locus>,
-    },
-    /// An admitted wire's `source_map` did not convert into the package
-    /// source map (ADR-013 O-12). IR's reader has already validated the
-    /// map, so this names a disagreement between IR's admission and this
-    /// crate's own provenance types, not a second admission decision.
-    #[error("source map conversion failed: {0}")]
-    SourceMap(#[from] SourceMapDefect),
-    /// A broken invariant between IR's reader and this one (ADR-013 T-4):
-    /// IR reported a pointer that is not RFC 6901 text.
-    #[error("internal fault: {} broke {}", .0.stage(), .0.invariant())]
-    Fault(InternalFault),
-    /// The host refused storage the strict reader had already admitted; this
-    /// is a tool failure, not a defect or limit of the package.
-    #[error(
-        "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
-        .0.stage,
-        .0.requested,
-        .0.consumed
-    )]
-    HostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
-}
-
-/// Why an admitted wire's `source_map` did not convert into a
-/// [`PackageSourceMap`].
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum SourceMapDefect {
-    /// An admitted source-map node id could not become a structural key.
-    #[error("source-map node id is not a structural key")]
-    NodeId,
-    /// A region, its source reference or the map itself refused.
-    #[error(transparent)]
-    Provenance(#[from] InvalidProvenance),
 }
 
 pub(crate) fn raw_source_ref(source: &CheckedSourceRef) -> Result<RawSourceRef, SourceMapDefect> {
@@ -1189,14 +861,14 @@ impl ImportViewRefusal {
 /// lock. The authority for a library is its source compile (ADR-015 D-1);
 /// this read only turns the emitted bytes into the view E3 resolves
 /// against, through the one verified-binding path (ADR-011 §4).
-pub fn read_import_view(
+pub(crate) fn read_import_view_from_closure(
     package: &CheckedPackage,
     emission: &Emission,
     identity: LibraryName,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     admitted: &mut AdmittedPackages,
     limits: V2ReadLimits,
-    emit: EmitLimits,
+    emissions: &BTreeMap<LibraryName, Emission>,
 ) -> Result<ImportView, ImportViewRefusal> {
     let mut held = BTreeMap::new();
     hold_closure(package, &mut held);
@@ -1205,48 +877,13 @@ pub fn read_import_view(
         domain_packages,
         admitted: std::mem::take(&mut admitted.0),
         limits,
-        emit,
+        emissions,
     };
     let read = reader.read_emitted(package, emission, identity.clone());
     admitted.0 = reader.admitted;
     let read = read?;
     admitted.0.insert(identity, Arc::clone(&read.admitted));
     Ok(read.package)
-}
-
-/// Emit `package`, admit those bytes and its dependency closure through the
-/// I2 reader, and retain the successful read for evaluator use.
-pub fn read_evaluation_package<'package>(
-    package: &'package CheckedPackage,
-    identity: LibraryName,
-    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
-    limits: V2ReadLimits,
-    emit: EmitLimits,
-) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
-    // A package that carries its original prepared source owner is emitted by
-    // an explicit independent operation: this read supplies its own owner under
-    // `emit`, borrows the retained captures and pays its own traversal.
-    let emitted = if package.has_original_source_operation() {
-        let mut owner = crate::UseEmissionBudget::new(emit, &filament_exact::Cancel::new());
-        package
-            .source_emission_operation(&mut owner)
-            .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(emit)))
-    } else {
-        crate::emit(package, &crate::EmitRequest::new(emit))
-    };
-    let emission = emitted.map_err(|refusal| ImportViewRefusal::Emission {
-        package: identity.clone(),
-        refusal: Some(Box::new(refusal)),
-    })?;
-    read_evaluation_emission(
-        package,
-        &emission,
-        identity,
-        domain_packages,
-        limits,
-        emit,
-        SourceWitnessSupplier::new(&emission),
-    )
 }
 
 /// The native identity witness a reader-backed evaluation view projects over
@@ -1350,13 +987,13 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
 /// through the I2 reader, and retain the successful read for evaluator use.
 ///
 /// Refuses [`ImportViewRefusal::Emission`] for an emission that omits a node.
-pub fn read_evaluation_emission<'package>(
+pub(crate) fn read_evaluation_emission<'package>(
     package: &'package CheckedPackage,
     emission: &Emission,
     identity: LibraryName,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: V2ReadLimits,
-    emit: EmitLimits,
+    emissions: &BTreeMap<LibraryName, Emission>,
     witnesses: impl EvaluationWitnessSupplier + 'package,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
     let mut held = BTreeMap::new();
@@ -1366,7 +1003,7 @@ pub fn read_evaluation_emission<'package>(
         domain_packages,
         admitted: BTreeMap::new(),
         limits,
-        emit,
+        emissions,
     };
     let read = reader.read_emitted(package, emission, identity.clone())?;
     let mut closure = reader.admitted;
@@ -1657,7 +1294,7 @@ impl AdmittedPackageRead<'_> {
             let Some(keys) = graph.protocol_node_keys(protocol.name()) else {
                 continue;
             };
-            for body in crate::emit::protocol_locations::slot_bodies(protocol) {
+            for body in crate::protocol_selection::slot_bodies(protocol) {
                 let location = body.root().location();
                 let (Some(origin), Some(root)) = (
                     crate::protocol_selection::slot_origin(body),
@@ -1734,11 +1371,11 @@ impl AdmittedPackages {
 /// `package`'s `dependency_selections`, each read as [`read_import_view`]
 /// reads it under `limits`, with the supplied `domain_packages`: for a caller
 /// that reads `package`'s own bytes itself.
-pub fn supply_closure(
+pub(crate) fn supply_closure(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: V2ReadLimits,
-    emit: EmitLimits,
+    emissions: &BTreeMap<LibraryName, Emission>,
     evidence: &mut CheckedPackageEvidence,
 ) -> Result<(), ImportViewRefusal> {
     let mut held = BTreeMap::new();
@@ -1748,7 +1385,7 @@ pub fn supply_closure(
         domain_packages,
         admitted: BTreeMap::new(),
         limits,
-        emit,
+        emissions,
     }
     .supply(package, evidence)
 }
@@ -1779,35 +1416,10 @@ struct ClosureReader<'p> {
     domain_packages: &'p fsl_semantics::model::intake::ModelPackageInput,
     admitted: BTreeMap<LibraryName, Arc<CheckedPackageV2>>,
     limits: V2ReadLimits,
-    emit: EmitLimits,
+    emissions: &'p BTreeMap<LibraryName, Emission>,
 }
 
 impl ClosureReader<'_> {
-    /// `package` read under `identity` from the emission it was linked at,
-    /// emitted when none was, with its closure's admitted packages supplied
-    /// first.
-    fn read(
-        &mut self,
-        package: &CheckedPackage,
-        linked: Option<&Emission>,
-        identity: LibraryName,
-    ) -> Result<V2Read, ImportViewRefusal> {
-        let fresh;
-        let emission = match linked {
-            Some(emission) => emission,
-            None => {
-                fresh = emit(package, &crate::EmitRequest::new(self.emit)).map_err(|refusal| {
-                    ImportViewRefusal::Emission {
-                        package: identity.clone(),
-                        refusal: Some(Box::new(refusal)),
-                    }
-                })?;
-                &fresh
-            }
-        };
-        self.read_emitted(package, emission, identity)
-    }
-
     /// `package`'s `emission`, read under `identity`, with its closure's
     /// admitted packages supplied first.
     fn read_emitted(
@@ -1885,7 +1497,7 @@ impl ClosureReader<'_> {
             if self.admitted.contains_key(&identity) {
                 continue;
             }
-            let (held, linked) =
+            let (held, _) =
                 *self
                     .held
                     .get(&identity)
@@ -1901,7 +1513,14 @@ impl ClosureReader<'_> {
                 }
                 continue;
             }
-            let read = self.read(held, linked, identity.clone())?;
+            let emission =
+                self.emissions
+                    .get(&identity)
+                    .ok_or_else(|| ImportViewRefusal::Emission {
+                        package: identity.clone(),
+                        refusal: None,
+                    })?;
+            let read = self.read_emitted(held, emission, identity.clone())?;
             self.admitted.insert(identity, read.admitted);
         }
         Ok(())

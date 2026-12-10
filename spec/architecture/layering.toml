@@ -438,7 +438,7 @@ exact_normal = [
 [[module_rules]]
 name = "fsl-package"
 plan = "spec/architecture/package-split.toml"
-upward = 12
+upward = 0
 sideways = 0
 
 [[module_rules]]

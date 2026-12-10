@@ -31,7 +31,7 @@ use fsl_semantics::check::{
 use fsl_semantics::model::domain_package::{DomainPackage, ValueTypeRef};
 use ix_trace_rs::implements;
 
-use crate::checked_v2::wire_graph;
+use crate::read::wire_graph;
 use crate::reader_protocol_projection::{declared_value_type, TypeError, TypeReader};
 use crate::BarePackage;
 

@@ -20,7 +20,7 @@ use fsl_semantics::check::{
     PackageReward, PackageSupport, PackageWeight, PackageWorkload,
 };
 
-use crate::checked_v2::wire_graph;
+use crate::read::wire_graph;
 use crate::BarePackage;
 
 /// The package's `probabilistic` nodes do not read.

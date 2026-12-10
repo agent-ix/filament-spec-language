@@ -164,7 +164,8 @@ impl fsl_foundation::SettingLimits for EmitLimits {
 }
 
 #[cfg(feature = "std")]
-use crate::emit::{Emission, EmitRefusal};
+use crate::emit::Emission;
+use crate::EmitRefusal;
 
 /// S4 in-process checked package (ADR-013 T-1): this package's own checked
 /// declarations (a [`CheckedGraph`], S3's stage output) plus the checked
@@ -227,38 +228,38 @@ use crate::emit::{Emission, EmitRefusal};
 ///
 /// filament:canonical
 pub struct CheckedPackage {
-    graph: Arc<CheckedGraph>,
+    pub(crate) graph: Arc<CheckedGraph>,
     #[cfg(feature = "std")]
-    source_use_owner: Option<Arc<std::sync::Mutex<crate::UseEmissionBudget>>>,
+    pub(crate) source_use_owner: Option<Arc<std::sync::Mutex<crate::UseEmissionBudget>>>,
     /// E4's checked dependency closure: each directly imported package's
     /// own checked package, compiled from its source, by library name
     /// ([`Self::link_with`]). Shared: one
     /// library compile serves every import that reaches it (ADR-015 D-1).
-    dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>>,
+    pub(crate) dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>>,
     /// The resolved library closure (FR-307):
     /// one selection per library identity, over the direct imports and every
     /// dependency's own closure, keyed by the library identity an import
     /// names. [`LibraryName`]'s order is UTF-8 byte order, the order FR-322
     /// writes (ADR-015 D-3).
-    selections: BTreeMap<LibraryName, ResolvedDependency>,
+    pub(crate) selections: BTreeMap<LibraryName, ResolvedDependency>,
     /// Each library of the closure as this package linked it: the emission
     /// that library held at the link. This package's bytes and every closure
     /// handed out with them come from these, so a library emitted again
     /// later changes neither. Keyed as `selections`.
     #[cfg(feature = "std")]
-    dependency_emissions: BTreeMap<LibraryName, Arc<Emission>>,
+    pub(crate) dependency_emissions: BTreeMap<LibraryName, Arc<Emission>>,
     /// Identities named by this unit's imports. Kept separately because a
     /// direct identity may first be reached through another import's lock.
     /// Only `link_with` and the emitter read it, so it exists with `std`.
     #[cfg(feature = "std")]
-    direct_imports: BTreeSet<LibraryName>,
+    pub(crate) direct_imports: BTreeSet<LibraryName>,
     /// This package's latest checked emission, set only by the emitter
     /// ([`Self::remember_emission`]; the bytes stay the emitter's own
     /// output, ADR-013 O-02) so a package reached again, as a dependency or
     /// by another emit, is not emitted again. A successful binding, the one
     /// change a linked package takes, drops it.
     #[cfg(feature = "std")]
-    emission: RwLock<Option<Arc<Emission>>>,
+    pub(crate) emission: RwLock<Option<Arc<Emission>>>,
 }
 
 /// One library identity's selection in a package's resolved closure, and the
@@ -267,10 +268,10 @@ pub struct CheckedPackage {
 pub struct ResolvedDependency {
     /// The selected checked package. One identity must resolve to one
     /// package in the graph, even when reached through a diamond.
-    package: Arc<CheckedPackage>,
+    pub(crate) package: Arc<CheckedPackage>,
     /// How the first dependency path reached this selection: its first hop
     /// and the package that hop imports, which holds the rest of the path.
-    path: DependencyPath,
+    pub(crate) path: DependencyPath,
 }
 
 impl PartialEq for ResolvedDependency {
@@ -307,7 +308,7 @@ impl ResolvedDependency {
 // constructed; the type stays because `ResolvedDependency` is public.
 #[cfg_attr(not(feature = "std"), expect(dead_code))]
 #[derive(Clone)]
-enum DependencyPath {
+pub(crate) enum DependencyPath {
     /// The linking package imports the library itself.
     Direct,
     /// The linking package's import `first` reaches the library through
@@ -619,167 +620,6 @@ impl CheckedPackage {
         }
     }
 
-    /// Link a source graph with the exact owner its emissions run under.
-    /// Source checking without this preparation remains valid for evaluation.
-    /// Later emissions retain this owner's ledger prefix, native work/storage
-    /// limits and cancellation identity. They do not reconstruct its allowance.
-    ///
-    /// # Errors
-    /// Refuses an owner from another original source check.
-    #[cfg(feature = "std")]
-    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
-    pub fn link_prepared(
-        graph: CheckedGraph,
-        mut owner: crate::UseEmissionBudget,
-    ) -> Result<Self, EmitRefusal> {
-        if !owner.prepared_for(&graph) {
-            return Err(EmitRefusal::SourceUseOwnerRequired);
-        }
-        let mut package = Self::link(graph);
-        owner.reserve_source_grant()?;
-        package.source_use_owner = Some(Arc::new(std::sync::Mutex::new(owner)));
-        Ok(package)
-    }
-
-    /// The retained original owner, borrowed without rebuilding its allowance.
-    #[cfg(feature = "std")]
-    pub(crate) fn source_use_owner(
-        &self,
-    ) -> Option<&Arc<std::sync::Mutex<crate::UseEmissionBudget>>> {
-        self.source_use_owner.as_ref()
-    }
-
-    /// Whether this package was linked from a prepared source owner, so that
-    /// source emission must name an explicit operation.
-    #[cfg(feature = "std")]
-    #[must_use]
-    pub fn has_original_source_operation(&self) -> bool {
-        self.source_use_owner.is_some()
-    }
-
-    /// Explicitly resume the original source preparation/emission operation.
-    /// Repeated passes keep its cumulative consumption and first denial.
-    /// # Errors
-    /// Refuses absent, foreign, or poisoned original ownership.
-    #[cfg(feature = "std")]
-    #[implements("FSpec-FR-322-AC-666")]
-    pub fn original_source_operation(
-        &self,
-    ) -> Result<crate::SourceEmissionOperation<'_>, EmitRefusal> {
-        crate::SourceEmissionOperation::original(self)
-    }
-
-    /// Open an independent caller-owned E4 operation by borrowing authenticated
-    /// immutable source captures. Their original retention grant stays alive;
-    /// this operation pays its own traversal, copies and retained output.
-    /// # Errors
-    /// Refuses absent/foreign capture ownership or rebinding a caller's owner.
-    #[cfg(feature = "std")]
-    #[implements("FSpec-FR-322-AC-666")]
-    pub fn source_emission_operation<'a>(
-        &'a self,
-        owner: &'a mut crate::UseEmissionBudget,
-    ) -> Result<crate::SourceEmissionOperation<'a>, EmitRefusal> {
-        crate::SourceEmissionOperation::caller(self, owner)
-    }
-
-    /// The E4 link step with a dependency closure (ADR-011 §2.1 E4, §4
-    /// dependency binding): `graph` linked with each import's checked
-    /// package. The closure takes the imports and every dependency's own
-    /// closure; two selections of one library name unify only when their
-    /// canonical package bytes are equal (FR-307), else
-    /// [`LinkRefusal::ConflictingDefinition`].
-    /// A refusal yields no package. Each dependency emission the link makes
-    /// runs under the caller's `emit` ceiling (`emit.output_bytes`).
-    ///
-    /// The package keeps each library's emission as it is at this link
-    /// ([`Self::dependency_emission`]); two paths holding different bytes of
-    /// one library are a [`LinkRefusal::ConflictingDefinition`].
-    #[cfg(feature = "std")]
-    #[implements("FR-640-AC-17")]
-    pub fn link_with(
-        graph: CheckedGraph,
-        imports: Vec<Import>,
-        emit: EmitLimits,
-    ) -> Result<Self, LinkRefusal> {
-        let mut dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>> = BTreeMap::new();
-        let mut selections: BTreeMap<LibraryName, ResolvedDependency> = BTreeMap::new();
-        let mut dependency_emissions = BTreeMap::new();
-        let direct_imports = imports
-            .iter()
-            .map(|import| import.identity.clone())
-            .collect();
-        for import in imports {
-            let linked = check_dependency_emission(&import, emit)?;
-            let direct = ResolvedDependency {
-                package: Arc::clone(&import.package),
-                path: DependencyPath::Direct,
-            };
-            let transitive = import
-                .package
-                .selections
-                .iter()
-                .map(|(identity, resolved)| {
-                    (
-                        identity.clone(),
-                        ResolvedDependency {
-                            package: Arc::clone(&resolved.package),
-                            path: DependencyPath::Via {
-                                first: import.identity.clone(),
-                                package: Arc::clone(&import.package),
-                            },
-                        },
-                        import.package.dependency_emissions.get(identity).cloned(),
-                    )
-                });
-            let entries: Vec<_> = core::iter::once((import.identity.clone(), direct, Some(linked)))
-                .chain(transitive)
-                .collect();
-            for (identity, resolved, linked) in entries {
-                unify(
-                    &mut selections,
-                    &mut dependency_emissions,
-                    identity,
-                    resolved,
-                    linked,
-                )?;
-            }
-            dependencies.insert(import.identity, import.package);
-        }
-        Ok(Self {
-            graph: Arc::new(graph),
-            source_use_owner: None,
-            dependencies,
-            selections,
-            dependency_emissions,
-            direct_imports,
-            emission: RwLock::new(None),
-        })
-    }
-
-    /// Link imports and retain the owner of this original prepared source check.
-    ///
-    /// # Errors
-    /// Preserves ordinary linking failures. A caller must prepare this exact graph.
-    #[cfg(feature = "std")]
-    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
-    pub fn link_with_prepared(
-        graph: CheckedGraph,
-        imports: Vec<Import>,
-        emit: EmitLimits,
-        mut owner: crate::UseEmissionBudget,
-    ) -> Result<Self, LinkRefusal> {
-        if !owner.prepared_for(&graph) {
-            return Err(LinkRefusal::SourceUseOwnerRequired);
-        }
-        let mut package = Self::link_with(graph, imports, emit)?;
-        owner
-            .reserve_source_grant()
-            .map_err(LinkRefusal::SourceCapture)?;
-        package.source_use_owner = Some(Arc::new(std::sync::Mutex::new(owner)));
-        Ok(package)
-    }
-
     /// FR-304: gives this package the abstraction relation `bindings` check
     /// to against its own declarations. The relation is built only by S3's
     /// checker.
@@ -888,11 +728,6 @@ impl CheckedPackage {
         &self.graph
     }
 
-    /// The in-process evaluation view tied to this linked package.
-    pub fn evaluation_view(&self) -> crate::evaluation_view::AdmittedEvaluationView<'_> {
-        crate::evaluation_view::AdmittedEvaluationView::in_process(self)
-    }
-
     /// This package's checked graph, shared: an importing package's E3
     /// types an imported name from it (ADR-015 D-5).
     pub fn shared_graph(&self) -> Arc<CheckedGraph> {
@@ -925,45 +760,6 @@ impl CheckedPackage {
     }
 }
 
-/// The imported package's emission, checked to hold complete bytes under the
-/// imported library name. A remembered emission is reused when available.
-#[cfg(feature = "std")]
-fn check_dependency_emission(
-    import: &Import,
-    emit: EmitLimits,
-) -> Result<Arc<Emission>, LinkRefusal> {
-    let emission = match import.package.remembered_emission() {
-        Some(emission) => emission,
-        None => Arc::new(
-            if import.package.source_use_owner().is_some() {
-                import
-                    .package
-                    .original_source_operation()
-                    .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(emit)))
-            } else {
-                crate::emit(&import.package, &crate::EmitRequest::new(emit))
-            }
-            .map_err(|refusal| LinkRefusal::DependencyEmission {
-                identity: import.identity.clone(),
-                refusal: Some(Box::new(refusal)),
-            })?,
-        ),
-    };
-    if !emission.omitted().is_empty() {
-        return Err(LinkRefusal::DependencyEmission {
-            identity: import.identity.clone(),
-            refusal: None,
-        });
-    }
-    if emission.package().name() != import.identity.as_str() {
-        return Err(LinkRefusal::IdentityMismatch {
-            expected: import.identity.clone(),
-            actual: emission.package().name().into(),
-        });
-    }
-    Ok(emission)
-}
-
 /// A dependency path written `a -> b -> c`.
 #[cfg(feature = "std")]
 fn display_path(path: &[LibraryName]) -> String {
@@ -971,36 +767,6 @@ fn display_path(path: &[LibraryName]) -> String {
         .map(LibraryName::as_str)
         .collect::<Vec<_>>()
         .join(" -> ")
-}
-
-/// Add one library of the closure: its selection, and the emission it was
-/// linked at. One identity reached twice unifies only when both hold the same
-/// canonical bytes (FR-307).
-#[cfg(feature = "std")]
-#[implements("FR-640-AC-17")]
-fn unify(
-    selections: &mut BTreeMap<LibraryName, ResolvedDependency>,
-    emissions: &mut BTreeMap<LibraryName, Arc<Emission>>,
-    identity: LibraryName,
-    resolved: ResolvedDependency,
-    linked: Option<Arc<Emission>>,
-) -> Result<(), LinkRefusal> {
-    if let Some(existing) = selections.get(&identity) {
-        let held = emissions.get(&identity).map(|held| held.package().bytes());
-        return if held == linked.as_deref().map(|linked| linked.package().bytes()) {
-            Ok(())
-        } else {
-            Err(LinkRefusal::ConflictingDefinition {
-                selections: Box::new([existing.clone(), resolved]),
-                identity,
-            })
-        };
-    }
-    if let Some(linked) = linked {
-        emissions.insert(identity.clone(), linked);
-    }
-    selections.insert(identity, resolved);
-    Ok(())
 }
 
 /// S4 wire output (ADR-013 T-1): canonical checked-package/v2 bytes and

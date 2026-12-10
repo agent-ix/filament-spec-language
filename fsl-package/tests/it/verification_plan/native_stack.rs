@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native plan identity reading at input-sized depth.
 
-use fsl_package::verification_plan::write_verification_plan;
+use fsl_package::write_verification_plan;
 use fsl_package::{
     emit_verification_plans, read_verification_plan, VerificationPlan,
     VerificationPlanNodeIdentity, VerificationPlanPathSegment, VerificationPlanRefusal,

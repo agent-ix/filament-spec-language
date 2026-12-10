@@ -30,7 +30,7 @@ use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
-use crate::checked_v2::wire_graph;
+use crate::read::wire_graph;
 
 /// The format of `equality.json` (FR-531 "The equality file").
 pub const EQUALITY_FORMAT: &str = fsl_foundation::wire_format::WireFormat::HandoffEquality.as_str();

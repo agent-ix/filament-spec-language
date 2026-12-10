@@ -6,11 +6,61 @@ use filament_checked::model::protocol::{
     CaptureOwner, CheckedActivation, CheckedLifetime, CheckedOrdering, CheckedProtocol,
     CheckedRetry, CheckedSlots, CheckedTerminalMember, ProtocolNodeId,
 };
+use filament_checked::CheckedBody;
 use filament_contract_model::{CheckedOccurrenceRole, ExpressionForm};
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::check::{protocol_site, ProtocolSite, RelatedSide};
-use filament_checked::CheckedBody;
+
+/// Every checked expression body that is a protocol slot (FR-383's site-name
+/// registry). A `repeat`'s loop proof is not a slot (FR-390).
+pub(crate) fn slot_bodies(protocol: &CheckedProtocol) -> Vec<&CheckedBody> {
+    let mut bodies = Vec::new();
+    if let CheckedActivation::OnEach {
+        guard: Some(guard), ..
+    } = protocol.obligations().activation()
+    {
+        bodies.push(guard);
+    }
+    bodies.extend(
+        protocol
+            .obligations()
+            .captures()
+            .iter()
+            .map(|capture| capture.initializer()),
+    );
+    for compensation in protocol.obligations().compensations() {
+        bodies.push(compensation.guard());
+        bodies.push(compensation.retry().relation());
+        bodies.push(compensation.recover().predicate());
+    }
+    bodies.extend(protocol.slots().bodies().iter().map(|body| body.body()));
+    for choice in protocol.slots().choices() {
+        bodies.extend(choice.visible());
+        bodies.extend(choice.cases().iter().map(|case| case.guard()));
+    }
+    for repeat in protocol.slots().repeats() {
+        bodies.extend(repeat.visible());
+        bodies.push(repeat.guard());
+    }
+    for related in protocol.slots().related() {
+        bodies.extend(related.ends());
+    }
+    if let CheckedTerminalMember::When { predicate, .. } = protocol.terminal() {
+        bodies.push(predicate);
+    }
+    for role in protocol.slots().replicated_roles() {
+        if let CheckedLifetime::Until { predicate, .. } = role.lifetime() {
+            bodies.push(predicate);
+        }
+    }
+    for channel in protocol.channels() {
+        if let CheckedOrdering::Fifo(fifo) = channel.ordering() {
+            bodies.push(fifo.key());
+        }
+    }
+    bodies
+}
 
 /// Plain-data request for one protocol expression member.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -119,7 +169,11 @@ fn identify<'a>(
         if keys.clause() == Some(&key) {
             return Ok((protocol, Node::Clause));
         }
-        if let Some((name, _)) = keys.roles().iter().find(|(_, candidate)| **candidate == key) {
+        if let Some((name, _)) = keys
+            .roles()
+            .iter()
+            .find(|(_, candidate)| **candidate == key)
+        {
             return Ok((protocol, Node::Role(name)));
         }
         if let Some((name, _)) = keys
@@ -141,7 +195,11 @@ fn identify<'a>(
         if keys.terminal() == Some(&key) {
             return Ok((protocol, Node::Terminal));
         }
-        if let Some((node, _)) = keys.nodes().iter().find(|(_, candidate)| **candidate == key) {
+        if let Some((node, _)) = keys
+            .nodes()
+            .iter()
+            .find(|(_, candidate)| **candidate == key)
+        {
             return Ok((protocol, Node::Run(*node)));
         }
     }
@@ -267,10 +325,7 @@ fn run_body<'a>(
     index: Option<usize>,
 ) -> Option<(&'a CheckedBody, Vec<FrameSlot>)> {
     let slots = checked_slots(protocol.slots());
-    if protocol
-        .finish()
-        .is_some_and(|(finish, _)| finish == node)
-    {
+    if protocol.finish().is_some_and(|(finish, _)| finish == node) {
         if member != "constraint" {
             return None;
         }
