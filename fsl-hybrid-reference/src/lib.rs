@@ -33,7 +33,7 @@ use fsl_replay::{
 };
 
 use fsl_semantics::check::{CheckedHybridModel, ModeIndex};
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 pub use options::OPTION_DEFAULTS;
 
 /// The provider's backend identity.
@@ -154,7 +154,7 @@ pub enum ScheduleFailure {
 /// Preparation retains its two separate reading budgets and starts no deadline.
 #[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
 pub fn one_step_schedule(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,
     goal: ModeIndex,
     grid: &Rational,
@@ -288,7 +288,7 @@ fn schedule_read_failure(stop: model_kernel::Stop) -> ScheduleFailure {
 
 #[implements("FR-1021-AC-4", "FR-276-AC-7")]
 fn schedule_initial_point(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,
     cancel: &Cancel,
 ) -> Result<Vec<Rational>, ScheduleFailure> {
@@ -331,7 +331,7 @@ fn schedule_initial_point(
 }
 
 #[cfg(test)]
-fn schedule_test_graph(initial: &str, rate: &str, guard: &str) -> CheckedGraph {
+fn schedule_test_graph(initial: &str, rate: &str, guard: &str) -> SourceCheckedGraph {
     let source = fsl_foundation::source::SourceIdentity::new("test", "producer-plan");
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\

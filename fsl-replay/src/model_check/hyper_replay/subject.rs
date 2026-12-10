@@ -125,7 +125,7 @@ pub(crate) fn with_subjects<T>(
         .zip(clause.identity().aliases())
         .map(|(subject, alias)| {
             let simulation = subject.simulation();
-            let system = match facts.package_subject_models() {
+            let system = match evaluator_clause.package_subject_models() {
                 Some(models) => ModelSystem::for_hyper_alias_with_package_models(
                     simulation,
                     &evaluator_clause,
@@ -280,22 +280,12 @@ pub(crate) fn relation_descriptor(
     let relation = match first.package {
         SubjectPackage::Source { package, .. } => {
             let selected = package
-                .graph()
+                .checked()
                 .step_relations()
                 .iter()
                 .find(|relation| relation.occurrence() == Some(&request.claim))
                 .ok_or_else(|| shape_error("claim does not select a checked relation"))?;
-            {
-                let facts = package
-                    .graph()
-                    .step_relations()
-                    .iter()
-                    .position(|relation| std::ptr::eq(relation, selected))
-                    .and_then(|index| package.graph().step_relation_facts().get(index))
-                    .ok_or_else(|| shape_error("claim does not select a checked relation"))?;
-                ModelRelationDescriptor::of_source(package, selected, facts)
-                    .map_err(ReplayRefusal::Fault)?
-            }
+            ModelRelationDescriptor::of_source(package, selected).map_err(ReplayRefusal::Fault)?
         }
         SubjectPackage::Package(owner) => {
             let package = owner.package();

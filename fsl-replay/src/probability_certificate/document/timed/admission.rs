@@ -600,7 +600,7 @@ fn time_lock_reachable(
     // producer's product and of the goal or offered numerical rows.
     if timed.timed_model().is_some_and(|model| {
         matches!(
-            timed.source().source,
+            *timed.source().source(),
             filament_checked::model::temporal::TimeSourceKind::Dense
         ) && model.invariants().is_empty()
             && model.urgency().is_empty()

@@ -4518,7 +4518,8 @@ fn an_internal_invariant_failure_is_a_fault() {
 #[test]
 fn a_rebound_model_node_leaves_the_front_end_as_an_internal_failure_with_no_package() {
     use filament_checked::key::DeclarationKey;
-    use fsl_semantics::check::{CheckCause, CorrespondenceConflict, KeyFault, SemanticCheckRefusal};
+    use filament_checked::model::correspondence::CorrespondenceConflict;
+    use fsl_semantics::check::{CheckCause, KeyFault, SemanticCheckRefusal};
     let node = filament_exact::NodeKey::new(
         "fixture",
         vec![filament_exact::PathSegment::Text("node".into())],

@@ -363,7 +363,7 @@ pub enum CompileRefusal {
     #[error("the checker refusal source has already been retained")]
     CheckerRefusalCustody {
         /// The unchanged graph retaining the original refusals.
-        graph: Box<fsl_semantics::CheckedGraph>,
+        graph: Box<fsl_semantics::check::SourceCheckedGraph>,
     },
     /// FR-480: unit-list admission refused before the package is assembled.
     #[error("{0}")]
@@ -3925,7 +3925,8 @@ mod tests {
     #[test]
     fn declared_type_storage_requests_reach_compile_diagnostics() {
         use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
-        use fsl_semantics::check::{CheckingStage, PredicateRole, SlotKind, StateGraphCause, StateModelRefusal, TemporalCause};
+        use filament_checked::model::state_graph::PredicateRole;
+        use fsl_semantics::check::{CheckingStage, SlotKind, StateGraphCause, StateModelRefusal, TemporalCause};
         for (amount, unit, name) in [
             (13, StorageUnit::Bytes, "bytes"),
             (31, StorageUnit::AdditionalElements, "additional-elements"),

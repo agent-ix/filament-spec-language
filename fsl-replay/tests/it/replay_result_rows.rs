@@ -347,7 +347,7 @@ fn missing_fairness_and_window_limit_judgments_write_complete_rows() {
 fn a_state_graph_replay_writes_its_row() {
     let reproduced = ReplayResult::ModelGraph(GraphReplayResult {
         settlement: GraphReplaySettlement::Reproduced,
-        evaluated_predicates: vec![(fsl_semantics::check::PredicateRole::From, true)],
+        evaluated_predicates: vec![(filament_checked::model::state_graph::PredicateRole::From, true)],
         closure_nodes: Some(4),
         first_target: None,
         unique_path: false,
@@ -380,8 +380,8 @@ fn a_state_graph_replay_writes_its_row() {
     let unique = ReplayResult::ModelGraph(GraphReplayResult {
         settlement: GraphReplaySettlement::Reproduced,
         evaluated_predicates: vec![
-            (fsl_semantics::check::PredicateRole::From, true),
-            (fsl_semantics::check::PredicateRole::Target, true),
+            (filament_checked::model::state_graph::PredicateRole::From, true),
+            (filament_checked::model::state_graph::PredicateRole::Target, true),
         ],
         closure_nodes: None,
         first_target: None,

@@ -52,8 +52,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, FiniteBoundKind, ProofBound};
 use fsl_foundation::{ReductionKind, RequestIndex};
+use filament_checked::model::terminal::TerminalKeys;
 use fsl_semantics::check::{
-    Correspondence, ExtentClass, PathGuard, RequirementMap, RequirementRecord, TerminalKeys,
+    Correspondence, ExtentClass, PathGuard, RequirementMap, RequirementRecord,
 };
 use fsl_semantics::family::{ClaimExtent, Requirements, UnsupportedItem};
 use fsl_semantics::library::LibraryName;

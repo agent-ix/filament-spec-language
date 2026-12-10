@@ -12,7 +12,7 @@ use filament_exact::{ArithmeticOperator, Cancel, Value, ValueType};
 use fsl_replay::{ExpansionGap, ExpressionSite, TermLocus, UnsupportedConstruct};
 use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex};
 use filament_checked::CheckedNode;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 use std::time::Instant;
 
@@ -109,7 +109,7 @@ enum Task<'t, 'g> {
 }
 
 struct Classifier<'g> {
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     source: Source<'g>,
 }
 
@@ -525,7 +525,7 @@ fn scan<'t>(
 /// substitution, preserving the request's original expansion resources.
 #[implements("FR-1019-AC-3", "FR-1019-AC-14", "FR-1019-AC-15")]
 pub(crate) fn polynomial_class_gap(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,
     resources: &mut Resources<'_>,
 ) -> Result<Option<UnsupportedConstruct>, Stop> {

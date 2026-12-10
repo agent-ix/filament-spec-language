@@ -5,7 +5,7 @@
 use filament_checked::model::protocol::Port;
 use fsl_eval::temporal::TemporalOutcome;
 use fsl_package::protocol_view::PortRef;
-use fsl_semantics::check::PredicateRole;
+use filament_checked::model::state_graph::PredicateRole;
 use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::Value;

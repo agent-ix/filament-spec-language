@@ -329,13 +329,13 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
     assert!(depth > 0);
     let capacity = depth.next_power_of_two();
     let growths = u64::from(capacity.trailing_zeros()) + 1;
-    let pending_bytes = size_of::<&fsl_semantics::CheckedGraph>();
+    let pending_bytes = size_of::<&fsl_semantics::check::SourceCheckedGraph>();
     let scratch_bytes = pending_bytes + capacity * size_of::<usize>();
     let label_bytes = expected.source().authority().len() + expected.source().identity().len();
     let exact_bytes = u64::try_from(scratch_bytes + label_bytes).unwrap();
     let exact_work = 2 * u64::try_from(depth).unwrap() + 4;
     let _ = allocation_counter::measure(|| {});
-    // Function form_spans are owned by CheckedGraph. Verify the clone's cold
+    // Function form_spans are owned by SourceCheckedGraph. Verify the clone's cold
     // cache through the ordinary production lookup, then its warm control.
     let probe = package.graph().clone();
     let cold_probe = allocation_counter::measure(|| {

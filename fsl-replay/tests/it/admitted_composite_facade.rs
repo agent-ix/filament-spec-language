@@ -29,7 +29,7 @@ use filament_exact::{ValueType, VariantId};
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_semantics::check::NodeTag;
 use fsl_semantics::value::enumeration::mint_union_variant_id;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
@@ -87,7 +87,7 @@ fn library(identity: &str, name: &str, body: &str) -> SuppliedLibrary {
 }
 
 /// Run `read` over the spine's own checked graph of `text`.
-fn with_spine_graph<T>(text: &str, read: impl FnOnce(&CheckedGraph) -> T) -> T {
+fn with_spine_graph<T>(text: &str, read: impl FnOnce(&SourceCheckedGraph) -> T) -> T {
     with_spine_package(text, |package| read(package.graph()))
 }
 
@@ -139,7 +139,7 @@ type ExpectedMember = (String, VariantId, Vec<ValueType>);
 
 /// Every record, tuple and union declaration of `graph`, ascending by node
 /// id.
-fn spine_composites(graph: &CheckedGraph) -> Vec<Expected> {
+fn spine_composites(graph: &SourceCheckedGraph) -> Vec<Expected> {
     let mut composites = Vec::new();
     for declaration in graph.scope().types().composites() {
         let form = match declaration.shape() {
@@ -272,7 +272,7 @@ fn composite_lookups_refuse_unknown_and_wrong_kind_ids() {
 /// The oracle for a union's members: the member keys the producer mints over
 /// the union's node id, retyped as `VariantId`s, with the payload types the
 /// checked `TypeEnvironment` declares, read independently of the facade.
-fn spine_members(graph: &CheckedGraph, name: &str) -> (NodeKey, Vec<ExpectedMember>) {
+fn spine_members(graph: &SourceCheckedGraph, name: &str) -> (NodeKey, Vec<ExpectedMember>) {
     let types = graph.scope().types();
     let declaration = types
         .composites()

@@ -30,7 +30,7 @@ use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::execute::{
@@ -1149,9 +1149,9 @@ impl sealed::Locate for PopulationName {
 
 /// `frame`'s identities in `graph`, with every state clause whose operation
 /// is `frame`'s operation -- the same (declaring type, operation) identity
-/// [`CheckedGraph::operation_frame`] selects the frame by.
+/// [`SourceCheckedGraph::operation_frame`] selects the frame by.
 fn operation_site(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     model: &Identifier,
     frame: &CheckedOperationFrame,
 ) -> Result<OperationSite, Box<CallSiteRefusal>> {

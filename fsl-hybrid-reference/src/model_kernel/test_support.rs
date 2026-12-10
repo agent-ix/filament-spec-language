@@ -3,9 +3,9 @@
 
 use filament_exact::Cancel;
 use fsl_foundation::source::SourceIdentity;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 
-pub(super) fn graph() -> CheckedGraph {
+pub(super) fn graph() -> SourceCheckedGraph {
     let source = SourceIdentity::new("test", "direct-hybrid-source");
     let bytes = br#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";

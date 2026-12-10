@@ -57,8 +57,8 @@ pub enum CounterexampleWireError {
 /// boundary.
 pub struct ProbabilisticValueSchema<'a> {
     types: &'a filament_semantic_value::declaration::TypeEnvironment,
-    variants: &'a [fsl_semantics::check::VariantTypeDeclaration],
-    enums: &'a [fsl_semantics::check::EnumBinding],
+    variants: &'a [filament_checked::model::scope::CheckedVariantType],
+    enums: &'a [filament_checked::model::scope::CheckedEnumBinding],
     enum_members: Option<&'a filament_semantic_value::enumeration::EnumMemberIndex>,
 }
 
@@ -67,8 +67,8 @@ impl<'a> ProbabilisticValueSchema<'a> {
     /// declarations.
     pub fn new(
         types: &'a filament_semantic_value::declaration::TypeEnvironment,
-        variants: &'a [fsl_semantics::check::VariantTypeDeclaration],
-        enums: &'a [fsl_semantics::check::EnumBinding],
+        variants: &'a [filament_checked::model::scope::CheckedVariantType],
+        enums: &'a [filament_checked::model::scope::CheckedEnumBinding],
     ) -> Self {
         Self {
             types,
@@ -3030,7 +3030,7 @@ pub fn assignments_wire(
     parameters: &[filament_exact::NodeKey],
     values: &[Value],
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    variants: &[fsl_semantics::check::VariantTypeDeclaration],
+    variants: &[filament_checked::model::scope::CheckedVariantType],
 ) -> Result<Json, CounterexampleWireError> {
     assignments_wire_using(parameters, values, |value| {
         fsl_eval::simulation::model::typed_value_json(value, types, variants, &[])
@@ -3046,7 +3046,7 @@ pub fn assignments_wire_with_enum_members(
     parameters: &[filament_exact::NodeKey],
     values: &[Value],
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    variants: &[fsl_semantics::check::VariantTypeDeclaration],
+    variants: &[filament_checked::model::scope::CheckedVariantType],
     enum_members: &filament_semantic_value::enumeration::EnumMemberIndex,
 ) -> Result<Json, CounterexampleWireError> {
     assignments_wire_using(parameters, values, |value| {
@@ -3482,8 +3482,8 @@ pub fn package_graph_undefined_occurrence(
     };
     if let Some(claim) = claim {
         for role in [
-            fsl_semantics::check::PredicateRole::From,
-            fsl_semantics::check::PredicateRole::Target,
+            filament_checked::model::state_graph::PredicateRole::From,
+            filament_checked::model::state_graph::PredicateRole::Target,
         ] {
             // A claim with no written predicate for the role has none to read.
             let Ok(predicate) = input.package().project_state_graph_predicate(claim, role) else {
@@ -3563,15 +3563,15 @@ fn graph_evidence_wire_with_instance(
         } => {
             let predicate = undefined.predicate.map(|role| match (role, form) {
                 (
-                    fsl_semantics::check::PredicateRole::Target,
+                    filament_checked::model::state_graph::PredicateRole::Target,
                     StateGraphPropertyForm::UniquePath,
                 ) => PredicateLetter::Y,
-                (fsl_semantics::check::PredicateRole::Target, _) => PredicateLetter::P,
+                (filament_checked::model::state_graph::PredicateRole::Target, _) => PredicateLetter::P,
                 (
-                    fsl_semantics::check::PredicateRole::From,
+                    filament_checked::model::state_graph::PredicateRole::From,
                     StateGraphPropertyForm::AlwaysPossible,
                 ) => PredicateLetter::Q,
-                (fsl_semantics::check::PredicateRole::From, _) => PredicateLetter::X,
+                (filament_checked::model::state_graph::PredicateRole::From, _) => PredicateLetter::X,
             });
             let locus = locus.ok_or(CounterexampleWireError::Unspelled("undefined locus"))?;
             written.arm = GraphArm::Undefined;

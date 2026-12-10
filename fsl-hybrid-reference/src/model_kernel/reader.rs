@@ -6,7 +6,7 @@ use fsl_replay::{
     HybridBox, HybridFired, HybridInitialHull, HybridInterval, HybridReplayMeter, HybridTri,
 };
 use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm};
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 use std::time::Instant;
 
@@ -18,7 +18,7 @@ use super::source::{Cursor, Head, Instruction, Source};
 use super::structure;
 
 pub(crate) struct Reader<'g, 'r> {
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     pub(super) source: Source<'g>,
     pub(super) model: &'g CheckedHybridModel,
     pub(super) resources: Resources<'r>,
@@ -38,7 +38,7 @@ fn reads(bx: &[HybridInterval]) -> Reads<'_> {
 
 impl<'g, 'r> Reader<'g, 'r> {
     pub(crate) fn new(
-        graph: &'g CheckedGraph,
+        graph: &'g SourceCheckedGraph,
         model: &'g CheckedHybridModel,
         meter: &'r mut HybridReplayMeter,
         cancel: &'r Cancel,

@@ -33,7 +33,7 @@ use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_semantics::family::Requirements;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::deadlock::{
@@ -230,7 +230,7 @@ impl<S: Clone + Eq> ModelRequest<S> {
         registry: &Registry,
         named: Option<&BackendId>,
         limits: &DerivedLimits,
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
     ) -> WrittenRequest<S> {
         self.derived_with(registry, named, limits, Some(graph))
     }
@@ -240,7 +240,7 @@ impl<S: Clone + Eq> ModelRequest<S> {
         registry: &Registry,
         named: Option<&BackendId>,
         limits: &DerivedLimits,
-        graph: Option<&CheckedGraph>,
+        graph: Option<&SourceCheckedGraph>,
     ) -> WrittenRequest<S> {
         let Self {
             mut writer,

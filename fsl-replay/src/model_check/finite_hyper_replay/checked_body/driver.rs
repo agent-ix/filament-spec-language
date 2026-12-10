@@ -28,7 +28,7 @@ use filament_semantic_value::stop::{outcome_into_stop, Stop};
 use fsl_eval::value::collections::ValueCollectionHalt as CollectionHalt;
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Sequence, Shape, Spec};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use std::mem;
 
 struct Package<'a> {
@@ -76,7 +76,7 @@ pub(super) struct Driver<'a, 'run, N: Cursor<'a> = CheckedNode<'a>> {
 impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
     pub(super) fn run(
-        graph: &'a CheckedGraph,
+        graph: &'a SourceCheckedGraph,
         expression: &'a CheckedExpression,
         arguments: Vec<Value>,
         objects: &'a ObjectEnvironment,
@@ -96,7 +96,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
     }
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
     pub(super) fn function(
-        graph: &'a CheckedGraph,
+        graph: &'a SourceCheckedGraph,
         function: filament_checked::model::function::FunctionState<'a>,
         arguments: Vec<Value>,
         objects: &'a ObjectEnvironment,
@@ -116,7 +116,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
     }
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
     fn root(
-        graph: &'a CheckedGraph,
+        graph: &'a SourceCheckedGraph,
         root: CheckedNode<'a>,
         slots: usize,
         formed: &filament_checked::model::function::FormedUnits,

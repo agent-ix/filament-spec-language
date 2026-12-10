@@ -13,7 +13,7 @@ use fsl_replay::{
     RefinementPosition, StepVerdict, Undetermined,
 };
 use fsl_semantics::model::state::ModelState;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::refinement_aux::{
@@ -89,7 +89,7 @@ fn codes(found: &[Refused]) -> Vec<(Code, Option<&'static str>)> {
 }
 
 /// The clause identities of `graph`'s state clauses.
-fn identities(graph: &CheckedGraph) -> Vec<filament_exact::NodeKey> {
+fn identities(graph: &SourceCheckedGraph) -> Vec<filament_exact::NodeKey> {
     graph
         .state_clauses()
         .iter()

@@ -115,7 +115,7 @@ pub(in super::super) fn eligible(
         && !claim.activation().is_each()
         && claim.fairness().is_empty()
         && !timed.carries_clocks()
-        && timed.source().source == filament_checked::model::temporal::TimeSourceKind::Dense
+        && *timed.source().source() == filament_checked::model::temporal::TimeSourceKind::Dense
         && matches!(
             super::super::admission::delays_of(system, claim),
             Ok(fsl_eval::simulation::model::DelayClass::Free
@@ -380,7 +380,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             discrete: self.discrete(&position.state)?,
             unit: json!([
                 "declared",
-                fsl_foundation::node_wire::node_key_to_json(&self.timed.source().unit_node)
+                fsl_foundation::node_wire::node_key_to_json(self.timed.source().unit_node())
                     .map_err(|_| Error::Unsupported)?
             ]),
             scale: self.scale,
@@ -2526,7 +2526,7 @@ pub(in super::super) fn replay_subsystem(
     let objective = document.timed.as_ref().ok_or(WitnessError::Refused)?;
     if objective.route != route
         || objective.form != TimedProbabilityForm::ElapsedQuantile
-        || objective.unit != timed.source().unit_node
+        || objective.unit != *timed.source().unit_node()
         || objective.scale != scale
         || objective.chain.is_some()
         || document.identity != witness.item

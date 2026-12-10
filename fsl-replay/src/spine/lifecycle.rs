@@ -107,7 +107,8 @@ use fsl_foundation::SyntaxLimit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package as pkg;
 use fsl_package::{read_import_view, AdmittedPackages, Emission, Import, ImportViewRefusal};
-use fsl_semantics::check::{resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause, CorrespondenceConflict, KeyFault, Obligation, OperandText, PackageDeclarations, SemanticCheckRefusal};
+use filament_checked::model::correspondence::CorrespondenceConflict;
+use fsl_semantics::check::{resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause, KeyFault, Obligation, OperandText, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::library::extension::{CoreVocabulary, HeldExtensions};
 use fsl_semantics::library::{ImportView, LibraryName};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -1178,7 +1179,7 @@ pub enum ObligationState {
 }
 
 #[implements("FR-514-AC-1")]
-fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> TypeReport {
+fn type_report(graph: &fsl_semantics::check::SourceCheckedGraph, source: &RawSourceRef) -> TypeReport {
     use fsl_semantics::check::Owner;
 
     let owner = fsl_semantics::check::SourceOwner::from(source);
@@ -1324,7 +1325,7 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
 
 fn protocol_check_sites(
     parsed: &ParsedUnitSource,
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     report: &TypeReport,
 ) -> Vec<ProtocolCheckSite> {
     parsed
@@ -3080,7 +3081,7 @@ fn forms_protocol_results(
 #[implements("FR-503-AC-6")]
 fn protocol_check_outcome(
     parsed: &ParsedUnitSource,
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
 ) -> (Vec<super::ProtocolResult>, Option<ProtocolFailure>) {
     use fsl_cst::Production;
     let declarations: Vec<_> = parsed

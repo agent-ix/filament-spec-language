@@ -41,7 +41,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::refusal::OfferedSelection;
 use fsl_semantics::model::state::CompositeBounds;
 use fsl_semantics::value::environment_stage::membership_failure_code;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use super::lifecycle as front_end;
@@ -1426,8 +1426,8 @@ pub(crate) fn with_admitted_call<T>(
             value,
             (
                 package.graph().scope().types(),
-                package.graph().scope().enums(),
-                package.graph().scope().variant_types(),
+                package.checked().scope().enums(),
+                package.checked().scope().variant_types(),
                 None,
             ),
             references.as_ref(),
@@ -1449,7 +1449,7 @@ pub(crate) fn with_admitted_call<T>(
     });
     let forms = Forms::new(
         package.graph().scope().types(),
-        package.graph().scope().enums(),
+        package.checked().scope().enums(),
     )
     .with_canonical_writer(&encode_value)
     .in_world(own_package, world.as_ref());
@@ -1987,7 +1987,7 @@ pub(crate) fn select<'a>(
         return Err(missing());
     }
     let callable = package.graph().callable(first).ok_or_else(missing)?;
-    let graph_scope = package.graph().scope();
+    let graph_scope = package.checked().scope();
     let result_has_form =
         Forms::new(graph_scope.types(), graph_scope.enums()).has_form(callable.result());
     if !result_has_form {
@@ -2640,7 +2640,7 @@ fn convert_refusal(
 #[deny(clippy::wildcard_enum_match_arm)]
 pub(crate) fn convert_outcome(
     evaluation: filament_eval::Evaluation,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     sources: &[Source],
 ) -> Result<CallOutcome, Box<RunRefusal>> {
     convert_outcome_resolving(evaluation, |location| graph.region(location), sources)

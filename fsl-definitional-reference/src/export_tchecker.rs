@@ -23,7 +23,7 @@ use filament_checked::node::NodeKind;
 use filament_exact::Value;
 use filament_semantic_value::temporal::StateClauseKind;
 
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::interpreter::{
@@ -134,7 +134,7 @@ struct Operation<'graph> {
 }
 
 fn operation<'graph>(
-    graph: &'graph CheckedGraph,
+    graph: &'graph SourceCheckedGraph,
     model: &'graph CheckedTimedModel,
     object: &ReferenceObject,
     operation: &'graph ReferenceOperation,
@@ -226,7 +226,7 @@ fn operation<'graph>(
 /// Whether the claim's target holds at `state`: for a safety claim, the state
 /// violates it.
 fn is_target(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: ReferenceTimedClaim<'_>,
     instance: &Value,
     state: &ReferenceFiniteState,
@@ -270,7 +270,7 @@ fn is_target(
 
 /// The invariant constraints that apply at the data valuation `state`.
 fn invariants(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     model: &CheckedTimedModel,
     receiver: &Value,
     state: &ReferenceFiniteState,
@@ -306,7 +306,7 @@ fn invariants(
 /// `over` parameter.
 #[implements("FR-1051-AC-29")]
 pub fn export_tchecker(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: ReferenceTimedClaim<'_>,
     object: &ReferenceObject,
     operations: &[ReferenceOperation],

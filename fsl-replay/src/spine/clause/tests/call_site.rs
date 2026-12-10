@@ -151,7 +151,7 @@ fn locate<S: crate::CallSiteSelection>(
 }
 
 /// The node keys of `graph`'s state clauses of `kind`, in graph order.
-fn clause_nodes_of(graph: &fsl_semantics::CheckedGraph, kind: &str) -> Vec<NodeKey> {
+fn clause_nodes_of(graph: &fsl_semantics::check::SourceCheckedGraph, kind: &str) -> Vec<NodeKey> {
     state_clause_nodes(graph)
         .into_iter()
         .filter(|(_, found)| *found == kind)
@@ -397,7 +397,7 @@ fn call_site_locates_a_state_clause_by_name() {
 /// The node keys of `graph`'s `function` nodes whose `declaration` is
 /// `name`, read by scanning the graph rather than through `callable`, the
 /// lookup `call_site` itself uses.
-fn function_nodes_declaring(graph: &fsl_semantics::CheckedGraph, name: &str) -> Vec<NodeKey> {
+fn function_nodes_declaring(graph: &fsl_semantics::check::SourceCheckedGraph, name: &str) -> Vec<NodeKey> {
     graph
         .semantic_graph()
         .nodes()

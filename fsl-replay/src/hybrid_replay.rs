@@ -39,7 +39,7 @@ mod tests;
 
 use filament_exact::LimitKind;
 use fsl_semantics::check::{CheckedFunctionRef, CheckedHybridClaim, CheckedHybridModel, HybridModelIndex};
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 pub(crate) use certificate::{box_advance, box_hull, box_tube, box_within, probe_flowpipe_claim};
@@ -555,7 +555,7 @@ impl HybridReplayMeter {
 }
 
 fn model_of<'g>(
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     claim: &CheckedHybridClaim,
 ) -> Result<&'g CheckedHybridModel, HybridReplayRefusal> {
     graph
@@ -567,7 +567,7 @@ fn model_of<'g>(
 /// FR-450 "Static replay": `trace` against `claim`'s model in `graph`, after
 /// the FSpec FR-193 "Hybrid trace" refusals ([`admit`]).
 pub fn static_replay(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: &CheckedHybridClaim,
     trace: &HybridTrace,
     meter: &mut HybridReplayMeter,
@@ -581,7 +581,7 @@ pub fn static_replay(
 /// FR-450 "Exact replay": `trace` against `claim` and its model in `graph`,
 /// after the FSpec FR-193 "Hybrid trace" refusals ([`admit`]).
 pub fn exact_replay(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: &CheckedHybridClaim,
     trace: &HybridTrace,
     meter: &mut HybridReplayMeter,
@@ -604,7 +604,7 @@ pub fn exact_replay(
 #[derive(Clone, Copy)]
 pub struct UndefinedPackage<'a> {
     /// The checked graph.
-    pub graph: &'a CheckedGraph,
+    pub graph: &'a SourceCheckedGraph,
     /// The hybrid claim's position.
     pub claim: usize,
     /// The emitted package's node ids.

@@ -945,7 +945,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         let value = |value: &Value| {
             let encoded = match (self.package, self.simulation) {
                 (Some(package), _) => {
-                    let scope = package.graph().scope();
+                    let scope = package.checked().scope();
                     fsl_eval::simulation::model::typed_value_json(
                         value,
                         scope.types(),

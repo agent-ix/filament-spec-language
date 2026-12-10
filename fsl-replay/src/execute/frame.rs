@@ -19,7 +19,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{
@@ -437,7 +437,7 @@ fn operation_name(operation: &FrameOperation) -> Option<OperationName> {
 /// declaring type is another) is `malformed-declaration`, since the target
 /// names the declaring object.
 pub(crate) fn resolve_target<'g>(
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     target: &FrameOperation,
     package: &LibraryName,
 ) -> Result<(filament_exact::EffectiveId, &'g CheckedOperationFrame), ReplayRefusal> {

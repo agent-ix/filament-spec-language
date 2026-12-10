@@ -46,7 +46,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     if item != &evidence.item {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     if evidence.instance.is_some() {
         if !claim.activation().is_each() {
             return Err(ProbabilityWitnessError::Refused);

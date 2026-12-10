@@ -50,7 +50,7 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::source::Source;
 use fsl_foundation::QualifiedName;
 use fsl_semantics::model::observation::AdmittedObservations;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 
 /// FR-122's `stale_dependency`/`content-mismatch`: an envelope clause
 /// identity that is not the recompiled clause's, naming both.
@@ -893,7 +893,7 @@ fn separate_comparison(
 #[implements("FR-090-AC-27")]
 pub(crate) fn stopped_reason(
     evaluation: filament_eval::Evaluation,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     sources: &[Source],
 ) -> Result<Option<SeparationReason>, ReplayRefusal> {
     let fault = |invariant| ReplayRefusal::Fault(InternalFault::new("replay", invariant));

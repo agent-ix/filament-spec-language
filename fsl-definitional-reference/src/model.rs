@@ -21,7 +21,7 @@ use filament_semantic_value::bound::TemporalUpper;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
 };
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::interpreter::{evaluate_boolean, ReferenceFiniteState, ReferenceTransitionGraph};
@@ -111,7 +111,7 @@ fn field_values(
 /// order. With `skip_clocks`, clock fields are left out: a timed export keeps
 /// them as the clocks of its target.
 pub(crate) fn data_states(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     objects: &[ReferenceObject],
     skip_clocks: bool,
 ) -> Result<Vec<ReferenceFiniteState>, ReferenceRefusal> {
@@ -150,7 +150,7 @@ impl ReferenceModel {
     /// enumerates every valuation, and derives each listed operation's edges
     /// from its checked clauses. `initial` lists the starting valuations.
     pub fn explore(
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         objects: &[ReferenceObject],
         operations: &[ReferenceOperation],
         initial: &[ReferenceFiniteState],
@@ -213,7 +213,7 @@ impl ReferenceModel {
 
     fn labels(
         &self,
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         predicate: &CheckedStatePredicate,
         instance: &Value,
     ) -> Result<Vec<bool>, ReferenceRefusal> {
@@ -243,7 +243,7 @@ impl ReferenceModel {
     #[implements("FR-1051")]
     pub fn decide_state_graph_claim(
         &self,
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         claim: &CheckedStateGraphClaim,
         instances: &[Value],
     ) -> Result<bool, ReferenceRefusal> {
@@ -411,7 +411,7 @@ const MAX_PATHS: usize = 1 << 20;
 /// `states` are the chain's valuations, indexed as `chain` indexes them.
 #[implements("FR-1051")]
 pub fn decide_bounded_probability_claim(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: &CheckedProbabilisticClaim,
     chain: &crate::TinyMdp,
     states: &[ReferenceFiniteState],
@@ -477,7 +477,7 @@ pub fn decide_bounded_probability_claim(
 
 /// Whether the formula node holds at position `at` of a finite trace.
 fn formula_holds(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     checked: &filament_checked::model::probabilistic::CheckedTemporalFormula,
     node: FormulaNodeId,
     at: usize,

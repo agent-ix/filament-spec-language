@@ -23,7 +23,7 @@ use fsl_semantics::check::HybridTerm;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
 };
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::{scheduler_quantifier, validate_quantile_scheduler, ReferenceRefusal};
@@ -54,7 +54,7 @@ enum Position {
 /// Refuses every checked construct outside the fragment the reference
 /// defines, before any truth value can be returned.
 #[implements("FR-1051-AC-19")]
-pub fn validate_tiny_fragment(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
+pub fn validate_tiny_fragment(graph: &SourceCheckedGraph) -> Result<(), ReferenceRefusal> {
     crate::validate_conjunctive_guards(graph)?;
     for package in graph
         .selected_model_views()
@@ -120,7 +120,7 @@ pub fn validate_tiny_fragment(graph: &CheckedGraph) -> Result<(), ReferenceRefus
 }
 
 /// Declaration families the reference has no definition for.
-fn uninterpreted(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
+fn uninterpreted(graph: &SourceCheckedGraph) -> Result<(), ReferenceRefusal> {
     let present = [
         (!graph.protocols().is_empty(), "protocol declaration"),
         (!graph.refinements().is_empty(), "refinement declaration"),
@@ -248,7 +248,7 @@ fn timed(model: &CheckedTimedModel) -> Result<(), ReferenceRefusal> {
 
 /// A non-constant rate is named; the reference defines no hybrid semantics,
 /// so any other hybrid model is refused too.
-fn hybrid(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
+fn hybrid(graph: &SourceCheckedGraph) -> Result<(), ReferenceRefusal> {
     let models = graph.hybrid_models();
     if models.is_empty() {
         return Ok(());
@@ -267,7 +267,7 @@ fn hybrid(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
 
 /// Finite literal supports, literal rewards and the claim forms over state
 /// predicates.
-fn probabilistic(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
+fn probabilistic(graph: &SourceCheckedGraph) -> Result<(), ReferenceRefusal> {
     let model = graph.probabilistic_model();
     for reward in model.rewards() {
         if !matches!(
@@ -450,7 +450,7 @@ fn expression(root: CheckedNode<'_>, position: Position) -> Result<(), Reference
 }
 
 /// Operations write fields only: no creation, deletion or relationship.
-fn effects(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
+fn effects(graph: &SourceCheckedGraph) -> Result<(), ReferenceRefusal> {
     for row in graph.operation_effects().into_iter().flatten() {
         let effect = &row.effect;
         if !effect.creates.is_empty()

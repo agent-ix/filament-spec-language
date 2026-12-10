@@ -51,7 +51,7 @@ use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances, PredicateReading, TerminalClass,
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, StateKeySet, TransitionSystem};
-use fsl_semantics::check::PredicateRole;
+use filament_checked::model::state_graph::PredicateRole;
 
 use crate::certificate::check::{
     admit, expansion_halt, finish, poll, stopped, widen, Budgets, Checker, Halt, Step,

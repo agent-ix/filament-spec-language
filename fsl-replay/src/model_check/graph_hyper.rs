@@ -26,7 +26,7 @@ use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
     TemporalPosition, TupleLetters,
 };
-use fsl_semantics::check::PredicateRole;
+use filament_checked::model::state_graph::PredicateRole;
 use ix_trace_rs::implements;
 
 use crate::execute::ReplayRefusal;

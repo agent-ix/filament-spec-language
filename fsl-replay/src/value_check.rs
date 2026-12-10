@@ -293,7 +293,7 @@ impl<'p> ValueTarget<'p> {
     pub(crate) fn scalar_smt_source(
         &self,
     ) -> Option<(
-        &'p fsl_semantics::CheckedGraph,
+        &'p fsl_semantics::check::SourceCheckedGraph,
         filament_checked::CheckedNode<'p>,
     )> {
         let Evaluator::Source(package) = self.evaluator else {

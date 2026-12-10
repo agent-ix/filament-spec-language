@@ -14,7 +14,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_semantics::check::PredicateRole;
+use filament_checked::model::state_graph::PredicateRole;
 use ix_trace_rs::implements;
 use serde_json::Value;
 

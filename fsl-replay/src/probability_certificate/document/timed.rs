@@ -88,7 +88,7 @@ pub(super) fn check(
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     let Some(objective) = document.timed.as_ref() else {
         return Err(ProbabilityDocumentError::MalformedMember("objective"));
     };
@@ -117,7 +117,7 @@ pub(super) fn check(
     };
     let scale = certificate_scale(system, &timed, claim, route)?;
     if objective.route != route
-        || objective.unit != timed.source().unit_node
+        || objective.unit != *timed.source().unit_node()
         || objective.scale != scale
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -880,7 +880,7 @@ pub(super) fn check_window_from_activation(
     if &document.identity != item || !fairness_records.is_empty() {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     if !matches!(claim.scheduler(), ProbScheduler::Workload(_)) || !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -893,7 +893,7 @@ pub(super) fn check_window_from_activation(
     let scale = window_digital_scale(system, &timed, claim, limits, cancel)?;
     if objective.form != TimedProbabilityForm::TimeWindowMeasure
         || objective.route != TimedProbabilityRoute::Digital
-        || objective.unit != timed.source().unit_node
+        || objective.unit != *timed.source().unit_node()
         || objective.scale != scale
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -982,7 +982,7 @@ pub(super) fn check_measure(
     }
     let timed_objective = TimedProbabilityObjective {
         route,
-        unit: timed.source().unit_node.clone(),
+        unit: timed.source().unit_node().clone(),
         scale,
         form: TimedProbabilityForm::TimeWindowMeasure,
         chain: None,
@@ -1189,7 +1189,7 @@ pub(super) fn check_chain_refutation(
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     let Some(objective) = document.timed.as_ref() else {
         return Err(ProbabilityDocumentError::MalformedMember("objective"));
     };
@@ -1228,7 +1228,7 @@ pub(super) fn check_chain_refutation(
     // region refinement.
     let scale = certificate_scale(system, &timed, claim, TimedProbabilityRoute::Digital)?;
     if objective.route != route
-        || objective.unit != timed.source().unit_node
+        || objective.unit != *timed.source().unit_node()
         || objective.scale != scale
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -2632,7 +2632,7 @@ fn mean_region_key(
         .transpose()?;
     let unit = json!([
         "declared",
-        fsl_foundation::node_wire::node_key_to_json(&timed.source().unit_node)
+        fsl_foundation::node_wire::node_key_to_json(timed.source().unit_node())
             .map_err(|_| ProbabilityDocumentError::Unsupported)?
     ]);
     let mut clocks = Vec::with_capacity(timed.places().len());
@@ -6370,7 +6370,7 @@ fn next_symbolic_delay(
     poll(cancel)?;
     // `TimedSystem::delay` admits no delay under a tick source; the region route
     // is dense time only, and the delay below is built here, so say so.
-    if timed.source().source != filament_checked::model::temporal::TimeSourceKind::Dense {
+    if *timed.source().source() != filament_checked::model::temporal::TimeSourceKind::Dense {
         return Ok(None);
     }
     let region = state_region(current, caps, base_scale, subdivisions, scale, deadline)?;
@@ -6523,7 +6523,7 @@ fn region_key(
         .transpose()?;
     let unit = json!([
         "declared",
-        fsl_foundation::node_wire::node_key_to_json(&timed.source().unit_node)
+        fsl_foundation::node_wire::node_key_to_json(timed.source().unit_node())
             .map_err(|_| ProbabilityDocumentError::Unsupported)?
     ]);
     let mut clocks = Vec::with_capacity(timed.places().len());
@@ -6681,7 +6681,7 @@ fn digital_key(
         .transpose()?;
     let unit = json!([
         "declared",
-        fsl_foundation::node_wire::node_key_to_json(&timed.source().unit_node)
+        fsl_foundation::node_wire::node_key_to_json(timed.source().unit_node())
             .map_err(|_| ProbabilityDocumentError::Unsupported)?
     ]);
     let mut clocks = Vec::with_capacity(timed.places().len());
@@ -6762,7 +6762,7 @@ fn digital_key(
             );
             return crate::probability_certificate::digital_probability_product_key_with_delay(
                 input,
-                &timed.source().unit_node,
+                timed.source().unit_node(),
                 &true_sum,
                 &total_sum,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -9281,7 +9281,7 @@ fn next_window_delay(
     poll(cancel)?;
     // `TimedSystem::delay` admits no delay under a tick source; the region
     // route is dense time only.
-    if timed.source().source != filament_checked::model::temporal::TimeSourceKind::Dense
+    if *timed.source().source() != filament_checked::model::temporal::TimeSourceKind::Dense
         || timed
             .is_urgent(current.timed.discrete())
             .map_err(|_| ProbabilityDocumentError::Unsupported)?

@@ -10,7 +10,7 @@ use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::node::NodeKind;
 use filament_exact::{Integer, Rational, Value};
 use filament_semantic_value::temporal::StateClauseKind;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::interpreter::{
@@ -72,7 +72,7 @@ struct Identity<'graph> {
 }
 
 fn identity<'graph>(
-    graph: &'graph CheckedGraph,
+    graph: &'graph SourceCheckedGraph,
     objects: &[ReferenceObject],
     operation: &'graph ReferenceOperation,
     reward: Option<&str>,
@@ -169,7 +169,7 @@ impl Identity<'_> {
     /// with a post-state, or with several, is outside the fragment.
     fn step(
         &self,
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         valuations: &[ReferenceFiniteState],
         source: &ReferenceFiniteState,
     ) -> Result<Option<BTreeMap<usize, Rational>>, ReferenceRefusal> {
@@ -227,7 +227,7 @@ impl ReferenceWeightedModel {
     /// `reward`, or no reward.
     #[implements("FR-1051-AC-29")]
     pub fn explore(
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         objects: &[ReferenceObject],
         operations: &[ReferenceOperation],
         initial: &ReferenceFiniteState,

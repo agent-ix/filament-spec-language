@@ -1286,7 +1286,7 @@ fn key_matches_timed_state(
         .map_err(|_| ProbabilityWitnessError::Refused)?;
     let unit = serde_json::json!([
         "declared",
-        fsl_foundation::node_wire::node_key_to_json(&timed.source().unit_node)
+        fsl_foundation::node_wire::node_key_to_json(timed.source().unit_node())
             .map_err(|_| ProbabilityWitnessError::Refused)?
     ]);
     let binding = claim_binding(system, claim)?

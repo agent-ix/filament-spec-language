@@ -30,7 +30,7 @@ use filament_exact::{
 use filament_semantic_value::quantity::{convert_quantity, ConvertedValue, QuantityTarget};
 use fsl_replay::AdmittedUnit;
 use fsl_semantics::value::nominal_payload::NominalPayload;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
@@ -115,7 +115,7 @@ fn library(identity: &str, name: &str, body: &str) -> SuppliedLibrary {
 }
 
 /// Run `read` over the spine's own checked graph of `text`.
-fn with_spine_graph<T>(text: &str, read: impl FnOnce(&CheckedGraph) -> T) -> T {
+fn with_spine_graph<T>(text: &str, read: impl FnOnce(&SourceCheckedGraph) -> T) -> T {
     let source = unit_identity();
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
@@ -158,7 +158,7 @@ struct Expected {
     parameters: Vec<UnitId>,
 }
 
-fn spine_expected(graph: &CheckedGraph) -> Expected {
+fn spine_expected(graph: &SourceCheckedGraph) -> Expected {
     let (mut units, mut dimensions) = (Vec::new(), Vec::new());
     for node in graph.semantic_graph().nodes() {
         let Some(name) = node

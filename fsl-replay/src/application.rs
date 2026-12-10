@@ -21,7 +21,7 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::PackageClosure;
 use fsl_package::{CheckedPackage, EmittedPackage};
-use fsl_semantics::check::ExpressionRecord;
+use filament_checked::model::expression::ExpressionRecord;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -541,7 +541,7 @@ fn has_node(package: &CheckedPackage, node: &NodeKey) -> bool {
 /// signature and its nested record, tuple and union members. Any broken link
 /// in the checked owner's own descriptor makes the result inconsistent.
 fn reachable_composites(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     signature: &Signature,
 ) -> Result<BTreeSet<NodeKey>, ()> {
     let mut pending = signature

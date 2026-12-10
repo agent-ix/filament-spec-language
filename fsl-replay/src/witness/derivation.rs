@@ -17,7 +17,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 
 use fsl_eval::value::{ClauseEvaluation, StopReport};
 
@@ -383,7 +383,7 @@ pub(crate) struct Derived {
 /// decision: every such node is on the claim's own level and was evaluated,
 /// so S6a recorded it.
 pub(crate) fn derive_separating_witness(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     clause: &CheckedStateClause,
     evaluation: &ClauseEvaluation,
 ) -> Result<Option<Derived>, InternalFault> {
@@ -513,7 +513,7 @@ fn walk_decision_path<'e, W: DecisionNodes<'e>>(
 
 /// A checked source graph's clause body.
 struct SourceNodes<'g, 'e> {
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     root: CheckedNode<'g>,
     evaluation: &'e ClauseEvaluation,
 }
@@ -633,7 +633,7 @@ impl<'p, 'e> DecisionNodes<'e> for ProjectionNodes<'p, 'e> {
 
 #[implements("FR-265-AC-3")]
 fn decision_end<'e>(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     root: CheckedNode<'_>,
     evaluation: &'e ClauseEvaluation,
 ) -> Result<DecisionEnd<'e>, InternalFault> {
@@ -706,7 +706,7 @@ fn recorded_decision(
 
 #[ix_trace_rs::string_edge]
 fn occurrence_at(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     location: &filament_semantic_value::location::ExpressionLocation,
 ) -> Option<OccurrenceKey> {
     graph

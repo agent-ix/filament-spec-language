@@ -15,7 +15,7 @@ use filament_semantic_value::declaration::EqualityOperator;
 use fsl_replay::{ExpansionGap, TermLocus};
 use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CompareOp, HybridTerm, LogicOp};
 use filament_checked::CheckedNode;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 
 use super::interval;
 use super::resources::{Resources, Stop};
@@ -104,7 +104,7 @@ pub(super) enum Head<'a> {
 }
 
 pub(super) struct Source<'a> {
-    graph: &'a CheckedGraph,
+    graph: &'a SourceCheckedGraph,
     bindings: Vec<Binding<'a>>,
     guards: Vec<Guard<'a>>,
     locations: Vec<Location>,
@@ -204,7 +204,7 @@ impl<'a> Source<'a> {
             ..at
         }
     }
-    pub(super) fn new(graph: &'a CheckedGraph) -> Self {
+    pub(super) fn new(graph: &'a SourceCheckedGraph) -> Self {
         Self {
             graph,
             bindings: Vec::new(),

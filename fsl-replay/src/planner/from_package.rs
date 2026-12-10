@@ -90,7 +90,7 @@ pub fn subject_text(identity: &str) -> Result<String, KeyWireError> {
 impl PlannerDeclaration {
     /// The planner declaration of the implementation guarantee or the
     /// `assume-guarantee` composition at `node` in `package`. The package
-    /// identity text is the checked package's own (`CheckedGraph::package_name`),
+    /// identity text is the checked package's own (`SourceCheckedGraph::package_name`),
     /// never a caller's string.
     ///
     /// # Errors

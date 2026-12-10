@@ -127,7 +127,7 @@ pub(crate) fn over_for_run(
 }
 
 fn node_has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     root: filament_checked::CheckedNode<'_>,
 ) -> bool {
     let mut visited = std::collections::BTreeSet::new();
@@ -152,7 +152,7 @@ fn node_has_reference_literal(
 }
 
 fn has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> bool {
     let clause = node.clause();

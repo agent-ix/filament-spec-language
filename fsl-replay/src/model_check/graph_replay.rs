@@ -20,7 +20,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, TransitionSystem};
 use fsl_route::deadlock::ObligationKind;
-use fsl_semantics::check::PredicateRole;
+use filament_checked::model::state_graph::PredicateRole;
 
 use crate::bounds::ReplayLimits;
 use crate::certificate::zone_certificate::{

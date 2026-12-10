@@ -415,7 +415,7 @@ fn alias_systems<'a>(
         .iter()
         .zip(clause.identity().aliases())
         .map(|(subject, alias)| {
-            let system = match request.facts.package_subject_models() {
+            let system = match evaluator_clause.package_subject_models() {
                 Some(models) => ModelSystem::for_hyper_alias_with_package_models(
                     subject.simulation.clone(),
                     evaluator_clause,
@@ -707,7 +707,7 @@ fn check(
     .map_err(|_| ProductClosureRefusal::Input("letters"))?;
     let matcher = CheckedStepMatch::for_evaluator(request.evaluator, evaluator_clause);
     let copy = certificate.reduction.as_ref();
-    let evaluator_copy = fsl_eval::hyper::fairness_preserving_copy_group(evaluator_clause);
+    let evaluator_copy = evaluator_clause.fairness_preserving_copy_group();
     if let Some(copy) = copy {
         let generators_match = copy.generators().len() == evaluator_copy.generators().len()
             && copy

@@ -18,7 +18,7 @@ use filament_exact::{ArithmeticOperator, Integer, OrderingOperator, Rational, Va
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CompareOp, HybridTerm, LogicOp};
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{HybridReplayMeter, HybridReplayRefusal};
@@ -826,12 +826,12 @@ enum Task<'t, 'g> {
 /// Expands terms against one checked package, remembering which functions
 /// are recursive.
 pub(crate) struct Expander<'g> {
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     recursive: BTreeMap<usize, bool>,
 }
 
 impl<'g> Expander<'g> {
-    pub(crate) fn new(graph: &'g CheckedGraph) -> Self {
+    pub(crate) fn new(graph: &'g SourceCheckedGraph) -> Self {
         Self {
             graph,
             recursive: BTreeMap::new(),

@@ -24,7 +24,7 @@ use fsl_semantics::model::observation::{
     admit_trace_snapshot, population_universe_for, AdmissionFailure, AdmissionRecord,
     AdmissionUsage, DocumentProvision, DocumentRef, Provisions,
 };
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use super::progress::{
@@ -3120,7 +3120,7 @@ fn run_temporal_meter(
 pub(super) fn observed_disposition(
     stopped: Option<HoldsStop>,
     result: Result<fsl_eval::temporal::TemporalOutcome, TemporalRefusal>,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     sources: &[Source],
     meter: &mut Meter,
 ) -> (ClauseDisposition, Option<u64>) {
@@ -3131,7 +3131,7 @@ pub(super) fn observed_disposition(
 fn observed_view_disposition(
     stopped: Option<HoldsStop>,
     result: Result<TemporalOutcomeView, TemporalRefusal>,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     sources: &[Source],
     meter: &mut Meter,
 ) -> (ClauseDisposition, Option<u64>) {
@@ -3142,7 +3142,7 @@ fn observed_view_disposition(
 fn observed_result_disposition<O>(
     stopped: Option<HoldsStop>,
     result: Result<O, TemporalRefusal>,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     sources: &[Source],
     meter: &mut Meter,
     outcome: impl FnOnce(O) -> TemporalVerdict,
@@ -3207,7 +3207,7 @@ fn observed_result_disposition<O>(
 /// `CheckedInvariant`, the internal failure FR-100 maps it to.
 pub(super) fn refused_disposition(
     evaluation: filament_eval::Evaluation,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     sources: &[Source],
     meter: &mut Meter,
 ) -> ClauseDisposition {

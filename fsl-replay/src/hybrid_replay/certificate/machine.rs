@@ -7,7 +7,7 @@
 
 use filament_exact::Rational;
 use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm, LogicOp};
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use super::super::expand::{Exp, Expander, RangeRole, TermLocus};
@@ -150,7 +150,7 @@ pub(super) struct Machine<'g, 'w> {
 }
 
 impl<'g, 'w> Machine<'g, 'w> {
-    pub(super) fn new(graph: &'g CheckedGraph, work: &'w mut HybridReplayMeter) -> Self {
+    pub(super) fn new(graph: &'g SourceCheckedGraph, work: &'w mut HybridReplayMeter) -> Self {
         Self {
             expander: Expander::new(graph),
             scratch: HybridReplayMeter::new(u64::MAX),

@@ -21,7 +21,7 @@ pub(in super::super) fn select<'a>(
     funding: &dyn Funding,
 ) -> Checked<TaskProductPlan<'a>> {
     funding::spend(funding, 1)?;
-    if !matches!(timed.source().source, TimeSourceKind::Dense) {
+    if !matches!(timed.source().source(), TimeSourceKind::Dense) {
         return Err(TaskProductPlanRefusal::RequiresDenseTime.into());
     }
     let package = timed

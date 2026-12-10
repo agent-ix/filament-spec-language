@@ -8,7 +8,7 @@
 
 use filament_exact::{Integer, Rational};
 use fsl_semantics::check::{CheckedHybridModel, CompareOp};
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use super::super::expand::Exp;
@@ -75,7 +75,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     /// [`ReadStop`] when the meter stops the expansion or a call cannot be
     /// expanded.
     pub fn new(
-        graph: &'g CheckedGraph,
+        graph: &'g SourceCheckedGraph,
         model: &CheckedHybridModel,
         meter: &'w mut HybridReplayMeter,
     ) -> Read<Self> {

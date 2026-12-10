@@ -26,7 +26,7 @@ use filament_checked::model::state_graph::StateGraphFormView;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{GuardedStep, ModelSimState, PlaceConstraint};
 use fsl_eval::simulation::StateKey;
-use fsl_semantics::check::PredicateRole;
+use filament_checked::model::state_graph::PredicateRole;
 use ix_trace_rs::implements;
 
 use super::{

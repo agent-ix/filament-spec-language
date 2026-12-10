@@ -29,7 +29,7 @@ use fsl_semantics::model::observation::{
     ClauseSelection, ClauseSelectionInput, DocumentRef, FrameFacts, FrameWitness,
     ObservationLimits, OperationFacts, Provisions,
 };
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 mod checked_admission;
@@ -257,7 +257,7 @@ impl ClauseRunSelection {
 
 /// FR-115: the operation a `Frame` selection names, `M::T::op`: model
 /// alias `M`, object type `T` and operation `op`, as FR-104 spells a
-/// clause's operation. [`CheckedGraph::resolve_operation`] resolves it once
+/// clause's operation. [`SourceCheckedGraph::resolve_operation`] resolves it once
 /// against the compiled package.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OperationName {
@@ -607,7 +607,7 @@ impl TemporalValuation {
     /// formula order, so the resulting keys are stable across both routes.
     pub(crate) fn from_node(
         node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         positions: Option<crate::spine_eval_api::SpineEvalObservedValuation>,
         behaviours: Option<crate::BehaviourValuations>,
     ) -> Self {
@@ -670,7 +670,7 @@ impl TemporalValuation {
 }
 
 fn canonical_condition_record_fields(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     conditions: &[filament_checked::CheckedNode<'_>],
 ) -> BTreeMap<filament_exact::NodeKey, Vec<String>> {
     let mut records = BTreeMap::new();
@@ -707,7 +707,7 @@ fn canonical_condition_record_fields(
 }
 
 fn canonical_condition_union_members(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     conditions: &[filament_checked::CheckedNode<'_>],
 ) -> BTreeMap<filament_exact::NodeKey, Vec<String>> {
     let mut unions = BTreeMap::new();
@@ -749,7 +749,7 @@ fn canonical_condition_union_members(
 }
 
 fn canonical_condition_functions(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     conditions: &[filament_checked::CheckedNode<'_>],
 ) -> BTreeMap<usize, String> {
     let mut functions = BTreeMap::new();
@@ -781,7 +781,7 @@ fn canonical_condition_functions(
 }
 
 fn canonical_condition_declarations(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     conditions: &[filament_checked::CheckedNode<'_>],
 ) -> BTreeMap<filament_exact::NodeKey, String> {
     let mut declarations = BTreeMap::new();
@@ -2070,7 +2070,7 @@ fn admitted_documents(
 /// `ClauseFacts`/`OperationFacts`, rather than that module importing
 /// `check` itself.
 pub(crate) fn admit_clause_observations(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     clause: &CheckedStateClause,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: ModelNormalizationLimits,
@@ -3715,7 +3715,7 @@ pub(crate) fn consequent_events_over<W: ConsequentNodes>(nodes: &W) -> Consequen
 
 /// A checked source graph's clause body.
 struct SourceConsequentNodes<'g, 'e> {
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     clause: &'g CheckedStateClause,
     evaluation: &'e fsl_eval::value::ClauseEvaluation,
 }
@@ -3770,7 +3770,7 @@ impl<'g> ConsequentNodes for SourceConsequentNodes<'g, '_> {
 }
 
 fn derive_consequent_source_events(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     clause: &CheckedStateClause,
     evaluation: &fsl_eval::value::ClauseEvaluation,
 ) -> ConsequentSourceEvents {
@@ -3783,7 +3783,7 @@ fn derive_consequent_source_events(
 
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 fn observed_source_events(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     mut observation: fsl_eval::value::ConsequentObservation,
 ) -> ConsequentSourceEvents {
     use fsl_eval::value::ConsequentObservationRefusal;
@@ -3841,7 +3841,7 @@ fn observed_source_events(
 #[implements("FR-109-AC-16", "FR-109-AC-17")]
 #[ix_trace_rs::string_edge]
 fn observed_region(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     occurrence: &OccurrenceKey,
     observation: &mut fsl_eval::value::ConsequentObservation,
 ) -> Result<
@@ -4234,7 +4234,7 @@ fn frame_field_value_text(value: &filament_exact::FieldValue) -> String {
 /// when a clause or attempt names it (FR-105). `None` when any step
 /// resolves nothing.
 pub(crate) fn resolve_frame<'g>(
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     operation: &OperationName,
 ) -> Option<(
     filament_exact::EffectiveId,
@@ -4431,7 +4431,7 @@ fn evaluate_operation_contracts(
                     artifact: graph.operation_clause_artifact(clause).map(str::to_owned),
                     span: graph.operation_clause_span(clause),
                     origin: fsl_semantics::source::operation_clause_origin(clause),
-                    member: fsl_semantics::source::operation_clause_member(clause),
+                    member: fsl_semantics::model::operation::operation_clause_member(clause),
                 },
             ));
         }
@@ -4762,7 +4762,7 @@ fn run_function(
                 };
                 let forms = super::run_value::Forms::new(
                     package.graph().scope().types(),
-                    package.graph().scope().enums(),
+                    package.checked().scope().enums(),
                 )
                 .in_world(package_name, Some(&world));
                 match forms.read(form, value_type) {

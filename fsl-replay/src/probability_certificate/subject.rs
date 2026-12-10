@@ -711,7 +711,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         if !std::ptr::eq(source_claims, claims) {
             return Err(ProbabilityDocumentError::IdentityMismatch);
         }
-        let claim = bind_claim(claims, super::claim_facts(&self.system), item, cancel)
+        let claim = bind_claim(claims, item, cancel)
             .map_err(ProbabilityDocumentError::from)?;
         instancing_outcome(&self.system, claim).map_err(ProbabilityDocumentError::from)
     }

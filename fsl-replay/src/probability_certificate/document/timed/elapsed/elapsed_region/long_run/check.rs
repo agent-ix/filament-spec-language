@@ -44,7 +44,7 @@ fn checked_subject(
     {
         return Err(Error::IdentityMismatch);
     }
-    let original = document::bind_claim(claims, crate::probability_certificate::claim_facts(system), item, budget.cancel)?;
+    let original = document::bind_claim(claims, item, budget.cancel)?;
     let worker = system
         .scoped_probability_worker(scope.clone(), budget.cancel)
         .map_err(|failure| reset_long_run::worker_failure(failure, budget.cancel))?;
@@ -88,7 +88,7 @@ fn checked_subject(
             if optimization != expected_optimization {
                 return Err(Error::OptimizationMismatch);
             }
-            if unit != &timed.source().unit_node
+            if unit != timed.source().unit_node()
                 || scale != grid.scale
                 || reading != expected_reading
             {
@@ -357,7 +357,7 @@ mod tests {
                     .collect(),
                 components: Vec::new(),
             },
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale: grid.scale,
             reading: crate::ProbabilityLimitReading::Liminf,
             ranking,

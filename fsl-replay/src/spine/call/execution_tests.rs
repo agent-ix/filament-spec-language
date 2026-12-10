@@ -325,7 +325,7 @@ impl PreparedEntries for StubPrepared<'_> {
 
     fn evaluate_expression(
         &self,
-        expression: &fsl_semantics::ExpressionRecord,
+        expression: &filament_checked::model::expression::ExpressionRecord,
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
@@ -987,7 +987,7 @@ impl Translator {
     /// The first construct, in node order, this backend does not translate.
     fn refusal(
         &self,
-        graph: &fsl_semantics::CheckedGraph,
+        graph: &fsl_semantics::check::SourceCheckedGraph,
         node: filament_checked::CheckedNode<'_>,
     ) -> Option<UntranslatableConstruct> {
         use filament_checked::node::NodeKind;

@@ -66,7 +66,7 @@ pub(in crate::probability_certificate) fn replay(
     let objective = document.timed.as_ref().ok_or(Error::Refused)?;
     if objective.route != route
         || objective.scale != scale
-        || objective.unit != timed.source().unit_node
+        || objective.unit != *timed.source().unit_node()
         || objective.form != TimedProbabilityForm::ExpectedElapsed
         || objective.chain.is_some()
     {

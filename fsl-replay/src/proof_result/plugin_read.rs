@@ -48,7 +48,7 @@ pub fn read_plugin_hybrid_counterexample(
 /// resolve an undefined-evaluation term locus.
 pub fn read_plugin_hybrid_counterexample_over(
     entry: &Value,
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     claim: &fsl_semantics::check::CheckedHybridClaim,
     wire: &fsl_semantics::check::wire_id::WireGraph,
 ) -> Result<crate::hybrid_replay::HybridCounterexample, PluginResultRefusal> {

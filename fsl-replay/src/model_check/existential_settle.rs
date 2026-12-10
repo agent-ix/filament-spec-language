@@ -419,7 +419,7 @@ fn settle_existential_read(
             let contract = matches!(finding.site.locus, UndefinedLocus::Contract(_));
             let found = GraphUndefined {
                 // A contract conjunction with no value is no claim predicate.
-                predicate: (!contract).then_some(fsl_semantics::check::PredicateRole::Target),
+                predicate: (!contract).then_some(filament_checked::model::state_graph::PredicateRole::Target),
                 transition: finding.site.transition.clone(),
                 state_key: finding.site.state_key.clone(),
                 locus: match &finding.site.locus {

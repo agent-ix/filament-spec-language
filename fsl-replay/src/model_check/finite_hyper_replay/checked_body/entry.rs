@@ -17,7 +17,7 @@ use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[implements(
@@ -30,13 +30,13 @@ use std::collections::{BTreeMap, BTreeSet};
 )]
 pub(in super::super) fn evaluate(
     package: &CheckedPackage,
-    expression: &fsl_semantics::check::ExpressionRecord,
+    expression: &filament_checked::model::expression::ExpressionRecord,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
     meter: &mut Meter,
     cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
-    if !expression.is_from_graph(package.graph()) {
+    if !expression.is_from_graph(package.checked()) {
         return Err(CallFailure::Admission(Box::new(
             CallAdmissionFailure::Refused(CallAdmissionRecord {
                 record: AdmissionRecord {
@@ -125,7 +125,7 @@ impl Closure<'_> {
         None
     }
 
-    fn graph(&self, identity: &NodeKey) -> Option<&CheckedGraph> {
+    fn graph(&self, identity: &NodeKey) -> Option<&SourceCheckedGraph> {
         self.declaring(identity).map(CheckedPackage::graph)
     }
 }

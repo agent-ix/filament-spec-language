@@ -13,7 +13,7 @@ use filament_checked::model::probabilistic::{
 use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{Integer, Rational, Value};
 use filament_semantic_value::bound::TemporalUpper;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::interpreter::{evaluate_boolean, ReferenceFiniteState};
@@ -140,7 +140,7 @@ fn valuation(state: &ReferenceFiniteState) -> String {
 /// under every scheduler for a lower bound and the maximum for an upper one.
 #[implements("FR-1051-AC-29")]
 pub fn export_prism(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: &CheckedProbabilisticClaim,
     objects: &[ReferenceObject],
     operations: &[ReferenceOperation],

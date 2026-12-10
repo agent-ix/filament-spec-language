@@ -606,7 +606,7 @@ impl ClauseHyperIdentity {
 }
 
 fn node_has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     root: filament_checked::CheckedNode<'_>,
 ) -> bool {
     let mut visited_functions = std::collections::BTreeSet::new();
@@ -631,7 +631,7 @@ fn node_has_reference_literal(
 }
 
 fn temporal_clause_has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> bool {
     let clause = node.clause();
@@ -669,7 +669,7 @@ fn temporal_clause_has_reference_literal(
 }
 
 fn hyper_clause_has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     clause: &CheckedHyperClause,
 ) -> bool {
     (0..clause.formula().nodes().len()).any(|index| {

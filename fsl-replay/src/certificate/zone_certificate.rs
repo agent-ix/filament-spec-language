@@ -4422,7 +4422,7 @@ impl<O> Checker<'_, '_, O> {
     fn predicate_values(
         &self,
         predicate: &filament_checked::model::state_graph::CheckedStatePredicate,
-        role: fsl_semantics::check::PredicateRole,
+        role: filament_checked::model::state_graph::PredicateRole,
         over: Option<&filament_exact::ObjectReference>,
     ) -> Step<Vec<bool>, O> {
         if predicate.is_constant_true() {

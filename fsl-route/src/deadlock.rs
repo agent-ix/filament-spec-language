@@ -46,10 +46,10 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_checked::model::protocol::{CheckedProtocol, CheckedTerminalMember};
 use filament_checked::model::refinement::CheckedRefinement;
 use filament_checked::model::terminal::TerminalDeclaration;
-use fsl_semantics::check::TerminalKeys;
+use filament_checked::model::terminal::TerminalKeys;
 use fsl_semantics::source::{ProtocolFacts, RefinementFacts};
 use fsl_semantics::model::observation::DocumentRef;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::reductions::{ObligationReductions, Reductions};
@@ -64,7 +64,7 @@ pub struct ModelTemporalItem<'g, S> {
     /// The model subject (ADR-018 SM-2).
     pub subject: &'g S,
     /// The subject's checked package.
-    pub package: &'g CheckedGraph,
+    pub package: &'g SourceCheckedGraph,
 }
 
 /// One state-graph item over a model subject, as the writer reads it.
@@ -77,7 +77,7 @@ pub struct ModelStateGraphItem<'g, S> {
     /// The model subject (ADR-018 SM-2).
     pub subject: &'g S,
     /// The subject's checked package.
-    pub package: &'g CheckedGraph,
+    pub package: &'g SourceCheckedGraph,
 }
 
 impl<S: Clone> ModelTemporalItem<'_, S> {
@@ -105,7 +105,7 @@ pub struct ModelRefinementItem<'g, S> {
     /// The abstract subject's FR-106 initial snapshots.
     pub abstract_initial: &'g [DocumentRef],
     /// The declaring package.
-    pub package: &'g CheckedGraph,
+    pub package: &'g SourceCheckedGraph,
 }
 
 impl<S: Clone> ModelRefinementItem<'_, S> {
@@ -303,7 +303,7 @@ impl ProtocolReading {
 impl SubjectReading {
     /// The reading of a subject over `package` that reads the
     /// `model_selections` rows whose identities `reads` holds for.
-    pub fn read(package: &CheckedGraph, reads: impl Fn(&str) -> bool) -> Self {
+    pub fn read(package: &SourceCheckedGraph, reads: impl Fn(&str) -> bool) -> Self {
         let own = |model: &str| package.model_package_identity(model).is_some_and(&reads);
         Self {
             roots: package

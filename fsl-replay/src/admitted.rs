@@ -28,7 +28,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::value::nominal_payload::NominalPayload;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 
 use crate::compile::{recompile_request, CompileRequest};
 use crate::execute::{LimitAboveReader, ReplayRefusal};
@@ -835,7 +835,7 @@ pub(crate) fn context_of(
 /// The check's lowered nominal nodes retain the exact ratio and canonical
 /// dimension keys that the emitted package carries. Project those admitted
 /// facts directly; do not reconstruct keys from source names.
-fn dimension_equivalence_table(graph: &CheckedGraph) -> Vec<AdmittedDimensionEquivalence> {
+fn dimension_equivalence_table(graph: &SourceCheckedGraph) -> Vec<AdmittedDimensionEquivalence> {
     let mut equivalences = graph
         .semantic_graph()
         .nodes()
@@ -920,7 +920,7 @@ type DeclaredKeys = (Vec<NodeKey>, Vec<NodeKey>);
 
 /// The node ids of `graph`'s declared units and the dimensions they name,
 /// for a dependency's `Foreign` refusals: no names, no unit values.
-fn unit_keys(graph: &CheckedGraph) -> Result<DeclaredKeys, FaultEnvelope> {
+fn unit_keys(graph: &SourceCheckedGraph) -> Result<DeclaredKeys, FaultEnvelope> {
     let (units, dimensions) = declared_nodes(graph.scope().types().units())?;
     Ok((
         units.iter().map(|unit| unit.key().clone()).collect(),
@@ -935,7 +935,7 @@ fn unit_keys(graph: &CheckedGraph) -> Result<DeclaredKeys, FaultEnvelope> {
 /// from the unit table the checked type environment holds (the table the
 /// checker resolved `Quantity<u>` against, so each [`AdmittedUnit::id`] is the
 /// id the checked signatures carry).
-fn unit_tables(graph: &CheckedGraph) -> Result<UnitTables, FaultEnvelope> {
+fn unit_tables(graph: &SourceCheckedGraph) -> Result<UnitTables, FaultEnvelope> {
     let table = graph.scope().types().units().clone();
     let (declared, named_dimensions) = declared_nodes(&table)?;
     let mut units = BTreeMap::new();
@@ -982,7 +982,7 @@ fn unit_tables(graph: &CheckedGraph) -> Result<UnitTables, FaultEnvelope> {
 /// from the sealed declaration the checked `TypeEnvironment` holds under the
 /// kernel key.
 fn composite_table(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
 ) -> Result<BTreeMap<NodeKey, AdmittedComposite>, InternalFault> {
     let mut composites = BTreeMap::new();
     for type_node in graph.checked_type_nodes() {
@@ -1029,7 +1029,7 @@ fn composite_table(
 /// The members of the sealed union the checked `TypeEnvironment` holds under
 /// `key`, each with the `VariantId` of the binding the check sealed it with.
 fn union_members(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     key: &NodeKey,
 ) -> Result<Vec<AdmittedUnionMember>, InternalFault> {
     let Some(CompositeShape::Union(declared)) = graph
@@ -1059,7 +1059,7 @@ fn union_members(
 
 /// Every enum declaration of `graph`, keyed by its declaration node, with
 /// each case's member key as the checker admitted it.
-fn enum_table(graph: &CheckedGraph) -> Result<BTreeMap<NodeKey, AdmittedEnum>, FaultEnvelope> {
+fn enum_table(graph: &SourceCheckedGraph) -> Result<BTreeMap<NodeKey, AdmittedEnum>, FaultEnvelope> {
     let identifier = |text: &str| {
         Identifier::new(text).map_err(|error| {
             crate::fault::with_source("replay", "admitted-enum-names-are-identifiers", error)

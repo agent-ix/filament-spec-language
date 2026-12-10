@@ -1422,7 +1422,7 @@ fn key(
         discrete,
         unit: serde_json::to_value((
             "declared",
-            fsl_foundation::node_wire::node_key_to_json(&timed.source().unit_node)
+            fsl_foundation::node_wire::node_key_to_json(timed.source().unit_node())
                 .map_err(|_| general_route())?,
         ))
         .map_err(|_| ProbabilityDocumentError::Malformed)?,
@@ -2328,12 +2328,12 @@ pub(super) fn fairness_premises_hold(
     let Some(source) = input
         .time_sources
         .iter()
-        .find(|source| fsl_semantics::source::timed_by(model, source))
+        .find(|source| model.is_timed_by(source))
     else {
         return Ok(false);
     };
     if !matches!(
-        source.source,
+        *source.source(),
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         return Ok(false);
@@ -3156,7 +3156,7 @@ fn checked_subject(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cx.cancel)?;
+    let claim = bind_claim(claims, item, cx.cancel)?;
     if claim.activation().is_each() {
         return Err(general_route());
     }
@@ -3181,10 +3181,10 @@ fn checked_subject(
     let source = input
         .time_sources
         .iter()
-        .find(|source| fsl_semantics::source::timed_by(model, source))
+        .find(|source| model.is_timed_by(source))
         .ok_or_else(general_route)?;
     if !matches!(
-        source.source,
+        *source.source(),
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         return Err(general_route());
@@ -3204,7 +3204,7 @@ fn checked_subject(
             if offered_optimization != optimization {
                 return Err(ProbabilityDocumentError::OptimizationMismatch);
             }
-            if unit != &source.unit_node || offered_scale != scale {
+            if unit != source.unit_node() || offered_scale != scale {
                 return Err(ProbabilityDocumentError::ObjectiveMismatch);
             }
             Ok(())

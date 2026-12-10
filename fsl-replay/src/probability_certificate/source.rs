@@ -387,7 +387,6 @@ fn check_recompiled(
     let claims = checked.package().graph().probabilistic_model().claims();
     super::bind_claim(
         claims,
-        checked.package().graph().probabilistic_facts().claims(),
         &claimed(request.item, held.is_some()),
         cancel,
     )

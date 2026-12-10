@@ -16,7 +16,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_semantics::check::RequirementMap;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -250,7 +250,7 @@ pub(crate) fn package_name_of(name: &str) -> Result<LibraryName, Box<RunRefusal>
 /// `graph`, a function synthesized from a clause included; otherwise no member list is returned.
 pub(crate) fn associate(
     records: &RequirementMap,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     function: &str,
 ) -> Result<Vec<CallRequirement>, InternalFault> {
     let mut members = Vec::new();
@@ -286,7 +286,7 @@ mod tests {
         function inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n\
         function sq using v(x: Int[0, 9]): Integer pure { (x + 1) * (x + 1) }\n";
 
-    fn checked(test: impl FnOnce(&CheckedGraph)) {
+    fn checked(test: impl FnOnce(&SourceCheckedGraph)) {
         let source = SourceIdentity::new("a", "u");
         let limits = SpineLimits::default();
         let cancel = Cancel::new();

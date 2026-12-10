@@ -615,7 +615,7 @@ impl Frame {
                 &discrete,
                 identities,
                 binding,
-                &timed.source().unit_node,
+                timed.source().unit_node(),
                 identity,
                 &mut admission,
                 budget.cancel,
@@ -1924,7 +1924,7 @@ fn enumerate_stages(
     }
     if timed_system.is_free_delay()
         || timed_system.tick_period().is_some()
-        || timed_system.source().source != filament_checked::model::temporal::TimeSourceKind::Dense
+        || *timed_system.source().source() != filament_checked::model::temporal::TimeSourceKind::Dense
     {
         return Err(unavailable());
     }
