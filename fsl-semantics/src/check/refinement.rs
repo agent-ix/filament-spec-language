@@ -4721,6 +4721,44 @@ mod tests {
         );
     }
 
+    /// Today an encoding failure is why a refinement has no V2 identity: a
+    /// `dependency_reference` names a declared node, so a key with a node
+    /// segment does not encode.
+    #[ix_trace_rs::trace("FSpec-TC-233", "FSpec-FR-322-AC-36")]
+    #[test]
+    fn dependency_reference_term_refuses_a_key_with_a_node_segment() {
+        let key = NodeKey::new("test", vec![PathSegment::Node(node(7))], 0)
+            .expect("a valid structural key");
+        let refused = leaf_checked_term(&crate::check::node_key::LeafTerm::DependencyReference {
+            node: crate::check::node_key::NodeRef::Admitted(key),
+        });
+        assert!(
+            matches!(refused, Err(RefinementV2EncodingError::Body(_))),
+            "{refused:?}"
+        );
+    }
+
+    /// A `JsonObject` literal is written as a JSON string of its canonical
+    /// text, which no text makes the checked value refuse. A count outside
+    /// the exact JSON number range is a literal value that does refuse.
+    #[ix_trace_rs::trace("FSpec-TC-233", "FSpec-FR-322-AC-36")]
+    #[test]
+    fn only_a_number_literal_value_is_refused_by_the_checked_json() {
+        use crate::check::node_key::{LeafTerm, LiteralValue};
+        for text in ["{}", "not json", "{\"a\":1e400}", "\u{fffe}\u{0}"] {
+            let term = leaf_checked_term(&LeafTerm::literal(
+                node(1),
+                LiteralValue::JsonObject(text.to_owned()),
+            ));
+            assert!(term.is_ok(), "{text:?}: {term:?}");
+        }
+        let refused = leaf_checked_term(&LeafTerm::literal(node(1), LiteralValue::Count(u64::MAX)));
+        assert!(
+            matches!(refused, Err(RefinementV2EncodingError::Literal(_))),
+            "{refused:?}"
+        );
+    }
+
     /// FR-359: a record conforms to the record it specializes and to no
     /// other; a parent does not conform to its child, and a collection of the
     /// child is not a collection of the parent, and an option of the child is not

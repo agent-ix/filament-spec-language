@@ -34,6 +34,7 @@ use fsl_foundation::diagnostic::{StageFailure, Staged};
 /// `examples/config-version/spine.rs` writes its spine files from.
 #[path = "../../../../examples/config-version/spine_unit.rs"]
 pub(super) mod config_version_unit;
+mod fr400_emission_parity;
 mod fr400_move_parity;
 mod fr400_parity;
 

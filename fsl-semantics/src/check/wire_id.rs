@@ -3754,3 +3754,52 @@ mod component_slot_tests {
         );
     }
 }
+
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod key_order_tests {
+    use super::*;
+    use filament_exact::PathSegment;
+    use ix_trace_rs::trace;
+
+    /// FR-400-AC-8: node keys and their structural ids sort alike, over
+    /// packages, ordinals of one and two digits, prefixes and nested keys,
+    /// so a row order taken by either stays the same bytes.
+    #[trace("FR-400-AC-8")]
+    #[test]
+    fn node_key_order_is_structural_id_order() {
+        let key = |package: &str, path: Vec<PathSegment>, ordinal: u64| {
+            NodeKey::new(package, path, ordinal).expect("a valid structural key")
+        };
+        let text = |value: &str| PathSegment::Text(value.to_owned());
+        let mut keys = Vec::new();
+        for package in ["a", "a/b", "b"] {
+            for ordinal in [0, 2, 10] {
+                for path in [vec![text("m")], vec![text("m"), text("n")], vec![text("z")]] {
+                    keys.push(key(package, path, ordinal));
+                }
+            }
+        }
+        for child in keys.clone().into_iter().step_by(4) {
+            keys.push(key(
+                "a",
+                vec![text("m"), PathSegment::Node(child.clone())],
+                0,
+            ));
+            keys.push(key("a", vec![PathSegment::Node(child.clone())], 1));
+            keys.push(key(
+                "a",
+                vec![PathSegment::Node(child.clone()), text("m")],
+                0,
+            ));
+        }
+        for left in &keys {
+            for right in &keys {
+                assert_eq!(
+                    left.cmp(right),
+                    structural_id(left).cmp(&structural_id(right)),
+                    "{left} against {right}"
+                );
+            }
+        }
+    }
+}

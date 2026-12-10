@@ -184,7 +184,7 @@ fn relationship() -> String {
 /// The Counter fixture with the extra operations `link` (modifies the
 /// relationship) and `spawn` (creates a `Gauge`), and `Counter` declaring the
 /// relationship.
-fn document(operations: &[&str], reverse: bool) -> Value {
+pub(super) fn document(operations: &[&str], reverse: bool) -> Value {
     let overrides = vec![
         (
             "link",
@@ -233,7 +233,7 @@ fn document(operations: &[&str], reverse: bool) -> Value {
     document
 }
 
-const OPERATIONS: [&str; 9] = [
+pub(super) const OPERATIONS: [&str; 9] = [
     "bump", "merge", "noop", "own", "all", "drop", "dispose", "link", "spawn",
 ];
 
@@ -358,7 +358,7 @@ fn permuting_source_order_emits_an_equal_member() {
 }
 
 /// `frame` as the frame of the operation `owner`/`name` of the k2 document.
-fn frame(document: &mut Value, owner: &str, name: &str, frame: Value) {
+pub(super) fn frame(document: &mut Value, owner: &str, name: &str, frame: Value) {
     let declared = document["types"]
         .as_array_mut()
         .unwrap()
