@@ -1000,6 +1000,7 @@ struct WireDocument {
 
 mod conditional_wire;
 pub use conditional_wire::ProbabilityConditional;
+pub(super) use conditional_wire::present_conditional_part;
 #[cfg(test)]
 #[path = "document/conditional_wire/tests.rs"]
 mod conditional_wire_tests;
