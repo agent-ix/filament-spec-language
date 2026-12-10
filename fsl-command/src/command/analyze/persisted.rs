@@ -182,6 +182,15 @@ impl AnalyzeSession {
     }
 }
 
+/// Funded storage per recording request, and room for the observed records.
+type PreparedObservations = (
+    Vec<(
+        fsl_foundation::RequestIndex,
+        fsl_replay::outcome::RecordingObservationStorage,
+    )>,
+    Vec<TerminalRecord>,
+);
+
 /// The original computation and funded item storage, private to command.
 #[derive(Debug)]
 pub(in crate::command) struct RetainedRecordingResult {
@@ -479,16 +488,7 @@ impl<'a> AnalyzeCompute<'a> {
     fn prepare_recording_observations(
         &self,
         locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<
-        (
-            Vec<(
-                fsl_foundation::RequestIndex,
-                fsl_replay::outcome::RecordingObservationStorage,
-            )>,
-            Vec<TerminalRecord>,
-        ),
-        AnalyzeReadError,
-    > {
+    ) -> Result<PreparedObservations, AnalyzeReadError> {
         use filament_contract_model::NativeJoinChargeKind as K;
         self.selection.admit_recording_read(
             K::Work,

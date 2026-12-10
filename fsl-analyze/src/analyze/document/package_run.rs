@@ -1184,7 +1184,7 @@ fn with_package_settlement<R>(
             .as_ref()
             .is_none_or(|reference| !reference.is_named())
     {
-        return Err(AnalyzeDocumentError::Refused(if invocation.is_some() {
+        return Err(AnalyzeDocumentError::from(if invocation.is_some() {
             super::super::AnalyzeRefusal::InvocationInvalid
         } else {
             super::super::AnalyzeRefusal::InvocationRequired
@@ -1196,14 +1196,12 @@ fn with_package_settlement<R>(
             reference.authority.trim().is_empty() || reference.identity.trim().is_empty()
         })
     {
-        return Err(
-            AnalyzeDocumentError::Refused(if source_observation.is_some() {
-                super::super::AnalyzeRefusal::SourceObservationInvalid
-            } else {
-                super::super::AnalyzeRefusal::SourceObservationRequired
-            })
-            .into(),
-        );
+        return Err(AnalyzeDocumentError::from(if source_observation.is_some() {
+            super::super::AnalyzeRefusal::SourceObservationInvalid
+        } else {
+            super::super::AnalyzeRefusal::SourceObservationRequired
+        })
+        .into());
     }
     // As the source route, before any item runs; the package route's one
     // model input says whether its claims read a timed model.
@@ -1213,7 +1211,7 @@ fn with_package_settlement<R>(
     limits
         .engines
         .admit_items(items, &resolved, |_| timed)
-        .map_err(AnalyzeDocumentError::Refused)?;
+        .map_err(AnalyzeDocumentError::from)?;
     let admit = |item: &mut ClaimItem| match &model_input {
         Some(model) => super::admit_reductions(model, &binding, &limits, item),
         None => Ok(()),
@@ -1300,7 +1298,7 @@ fn with_package_settlement<R>(
             model, &binding, &limits,
         ))
         .map_err(|failure| {
-            AnalyzeDocumentError::Refused(super::super::AnalyzeRefusal::Binding(failure))
+            AnalyzeDocumentError::from(super::super::AnalyzeRefusal::Binding(failure))
         })?;
     }
     let selected = negotiated
@@ -1400,7 +1398,7 @@ fn with_package_settlement<R>(
             limits.diagnostics,
             &mut output_admission,
         )
-        .map_err(|refusal| AnalyzeDocumentError::Refused(refusal))?;
+        .map_err(AnalyzeDocumentError::from)?;
         let details = records
             .iter_mut()
             .map(super::super::ItemDetail::of)
@@ -1465,12 +1463,12 @@ fn with_package_settlement<R>(
                     Ok(written) => simulated.push(written),
                     Err(super::super::simulation_item::SimulationFault::NativeConstruction(
                         outcome,
-                    )) => return Err(AnalyzeDocumentError::NativeConstruction(outcome).into()),
+                    )) => return Err(AnalyzeDocumentError::NativeConstruction(Box::new(outcome)).into()),
                     Err(super::super::simulation_item::SimulationFault::NativeConstructionShared(
                         outcome,
                     )) => return Err(AnalyzeDocumentError::NativeConstructionShared(outcome).into()),
                     Err(super::super::simulation_item::SimulationFault::Binding(failure)) => {
-                        return Err(AnalyzeDocumentError::Refused(
+                        return Err(AnalyzeDocumentError::from(
                             super::super::AnalyzeRefusal::Binding(failure),
                         )
                         .into());

@@ -149,10 +149,10 @@ impl ReceiptError {
     /// Preserve the existing analyze resource or internal-failure domain.
     pub fn into_analyze_error(self) -> super::AnalyzeDocumentError {
         match self {
-            Self::Refusal(refusal) => super::AnalyzeDocumentError::Refused(
+            Self::Refusal(refusal) => super::AnalyzeDocumentError::from(
                 super::super::AnalyzeRefusal::EffectDecision(refusal),
             ),
-            Self::Allocation { requested } => super::AnalyzeDocumentError::Refused(
+            Self::Allocation { requested } => super::AnalyzeDocumentError::from(
                 super::super::AnalyzeRefusal::Document(allocation_failure(requested)),
             ),
             Self::Fault => super::AnalyzeDocumentError::Fault,

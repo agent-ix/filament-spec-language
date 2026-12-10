@@ -6,6 +6,11 @@ use fsl_command::command::{
 };
 use ix_trace_rs::trace;
 
+/// An external caller can build the preparation tuple.
+fn prepared(record: GenerateRegistryEntry) -> GeneratePreparation<()> {
+    Ok(((), Vec::new(), vec![record]))
+}
+
 #[test]
 #[trace("FR-280-AC-12")]
 fn generate_executor_support_types_have_public_construction_paths() {
@@ -23,8 +28,7 @@ fn generate_executor_support_types_have_public_construction_paths() {
         backend: fsl_foundation::BackendId::new("external-construction-fixture"),
         tool: fsl_analyze::analyze::BackendTool::new("fixture", "1").unwrap(),
     };
-    let prepared: GeneratePreparation<()> = Ok(((), Vec::new(), vec![record]));
-    let (_, _, registry) = prepared.unwrap();
+    let (_, _, registry) = prepared(record).unwrap();
     assert_eq!(
         registry[0].wire()["tool"],
         serde_json::json!({"name":"fixture", "version":"1"})

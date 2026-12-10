@@ -184,8 +184,12 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
             !visited,
             "the native read refused before operation admission"
         );
-        let Err(AnalyzeDocumentError::Refused(AnalyzeRefusal::Package(refusal))) = result else {
-            panic!("the original native missing import must win: {result:?}");
+        let refusal = match result {
+            Err(AnalyzeDocumentError::Refused(refused)) => match *refused {
+                AnalyzeRefusal::Package(refusal) => refusal,
+                other => panic!("the original native missing import must win: {other:?}"),
+            },
+            other => panic!("the original native missing import must win: {other:?}"),
         };
         assert_eq!(refusal.code, Code::MissingImport);
         assert_eq!(refusal.identity.as_deref(), Some("test/counter"));

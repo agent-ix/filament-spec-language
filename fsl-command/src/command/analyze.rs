@@ -2204,20 +2204,18 @@ pub(super) fn settle_items<'u>(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     units: impl IntoIterator<Item = &'u FormalSource>,
     selections: &[fsl_package::TemporalClockSelection],
-    catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
     routed: &RoutedItems,
     settle: &Settle<'_>,
-    operation: fsl_replay::Operation,
 ) -> Result<SettledRun> {
     with_settled_items(
         package,
         packages,
         units,
         selections,
-        catalog,
+        None,
         routed,
         settle,
-        operation,
+        fsl_replay::Operation::Analyze,
         |admitted| admitted.execute().map(|(_, result)| result),
     )?
 }
@@ -2480,7 +2478,7 @@ fn selects_only_timed_claims(
                         graph
                             .timed_models()
                             .iter()
-                            .any(|timed| timed.dimension(&over.object()).is_some())
+                            .any(|timed| timed.dimension(over.object()).is_some())
                     })
                 })
                 && !graph
@@ -2877,7 +2875,7 @@ fn document_cause(error: AnalyzeDocumentError) -> RunCause {
         AnalyzeDocumentError::RecordingPreparation(failure) => {
             RunCause::RecordingResultRead(AnalyzeReadError::RecordingPreparation(failure))
         }
-        AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
+        AnalyzeDocumentError::Refused(refusal) => admission_cause(*refusal),
         other => analyze_document_cause(other),
     }
 }
@@ -3730,9 +3728,9 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
     use fsl_replay::spine::NativeRunResultError;
     use fsl_replay::{CauseCodecError, IncompleteProjectionNativeFailure};
     match error {
-        AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
+        AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(refusal),
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
-        AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(outcome),
+        AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(*outcome),
         AnalyzeDocumentError::NativeConstructionShared(outcome) => {
             native_construction_shared_cause(outcome)
         }
