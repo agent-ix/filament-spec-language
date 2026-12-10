@@ -58,27 +58,23 @@ impl<'a> ProbabilisticKeyBudgetAdapter<'a> {
 
 impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget for ProbabilisticKeyBudgetAdapter<'_> {
     #[implements("FR-196-AC-6", "FR-196-AC-9")]
-    fn write_integer<S: filament_canonical::Sink + ?Sized>(
+    fn integer_text(
         &mut self,
         value: &Integer,
         max_bytes: u64,
-        writer: &mut filament_canonical::Writer<'_, S>,
-    ) -> Result<(), filament_canonical::Error> {
+    ) -> Result<String, filament_canonical::Error> {
         self.budget
             .integer(value)
             .map_err(|_| filament_canonical::Error::ReservationDenied { requested: 0 })?;
-        let text =
-            fsl_foundation::scalar_wire::integer_text(value, max_bytes, Some(&mut *self.budget))?;
-        writer.string(&text)
+        fsl_foundation::scalar_wire::integer_text(value, max_bytes, Some(&mut *self.budget))
     }
 
     #[implements("FR-196-AC-6")]
-    fn write_reference<S: filament_canonical::Sink + ?Sized>(
+    fn reference_value(
         &mut self,
         reference: &filament_exact::ObjectReference,
-        writer: &mut filament_canonical::Writer<'_, S>,
-    ) -> Result<(), filament_canonical::Error> {
-        super::encode_reference(reference, writer)
+    ) -> fsl_eval_kernel::Enc {
+        super::reference_enc(reference)
     }
 }
 

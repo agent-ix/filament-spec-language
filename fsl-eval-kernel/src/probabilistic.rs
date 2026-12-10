@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-free interfaces used by probabilistic identity encoders.
 
-use filament_canonical::{Error, Sink, Writer};
+use filament_canonical::Error;
 use filament_exact::{Integer, ObjectReference};
 use ix_trace_rs::implements;
 
@@ -16,21 +16,9 @@ pub trait ProbabilisticKeyBudget {
     /// # Errors
     /// The existing caller's budget denial or canonical writer limit.
     #[implements("FR-196-AC-6", "FR-196-AC-9")]
-    fn write_integer<S: Sink + ?Sized>(
-        &mut self,
-        value: &Integer,
-        max_bytes: u64,
-        writer: &mut Writer<'_, S>,
-    ) -> Result<(), Error>;
+    fn integer_text(&mut self, value: &Integer, max_bytes: u64) -> Result<String, Error>;
 
-    /// Write the reference using the model owner's established projection.
-    ///
-    /// # Errors
-    /// The canonical writer's encoding refusal.
+    /// Project the reference with the model owner's established identity form.
     #[implements("FR-196-AC-6")]
-    fn write_reference<S: Sink + ?Sized>(
-        &mut self,
-        reference: &ObjectReference,
-        writer: &mut Writer<'_, S>,
-    ) -> Result<(), Error>;
+    fn reference_value(&mut self, reference: &ObjectReference) -> crate::Enc;
 }

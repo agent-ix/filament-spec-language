@@ -95,10 +95,13 @@ impl MeasureProductKey<'_, '_> {
         value: &Integer,
         writer: &mut Writer<'_, S>,
     ) -> Result<(), Error> {
-        let mut budget = self.budget.borrow_mut();
-        let mut adapter =
-            crate::simulation::model::ProbabilisticKeyBudgetAdapter::new(&mut **budget);
-        adapter.write_integer(value, self.max_bytes, writer)
+        let text = {
+            let mut budget = self.budget.borrow_mut();
+            let mut adapter =
+                crate::simulation::model::ProbabilisticKeyBudgetAdapter::new(&mut **budget);
+            adapter.integer_text(value, self.max_bytes)?
+        };
+        writer.string(&text)
     }
     fn rational<S: Sink + ?Sized>(
         &self,
@@ -152,10 +155,13 @@ impl Encode for MeasureProductKey<'_, '_> {
         writer.string("filament.probability-product-key/v1")?;
         match self.binding {
             Some(binding) => {
-                let mut budget = self.budget.borrow_mut();
-                let mut adapter =
-                    crate::simulation::model::ProbabilisticKeyBudgetAdapter::new(&mut **budget);
-                adapter.write_reference(binding, writer)?;
+                let reference = {
+                    let mut budget = self.budget.borrow_mut();
+                    let mut adapter =
+                        crate::simulation::model::ProbabilisticKeyBudgetAdapter::new(&mut **budget);
+                    adapter.reference_value(binding)
+                };
+                reference.encode_into(writer)?;
             }
             None => writer.null()?,
         }
