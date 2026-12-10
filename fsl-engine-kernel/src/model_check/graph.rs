@@ -939,7 +939,6 @@ where
         fingerprint_key_inputs: 0,
     };
     let mut transition_ids = BTreeMap::<Vec<u8>, Vec<usize>>::new();
-    let mut fingerprint_key_inputs = 0_u64;
     if let Some(bytes) = spill_memory_ceiling_bytes {
         if let Some(accounting) = accounting.as_deref_mut() {
             crate::analyze::accounting::update(accounting, |record| {
@@ -954,7 +953,7 @@ where
             });
         }
     }
-    let mut initial = match canonical_initial_states(
+    let (mut initial, mut fingerprint_key_inputs) = match canonical_initial_states(
         system,
         group,
         identity_limits,
@@ -962,13 +961,8 @@ where
         &key,
         &mut accounting,
     )? {
-        Ok((initial, count)) => {
-            fingerprint_key_inputs = count;
-            graph.fingerprint_key_inputs = count;
-            initial
-        }
+        Ok((initial, count)) => (initial, count),
         Err((cause, count)) => {
-            fingerprint_key_inputs = count;
             graph.fingerprint_key_inputs = count;
             let outcome = Outcome::Stopped {
                 stats: graph.stats(0),
@@ -982,6 +976,7 @@ where
             });
         }
     };
+    graph.fingerprint_key_inputs = fingerprint_key_inputs;
     initial =
         deduplicate_initial_states(initial, spill_memory_ceiling_bytes.map(|bytes| bytes / 64))?;
     let mut scratch = None;
