@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public native composition disposition and independent control projection.
 
-use fsl_command::unique_json::Deep;
+use fsl_foundation::unique_json::Deep;
 use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::Value;
@@ -41,7 +41,7 @@ pub(super) fn execute(
         fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
     )?
     .ok_or_else(|| Failure::decode("/input/files", "requires one native-analyze/1 request"))?;
-    let request = fsl_command::unique_json::read(bytes)
+    let request = fsl_foundation::unique_json::read(bytes)
         .map_err(|error| Failure::decode("/request", error))?;
     let requested = super::array(&request["request"]["items"], "/request/items")?;
     if requested.len() != 2

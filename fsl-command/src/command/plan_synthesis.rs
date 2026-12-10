@@ -12,19 +12,16 @@
 
 use std::time::Duration;
 
-use filament_exact::{Cancel, Integer, ValueType};
+use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
-use fsl_analyze::plan_search::{
-    search, CheckedPackagePlanCertificateChecker, Direction, PlanExplored, PlanLengths, PlanResult,
-    PlanSearchError, PlanSearchRequest, PlanStatus, ReportedPlan,
-};
+use fsl_analyze::plan_adapter::PlanObjective;
+use fsl_analyze::plan_search::{PlanLengths, PlanResult, PlanSearchError};
 use fsl_analyze::plan_source::{PlanSourceError, SourcePlan};
 use fsl_eval::simulation::model::{
     declaration_identity_text, typed_value_json, ExpansionLimits, ModelCheckInput, ModelSimState,
     ModelSimulationRequest, ModelSystem,
 };
 use fsl_foundation::Code;
-use fsl_hybrid_reference::ScheduleFailure;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedSynthesis;
 use fsl_semantics::model::observation::DocumentProvision;
@@ -34,8 +31,8 @@ use serde_json::{json, Map, Value as Json};
 use super::analyze::deadline::with_deadline;
 use super::overrides::{effective_limits, stated_emit, RequestLimits, RunRoute};
 use super::plan_request::{
-    self, OutcomeHeader, PlanObjective, PlanRequest, PlanRequestRefusal, RenderedPlan,
-    RenderedStep, ValueForm, NATIVE_RUN_POINTER,
+    self, OutcomeHeader, PlanRequest, PlanRequestRefusal, RenderedPlan, RenderedStep,
+    NATIVE_RUN_POINTER,
 };
 use super::{Intake, RunCause};
 
@@ -96,115 +93,55 @@ fn request_refusal(refusal: PlanRequestRefusal) -> RunCause {
     }
 }
 
-/// The plan lengths of the declaration's domain: a bounded range of
-/// non-negative integers, which S3 has checked.
+#[implements("FR-1012-AC-12")]
+fn read_request(member: &Json, checked: &CheckedSynthesis) -> Result<PlanRequest, RunCause> {
+    let request = PlanRequest::read(member, NATIVE_RUN_POINTER).map_err(request_refusal)?;
+    request
+        .check_grammar(checked.is_hybrid_plan(), NATIVE_RUN_POINTER)
+        .map_err(request_refusal)?;
+    Ok(request)
+}
+
+/// Ask the analyze adapter to convert the checked domain to plan lengths.
 fn lengths(checked: &CheckedSynthesis) -> Result<PlanLengths, RunCause> {
-    let ValueType::Int(domain) = checked.domain() else {
-        return Err(refusal(
-            "/request/synthesis/declaration",
-            "invalid-value",
-            "the plan lengths are not a finite integer range",
-        ));
-    };
-    let bound = |value: &Integer| {
-        value.to_u64().ok_or_else(|| {
-            refusal(
-                "/request/synthesis/declaration",
-                "invalid-value",
-                "the plan lengths exceed 64 bits",
-            )
-        })
-    };
-    PlanLengths::new(bound(domain.lower())?, bound(domain.upper())?).ok_or_else(|| {
-        refusal(
-            "/request/synthesis/declaration",
-            "invalid-value",
-            "the plan lengths are empty",
-        )
+    fsl_analyze::plan_adapter::plan_lengths(checked).map_err(|error| {
+        let reason = match error {
+            fsl_analyze::plan_adapter::PlanLengthsError::NonIntegerDomain => {
+                "the plan lengths are not a finite integer range"
+            }
+            fsl_analyze::plan_adapter::PlanLengthsError::OutOfRange => {
+                "the plan lengths exceed 64 bits"
+            }
+            fsl_analyze::plan_adapter::PlanLengthsError::Empty => "the plan lengths are empty",
+        };
+        refusal("/request/synthesis/declaration", "invalid-value", reason)
     })
 }
 
-/// The objective as the outcome names it.
-#[implements(
-    "FSpec-FR-802-AC-3",
-    "FSpec-FR-805-AC-7",
-    "FSpec-FR-808-AC-1",
-    "FSpec-FR-808-AC-2",
-    "FSpec-FR-808-AC-3"
-)]
+/// Build the outcome objective from the checked declaration in the analyze adapter.
 fn objective(
     package: &CheckedPackage,
     package_name: &str,
     checked: &CheckedSynthesis,
 ) -> Result<PlanObjective, RunCause> {
-    let (direction, expression, value_type) = match checked.objective() {
-        None => (Direction::Minimize, "length", None),
-        Some(body) => (
-            match checked.objective_direction() {
-                Some("maximize") => Direction::Maximize,
-                _ => Direction::Minimize,
-            },
-            checked.objective_source().unwrap_or("length"),
-            Some(body.root().value_type().clone()),
-        ),
-    };
-    let form = match &value_type {
-        Some(ValueType::Decimal(decimal)) => ValueForm::Decimal {
-            scale: decimal.max_scale(),
-        },
-        Some(ValueType::Rational(_)) => ValueForm::Rational,
-        Some(ValueType::Float(float)) => ValueForm::Float {
-            width: float.width(),
-        },
-        Some(ValueType::Quantity(unit)) => quantity_value_form(package, package_name, unit)?,
-        Some(ValueType::BoundedQuantity(quantity)) => {
-            quantity_value_form(package, package_name, quantity.unit())?
-        }
-        Some(ValueType::CarriedQuantity(quantity)) => {
-            quantity_value_form(package, package_name, quantity.unit())?
-        }
-        None if checked.plan().is_some()
-            && checked
-                .plan_facts()
-                .is_some_and(|facts| facts.time_source().is_some()) =>
-        {
-            let source = checked
-                .plan()
-                .and(checked.plan_facts())
-                .and_then(|facts| facts.time_source())
-                .expect("timed plan objective has a time source");
-            ValueForm::Quantity {
-                unit: source.unit.clone(),
+    fsl_analyze::plan_adapter::objective(package, package_name, checked).map_err(
+        |error| match error {
+            fsl_analyze::plan_adapter::PlanObjectiveError::MissingTimeSource => refusal(
+                "/request/synthesis/declaration/objective",
+                "invalid-value",
+                "the timed plan objective has no time source",
+            ),
+            fsl_analyze::plan_adapter::PlanObjectiveError::UnitUnresolved => {
+                RunCause::SynthesisRequest {
+                    last_stage: None,
+                    path: "/request/synthesis".to_owned(),
+                    code: Code::RuntimeInvariant,
+                    cause: "objective-unit-unresolved",
+                    reason: "the checked objective's quantity unit has no source name".to_owned(),
+                }
             }
-        }
-        _ => ValueForm::Integer,
-    };
-    Ok(PlanObjective {
-        direction,
-        expression: expression.to_owned(),
-        form,
-    })
-}
-
-#[implements("FSpec-FR-802-AC-3", "FSpec-FR-805-AC-7")]
-fn quantity_value_form(
-    package: &CheckedPackage,
-    package_name: &str,
-    unit: &filament_exact::UnitId,
-) -> Result<ValueForm, RunCause> {
-    fsl_semantics::model::observation::unit_name_of(
-        package.graph().scope().types(),
-        package_name,
-        unit,
+        },
     )
-    .map(|unit| ValueForm::Quantity { unit })
-    .ok_or_else(|| RunCause::SynthesisRequest {
-        last_stage: None,
-        path: "/request/synthesis".to_owned(),
-        code: Code::RuntimeInvariant,
-        cause: "objective-unit-unresolved",
-        reason: "the checked objective's quantity unit has no source name".to_owned(),
-    })
 }
 
 /// Run `plan` over the plan synthesis.
@@ -238,13 +175,7 @@ pub(super) fn run(
         packages,
         intake,
     } = plan;
-    let request = PlanRequest::read(member, NATIVE_RUN_POINTER)
-        .map_err(request_refusal)
-        .map_err(super::synthesis::after_package_read)?;
-    request
-        .check_grammar(checked.is_hybrid_plan(), NATIVE_RUN_POINTER)
-        .map_err(request_refusal)
-        .map_err(super::synthesis::after_package_read)?;
+    let request = read_request(member, checked).map_err(super::synthesis::after_package_read)?;
     if checked.is_hybrid_plan() {
         let work_units = overrides
             .accounting_over(scalar_limits(
@@ -338,184 +269,144 @@ pub(super) fn run(
             )
         })?,
     };
-    let model_alias = checked
-        .grammar_model()
-        .ok_or_else(|| method_failure("the checked plan grammar has no model alias"))?;
-    let (system, checker_binding) = plan_model_and_checker_binding(
-        package,
-        model_alias,
-        &binding,
-        effective,
-        limits,
-        emit_output_bytes,
-        initial,
-    )?;
-    // Source bounds are part of snapshot admission even when no expression
-    // happens to call allInstances and observe the population's cardinality.
-    use fsl_eval::simulation::TransitionSystem;
-    for bound in package
-        .graph()
-        .population_bounds()
-        .iter()
-        .filter(|bound| bound.model() == model_alias)
-    {
-        let shape = checked
-            .plan()
-            .ok_or_else(|| method_failure("plan shape missing"))?
-            .shape();
-        let population = shape
-            .populations()
-            .iter()
-            .find(|population| population.field() == bound.population().as_str())
-            .ok_or_else(|| {
-                method_failure("the checked population bound has no admitted plan population")
-            })?;
-        for state in system
-            .try_initial()
-            .map_err(|stop| plan_failure(PlanSearchError::Expansion(Box::new(stop))))?
-        {
-            let count = state
-                .state()
-                .populations
-                .get(population.key())
-                .map_or(0, |objects| objects.len());
-            if u64::try_from(count).unwrap_or(u64::MAX) > bound.maximum() {
-                return Err(RunCause::SynthesisSnapshot {
-                    file: initial.to_owned(),
-                    record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
-                        catalog: filament_semantic_value::catalog::CatalogCode::new(
-                            "cardinality_out_of_bound",
-                            "above-maximum",
-                        ),
-                        fields: std::collections::BTreeMap::from([
-                            ("population", population.field().to_owned()),
-                            ("count", count.to_string()),
-                            ("maximum", bound.maximum().to_string()),
-                        ]),
-                        path: Vec::new(),
-                        kernel: None,
-                    }),
-                });
-            }
-        }
-    }
-
-    let mut policies = Vec::with_capacity(request.policy.len());
-    for (position, name) in request.policy.iter().enumerate() {
-        let node = package
-            .graph()
-            .temporal_clauses()
-            .iter()
-            .find(|node| node.clause().name() == name)
-            .ok_or_else(|| RunCause::SynthesisRequest {
-                last_stage: None,
-                path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
-                code: Code::MissingDeclaration,
-                cause: "missing-name",
-                reason: format!("no temporal clause is named `{name}`"),
-            })?;
-        let same_model = match (&node.clause().over().1, checked.grammar()) {
-            (ValueType::Reference(over), ValueType::Reference(grammar)) => {
-                let graph = package.graph();
-                graph
-                    .object_type_key(over.clone())
-                    .zip(graph.object_type_key(grammar.clone()))
-                    .is_some_and(|(over, grammar)| over.package == grammar.package)
-            }
-            _ => false,
-        };
-        if !same_model {
-            return Err(RunCause::SynthesisRequest {
-                last_stage: None,
-                path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
-                code: Code::IllTyped,
-                cause: "type-mismatch",
-                reason: format!(
-                    "the clause `{name}` is not over an object of the plan grammar's model"
-                ),
-            });
-        }
-        if lengths.max() > 0 && !SourcePlan::supports_positive_policy(node) {
-            return Err(RunCause::SynthesisRequest {
-                last_stage: None,
-                path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
-                code: Code::UnsupportedConstruct,
-                cause: "not-yet-implemented",
-                reason: format!("positive-length policy `{name}` is outside the infinite-trace model-steps adapter"),
-            });
-        }
-        policies.push(node);
-    }
-    for policy in &policies {
-        if let Some(population) = system.unlisted_population_overlapping(&policy.clause().over().1)
-        {
-            let identity = if population.key.node.starts_with("ix://") {
-                population.key.node.clone()
-            } else {
-                let package = population
-                    .key
-                    .package
-                    .strip_prefix("ix://")
-                    .unwrap_or(&population.key.package);
-                format!("ix://{package}/{}", population.key.node)
-            };
-            return Err(RunCause::SynthesisSnapshot {
-                file: initial.to_owned(),
-                record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
-                    catalog: filament_semantic_value::catalog::CatalogCode::new(
-                        "incomplete_population",
-                        "missing-required-artifact",
-                    ),
-                    fields: std::collections::BTreeMap::from([("population", identity)]),
-                    path: Vec::new(),
-                    kernel: None,
-                }),
-            });
-        }
-    }
-    let mut checker = CheckedPackagePlanCertificateChecker::new(
-        package,
-        checked,
-        checker_binding,
-        policies.clone(),
-        limits,
-    );
-    let mut rules = SourcePlan::new(package, checked, &system, policies, limits)
-        .map_err(|error| source_failure(error, initial, package, intake))?;
+    let model = ModelSimulationRequest {
+        input: ModelCheckInput::source(package),
+        packages: binding.packages,
+        normalization: effective.spine.model,
+        snapshots: binding.snapshots,
+        initial: binding.initial.clone(),
+        universes: binding.universes.clone(),
+        observation: effective.observation,
+        // Source search, replay and certificate re-derivation use the
+        // accounted native cursor exclusively. A legacy eager expansion
+        // is denied rather than borrowing a planner work counter.
+        expansion: ExpansionLimits { max_candidates: 0 },
+        meter: limits,
+        emit: fsl_package::EmitLimits::new(emit_output_bytes).with_use_location_limits(
+            effective.spine.package.use_location_work_units,
+            effective.spine.package.use_location_storage,
+        ),
+    };
     let cancel = Cancel::new();
-    system.cancel_plan_with(&cancel);
     let deadline = request
         .deadline_ms
         .map(|milliseconds| Duration::from_millis(milliseconds).saturating_sub(started.elapsed()));
-    let result = with_deadline(&cancel, deadline, || {
-        search(
-            &system,
-            &mut rules,
-            &mut checker,
-            PlanSearchRequest {
+    let (mut result, rendered) = with_deadline(&cancel, deadline, || {
+        fsl_analyze::plan_adapter::execute_plan_with(
+            fsl_analyze::plan_adapter::PlanExecutionInput::new(
+                package,
+                checked,
+                model,
+                &request.policy,
                 lengths,
-                limits: request.limits,
-                cancel: &cancel,
+                limits,
+                request.limits,
+                &cancel,
                 #[cfg(feature = "test-support")]
-                fault: plan_fault,
+                plan_fault,
                 #[cfg(not(feature = "test-support"))]
-                fault: None,
-            },
+                None,
+            ),
+            |system, rules, result| render(package, system, rules, result),
         )
-    });
-    if let Some(fault) = rules.fault() {
-        return Err(RunCause::SynthesisRequest {
+    })
+    .map_err(|failure| match failure {
+        fsl_analyze::plan_adapter::PlanRenderFailure::Analysis(
+            fsl_analyze::plan_adapter::PlanExecutionError::Model(error),
+        ) => match error {
+            fsl_analyze::plan_adapter::PlanModelError::MissingModelAlias => {
+                method_failure("the checked plan grammar has no model alias")
+            }
+            fsl_analyze::plan_adapter::PlanModelError::MissingModel => {
+                method_failure("the checked plan grammar has no admitted model")
+            }
+            fsl_analyze::plan_adapter::PlanModelError::InvalidCheckedPlan(reason) => {
+                method_failure(reason)
+            }
+            fsl_analyze::plan_adapter::PlanModelError::InitialExpansion(error) => {
+                plan_failure(error)
+            }
+            fsl_analyze::plan_adapter::PlanModelError::PopulationOutOfBound {
+                population,
+                count,
+                maximum,
+            } => RunCause::SynthesisSnapshot {
+                file: initial.to_owned(),
+                record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
+                    catalog: filament_semantic_value::catalog::CatalogCode::new(
+                        "cardinality_out_of_bound",
+                        "above-maximum",
+                    ),
+                    fields: std::collections::BTreeMap::from([
+                        ("population", population),
+                        ("count", count.to_string()),
+                        ("maximum", maximum.to_string()),
+                    ]),
+                    path: Vec::new(),
+                    kernel: None,
+                }),
+            },
+            fsl_analyze::plan_adapter::PlanModelError::Admission(
+                fsl_semantics::model::observation::AdmissionFailure::Refused(record)
+                | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
+            ) => RunCause::SynthesisSnapshot {
+                file: initial.to_owned(),
+                record,
+            },
+            fsl_analyze::plan_adapter::PlanModelError::Admission(
+                fsl_semantics::model::observation::AdmissionFailure::Fault(_),
+            ) => method_failure("initial snapshot admission violated its invariant"),
+        },
+        fsl_analyze::plan_adapter::PlanRenderFailure::Analysis(
+            fsl_analyze::plan_adapter::PlanExecutionError::Policy {
+                position,
+                name: _,
+                code,
+                cause,
+                reason,
+            },
+        ) => RunCause::SynthesisRequest {
             last_stage: None,
-            path: "/request/synthesis".to_owned(),
-            code: Code::RuntimeInvariant,
-            cause: "evaluation-fault",
-            reason: format!("a checked plan expression faulted: {fault}"),
-        });
-    }
-    let mut result = result.map_err(plan_failure)?;
+            path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
+            code,
+            cause,
+            reason,
+        },
+        fsl_analyze::plan_adapter::PlanRenderFailure::Analysis(
+            fsl_analyze::plan_adapter::PlanExecutionError::PolicyPopulation(identity),
+        ) => RunCause::SynthesisSnapshot {
+            file: initial.to_owned(),
+            record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
+                catalog: filament_semantic_value::catalog::CatalogCode::new(
+                    "incomplete_population",
+                    "missing-required-artifact",
+                ),
+                fields: std::collections::BTreeMap::from([("population", identity)]),
+                path: Vec::new(),
+                kernel: None,
+            }),
+        },
+        fsl_analyze::plan_adapter::PlanRenderFailure::Analysis(
+            fsl_analyze::plan_adapter::PlanExecutionError::Search(error),
+        ) => match error {
+            fsl_analyze::plan_adapter::PlanAdapterError::Source(error) => {
+                source_failure(error, initial, package, intake)
+            }
+            fsl_analyze::plan_adapter::PlanAdapterError::EvaluationFault(fault) => {
+                RunCause::SynthesisRequest {
+                    last_stage: None,
+                    path: "/request/synthesis".to_owned(),
+                    code: Code::RuntimeInvariant,
+                    cause: "evaluation-fault",
+                    reason: format!("a checked plan expression faulted: {fault}"),
+                }
+            }
+            fsl_analyze::plan_adapter::PlanAdapterError::Search(error) => plan_failure(error),
+        },
+        fsl_analyze::plan_adapter::PlanRenderFailure::Render(error) => error,
+    })?;
 
     let objective = objective(package, package_name, checked)?;
-    let rendered = render(package, &system, &rules, &result)?;
     let header = OutcomeHeader {
         package: package_name,
         declaration,
@@ -535,67 +426,6 @@ pub(super) fn run(
     )
     .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
-}
-
-#[implements("FR-755-AC-2", "FR-755-AC-4", "FR-262-AC-14", "FR-1037-AC-4")]
-fn plan_model_and_checker_binding<'a>(
-    package: &'a CheckedPackage,
-    model_alias: &str,
-    binding: &fsl_replay::SubjectBinding<'a>,
-    effective: fsl_replay::CallerLimits,
-    limits: fsl_replay::ScalarLimits,
-    emit_output_bytes: u64,
-    initial: &str,
-) -> super::Result<(ModelSystem<'a>, fsl_replay::PlanCertificateBinding<'a>)> {
-    let model_identity = package
-        .graph()
-        .model_package_identity(model_alias)
-        .ok_or_else(|| method_failure("the checked plan grammar has no admitted model"))?;
-    let emit_limits = fsl_package::EmitLimits::new(emit_output_bytes).with_use_location_limits(
-        effective.spine.package.use_location_work_units,
-        effective.spine.package.use_location_storage,
-    );
-    let checker_binding = fsl_replay::PlanCertificateBinding {
-        packages: binding.packages,
-        normalization: effective.spine.model,
-        snapshots: binding.snapshots,
-        initial: binding.initial.clone(),
-        universes: binding.universes.clone(),
-        expansion: ExpansionLimits { max_candidates: 0 },
-        observation: effective.observation,
-        emit: emit_limits.clone(),
-    };
-    let system = ModelSystem::over_model(
-        ModelSimulationRequest {
-            input: ModelCheckInput::source(package),
-            packages: binding.packages,
-            normalization: effective.spine.model,
-            snapshots: binding.snapshots,
-            initial: binding.initial.clone(),
-            universes: binding.universes.clone(),
-            observation: effective.observation,
-            // Source search, replay and certificate re-derivation use the
-            // accounted native cursor exclusively. A legacy eager expansion
-            // is denied rather than borrowing a planner work counter.
-            expansion: ExpansionLimits { max_candidates: 0 },
-            meter: limits,
-            emit: emit_limits,
-        },
-        model_identity,
-    )
-    .map_err(|failure| match failure {
-        fsl_semantics::model::observation::AdmissionFailure::Refused(record)
-        | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
-            RunCause::SynthesisSnapshot {
-                file: initial.to_owned(),
-                record,
-            }
-        }
-        fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
-            method_failure("initial snapshot admission violated its invariant")
-        }
-    })?;
-    Ok((system, checker_binding))
 }
 
 #[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
@@ -624,39 +454,6 @@ fn run_hybrid_plan(
         objective: &objective,
         limits: &request.limits,
     };
-    let model_name = checked
-        .grammar_name()
-        .rsplit("::")
-        .next()
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| method_failure("the checked hybrid grammar has no model name"))?;
-    let Some(model) = package
-        .graph()
-        .hybrid_models()
-        .iter()
-        .find(|model| model.name.as_str() == model_name)
-    else {
-        return Err(method_failure("the checked hybrid plan model is missing"));
-    };
-    let Some(goal_name) = checked.hybrid_goal_mode() else {
-        let outcome = plan_request::unsupported_outcome(
-            header,
-            json!({"type": "unsupported_construct", "construct": "hybrid-plan-goal"}),
-        );
-        return Ok((plan_request::UNSUPPORTED_EXIT, outcome));
-    };
-    let Some(goal_mode) = model
-        .modes
-        .iter()
-        .position(|mode| mode.name.as_str() == goal_name)
-        .map(fsl_semantics::check::ModeIndex::new)
-    else {
-        let outcome = plan_request::unsupported_outcome(
-            header,
-            json!({"type": "unsupported_construct", "construct": "hybrid-plan-goal"}),
-        );
-        return Ok((plan_request::UNSUPPORTED_EXIT, outcome));
-    };
     let Some(grid) = request.dwell_grid.as_ref() else {
         return Err(super::synthesis::after_package_read(request_refusal(
             PlanRequestRefusal {
@@ -665,189 +462,81 @@ fn run_hybrid_plan(
             },
         )));
     };
-    let schedule = match fsl_hybrid_reference::one_step_schedule(
-        package.graph(),
-        model,
-        goal_mode,
-        grid,
-        cancel,
-    ) {
-        Ok(schedule) => schedule,
-        Err(ScheduleFailure::GridExhausted) => {
-            let mut result = PlanResult {
-                status: PlanStatus::Incomplete,
-                plan: None,
-                objective: None,
-                bound: None,
-                certificate: None,
-                certified: false,
-                explored: PlanExplored::default(),
-                cause: Some(fsl_analyze::plan_search::PlanStopCause::GridExhausted {
-                    dwell_grid: grid.clone(),
-                }),
-                negative_step: None,
-            };
-            let outcome = plan_request::plan_outcome(header, &mut result, None, Some(output_owner))
-                .map_err(plan_failure)?;
-            return Ok((plan_request::exit_code(result.status), outcome));
-        }
-        Err(ScheduleFailure::Cancelled(cause)) => {
-            let mut result = PlanResult {
-                status: PlanStatus::Incomplete,
-                plan: None,
-                objective: None,
-                bound: None,
-                certificate: None,
-                certified: false,
-                explored: PlanExplored::default(),
-                cause: Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(cause)),
-                negative_step: None,
-            };
-            let outcome = plan_request::plan_outcome(header, &mut result, None, None)
-                .map_err(plan_failure)?;
-            return Ok((plan_request::exit_code(result.status), outcome));
-        }
-        Err(ScheduleFailure::Unsupported) => {
-            let mut result = PlanResult {
-                status: PlanStatus::Inconclusive,
-                plan: None,
-                objective: None,
-                bound: None,
-                certificate: None,
-                certified: false,
-                explored: PlanExplored::default(),
-                cause: None,
-                negative_step: None,
-            };
-            let outcome = plan_request::plan_outcome(header, &mut result, None, Some(output_owner))
-                .map_err(plan_failure)?;
-            return Ok((plan_request::exit_code(PlanStatus::Inconclusive), outcome));
-        }
-    };
     let deadline_ms = request
         .deadline_ms
         .map(|milliseconds| Duration::from_millis(milliseconds).saturating_sub(started.elapsed()))
         .map(|remaining| u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX));
-    let provider_request = fsl_replay::HybridPlanSolveRequest {
-        graph: package.graph(),
+    let execution = fsl_analyze::hybrid_plan_adapter::execute_hybrid_plan(
+        package,
+        checked,
+        engines,
+        cancel,
         wire,
-        model,
-        synthesis: synthesis_node,
-        schedule: &schedule,
-        goal_mode,
-        budget: fsl_replay::SolverBudget::default(),
-        options: std::collections::BTreeMap::new(),
+        synthesis_node,
+        grid,
         deadline_ms,
-    };
-    let Some(answer) = engines.solve_hybrid_plan(&provider_request, cancel) else {
-        let outcome = plan_request::unsupported_outcome(
-            header,
-            json!({"type": "unavailable-capability", "capability": "hybrid-plan-validation"}),
-        );
-        return Ok((plan_request::UNSUPPORTED_EXIT, outcome));
-    };
-    if let Err(trace_error) = answer.check_trace_bounds() {
-        return Err(refusal(
-            &trace_error.pointer,
-            "invalid-result",
-            format!("{}: {}", trace_error.code.as_str(), trace_error.pointer),
-        ));
-    }
-    if let Some(cause) = cancel.cause() {
-        let mut result = PlanResult {
-            status: PlanStatus::Incomplete,
-            plan: None,
-            objective: None,
-            bound: None,
-            certificate: None,
-            certified: false,
-            explored: PlanExplored::default(),
-            cause: Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(cause)),
-            negative_step: None,
-        };
-        let outcome = plan_request::plan_outcome(header, &mut result, None, Some(output_owner))
-            .map_err(plan_failure)?;
-        return Ok((plan_request::exit_code(result.status), outcome));
-    }
-    let elapsed = schedule
-        .elapsed()
-        .ok_or_else(|| method_failure("the hybrid schedule is malformed"))?;
-    let validated = match answer.verdict {
-        fsl_replay::HybridPlanVerdict::Validated => {
-            answer.check_exact_certificate(&provider_request).is_ok()
+    )
+    .map_err(|failure| match failure {
+        fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::Invariant(message) => {
+            method_failure(message)
         }
-        fsl_replay::HybridPlanVerdict::Infeasible
-        | fsl_replay::HybridPlanVerdict::Inconclusive
-        | fsl_replay::HybridPlanVerdict::Unsupported(_) => false,
-    };
-    if !validated {
-        let mut result = PlanResult {
-            status: PlanStatus::Inconclusive,
-            plan: None,
-            objective: None,
-            bound: None,
-            certificate: None,
-            certified: false,
-            explored: PlanExplored::default(),
-            cause: None,
-            negative_step: None,
-        };
-        let outcome = plan_request::plan_outcome(header, &mut result, None, Some(output_owner))
+        fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::InvalidTrace {
+            code,
+            pointer,
+        } => refusal(&pointer, "invalid-result", format!("{code}: {pointer}")),
+    })?;
+    match execution {
+        fsl_analyze::hybrid_plan_adapter::HybridPlanExecution::Unsupported { reason } => {
+            let outcome = plan_request::unsupported_outcome(header, reason);
+            Ok((plan_request::UNSUPPORTED_EXIT, outcome))
+        }
+        fsl_analyze::hybrid_plan_adapter::HybridPlanExecution::Plan {
+            mut result,
+            rendered,
+        } => {
+            let rendered = rendered.map(
+                |rendered: fsl_analyze::hybrid_plan_adapter::HybridPlanRender| {
+                    let (initial_mode, target_mode, steps) = rendered.into_parts();
+                    RenderedPlan {
+                        steps: steps
+                            .into_iter()
+                            .map(|step: fsl_analyze::hybrid_plan_adapter::HybridPlanStep| {
+                                let (operation, delay) = step.into_parts();
+                                RenderedStep {
+                                    operation,
+                                    arguments: Vec::new(),
+                                    receiver: None,
+                                    outcome_ordinal: None,
+                                    delay: Some(json!({
+                                        "type": "rational",
+                                        "numerator": delay.numerator().as_big().to_string(),
+                                        "denominator": delay.denominator().as_big().to_string(),
+                                    })),
+                                }
+                            })
+                            .collect(),
+                        states: vec![json!({"mode": initial_mode}), json!({"mode": target_mode})],
+                    }
+                },
+            );
+            let output_admission = if matches!(
+                result.cause,
+                Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(_))
+            ) {
+                None
+            } else {
+                Some(output_owner)
+            };
+            let outcome = plan_request::plan_outcome(
+                header,
+                &mut result,
+                rendered.as_ref(),
+                output_admission,
+            )
             .map_err(plan_failure)?;
-        return Ok((plan_request::exit_code(PlanStatus::Inconclusive), outcome));
+            Ok((plan_request::exit_code(result.status), outcome))
+        }
     }
-    let initial_mode = model.initial[0].mode;
-    let target_mode = &model.modes[goal_mode.get()].name;
-    let rendered = RenderedPlan {
-        steps: schedule
-            .dwells
-            .iter()
-            .zip(&schedule.target_modes)
-            .map(|(dwell, target)| RenderedStep {
-                operation: model.modes[target.get()].name.as_str().to_owned(),
-                arguments: Vec::new(),
-                receiver: None,
-                outcome_ordinal: None,
-                delay: Some(json!({
-                    "type": "rational",
-                    "numerator": dwell.numerator().as_big().to_string(),
-                    "denominator": dwell.denominator().as_big().to_string(),
-                })),
-            })
-            .collect(),
-        states: vec![
-            json!({"mode": model.modes[initial_mode.get()].name.as_str()}),
-            json!({"mode": target_mode.as_str()}),
-        ],
-    };
-    let length = u64::try_from(schedule.dwells.len()).unwrap_or(u64::MAX);
-    let mut result = PlanResult {
-        status: PlanStatus::Feasible,
-        plan: Some(ReportedPlan {
-            states: Vec::new(),
-            scenarios: Vec::new(),
-            steps: Vec::new(),
-        }),
-        objective: Some(filament_exact::Rational::from_integer(Integer::from(
-            length,
-        ))),
-        bound: None,
-        certificate: None,
-        certified: true,
-        explored: PlanExplored {
-            states: 1,
-            work: 1,
-            nan_objectives: 0,
-            undefined_objectives: 0,
-        },
-        cause: None,
-        negative_step: None,
-    };
-    let _ = elapsed;
-    let outcome =
-        plan_request::plan_outcome(header, &mut result, Some(&rendered), Some(output_owner))
-            .map_err(plan_failure)?;
-    Ok((plan_request::exit_code(result.status), outcome))
 }
 
 /// The evaluation meter's limits: the plan request's `accounting` over the
@@ -1017,7 +706,8 @@ fn render(
     rules: &SourcePlan<'_>,
     result: &PlanResult,
 ) -> Result<Option<RenderedPlan>, RunCause> {
-    let Some(reported) = result.plan.as_ref() else {
+    let reported_plan: Option<&fsl_analyze::plan_search::ReportedPlan> = result.plan.as_ref();
+    let Some(reported) = reported_plan else {
         return Ok(None);
     };
     let scope = package.graph().scope();

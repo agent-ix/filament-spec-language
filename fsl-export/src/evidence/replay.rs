@@ -3,7 +3,7 @@
 //! require the checked-source replay oracle to reproduce the violation.
 
 use super::tlc;
-use crate::command::export::Assembled;
+use super::Assembled;
 use filament_exact::{IeeeWidth, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 
 /// Why a decoded TLC trace does not replay as the native violation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub(super) enum ReplayMismatch {
+pub enum ReplayMismatch {
     /// The source export has no admitted initial observation.
     #[error("the source export has no admitted initial observation")]
     NoInitialObservation,
@@ -89,7 +89,7 @@ pub(super) enum ReplayMismatch {
 /// non-reproducing observation.
 #[implements("FR-1022-AC-18")]
 #[implements("FR-262-AC-14")]
-pub(super) fn reproduces(
+pub(crate) fn reproduces(
     assembled: &Assembled,
     trace: &tlc::Trace,
     obligation: &str,
@@ -311,7 +311,7 @@ fn state_key_pair(
 }
 
 fn trace_snapshot(
-    replay: &super::super::ReplayDerivation,
+    replay: &super::ReplayDerivation,
     system: &ModelSystem<'_>,
     state: &tlc::TraceState,
     name_map: &[Value],
@@ -337,7 +337,7 @@ fn trace_snapshot(
                 let encoded = encoded.as_object()?;
                 let mut snapshot_fields = Map::new();
                 for field in &fields {
-                    let tla_name = super::super::map::mangle("fld_", &field.name);
+                    let tla_name = crate::mangle("fld_", &field.name);
                     let raw = encoded.get(&tla_name)?;
                     let value = snapshot_value(
                         raw,
@@ -376,7 +376,9 @@ fn trace_snapshot(
     Some(document)
 }
 
-pub(super) fn snapshot_value(
+/// Decode a TLC value according to the checked source value type and export
+/// name map, preserving optional and bounded-field admission.
+pub fn snapshot_value(
     raw: &Value,
     value_type: &ValueType,
     optional: bool,
@@ -420,7 +422,7 @@ pub(super) fn snapshot_value(
             let matches = shape
                 .variants()
                 .filter_map(|variant| {
-                    let suffix = format!("_{}", super::super::map::mangle("", variant.case()));
+                    let suffix = format!("_{}", crate::mangle("", variant.case()));
                     name_map.iter().find_map(|entry| {
                         (entry["binding"].as_str() == Some(owner_node)
                             && entry["name"].as_str().is_some_and(|name| {

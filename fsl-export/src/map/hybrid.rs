@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The discrete TLA+ skeleton of an unrepresented hybrid claim.
 
-use super::{internal, lower, mangle, ClauseFact, Graph, Result, RunCause, Target, Unlowered};
+use super::{internal, lower, mangle, ClauseFact, ExportError, Graph, Result, Target, Unlowered};
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedNodeKind, CheckedTerm, LiteralKind, ScalarTypeForm,
     TemporalForm, ValueForm,
@@ -104,155 +104,22 @@ pub(super) fn lower(
         output.push(position, &symbol, format!("{symbol}(s) == {body}"))?;
         symbols.insert(position, symbol);
     }
-    let current = state(&fields, &variables);
-    let next = state(&fields, &primed);
-    let render = |position| expression(graph, position, &variables, &symbols, &current);
-    let mut invariants = BTreeMap::new();
-    for &mode in &modes {
-        let invariant = match render(reference(
-            graph,
-            required(&graph.node(mode).body, "invariant")?,
-        )?) {
-            Ok(text) => text,
-            Err(refusal) => return stopped(graph, mode, requested, refusal),
-        };
-        let symbol = mangle("inv_", &format!("{model_name}::{}", name(graph, mode)?));
-        output.push(mode, &symbol, format!("{symbol} == {invariant}"))?;
-        invariants.insert(mode, symbol);
-    }
-    let mut initial = Vec::new();
-    if let Some(entries) = binding(model, "initial") {
-        for entry in members(entries)? {
-            let mode = *modes
-                .get(number(required(entry, "mode")?)?)
-                .ok_or_else(|| internal("a hybrid initial entry has no mode"))?;
-            let condition = match render(reference(graph, required(entry, "condition")?)?) {
-                Ok(text) => text,
-                Err(refusal) => return stopped(graph, position, requested, refusal),
-            };
-            initial.push(format!(
-                "({mode_variable} = \"{}\" /\\ {condition} /\\ {})",
-                name(graph, mode)?,
-                invariants[&mode]
-            ));
-        }
-    } else {
-        let mode = *modes
-            .first()
-            .ok_or_else(|| internal("a hybrid model has no modes"))?;
-        initial.push(format!(
-            "({mode_variable} = \"{}\" /\\ TRUE /\\ {})",
-            name(graph, mode)?,
-            invariants[&mode]
-        ));
-    }
-    output.push(
+    if let Some(stopped) = define_mode_transitions(
+        graph,
         position,
-        "Init",
-        format!("Init == {}", initial.join(" \\/ ")),
-    )?;
-    for &mode in &modes {
-        let mode_name = name(graph, mode)?;
-        let body = &graph.node(mode).body;
-        let invariant_name = &invariants[&mode];
-        for (index, rate) in references(graph, required(body, "rates")?)?
-            .into_iter()
-            .enumerate()
-        {
-            let variable = variable_order
-                .get(index)
-                .ok_or_else(|| internal("a hybrid rate has no variable"))?;
-            let suffix = variable
-                .strip_prefix(&mangle("v_", &format!("{model_name}::")))
-                .ok_or_else(|| internal("a hybrid variable has no model prefix"))?;
-            let name = format!(
-                "{}{}",
-                mangle("flow_", &format!("{model_name}::{mode_name}::")),
-                suffix
-            );
-            let relation = format!("F_{name}");
-            output.push(rate, &relation, format!("CONSTANT {relation}(_, _, _, _)"))?;
-            let rate_variables = fields
-                .iter()
-                .map(|(&position, field)| (position, format!("pre.{field}")))
-                .collect();
-            let rate_value = match expression(graph, rate, &rate_variables, &symbols, "pre") {
-                Ok(text) => text,
-                Err(refusal) => return stopped(graph, rate, requested, refusal),
-            };
-            output.push(
-                rate,
-                &name,
-                format!("{name}(pre, post, dt) == {relation}(pre, post, dt, {rate_value})"),
-            )?;
-        }
-        for (index, transition) in references(graph, required(body, "transitions")?)?
-            .into_iter()
-            .enumerate()
-        {
-            let body = &graph.node(transition).body;
-            let target = *modes
-                .get(number(required(body, "target")?)?)
-                .ok_or_else(|| internal("a hybrid jump has no target mode"))?;
-            let guard = match render(reference(graph, required(body, "guard")?)?) {
-                Ok(text) => text,
-                Err(refusal) => return stopped(graph, transition, requested, refusal),
-            };
-            let mut parts = vec![
-                format!("{mode_variable} = \"{mode_name}\""),
-                invariant_name.clone(),
-                guard,
-                format!("{mode_variable}' = \"{}\"", name(graph, target)?),
-            ];
-            let mut reset_variables = BTreeSet::new();
-            for reset in members(required(body, "resets")?)? {
-                let index = number(required(reset, "variable")?)?;
-                let variable = variable_order
-                    .get(index)
-                    .ok_or_else(|| internal("a hybrid reset has no variable"))?;
-                let value = match render(reference(graph, required(reset, "value")?)?) {
-                    Ok(text) => text,
-                    Err(refusal) => return stopped(graph, transition, requested, refusal),
-                };
-                let relation = match binding(reset, "relation").map(text).transpose()? {
-                    None => "=",
-                    Some("ne") => "/=",
-                    Some("lt") => "<",
-                    Some("le") => "<=",
-                    Some("ge") => ">=",
-                    Some("gt") => ">",
-                    Some(_) => return Err(internal("a hybrid reset has an unknown relation")),
-                };
-                reset_variables.insert(index);
-                parts.push(format!("{variable}' {relation} {value}"));
-            }
-            let unchanged = variable_order
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| !reset_variables.contains(index))
-                .map(|(_, name)| name.as_str())
-                .collect::<Vec<_>>();
-            if !unchanged.is_empty() {
-                parts.push(format!("UNCHANGED <<{}>>", unchanged.join(", ")));
-            }
-            let target_invariant = match expression(
-                graph,
-                reference(graph, required(&graph.node(target).body, "invariant")?)?,
-                &primed,
-                &symbols,
-                &next,
-            ) {
-                Ok(text) => text,
-                Err(refusal) => return stopped(graph, transition, requested, refusal),
-            };
-            parts.push(target_invariant);
-            let name = mangle("jump_", &format!("{model_name}::{mode_name}::{index}"));
-            output.push(
-                transition,
-                &name,
-                format!("{name} ==\n  /\\ {}", parts.join("\n  /\\ ")),
-            )?;
-        }
+        model,
+        requested,
+        &model_name,
+        &modes,
+        &variables,
+        &variable_order,
+        &fields,
+        &primed,
+        &symbols,
+        &mode_variable,
+        &mut output,
+    )? {
+        return Ok(stopped);
     }
     for position in order(graph, closure, NodeFamily::Formula)? {
         let symbol = format!("F_hybrid_{position}");
@@ -354,6 +221,177 @@ pub(super) fn lower(
     });
     output.names.dedup();
     Ok(Skeleton::Assembled(text, output.names, definitions))
+}
+
+#[implements("FR-1015-AC-19")]
+fn define_mode_transitions(
+    graph: &Graph<'_>,
+    position: usize,
+    model: &CheckedTerm,
+    requested: &[String],
+    model_name: &str,
+    modes: &[usize],
+    variables: &BTreeMap<usize, String>,
+    variable_order: &[String],
+    fields: &BTreeMap<usize, String>,
+    primed: &BTreeMap<usize, String>,
+    symbols: &BTreeMap<usize, String>,
+    mode_variable: &str,
+    output: &mut Definitions<'_, '_>,
+) -> Result<Option<Skeleton>> {
+    let current = state(fields, variables);
+    let next = state(fields, primed);
+    let render = |position| expression(graph, position, variables, symbols, &current);
+    let mut invariants = BTreeMap::new();
+    for &mode in modes {
+        let invariant = match render(reference(
+            graph,
+            required(&graph.node(mode).body, "invariant")?,
+        )?) {
+            Ok(text) => text,
+            Err(refusal) => return stopped(graph, mode, requested, refusal).map(Some),
+        };
+        let symbol = mangle("inv_", &format!("{model_name}::{}", name(graph, mode)?));
+        output.push(mode, &symbol, format!("{symbol} == {invariant}"))?;
+        invariants.insert(mode, symbol);
+    }
+    let mut initial = Vec::new();
+    if let Some(entries) = binding(model, "initial") {
+        for entry in members(entries)? {
+            let mode = *modes
+                .get(number(required(entry, "mode")?)?)
+                .ok_or_else(|| internal("a hybrid initial entry has no mode"))?;
+            let condition = match render(reference(graph, required(entry, "condition")?)?) {
+                Ok(text) => text,
+                Err(refusal) => return stopped(graph, position, requested, refusal).map(Some),
+            };
+            initial.push(format!(
+                "({mode_variable} = \"{}\" /\\ {condition} /\\ {})",
+                name(graph, mode)?,
+                invariants[&mode]
+            ));
+        }
+    } else {
+        let mode = *modes
+            .first()
+            .ok_or_else(|| internal("a hybrid model has no modes"))?;
+        initial.push(format!(
+            "({mode_variable} = \"{}\" /\\ TRUE /\\ {})",
+            name(graph, mode)?,
+            invariants[&mode]
+        ));
+    }
+    output.push(
+        position,
+        "Init",
+        format!("Init == {}", initial.join(" \\/ ")),
+    )?;
+    for &mode in modes {
+        let mode_name = name(graph, mode)?;
+        let body = &graph.node(mode).body;
+        let invariant_name = &invariants[&mode];
+        for (index, rate) in references(graph, required(body, "rates")?)?
+            .into_iter()
+            .enumerate()
+        {
+            let variable = variable_order
+                .get(index)
+                .ok_or_else(|| internal("a hybrid rate has no variable"))?;
+            let suffix = variable
+                .strip_prefix(&mangle("v_", &format!("{model_name}::")))
+                .ok_or_else(|| internal("a hybrid variable has no model prefix"))?;
+            let name = format!(
+                "{}{}",
+                mangle("flow_", &format!("{model_name}::{mode_name}::")),
+                suffix
+            );
+            let relation = format!("F_{name}");
+            output.push(rate, &relation, format!("CONSTANT {relation}(_, _, _, _)"))?;
+            let rate_variables = fields
+                .iter()
+                .map(|(&position, field)| (position, format!("pre.{field}")))
+                .collect();
+            let rate_value = match expression(graph, rate, &rate_variables, &symbols, "pre") {
+                Ok(text) => text,
+                Err(refusal) => return stopped(graph, rate, requested, refusal).map(Some),
+            };
+            output.push(
+                rate,
+                &name,
+                format!("{name}(pre, post, dt) == {relation}(pre, post, dt, {rate_value})"),
+            )?;
+        }
+        for (index, transition) in references(graph, required(body, "transitions")?)?
+            .into_iter()
+            .enumerate()
+        {
+            let body = &graph.node(transition).body;
+            let target = *modes
+                .get(number(required(body, "target")?)?)
+                .ok_or_else(|| internal("a hybrid jump has no target mode"))?;
+            let guard = match render(reference(graph, required(body, "guard")?)?) {
+                Ok(text) => text,
+                Err(refusal) => return stopped(graph, transition, requested, refusal).map(Some),
+            };
+            let mut parts = vec![
+                format!("{mode_variable} = \"{mode_name}\""),
+                invariant_name.clone(),
+                guard,
+                format!("{mode_variable}' = \"{}\"", name(graph, target)?),
+            ];
+            let mut reset_variables = BTreeSet::new();
+            for reset in members(required(body, "resets")?)? {
+                let index = number(required(reset, "variable")?)?;
+                let variable = variable_order
+                    .get(index)
+                    .ok_or_else(|| internal("a hybrid reset has no variable"))?;
+                let value = match render(reference(graph, required(reset, "value")?)?) {
+                    Ok(text) => text,
+                    Err(refusal) => {
+                        return stopped(graph, transition, requested, refusal).map(Some)
+                    }
+                };
+                let relation = match binding(reset, "relation").map(text).transpose()? {
+                    None => "=",
+                    Some("ne") => "/=",
+                    Some("lt") => "<",
+                    Some("le") => "<=",
+                    Some("ge") => ">=",
+                    Some("gt") => ">",
+                    Some(_) => return Err(internal("a hybrid reset has an unknown relation")),
+                };
+                reset_variables.insert(index);
+                parts.push(format!("{variable}' {relation} {value}"));
+            }
+            let unchanged = variable_order
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !reset_variables.contains(index))
+                .map(|(_, name)| name.as_str())
+                .collect::<Vec<_>>();
+            if !unchanged.is_empty() {
+                parts.push(format!("UNCHANGED <<{}>>", unchanged.join(", ")));
+            }
+            let target_invariant = match expression(
+                graph,
+                reference(graph, required(&graph.node(target).body, "invariant")?)?,
+                &primed,
+                &symbols,
+                &next,
+            ) {
+                Ok(text) => text,
+                Err(refusal) => return stopped(graph, transition, requested, refusal).map(Some),
+            };
+            parts.push(target_invariant);
+            let name = mangle("jump_", &format!("{model_name}::{mode_name}::{index}"));
+            output.push(
+                transition,
+                &name,
+                format!("{name} ==\n  /\\ {}", parts.join("\n  /\\ ")),
+            )?;
+        }
+    }
+    Ok(None)
 }
 
 #[implements("FR-1015-AC-19")]
@@ -530,14 +568,14 @@ fn order(graph: &Graph<'_>, closure: &BTreeSet<usize>, family: NodeFamily) -> Re
     impl Walk for Order<'_, '_> {
         type Node = usize;
         type Frame = Option<usize>;
-        type Stop = RunCause;
+        type Stop = ExportError;
 
         #[implements("FR-356-AC-10")]
         fn enter(
             &mut self,
             position: usize,
             children: &mut Children<'_, usize>,
-        ) -> ControlFlow<RunCause, Option<usize>> {
+        ) -> ControlFlow<ExportError, Option<usize>> {
             if !self.family.contains(self.graph, position) || !self.seen.insert(position) {
                 return ControlFlow::Continue(None);
             }
@@ -553,7 +591,7 @@ fn order(graph: &Graph<'_>, closure: &BTreeSet<usize>, family: NodeFamily) -> Re
         }
 
         #[implements("FR-356-AC-10")]
-        fn exit(&mut self, position: Option<usize>) -> ControlFlow<RunCause> {
+        fn exit(&mut self, position: Option<usize>) -> ControlFlow<ExportError> {
             if let Some(position) = position {
                 self.nodes.push(position);
             }

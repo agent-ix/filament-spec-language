@@ -10,12 +10,13 @@
 
 pub mod checked_handoff;
 pub mod command;
-pub mod emit_checked_v2;
 pub mod formal_source;
+#[cfg(feature = "test-support")]
+pub mod package_inputs;
+#[cfg(not(feature = "test-support"))]
+mod package_inputs;
 pub mod replay_request;
 pub mod sources;
-pub mod unique_json;
-
 pub use sources::Sources;
 
 /// FR-286: typed refusal pairs produced by the command adapter itself.

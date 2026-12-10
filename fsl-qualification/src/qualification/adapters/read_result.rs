@@ -2,7 +2,7 @@
 //! The `tool/read-result` subject: one typed result document read through the
 //! strict `native-run-result/2` reader (FR-350-AC-60).
 
-use fsl_command::unique_json::Deep;
+use fsl_foundation::unique_json::Deep;
 use fsl_replay::protocol_analysis::KeyReadError;
 use fsl_replay::spine::{
     read_native_run_result_bounded, NativeRunLimits, NativeRunReadError, NativeRunResult,

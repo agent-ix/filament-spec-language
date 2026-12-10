@@ -48,7 +48,7 @@ fn refuse(text: &str) -> (Value, String, String) {
     let rendered = render_outcome(
         outcome.document(),
         RenderForm::Text,
-        &fsl_command::render_sources(outcome.sources()),
+        &crate::render_sources(outcome.sources()),
         RenderLimits::default(),
         &Cancel::new(),
     )

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use filament_observation::authority::{self, bundle, query, Context, History};
 use filament_observation::AdmissionOutcome;
-use fsl_command::unique_json::Deep;
+use fsl_foundation::unique_json::Deep;
 use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -230,7 +230,7 @@ fn provision<'a>(
 
 #[implements("FR-1063-AC-1")]
 fn read(bytes: &[u8]) -> Result<QueryInput, Failure> {
-    let _ = fsl_command::unique_json::read(bytes)
+    let _ = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode("/fixture", message))?;
     let mut decoder = serde_json::Deserializer::from_slice(bytes);
     let input: QueryInput = fsl_foundation::serde_object::from_object(&mut decoder)
@@ -403,7 +403,7 @@ pub(super) fn request<'a>(
         if file.kind != InputKind::Input {
             continue;
         }
-        let document = fsl_command::unique_json::read(bytes)
+        let document = fsl_foundation::unique_json::read(bytes)
             .map_err(|message| Failure::decode(&file.path, message))?;
         if document.get("fixture").and_then(Value::as_str)
             == Some(crate::runtime_owner_input::CLOSED_POPULATION_QUERY)

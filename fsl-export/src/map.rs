@@ -6,10 +6,10 @@
 //! state and temporal constructs are in the supported subset; an unsupported
 //! specified construct stops the export with a typed capability refusal.
 
-use super::super::{Result, RunCause};
-use super::lower;
-use super::request::{EffectiveLimits, Request, Target};
-use super::{Disposition, Mapped, Record, Unlowered};
+use crate::lower;
+use crate::EffectiveLimits;
+use crate::{Disposition, Mapped, Record, Unlowered};
+use crate::{ExportError, MapSelection, Result, Target};
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedNodeId, CheckedNodeOwner, CheckedNodePathSegment,
     CheckedPackageV2, CheckedTerm, LiteralKind,
@@ -24,33 +24,75 @@ use std::collections::{BTreeMap, BTreeSet};
 mod hybrid;
 
 /// One authored clause of the program an obligation name may resolve to.
-pub(super) struct ClauseFact {
-    pub(super) name: String,
+pub struct ClauseFact {
+    /// Authored clause name.
+    name: String,
     /// The clause's node when it is an obligation (an invariant or a
     /// temporal clause); `None` for a precondition, postcondition or
     /// constraint (FR-651 `refused`: not an obligation).
-    pub(super) obligation: Option<NodeKey>,
+    obligation: Option<NodeKey>,
     /// The `node_tag`/`semantic_form` of an obligation's clause node.
-    pub(super) construct: &'static str,
+    construct: &'static str,
     /// Whether a `bound` declaration bounds a population the clause ranges
     /// over (FSpec FR-812 "State and actions").
-    pub(super) bounded: bool,
+    bounded: bool,
     /// Authored population maxima selected by this clause, when the source
     /// route retained their original declaration identities.
-    pub(super) population_bounds: Vec<PopulationBound>,
+    population_bounds: Vec<PopulationBound>,
 }
 
+impl ClauseFact {
+    /// Build one clause fact from an admitted package or source declaration.
+    pub fn new(
+        name: String,
+        obligation: Option<NodeKey>,
+        construct: &'static str,
+        bounded: bool,
+        population_bounds: Vec<PopulationBound>,
+    ) -> Self {
+        Self {
+            name,
+            obligation,
+            construct,
+            bounded,
+            population_bounds,
+        }
+    }
+}
+
+/// One authored population bound selected by an obligation.
 #[derive(Clone, Debug)]
-pub(super) struct PopulationBound {
-    pub(super) label: String,
-    pub(super) population: String,
-    pub(super) maximum: u64,
-    pub(super) source_region: Option<String>,
+pub struct PopulationBound {
+    /// Authored label of the bound.
+    pub(crate) label: String,
+    /// Identity of the bounded population.
+    pub(crate) population: String,
+    /// Maximum population size.
+    pub(crate) maximum: u64,
+    /// Source region that authored the bound, if retained.
+    pub(crate) source_region: Option<String>,
+}
+
+impl PopulationBound {
+    /// Build one authored finite population bound.
+    pub fn new(
+        label: String,
+        population: String,
+        maximum: u64,
+        source_region: Option<String>,
+    ) -> Self {
+        Self {
+            label,
+            population,
+            maximum,
+            source_region,
+        }
+    }
 }
 
 /// Resolve export obligations from the admitted V2 package's name rows.
 /// No source program is read or compiled on this route.
-pub(super) fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFact>> {
+pub fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFact>> {
     let nodes = &package.resolved_graph().nodes;
     let wire = WireGraph::new(nodes.iter().map(|node| &node.node_id))
         .map_err(|_| internal("the package's node identities do not rebuild"))?;
@@ -112,7 +154,7 @@ pub(super) fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFa
 /// FSpec FR-814's injective mangling of one authored name under `prefix`:
 /// `_` becomes `__`, `::` becomes `_N_`, any other scalar outside ASCII
 /// letters and digits becomes `_uXX_` (uppercase hexadecimal).
-pub(super) fn mangle(prefix: &str, name: &str) -> String {
+pub(crate) fn mangle(prefix: &str, name: &str) -> String {
     let mut out = String::from(prefix);
     let mut chars = name.chars().peekable();
     while let Some(c) = chars.next() {
@@ -130,12 +172,12 @@ pub(super) fn mangle(prefix: &str, name: &str) -> String {
 }
 
 /// The module name of a package identity.
-pub(super) fn module_name(identity: &str) -> String {
+pub(crate) fn module_name(identity: &str) -> String {
     mangle("M_", identity)
 }
 
-fn internal(reason: &str) -> RunCause {
-    RunCause::ExportMapper {
+fn internal(reason: &str) -> ExportError {
+    ExportError::Mapper {
         construct: "checked package".to_owned(),
         reason: reason.to_owned(),
     }
@@ -315,17 +357,17 @@ fn validate_capacity_bindings(
     for (name, value) in &binding.capacities {
         let path = format!(
             "/request/export/protocols/{binding_index}/capacities/{}",
-            super::request::pointer_token(name)
+            pointer_token(name)
         );
         if !declared.contains(name) {
-            return Err(RunCause::ExportRequest {
+            return Err(ExportError::Request {
                 path,
                 cause: "unknown-member",
                 reason: format!("capacity `{name}` is not declared by the protocol"),
             });
         }
         if let Err(error) = fsl_eval::simulation::protocol::capacity_value(name, value) {
-            return Err(RunCause::ExportRequest {
+            return Err(ExportError::Request {
                 path,
                 cause: error.cause(),
                 reason: error.to_string(),
@@ -360,7 +402,7 @@ impl Meter<'_> {
 
 /// The package as the classification reads it.
 pub(super) struct Graph<'a> {
-    pub(super) package: &'a CheckedPackageV2,
+    pub package: &'a CheckedPackageV2,
     by_key: BTreeMap<NodeKey, usize>,
     by_id: BTreeMap<String, usize>,
 }
@@ -524,27 +566,27 @@ impl<'a> Graph<'a> {
 ///
 /// A mapper failure when the package does not read as the mapper expects.
 #[ix_trace_rs::string_edge]
-pub(super) fn run(
+pub fn map_package(
     package: &CheckedPackageV2,
     identity: &str,
     clauses: &[ClauseFact],
     models: &[Vec<u8>],
     initial: Option<&Value>,
-    request: &Request,
+    selection: &MapSelection<'_>,
     effective: &EffectiveLimits,
 ) -> Result<Mapped> {
     let graph = Graph::new(package)?;
-    validate_protocol_bindings(&graph, clauses, initial, request)?;
+    validate_protocol_bindings(&graph, clauses, initial, selection)?;
     let mut meter = Meter {
         limits: effective,
         nodes: 0,
         work: 0,
     };
     let mut charged = BTreeSet::new();
-    let mut records = Vec::with_capacity(request.obligations.len());
+    let mut records = Vec::with_capacity(selection.obligations.len());
     let mut unlowered = None;
     let mut lowerable: Vec<(String, usize, usize)> = Vec::new();
-    for name in &request.obligations {
+    for name in selection.obligations {
         let Some((clause, key)) = clauses
             .iter()
             .find(|clause| &clause.name == name)
@@ -612,7 +654,7 @@ pub(super) fn run(
             conditions: Vec::new(),
             causes: flows
                 .into_iter()
-                .map(|position| graph.cause(request.target, position))
+                .map(|position| graph.cause(selection.target, position))
                 .collect::<Result<_>>()?,
             regions: Vec::new(),
         });
@@ -635,7 +677,7 @@ pub(super) fn run(
             &graph,
             models,
             initial,
-            request.target,
+            selection.target,
             &module,
             &wanted,
             &population_bounds,
@@ -678,8 +720,8 @@ pub(super) fn run(
         None => match hybrid_mode_skeleton(
             &graph,
             clauses,
-            &request.obligations,
-            request.target,
+            &selection.obligations,
+            selection.target,
             &module,
         )? {
             hybrid::Skeleton::Assembled(text, name_map, definitions) => {
@@ -690,7 +732,7 @@ pub(super) fn run(
                 (String::new(), Vec::new(), 0)
             }
             hybrid::Skeleton::Absent => (
-                match request.target {
+                match selection.target {
                     Target::Tla => format!("---- MODULE {module} ----\n====\n"),
                     Target::Lean => format!("namespace {module}\nend {module}\n"),
                 },
@@ -754,11 +796,11 @@ fn validate_protocol_bindings(
     graph: &Graph<'_>,
     clauses: &[ClauseFact],
     initial: Option<&Value>,
-    request: &Request,
+    selection: &MapSelection<'_>,
 ) -> Result<()> {
-    let selected: BTreeSet<_> = request.obligations.iter().map(String::as_str).collect();
-    if !request.universes.is_empty() {
-        return Err(RunCause::ExportRequest {
+    let selected: BTreeSet<_> = selection.obligations.iter().map(String::as_str).collect();
+    if selection.has_universes {
+        return Err(ExportError::Request {
             path: "/request/export/universes".to_owned(),
             cause: "unsupported-selection",
             reason: "explicit universes are outside the lowered temporal protocol subset"
@@ -821,20 +863,20 @@ fn validate_protocol_bindings(
                 .collect::<Vec<_>>()
                 .join("::");
             required_protocols.insert(protocol_name.to_owned());
-            let Some((binding_index, binding)) = request
+            let Some((binding_index, binding)) = selection
                 .protocols
                 .iter()
                 .enumerate()
                 .find(|(_, binding)| binding.protocol == protocol_name)
             else {
-                return Err(RunCause::ExportRequest {
+                return Err(ExportError::Request {
                     path: "/request/export/protocols".to_owned(),
                     cause: "wrong-role-mapping",
                     reason: format!("the required protocol `{protocol_name}` has no binding"),
                 });
             };
             if binding.over.is_none() {
-                return Err(RunCause::ExportRequest {
+                return Err(ExportError::Request {
                     path: format!("/request/export/protocols/{binding_index}/over"),
                     cause: "wrong-role-mapping",
                     reason: "the required protocol binding has no `over` selection".to_owned(),
@@ -845,7 +887,7 @@ fn validate_protocol_bindings(
                 .and_then(|state| state.pointer("/model/identity"))
                 .and_then(Value::as_str);
             if selected_model.is_some_and(|identity| !selected_models.contains(&identity)) {
-                return Err(RunCause::ExportRequest {
+                return Err(ExportError::Request {
                     path: format!("/request/export/protocols/{binding_index}/over"),
                     cause: "wrong-role-mapping",
                     reason: "the initial snapshot does not belong to a selected model package"
@@ -868,7 +910,7 @@ fn validate_protocol_bindings(
                             == Some(over.reference.population.as_str())
                     });
                 if !population.is_some_and(|row| row.get("complete") == Some(&Value::Bool(true))) {
-                    return Err(RunCause::ExportRequest {
+                    return Err(ExportError::Request {
                         path: format!("/request/export/protocols/{binding_index}/over"),
                         cause: "wrong-role-mapping",
                         reason: "the selected `over` population must be complete in the initial snapshot"
@@ -887,7 +929,7 @@ fn validate_protocol_bindings(
                 let Some((protocol_over_type, owner_model)) =
                     protocol_over_type(graph, protocol_node)
                 else {
-                    return Err(RunCause::ExportRequest {
+                    return Err(ExportError::Request {
                         path: format!("/request/export/protocols/{binding_index}/over"),
                         cause: "wrong-role-mapping",
                         reason:
@@ -901,7 +943,7 @@ fn validate_protocol_bindings(
                             != Some(protocol_over_type.as_str())
                     })
                 {
-                    return Err(RunCause::ExportRequest {
+                    return Err(ExportError::Request {
                         path: format!("/request/export/protocols/{binding_index}/over"),
                         cause: "wrong-role-mapping",
                         reason: "the selected `over` population, key, and protocol input type must identify one object in the initial snapshot"
@@ -926,11 +968,11 @@ fn validate_protocol_bindings(
                     return Err(internal("a protocol role has an empty declaration name"));
                 };
                 let role_name = role_name.as_ref();
-                let role_path = super::request::pointer_token(role_name);
+                let role_path = pointer_token(role_name);
                 if fsl_package::protocol_view::role_is_replicated(role_node)
                     .map_err(|_| internal("a protocol role has no readable replication mode"))?
                 {
-                    return Err(RunCause::ExportRequest {
+                    return Err(ExportError::Request {
                         path: format!(
                             "/request/export/protocols/{binding_index}/roles/{role_path}"
                         ),
@@ -942,7 +984,7 @@ fn validate_protocol_bindings(
                 let role_model = match role_model_binding(graph, role_node)? {
                     RoleModelBinding::Type(Some(model)) => Some(model),
                     RoleModelBinding::Type(None) => {
-                        return Err(RunCause::ExportRequest {
+                        return Err(ExportError::Request {
                             path: format!(
                                 "/request/export/protocols/{binding_index}/roles/{role_path}"
                             ),
@@ -954,7 +996,7 @@ fn validate_protocol_bindings(
                     }
                     RoleModelBinding::WholeModel(selection) => {
                         if !selected_models.contains(&selection.as_str()) {
-                            return Err(RunCause::ExportRequest {
+                            return Err(ExportError::Request {
                                 path: format!(
                                     "/request/export/protocols/{binding_index}/roles/{role_path}"
                                 ),
@@ -971,7 +1013,7 @@ fn validate_protocol_bindings(
                 if let Some(role_model) = &role_model {
                     required_roles.insert(role_name.to_owned());
                     if !selected_models.contains(&role_model.as_str()) {
-                        return Err(RunCause::ExportRequest {
+                        return Err(ExportError::Request {
                             path: format!(
                                 "/request/export/protocols/{binding_index}/roles/{role_path}"
                             ),
@@ -990,7 +1032,7 @@ fn validate_protocol_bindings(
                     !binding.roles.contains_key(role_name)
                 };
                 if !role_binding_is_valid {
-                    return Err(RunCause::ExportRequest {
+                    return Err(ExportError::Request {
                         path: format!(
                             "/request/export/protocols/{binding_index}/roles/{role_path}"
                         ),
@@ -1010,7 +1052,7 @@ fn validate_protocol_bindings(
                 .keys()
                 .any(|role| !required_roles.contains(role))
             {
-                return Err(RunCause::ExportRequest {
+                return Err(ExportError::Request {
                     path: format!("/request/export/protocols/{binding_index}/roles"),
                     cause: "wrong-role-mapping",
                     reason:
@@ -1020,12 +1062,12 @@ fn validate_protocol_bindings(
             }
         }
     }
-    if request
+    if selection
         .protocols
         .iter()
         .any(|binding| !required_protocols.contains(&binding.protocol))
     {
-        return Err(RunCause::ExportRequest {
+        return Err(ExportError::Request {
             path: "/request/export/protocols".to_owned(),
             cause: "wrong-role-mapping",
             reason:
@@ -1085,4 +1127,8 @@ mod tests {
             .expect("the small-stack thread finishes");
         assert_eq!(found, Some(node("Target")));
     }
+}
+
+fn pointer_token(value: &str) -> String {
+    value.replace('~', "~0").replace('/', "~1")
 }

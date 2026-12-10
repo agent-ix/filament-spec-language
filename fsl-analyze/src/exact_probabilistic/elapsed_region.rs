@@ -11,7 +11,6 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
 use fsl_foundation::budget::Budget;
 use fsl_replay::ProbabilityKeyAdmission;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
@@ -676,12 +675,13 @@ impl SourceGraph {
             })?;
         let delay_class =
             super::super::route::delay_class_with_admission(system, claim, &mut admission)?;
-        if !matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every)
-            || !matches!(
-                delay_class,
-                Some(fsl_eval::simulation::model::DelayClass::Free)
-            )
-        {
+        if !matches!(
+            claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Every
+        ) || !matches!(
+            delay_class,
+            Some(fsl_eval::simulation::model::DelayClass::Free)
+        ) {
             return Err(ProductRefusal::TimedFormShape {
                 span: claim.facts().span(),
                 claim: claim.facts().occurrence().cloned(),
@@ -950,7 +950,10 @@ impl SourceGraph {
                         return Err(ProductRefusal::TimedFormShape {
                             span: claim.facts().span(),
                             claim: claim.facts().occurrence().cloned(),
-                            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
+                            member: fsl_semantics::check::timed_form_member_path(
+                                claim.claim(),
+                                claim.facts(),
+                            ),
                         }
                         .into());
                     }

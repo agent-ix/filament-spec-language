@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The checked-package v2 readers and producer the root binaries share. The
-//! `emit_checked_v2` module re-exports them; a binary without that module
-//! loads this file under its name, so callers write one path.
+//! The checked-package v2 readers and producer helpers shared by root test
+//! binaries. Each binary loads this file under the `package_inputs_helpers`
+//! module name.
 
 use std::path::Path;
 

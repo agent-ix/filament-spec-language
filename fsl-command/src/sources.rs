@@ -37,6 +37,7 @@ impl Sources {
         self
     }
 
+    /// The retained package source map, when source intake produced one.
     pub(crate) fn source_map_shared(
         &self,
     ) -> Option<Arc<fsl_foundation::source::provenance::PackageSourceMap>> {

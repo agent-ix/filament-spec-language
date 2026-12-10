@@ -157,4 +157,9 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::hybrid_replay::class::polynomial_class_gap",
         1,
     ),
+    call(
+        "P-12",
+        "fsl_replay::model_check::replay::native_wire::with_native_protocol_prefix",
+        1,
+    ),
 ];

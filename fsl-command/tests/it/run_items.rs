@@ -886,7 +886,7 @@ fn claim_document(output: &Output, exit: i32) -> Value {
 /// `ClauseRunRequest` and run in process: its exit and truth.
 fn direct_report(directory: &Path) -> (i32, Option<bool>) {
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::CommandRunLimits::default(),
+        limits: fsl_command::command::RunLimits::default(),
         ..fsl_command::command::RunRequest::new(
             &directory.join("request.json"),
             &crate::negotiation::Fr290,
@@ -1464,7 +1464,7 @@ fn canonical_function_selection_retains_the_prepared_cancellation_handle() {
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::CommandRunLimits::default(),
+        limits: fsl_command::command::RunLimits::default(),
         ..fsl_command::command::RunRequest::new(
             &directory.path().join("request.json"),
             &crate::negotiation::Fr290,

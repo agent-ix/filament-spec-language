@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Deep-safe JSON intake for parity corpus documents.
 
-use fsl_command::unique_json::UniqueJsonError;
+use fsl_foundation::unique_json::UniqueJsonError;
 use serde_json::Value;
 
 /// A JSON tree whose final drop is iterative, even for deeply nested data.

@@ -17,7 +17,7 @@ use fsl_command::checked_handoff::{
     Environment, Error, ErrorCode, Inventory, InventoryReadError, InventoryRow, RealEnvironment,
     SelectionAxis, SelectionRefusal,
 };
-use fsl_command::emit_checked_v2::{self, ClockSelection, Request};
+use fsl_command::package_inputs::{self, ClockSelection, Request};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -234,7 +234,7 @@ const SOURCE_LABEL: &str = "sources/source:examples/checked-handoff/unit-event-p
 
 /// FR-517-AC-1: every path of the Outputs table, `inventory.json` included, and
 /// no `mutations/` for a `None` corpus. The package bytes are those
-/// `emit_checked_v2::emit` returns.
+/// `package_inputs::emit` returns.
 #[trace("FR-517-AC-1", "FR-042-AC-15", "FR-048-AC-10", "TC-1312", "TC-135")]
 #[test]
 fn the_directory_holds_the_outputs_table() {
@@ -261,7 +261,7 @@ fn the_directory_holds_the_outputs_table() {
     let request = request("event_position", Corpus::None);
     assert_eq!(
         files["checked-package.json"],
-        emit_checked_v2::emit(&request.emit).unwrap()
+        package_inputs::emit(&request.emit).unwrap()
     );
     assert_eq!(
         files[SOURCE_LABEL],
@@ -1136,8 +1136,8 @@ fn the_clock_selections_flag_emits_the_requests_bytes_and_bad_files_refuse() {
         let line = command_line(&expected, &clocks);
         assert_eq!(Request::parse(&line).unwrap(), expected, "{kind}");
         let mut stdout = Vec::new();
-        emit_checked_v2::run(&line, &mut stdout).expect(kind);
-        assert_eq!(stdout, emit_checked_v2::emit(&expected).unwrap(), "{kind}");
+        package_inputs::run(&line, &mut stdout).expect(kind);
+        assert_eq!(stdout, package_inputs::emit(&expected).unwrap(), "{kind}");
     }
 
     // File order is kept: keys written out of sorted order are parsed in it.
@@ -1178,9 +1178,9 @@ fn the_clock_selections_flag_emits_the_requests_bytes_and_bad_files_refuse() {
         std::fs::write(&clocks, text).unwrap();
         let mut stdout = Vec::new();
         let refusal =
-            emit_checked_v2::run(&command_line(&base, &clocks), &mut stdout).expect_err(name);
+            package_inputs::run(&command_line(&base, &clocks), &mut stdout).expect_err(name);
         assert!(
-            matches!(&refusal, emit_checked_v2::Error::Clocks { path, .. } if path.ends_with(&format!("bad-{name}.json"))),
+            matches!(&refusal, package_inputs::Error::Clocks { path, .. } if path.ends_with(&format!("bad-{name}.json"))),
             "{name}: {refusal:?}"
         );
         assert_eq!(refusal.exit_code(), 20, "{name}");
@@ -1196,9 +1196,9 @@ fn the_clock_selections_flag_emits_the_requests_bytes_and_bad_files_refuse() {
     )
     .unwrap();
     let mut stdout = Vec::new();
-    let refusal = emit_checked_v2::run(&command_line(&base, &clocks), &mut stdout).unwrap_err();
+    let refusal = package_inputs::run(&command_line(&base, &clocks), &mut stdout).unwrap_err();
     assert!(
-        matches!(&refusal, emit_checked_v2::Error::UnknownClause { clause } if clause == "NoSuchClause"),
+        matches!(&refusal, package_inputs::Error::UnknownClause { clause } if clause == "NoSuchClause"),
         "{refusal:?}"
     );
     assert!(stdout.is_empty());
@@ -1304,7 +1304,7 @@ fn command_owns_the_default_handoff_surface() {
         "src/checked_handoff/corpus.rs",
         "src/checked_handoff/selection.rs",
         "src/checked_handoff/tree.rs",
-        "src/emit_checked_v2.rs",
+        "src/package_inputs.rs",
     ] {
         assert!(
             !std::path::Path::new(file).exists(),
@@ -1313,18 +1313,18 @@ fn command_owns_the_default_handoff_surface() {
     }
     let lib = std::fs::read_to_string("src/lib.rs").unwrap();
     assert!(!lib.contains("checked_handoff"));
-    assert!(!lib.contains("emit_checked_v2"));
+    assert!(!lib.contains("package_inputs"));
     let command_manifest = std::fs::read_to_string("fsl-command/Cargo.toml").unwrap();
     assert!(command_manifest.contains("fsl-package ="));
     let command_lib = std::fs::read_to_string("fsl-command/src/lib.rs").unwrap();
     assert!(command_lib.contains("pub mod checked_handoff;"));
-    assert!(command_lib.contains("pub mod emit_checked_v2;"));
+    assert!(command_lib.contains("pub mod package_inputs;"));
     for file in [
         "fsl-command/src/checked_handoff.rs",
         "fsl-command/src/checked_handoff/corpus.rs",
         "fsl-command/src/checked_handoff/selection.rs",
         "fsl-command/src/checked_handoff/tree.rs",
-        "fsl-command/src/emit_checked_v2.rs",
+        "fsl-command/src/package_inputs.rs",
     ] {
         assert!(std::path::Path::new(file).is_file(), "{file} is missing");
     }
@@ -2273,14 +2273,14 @@ fn bad_requests_get_their_own_error() {
     unknown.emit.temporal_selections[0].clause = "Missing".into();
     let error = write(&unknown, &target).unwrap_err();
     assert!(
-        matches!(&error, Error::Compile(emit_checked_v2::Error::UnknownClause { clause }) if clause == "Missing"),
+        matches!(&error, Error::Compile(package_inputs::Error::UnknownClause { clause }) if clause == "Missing"),
         "{error:?}"
     );
     let mut twice = request("event_position", Corpus::None);
     twice.emit.temporal_selections[1].clause = "Due".into();
     let error = write(&twice, &target).unwrap_err();
     assert!(
-        matches!(&error, Error::Compile(emit_checked_v2::Error::DuplicateClause { clause }) if clause == "Due"),
+        matches!(&error, Error::Compile(package_inputs::Error::DuplicateClause { clause }) if clause == "Due"),
         "{error:?}"
     );
 
@@ -3258,7 +3258,7 @@ fn a_clocked_hyper_clause_over_two_models_is_refused_on_the_request_path() {
             },
         }],
     );
-    let Err(Error::Compile(emit_checked_v2::Error::Producer(refusal))) =
+    let Err(Error::Compile(package_inputs::Error::Producer(refusal))) =
         write(&request, &holder.path().join("handoff"))
     else {
         panic!("the request is refused by the producer");

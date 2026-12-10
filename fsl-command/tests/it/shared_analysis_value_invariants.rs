@@ -296,7 +296,7 @@ fn run_package_items(
         ..Default::default()
     };
     let result = fsl_command::command::run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::CommandRunLimits::default(),
+        limits: fsl_command::command::RunLimits::default(),
         overrides,
         providers: Vec::new(),
         options: fsl_analyze::provider::ProviderOptions::default(),
@@ -564,7 +564,7 @@ fn run_program_items_under(
         ..Default::default()
     };
     let result = fsl_command::command::run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::CommandRunLimits::default(),
+        limits: fsl_command::command::RunLimits::default(),
         overrides,
         providers: Vec::new(),
         options: fsl_analyze::provider::ProviderOptions::default(),

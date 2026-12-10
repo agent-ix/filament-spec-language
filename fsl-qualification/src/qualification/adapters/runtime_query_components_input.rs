@@ -432,7 +432,7 @@ impl ComponentsInput {
 
     #[implements("FR-1063-AC-1")]
     pub(super) fn read(bytes: &[u8]) -> Result<Self, Failure> {
-        let _ = fsl_command::unique_json::read(bytes)
+        let _ = fsl_foundation::unique_json::read(bytes)
             .map_err(|message| Failure::decode("/fixture/components", message))?;
         let mut decoder = serde_json::Deserializer::from_slice(bytes);
         fsl_foundation::serde_object::from_object(&mut decoder)

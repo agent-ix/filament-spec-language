@@ -51,8 +51,8 @@ mod command_harness;
     unused_imports,
     reason = "each root binary uses the part of the shared helpers its modules need"
 )]
-#[path = "../support/emit_checked_v2_helpers.rs"]
-mod emit_checked_v2;
+#[path = "../support/package_inputs_helpers.rs"]
+mod package_inputs_helpers;
 #[allow(
     dead_code,
     unused_imports,

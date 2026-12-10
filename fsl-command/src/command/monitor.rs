@@ -32,7 +32,7 @@ use super::limits::{CommandLimits, MonitorPreparationLimits};
 use super::settle::Settle;
 use super::{
     check_sources, intake_with_bytes, request_integer_division, request_with_overrides,
-    require_native_header, wire, CommandRunLimits, FileCounts, NativeResult, RequestOverrides,
+    require_native_header, wire, RunLimits, FileCounts, NativeResult, RequestOverrides,
     Result, RunCause, RunError, RunResult,
 };
 
@@ -1300,7 +1300,7 @@ pub fn monitor(
     records: impl Iterator<Item = std::io::Result<Vec<u8>>>,
     sink: &mut dyn FnMut(&MonitorEvent),
     routing: MonitorProviders<'_>,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     caller: &CommandLimits,
     cancel: &Cancel,
 ) -> std::result::Result<MonitorSummary, Box<RunError>> {
@@ -1325,7 +1325,7 @@ pub fn monitor_with_target_preparer(
     records: impl Iterator<Item = std::io::Result<Vec<u8>>>,
     sink: &mut dyn FnMut(&MonitorEvent),
     routing: MonitorProviders<'_>,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     preparation: MonitorPreparation<'_>,
     cancel: &Cancel,
 ) -> std::result::Result<MonitorSummary, Box<RunError>> {
@@ -1350,7 +1350,7 @@ struct MonitorExecution<'a, 'prepare, InputRecords> {
     records: InputRecords,
     sink: &'a mut dyn FnMut(&MonitorEvent),
     routing: MonitorProviders<'a>,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     caller: &'a CommandLimits,
     cancel: &'a Cancel,
     target_preparer: Option<&'prepare mut TargetPreparer<'prepare>>,

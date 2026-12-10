@@ -17,7 +17,7 @@
 //! targets count FSL's terminal stutter positions.
 
 use super::{ClauseLow, Formulas, Iv, Tf, TfId, CONSTRUCT};
-use crate::command::export::lower::{
+use crate::lower::{
     bullets, define, mangle, parameters, refusal, render, scalars, snapshot_rows, tla_domain,
     Definition, Input, Lower, Object, Operation, Piece, Refusal, Target,
 };
@@ -29,26 +29,26 @@ use std::ops::ControlFlow;
 mod tableau;
 
 /// A condition of a `conditional` record (FSpec FR-298).
-pub(in crate::command::export::lower) struct Cond {
-    pub(in crate::command::export::lower) obligation: String,
-    pub(in crate::command::export::lower) kind: &'static str,
+pub(in crate::lower) struct Cond {
+    pub(in crate::lower) obligation: String,
+    pub(in crate::lower) kind: &'static str,
     /// The node the condition names: the clause or the object type.
-    pub(in crate::command::export::lower) node: usize,
-    pub(in crate::command::export::lower) type_name: Option<String>,
+    pub(in crate::lower) node: usize,
+    pub(in crate::lower) type_name: Option<String>,
 }
 
 /// What the TLA+ lowering adds around the object state.
 #[derive(Default)]
-pub(in crate::command::export::lower) struct Extra {
+pub(in crate::lower) struct Extra {
     /// The variables the clauses add.
-    pub(in crate::command::export::lower) variables: Vec<String>,
+    pub(in crate::lower) variables: Vec<String>,
     /// The identity universes the model-checker configuration supplies.
-    pub(in crate::command::export::lower) constants: Vec<String>,
+    pub(in crate::lower) constants: Vec<String>,
     /// Each obligation whose TLA+ encoding is a nondeterministic monitor,
     /// with its clause's node.
-    pub(in crate::command::export::lower) conditional: Vec<Cond>,
-    pub(in crate::command::export::lower) dense: bool,
-    pub(in crate::command::export::lower) aux_names: Vec<(String, usize)>,
+    pub(in crate::lower) conditional: Vec<Cond>,
+    pub(in crate::lower) dense: bool,
+    pub(in crate::lower) aux_names: Vec<(String, usize)>,
 }
 
 // ---- Normal form -----------------------------------------------------------
@@ -994,10 +994,7 @@ fn operation_action(object: &Object, operation: &Operation, ids: &str, receiver:
 // ---- The clause ------------------------------------------------------------
 
 /// Lower the clauses of `input` to TLA+.
-pub(in crate::command::export::lower) fn tla(
-    input: &Input<'_>,
-    out: &mut Vec<Definition>,
-) -> Lower<Extra> {
+pub(in crate::lower) fn tla(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<Extra> {
     let mut extra = Extra::default();
     let mut universes = BTreeSet::new();
     for clause in input.temporals {
