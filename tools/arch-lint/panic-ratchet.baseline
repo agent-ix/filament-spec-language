@@ -20,19 +20,19 @@ arithmetic_side_effects = 907
 
 ["fsl-replay"]
 unwrap_used = 1
-expect_used = 284
+expect_used = 285
 panic_macro = 4
 unreachable_macro = 133
-indexing_slicing = 2441
-arithmetic_side_effects = 1380
+indexing_slicing = 2450
+arithmetic_side_effects = 1388
 
 ["fsl-analyze"]
 unwrap_used = 2
-expect_used = 160
+expect_used = 159
 panic_macro = 1
 unreachable_macro = 16
-indexing_slicing = 2862
-arithmetic_side_effects = 1257
+indexing_slicing = 2853
+arithmetic_side_effects = 1249
 
 ["fsl-package"]
 unwrap_used = 3

@@ -191,6 +191,7 @@ tests (AC-8).
 | B-10 | Declared route table and locked-run mapping | `fsl-eval`: the declaration of the route admission table (its rows and the names of the conditions each row tests, FSpec FR-421 "Closed and strict conditions") and of the mapping from a claim monitor kind and reading to the value of a locked run (FSpec FR-416 "How claims read a time-lock"), as data only. No function that tests a condition or reads a subject | data items only (constants, statics, type items) |
 | B-11 | Replay services | `request`, `bounds`, `limits`, `identity`, `execute`, `spine`, `application`, `model_check::identity`, `model_check::limits`, `outcome`, `spine_eval_api` | type items |
 | B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::graph_evidence`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items |
+| B-13 | Plan certificate evaluation | `fsl_eval::automaton::policy`, `fsl_eval::semantic_incomplete`, `fsl_eval::value::collections`, `fsl_eval::value::expression` | the items the check's data records |
 
 B-11's recorded `request::ReplayRequest::decode_model_subject` admits the
 same request members as the source/package request readers and checks only
@@ -291,7 +292,7 @@ interface data definition:
 - `fsl_eval::hyper::product::HyperKey`
 - `fsl_eval::hyper::product::PropertyKey`
 - `fsl_eval::hyper::product::HyperFinding`
-- `fsl_eval::hyper::product::Halt`
+- `fsl_eval::hyper::product::HyperProductHalt`
 - `fsl_eval::hyper::seam::ParameterBinding`
 - `fsl_eval::hyper::seam::StepLabel`
 - `fsl_eval::hyper::seam::MatchReading`
@@ -387,6 +388,33 @@ interface data definition:
 - `fsl_eval::value::expression::causes::HistoryUnresolved`
 - `fsl_eval::value::expression::causes::NavigationRefusal`
 - `fsl_eval::value::expression::causes::ClockOriginUnavailable`
+
+#### Plan certificate evaluator types (B-13)
+
+This PR records 11 exact B-13 items (four types and seven operations); before
+this change B-13 recorded zero items. The checker uses only the applicable
+members of the 12 items admitted by the QSL-4411 ruling: `StepPolicy::copy_states`
+is omitted because the independent checker does not call it; its only call site
+is the producer-side plan-certificate reader. These types carry only checker-owned
+policy data or typed evaluation stops:
+
+- `fsl_eval::automaton::policy::PolicyContext` — holds the checked clause node, claim occurrence, checked parameter and actual instance key supplied by the checker.
+- `fsl_eval::automaton::policy::PolicyState` — represents one checker-owned policy monitor state.
+- `fsl_eval::automaton::policy::PolicyStateError` — carries typed policy-evaluation refusals.
+- `fsl_eval::automaton::policy::StepPolicy` — describes a supported policy compiled from the checked temporal clause.
+
+#### Plan certificate evaluation functions (B-13)
+
+These seven exact operations evaluate checked inputs or carry their typed
+outcomes. They do not read producer search state or process-global state:
+
+- `fsl_eval::automaton::policy::StepPolicy::new` — compiles a policy from the checked temporal clause supplied by the checker.
+- `fsl_eval::automaton::policy::StepPolicy::compare_states` — compares the checker-supplied policy states under the supplied evaluation meter.
+- `fsl_eval::semantic_incomplete::snapshot` — reads only the catalog code and occurrence index from its passed incomplete-cause value, copies the catalog strings, and retains that same cause as the source; it reads no producer cache, search state or global state.
+- `fsl_eval::value::collections::ValueCollectionHalt::from` — converts a passed evaluator stop into a typed collection halt.
+- `fsl_eval::value::collections::retain_accumulator` — retains the supplied exact value and charges the supplied meter for its value occurrences.
+- `fsl_eval::value::collections::sum_exact` — sums supplied values under the checked value type and supplied meter, returning the existing typed collection outcome.
+- `fsl_eval::value::expression::evaluate_plan_node` — evaluates the supplied checked package node, scope and frame under the supplied meter; it creates a fresh evaluator over checked package data and reads no producer search state or global state.
 
 #### Plan certificate transport data (B-12)
 

@@ -2175,6 +2175,20 @@ fn the_requirement_and_the_data_agree() {
 
 #[trace("FR-1051-AC-9")]
 #[test]
+fn plan_certificate_base_items_match_the_requirement() {
+    let differences = spec::differences(&read(REQUIREMENT), &data::FSL)
+        .into_iter()
+        .filter(|difference| {
+            difference.starts_with("B-12 native interface type items")
+                || difference.starts_with("B-13 plan certificate evaluator type items")
+                || difference.starts_with("B-13 plan certificate evaluator function items")
+        })
+        .collect::<Vec<_>>();
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
 fn a_changed_native_query_type_extent_is_named() {
     let changed = read(REQUIREMENT).replace(
         "- `fsl_eval::smt::query::SmtItem`",

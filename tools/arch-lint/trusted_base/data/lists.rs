@@ -266,6 +266,23 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::written_operation::OperationIdentities::from_identity_texts",
 ];
 
+pub(super) const B13: &[&str] = &[
+    "fsl_eval::automaton::policy::StepPolicy::new",
+    "fsl_eval::automaton::policy::StepPolicy::compare_states",
+    "fsl_eval::semantic_incomplete::snapshot",
+    "fsl_eval::value::collections::ValueCollectionHalt::from",
+    "fsl_eval::value::collections::retain_accumulator",
+    "fsl_eval::value::collections::sum_exact",
+    "fsl_eval::value::expression::evaluate_plan_node",
+];
+
+pub(super) const B13_TYPE_ITEMS: &[&str] = &[
+    "fsl_eval::automaton::policy::PolicyContext",
+    "fsl_eval::automaton::policy::PolicyState",
+    "fsl_eval::automaton::policy::PolicyStateError",
+    "fsl_eval::automaton::policy::StepPolicy",
+];
+
 /// The loop-proof types of `fsl_eval::simulation::protocol` (row S-9).
 pub(super) const LOOP_PROOF_TYPES: &[&str] = &[
     "fsl_eval::simulation::protocol::ProtocolLoopProofKind",

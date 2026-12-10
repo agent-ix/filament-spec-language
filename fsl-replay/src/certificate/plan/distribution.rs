@@ -180,10 +180,13 @@ pub(crate) fn actions_at(
                     Control::Stop
                 }
                 ClauseOutcome::FamilyIncomplete(_) => {
-                    family_incomplete = Some(AdvanceError::RetainedFamilyIncomplete(
-                        RetainedPlanSemanticIncomplete::new(outcome)
-                            .expect("the original event was classified as semantic incomplete"),
-                    ));
+                    family_incomplete = match RetainedPlanSemanticIncomplete::new(outcome) {
+                        Ok(retained) => Some(AdvanceError::RetainedFamilyIncomplete(retained)),
+                        Err(unexpected) => {
+                            native_failure = Some(unexpected);
+                            None
+                        }
+                    };
                     Control::Stop
                 }
                 ClauseOutcome::KernelRefused(_)

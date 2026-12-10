@@ -469,6 +469,20 @@ const BASE: &[BaseRow] = &[
         recorded: lists::B12,
         type_items: lists::B12_TYPE_ITEMS,
     },
+    BaseRow {
+        id: "B-13",
+        modules: &[
+            "fsl_eval::automaton::policy",
+            "fsl_eval::semantic_incomplete",
+            "fsl_eval::value::collections",
+            "fsl_eval::value::expression",
+        ],
+        prefix: "",
+        extent: Extent::Recorded,
+        except: &[],
+        recorded: lists::B13,
+        type_items: lists::B13_TYPE_ITEMS,
+    },
 ];
 
 const fn row(
