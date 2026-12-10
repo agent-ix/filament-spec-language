@@ -461,7 +461,7 @@ impl<'a> ModelSystem<'a> {
             (ClauseSource::Package { clause, key, .. }, _) => {
                 let (literals, barred) = self
                     .evaluator()
-                    .temporal_reference_literals(&clause, key);
+                    .temporal_reference_literals(clause, key);
                 self.reference_bindings
                     .with_literals(
                         literals,
@@ -478,9 +478,9 @@ impl<'a> ModelSystem<'a> {
         };
         let capture_reads = match node {
             ClauseSource::Source(_) => Vec::new(),
-            ClauseSource::Package { clause, key, .. } if clause.captures().len() > 0 => self
+            ClauseSource::Package { clause, key, .. } if !clause.captures().is_empty() => self
                 .evaluator()
-                .package_captured_reads(&clause, key)?,
+                .package_captured_reads(clause, key)?,
             ClauseSource::Package { .. } => Vec::new(),
         };
         Ok(ClauseLetters::from_preparation(Preparation::Owned(
@@ -723,7 +723,7 @@ impl ClauseLetters<'_, '_> {
             None => self.key_reference(instance)?,
         };
         let mut values: Vec<Value> = Vec::new();
-        for (index, (name, _)) in clause.captures().into_iter().enumerate() {
+        for (index, (name, _)) in clause.captures().iter().enumerate() {
             let evaluation = match self.preparation.node {
                 ClauseSource::Package { key, use_claim, .. } => {
                     let shared = self.preparation.system.input().reference_budget();
@@ -1357,7 +1357,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             reads.extend(self.preparation.system.guard_reads(guard.root(), &binders)?);
             self.add_reference_literal_reads(guard.root(), &mut reads);
         }
-        for (index, (name, declared)) in clause.captures().into_iter().enumerate() {
+        for (index, (name, declared)) in clause.captures().iter().enumerate() {
             let (initializer, _) = node
                 .captures().get(index).map(|(body, slots)| (body.root(), *slots))
                 .ok_or(FootprintRefusal::Unresolved { what: "capture" })?;

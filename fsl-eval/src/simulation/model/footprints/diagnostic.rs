@@ -4,6 +4,7 @@
 use filament_checked::model::protocol::{CheckedProtocol};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
 use std::sync::Arc;
 
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value};
@@ -105,6 +106,7 @@ impl ModelSystem<'_> {
 
     /// Native source operation footprint. The original graph and field cache
     /// stay borrowed; only the actual symbolic/instantiated outputs are copied.
+    #[cfg(test)]
     #[implements("FR-155-AC-2", "FR-155-AC-4", "FR-226-AC-13")]
     pub(crate) fn diagnostic_operation_footprint(
         &self,
@@ -228,6 +230,7 @@ impl ModelSystem<'_> {
     }
 
     /// Same native operation rules over already prepared package clause bodies.
+    #[cfg(test)]
     #[allow(
         clippy::too_many_arguments,
         reason = "the actual operation and its existing prepared authority are explicit"

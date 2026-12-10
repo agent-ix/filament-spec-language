@@ -23,7 +23,7 @@ use super::ModelSimState;
 
 /// The identity-bearing part of one checked reference literal.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct ReferenceLiteralKey {
+pub struct ReferenceLiteralKey {
     pub(crate) object_type: EffectiveId,
     pub(crate) identity: Vec<u8>,
 }
@@ -245,7 +245,7 @@ impl ReferenceBindings {
         }
         for clause in graph.temporal_clauses() {
             for (index, formula_node) in clause.clause().formula().nodes().iter().enumerate() {
-                if matches!(formula_node, FormulaNode::Holds { .. }) {
+                if matches!(formula_node, FormulaNode::Holds) {
                     if let Some((condition, _)) = clause
                 .conditions()
                 .get(&index)
@@ -254,7 +254,7 @@ impl ReferenceBindings {
                         collect_literals(graph, condition, &mut literals);
                     }
                 }
-                if matches!(formula_node, FormulaNode::Aggregate { .. }) {
+                if matches!(formula_node, FormulaNode::Aggregate) {
                     if let Some(aggregate) = clause
                 .aggregates()
                 .get(&index)
@@ -291,7 +291,7 @@ impl ReferenceBindings {
         // created-object lookup without that component is barred.
         for clause in graph.hyper_clauses() {
             for (index, formula_node) in clause.formula().nodes().iter().enumerate() {
-                if !matches!(formula_node, FormulaNode::Holds { .. }) {
+                if !matches!(formula_node, FormulaNode::Holds) {
                     continue;
                 }
                 let atom = FormulaNodeId::from_arena_index(index);
@@ -635,7 +635,7 @@ fn temporal_roots<'a, E>(
 ) -> Result<(), E> {
     for (index, formula_node) in clause.clause().formula().nodes().iter().enumerate() {
         work()?;
-        if matches!(formula_node, FormulaNode::Holds { .. }) {
+        if matches!(formula_node, FormulaNode::Holds) {
             if let Some((condition, _)) = clause
                 .conditions()
                 .get(&index)
@@ -644,7 +644,7 @@ fn temporal_roots<'a, E>(
                 root(condition)?;
             }
         }
-        if matches!(formula_node, FormulaNode::Aggregate { .. }) {
+        if matches!(formula_node, FormulaNode::Aggregate) {
             if let Some(aggregate) = clause
                 .aggregates()
                 .get(&index)

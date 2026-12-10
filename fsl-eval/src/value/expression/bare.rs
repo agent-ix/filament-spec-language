@@ -792,6 +792,7 @@ pub(crate) fn evaluate_generated_package_protocol_slot(
 /// ordinary or diagnostic adapters discard native data. The caller supplies
 /// its actual meter and explicit evaluation-session policy.
 #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
+#[cfg(test)]
 pub(crate) fn evaluate_generated_package_protocol_slot_native_frame(
     package: &BarePackage<'_>,
     descriptor: &ProtocolSlot,
@@ -819,6 +820,7 @@ pub(crate) fn evaluate_generated_package_protocol_slot_native_frame(
 
 /// The same admitted generated-slot route, retaining its native result data.
 #[implements("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
+#[cfg(test)]
 pub(crate) fn evaluate_generated_package_protocol_slot_diagnostic(
     package: &BarePackage<'_>,
     descriptor: &ProtocolSlot,
@@ -1206,35 +1208,6 @@ fn run_prepared_package_protocol_frame(
     }
     run
 }
-/// Run an original paid state-clause projection over the original borrowed
-/// observation and moved native frame. Its prepared pre-read index is borrowed;
-/// no cold world, projection, read map or declaration table is reconstructed.
-pub(crate) fn evaluate_prepared_package_state_clause_frame_diagnostic<
-    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
->(
-    world: &BareWorld,
-    declarations: &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
-    projected: &super::evaluate::reader_source::ProjectedClause,
-    observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
-    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
-    invocation: (
-        &mut Meter,
-        SessionLimits,
-        filament_semantic_value::identity_limits::IdentityLimits,
-    ),
-    owner: &fsl_foundation::budget::DiagnosticBudget,
-) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
-    evaluate_prepared_package_state_clause_frame_diagnostic_using(
-        world,
-        declarations,
-        projected,
-        observations,
-        frame,
-        invocation,
-        (owner, None),
-    )
-}
-
 /// Same original state clause with mandatory prepared native points.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(crate) fn evaluate_prepared_package_state_clause_frame_with_points_diagnostic<
@@ -1418,6 +1391,7 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
     clippy::too_many_arguments,
     reason = "the native port borrows distinct admitted slot, world, clock and observation authorities"
 )]
+#[cfg(test)]
 pub(crate) fn evaluate_generated_package_protocol_frame_diagnostic(
     package: &BarePackage<'_>,
     slot: &BareSlot,
@@ -1462,6 +1436,7 @@ pub(crate) fn evaluate_generated_package_protocol_frame_diagnostic(
 /// lending its environment here. This shares the public entry's reindexing,
 /// native Machine and finalizer without admitting another observation.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
+#[cfg(test)]
 pub(crate) fn evaluate_owned_package_protocol_frame_diagnostic(
     prepared: (
         &BareWorld,
@@ -2230,7 +2205,7 @@ impl ProjectedReward {
         package: &BarePackage<'_>,
         reward: &filament_checked::model::probabilistic::CheckedReadReward,
     ) -> Result<Self, BareSelectionFailure> {
-        let projection = package.project_clause_function(&reward.function())?;
+        let projection = package.project_clause_function(reward.function())?;
         let selected = projection.selected_function().ok_or_else(|| {
             fsl_package::SlotSelectionFailure::MalformedNode(reward.function().clone())
         })?;
@@ -3684,11 +3659,11 @@ mod tests {
             }
             supplied.observation = if seeded { observation.as_ref() } else { None };
             let capture = &protocol.obligations().captures()[0];
-            let frame = frame_for(&capture.slot_names(), &roots, None);
+            let frame = frame_for(capture.slot_names(), &roots, None);
             let mut ordinary_meter = Meter::new(UNLIMITED);
             let ordinary = super::super::evaluate_protocol_slot(
                 &source,
-                &capture.initializer(),
+                capture.initializer(),
                 frame.frame.clone(),
                 &ObjectEnvironment::default(),
                 &mut ordinary_meter,
@@ -3701,7 +3676,7 @@ mod tests {
             );
             let source_result = super::super::evaluate_protocol_slot_diagnostic(
                 &source,
-                &capture.initializer(),
+                capture.initializer(),
                 frame,
                 &ObjectEnvironment::default(),
                 SessionLimits::default(),
@@ -3753,8 +3728,8 @@ mod tests {
                 let capture = &protocol.obligations().captures()[1];
                 let source_stop = super::super::evaluate_protocol_slot_diagnostic(
                     &source,
-                    &capture.initializer(),
-                    frame_for(&capture.slot_names(), &origins, Some(&value)),
+                    capture.initializer(),
+                    frame_for(capture.slot_names(), &origins, Some(&value)),
                     &ObjectEnvironment::default(),
                     SessionLimits::default(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -3826,8 +3801,8 @@ mod tests {
         };
         let source_stop = super::super::evaluate_protocol_slot_diagnostic(
             &source,
-            &capture.initializer(),
-            frame_for(&capture.slot_names(), &ReferenceOrigins::default(), None),
+            capture.initializer(),
+            frame_for(capture.slot_names(), &ReferenceOrigins::default(), None),
             &ObjectEnvironment::default(),
             session,
             filament_semantic_value::identity_limits::IdentityLimits::default(),

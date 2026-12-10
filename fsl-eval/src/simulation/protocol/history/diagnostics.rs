@@ -1123,8 +1123,8 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
             let Some(binder) = binders.next() else {
                 break;
             };
-            self.node(&binder.node(), producers)?;
-            self.node(&binder.semantic_type(), producers)?;
+            self.node(binder.node(), producers)?;
+            self.node(binder.semantic_type(), producers)?;
         }
         super::driver::work(owner, 1)?;
         let mut expressions = keys.expressions().iter();
@@ -1140,8 +1140,8 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
                 let Some(binder) = binders.next() else {
                     break;
                 };
-                self.node(&binder.node(), producers)?;
-                self.node(&binder.semantic_type(), producers)?;
+                self.node(binder.node(), producers)?;
+                self.node(binder.semantic_type(), producers)?;
             }
         }
     }

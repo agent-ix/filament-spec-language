@@ -140,7 +140,7 @@ impl Source<'_> {
                     // This is the already existing native unavailable-source
                     // channel. Its marker is not emitted: the exact Binding is
                     // resolved below only if this binder is actually read.
-                    producers.retain_node(&binder.node())?;
+                    producers.retain_node(binder.node())?;
                     owner.retain(256 + 8 + 8).map_err(ProjectionStop::Owned)?;
                     work(
                         owner,

@@ -1619,6 +1619,55 @@ fn acquires(ordering: Option<AccessOrdering>) -> bool {
     )
 }
 
+impl AccessShape {
+    #[implements("FR-895-AC-54")]
+    fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        scope.visit()?;
+        match self {
+            Self::MultiLocation { locations } => scope.vector(locations, |value| {
+                super::identity::own_location(value, scope)
+            }),
+            Self::JoinPolicy | Self::OrderingMismatch { .. } => Ok(()),
+        }
+    }
+}
+impl WeakAccessFailure {
+    #[implements("FR-895-AC-54")]
+    pub(super) fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        scope.visit()?;
+        scope.text(|| &self.site)?;
+        if let Some(transition) = &self.transition {
+            crate::simulation::model::own_transition(transition, scope)?;
+        }
+        self.shape.admit_prefix_ownership(scope)?;
+        self.wire.admit_prefix_ownership(scope)
+    }
+}
+impl WeakAccessShape {
+    #[implements("FR-895-AC-54")]
+    pub(super) fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        scope.visit()?;
+        scope.text(|| &self.site)?;
+        if let Some(transition) = &self.transition {
+            crate::simulation::model::own_transition(transition, scope)?;
+        }
+        self.shape.admit_prefix_ownership(scope)?;
+        scope.vector(&self.failures, |failure| {
+            failure.admit_prefix_ownership(scope)
+        })?;
+        self.wire.admit_prefix_ownership(scope)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use filament_exact::LimitKind;
@@ -2313,54 +2362,5 @@ mod tests {
                 Err(ProtocolRefusal::fault("a-node-is-a-control"))
             );
         });
-    }
-}
-
-impl AccessShape {
-    #[implements("FR-895-AC-54")]
-    fn admit_prefix_ownership(
-        &self,
-        scope: &crate::simulation::model::OwnershipScope<'_>,
-    ) -> Result<(), crate::simulation::model::ModelKeyError> {
-        scope.visit()?;
-        match self {
-            Self::MultiLocation { locations } => scope.vector(locations, |value| {
-                super::identity::own_location(value, scope)
-            }),
-            Self::JoinPolicy | Self::OrderingMismatch { .. } => Ok(()),
-        }
-    }
-}
-impl WeakAccessFailure {
-    #[implements("FR-895-AC-54")]
-    pub(super) fn admit_prefix_ownership(
-        &self,
-        scope: &crate::simulation::model::OwnershipScope<'_>,
-    ) -> Result<(), crate::simulation::model::ModelKeyError> {
-        scope.visit()?;
-        scope.text(|| &self.site)?;
-        if let Some(transition) = &self.transition {
-            crate::simulation::model::own_transition(transition, scope)?;
-        }
-        self.shape.admit_prefix_ownership(scope)?;
-        self.wire.admit_prefix_ownership(scope)
-    }
-}
-impl WeakAccessShape {
-    #[implements("FR-895-AC-54")]
-    pub(super) fn admit_prefix_ownership(
-        &self,
-        scope: &crate::simulation::model::OwnershipScope<'_>,
-    ) -> Result<(), crate::simulation::model::ModelKeyError> {
-        scope.visit()?;
-        scope.text(|| &self.site)?;
-        if let Some(transition) = &self.transition {
-            crate::simulation::model::own_transition(transition, scope)?;
-        }
-        self.shape.admit_prefix_ownership(scope)?;
-        scope.vector(&self.failures, |failure| {
-            failure.admit_prefix_ownership(scope)
-        })?;
-        self.wire.admit_prefix_ownership(scope)
     }
 }

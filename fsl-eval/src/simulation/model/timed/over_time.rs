@@ -1234,7 +1234,7 @@ mod tests {
         let closed = bound(0, ClockOp::LessOrEqual, 3);
         let loose = bound(0, ClockOp::LessOrEqual, 5);
         let other = bound(1, ClockOp::LessOrEqual, 1);
-        assert!(!TimedSystem::upper_bound_attained(&[strict.clone()], 0));
+        assert!(!TimedSystem::upper_bound_attained(std::slice::from_ref(&strict), 0));
         assert!(!TimedSystem::upper_bound_attained(
             &[strict.clone(), loose.clone()],
             0
@@ -1243,8 +1243,8 @@ mod tests {
             &[loose.clone(), strict.clone()],
             0
         ));
-        assert!(TimedSystem::upper_bound_attained(&[closed.clone()], 0));
-        assert!(TimedSystem::upper_bound_attained(&[loose.clone()], 0));
+        assert!(TimedSystem::upper_bound_attained(std::slice::from_ref(&closed), 0));
+        assert!(TimedSystem::upper_bound_attained(std::slice::from_ref(&loose), 0));
         // The same instant bounded both ways stops time at the strict one.
         assert!(!TimedSystem::upper_bound_attained(&[closed, strict], 0));
         assert!(TimedSystem::upper_bound_attained(

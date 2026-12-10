@@ -770,9 +770,9 @@ impl Queues {
         start: ProducerIndex,
         owner: &DiagnosticBudget,
     ) -> Result<usize, QueueStop> {
-        Ok(self
+        self
             .position(key, start, owner)?
-            .ok_or_else(invalid_position)?)
+            .ok_or_else(invalid_position)
     }
     fn ensure(
         &mut self,

@@ -81,7 +81,7 @@ fn flat_interval_bounds(formula: &CheckedFormula) -> Option<Vec<Rational>> {
     for found in nodes {
         let interval = match found {
             FormulaNode::Constant(_)
-            | FormulaNode::Holds { .. }
+            | FormulaNode::Holds
             | FormulaNode::Not(_)
             | FormulaNode::And(..)
             | FormulaNode::Or(..)
@@ -115,7 +115,7 @@ fn is_state(nodes: &[FormulaNode], id: FormulaNodeId) -> bool {
     let mut pending = vec![id];
     while let Some(id) = pending.pop() {
         match nodes.get(id.index()) {
-            Some(FormulaNode::Constant(_) | FormulaNode::Holds { .. }) => {}
+            Some(FormulaNode::Constant(_) | FormulaNode::Holds) => {}
             Some(FormulaNode::Not(operand)) => pending.push(*operand),
             Some(
                 FormulaNode::And(left, right)
@@ -183,7 +183,7 @@ mod tests {
     /// The recursive `is_state` the work stack replaced, kept as its oracle.
     fn is_state_recursive(nodes: &[FormulaNode], id: FormulaNodeId) -> bool {
         match nodes.get(id.index()) {
-            Some(FormulaNode::Constant(_) | FormulaNode::Holds { .. }) => true,
+            Some(FormulaNode::Constant(_) | FormulaNode::Holds) => true,
             Some(FormulaNode::Not(operand)) => is_state_recursive(nodes, *operand),
             Some(
                 FormulaNode::And(left, right)

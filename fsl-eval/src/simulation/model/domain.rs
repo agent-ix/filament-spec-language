@@ -2949,6 +2949,7 @@ pub(super) fn composite_values_with_clock_references<E>(
 }
 
 /// A product's component indices, the last component moving fastest.
+#[cfg(test)]
 fn product_digits(
     index: u128,
     radices: impl DoubleEndedIterator<Item = u128>,
@@ -4077,7 +4078,6 @@ fn nfd_suffix_counts(
     value_payload(&mut origins)?;
     let counts = Arc::new(counts);
     if let Some(mut values) = origins
-        .as_deref_mut()
         .map(|origins| origins.values.borrow_mut())
     {
         values.storage(256)?;
@@ -4399,7 +4399,6 @@ fn composed_suffix_counts(
     value_payload(&mut origins)?;
     let counts = Arc::new(counts);
     if let Some(mut values) = origins
-        .as_deref_mut()
         .map(|origins| origins.values.borrow_mut())
     {
         values.storage(256)?;
@@ -4620,6 +4619,7 @@ fn combinations_selected(
 }
 
 /// `base` to the `exponent`, saturating at `u128::MAX`.
+#[cfg(test)]
 fn power(base: u128, exponent: u64) -> u128 {
     match power_selected(base, exponent, &mut None) {
         Some(value) => value,

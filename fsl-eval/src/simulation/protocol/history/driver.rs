@@ -587,7 +587,7 @@ pub(super) fn run_into<'program>(
                     &next.queues,
                     native
                         .delivery_reads
-                        .map_or(true, |reads| !reads.is_empty()),
+                        .is_none_or(|reads| !reads.is_empty()),
                     owner,
                 )? {
                     known = true;

@@ -193,38 +193,38 @@ impl DiagnosticValueAdmission for Admission<'_> {
 
     fn retain_state_inputs(
         &mut self,
-        original: &fsl_semantics::model::state::ModelState,
+        _original: &fsl_semantics::model::state::ModelState,
     ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
         panic!("this scalar fixture invokes no state/type constructor")
     }
     fn retain_state_population_input(
         &mut self,
-        original: &std::sync::Arc<fsl_semantics::model::state::StateObjects>,
+        _original: &std::sync::Arc<fsl_semantics::model::state::StateObjects>,
     ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
         panic!("this scalar fixture invokes no state/type constructor")
     }
     fn retain_state_object_input(
         &mut self,
-        original: &std::sync::Arc<fsl_semantics::model::state::StateObject>,
+        _original: &std::sync::Arc<fsl_semantics::model::state::StateObject>,
     ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
         panic!("this scalar fixture invokes no state/type constructor")
     }
     fn retain_state_object_key_input(
         &mut self,
-        original: &std::sync::Arc<str>,
+        _original: &std::sync::Arc<str>,
     ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
         panic!("this scalar fixture invokes no state/type constructor")
     }
     fn adopt_constructed_state(
         &mut self,
-        original: &fsl_semantics::model::state::ModelState,
-        constructed: &fsl_semantics::model::state::ModelState,
+        _original: &fsl_semantics::model::state::ModelState,
+        _constructed: &fsl_semantics::model::state::ModelState,
     ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
         panic!("this scalar fixture invokes no state/type constructor")
     }
     fn construct_type_arc(
         &mut self,
-        build: &mut dyn FnMut(
+        _build: &mut dyn FnMut(
             &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
         ) -> Result<
             std::sync::Arc<filament_exact::ValueType>,
@@ -239,8 +239,8 @@ impl DiagnosticValueAdmission for Admission<'_> {
 
     fn retain_state_origin_inputs(
         &mut self,
-        indices: &fsl_semantics::model::object_environment::ReferenceOriginIndices,
-        writes: Option<
+        _indices: &fsl_semantics::model::object_environment::ReferenceOriginIndices,
+        _writes: Option<
             &std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
         >,
     ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
@@ -248,14 +248,14 @@ impl DiagnosticValueAdmission for Admission<'_> {
     }
     fn validate_origin_environment(
         &mut self,
-        environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+        _environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
     ) -> Result<(), filament_exact::ReservationDenied> {
         panic!("this scalar fixture invokes no state-origin construction")
     }
     fn construct_origin_delta(
         &mut self,
-        original: &fsl_semantics::model::object_environment::ReferenceOriginIndices,
-        rows: Vec<(
+        _original: &fsl_semantics::model::object_environment::ReferenceOriginIndices,
+        _rows: Vec<(
             filament_exact::NodeKey,
             String,
             filament_semantic_value::declaration::FieldRef,
@@ -269,10 +269,10 @@ impl DiagnosticValueAdmission for Admission<'_> {
     }
     fn construct_state_origin_writes(
         &mut self,
-        original: Option<
+        _original: Option<
             &std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
         >,
-        build: &mut dyn FnMut(
+        _build: &mut dyn FnMut(
             &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
         ) -> Result<
             std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,

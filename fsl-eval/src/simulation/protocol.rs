@@ -1369,7 +1369,7 @@ pub fn protocol_domains(
             let node = keys.compensations().get(&index)?;
             Some((
                 node.clone(),
-                super::model::root_classification_type(&template.attempt_type()),
+                super::model::root_classification_type(template.attempt_type()),
             ))
         });
     binders.chain(attempts).collect()
@@ -1681,7 +1681,7 @@ fn over_values(
         return over_value(model, protocol, over).map(BoundedDomain::single);
     }
     if !model
-        .enumerates(&input.value_type())
+        .enumerates(input.value_type())
         .map_err(ProtocolRefusal::InitialStop)?
     {
         return Err(ProtocolRefusal::Unsupported(
@@ -1689,7 +1689,7 @@ fn over_values(
         ));
     }
     model
-        .bounded_domain(&input.value_type(), &[])
+        .bounded_domain(input.value_type(), &[])
         .map_err(ProtocolRefusal::InitialStop)
 }
 
@@ -3041,7 +3041,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 .controls()
                 .controls()
                 .iter()
-                .filter(|control| matches(&control.path()));
+                .filter(|control| matches(control.path()));
             let (Some(control), None) = (controls.next(), controls.next()) else {
                 return Vec::new();
             };
@@ -4345,7 +4345,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         transition: Option<&Self::TransitionId>,
     ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
         protocol_step_position(
-            &self.model.input(),
+            self.model.input(),
             &self.protocol_name,
             transition,
             self.identity_limits().input_bytes,
@@ -4854,9 +4854,8 @@ impl crate::simulation::model::ModelKeyBudget for ProtocolModelBudget<'_, '_> {
             filament_exact::ReservationDenied
         })?;
         let result = self.0.budget.borrow_mut().integer(value);
-        result.map_err(|error| {
+        result.inspect_err(|_error| {
             self.0.fail(crate::simulation::model::ModelKeyError::Denied);
-            error
         })?;
         self.0.poll().map_err(|error| {
             self.0.fail(error);

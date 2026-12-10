@@ -391,13 +391,6 @@ impl Values<'_> {
     ) -> Option<std::cmp::Ordering> {
         NativeMetadataAdmission::node_order(self, left, right)
     }
-    pub(in crate::simulation::model) fn quantity_comparison_work(
-        &mut self,
-        left: &Quantity,
-        right: &Quantity,
-    ) -> Option<()> {
-        NativeMetadataAdmission::quantity_comparison_work(self, left, right)
-    }
     pub(in crate::simulation::model) fn same_quantity_comparison_work(
         &mut self,
         left: &Quantity,

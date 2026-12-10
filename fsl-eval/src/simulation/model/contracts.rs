@@ -437,7 +437,7 @@ pub(super) fn operation_conjunction<
         let evaluator_clause = clause;
         let evaluation = crate::value::evaluate_operation_contract(
             package,
-            &evaluator_clause,
+            evaluator_clause,
             observations,
             &mut walk.meter(),
         )

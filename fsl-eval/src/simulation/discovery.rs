@@ -282,7 +282,7 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
     let mut choices = 0usize;
     let mut horizon: Option<(usize, S::State)> = None;
     let mut end = None;
-    for initial in sorted_initial(system, identity).map_err(NotSimulated::from)? {
+    for initial in sorted_initial(system, identity)? {
         if store.states.len() >= bounds.max_states {
             end = Some(EnumerationEnd::MaxStates);
             break;

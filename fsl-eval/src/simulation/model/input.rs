@@ -1273,7 +1273,7 @@ impl<'p> PackageModelInput<'p> {
             native_budget.as_deref_mut(),
         )?;
         if let Some(refinements) = refinements {
-            let budget = native_budget.as_deref_mut().ok_or_else(|| {
+            let budget = native_budget.ok_or_else(|| {
                 PendingPackageForm::World(fsl_package::BareSelectionFailure::Slot(
                     fsl_package::SlotSelectionFailure::Fault(InternalFault::new(
                         "protocol-refinement-input",
@@ -3486,7 +3486,7 @@ impl ModelEvaluator for CheckedPackage {
                 let evaluator_predicate = predicate;
                 crate::value::evaluate_terminal_predicate(
                     self,
-                    &evaluator_predicate,
+                    evaluator_predicate,
                     current,
                     self_object,
                     meter,

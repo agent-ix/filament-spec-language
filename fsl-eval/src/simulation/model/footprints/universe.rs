@@ -87,9 +87,9 @@ pub(in crate::simulation::model) trait Provision {
     fn text_order(&self, left: &str, right: &str) -> Result<Ordering, Self::Error>;
     fn extent(&self, keys: &[&DeclarationKey], system: &ModelSystem<'_>)
         -> Result<(), Self::Error>;
-    fn sort<'model>(
+    fn sort(
         &self,
-        rows: &mut [(String, &'model DeclarationKey)],
+        rows: &mut [(String, &DeclarationKey)],
     ) -> Result<(), Self::Error> {
         for position in 1..rows.len() {
             let mut at = position;
@@ -167,9 +167,9 @@ impl Provision for Legacy {
     fn text_order(&self, left: &str, right: &str) -> Result<Ordering, Self::Error> {
         Ok(left.cmp(right))
     }
-    fn sort<'model>(
+    fn sort(
         &self,
-        rows: &mut [(String, &'model DeclarationKey)],
+        rows: &mut [(String, &DeclarationKey)],
     ) -> Result<(), Self::Error> {
         rows.sort_by(|left, right| left.0.cmp(&right.0));
         Ok(())
@@ -653,8 +653,8 @@ pub(in crate::simulation::model) fn instances_with_values(
 }
 
 #[implements("FR-125-AC-19", "FR-125-AC-20", "FR-226-AC-13")]
-fn excluded_using<'model, P: Provision>(
-    system: &'model ModelSystem<'_>,
+fn excluded_using<P: Provision>(
+    system: &ModelSystem<'_>,
     parameter: &EffectiveId,
     instances: &[ModelInstance],
     provision: &P,
@@ -856,10 +856,7 @@ impl ReferenceProvision<EffectiveId> for Legacy {
     ) -> Result<Option<filament_exact::ObjectReference>, Self::Error> {
         // The original public wrapper classifies native construction failure
         // as its existing InternalFault; no diagnostic cause is handled here.
-        Ok(match system.model.object_reference(type_key, key) {
-            Ok(reference) => Some(reference),
-            Err(_original) => None,
-        })
+        Ok(system.model.object_reference(type_key, key).ok())
     }
     fn visit(&self) -> Result<(), Self::Error> {
         Ok(())

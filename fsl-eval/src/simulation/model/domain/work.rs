@@ -16,6 +16,9 @@ macro_rules! domain_result {
         Ok($value)
     };
 }
+// This helper is referenced by the macro bodies expanded in sibling modules;
+// rustc's unused-macro lint does not see calls inside those macro definitions.
+#[allow(unused_macros)]
 macro_rules! domain_call {
     (plain, $before:ident, $plain:path, $funded:path, [$($argument:expr),*]) => {
         $plain($($argument),*)

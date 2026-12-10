@@ -112,8 +112,8 @@ mod terminal;
 mod timed;
 mod walk;
 pub(crate) use walk::{
-    DiagnosticClauseStop, DiagnosticNodeBuild, DiagnosticOutcome, DiagnosticReceiverOrigin,
-    DiagnosticRecommendation, DiagnosticRecommendationVisitor, DiagnosticValueAdmission,
+    DiagnosticNodeBuild, DiagnosticOutcome,
+    DiagnosticRecommendation, DiagnosticValueAdmission,
     DiagnosticValueBuild, DiagnosticValueConstructor,
 };
 
@@ -288,6 +288,7 @@ pub use frames::judge::{
 };
 pub use reference_bindings::ReferenceBinding;
 pub use reference_bindings::ReferenceBindings;
+pub use reference_bindings::ReferenceLiteralKey;
 pub use walk::{rows_of, Row as ModelRow};
 mod hyper_letters;
 pub use hyper_letters::CheckedHyperLetters;
@@ -1113,7 +1114,7 @@ impl SharedClauseOutcome {
     ) -> Self {
         Self { owner, index }
     }
-
+    #[cfg(test)]
     pub(crate) fn single(clause: String, outcome: ClauseOutcome) -> Self {
         Self::from_shared(clause, std::sync::Arc::new(outcome))
     }
@@ -2267,6 +2268,7 @@ impl<'a> ModelSystem<'a> {
     /// The constructor already validated the original package input; this
     /// immutable owner supplies its original world and declaration table.
     #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-533-AC-5")]
+    #[cfg(test)]
     pub(crate) fn evaluate_precheck_package_frame_diagnostic(
         &self,
         current: (
@@ -5962,6 +5964,7 @@ impl<'a> ModelSystem<'a> {
     /// Produce the original declared reference through the SAME actual
     /// controlled value constructor; the native semantic failure stays separate.
     #[implements("FR-125-AC-9", "FR-226-AC-13", "FR-226-AC-16")]
+    #[cfg(test)]
     pub(crate) fn bound_reference_with_constructor(
         &self,
         over: &EffectiveId,
@@ -7244,8 +7247,7 @@ pub fn sample_model_runs(
             break;
         }
     }
-    let coverage = crate::simulation::sampled_coverage(system, &traces, identity_limits())
-        .map_err(NotSimulated::from)?;
+    let coverage = crate::simulation::sampled_coverage(system, &traces, identity_limits())?;
     Ok(SampledDraw {
         traces,
         coverage,

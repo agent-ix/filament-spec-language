@@ -473,7 +473,7 @@ fn diagnostic_context_holders_are_admitted_at_each_actual_construction_step() {
             for attempt in 0..charge_attempts {
                 let charged = baseline_owner
                     .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1_u64)));
-                assert_eq!(charged.is_ok(), u64::from(attempt) < work);
+                assert_eq!(charged.is_ok(), attempt < work);
             }
         });
         assert_eq!(

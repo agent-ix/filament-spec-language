@@ -504,7 +504,7 @@ fn templates<'p>(
                     .map(|capture| {
                         (
                             capture.name().to_owned(),
-                            Expression::Source(&capture.initializer()),
+                            Expression::Source(capture.initializer()),
                         )
                     })
                     .ok_or_else(|| ProtocolRefusal::fault("a-template-capture-is-a-capture"))
@@ -522,9 +522,9 @@ fn templates<'p>(
             declaring: template.operation().declaring().clone(),
             operation: template.operation().declaration().name().to_owned(),
             trigger: template.trigger().value_type().clone(),
-            guard: Expression::Source(&template.guard()),
-            registration: captures(&template.registration_captures())?,
-            activation: captures(&template.activation_captures())?,
+            guard: Expression::Source(template.guard()),
+            registration: captures(template.registration_captures())?,
+            activation: captures(template.activation_captures())?,
             attempts: template.maximum_attempts(),
             attempt_type: template.attempt_type().clone(),
             keeps_attempt: relation.reads_local(0),
@@ -535,7 +535,7 @@ fn templates<'p>(
             },
             recovery_type: template.recover().binder().value_type().clone(),
             reads_recovery: template.recover().predicate().reads_local(0),
-            recover: Expression::Source(&template.recover().predicate()),
+            recover: Expression::Source(template.recover().predicate()),
             role: replicated
                 .iter()
                 .position(|(role, _)| *role == template.role()),
@@ -965,7 +965,7 @@ impl<'a> Program<'a> {
             .filter(|capture| capture.owner() == CaptureOwner::Protocol)
             .map(|capture| Capture {
                 name: capture.name().to_owned(),
-                initializer: CaptureInitializer::Source(&capture.initializer()),
+                initializer: CaptureInitializer::Source(capture.initializer()),
             })
             .collect();
         let capture_slots = captures
@@ -995,7 +995,7 @@ impl<'a> Program<'a> {
             let binder = binder_of.get(&node).copied();
             let binds = binder.filter(|slot| {
                 protocol.slots().scopes().binders().get(*slot).is_some_and(|binder| {
-                    attempt.operation().declaration().result() == Some(&binder.value_type())
+                    attempt.operation().declaration().result() == Some(binder.value_type())
                 })
             });
             attempts.insert(
@@ -1105,7 +1105,7 @@ impl<'a> Program<'a> {
                     .copied()
                     .find(|child| controls.get(child).is_some_and(|c| c.name == case.name()))
                     .ok_or_else(|| ProtocolRefusal::fault("a-case-is-a-child-of-its-choice"))?;
-                cases.push((node, ChoiceGuard::Source(&case.guard())));
+                cases.push((node, ChoiceGuard::Source(case.guard())));
             }
             choices.insert(choice.node(), cases);
         }
@@ -1167,14 +1167,14 @@ impl<'a> Program<'a> {
                 .ok_or_else(|| ProtocolRefusal::fault("a-related-clause-has-a-relationship"))?;
             related.entry(clause.node()).or_default().push(Related {
                 relationship: relationship.key().clone(),
-                alias: &relationship.name(),
+                alias: relationship.name(),
                 ends: RelatedEnds::Source([&clause.ends()[0], &clause.ends()[1]]),
             });
         }
 
         let mut channels = Vec::with_capacity(protocol.channels().len());
         for channel in protocol.channels() {
-            let capacity_value = fsl_semantics::evaluator::channel_capacity(&channel.capacity());
+            let capacity_value = fsl_semantics::evaluator::channel_capacity(channel.capacity());
             let capacity = capacities
                 .resolve(&capacity_value)
                 .map_err(ProtocolRefusal::Capacity)?;
@@ -1222,7 +1222,6 @@ impl<'a> Program<'a> {
 
         let (finish_node, finish_name) = protocol
             .finish()
-            .clone()
             .ok_or_else(|| ProtocolRefusal::fault("a-protocol-has-a-finish"))?;
         let finish_slot = binder_of
             .get(&finish_node)

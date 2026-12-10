@@ -227,9 +227,9 @@ impl Native<'_, '_, '_> {
             .iter()
             .any(|channel| channel.key.is_none());
         let pending = left.queues.has_pending() || right.queues.has_pending();
-        let delivery_read = self.delivery_reads.map_or(true, |reads| !reads.is_empty());
+        let delivery_read = self.delivery_reads.is_none_or(|reads| !reads.is_empty());
         let messages = crate::simulation::protocol::cycle::identity_is_concrete(
-            self.message_reads.map_or(true, |reads| !reads.is_empty()) || delivery_read,
+            self.message_reads.is_none_or(|reads| !reads.is_empty()) || delivery_read,
             pending,
         );
         let deliveries =

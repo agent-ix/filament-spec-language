@@ -99,8 +99,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let evaluation = match proof {
             super::program::LoopProof::Source(proof) => self.evaluate_loop_value(
                 match target.kind {
-                    super::ProtocolLoopProofKind::Invariant => &proof.invariant(),
-                    super::ProtocolLoopProofKind::Termination => &proof.variant(),
+                    super::ProtocolLoopProofKind::Invariant => proof.invariant(),
+                    super::ProtocolLoopProofKind::Termination => proof.variant(),
                 },
                 frame,
                 model,

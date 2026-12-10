@@ -100,7 +100,7 @@ impl Capacities {
     ) -> Result<Self, CapacityRefusal> {
         let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for channel in protocol.channels() {
-            let capacity = fsl_semantics::evaluator::channel_capacity(&channel.capacity());
+            let capacity = fsl_semantics::evaluator::channel_capacity(channel.capacity());
             if let ChannelCapacity::Symbolic(name) = capacity {
                 names
                     .entry(name)

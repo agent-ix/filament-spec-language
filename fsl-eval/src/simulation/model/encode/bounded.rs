@@ -7,9 +7,11 @@ use std::collections::BTreeMap;
 use filament_canonical::{Encode, Error, Limits, NodeRef, Sink, Writer};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    Cancel, Integer, IntegerDecimalBudget, IntegerDecimalBudgetError, NodeKey, Reservation,
-    ReservationDenied, Value, VariantId,
+    Cancel, Integer, IntegerDecimalBudget, IntegerDecimalBudgetError, NodeKey, ReservationDenied,
+    Value, VariantId,
 };
+#[cfg(test)]
+use filament_exact::Reservation;
 use filament_semantic_value::declaration::{CompositeDeclaration, TypeEnvironment};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::Setting;
@@ -1482,7 +1484,7 @@ pub(crate) fn value_bytes_with_envelope(
                 envelope.encode(
                     writer,
                     &ArenaValue {
-                        scope: &scope,
+                        scope,
                         nodes: &sink.nodes,
                         root,
                     },

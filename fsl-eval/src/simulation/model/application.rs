@@ -516,6 +516,7 @@ impl<'a> ModelSystem<'a> {
     /// Preserves the original candidate, native constructor/origin or visitor
     /// stop. A stored cardinality/index disagreement is the native invariant.
     #[implements("FR-882-AC-3", "FR-226-AC-9", "FR-226-AC-13")]
+    #[cfg(test)]
     pub(in crate::simulation) fn visit_diagnostic_over_values(
         &self,
         domain: &super::BoundedDomain,

@@ -109,11 +109,11 @@ pub(super) fn normalize_scoped(
             }
             if !reachable {
                 driver::work(native.owner, state.roles.len().saturating_add(1))?;
-                if !state.roles.contains_key(&index) {
+                if let std::collections::btree_map::Entry::Vacant(e) = state.roles.entry(index) {
                     // The original retire_scoped uses entry(index).or_default(),
                     // including an empty column when no actor ever spawned.
                     native.owner.retain(256).map_err(ProjectionStop::Owned)?;
-                    state.roles.insert(index, std::collections::BTreeMap::new());
+                    e.insert(std::collections::BTreeMap::new());
                 }
                 let objects = state.roles.get_mut(&index).ok_or_else(broken)?;
                 for status in objects.values_mut() {
@@ -170,9 +170,9 @@ pub(super) fn extend(
                     let mut next = configuration.copy(native.owner)?;
                     let state = lifecycle::get_mut(&mut next.lifecycle, *instance, native.owner)?;
                     driver::work(native.owner, state.roles.len().saturating_add(1))?;
-                    if !state.roles.contains_key(&index) {
+                    if let std::collections::btree_map::Entry::Vacant(e) = state.roles.entry(index) {
                         native.owner.retain(256).map_err(ProjectionStop::Owned)?;
-                        state.roles.insert(index, std::collections::BTreeMap::new());
+                        e.insert(std::collections::BTreeMap::new());
                     }
                     let objects = state.roles.get_mut(&index).ok_or_else(broken)?;
                     driver::work(native.owner, objects.len().saturating_add(1))?;

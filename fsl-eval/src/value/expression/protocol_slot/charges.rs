@@ -212,11 +212,6 @@ impl Owners {
         self.frames.pop().map(|_| ())
     }
 
-    pub(crate) fn set_frame(&mut self, owners: Vec<Owner>) -> Option<()> {
-        *self.frames.last_mut()? = owners;
-        Some(())
-    }
-
     pub(crate) fn slot(&self, slot: usize) -> Owner {
         self.frames
             .last()

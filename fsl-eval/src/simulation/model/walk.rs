@@ -2639,6 +2639,109 @@ pub(super) fn absent_rows(system: &ModelSystem<'_>, state: &ModelSimState) -> Ve
     rows
 }
 
+/// The original scalar stop slot and immutable converted owner, shared by
+/// Walk construction and first-state preparation without another observer.
+#[implements("FR-226-AC-13")]
+pub(super) fn record_scalar_stop(
+    system: &ModelSystem<'_>,
+    witness: Option<&super::DiagnosticStopSlot>,
+    cause: fsl_foundation::budget::DiagnosticStop,
+) {
+    if let Err(cause) = system.remember_diagnostic_stop(cause) {
+        if let Some(witness) = witness {
+            let mut first = witness.lock().expect("diagnostic stop lock");
+            if first.is_none() {
+                *first = Some(cause);
+            }
+        }
+    }
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn construct_native_value(
+    system: &ModelSystem<'_>,
+    construct: &DiagnosticValueConstructor<'_>,
+    build: &mut impl FnMut(
+        &mut super::domain::values::Values<'_>,
+    ) -> Result<Option<Value>, super::ModelKeyExpansionError>,
+) -> Result<Option<Value>, ExpansionStop> {
+    let witness = &system
+        .diagnostic_budget
+        .as_ref()
+        .ok_or_else(|| stop(BROKEN))?
+        .stopped;
+    construct(&mut |meter, _session, budget| {
+        let record = |cause| record_scalar_stop(system, Some(witness), cause);
+        let mut admission = super::domain::values::Values {
+            meter,
+            budget,
+            record: &record,
+            stopped: None,
+        };
+        let result = build(&mut admission);
+        if let Some(error) = admission.stopped {
+            return Err(error);
+        }
+        result
+    })
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn prepare_native_values<T>(
+    system: &ModelSystem<'_>,
+    construct: &DiagnosticValueConstructor<'_>,
+    prepare: &mut impl FnMut(
+        &mut super::domain::values::Values<'_>,
+    ) -> Result<T, super::ModelKeyExpansionError>,
+) -> Result<T, ExpansionStop> {
+    prepare_diagnostic_metadata(system, construct, prepare)
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn population_choice(
+    system: &ModelSystem<'_>,
+    population: &DeclarationKey,
+) -> Result<filament_exact::NodeKey, ExpansionStop> {
+    let identity = fsl_semantics::model::key::ModelNodeIdentity::new(
+        &population.package,
+        "relation",
+        "population",
+        &population.node,
+    )
+    .map_err(|_| stop(BROKEN))?;
+    let key = identity
+        .try_to_node_key_with(
+            &mut |units| fund_reference_origins(system, 0, units),
+            &mut |bytes| fund_reference_origins(system, bytes, 0),
+        )
+        .map_err(|failure| match failure {
+            filament_exact::NodeKeyConstructionError::Policy(error) => Walk::origin_failure(error),
+            filament_exact::NodeKeyConstructionError::Construction(
+                filament_exact::InvalidNodeKey::Allocation { .. },
+            ) => stop(EXHAUSTED),
+            filament_exact::NodeKeyConstructionError::Construction(_) => stop(BROKEN),
+        })?;
+    Ok(key)
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn copied_population_choice(
+    system: &ModelSystem<'_>,
+    population: &filament_exact::NodeKey,
+) -> Result<filament_exact::NodeKey, ExpansionStop> {
+    population
+        .try_clone_with(&mut |bytes| {
+            let work =
+                u64::try_from(bytes).map_err(|_| ReferenceOriginProjectionError::SizeOverflow)?;
+            fund_reference_origins(system, bytes, work)
+        })
+        .map_err(|error| match error {
+            filament_exact::IdentityCopyError::Policy(error) => Walk::origin_failure(error),
+            filament_exact::IdentityCopyError::Allocation { .. }
+            | filament_exact::IdentityCopyError::Capacity { .. } => stop(EXHAUSTED),
+        })
+}
+
 #[cfg(test)]
 mod selected_cache_tests {
     use super::walk_of;
@@ -2752,107 +2855,4 @@ mod selected_cache_tests {
             "actual operations have separate metadata"
         );
     }
-}
-
-/// The original scalar stop slot and immutable converted owner, shared by
-/// Walk construction and first-state preparation without another observer.
-#[implements("FR-226-AC-13")]
-pub(super) fn record_scalar_stop(
-    system: &ModelSystem<'_>,
-    witness: Option<&super::DiagnosticStopSlot>,
-    cause: fsl_foundation::budget::DiagnosticStop,
-) {
-    if let Err(cause) = system.remember_diagnostic_stop(cause) {
-        if let Some(witness) = witness {
-            let mut first = witness.lock().expect("diagnostic stop lock");
-            if first.is_none() {
-                *first = Some(cause);
-            }
-        }
-    }
-}
-
-#[implements("FR-226-AC-13")]
-pub(super) fn construct_native_value(
-    system: &ModelSystem<'_>,
-    construct: &DiagnosticValueConstructor<'_>,
-    build: &mut impl FnMut(
-        &mut super::domain::values::Values<'_>,
-    ) -> Result<Option<Value>, super::ModelKeyExpansionError>,
-) -> Result<Option<Value>, ExpansionStop> {
-    let witness = &system
-        .diagnostic_budget
-        .as_ref()
-        .ok_or_else(|| stop(BROKEN))?
-        .stopped;
-    construct(&mut |meter, _session, budget| {
-        let record = |cause| record_scalar_stop(system, Some(witness), cause);
-        let mut admission = super::domain::values::Values {
-            meter,
-            budget,
-            record: &record,
-            stopped: None,
-        };
-        let result = build(&mut admission);
-        if let Some(error) = admission.stopped {
-            return Err(error);
-        }
-        result
-    })
-}
-
-#[implements("FR-226-AC-13")]
-pub(super) fn prepare_native_values<T>(
-    system: &ModelSystem<'_>,
-    construct: &DiagnosticValueConstructor<'_>,
-    prepare: &mut impl FnMut(
-        &mut super::domain::values::Values<'_>,
-    ) -> Result<T, super::ModelKeyExpansionError>,
-) -> Result<T, ExpansionStop> {
-    prepare_diagnostic_metadata(system, construct, prepare)
-}
-
-#[implements("FR-226-AC-13")]
-pub(super) fn population_choice(
-    system: &ModelSystem<'_>,
-    population: &DeclarationKey,
-) -> Result<filament_exact::NodeKey, ExpansionStop> {
-    let identity = fsl_semantics::model::key::ModelNodeIdentity::new(
-        &population.package,
-        "relation",
-        "population",
-        &population.node,
-    )
-    .map_err(|_| stop(BROKEN))?;
-    let key = identity
-        .try_to_node_key_with(
-            &mut |units| fund_reference_origins(system, 0, units),
-            &mut |bytes| fund_reference_origins(system, bytes, 0),
-        )
-        .map_err(|failure| match failure {
-            filament_exact::NodeKeyConstructionError::Policy(error) => Walk::origin_failure(error),
-            filament_exact::NodeKeyConstructionError::Construction(
-                filament_exact::InvalidNodeKey::Allocation { .. },
-            ) => stop(EXHAUSTED),
-            filament_exact::NodeKeyConstructionError::Construction(_) => stop(BROKEN),
-        })?;
-    Ok(key)
-}
-
-#[implements("FR-226-AC-13")]
-pub(super) fn copied_population_choice(
-    system: &ModelSystem<'_>,
-    population: &filament_exact::NodeKey,
-) -> Result<filament_exact::NodeKey, ExpansionStop> {
-    population
-        .try_clone_with(&mut |bytes| {
-            let work =
-                u64::try_from(bytes).map_err(|_| ReferenceOriginProjectionError::SizeOverflow)?;
-            fund_reference_origins(system, bytes, work)
-        })
-        .map_err(|error| match error {
-            filament_exact::IdentityCopyError::Policy(error) => Walk::origin_failure(error),
-            filament_exact::IdentityCopyError::Allocation { .. }
-            | filament_exact::IdentityCopyError::Capacity { .. } => stop(EXHAUSTED),
-        })
 }

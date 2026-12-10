@@ -28,9 +28,11 @@ use super::consequent::{
 use super::protocol_slot::charges::{BinderCharges, ChargeRouting, Owner, Owners};
 use super::s6a::separation::{
     locatable, occurrence_at, occurrence_at_ref, runtime_value_paths_match, ComparisonReport,
-    InvocationBinding, InvocationIdentity, Provenance, RuntimeValuePath, Separation,
+    InvocationBinding, Provenance, RuntimeValuePath, Separation,
     SeparationStep, StopReport, Trail, ValuePathStep, ValuePathSubject, WitnessClaim,
 };
+#[cfg(test)]
+use super::s6a::separation::InvocationIdentity;
 use super::slot_admission;
 use crate::simulation::model::{ReferenceBinding, ReferenceBindings};
 use filament_checked::key::DeclarationKey;
@@ -4103,7 +4105,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let division = node.at(*operand);
                 self.tasks
                     .push(Task::ApplyDivisionInDomain(division, domain.clone()));
-                for child in division.children().into_iter().rev() {
+                for child in division.children().rev() {
                     self.push_task(Task::Eval(child))?;
                 }
                 return Ok(());
@@ -4293,7 +4295,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             _ => {}
         }
         self.push_task(Task::Apply(node))?;
-        for child in node.children().into_iter().rev() {
+        for child in node.children().rev() {
             self.push_task(Task::Eval(child))?;
         }
         Ok(())
@@ -5726,7 +5728,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             NodeKind::Map { map_type, entries } => {
                 let operands = self.pop_many(entries.len() * 2)?;
                 let values = operands
-                    .chunks_exact(2)
+                    .as_chunks::<2>().0.iter()
                     .map(|pair| (pair[0].clone(), pair[1].clone()))
                     .collect();
                 let value = match filament_exact::from_admitted_map(map_type.clone(), values) {
