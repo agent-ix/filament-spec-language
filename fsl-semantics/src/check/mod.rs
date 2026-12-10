@@ -182,6 +182,7 @@ mod protocol_clause;
 mod protocol_controls;
 mod protocol_memory;
 mod protocol_obligation;
+pub(crate) mod recording_terms;
 mod protocol_reference;
 mod protocol_relationship;
 mod protocol_requirement;
