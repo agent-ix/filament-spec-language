@@ -14,8 +14,8 @@ use filament_semantic_value::checking::CheckMode;
 
 use super::temporal_clause::{emit_selected, node_with, target};
 use super::*;
-use crate::read::{read_checked_package_v2, V2ReadRefusal};
 use crate::emit::{EmitRefusal, TemporalClockSelection};
+use crate::read::{read_checked_package_v2, V2ReadRefusal};
 
 const TIMED: &str = "filament.temporal.timed/v1";
 const SOURCE: &str = "time Config dense unit ms;\n";
@@ -248,7 +248,7 @@ fn a_clock_selection_supplied_for_a_timed_clause_is_refused() {
             timestamp_unit: "test-rfc3339".into(),
         },
     ] {
-        let selection = TemporalClockSelection::new(source.clone(), span, clock);
+        let selection = crate::emit::temporal_clock_selection(source.clone(), span, clock);
         let refusal = emit_selected(&package, &[selection], crate::EmitLimits::fixture())
             .expect_err("a Timed clause takes no clock selection");
         match &refusal {
@@ -325,7 +325,7 @@ fn a_required_temporal_binding_channel_cannot_be_omitted() {
     let [temporal] = graph.temporal_clauses() else {
         panic!("one temporal clause");
     };
-    let selection = TemporalClockSelection::new(
+    let selection = crate::emit::temporal_clock_selection(
         graph.source().clone(),
         crate::emit::tests::temporal_span(&graph, temporal),
         ClockConfiguration::EventPosition {

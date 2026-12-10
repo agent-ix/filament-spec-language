@@ -385,7 +385,7 @@ pub fn emit_monitor_plan_over(
     for feature in &base.lock().required_features {
         evidence.support_feature(feature.clone());
     }
-    emission.evidence = evidence;
+    fsl_package_base::internal::set_emission_evidence(emission, evidence);
     Ok(emission)
 }
 
@@ -888,10 +888,10 @@ pub(super) fn carry_rows(
 ) -> RetainedRows {
     use filament_contract_model as m;
     let rekey = Rekey(changes);
-    let mut omitted = retained.omitted.clone();
-    for super::OmittedNode { node, cause } in &mut omitted {
-        rekey.id(node);
-        match cause {
+    let mut omitted = retained.omitted().to_vec();
+    for omitted_node in &mut omitted {
+        rekey.id(&mut omitted_node.node);
+        match &mut omitted_node.cause {
             super::OmissionCause::UnsupportedForm { .. }
             | super::OmissionCause::DeclarationOccurrenceMismatch
             | super::OmissionCause::UnlockedOwner
@@ -900,7 +900,7 @@ pub(super) fn carry_rows(
             | super::OmissionCause::NamesOmittedNode(id) => rekey.id(id),
         }
     }
-    let mut operation = retained.selected_operation_member_rows.clone();
+    let mut operation = retained.selected_operation_member_rows().to_vec();
     for row in &mut operation {
         let m::SelectedOperationMemberRow {
             anchor,
@@ -912,7 +912,7 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(anchor);
     }
-    let mut tuples = retained.selected_tuple_declaration_rows.clone();
+    let mut tuples = retained.selected_tuple_declaration_rows().to_vec();
     for row in &mut tuples {
         let m::SelectedTupleDeclarationRow {
             structural_node,
@@ -922,7 +922,7 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(structural_node);
     }
-    let mut units = retained.selected_source_unit_rows.clone();
+    let mut units = retained.selected_source_unit_rows().to_vec();
     for row in &mut units {
         let m::SelectedSourceUnitRow {
             structural_node,
@@ -933,7 +933,7 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(structural_node);
     }
-    let mut enum_declarations = retained.selected_model_enum_declaration_rows.clone();
+    let mut enum_declarations = retained.selected_model_enum_declaration_rows().to_vec();
     for row in &mut enum_declarations {
         let m::SelectedModelEnumDeclarationRow {
             structural_node,
@@ -943,7 +943,7 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(structural_node);
     }
-    let mut enum_members = retained.selected_model_enum_member_rows.clone();
+    let mut enum_members = retained.selected_model_enum_member_rows().to_vec();
     for row in &mut enum_members {
         let m::SelectedModelEnumMemberRow {
             structural_node,
@@ -957,7 +957,7 @@ pub(super) fn carry_rows(
         rekey.id(structural_node);
         rekey.id(declaration_node);
     }
-    let mut source_enum_declarations = retained.selected_enum_declaration_rows.clone();
+    let mut source_enum_declarations = retained.selected_enum_declaration_rows().to_vec();
     for row in &mut source_enum_declarations {
         let m::SelectedEnumDeclarationRow {
             structural_node,
@@ -969,7 +969,7 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(structural_node);
     }
-    let mut source_enum_members = retained.selected_enum_member_rows.clone();
+    let mut source_enum_members = retained.selected_enum_member_rows().to_vec();
     for row in &mut source_enum_members {
         let m::SelectedEnumMemberRow {
             structural_node,
@@ -984,7 +984,7 @@ pub(super) fn carry_rows(
         rekey.id(structural_node);
         rekey.id(declaration_node);
     }
-    let mut source_unions = retained.selected_source_union_rows.clone();
+    let mut source_unions = retained.selected_source_union_rows().to_vec();
     for row in &mut source_unions {
         let m::SelectedSourceUnionRow {
             structural_node,
@@ -1008,7 +1008,7 @@ pub(super) fn carry_rows(
             }
         }
     }
-    let mut source_records = retained.selected_source_record_rows.clone();
+    let mut source_records = retained.selected_source_record_rows().to_vec();
     for row in &mut source_records {
         let super::SelectedSourceRecordRow {
             structural_node,
@@ -1034,7 +1034,7 @@ pub(super) fn carry_rows(
             }
         }
     }
-    let mut source_objects = retained.selected_source_object_rows.clone();
+    let mut source_objects = retained.selected_source_object_rows().to_vec();
     for row in &mut source_objects {
         rekey.id(&mut row.structural_node);
         for node in &mut row.supertypes {
@@ -1050,12 +1050,12 @@ pub(super) fn carry_rows(
             }
         }
     }
-    let mut source_operations = retained.selected_source_operation_rows.clone();
+    let mut source_operations = retained.selected_source_operation_rows().to_vec();
     for row in &mut source_operations {
         rekey.id(&mut row.anchor_id);
         rekey.id(&mut row.structural_node);
     }
-    let mut source_tuples = retained.selected_source_tuple_rows.clone();
+    let mut source_tuples = retained.selected_source_tuple_rows().to_vec();
     for row in &mut source_tuples {
         let m::SelectedSourceTupleRow {
             structural_node,
@@ -1079,7 +1079,7 @@ pub(super) fn carry_rows(
             }
         }
     }
-    let mut model_enum_shapes = retained.selected_model_enum_shape_rows.clone();
+    let mut model_enum_shapes = retained.selected_model_enum_shape_rows().to_vec();
     for row in &mut model_enum_shapes {
         let super::SelectedModelEnumShapeRow {
             structural_node,
@@ -1101,7 +1101,7 @@ pub(super) fn carry_rows(
             rekey.id(structural_node);
         }
     }
-    let mut model_unions = retained.selected_model_union_rows.clone();
+    let mut model_unions = retained.selected_model_union_rows().to_vec();
     for row in &mut model_unions {
         let filament_contract_model::SelectedModelUnionRow {
             structural_node,
@@ -1119,7 +1119,7 @@ pub(super) fn carry_rows(
             }
         }
     }
-    let mut source_collections = retained.selected_source_collection_rows.clone();
+    let mut source_collections = retained.selected_source_collection_rows().to_vec();
     for row in &mut source_collections {
         let super::SelectedSourceCollectionRow {
             structural_node,
@@ -1135,7 +1135,7 @@ pub(super) fn carry_rows(
             rekey.id(key_node);
         }
     }
-    let mut exact_declarations = retained.selected_exact_declaration_rows.clone();
+    let mut exact_declarations = retained.selected_exact_declaration_rows().to_vec();
     for row in &mut exact_declarations {
         let m::SelectedExactDeclarationRow {
             structural_node,
@@ -1146,7 +1146,7 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(structural_node);
     }
-    let mut exact_fields = retained.selected_exact_field_rows.clone();
+    let mut exact_fields = retained.selected_exact_field_rows().to_vec();
     for row in &mut exact_fields {
         let m::SelectedExactFieldRow {
             record_node,
@@ -1157,7 +1157,7 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(record_node);
     }
-    let mut producers = retained.equality_producer_identity_rows.clone();
+    let mut producers = retained.equality_producer_identity_rows().to_vec();
     for row in &mut producers {
         let super::EqualityProducerEmissionRow {
             application: _,
@@ -1171,7 +1171,7 @@ pub(super) fn carry_rows(
         rekey.id(checked_node);
         rekey.entry(source_map_entry);
     }
-    let mut facts = retained.equality_fact_witness_rows.clone();
+    let mut facts = retained.equality_fact_witness_rows().to_vec();
     for row in &mut facts {
         let super::EqualityFactWitnessRow {
             application: _,
@@ -1190,7 +1190,7 @@ pub(super) fn carry_rows(
         rekey.id(structural_node);
         rekey.fact(fact);
     }
-    let mut temporal = retained.temporal_binding_rows.clone();
+    let mut temporal = retained.temporal_binding_rows().clone();
     for (_, row) in &mut temporal.rows {
         let m::TemporalBinding {
             declaration,
@@ -1209,7 +1209,7 @@ pub(super) fn carry_rows(
     for (_, _, declaration) in &mut temporal.declarations {
         rekey.id(declaration);
     }
-    let mut temporal_rows = retained.temporal_rows.clone();
+    let mut temporal_rows = retained.temporal_rows().clone();
     for super::TemporalClauseRef {
         declaration,
         occurrence: _,
@@ -1241,8 +1241,8 @@ pub(super) fn carry_rows(
         selected_source_union_rows: source_unions,
         selected_source_record_rows: source_records,
         selected_source_object_rows: source_objects,
-        source_object_member_facts: retained.source_object_member_facts.clone(),
-        source_object_operations: retained.source_object_operations.clone(),
+        source_object_member_facts: retained.source_object_member_facts().to_vec(),
+        source_object_operations: retained.source_object_operations().to_vec(),
         selected_source_operation_rows: source_operations,
         selected_source_tuple_rows: source_tuples,
         selected_model_enum_shape_rows: model_enum_shapes,
@@ -1480,7 +1480,7 @@ pub(super) fn finish(
         }
         filament_contract_model::ProtocolCorrelationProvenance::Unavailable(_) => None,
     };
-    let package = EmittedPackage::new(base.name(), &lock, |name| {
+    let package = fsl_package_base::internal::emitted_package(base.name(), &lock, |name| {
         filament_contract_model::encode_checked_package_v2_with_path_condition_frames(
             name,
             &lock,
@@ -1503,11 +1503,11 @@ pub(super) fn finish(
             (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
             &capability_report,
             &diagnostics,
-            limits.canonical(),
+            fsl_package_base::internal::canonical_limits(limits),
         )
         .map_err(EmitRefusal::from)
     })?;
-    let retained_nodes = super::RetainedNodes::of(&semantic_graph);
+    let retained_nodes = super::retained_nodes(&semantic_graph);
     let mut probe = super::NoopEmitProbe;
     let nodes = super::document_nodes(semantic_graph, &mut probe)?;
     #[cfg(test)]
@@ -1524,40 +1524,42 @@ pub(super) fn finish(
     follow_final_positions(&mut rows.selected_source_tuple_rows, &nodes)?;
     follow_final_collections(&mut rows.selected_source_collection_rows, &nodes)?;
     refresh_equality_membership(&mut rows.equality_fact_witness_rows, &nodes);
-    Ok(Emission {
-        package,
-        artifact_identity: retained.artifact_identity().clone(),
-        omitted: rows.omitted,
-        evidence: own_evidence(&lock),
-        capability_report,
-        source_map: Arc::new(inspection_source_map),
-        selected_operation_member_rows: rows.selected_operation_member_rows,
-        selected_tuple_declaration_rows: rows.selected_tuple_declaration_rows,
-        selected_source_unit_rows: rows.selected_source_unit_rows,
-        selected_model_enum_declaration_rows: rows.selected_model_enum_declaration_rows,
-        selected_model_enum_member_rows: rows.selected_model_enum_member_rows,
-        selected_enum_declaration_rows: rows.selected_enum_declaration_rows,
-        selected_enum_member_rows: rows.selected_enum_member_rows,
-        selected_source_union_rows: rows.selected_source_union_rows,
-        selected_source_record_rows: rows.selected_source_record_rows,
-        selected_source_object_rows: rows.selected_source_object_rows,
-        source_object_member_facts: rows.source_object_member_facts,
-        source_object_operations: rows.source_object_operations,
-        selected_source_operation_rows: rows.selected_source_operation_rows,
-        selected_source_tuple_rows: rows.selected_source_tuple_rows,
-        selected_model_enum_shape_rows: rows.selected_model_enum_shape_rows,
-        selected_model_union_rows: rows.selected_model_union_rows,
-        selected_source_collection_rows: rows.selected_source_collection_rows,
-        selected_exact_declaration_rows: rows.selected_exact_declaration_rows,
-        selected_exact_field_rows: rows.selected_exact_field_rows,
-        identity_row_selection: super::IdentityRowSelection::default(),
-        equality_producer_identity_rows: rows.equality_producer_identity_rows,
-        equality_fact_witness_rows: rows.equality_fact_witness_rows,
-        retained_nodes,
-        temporal_binding_rows: rows.temporal_binding_rows,
-        temporal_rows: rows.temporal_rows,
-    }
-    .with_identity_row_selection(&nodes))
+    Ok(super::identity_rows::with_identity_row_selection(
+        fsl_package_base::internal::emission(fsl_package_base::internal::EmissionParts {
+            package,
+            artifact_identity: retained.artifact_identity().clone(),
+            omitted: rows.omitted,
+            evidence: own_evidence(&lock),
+            capability_report,
+            source_map: Arc::new(inspection_source_map),
+            selected_operation_member_rows: rows.selected_operation_member_rows,
+            selected_tuple_declaration_rows: rows.selected_tuple_declaration_rows,
+            selected_source_unit_rows: rows.selected_source_unit_rows,
+            selected_model_enum_declaration_rows: rows.selected_model_enum_declaration_rows,
+            selected_model_enum_member_rows: rows.selected_model_enum_member_rows,
+            selected_enum_declaration_rows: rows.selected_enum_declaration_rows,
+            selected_enum_member_rows: rows.selected_enum_member_rows,
+            selected_source_union_rows: rows.selected_source_union_rows,
+            selected_source_record_rows: rows.selected_source_record_rows,
+            selected_source_object_rows: rows.selected_source_object_rows,
+            source_object_member_facts: rows.source_object_member_facts,
+            source_object_operations: rows.source_object_operations,
+            selected_source_operation_rows: rows.selected_source_operation_rows,
+            selected_source_tuple_rows: rows.selected_source_tuple_rows,
+            selected_model_enum_shape_rows: rows.selected_model_enum_shape_rows,
+            selected_model_union_rows: rows.selected_model_union_rows,
+            selected_source_collection_rows: rows.selected_source_collection_rows,
+            selected_exact_declaration_rows: rows.selected_exact_declaration_rows,
+            selected_exact_field_rows: rows.selected_exact_field_rows,
+            identity_row_selection: super::IdentityRowSelection::default(),
+            equality_producer_identity_rows: rows.equality_producer_identity_rows,
+            equality_fact_witness_rows: rows.equality_fact_witness_rows,
+            retained_nodes,
+            temporal_binding_rows: rows.temporal_binding_rows,
+            temporal_rows: rows.temporal_rows,
+        }),
+        &nodes,
+    ))
 }
 
 /// Carry the original package-local/emitted filter onto final rows. This is
@@ -1658,7 +1660,7 @@ mod tests {
             PlanGraph {
                 nodes,
                 source_map,
-                inspection_source_map: (*retained.source_map).clone(),
+                inspection_source_map: retained.source_map().clone(),
             },
             limits,
             &mut UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
@@ -1798,7 +1800,7 @@ mod tests {
             PlanGraph {
                 nodes,
                 source_map,
-                inspection_source_map: (*retained.source_map).clone(),
+                inspection_source_map: retained.source_map().clone(),
             },
             limits,
             &mut UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),

@@ -407,10 +407,42 @@ dev = ["filament-semantic-value", "fsl-cst"]
 build = []
 
 [[packages]]
+name = "fsl-package-base"
+layer = "4-base"
+core = true
+normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-foundation",
+    "fsl-semantics",
+]
+dev = []
+build = []
+exact_normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-foundation",
+    "fsl-semantics",
+    "ix-trace-rs",
+    "serde",
+    "serde_json",
+    "thiserror",
+]
+
+[[packages]]
 name = "fsl-package"
 layer = "4"
 core = true
 normal = [
+    "fsl-package-base",
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",

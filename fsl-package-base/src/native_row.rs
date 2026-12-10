@@ -95,7 +95,8 @@ impl NativeRowError {
         self.configured_bound
     }
 
-    pub(crate) fn exhausted(denied: NativeJoinDeniedCharge, budget: &NativeJoinBudget) -> Self {
+    #[doc(hidden)]
+    pub fn exhausted(denied: NativeJoinDeniedCharge, budget: &NativeJoinBudget) -> Self {
         Self {
             code: match denied.kind {
                 NativeJoinChargeKind::Work => NativeRowErrorCode::WorkLimit,
@@ -110,7 +111,8 @@ impl NativeRowError {
         }
     }
 
-    pub(crate) fn incomplete_enum(locus: NativeJoinLocus) -> Self {
+    #[doc(hidden)]
+    pub fn incomplete_enum(locus: NativeJoinLocus) -> Self {
         Self {
             code: NativeRowErrorCode::IncompleteEnum,
             denied: None,
@@ -121,7 +123,8 @@ impl NativeRowError {
 }
 
 /// Continue an unrefused caller phase without reconstructing its allowance.
-pub(crate) fn start(
+#[doc(hidden)]
+pub fn start(
     budget: &mut NativeJoinBudget,
     form: &'static str,
 ) -> Result<NativeJoinLocus, NativeRowError> {
@@ -135,7 +138,8 @@ pub(crate) fn start(
     })
 }
 
-pub(crate) fn work(
+#[doc(hidden)]
+pub fn work(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     amount: u128,
@@ -157,7 +161,8 @@ fn charge(
 /// Logical ownership is one container plus its initialized entries; copied text
 /// and numeric payload bytes are charged separately. Shared handles are charged
 /// in their containing row, and borrowed inspections own no additional storage.
-pub(crate) fn items(
+#[doc(hidden)]
+pub fn items(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     count: usize,
@@ -173,7 +178,8 @@ pub(crate) fn items(
     Ok(())
 }
 
-pub(crate) fn text(
+#[doc(hidden)]
+pub fn text(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     value: &str,
@@ -190,7 +196,8 @@ pub(crate) fn text(
     Ok(())
 }
 
-pub(crate) fn node(
+#[doc(hidden)]
+pub fn node(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     value: &CheckedNodeId,
@@ -211,7 +218,8 @@ pub(crate) fn node(
 }
 
 #[implements("FSpec-FR-322-AC-666")]
-pub(crate) fn source_map(
+#[doc(hidden)]
+pub fn source_map(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     value: &CheckedSourceMapEntry,
@@ -235,7 +243,8 @@ pub(crate) fn source_map(
     Ok(())
 }
 
-pub(crate) fn owner(
+#[doc(hidden)]
+pub fn owner(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     value: &CheckedNodeOwner,
@@ -256,7 +265,8 @@ pub(crate) fn owner(
     }
 }
 
-pub(crate) fn enum_shape(
+#[doc(hidden)]
+pub fn enum_shape(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     value: &EnumShape,
@@ -269,7 +279,8 @@ pub(crate) fn enum_shape(
     Ok(())
 }
 
-pub(crate) fn texts(
+#[doc(hidden)]
+pub fn texts(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     values: &[Box<str>],
@@ -281,7 +292,8 @@ pub(crate) fn texts(
     Ok(())
 }
 
-pub(crate) fn source_unit(
+#[doc(hidden)]
+pub fn source_unit(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     value: &filament_contract_model::SelectedSourceUnitRow,
@@ -293,7 +305,8 @@ pub(crate) fn source_unit(
     unit(budget, locus, &value.unit_id)
 }
 
-pub(crate) fn enum_declaration(
+#[doc(hidden)]
+pub fn enum_declaration(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     value: &filament_contract_model::SelectedEnumDeclarationRow,
@@ -305,7 +318,8 @@ pub(crate) fn enum_declaration(
     enum_shape(budget, locus, &value.shape)
 }
 
-pub(crate) fn enum_member(
+#[doc(hidden)]
+pub fn enum_member(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     value: &filament_contract_model::SelectedEnumMemberRow,
@@ -319,7 +333,8 @@ pub(crate) fn enum_member(
     text(budget, locus, value.variant.case())
 }
 
-pub(crate) fn integer(
+#[doc(hidden)]
+pub fn integer(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     value: &Integer,
@@ -337,7 +352,8 @@ pub(crate) fn integer(
     Ok(())
 }
 
-pub(crate) fn unit(
+#[doc(hidden)]
+pub fn unit(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     value: &UnitId,
@@ -354,7 +370,8 @@ pub(crate) fn unit(
     }
 }
 
-pub(crate) fn value_type(
+#[doc(hidden)]
+pub fn value_type(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     value: &ValueType,

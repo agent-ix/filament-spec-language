@@ -23,12 +23,12 @@ use fsl_semantics::check::{protocol_site, ProtocolSite, RelatedSide};
 use ix_trace_rs::implements;
 
 use crate::bare::{BarePackage, IdentityWitnessRefusal};
-use crate::read::wire_graph;
 use crate::equality_file::EqualityWitnessRefusal;
 use crate::protocol_selection::{ProtocolSlotDescriptor, SlotSelectionFailure};
 use crate::protocol_view::{
     argument, control_operation, control_site_path, group_member, reference, text, ControlOperation,
 };
+use crate::read::wire_graph;
 use crate::reader_protocol_projection::{
     declared_value_type, node_value_type, BareWalker, FunctionSelector, PreparationCaller,
     ReaderProtocolProjection, ReaderProvision, ReaderVisitCounts, TypeError, TypeReader,

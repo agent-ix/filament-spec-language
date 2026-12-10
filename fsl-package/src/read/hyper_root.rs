@@ -109,7 +109,9 @@ pub(crate) fn emitted_wrapper(
 
 #[implements("FR-621-AC-31")]
 pub(crate) fn emitted_identity(node: &CheckedSemanticNodeV2) -> Option<crate::EmissionIdentity> {
-    is_hyper(node).then(|| crate::EmissionIdentity::new(crate::EmissionIdentityKind::Hyper, None))
+    is_hyper(node).then(|| {
+        fsl_package_base::internal::emission_identity(crate::EmissionIdentityKind::Hyper, None)
+    })
 }
 
 /// The node ids of the body wrappers of every hyper clause of `package`:

@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "xtask", "tools/arch-lint", "tools/qsl3300-drop-profile", "tools/fsl-probability-check", "tools/fsl-hybrid-test-provider", "fsl-foundation", "fsl-cst", "fsl-command", "fsl-export", "fsl-conformance", "fsl-qualification", "fsl-replay", "fsl-source", "fsl-forms", "fsl-semantics", "fsl-semantics-value", "fsl-model-intake", "fsl-package", "fsl-route", "fsl-eval-kernel", "fsl-eval", "fsl-analyze", "fsl-engine-plan", "fsl-hybrid-reference", "fsl-jit", "fsl-inspect", "fsl-bench", "fsl-proptest-policy", "fsl-string-edge", "fsl-certificate-mutation", "fsl-definitional-reference", "tests/fixtures/checked-closure-consumer", "tests/fixtures/hyper-query-consumer", "tests/fixtures/facade-contract-consumer", "tests/fixtures/smt-proof-consumer"]
+members = [".", "xtask", "tools/arch-lint", "tools/qsl3300-drop-profile", "tools/fsl-probability-check", "tools/fsl-hybrid-test-provider", "fsl-foundation", "fsl-cst", "fsl-command", "fsl-export", "fsl-conformance", "fsl-qualification", "fsl-replay", "fsl-source", "fsl-forms", "fsl-semantics", "fsl-semantics-value", "fsl-model-intake", "fsl-package-base", "fsl-package", "fsl-route", "fsl-eval-kernel", "fsl-eval", "fsl-analyze", "fsl-engine-plan", "fsl-hybrid-reference", "fsl-jit", "fsl-inspect", "fsl-bench", "fsl-proptest-policy", "fsl-string-edge", "fsl-certificate-mutation", "fsl-definitional-reference", "tests/fixtures/checked-closure-consumer", "tests/fixtures/hyper-query-consumer", "tests/fixtures/facade-contract-consumer", "tests/fixtures/smt-proof-consumer"]
 resolver = "2"
 # A cargo-fuzz crate with its own workspace; fuzz/Cargo.toml says why.
 exclude = ["fuzz"]
@@ -40,6 +40,7 @@ filament-observation = { git = "https://github.com/agent-ix/filament-observation
 agent-ix-extraction-frontend = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
 agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
 fsl-export = { path = "fsl-export" }
+fsl-package-base = { path = "fsl-package-base", default-features = false }
 
 [package]
 name = "filament-spec-language"
@@ -91,6 +92,7 @@ fsl-semantics = { path = "fsl-semantics" }
 # re-exports none of its items (ADR-011 §7.2); callers name them at
 # `fsl_package::...`.
 fsl-package = { path = "fsl-package" }
+fsl-package-base = { path = "fsl-package-base" }
 # ADR-011 §6.1 layer 6 `replay`: `command`'s CLI `compile` calls
 # its spine compile (`fsl_replay::spine`), the one S1-to-S4 chain `replay`
 # and `command` share. This crate re-exports none of its items.

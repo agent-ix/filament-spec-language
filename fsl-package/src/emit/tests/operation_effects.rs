@@ -702,7 +702,7 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
         type_invariant_forms.as_deref(),
         package.capability_report(),
         package.diagnostics(),
-        ceiling().canonical(),
+        fsl_package_base::internal::canonical_limits(ceiling()),
     )
     .expect("the typed writer encodes an admitted package");
     let mut wire = serde_json::from_slice(&bytes).expect("the wire is JSON");

@@ -8,8 +8,8 @@
 //! and the package formats for debug and drops on the same stack.
 
 use super::*;
-use filament_semantic_value::checking::CheckMode;
 use filament_checked::CheckedBody;
+use filament_semantic_value::checking::CheckMode;
 use std::fmt::{self, Write};
 
 mod explicit_limit;

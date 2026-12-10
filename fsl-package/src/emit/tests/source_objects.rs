@@ -431,7 +431,11 @@ fn correspondence_test_evidence(emission: &Emission, document: &[u8]) -> Checked
 fn read_mutated_correspondence(wire: &Value, document: &[u8], emission: &Emission) -> Read {
     let mut slotted = wire.clone();
     crate::wire_id::write_operand_rows(&mut slotted);
-    let bytes = filament_canonical::to_vec(&slotted, ceiling().canonical()).expect("canonical");
+    let bytes = filament_canonical::to_vec(
+        &slotted,
+        fsl_package_base::internal::canonical_limits(ceiling()),
+    )
+    .expect("canonical");
     read_v2(
         &bytes,
         library(),
@@ -1109,7 +1113,11 @@ fn source_object_node(wire: &Value, name: &str) -> usize {
 fn read_edited(wire: &Value) -> Read {
     let mut slotted = wire.clone();
     crate::wire_id::write_operand_rows(&mut slotted);
-    let bytes = filament_canonical::to_vec(&slotted, ceiling().canonical()).expect("canonical");
+    let bytes = filament_canonical::to_vec(
+        &slotted,
+        fsl_package_base::internal::canonical_limits(ceiling()),
+    )
+    .expect("canonical");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
@@ -1707,8 +1715,7 @@ fn a_source_object_node_with_a_model_owner_is_malformed_wire() {
         "identity": "test/orders",
         "node": "ix://test/orders/Order",
     });
-    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) =
-        read_edited(&edited)
+    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) = read_edited(&edited)
     else {
         panic!("the I2 reader refuses a source object with a model owner");
     };
@@ -1737,8 +1744,7 @@ fn an_object_type_node_with_a_source_owner_and_no_declaration_is_malformed_wire(
         .as_object_mut()
         .expect("a node is an object")
         .remove("declaration");
-    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) =
-        read_edited(&edited)
+    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) = read_edited(&edited)
     else {
         panic!("the I2 reader refuses the node");
     };
@@ -1803,8 +1809,7 @@ fn a_protocol_over_a_source_object_names_its_node_and_joins_its_source_owner() {
 
     let mut edited = wire.clone();
     edited["semantic_graph"]["nodes"][order]["owner"]["authority"] = json!("elsewhere");
-    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) =
-        read_edited(&edited)
+    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) = read_edited(&edited)
     else {
         panic!("an owner joining no lock source is refused");
     };
@@ -1845,8 +1850,7 @@ fn source_operation_effects_and_clause_functions_carry_the_source_forms() {
 
 /// The code, cause and first locus of FSL's strict I2 refusal of `wire`.
 fn refused(wire: &Value) -> (Value, Option<Value>, Option<String>) {
-    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) =
-        read_edited(wire)
+    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) = read_edited(wire)
     else {
         panic!("the I2 reader refuses the edited package");
     };
@@ -3147,8 +3151,11 @@ fn source_population_declaration_retains_its_defining_unit_and_original_name_onc
             .as_object_mut()
             .unwrap()
             .remove("declaration");
-        let bytes =
-            filament_canonical::to_vec(&without_declaration, ceiling().canonical()).unwrap();
+        let bytes = filament_canonical::to_vec(
+            &without_declaration,
+            fsl_package_base::internal::canonical_limits(ceiling()),
+        )
+        .unwrap();
         assert!(
             matches!(
                 CheckedPackageV2::read(

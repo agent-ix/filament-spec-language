@@ -206,7 +206,7 @@ pub(crate) fn emitted_identity(
     let over = reference(node, "over", &resolve)?;
     reference(node, "from", &resolve)?;
     reference(node, "target", &resolve)?.ok_or(BODY_FAULT)?;
-    Ok(Some(crate::EmissionIdentity::new(
+    Ok(Some(fsl_package_base::internal::emission_identity(
         crate::EmissionIdentityKind::StateGraph,
         over,
     )))

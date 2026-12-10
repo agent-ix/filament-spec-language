@@ -27,12 +27,12 @@ use fsl_foundation::diagnostic::{
 use fsl_foundation::source::provenance::{
     InvalidProvenance, PackageSourceMap, RawSourceRef, SourceRegion,
 };
-use fsl_foundation::{Setting, SettingLimits, DEFAULT_I2_READ_STORAGE_BYTES};
+use fsl_foundation::{Setting, DEFAULT_I2_READ_STORAGE_BYTES};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage, LibraryRefusal};
 use fsl_semantics::model::intake::ModelPackageInput;
 
-pub use crate::base::{SourceMapDefect, UnsupportedWire, V2ReadRefusal};
 pub(crate) use crate::V2ReadLimits;
+pub use fsl_package_base::{SourceMapDefect, UnsupportedWire, V2ReadRefusal};
 
 use crate::checked::{CheckedPackage, EmitLimits};
 use crate::emit::Emission;
@@ -356,126 +356,8 @@ fn package_source_map(
     Ok(PackageSourceMap::from_entries(entries)?)
 }
 
-impl V2ReadRefusal {
-    /// The FR-010 stable code.
-    pub fn code(&self) -> Code {
-        match self {
-            Self::UnsupportedVersion { .. } => Code::UnknownWire,
-            Self::Envelope { refusal, .. } => checked_package_refusal_code(refusal.code),
-            Self::Structural(refusal) => refusal.code(),
-            Self::IdentityMismatch { .. } => Code::InvalidPackage,
-            Self::SourceMap(_) => Code::InvalidSourceMap,
-            Self::Fault(_) | Self::HostAllocationFailed(_) => Code::RuntimeInvariant,
-        }
-    }
-
-    /// Where in the artifact the refusal was raised (FR-096). `None` for an
-    /// IR refusal at no value and for structural/source-map refusals raised
-    /// after the native artifact read.
-    pub fn locus(&self) -> Option<&Locus> {
-        match self {
-            Self::UnsupportedVersion { locus, .. } => Some(locus),
-            Self::Envelope { locus, .. } => locus.as_deref(),
-            Self::IdentityMismatch { locus, .. } => Some(locus),
-            Self::Structural(_)
-            | Self::SourceMap(_)
-            | Self::Fault(_)
-            | Self::HostAllocationFailed(_) => None,
-        }
-    }
-
-    /// The O-17 record of an unsupported contract version: code
-    /// `unknown_wire`/`unsupported-wire`, the `actual` and `expected`
-    /// versions, and its locus. `None` for every other refusal, whose
-    /// catalog mapping is IR conformance work (ADR-013 O-17).
-    #[allow(
-        dead_code,
-        reason = "no production caller yet: unused pending ADR-011 §4's round trip (QSL-347); until then only this module's own tests call it"
-    )]
-    pub(crate) fn unsupported_wire_record(&self) -> Option<RefusalRecord> {
-        match self {
-            Self::UnsupportedVersion { wire, locus } => {
-                fsl_foundation::diagnostic::refusal_record(wire, Some((**locus).clone()))
-            }
-            _ => None,
-        }
-    }
-}
-
-/// Maps IR's closed I04 refusal-code vocabulary onto this crate's own FR-010
-/// codes. Exhaustive on purpose: a new IR variant must be triaged here
-/// rather than silently falling into a catch-all bucket. A contract-version
-/// refusal is `unknown_wire` (ADR-013 O-22). Non-canonical bytes are the
-/// native catalog's own `noncanonical_wire` (FSpec FR-271, FR-056), shared
-/// with intake's refusal of a model document number with no exact RFC 8785
-/// spelling. Every other envelope-shape code (malformed wire, duplicate or
-/// unknown member) collapses to the crate's own
-/// pre-existing `Code::InvalidPackage`, exactly as `UnsupportedNodeTag`
-/// already does -- no per-IR-variant `Code` is minted to mirror IR's own
-/// closed vocabulary (team decision, no-copy rule). IR's full
-/// `CheckedPackageRefusal` (code, loci, cause, locus) is still carried
-/// whole in [`V2ReadRefusal::Envelope`] for callers that want more than
-/// this coarse `Code`.
-///
-#[must_use]
 pub fn checked_package_refusal_code(code: CheckedPackageRefusalCode) -> Code {
-    match code {
-        CheckedPackageRefusalCode::UnknownContractVersion => Code::UnknownWire,
-        CheckedPackageRefusalCode::NoncanonicalWire => Code::NoncanonicalWire,
-        CheckedPackageRefusalCode::MalformedWire
-        | CheckedPackageRefusalCode::DuplicateMember
-        | CheckedPackageRefusalCode::UnknownMember
-        | CheckedPackageRefusalCode::UnsupportedNodeTag
-        | CheckedPackageRefusalCode::InvalidSemanticGraph
-        | CheckedPackageRefusalCode::InvalidPackage => Code::InvalidPackage,
-        CheckedPackageRefusalCode::UnknownRequiredCapability => Code::UnknownRequiredFeature,
-        CheckedPackageRefusalCode::InvalidSourceMap => Code::InvalidSourceMap,
-        CheckedPackageRefusalCode::MissingDeclaration => Code::MissingDeclaration,
-        CheckedPackageRefusalCode::AmbiguousDeclaration => Code::AmbiguousDeclaration,
-        CheckedPackageRefusalCode::InvalidModelBinding => Code::InvalidModelBinding,
-        CheckedPackageRefusalCode::IllTyped => Code::IllTyped,
-        CheckedPackageRefusalCode::WrongSnapshot => Code::WrongSnapshot,
-        CheckedPackageRefusalCode::MissingImport => Code::MissingImport,
-        CheckedPackageRefusalCode::UnknownProfile => Code::UnknownProfile,
-        CheckedPackageRefusalCode::UnsupportedConstruct => Code::UnsupportedConstruct,
-        CheckedPackageRefusalCode::InvalidTimedModel => Code::InvalidTimedModel,
-    }
-}
-
-/// FR-255: the one mapping from each field to its setting.
-impl SettingLimits for V2ReadLimits {
-    fn bounds(&self) -> Vec<(Setting, u64)> {
-        vec![
-            (
-                Setting::I2InputBytes,
-                u64::try_from(self.artifact_bytes).unwrap_or(u64::MAX),
-            ),
-            (Setting::I2Nodes, self.nodes),
-            (Setting::I2Edges, self.edges),
-            (Setting::I2Occurrences, self.occurrences),
-            (Setting::I2Diagnostics, self.diagnostics),
-            (Setting::I2WorkUnits, self.work),
-            (Setting::I2NativeJoinStorage, self.storage),
-            (Setting::I2ReadStorageBytes, self.read_storage_bytes),
-        ]
-    }
-
-    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
-        match setting {
-            Setting::I2InputBytes => {
-                self.artifact_bytes = usize::try_from(bound).unwrap_or(usize::MAX);
-            }
-            Setting::I2Nodes => self.nodes = bound,
-            Setting::I2Edges => self.edges = bound,
-            Setting::I2Occurrences => self.occurrences = bound,
-            Setting::I2Diagnostics => self.diagnostics = bound,
-            Setting::I2WorkUnits => self.work = bound,
-            Setting::I2NativeJoinStorage => self.storage = bound,
-            Setting::I2ReadStorageBytes => self.read_storage_bytes = bound,
-            _ => return false,
-        }
-        true
-    }
+    fsl_package_base::internal::checked_package_refusal_code(code)
 }
 
 /// The setting that raises each of IR's reader limits (FR-255's `i2.*`

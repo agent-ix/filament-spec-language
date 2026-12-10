@@ -640,10 +640,11 @@ fn reader_view_over_with_limits(
     let mut edited = wire(&emission);
     edit(&mut edited);
     let identity = emission.package.identity().clone();
-    emission.package = crate::checked::EmittedPackage::new(&identity.name, &identity.lock, |_| {
-        Ok::<_, ()>(jcs(&edited))
-    })
-    .unwrap();
+    emission.package =
+        fsl_package_base::internal::emitted_package(&identity.name, &identity.lock, |_| {
+            Ok::<_, ()>(jcs(&edited))
+        })
+        .unwrap();
     let document = domain();
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let read = crate::read_evaluation_emission(

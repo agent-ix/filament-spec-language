@@ -15,9 +15,9 @@ use fsl_semantics::check::{
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_term::{fault, walk_failure, BareClauseRefusal};
-use crate::read::{resolve_state_graph_root, wire_graph, StateGraphKind, StateGraphRoot};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
+use crate::read::{resolve_state_graph_root, wire_graph, StateGraphKind, StateGraphRoot};
 use crate::reader_protocol_projection::{BareWalker, ReaderProtocolProjection, UnsupportedView};
 
 /// One state-graph predicate read for evaluation: its parameters in order,

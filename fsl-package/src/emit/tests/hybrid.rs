@@ -126,7 +126,7 @@ fn compile_checked(declarations: &str) -> (Emission, Value, Checked) {
                 == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
         .map(|temporal| {
-            crate::emit::TemporalClockSelection::new(
+            crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 crate::emit::tests::temporal_span(&graph, temporal),
                 filament_contract_model::ClockConfiguration::EventPosition {

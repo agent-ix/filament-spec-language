@@ -139,7 +139,7 @@ pub(crate) fn emitted_identity(
     let over = over_target(node)
         .map(|target| graph.key_in_row(holder, target).map_err(|_| NODE_ID_FAULT))
         .transpose()?;
-    Ok(Some(crate::EmissionIdentity::new(
+    Ok(Some(fsl_package_base::internal::emission_identity(
         crate::EmissionIdentityKind::Temporal,
         over,
     )))

@@ -1238,7 +1238,9 @@ pub(in crate::emit::tests) fn tc134_selections(
             };
             selections.push((
                 crate::emit::tests::node_id(key),
-                protocol_facts.compensation_span(index).expect("a template span"),
+                protocol_facts
+                    .compensation_span(index)
+                    .expect("a template span"),
             ));
         }
         for (index, awaited) in protocol.awaits().iter().enumerate() {
@@ -1264,9 +1266,7 @@ pub(in crate::emit::tests) fn tc134_selections(
     selections.sort_by(|left, right| left.0.cmp(&right.0));
     selections
         .into_iter()
-        .map(|(_, span)| {
-            crate::emit::TemporalClockSelection::new(source.clone(), span, tc134_clock())
-        })
+        .map(|(_, span)| crate::emit::temporal_clock_selection(source.clone(), span, tc134_clock()))
         .collect()
 }
 

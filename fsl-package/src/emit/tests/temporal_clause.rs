@@ -116,7 +116,7 @@ pub(super) fn compile_with(
         .temporal_clauses()
         .iter()
         .filter_map(|temporal| {
-            Some(crate::emit::TemporalClockSelection::new(
+            Some(crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 crate::emit::tests::temporal_span(&graph, temporal),
                 clock(temporal.clause())?,
@@ -580,7 +580,7 @@ fn three_temporal_bindings_observe_s3_input_byte_bounds() {
         .temporal_clauses()
         .iter()
         .map(|temporal| {
-            crate::emit::TemporalClockSelection::new(
+            crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 crate::emit::tests::temporal_span(&graph, temporal),
                 fixture_clock(temporal.clause().profile()).expect("event clock selection"),
@@ -707,7 +707,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         .temporal_clauses()
         .iter()
         .filter_map(|node| {
-            Some(crate::TemporalClockSelection::new(
+            Some(crate::crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 crate::emit::tests::temporal_span(&graph, node),
                 fixture_clock(node.clause().profile())?,
@@ -856,7 +856,7 @@ fn temporal_clock_selections_are_unique_locus_bound_and_profile_typed() {
     )
     .expect("source preparation");
     let temporal = &graph.temporal_clauses()[0];
-    let event_selection = crate::emit::TemporalClockSelection::new(
+    let event_selection = crate::emit::temporal_clock_selection(
         graph.source().clone(),
         crate::emit::tests::temporal_span(&graph, temporal),
         fixture_clock(temporal.clause().profile()).expect("event profile selection"),
@@ -961,7 +961,7 @@ fn a_substituted_definition_identity_refuses_emission_at_the_definition_field() 
         let temporal = &graph.temporal_clauses()[0];
         let span = crate::emit::tests::temporal_span(&graph, temporal);
         let clock = fixture_clock(temporal.clause().profile()).expect("clock profile");
-        let selected = TemporalClockSelection::new(graph.source().clone(), span, clock);
+        let selected = crate::emit::temporal_clock_selection(graph.source().clone(), span, clock);
         assert_eq!(
             selected.definition,
             CheckedArtifactRef {
@@ -1056,7 +1056,7 @@ fn temporal_clock_bindings_follow_node_reference_order() {
         .map(|temporal| {
             (
                 node_id(temporal.identity()),
-                TemporalClockSelection::new(
+                crate::emit::temporal_clock_selection(
                     graph.source().clone(),
                     crate::emit::tests::temporal_span(&graph, temporal),
                     fixture_clock(temporal.clause().profile()).expect("event profile selection"),
@@ -1097,7 +1097,7 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
 
     fn selection(graph: &fsl_semantics::CheckedGraph, clock: C) -> TemporalClockSelection {
         let temporal = &graph.temporal_clauses()[0];
-        TemporalClockSelection::new(
+        crate::emit::temporal_clock_selection(
             graph.source().clone(),
             crate::emit::tests::temporal_span(&graph, temporal),
             clock,
@@ -2767,7 +2767,7 @@ fn a_clause_row_names_the_unit_that_declares_the_clause() {
                     .occurrence(temporal.identity().clone(), temporal.claim())
                     .expect("the clause occurrence");
                 let source = graph.region(location).expect("the region").source().clone();
-                crate::emit::TemporalClockSelection::new(
+                crate::emit::temporal_clock_selection(
                     source,
                     crate::emit::tests::temporal_span(&graph, temporal),
                     filament_contract_model::ClockConfiguration::EventPosition {

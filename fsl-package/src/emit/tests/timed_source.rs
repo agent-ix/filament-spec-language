@@ -225,10 +225,7 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
         serde_json::to_value(&timed.model).unwrap(),
         fsl_foundation::node_wire::node_key_to_json(&model_node).unwrap()
     );
-    assert_eq!(
-        timed.source.kind,
-        crate::read::CheckedTimeSourceKind::Dense
-    );
+    assert_eq!(timed.source.kind, crate::read::CheckedTimeSourceKind::Dense);
     assert!(timed.clock_places.is_empty());
     assert!(timed.resets.is_empty());
     assert!(timed.guards.is_empty());
@@ -567,10 +564,7 @@ fn a_tick_time_source_emits_its_exact_period_and_operation_anchor() {
     let [timed] = typed.as_slice() else {
         panic!("one timed model reads back");
     };
-    assert_eq!(
-        timed.source.kind,
-        crate::read::CheckedTimeSourceKind::Tick
-    );
+    assert_eq!(timed.source.kind, crate::read::CheckedTimeSourceKind::Tick);
     assert_eq!(timed.source.period.as_deref(), Some("1/1"));
     assert!(timed.source.operation.is_some());
 }

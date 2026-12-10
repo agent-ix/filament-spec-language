@@ -11,86 +11,9 @@ use filament_exact::{EnumShape, NodeKey, NodeKeyView, NodePathIter, PathSegmentV
 use filament_semantic_value::enumeration::{EnumDeclaration, EnumMemberIndex};
 
 use crate::{native_row, NativeRowError};
-
-/// The authenticated row family at a catalog construction refusal.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SourceEnumRowKind {
-    /// An enum declared by an admitted source unit.
-    Source,
-    /// An enum declared by an admitted model document.
-    Model,
-}
-
-/// A catalog failure, retaining the original native denial without allocation.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum SourceEnumCatalogError {
-    /// The caller's original work or storage allowance refused a charge.
-    #[error(transparent)]
-    Native(#[from] NativeRowError),
-    /// A paid physical reservation failed.
-    #[error("enum catalog allocation failed")]
-    Allocation,
-    /// Joined rows did not satisfy a runtime enum invariant.
-    #[error("invalid joined enum at {row_kind:?} row {index}")]
-    InvalidJoinedInvariant {
-        /// The row family.
-        row_kind: SourceEnumRowKind,
-        /// Position in that family's joined rows.
-        index: usize,
-    },
-    /// Two retained members claimed the same variant identity.
-    #[error("conflicting enum member at {row_kind:?} row {index}, case {case}")]
-    ConflictingMember {
-        /// The row family.
-        row_kind: SourceEnumRowKind,
-        /// Position in that family's joined rows.
-        index: usize,
-        /// Position in the row's canonical case list.
-        case: usize,
-    },
-    /// Forms cannot name this generated or qualified source enum yet.
-    #[error("source enum Forms scope is unsupported")]
-    UnsupportedSourceScope(SourceEnumUnsupportedScope),
-    /// An admitted lookup was attempted without its original permission.
-    #[error("source enum lookup requires the original native work permission")]
-    MissingNativePermission,
-    /// No authenticated source or model enum supplies this identity.
-    #[error("source enum identity witness is unavailable")]
-    MissingIdentityWitness,
-}
-
-/// Original unsupported source metadata retained without copying its payload.
-#[derive(Clone, Debug)]
-pub struct SourceEnumUnsupportedScope {
-    catalog: SourceEnumCatalog,
-    index: usize,
-}
-
-impl PartialEq for SourceEnumUnsupportedScope {
-    fn eq(&self, other: &Self) -> bool {
-        self.declaration() == other.declaration()
-            && self.qualified_declaration() == other.qualified_declaration()
-    }
-}
-
-impl Eq for SourceEnumUnsupportedScope {}
-
-impl SourceEnumUnsupportedScope {
-    /// The actual admitted declaration, never a reconstructed identity.
-    pub fn declaration(&self) -> &CheckedNodeId {
-        &self.row().declaration.structural_node
-    }
-
-    /// The actual qualified declaration retained by the native join.
-    pub fn qualified_declaration(&self) -> &[Box<str>] {
-        &self.row().declaration.qualified_declaration
-    }
-
-    fn row(&self) -> &SelectedSourceEnumRow {
-        // Only unsupported_scope_refusal constructs this immutable handle.
-        &self.catalog.0.sources[self.index]
-    }
-}
+use fsl_package_base::{
+    SourceEnumCatalogData, SourceEnumCatalogError, SourceEnumRowKind, SourceEnumUnsupportedScope,
+};
 
 /// A declaration classification whose metadata borrows the paid catalog.
 #[derive(Clone, Copy, Debug)]
@@ -123,14 +46,7 @@ pub enum EnumScope<'a> {
 /// Construction is private to the successful package-local native join. A
 /// clone retains the same immutable rows and member index through an Arc.
 #[derive(Clone, Debug)]
-pub struct SourceEnumCatalog(Arc<CatalogData>);
-
-#[derive(Debug)]
-struct CatalogData {
-    sources: Vec<SelectedSourceEnumRow>,
-    models: Vec<SelectedModelEnumShapeRow>,
-    members: EnumMemberIndex,
-}
+pub struct SourceEnumCatalog(Arc<SourceEnumCatalogData>);
 
 fn locus(index: usize, form: &'static str) -> NativeJoinLocus {
     NativeJoinLocus {
@@ -297,7 +213,7 @@ impl SourceEnumCatalog {
                 members.record(value);
             }
         }
-        Ok(Self(Arc::new(CatalogData {
+        Ok(Self(Arc::new(SourceEnumCatalogData {
             sources,
             models,
             members,
@@ -401,10 +317,10 @@ impl SourceEnumCatalog {
         if let Err(error) = charge(budget, at, NativeJoinChargeKind::Storage, 1) {
             return error;
         }
-        SourceEnumCatalogError::UnsupportedSourceScope(SourceEnumUnsupportedScope {
-            catalog: self.clone(),
+        SourceEnumCatalogError::UnsupportedSourceScope(SourceEnumUnsupportedScope::from_catalog(
+            Arc::clone(&self.0),
             index,
-        })
+        ))
     }
 }
 

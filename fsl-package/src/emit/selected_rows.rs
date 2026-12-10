@@ -26,9 +26,9 @@ impl Emission {
         budget: &mut NativeJoinBudget,
     ) -> Result<Vec<SelectedSourceEnumRow>, NativeRowError> {
         let locus = charge::start(budget, "selected_source_enum_rows")?;
-        charge::items(budget, locus, self.selected_enum_declaration_rows.len())?;
+        charge::items(budget, locus, self.selected_enum_declaration_rows().len())?;
         let mut expected_members = 0_u128;
-        for (index, declaration) in self.selected_enum_declaration_rows.iter().enumerate() {
+        for (index, declaration) in self.selected_enum_declaration_rows().iter().enumerate() {
             let locus = NativeJoinLocus {
                 source: NativeJoinLocusSource::AdapterRow(index),
                 form: "source_enum_declaration_row",
@@ -37,10 +37,10 @@ impl Emission {
             expected_members =
                 expected_members.saturating_add(declaration.shape.variants().count() as u128);
         }
-        if expected_members != self.selected_enum_member_rows.len() as u128 {
+        if expected_members != self.selected_enum_member_rows().len() as u128 {
             return Err(NativeRowError::incomplete_enum(locus));
         }
-        for (index, declaration) in self.selected_enum_declaration_rows.iter().enumerate() {
+        for (index, declaration) in self.selected_enum_declaration_rows().iter().enumerate() {
             let locus = NativeJoinLocus {
                 source: NativeJoinLocusSource::AdapterRow(index),
                 form: "source_enum_declaration_row",
@@ -54,7 +54,7 @@ impl Emission {
             charge::work(
                 budget,
                 locus,
-                (self.selected_enum_member_rows.len() as u128)
+                (self.selected_enum_member_rows().len() as u128)
                     .saturating_mul((variants as u128).saturating_add(1))
                     .saturating_mul(2),
             )?;
@@ -89,8 +89,8 @@ impl Emission {
             }
         }
 
-        let mut rows = Vec::with_capacity(self.selected_enum_declaration_rows.len());
-        for declaration in &self.selected_enum_declaration_rows {
+        let mut rows = Vec::with_capacity(self.selected_enum_declaration_rows().len());
+        for declaration in &self.selected_enum_declaration_rows() {
             let mut members = Vec::with_capacity(declaration.shape.variants().count());
             for variant in declaration.shape.variants() {
                 let member = self
@@ -120,8 +120,8 @@ impl Emission {
         budget: &mut NativeJoinBudget,
     ) -> Result<Vec<filament_contract_model::SelectedModelEnumShapeRow>, NativeRowError> {
         let locus = charge::start(budget, "selected_model_enum_shape_rows")?;
-        charge::items(budget, locus, self.selected_model_enum_shape_rows.len())?;
-        for (index, row) in self.selected_model_enum_shape_rows.iter().enumerate() {
+        charge::items(budget, locus, self.selected_model_enum_shape_rows().len())?;
+        for (index, row) in self.selected_model_enum_shape_rows().iter().enumerate() {
             let locus = NativeJoinLocus {
                 source: NativeJoinLocusSource::AdapterRow(index),
                 form: "model_enum_shape_row",
@@ -138,8 +138,8 @@ impl Emission {
                 charge::text(budget, locus, case.variant.case())?;
             }
         }
-        let mut rows = Vec::with_capacity(self.selected_model_enum_shape_rows.len());
-        for row in &self.selected_model_enum_shape_rows {
+        let mut rows = Vec::with_capacity(self.selected_model_enum_shape_rows().len());
+        for row in &self.selected_model_enum_shape_rows() {
             rows.push(filament_contract_model::SelectedModelEnumShapeRow {
                 structural_node: row.structural_node.clone(),
                 node_key: row.node_key.clone(),

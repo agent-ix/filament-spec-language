@@ -10,11 +10,11 @@ use super::temporal_clause::{
     admit, compile, declared, declared_on, evidence, unit, EVENT, INFINITE,
 };
 use super::*;
-use crate::read::V2ReadRefusal;
 use crate::checked_views::{
     mapping_support, temporal_subject, ActivationArgument, Classification, Closure, MappingRefusal,
     Support, Target, Unmatched, ViewRefusal, OUTSTANDING_PREMISES,
 };
+use crate::read::V2ReadRefusal;
 
 const FIXED: &str = "filament.temporal.fixed-sample.false-extension/v1";
 const TIMESTAMPED: &str = "filament.temporal.timestamped-event.finite-window/v1";
@@ -658,7 +658,11 @@ fn the_reader_refuses_a_package_with_no_profile_selection_row() {
 fn read_wire_outcome(wire: &Value) -> Read {
     let mut slotted = wire.clone();
     crate::wire_id::write_operand_rows(&mut slotted);
-    let bytes = filament_canonical::to_vec(&slotted, ceiling().canonical()).expect("canonical");
+    let bytes = filament_canonical::to_vec(
+        &slotted,
+        fsl_package_base::internal::canonical_limits(ceiling()),
+    )
+    .expect("canonical");
     read_v2(&bytes, library(), V2ReadLimits::fixture(), &evidence(wire))
 }
 

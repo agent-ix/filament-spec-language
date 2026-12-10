@@ -19,7 +19,10 @@ fn corrupted() -> (CheckedPackage, Emission) {
         .insert("zz_unknown".to_owned(), json!(1));
     let bytes = serde_json::to_vec(&wire).expect("bytes");
     let identity = emission.package().identity().clone();
-    emission.package = EmittedPackage::new(&identity.name, &identity.lock, |_| Ok::<_, ()>(bytes))
+    emission.package =
+        fsl_package_base::internal::emitted_package(&identity.name, &identity.lock, |_| {
+            Ok::<_, ()>(bytes)
+        })
         .expect("package");
     (package, emission)
 }

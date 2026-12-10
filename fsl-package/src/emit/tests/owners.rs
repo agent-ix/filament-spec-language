@@ -700,7 +700,7 @@ fn function_check_modes_key_an_indexed_function_id_by_its_operand_slot() {
     // from: every node after the same operand-slot pass.
     let operand_rows = write_operand_slots(&mut nodes, crate::EmitLimits::fixture()).unwrap();
     let retained =
-        crate::emit::RetainedNodes::of(&filament_contract_model::CheckedSemanticGraphV2 {
+        crate::emit::retained_nodes(&filament_contract_model::CheckedSemanticGraphV2 {
             graph_version: GRAPH_V2.into(),
             nodes,
             operand_rows,

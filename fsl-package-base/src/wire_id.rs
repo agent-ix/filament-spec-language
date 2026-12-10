@@ -35,7 +35,8 @@ use serde::Deserialize;
 
 mod preparation;
 pub use preparation::WireGraphPreparationError;
-pub(crate) use preparation::{
+#[doc(hidden)]
+pub use preparation::{
     admit_node_key_comparisons_with, compare_node_ids_with, try_clone_node_id_with,
     visit_node_references_with,
 };
@@ -121,7 +122,8 @@ pub enum WireIdError {
 /// `StructuralIds` holds one shared operand id per operand node, so building
 /// one is linear in its own path and equal operands are one allocation.
 #[derive(Debug, Default)]
-pub(crate) struct StructuralIds {
+#[doc(hidden)]
+pub struct StructuralIds {
     interned: std::cell::RefCell<HashMap<NodeKey, Arc<CheckedNodeId>>>,
 }
 
@@ -129,7 +131,8 @@ impl StructuralIds {
     /// Read identities emitted by this task while retaining the original
     /// operand keys. An inspection view can then share its nested keys with
     /// the source graph as well as with its other inspection entries.
-    pub(crate) fn key_reader(&self) -> StructuralKeys {
+    #[doc(hidden)]
+    pub fn key_reader(&self) -> StructuralKeys {
         StructuralKeys {
             by_operand: self
                 .interned
@@ -143,7 +146,8 @@ impl StructuralIds {
     /// The structural form of `key`: each operand is a
     /// [`CheckedNodePathSegment::Node`] holding the operand's own id, shared
     /// with every other id built here that names that operand.
-    pub(crate) fn id(&self, key: &NodeKey) -> CheckedNodeId {
+    #[doc(hidden)]
+    pub fn id(&self, key: &NodeKey) -> CheckedNodeId {
         match materialize_id(key, &mut self.interned.borrow_mut(), &mut Unmetered) {
             Ok(id) => id,
             Err(never) => match never {},
@@ -917,7 +921,8 @@ pub fn resolve_operand_slots(wire: &mut serde_json::Value) -> Result<(), WireGra
 ///
 /// Refuses an unreadable canonical document or a non-integer index segment.
 #[ix_trace_rs::string_edge]
-pub(crate) fn canonical_operand_entries(
+#[doc(hidden)]
+pub fn canonical_operand_entries(
     bytes: &[u8],
     byte_limit: u64,
 ) -> Result<Vec<CheckedOperandEntry>, OperandIndexError> {
@@ -1011,7 +1016,8 @@ pub(crate) fn canonical_operand_entries(
 /// uses the same canonical index walk, so an authored document and an
 /// emitted one number slots identically. An `{package, node}` foreign key
 /// keeps its index segments: they name the dependency's graph.
-pub(crate) fn number_index_segments(node: &mut serde_json::Value) -> Vec<u64> {
+#[doc(hidden)]
+pub fn number_index_segments(node: &mut serde_json::Value) -> Vec<u64> {
     use serde_json::Value;
     let bytes = filament_canonical::to_vec(&*node, filament_canonical::Limits::new(u64::MAX))
         .expect("a JSON inspection value has a canonical encoding");
@@ -2177,11 +2183,8 @@ impl WireGraph {
     /// # Errors
     ///
     /// Refuses a missing holder, an invalid slot or an invalid graph index.
-    pub(crate) fn key_in_row(
-        &self,
-        holder: usize,
-        id: &CheckedNodeId,
-    ) -> Result<NodeKey, WireIdError> {
+    #[doc(hidden)]
+    pub fn key_in_row(&self, holder: usize, id: &CheckedNodeId) -> Result<NodeKey, WireIdError> {
         if self.rows.is_empty() {
             return self.key(id);
         }
@@ -2360,7 +2363,8 @@ impl WireGraph {
     ///
     /// Refuses invalid slots, graph indices or structural identities.
     #[cfg(test)]
-    pub(crate) fn structural_value_in_row(
+    #[doc(hidden)]
+    pub fn structural_value_in_row(
         &self,
         holder: usize,
         value: &serde_json::Value,
@@ -2375,7 +2379,8 @@ impl WireGraph {
     /// # Errors
     ///
     /// Refuses invalid local slots, indices or structural identities.
-    pub(crate) fn document_value_in_row(
+    #[doc(hidden)]
+    pub fn document_value_in_row(
         &self,
         holder: usize,
         value: &serde_json::Value,

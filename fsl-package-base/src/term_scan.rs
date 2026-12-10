@@ -24,7 +24,8 @@ fn scanned_children(term: &CheckedTerm) -> &[CheckedTerm] {
 
 /// The checked primitive type of the first literal of wire kind `kind` in
 /// `term`, found in term pre-order.
-pub(crate) fn first_literal_type(term: &CheckedTerm, kind: &str) -> Option<CheckedNodeId> {
+#[doc(hidden)]
+pub fn first_literal_type(term: &CheckedTerm, kind: &str) -> Option<CheckedNodeId> {
     let mut pending = vec![term];
     while let Some(term) = pending.pop() {
         if let CheckedTerm::Literal {
@@ -180,7 +181,8 @@ mod tests {
 
 /// The checker's step identity for the package's `kind`.
 #[ix_trace_rs::implements("FSpec-FR-828-AC-1")]
-pub(crate) fn step_identity_field(
+#[doc(hidden)]
+pub fn step_identity_field(
     kind: filament_contract_model::StepIdentityKind,
 ) -> filament_checked::node::StepIdentityField {
     use filament_checked::node::StepIdentityField;

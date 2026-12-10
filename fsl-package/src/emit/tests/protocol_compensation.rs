@@ -77,7 +77,7 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
                 .enumerate()
                 .filter(|(_, template)| template.temporal_profile().is_some())
                 .map(|(index, _)| {
-                    crate::emit::TemporalClockSelection::new(
+                    crate::emit::temporal_clock_selection(
                         graph.source().clone(),
                         facts.compensation_span(index).expect("a template span"),
                         clock.clone(),
@@ -97,7 +97,7 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
                     .enumerate()
                     .filter_map(|(index, awaited)| {
                         awaited.profile().map(|_| {
-                            crate::emit::TemporalClockSelection::new(
+                            crate::emit::temporal_clock_selection(
                                 graph.source().clone(),
                                 facts.await_span(index).expect("an await span"),
                                 clock.clone(),
@@ -119,7 +119,7 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
                 )
             })
             .map(|temporal| {
-                crate::emit::TemporalClockSelection::new(
+                crate::emit::temporal_clock_selection(
                     graph.source().clone(),
                     crate::emit::tests::temporal_span(&graph, temporal),
                     clock.clone(),
@@ -321,7 +321,7 @@ fn a_missing_await_clock_names_the_await() {
                 .enumerate()
                 .filter(|(_, template)| template.temporal_profile().is_some())
                 .map(|(index, _)| {
-                    crate::emit::TemporalClockSelection::new(
+                    crate::emit::temporal_clock_selection(
                         graph.source().clone(),
                         facts.compensation_span(index).expect("a template span"),
                         clock.clone(),
@@ -342,7 +342,7 @@ fn a_missing_await_clock_names_the_await() {
                 )
             })
             .map(|temporal| {
-                crate::emit::TemporalClockSelection::new(
+                crate::emit::temporal_clock_selection(
                     graph.source().clone(),
                     crate::emit::tests::temporal_span(&graph, temporal),
                     clock.clone(),
@@ -658,7 +658,7 @@ fn a_timed_protocol_clock_selection_is_checked_and_writes_no_row() {
     assert_eq!(spans.len(), 3, "two templates and one await");
     let package = CheckedPackage::link(graph);
     let select = |span, clock: &filament_contract_model::ClockConfiguration| {
-        crate::emit::TemporalClockSelection::new(source.clone(), span, clock.clone())
+        crate::emit::temporal_clock_selection(source.clone(), span, clock.clone())
     };
     let emit_selected = |selections: &[crate::emit::TemporalClockSelection]| {
         crate::emit(

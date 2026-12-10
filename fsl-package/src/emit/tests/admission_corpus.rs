@@ -1083,8 +1083,10 @@ fn a_terminal_object_type_target_has_the_same_native_refusal_on_both_routes() {
     }));
     let identity = emitted.emission.package.identity().clone();
     emitted.emission.package =
-        EmittedPackage::new(&identity.name, &identity.lock, |_| Ok::<_, ()>(bytes))
-            .expect("package");
+        fsl_package_base::internal::emitted_package(&identity.name, &identity.lock, |_| {
+            Ok::<_, ()>(bytes)
+        })
+        .expect("package");
     let documents = fsl_model_intake::package_input(emitted.documents.iter().map(Vec::as_slice))
         .expect("the emitted package documents admit");
     let source = crate::read_evaluation_emission(

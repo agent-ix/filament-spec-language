@@ -52,7 +52,6 @@ use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
-use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
@@ -90,9 +89,9 @@ use crate::source_operation::{
 use crate::test_support::{DocumentNodeDiagnostics, WriteIndexDiagnostics};
 #[cfg(any(test, feature = "test-support"))]
 use crate::test_support::{EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts};
+use crate::V2ReadLimits;
 use crate::{LinkRefusal, ResolvedDependency};
 use crate::{SourceObjectMemberFacts, SourceObjectOperationFacts};
-use crate::{UseEmissionBudget, V2ReadLimits};
 use fsl_semantics::library::{ImportView, LibraryName};
 
 impl CheckedPackage {
@@ -447,34 +446,18 @@ fn diagnostics_catalog() -> CheckedArtifactRef {
     artifact(&native_diagnostics_catalog())
 }
 
-impl TemporalClockSelection {
-    /// The selection of `clock` for the declaration at `declaration_span`,
-    /// naming the temporal definition `clock`'s alternative selects
-    /// (FSpec FR-322 "Temporal clock bindings": the selected definition
-    /// determines exactly the `clock.kind`).
-    pub fn new(
-        source: fsl_foundation::source::provenance::RawSourceRef,
-        declaration_span: fsl_foundation::Span,
-        clock: filament_contract_model::ClockConfiguration,
-    ) -> Self {
-        Self {
-            definition: profile_definition(clock_profile(&clock)),
-            trace: None,
-            source,
-            declaration_span,
-            clock,
-        }
-    }
-}
-
-impl From<filament_canonical::Error> for EmitRefusal {
-    fn from(error: filament_canonical::Error) -> Self {
-        match error {
-            filament_canonical::Error::Limit(limit) => {
-                Self::OutputLimit(output_limit(limit.bound, u128::from(limit.required)))
-            }
-            other => encoding(other),
-        }
+/// Build the writer's temporal clock selection from its typed source clock.
+pub(crate) fn temporal_clock_selection(
+    source: fsl_foundation::source::provenance::RawSourceRef,
+    declaration_span: fsl_foundation::Span,
+    clock: filament_contract_model::ClockConfiguration,
+) -> TemporalClockSelection {
+    TemporalClockSelection {
+        definition: profile_definition(clock_profile(&clock)),
+        trace: None,
+        source,
+        declaration_span,
+        clock,
     }
 }
 
@@ -610,174 +593,6 @@ fn locate_output_limit(refusal: EmitRefusal, graph: &CheckedGraph) -> EmitRefusa
     EmitRefusal::OutputLimit(limit.at(locus))
 }
 
-impl EmitRefusal {
-    /// The original consuming-use owner charge and native nonowning locus.
-    #[implements("FR-531-AC-68")]
-    pub fn native_use_charge(
-        &self,
-    ) -> Option<(
-        filament_contract_model::NativeJoinDeniedCharge,
-        filament_contract_model::NativeJoinLocus,
-    )> {
-        let Self::UseLocationLimit {
-            limit,
-            native_amount,
-            native_form,
-            ..
-        } = self
-        else {
-            return None;
-        };
-        let kind = match limit.setting() {
-            fsl_foundation::Setting::EmitUseLocationWorkUnits => {
-                filament_contract_model::NativeJoinChargeKind::Work
-            }
-            fsl_foundation::Setting::EmitUseLocationStorage => {
-                filament_contract_model::NativeJoinChargeKind::Storage
-            }
-            _ => return None,
-        };
-        Some((
-            filament_contract_model::NativeJoinDeniedCharge {
-                kind,
-                amount: *native_amount,
-            },
-            filament_contract_model::NativeJoinLocus {
-                source: filament_contract_model::NativeJoinLocusSource::AuthorityRow,
-                form: native_form,
-            },
-        ))
-    }
-
-    /// The original caller ceiling reached by this emission operation.
-    pub fn limit(&self) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
-        match self {
-            Self::OutputLimit(limit) | Self::UseLocationLimit { limit, .. } => Some(limit),
-            _ => None,
-        }
-    }
-
-    /// The catalog code (FR-010).
-    pub fn code(&self) -> Code {
-        match self {
-            Self::NothingToEmit { .. }
-            | Self::UnlocatedOccurrence { .. }
-            | Self::UnknownOccurrenceRole { .. }
-            | Self::ProtocolResultsRequired => Code::UnsupportedProjection,
-            Self::MissingTemporalClockSelection { .. } => Code::MissingDeclaration,
-            Self::SurplusTemporalClockSelection { .. }
-            | Self::DuplicateTemporalClockSelection { .. }
-            | Self::TemporalClockProfileMismatch { .. } => Code::InvalidPackage,
-            Self::InvalidTemporalClockValue { .. } => Code::InvalidPackage,
-            Self::Encoding { .. } => Code::OutputFailure,
-            Self::Abstraction(AbstractionNodeRefusal::Internal(_)) => Code::RuntimeInvariant,
-            Self::Abstraction(_) => Code::UnsupportedProjection,
-            Self::StaleProtocolReference { .. } => Code::MissingDeclaration,
-            Self::Cancelled { .. } => Code::Cancelled,
-            Self::UseLocationAllocation { .. }
-            | Self::UseLocationEntryAllocation { .. }
-            | Self::UseLocationKeyAllocation { .. }
-            | Self::UseLocationSizeOverflow { .. } => Code::ResourceExhausted,
-            Self::UseLocationInvariant { .. }
-            | Self::SourceUseOwnerRequired
-            | Self::SourceUseContextChanged
-            | Self::SourceUseOwnerPoisoned => Code::RuntimeInvariant,
-            Self::UseLocationLimit { .. } => Code::StageLimitExceeded,
-            Self::ProbabilisticModelNotEmitted { .. } | Self::TimedModelNotEmitted { .. } => {
-                Code::UnsupportedConstruct
-            }
-            Self::RequirementNotEmitted { .. } => Code::UnsupportedConstruct,
-            Self::MonitorPlanAmbiguous { .. } => Code::InvalidProjectionCorrespondence,
-            Self::MonitorBaseRefused(read) => read.code(),
-            Self::ClockSelection(_) => Code::InvalidRequest,
-            Self::PerTraceClockConfigurations { .. } => Code::UnsupportedConstruct,
-            Self::TimedModelNodeSetMismatch
-            | Self::UnkeyedProbabilisticClaim { .. }
-            | Self::UnresolvedClaimWorkload { .. }
-            | Self::UnresolvedClaimReward { .. }
-            | Self::TimedOrder(_) => Code::RuntimeInvariant,
-            Self::TimedModelWriterInvariant(_)
-            | Self::MonitorPlanInvariant(_)
-            | Self::RequirementRowCarry(_)
-            | Self::TypeInvariantCarry(_)
-            | Self::RefinementSubjectNotEmitted => Code::RuntimeInvariant,
-            Self::RefinementIdentityEncoding | Self::LiteralEncoding => Code::OutputFailure,
-            Self::RefinementNotEmitted => Code::UnsupportedConstruct,
-            Self::UnlocatedRefinementDeclaration => Code::UnsupportedProjection,
-            Self::SourceMapInvariant
-            | Self::UnresolvedNodeReference
-            | Self::OperandNotInGraph { .. }
-            | Self::MissingEqualityIdentityContext { .. } => Code::RuntimeInvariant,
-            Self::ForeignDimensionOperand { .. } => Code::UnsupportedConstruct,
-            Self::MissingDispatchIdentityContext { .. }
-            | Self::MissingProtocolLocationContext { .. }
-            | Self::UnrecordedProtocolTerm { .. } => Code::RuntimeInvariant,
-            Self::ProtocolResultInvariant => Code::RuntimeInvariant,
-            Self::OutputLimit(_) => Code::StageLimitExceeded,
-        }
-    }
-
-    /// The catalog cause, where the code has one (FR-010).
-    pub fn cause(&self) -> Option<&'static str> {
-        match self {
-            Self::StaleProtocolReference { .. } => Some("missing-name"),
-            Self::MonitorBaseRefused(_) => None,
-            Self::ClockSelection(refusal) => Some(refusal.cause.as_str()),
-            Self::PerTraceClockConfigurations { .. } => Some("not-yet-implemented"),
-            Self::ProbabilisticModelNotEmitted { .. } | Self::TimedModelNotEmitted { .. } => {
-                Some("not-yet-implemented")
-            }
-            Self::RefinementNotEmitted => Some("not-yet-implemented"),
-            Self::NothingToEmit { .. }
-            | Self::ProtocolResultsRequired
-            | Self::UnlocatedOccurrence { .. }
-            | Self::UnknownOccurrenceRole { .. }
-            | Self::Encoding { .. }
-            | Self::Abstraction(_)
-            | Self::Cancelled { .. }
-            | Self::TimedModelNodeSetMismatch
-            | Self::UnkeyedProbabilisticClaim { .. }
-            | Self::UnresolvedClaimWorkload { .. }
-            | Self::UnresolvedClaimReward { .. }
-            | Self::TimedOrder(_)
-            | Self::TimedModelWriterInvariant(_)
-            | Self::MonitorPlanInvariant(_)
-            | Self::RequirementRowCarry(_)
-            | Self::TypeInvariantCarry(_)
-            | Self::MonitorPlanAmbiguous { .. }
-            | Self::RefinementSubjectNotEmitted
-            | Self::RefinementIdentityEncoding
-            | Self::LiteralEncoding
-            | Self::UnlocatedRefinementDeclaration
-            | Self::SourceMapInvariant
-            | Self::UnresolvedNodeReference
-            | Self::OperandNotInGraph { .. }
-            | Self::MissingEqualityIdentityContext { .. } => None,
-            Self::RequirementNotEmitted { .. } => Some("not-yet-implemented"),
-            Self::MissingTemporalClockSelection { .. } => Some("missing-selection"),
-            Self::SurplusTemporalClockSelection { .. }
-            | Self::DuplicateTemporalClockSelection { .. }
-            | Self::TemporalClockProfileMismatch { .. } => Some("timed-node-reference"),
-            Self::InvalidTemporalClockValue { .. } => Some("invalid-value"),
-            Self::ForeignDimensionOperand { .. } => Some("not-yet-implemented"),
-            Self::MissingDispatchIdentityContext { .. }
-            | Self::MissingProtocolLocationContext { .. }
-            | Self::UnrecordedProtocolTerm { .. } => None,
-            Self::ProtocolResultInvariant => None,
-            Self::OutputLimit(limit) => Some(limit.kind().catalog_cause()),
-            Self::UseLocationLimit { limit, .. } => Some(limit.kind().catalog_cause()),
-            Self::UseLocationAllocation { .. }
-            | Self::UseLocationEntryAllocation { .. }
-            | Self::UseLocationKeyAllocation { .. } => Some("allocation-failed"),
-            Self::UseLocationSizeOverflow { .. } => Some("size-overflow"),
-            Self::UseLocationInvariant { .. }
-            | Self::SourceUseOwnerRequired
-            | Self::SourceUseContextChanged
-            | Self::SourceUseOwnerPoisoned => None,
-        }
-    }
-}
-
 /// One source-owned record's FSL-stage declaration witness (FR-092 "Source
 /// record identity rows"). The checking stage identifies a source record's
 /// fields by declared name and issues them no member identity, so this row
@@ -791,95 +606,10 @@ impl EmitRefusal {
 /// clauses. The pair `declaration`, `occurrence` equals a
 /// `temporal_clause_names` row of the emitted bytes; no other derivation of
 
-impl TemporalRows {
-    /// One reference per claim occurrence of every checked temporal clause,
-    /// ascending by `declaration` and `occurrence` like the name rows.
-    pub fn clauses(&self) -> &[TemporalClauseRef] {
-        &self.clauses
-    }
-    /// The lock's `profile_selections` rows.
-    pub fn profile_selections(&self) -> &[filament_contract_model::CheckedSelection] {
-        &self.profile_selections
-    }
-
-    /// The package's `temporal_bindings` rows, ascending by `declaration`
-    /// and `occurrence`; empty when no clause has a clock configuration.
-    pub fn bindings(&self) -> &[filament_contract_model::TemporalBinding] {
-        &self.bindings
-    }
-}
-
 /// The `temporal_bindings` rows (FR-050, FR-515) an emission wrote for the
 /// checked graph's temporal clauses and hyper clauses. Rows are keyed by the
 /// clause's [`NodeKey`], claim occurrence and optional quantified trace, so a
 /// reader finds a declaration's row without wire node identities (FR-522
-
-impl TemporalBindingRows {
-    /// The retained checked clause keys, occurrence ordinals and emitted
-    /// declaration identities, borrowed in their original row order.
-    ///
-    /// Callers with an explicit work allowance can charge each comparison
-    /// before searching, without copying or reconstructing this table.
-    pub fn declaration_rows(&self) -> &[(NodeKey, u64, filament_contract_model::CheckedNodeId)] {
-        &self.declarations
-    }
-
-    /// The unscoped row of `declaration`'s claim occurrence `occurrence`,
-    /// `None` when it has only per-trace rows or no clock configuration.
-    pub fn get(
-        &self,
-        declaration: &NodeKey,
-        occurrence: u64,
-    ) -> Option<&filament_contract_model::TemporalBinding> {
-        self.rows
-            .iter()
-            .find(|(key, row)| {
-                key == declaration && row.occurrence == occurrence && row.trace.is_none()
-            })
-            .map(|(_, row)| row)
-    }
-
-    /// The row of `declaration`'s claim occurrence `occurrence` for the
-    /// quantified `trace`, `None` when that trace has no clock row.
-    pub fn get_for_trace(
-        &self,
-        declaration: &NodeKey,
-        occurrence: u64,
-        trace: &str,
-    ) -> Option<&filament_contract_model::TemporalBinding> {
-        self.rows
-            .iter()
-            .find(|(key, row)| {
-                key == declaration
-                    && row.occurrence == occurrence
-                    && row.trace.as_deref() == Some(trace)
-            })
-            .map(|(_, row)| row)
-    }
-
-    /// The checked-package declaration identity for one exact checked
-    /// temporal clause occurrence.
-    pub fn declaration(
-        &self,
-        declaration: &NodeKey,
-        occurrence: u64,
-    ) -> Option<&filament_contract_model::CheckedNodeId> {
-        self.declarations
-            .iter()
-            .find(|(key, ordinal, _)| key == declaration && *ordinal == occurrence)
-            .map(|(_, _, checked)| checked)
-    }
-
-    /// The number of keyed rows.
-    pub fn len(&self) -> usize {
-        self.rows.len()
-    }
-
-    /// Whether no clause has a row.
-    pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
-    }
-}
 
 /// A protocol's result from checked-package emission (FR-383).
 #[derive(Debug)]
@@ -982,370 +712,11 @@ impl ProtocolEmission<'_> {
     }
 }
 
-/// Debug writes the source map's node keys into the enclosing table, so a
-/// package that retains its emission stays linear.
-impl DebugWith for Emission {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        let Self {
-            package,
-            artifact_identity,
-            omitted,
-            evidence,
-            capability_report,
-            source_map,
-            selected_operation_member_rows,
-            selected_tuple_declaration_rows,
-            selected_source_unit_rows,
-            selected_model_enum_declaration_rows,
-            selected_model_enum_member_rows,
-            selected_enum_declaration_rows,
-            selected_enum_member_rows,
-            selected_source_union_rows,
-            selected_source_record_rows,
-            selected_source_object_rows,
-            source_object_member_facts,
-            source_object_operations,
-            selected_source_operation_rows,
-            selected_source_tuple_rows,
-            selected_model_enum_shape_rows,
-            selected_model_union_rows,
-            selected_source_collection_rows,
-            selected_exact_declaration_rows,
-            selected_exact_field_rows,
-            identity_row_selection: _,
-            equality_producer_identity_rows,
-            equality_fact_witness_rows,
-            retained_nodes,
-            temporal_binding_rows,
-            temporal_rows,
-        } = self;
-        f.debug_struct("Emission")
-            .field("package", package)
-            .field("artifact_identity", artifact_identity)
-            .field("omitted", omitted)
-            .field("evidence", evidence)
-            .field("capability_report", capability_report)
-            .field("source_map", &With(source_map, table))
-            .field(
-                "selected_operation_member_rows",
-                selected_operation_member_rows,
-            )
-            .field(
-                "selected_tuple_declaration_rows",
-                selected_tuple_declaration_rows,
-            )
-            .field("selected_source_unit_rows", selected_source_unit_rows)
-            .field(
-                "selected_model_enum_declaration_rows",
-                selected_model_enum_declaration_rows,
-            )
-            .field(
-                "selected_model_enum_member_rows",
-                selected_model_enum_member_rows,
-            )
-            .field(
-                "selected_enum_declaration_rows",
-                selected_enum_declaration_rows,
-            )
-            .field("selected_enum_member_rows", selected_enum_member_rows)
-            .field("selected_source_union_rows", selected_source_union_rows)
-            .field("selected_source_record_rows", selected_source_record_rows)
-            .field("selected_source_object_rows", selected_source_object_rows)
-            .field("source_object_member_facts", source_object_member_facts)
-            .field("source_object_operations", source_object_operations)
-            .field(
-                "selected_source_operation_rows",
-                selected_source_operation_rows,
-            )
-            .field("selected_source_tuple_rows", selected_source_tuple_rows)
-            .field(
-                "selected_model_enum_shape_rows",
-                selected_model_enum_shape_rows,
-            )
-            .field("selected_model_union_rows", selected_model_union_rows)
-            .field(
-                "selected_source_collection_rows",
-                selected_source_collection_rows,
-            )
-            .field(
-                "selected_exact_declaration_rows",
-                selected_exact_declaration_rows,
-            )
-            .field("selected_exact_field_rows", selected_exact_field_rows)
-            .field(
-                "equality_producer_identity_rows",
-                equality_producer_identity_rows,
-            )
-            .field("equality_fact_witness_rows", equality_fact_witness_rows)
-            .field("wire_node_count", &retained_nodes.node_count)
-            .field("temporal_binding_row_count", &temporal_binding_rows.len())
-            .field("temporal_rows", temporal_rows)
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for Emission {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        scoped(f, self)
-    }
-}
-
 /// A producer-side equality fact paired with its exact structural key and
 
 /// One equality's FSL producer identities joined to its emitted checked node
 
-impl EqualityProducerEmissionRow {
-    /// The exact FSL application key retained during lowering.
-    pub fn application(&self) -> &NodeKey {
-        &self.application
-    }
-
-    /// The corresponding checked-package node id produced by the emitter.
-    pub fn checked_node(&self) -> &CheckedNodeId {
-        &self.checked_node
-    }
-
-    /// The emitted checked-package occurrence.
-    pub fn occurrence(&self) -> &CheckedOccurrence {
-        &self.occurrence
-    }
-
-    /// The exact checked structural node occurrence from the source graph.
-    pub fn location(&self) -> &filament_exact::Location {
-        &self.location
-    }
-
-    /// The selected source-map context for this exact emitted occurrence.
-    pub fn source_map_entry(&self) -> &CheckedSourceMapEntry {
-        &self.source_map_entry
-    }
-
-    /// The FSL-owned typed producer identities for this occurrence.
-    pub fn producer_identity(&self) -> &fsl_semantics::check::EqualityProducerIdentity {
-        &self.producer_identity
-    }
-
-    /// The checker's exact equality schedule and typed producer values.
-    pub fn producer_data(&self) -> &fsl_semantics::check::EqualityProducerData {
-        &self.producer_data
-    }
-}
-
 impl Emission {
-    /// The v2 bytes and their manifest package name.
-    pub fn package(&self) -> &EmittedPackage {
-        &self.package
-    }
-
-    /// The FR-001 source identity under which these package bytes were produced.
-    pub fn artifact_identity(&self) -> &RawSourceRef {
-        &self.artifact_identity
-    }
-
-    /// The `temporal_bindings` rows of the checked graph's clauses, keyed by
-    /// clause identity (FR-522). An emission re-encoded from a read package
-    /// (timed models, a monitor plan) keys none: the read package's rows are
-    /// keyed by wire identity only.
-    pub fn temporal_binding_rows(&self) -> &TemporalBindingRows {
-        &self.temporal_binding_rows
-    }
-
-    /// The emission with `bytes` as its package: how a test presents a
-    /// package no emitter produces (FR-515-AC-20, FR-516-AC-32), such as twins
-    /// whose occurrence ordinals the emitter would not assign. Every other
-    /// member is the emission's own.
-    #[cfg(feature = "test-support")]
-    #[must_use]
-    pub fn with_package_bytes(mut self, bytes: Vec<u8>) -> Self {
-        let identity = self.package.identity().clone();
-        self.package = match EmittedPackage::new(&identity.name, &identity.lock, |_| {
-            Ok::<_, std::convert::Infallible>(bytes)
-        }) {
-            Ok(package) => package,
-            Err(never) => match never {},
-        };
-        self
-    }
-
-    /// The emission with `clauses` as its clause references: how a test
-    /// presents an emission whose references name a clause position the
-    /// emitter did not write. Every other member is the emission's own.
-    #[cfg(feature = "test-support")]
-    #[must_use]
-    pub fn with_temporal_clause_refs(mut self, clauses: Vec<TemporalClauseRef>) -> Self {
-        self.temporal_rows.clauses = clauses;
-        self
-    }
-
-    /// The emission with `profile_selections` as its profile selection rows,
-    /// as [`Self::with_temporal_clause_refs`] presents other references.
-    #[cfg(feature = "test-support")]
-    #[must_use]
-    pub fn with_temporal_profile_selections(
-        mut self,
-        profile_selections: Vec<filament_contract_model::CheckedSelection>,
-    ) -> Self {
-        self.temporal_rows.profile_selections = profile_selections;
-        self
-    }
-
-    /// The emission with `bindings` as its `temporal_bindings` rows, as
-    /// [`Self::with_temporal_clause_refs`] presents other references.
-    #[cfg(feature = "test-support")]
-    #[must_use]
-    pub fn with_temporal_bindings(
-        mut self,
-        bindings: Vec<filament_contract_model::TemporalBinding>,
-    ) -> Self {
-        self.temporal_rows.bindings = bindings;
-        self
-    }
-
-    /// The temporal clause references, `profile_selections` and
-    /// `temporal_bindings` rows as written into [`Self::package`] (FR-337).
-    pub fn temporal_rows(&self) -> &TemporalRows {
-        &self.temporal_rows
-    }
-
-    /// Every node of the checked graph the wire omits, and every
-    /// `claim`/`value_validity` record node omitted with its application,
-    /// ascending by node id.
-    pub fn omitted(&self) -> &[OmittedNode] {
-        &self.omitted
-    }
-
-    /// The evidence IR's reader needs to read these bytes: the artifacts the
-    /// emission compiled against and its required features. A caller that
-    /// reads the bytes itself adds the domain package documents.
-    pub fn evidence(&self) -> &CheckedPackageEvidence {
-        &self.evidence
-    }
-
-    /// FSL-stage rows for model-owned operation anchors in this package.
-    pub fn selected_operation_member_rows(
-        &self,
-    ) -> &[filament_contract_model::SelectedOperationMemberRow] {
-        &self.selected_operation_member_rows
-    }
-
-    /// Selected model tuple identity rows carried by this emission.
-    pub fn selected_tuple_declaration_rows(
-        &self,
-    ) -> &[filament_contract_model::SelectedTupleDeclarationRow] {
-        &self.selected_tuple_declaration_rows
-    }
-
-    /// Source-owned declared-unit identity rows carried by this emission.
-    pub fn selected_source_unit_rows(&self) -> &[filament_contract_model::SelectedSourceUnitRow] {
-        &self.selected_source_unit_rows
-    }
-
-    /// Selected model enum declaration rows carried by this emission.
-    pub fn selected_model_enum_declaration_rows(
-        &self,
-    ) -> &[filament_contract_model::SelectedModelEnumDeclarationRow] {
-        &self.selected_model_enum_declaration_rows
-    }
-
-    /// Selected model enum member rows carried by this emission.
-    pub fn selected_model_enum_member_rows(
-        &self,
-    ) -> &[filament_contract_model::SelectedModelEnumMemberRow] {
-        &self.selected_model_enum_member_rows
-    }
-
-    /// Source-owned enum declaration rows carried by this emission.
-    pub fn selected_enum_declaration_rows(
-        &self,
-    ) -> &[filament_contract_model::SelectedEnumDeclarationRow] {
-        &self.selected_enum_declaration_rows
-    }
-
-    /// Source-owned enum member rows carried by this emission.
-    pub fn selected_enum_member_rows(&self) -> &[filament_contract_model::SelectedEnumMemberRow] {
-        &self.selected_enum_member_rows
-    }
-
-    /// Source-owned union rows carried by this emission: each names the
-    /// emitted union node, its sealed members and their ordered payload nodes.
-    pub fn selected_source_union_rows(&self) -> &[filament_contract_model::SelectedSourceUnionRow] {
-        &self.selected_source_union_rows
-    }
-
-    /// Source-owned record rows carried by this emission, ascending by the
-    /// record nodes' keys.
-    pub fn selected_source_record_rows(&self) -> &[SelectedSourceRecordRow] {
-        &self.selected_source_record_rows
-    }
-
-    /// Source-owned object rows carried by this emission.
-    pub fn selected_source_object_rows(
-        &self,
-    ) -> &[filament_contract_model::SelectedSourceObjectRow] {
-        &self.selected_source_object_rows
-    }
-
-    /// Full FR-531 checked member facts aligned with the selected source-object
-    /// rows and their members. These are needed when callers construct
-    /// [`crate::ReadIdentityRows`] directly.
-    pub fn source_object_member_facts(&self) -> &[Vec<SourceObjectMemberFacts>] {
-        &self.source_object_member_facts
-    }
-
-    /// The operations each selected source-object row's type declares itself,
-    /// aligned with [`Self::selected_source_object_rows`]. Needed when callers
-    /// construct [`crate::ReadIdentityRows`] directly.
-    pub fn source_object_operations(&self) -> &[Vec<SourceObjectOperationFacts>] {
-        &self.source_object_operations
-    }
-
-    /// Source-owned operation rows carried by this emission.
-    pub fn selected_source_operation_rows(
-        &self,
-    ) -> &[filament_contract_model::SelectedSourceOperationRow] {
-        &self.selected_source_operation_rows
-    }
-
-    /// Source-owned tuple rows carried by this emission, ascending by the
-    /// tuple nodes' keys: each names the emitted tuple node and its positions
-    /// in declaration order with their final type nodes and checked types.
-    pub fn selected_source_tuple_rows(&self) -> &[filament_contract_model::SelectedSourceTupleRow] {
-        &self.selected_source_tuple_rows
-    }
-
-    /// The model-owned enum shape rows (FR-092 "Model enum shape rows"), in
-    /// ascending declaration-key order.
-    pub fn selected_model_enum_shape_rows(&self) -> &[SelectedModelEnumShapeRow] {
-        &self.selected_model_enum_shape_rows
-    }
-
-    /// Model-owned union rows carried by this emission: each names the
-    /// emitted union node, its cases in canonical order and each case's
-    /// payload.
-    pub fn selected_model_union_rows(&self) -> &[filament_contract_model::SelectedModelUnionRow] {
-        &self.selected_model_union_rows
-    }
-
-    /// Collection type rows carried by this emission, ascending by the
-    /// collection nodes' keys.
-    pub fn selected_source_collection_rows(&self) -> &[SelectedSourceCollectionRow] {
-        &self.selected_source_collection_rows
-    }
-
-    /// Selected model declaration rows (record, object, declared unit) of the
-    /// acquisition these bytes were emitted from.
-    pub fn selected_exact_declaration_rows(
-        &self,
-    ) -> &[filament_contract_model::SelectedExactDeclarationRow] {
-        &self.selected_exact_declaration_rows
-    }
-
-    /// Selected record-field rows of the acquisition these bytes were emitted
-    /// from.
-    pub fn selected_exact_field_rows(&self) -> &[filament_contract_model::SelectedExactFieldRow] {
-        &self.selected_exact_field_rows
-    }
-
     /// The required identity handoff facts from this final emission. This
     /// preserves original opaque source keys separately from graph references.
     ///
@@ -1362,123 +733,6 @@ impl Emission {
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<crate::ReadIdentityRows, crate::IdentityFileRefusal> {
         self.materialize_identity_rows(package, budget)
-    }
-
-    /// The `function` nodes of the emitted graph in node order, each with its
-    /// node id as the emitted bytes spell it (operand-slot segments) and its
-    /// recorded `check_mode` spelling, taken from the typed nodes these bytes
-    /// were encoded from so no reader parses the bytes again. Each id is read
-    /// from the node after the operand-slot pass that wrote the bytes, so it
-    /// is the one `function_records` reads back from the bytes.
-    pub fn function_check_modes(&self) -> &[(CheckedNodeId, Option<&'static str>)] {
-        &self.retained_nodes.function_modes
-    }
-
-    /// FSL-owned identity rows keyed by equality application and occurrence.
-    pub fn equality_producer_identity_rows(&self) -> &[EqualityProducerEmissionRow] {
-        &self.equality_producer_identity_rows
-    }
-
-    /// Exact producer facts joined to final structural IDs for equality.
-    pub fn equality_fact_witness_rows(&self) -> &[EqualityFactWitnessRow] {
-        &self.equality_fact_witness_rows
-    }
-
-    /// Validates the selected model enum rows against this admitted package.
-    pub fn selected_model_enums<'a>(
-        &'a self,
-        package: &'a filament_contract_model::CheckedPackageV2,
-        work_limit: u64,
-    ) -> Result<
-        filament_contract_model::SelectedModelEnums<'a>,
-        filament_contract_model::SelectedModelEnumError,
-    > {
-        filament_contract_model::SelectedModelEnums::from_stage_rows(
-            package,
-            self.selected_model_enum_declaration_rows.clone(),
-            self.selected_model_enum_member_rows.clone(),
-            work_limit,
-        )
-    }
-
-    /// Validates the operation-member rows against this emission's admitted IR
-    /// package, returning a typed refusal for any absent or mismatched row.
-    pub fn selected_operation_members<'a>(
-        &'a self,
-        package: &'a filament_contract_model::CheckedPackageV2,
-        work_limit: u64,
-    ) -> Result<
-        filament_contract_model::SelectedOperationMembers<'a>,
-        filament_contract_model::SelectedOperationMemberError,
-    > {
-        filament_contract_model::SelectedOperationMembers::from_stage_rows(
-            package,
-            self.selected_operation_member_rows.clone(),
-            work_limit,
-        )
-    }
-
-    /// The FR-322 feature-level capability report, in the emitted order.
-    pub fn capability_report(&self) -> &[CheckedCapability] {
-        &self.capability_report
-    }
-
-    /// The source map emitted with these package bytes.
-    pub fn source_map(&self) -> &PackageSourceMap {
-        &self.source_map
-    }
-
-    /// Share the admitted source map without cloning its package entries.
-    pub fn source_map_shared(&self) -> Arc<PackageSourceMap> {
-        Arc::clone(&self.source_map)
-    }
-}
-
-impl EqualityFactWitnessRow {
-    /// The exact checked application key retained during lowering.
-    pub fn application(&self) -> &NodeKey {
-        &self.application
-    }
-
-    /// The emitted checked id of the equality application.
-    pub fn checked_application(&self) -> &CheckedNodeId {
-        &self.checked_application
-    }
-
-    /// The exact occurrence of the equality application.
-    pub fn occurrence(&self) -> &CheckedOccurrence {
-        &self.occurrence
-    }
-
-    /// The selected source context for the equality occurrence.
-    pub fn source_map_entry(&self) -> &CheckedSourceMapEntry {
-        &self.source_map_entry
-    }
-
-    /// The structural key of the fact node.
-    pub fn structural_key(&self) -> &NodeKey {
-        &self.structural_key
-    }
-
-    /// The final checked id of the exact fact node.
-    pub fn structural_node(&self) -> &CheckedNodeId {
-        &self.structural_node
-    }
-
-    /// The emitted source/model owner context of the fact node, if present.
-    pub fn owner(&self) -> Option<&CheckedNodeOwner> {
-        self.owner.as_ref()
-    }
-
-    /// The checker's exact static type for this producer row when it names a
-    /// typed operand or comparison type.
-    pub fn value_type(&self) -> Option<&filament_exact::ValueType> {
-        self.value_type.as_ref()
-    }
-
-    /// The exact producer fact retained for this row.
-    pub fn fact(&self) -> &EqualityFactWitness {
-        &self.fact
     }
 }
 
@@ -3755,15 +3009,15 @@ fn equality_fact_witness_rows(
             Ok(())
         };
 
-        let identity_type_nodes = row.producer_identity.operand_type_nodes();
-        if identity_type_nodes.len() != row.producer_data.operand_type_facts().len() {
+        let identity_type_nodes = row.producer_identity().operand_type_nodes();
+        if identity_type_nodes.len() != row.producer_data().operand_type_facts().len() {
             return Err(EmitRefusal::MissingEqualityIdentityContext {
                 application: row.application().clone(),
             });
         }
         for (identity_fact, producer_fact) in identity_type_nodes
             .iter()
-            .zip(row.producer_data.operand_type_facts())
+            .zip(row.producer_data().operand_type_facts())
         {
             if identity_fact.operand_position != producer_fact.operand_position
                 || identity_fact.role != producer_fact.role
@@ -3790,7 +3044,7 @@ fn equality_fact_witness_rows(
             )?;
         }
         if matches!(
-            row.producer_data.schedule(),
+            row.producer_data().schedule(),
             filament_semantic_value::declaration::EqualitySchedule::Text
                 | filament_semantic_value::declaration::EqualitySchedule::Plan
         ) {
@@ -3805,7 +3059,7 @@ fn equality_fact_witness_rows(
                         application: row.application().clone(),
                     });
                 }
-                let expected_role = if row.producer_data.authored_operands()[position]
+                let expected_role = if row.producer_data().authored_operands()[position]
                     .target()
                     .is_some()
                 {
@@ -3826,7 +3080,7 @@ fn equality_fact_witness_rows(
                 }
                 let mut typed_facts = identity_type_nodes
                     .iter()
-                    .zip(row.producer_data.operand_type_facts())
+                    .zip(row.producer_data().operand_type_facts())
                     .filter(|(identity_fact, _)| {
                         identity_fact.operand_position == position
                             && identity_fact.role == expected_role
@@ -3860,7 +3114,7 @@ fn equality_fact_witness_rows(
             }
         }
 
-        if row.producer_data.schedule()
+        if row.producer_data().schedule()
             == filament_semantic_value::declaration::EqualitySchedule::Enum
         {
             let enum_types = row
@@ -3881,7 +3135,7 @@ fn equality_fact_witness_rows(
                 });
             }
             for (source_declaration, declaration, member, case, ordinal, ordered) in
-                row.producer_identity.enum_member_facts()
+                row.producer_identity().enum_member_facts()
             {
                 let (source_declaration_node, declaration_node, member_node) =
                     enum_member_node_ids(
@@ -3909,12 +3163,12 @@ fn equality_fact_witness_rows(
             }
         }
 
-        if row.producer_data.schedule()
+        if row.producer_data().schedule()
             == filament_semantic_value::declaration::EqualitySchedule::Quantity
         {
             let identity = row.producer_identity();
             for unit_fact in identity.unit_facts() {
-                let Some(unit) = row.producer_data.units().get(unit_fact.unit_id.clone()) else {
+                let Some(unit) = row.producer_data().units().get(unit_fact.unit_id.clone()) else {
                     return Err(EmitRefusal::MissingEqualityIdentityContext {
                         application: row.application().clone(),
                     });
@@ -4176,7 +3430,10 @@ fn checked_equality_term_data(
             });
         };
         let operation = application_body.operation.identity();
-        let operator_matches = match (row.producer_data.schedule(), row.producer_data.operator()) {
+        let operator_matches = match (
+            row.producer_data().schedule(),
+            row.producer_data().operator(),
+        ) {
             (filament_semantic_value::declaration::EqualitySchedule::Float, _) => {
                 operation == "filament.op.ieee.numeric_equal"
             }
@@ -4196,11 +3453,11 @@ fn checked_equality_term_data(
         let mut compared_type_keys = Vec::with_capacity(2);
         let mut quantity_type_keys = Vec::with_capacity(4);
         let checked_compared_type_keys = if matches!(
-            row.producer_data.schedule(),
+            row.producer_data().schedule(),
             filament_semantic_value::declaration::EqualitySchedule::Text
                 | filament_semantic_value::declaration::EqualitySchedule::Plan
         ) {
-            let identity_types = row.producer_identity.text_plan_type_nodes();
+            let identity_types = row.producer_identity().text_plan_type_nodes();
             if identity_types.len() != 2
                 || identity_types
                     .iter()
@@ -4212,7 +3469,7 @@ fn checked_equality_term_data(
                     })
             {
                 return Err(EmitRefusal::MissingEqualityIdentityContext {
-                    application: row.application.clone(),
+                    application: row.application().clone(),
                 });
             }
             Some(
@@ -4224,7 +3481,7 @@ fn checked_equality_term_data(
         } else {
             None
         };
-        for (position, authored) in row.producer_data.authored_operands().iter().enumerate() {
+        for (position, authored) in row.producer_data().authored_operands().iter().enumerate() {
             let Some(fsl_semantics::check::MemberTerm::Leaf(operand)) =
                 application_body.arguments.get(position)
             else {
@@ -4312,7 +3569,7 @@ fn checked_equality_term_data(
                 .ok_or_else(|| EmitRefusal::MissingEqualityIdentityContext {
                     application: row.application().clone(),
                 })?;
-            if row.producer_data.schedule()
+            if row.producer_data().schedule()
                 == filament_semantic_value::declaration::EqualitySchedule::Quantity
             {
                 quantity_type_keys.push(source_type_key.clone());
@@ -4341,12 +3598,12 @@ fn checked_equality_term_data(
         let mut operands = operands.into_iter();
         let left = operands.next().ok_or(EmitRefusal::SourceMapInvariant)?;
         let right = operands.next().ok_or(EmitRefusal::SourceMapInvariant)?;
-        let operator = if row.producer_data.schedule()
+        let operator = if row.producer_data().schedule()
             == filament_semantic_value::declaration::EqualitySchedule::Float
         {
             filament_contract_model::CheckedEqualityOperator::Equal
         } else {
-            match row.producer_data.operator() {
+            match row.producer_data().operator() {
                 filament_semantic_value::declaration::EqualityOperator::Equal => {
                     filament_contract_model::CheckedEqualityOperator::Equal
                 }
@@ -4356,11 +3613,11 @@ fn checked_equality_term_data(
             }
         };
         if matches!(
-            row.producer_data.schedule(),
+            row.producer_data().schedule(),
             filament_semantic_value::declaration::EqualitySchedule::Text
                 | filament_semantic_value::declaration::EqualitySchedule::Plan
         ) {
-            let identity_types = row.producer_identity.text_plan_type_nodes();
+            let identity_types = row.producer_identity().text_plan_type_nodes();
             if identity_types.len() != 2
                 || identity_types
                     .iter()
@@ -4370,11 +3627,11 @@ fn checked_equality_term_data(
                     })
             {
                 return Err(EmitRefusal::MissingEqualityIdentityContext {
-                    application: row.application.clone(),
+                    application: row.application().clone(),
                 });
             }
         }
-        let schedule = match row.producer_data.schedule() {
+        let schedule = match row.producer_data().schedule() {
             filament_semantic_value::declaration::EqualitySchedule::Float => {
                 filament_contract_model::CheckedEqualitySchedule::Float
             }
@@ -4391,31 +3648,31 @@ fn checked_equality_term_data(
                 filament_contract_model::CheckedEqualitySchedule::Plan
             }
         };
-        let enum_members = if row.producer_data.schedule()
+        let enum_members = if row.producer_data().schedule()
             == filament_semantic_value::declaration::EqualitySchedule::Enum
         {
             equality_enum_members(
                 &graph_nodes,
                 emitted_node_ids,
                 selected_model_members,
-                &row.application,
+                &row.application(),
                 compared_type_keys
                     .first()
                     .ok_or(EmitRefusal::SourceMapInvariant)?,
-                &row.producer_identity,
+                &row.producer_identity(),
             )?
         } else {
             Vec::new()
         };
-        let units = if row.producer_data.schedule()
+        let units = if row.producer_data().schedule()
             == filament_semantic_value::declaration::EqualitySchedule::Quantity
         {
             equality_units(
                 &graph_nodes,
                 emitted_node_ids,
-                &row.application,
-                &row.producer_data,
-                &row.producer_identity,
+                &row.application(),
+                &row.producer_data(),
+                &row.producer_identity(),
                 quantity_type_keys,
             )?
         } else {
@@ -8007,7 +7264,7 @@ pub fn emit_timed_models(
         ),
         ProtocolCorrelationProvenance::Unavailable(_) => None,
     };
-    let package = EmittedPackage::new(base.name(), &lock, |name| {
+    let package = fsl_package_base::internal::emitted_package(base.name(), &lock, |name| {
         encode_checked_package_v2_with_type_invariant_forms(
             name,
             &lock,
@@ -8031,44 +7288,46 @@ pub fn emit_timed_models(
             type_invariant_forms.as_deref(),
             &capability_report,
             &diagnostics,
-            limits.canonical(),
+            fsl_package_base::internal::canonical_limits(limits),
         )
         .map_err(EmitRefusal::from)
     })?;
-    Ok(Emission {
-        package,
-        artifact_identity,
-        omitted: Vec::new(),
-        evidence: own_evidence(&lock),
-        capability_report,
-        source_map: Arc::new(inspection_source_map),
-        selected_operation_member_rows: Vec::new(),
-        selected_tuple_declaration_rows: Vec::new(),
-        selected_source_unit_rows: Vec::new(),
-        selected_model_enum_declaration_rows: Vec::new(),
-        selected_model_enum_member_rows: Vec::new(),
-        selected_enum_declaration_rows: Vec::new(),
-        selected_enum_member_rows: Vec::new(),
-        selected_source_union_rows: Vec::new(),
-        selected_source_record_rows: Vec::new(),
-        selected_source_object_rows: Vec::new(),
-        source_object_member_facts: Vec::new(),
-        source_object_operations: Vec::new(),
-        selected_source_operation_rows: Vec::new(),
-        selected_source_tuple_rows: Vec::new(),
-        selected_model_enum_shape_rows: Vec::new(),
-        selected_model_union_rows: Vec::new(),
-        selected_source_collection_rows: Vec::new(),
-        selected_exact_declaration_rows: Vec::new(),
-        selected_exact_field_rows: Vec::new(),
-        identity_row_selection: IdentityRowSelection::default(),
-        equality_producer_identity_rows: Vec::new(),
-        equality_fact_witness_rows: Vec::new(),
-        retained_nodes: RetainedNodes::of(&semantic_graph),
-        temporal_binding_rows: TemporalBindingRows::default(),
-        temporal_rows: TemporalRows::default(),
-    }
-    .with_identity_row_selection(&[]))
+    Ok(identity_rows::with_identity_row_selection(
+        fsl_package_base::internal::emission(fsl_package_base::internal::EmissionParts {
+            package,
+            artifact_identity,
+            omitted: Vec::new(),
+            evidence: own_evidence(&lock),
+            capability_report,
+            source_map: Arc::new(inspection_source_map),
+            selected_operation_member_rows: Vec::new(),
+            selected_tuple_declaration_rows: Vec::new(),
+            selected_source_unit_rows: Vec::new(),
+            selected_model_enum_declaration_rows: Vec::new(),
+            selected_model_enum_member_rows: Vec::new(),
+            selected_enum_declaration_rows: Vec::new(),
+            selected_enum_member_rows: Vec::new(),
+            selected_source_union_rows: Vec::new(),
+            selected_source_record_rows: Vec::new(),
+            selected_source_object_rows: Vec::new(),
+            source_object_member_facts: Vec::new(),
+            source_object_operations: Vec::new(),
+            selected_source_operation_rows: Vec::new(),
+            selected_source_tuple_rows: Vec::new(),
+            selected_model_enum_shape_rows: Vec::new(),
+            selected_model_union_rows: Vec::new(),
+            selected_source_collection_rows: Vec::new(),
+            selected_exact_declaration_rows: Vec::new(),
+            selected_exact_field_rows: Vec::new(),
+            identity_row_selection: IdentityRowSelection::default(),
+            equality_producer_identity_rows: Vec::new(),
+            equality_fact_witness_rows: Vec::new(),
+            retained_nodes: retained_nodes(&semantic_graph),
+            temporal_binding_rows: TemporalBindingRows::default(),
+            temporal_rows: TemporalRows::default(),
+        }),
+        &[],
+    ))
 }
 
 /// [`emit`] against an IR whose v2 vocabulary `decodes` describes in place of
@@ -9114,37 +8373,38 @@ fn emit_package_nodes(
     drop((declared_forms, source_keys));
     drop(ids_table);
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::FinalEncode));
-    let package = EmittedPackage::new(graph.package_name(), &lock, |name| {
-        encode_checked_package_v2_with_type_invariant_forms(
-            name,
-            &lock,
-            &semantic_graph,
-            CheckedPackageSourceCorrespondenceRef {
-                source_map: &source_map,
-                refinement_step_rows: (!step_rows.is_empty()).then_some(step_rows.as_slice()),
-            },
-            CheckedPackageSidecarsRef {
-                checked_term_data: checked_term_data.as_ref(),
-                temporal_bindings: (!temporal_bindings.is_empty())
-                    .then_some(temporal_bindings.as_slice()),
-                temporal_clause_names: (!temporal_clause_names.is_empty())
-                    .then_some(temporal_clause_names.as_slice()),
-                claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
-                operation_effects: operation_effects.as_deref(),
-                operation_bodies: operation_body_rows.as_deref(),
-                schedulability_claims: (!schedulability_claim_rows.is_empty())
-                    .then_some(schedulability_claim_rows.as_slice()),
-            },
-            (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
-            Some(&correlation_rows),
-            (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
-            type_invariant_forms.as_deref(),
-            &capability_report,
-            &diagnostics,
-            limits.canonical(),
-        )
-        .map_err(EmitRefusal::from)
-    })?;
+    let package =
+        fsl_package_base::internal::emitted_package(graph.package_name(), &lock, |name| {
+            encode_checked_package_v2_with_type_invariant_forms(
+                name,
+                &lock,
+                &semantic_graph,
+                CheckedPackageSourceCorrespondenceRef {
+                    source_map: &source_map,
+                    refinement_step_rows: (!step_rows.is_empty()).then_some(step_rows.as_slice()),
+                },
+                CheckedPackageSidecarsRef {
+                    checked_term_data: checked_term_data.as_ref(),
+                    temporal_bindings: (!temporal_bindings.is_empty())
+                        .then_some(temporal_bindings.as_slice()),
+                    temporal_clause_names: (!temporal_clause_names.is_empty())
+                        .then_some(temporal_clause_names.as_slice()),
+                    claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
+                    operation_effects: operation_effects.as_deref(),
+                    operation_bodies: operation_body_rows.as_deref(),
+                    schedulability_claims: (!schedulability_claim_rows.is_empty())
+                        .then_some(schedulability_claim_rows.as_slice()),
+                },
+                (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
+                Some(&correlation_rows),
+                (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
+                type_invariant_forms.as_deref(),
+                &capability_report,
+                &diagnostics,
+                fsl_package_base::internal::canonical_limits(limits),
+            )
+            .map_err(EmitRefusal::from)
+        })?;
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::FinalEncode));
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::RetainedPostEncode));
@@ -9171,50 +8431,51 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseStarted(
         S4Phase::RetainedEmissionAssembly,
     ));
-    let emission = Emission {
-        package,
-        artifact_identity: graph.source().clone(),
-        omitted,
-        evidence,
-        capability_report: capability_report.to_vec(),
-        source_map: Arc::new(inspection_source_map),
-        selected_operation_member_rows,
-        selected_tuple_declaration_rows,
-        selected_source_unit_rows,
-        selected_model_enum_declaration_rows,
-        selected_model_enum_member_rows,
-        selected_enum_declaration_rows,
-        selected_enum_member_rows,
-        selected_source_union_rows,
-        selected_source_record_rows,
-        selected_source_object_rows,
-        source_object_member_facts,
-        source_object_operations,
-        selected_source_operation_rows,
-        selected_source_tuple_rows,
-        selected_model_enum_shape_rows,
-        selected_model_union_rows,
-        selected_source_collection_rows,
-        selected_exact_declaration_rows,
-        selected_exact_field_rows,
-        identity_row_selection: IdentityRowSelection::default(),
-        equality_producer_identity_rows,
-        equality_fact_witness_rows,
-        retained_nodes,
-        temporal_binding_rows,
-        temporal_rows: TemporalRows {
-            clauses: temporal_clause_refs,
-            profile_selections: lock.profile_selections,
-            bindings: temporal_bindings,
-        },
-    };
+    let emission =
+        fsl_package_base::internal::emission(fsl_package_base::internal::EmissionParts {
+            package,
+            artifact_identity: graph.source().clone(),
+            omitted,
+            evidence,
+            capability_report: capability_report.to_vec(),
+            source_map: Arc::new(inspection_source_map),
+            selected_operation_member_rows,
+            selected_tuple_declaration_rows,
+            selected_source_unit_rows,
+            selected_model_enum_declaration_rows,
+            selected_model_enum_member_rows,
+            selected_enum_declaration_rows,
+            selected_enum_member_rows,
+            selected_source_union_rows,
+            selected_source_record_rows,
+            selected_source_object_rows,
+            source_object_member_facts,
+            source_object_operations,
+            selected_source_operation_rows,
+            selected_source_tuple_rows,
+            selected_model_enum_shape_rows,
+            selected_model_union_rows,
+            selected_source_collection_rows,
+            selected_exact_declaration_rows,
+            selected_exact_field_rows,
+            identity_row_selection: IdentityRowSelection::default(),
+            equality_producer_identity_rows,
+            equality_fact_witness_rows,
+            retained_nodes,
+            temporal_binding_rows,
+            temporal_rows: TemporalRows {
+                clauses: temporal_clause_refs,
+                profile_selections: lock.profile_selections,
+                bindings: temporal_bindings,
+            },
+        });
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::RetainedEmissionAssembly,
     ));
     probe.event(EmitProbeEvent::PhaseStarted(
         S4Phase::RetainedIdentitySelection,
     ));
-    let emission = emission.with_identity_row_selection(&document);
+    let emission = identity_rows::with_identity_row_selection(emission, &document);
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::RetainedIdentitySelection,
     ));
@@ -9260,7 +8521,7 @@ fn assemble_typed_graph<'a>(
         nodes: nodes.clone(),
         operand_rows: operand_rows.clone(),
     });
-    let retained_nodes = RetainedNodes::of_nodes(&nodes);
+    let retained_nodes = retained_nodes_for_nodes(&nodes);
     let graph_node_count = nodes.len();
     let mut nodes = nodes
         .into_iter()
@@ -9340,7 +8601,7 @@ fn retain_refused_graph(
         }
         final_unavailable.insert(key, cause);
     }
-    let indexed = crate::EmissionGraph::from_emitted_nodes(
+    let indexed = crate::analysis_emission::from_emitted_nodes(
         wire,
         final_unavailable,
         nodes,
@@ -12653,7 +11914,10 @@ fn write_operand_slots_with_probe(
             probe.event(EmitProbeEvent::OperandNodeBuffer(0));
             entries
         } else {
-            let bytes = filament_canonical::to_vec(&*node, limits.canonical())?;
+            let bytes = filament_canonical::to_vec(
+                &*node,
+                fsl_package_base::internal::canonical_limits(limits),
+            )?;
             probe.event(EmitProbeEvent::OperandNodeBuffer(bytes.len()));
             let mut seen = HashSet::new();
             operand_entries(&bytes, limits)?
@@ -12861,14 +12125,13 @@ pub(crate) fn document_nodes(
 /// written. The typed nodes themselves are not kept: each is several times
 /// its encoded size, and they would stay resident for as long as the
 
-impl RetainedNodes {
-    /// What is retained of `graph`, whose nodes hold operand-slot segments:
-    /// the form [`write_operand_slots`] leaves and the bytes are encoded from.
-    fn of(graph: &CheckedSemanticGraphV2) -> Self {
-        Self::of_nodes(&graph.nodes)
-    }
+/// What is retained of `graph`, whose nodes hold operand-slot segments:
+/// the form [`write_operand_slots`] leaves and the bytes are encoded from.
+pub(crate) fn retained_nodes(graph: &CheckedSemanticGraphV2) -> RetainedNodes {
+    retained_nodes_for_nodes(&graph.nodes)
+}
 
-    fn of_nodes(nodes: &[CheckedSemanticNodeV2]) -> Self {
+pub(crate) fn retained_nodes_for_nodes(nodes: &[CheckedSemanticNodeV2]) -> RetainedNodes {
         let function_modes: Vec<_> = nodes
             .iter()
             .filter(|node| {
@@ -12881,11 +12144,7 @@ impl RetainedNodes {
                 )
             })
             .collect();
-        Self {
-            node_count: nodes.len(),
-            function_modes: function_modes.into(),
-        }
-    }
+    fsl_package_base::internal::retained_nodes(nodes.len(), function_modes)
 }
 
 /// Whether `id` holds a segment `holds` matches.
@@ -13852,6 +13111,7 @@ mod location_paths;
 mod original_roots;
 mod source_operation;
 mod use_budget;
+pub use use_budget::UseEmissionBudget;
 
 /// Produce every missing dependency emission before the byte-only reader is
 /// called. Linked emissions are retained verbatim; unlinked packages are

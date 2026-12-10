@@ -370,6 +370,7 @@ const BASE: &[BaseRow] = &[
             "fsl_forms",
             "fsl_semantics",
             "fsl_semantics_value",
+            "fsl_package_base",
             "fsl_package",
             "filament_checked",
             "filament_contract_model",

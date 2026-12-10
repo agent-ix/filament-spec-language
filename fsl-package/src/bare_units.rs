@@ -827,7 +827,7 @@ mod tests {
             },
             root.capability_report(),
             root.diagnostics(),
-            crate::EmitLimits::fixture().canonical(),
+            fsl_package_base::internal::canonical_limits(crate::EmitLimits::fixture()),
         )
         .expect("the real IR writer encodes the selected package");
         let mut evidence = CheckedPackageEvidence::new();

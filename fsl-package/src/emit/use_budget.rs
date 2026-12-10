@@ -7,10 +7,36 @@ use filament_contract_model::{
 use filament_exact::Cancel;
 use fsl_semantics::check::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
 use ix_trace_rs::implements;
+use std::sync::{Arc, Mutex};
 
 use super::use_locations::UseProducerBudget;
 use super::{EmitLimits, EmitRefusal};
-use crate::UseEmissionBudget;
+
+/// The caller-owned use-location budget retained by the package writer.
+pub struct UseEmissionBudget {
+    pub(crate) ledger: filament_contract_model::NativeJoinBudget,
+    pub(crate) cancel: Cancel,
+    pub(crate) first_denial: Option<SourceUseLocus>,
+    pub(crate) prepared_graph: Option<fsl_semantics::check::SourceUseIdentity>,
+    pub(crate) retention_grant: Option<Arc<Mutex<UseEmissionBudget>>>,
+}
+
+impl UseEmissionBudget {
+    #[implements("FR-531-AC-68")]
+    /// Create the caller's original allowance and share its cancellation identity.
+    pub fn new(limits: EmitLimits, cancel: &Cancel) -> Self {
+        Self {
+            ledger: filament_contract_model::NativeJoinBudget::new(
+                limits.use_location_work_units,
+                limits.use_location_storage,
+            ),
+            cancel: cancel.clone(),
+            first_denial: None,
+            prepared_graph: None,
+            retention_grant: None,
+        }
+    }
+}
 
 impl UseEmissionBudget {
     pub(crate) fn cancel(&self) -> Cancel {

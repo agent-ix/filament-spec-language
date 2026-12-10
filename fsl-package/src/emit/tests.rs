@@ -534,7 +534,11 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
             "package": "dependency", "ordinal": 0, "path": ["derived", {"node": 99}]
         }}
     });
-    let bytes = filament_canonical::to_vec(&value, ceiling().canonical()).unwrap();
+    let bytes = filament_canonical::to_vec(
+        &value,
+        fsl_package_base::internal::canonical_limits(ceiling()),
+    )
+    .unwrap();
     assert_eq!(
         operand_entries(&bytes, ceiling()).unwrap(),
         [7, 2, 7].map(CheckedOperandEntry::Node)
@@ -1434,7 +1438,11 @@ fn written_nodes(package: &CheckedPackage) -> Vec<Value> {
     nodes
         .iter()
         .map(|node| {
-            let bytes = filament_canonical::to_vec(node, ceiling().canonical()).unwrap();
+            let bytes = filament_canonical::to_vec(
+                node,
+                fsl_package_base::internal::canonical_limits(ceiling()),
+            )
+            .unwrap();
             serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
         })
         .collect()
@@ -5638,8 +5646,11 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         let mut invalid = forward_raw_wire.clone();
         invalid["semantic_graph"]["nodes"][node_position]["body"]["root_scale"] =
             json!({"numerator": numerator, "denominator": denominator});
-        let bytes = filament_canonical::to_vec(&invalid, ceiling().canonical())
-            .expect("the changed ratio remains canonical JSON");
+        let bytes = filament_canonical::to_vec(
+            &invalid,
+            fsl_package_base::internal::canonical_limits(ceiling()),
+        )
+        .expect("the changed ratio remains canonical JSON");
         let evidence = {
             let mut evidence = CheckedPackageEvidence::new();
             for feature in forward_wire["lock"]["required_features"]
@@ -5689,8 +5700,11 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         ["root_scale"] = json!({"numerator": "999", "denominator": "1"});
     let mutated_cycle_node =
         inconsistent_cycle["semantic_graph"]["nodes"][clock_equivalence_position].clone();
-    let bytes = filament_canonical::to_vec(&inconsistent_cycle, ceiling().canonical())
-        .expect("the inconsistent cycle remains canonical JSON");
+    let bytes = filament_canonical::to_vec(
+        &inconsistent_cycle,
+        fsl_package_base::internal::canonical_limits(ceiling()),
+    )
+    .expect("the inconsistent cycle remains canonical JSON");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in inconsistent_cycle["lock"]["required_features"]
         .as_array()
@@ -5725,8 +5739,11 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         .as_object_mut()
         .expect("the equivalence body object")
         .remove("root_scale");
-    let bytes = filament_canonical::to_vec(&missing, ceiling().canonical())
-        .expect("the body with missing scale is canonical JSON");
+    let bytes = filament_canonical::to_vec(
+        &missing,
+        fsl_package_base::internal::canonical_limits(ceiling()),
+    )
+    .expect("the body with missing scale is canonical JSON");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in reverse_wire["lock"]["required_features"]
         .as_array()

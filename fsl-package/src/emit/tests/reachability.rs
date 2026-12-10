@@ -197,7 +197,7 @@ pub(super) fn lower_package(
                 == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
         .map(|temporal| {
-            crate::emit::TemporalClockSelection::new(
+            crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 crate::emit::tests::temporal_span(&graph, temporal),
                 filament_contract_model::ClockConfiguration::EventPosition {
@@ -216,7 +216,7 @@ pub(super) fn lower_package(
                         == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
                 })
                 .map(|(index, _)| {
-                    crate::emit::TemporalClockSelection::new(
+                    crate::emit::temporal_clock_selection(
                         graph.source().clone(),
                         facts.compensation_span(index).expect("a template span"),
                         filament_contract_model::ClockConfiguration::EventPosition {
@@ -262,7 +262,7 @@ pub(super) fn lower_package(
                         }
                         None => unreachable!("the filter selected a clocked temporal profile"),
                     };
-                    crate::emit::TemporalClockSelection::new(
+                    crate::emit::temporal_clock_selection(
                         graph.source().clone(),
                         facts.await_span(index).expect("an await span"),
                         clock,

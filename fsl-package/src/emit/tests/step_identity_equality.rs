@@ -40,7 +40,7 @@ fn emitted(clause: &str) -> (Emission, Vec<u8>) {
                 == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
         .map(|temporal| {
-            crate::emit::TemporalClockSelection::new(
+            crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 crate::emit::tests::temporal_span(&graph, temporal),
                 filament_contract_model::ClockConfiguration::EventPosition {
@@ -59,7 +59,7 @@ fn emitted(clause: &str) -> (Emission, Vec<u8>) {
                         == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
                 })
                 .map(|(index, _)| {
-                    crate::emit::TemporalClockSelection::new(
+                    crate::emit::temporal_clock_selection(
                         graph.source().clone(),
                         facts.compensation_span(index).expect("a template span"),
                         filament_contract_model::ClockConfiguration::EventPosition {

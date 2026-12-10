@@ -761,15 +761,15 @@ pub(in crate::emit) fn relabel_equality_rows(
         producers,
         by_id,
         synthetics,
-        |row| (&row.checked_node, &row.occurrence),
-        |row| &mut row.occurrence,
+        |row| (row.checked_node(), row.occurrence()),
+        fsl_package_base::internal::equality_producer_occurrence_mut,
     );
     relabel_occurrences(
         facts,
         by_id,
         synthetics,
-        |row| (&row.checked_application, &row.occurrence),
-        |row| &mut row.occurrence,
+        |row| (row.checked_application(), row.occurrence()),
+        fsl_package_base::internal::equality_fact_occurrence_mut,
     );
     let entries: BTreeMap<(&CheckedNodeId, u64), &CheckedSourceMapEntry> = source_map
         .iter()
@@ -778,25 +778,29 @@ pub(in crate::emit) fn relabel_equality_rows(
         .map(|entry| ((&entry.node_id, entry.ordinal), entry))
         .collect();
     for row in producers.iter_mut() {
-        if row.occurrence.role == CheckedOccurrenceRole::Expression {
-            if let Some(entry) = entries.get(&(&row.checked_node, row.occurrence.ordinal)) {
-                row.source_map_entry = (*entry).clone();
+        if row.occurrence().role == CheckedOccurrenceRole::Expression {
+            if let Some(entry) = entries.get(&(row.checked_node(), row.occurrence().ordinal)) {
+                *fsl_package_base::internal::equality_producer_source_map_entry_mut(row) =
+                    (*entry).clone();
             }
         }
-        if row.location.occurrence().ordinal() != row.occurrence.ordinal {
-            row.location = filament_exact::Location::new(
-                row.location.node().clone(),
-                filament_exact::Origin::new(
-                    row.location.occurrence().role().clone(),
-                    row.occurrence.ordinal,
-                ),
-            );
+        if row.location().occurrence().ordinal() != row.occurrence().ordinal {
+            *fsl_package_base::internal::equality_producer_location_mut(row) =
+                filament_exact::Location::new(
+                    row.location().node().clone(),
+                    filament_exact::Origin::new(
+                        row.location().occurrence().role().clone(),
+                        row.occurrence().ordinal,
+                    ),
+                );
         }
     }
     for row in facts.iter_mut() {
-        if row.occurrence.role == CheckedOccurrenceRole::Expression {
-            if let Some(entry) = entries.get(&(&row.checked_application, row.occurrence.ordinal)) {
-                row.source_map_entry = (*entry).clone();
+        if row.occurrence().role == CheckedOccurrenceRole::Expression {
+            if let Some(entry) = entries.get(&(row.checked_application(), row.occurrence().ordinal))
+            {
+                *fsl_package_base::internal::equality_fact_source_map_entry_mut(row) =
+                    (*entry).clone();
             }
         }
     }

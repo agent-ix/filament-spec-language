@@ -26,8 +26,8 @@ use ix_trace_rs::implements;
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_term::{fault, walk_failure};
-use crate::read::wire_graph;
 use crate::protocol_selection::SlotSelectionFailure;
+use crate::read::wire_graph;
 use crate::reader_protocol_projection::{BareWalker, ReaderProtocolProjection, UnsupportedView};
 
 /// The provider's typed failure of a funded table read: the original denial or

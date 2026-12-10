@@ -2,7 +2,7 @@
 //! Shared read and emission limits.
 
 use filament_contract_model::CheckedPackageReadLimits;
-use fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES;
+use fsl_foundation::{Setting, SettingLimits, DEFAULT_I2_READ_STORAGE_BYTES};
 use ix_trace_rs::implements;
 
 /// Every ceiling of one `read_checked_package_v2` call (see the module
@@ -38,6 +38,42 @@ pub struct V2ReadLimits {
     /// Defaults to the published 16 MiB when an outer caller uses
     /// [`Self::bounded`].
     pub read_storage_bytes: u64,
+}
+
+/// FR-255: the one mapping from each field to its setting.
+impl SettingLimits for V2ReadLimits {
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        vec![
+            (
+                Setting::I2InputBytes,
+                u64::try_from(self.artifact_bytes).unwrap_or(u64::MAX),
+            ),
+            (Setting::I2Nodes, self.nodes),
+            (Setting::I2Edges, self.edges),
+            (Setting::I2Occurrences, self.occurrences),
+            (Setting::I2Diagnostics, self.diagnostics),
+            (Setting::I2WorkUnits, self.work),
+            (Setting::I2NativeJoinStorage, self.storage),
+            (Setting::I2ReadStorageBytes, self.read_storage_bytes),
+        ]
+    }
+
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        match setting {
+            Setting::I2InputBytes => {
+                self.artifact_bytes = usize::try_from(bound).unwrap_or(usize::MAX)
+            }
+            Setting::I2Nodes => self.nodes = bound,
+            Setting::I2Edges => self.edges = bound,
+            Setting::I2Occurrences => self.occurrences = bound,
+            Setting::I2Diagnostics => self.diagnostics = bound,
+            Setting::I2WorkUnits => self.work = bound,
+            Setting::I2NativeJoinStorage => self.storage = bound,
+            Setting::I2ReadStorageBytes => self.read_storage_bytes = bound,
+            _ => return false,
+        }
+        true
+    }
 }
 
 /// The finite work and logical-storage ceilings of one pass of native

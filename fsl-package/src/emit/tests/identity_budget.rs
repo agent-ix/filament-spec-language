@@ -902,9 +902,7 @@ fn sparse_producer_input_selection_keeps_its_retained_field_index() {
 #[trace("TC-1331", "FR-531-AC-31", "FR-531-AC-33")]
 #[test]
 fn source_witness_supplier_retains_compact_denials_without_allocating() {
-    use crate::read::{
-        EvaluationWitnessSupplier, SourceWitnessSupplier, WitnessSupplyFailure,
-    };
+    use crate::read::{EvaluationWitnessSupplier, SourceWitnessSupplier, WitnessSupplyFailure};
     let (emission, package) = fixture();
     let supplier = SourceWitnessSupplier::new(&emission);
     let _ = allocation_counter::measure(|| {});

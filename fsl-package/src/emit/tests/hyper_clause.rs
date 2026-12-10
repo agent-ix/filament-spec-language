@@ -128,7 +128,7 @@ fn compile_as_with_event_clock(unit: &str, source_identity: &str) -> Compiled {
         })
         .flat_map(|(clause, facts)| {
             clause.quantifiers().iter().map(|quantifier| {
-                let mut selection = crate::emit::TemporalClockSelection::new(
+                let mut selection = crate::emit::temporal_clock_selection(
                     graph.source().clone(),
                     facts.span(),
                     filament_contract_model::ClockConfiguration::EventPosition {
@@ -240,7 +240,7 @@ fn emit_finite_with_clock<'a>(
         .finite_hyper_clauses()
         .iter()
         .map(|clause| {
-            crate::emit::TemporalClockSelection::new(
+            crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 clause.span(),
                 clock.clone(),
@@ -923,7 +923,7 @@ fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
                 == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
         .map(|temporal| {
-            crate::emit::TemporalClockSelection::new(
+            crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 crate::emit::tests::temporal_span(&graph, temporal),
                 filament_contract_model::ClockConfiguration::EventPosition {
@@ -943,7 +943,7 @@ fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
             })
             .flat_map(|(hyper, facts)| {
                 hyper.quantifiers().iter().map(|quantifier| {
-                    let mut selection = crate::emit::TemporalClockSelection::new(
+                    let mut selection = crate::emit::temporal_clock_selection(
                         graph.source().clone(),
                         facts.span(),
                         filament_contract_model::ClockConfiguration::EventPosition {
@@ -2053,7 +2053,7 @@ fn a_substituted_hyper_clause_definition_identity_refuses_at_the_definition_fiel
         .quantifiers()
         .iter()
         .map(|quantifier| {
-            let mut selection = TemporalClockSelection::new(
+            let mut selection = crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 span,
                 filament_contract_model::ClockConfiguration::EventPosition {

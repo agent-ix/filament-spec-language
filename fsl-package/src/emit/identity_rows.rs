@@ -13,39 +13,50 @@ use crate::{IdentityFileRefusal, NativeRowError, ReadIdentityRows};
 
 use super::{CheckedSemanticNodeV2, Emission};
 
-impl Emission {
-    /// Derive producer membership again after every final carry/rekey. These
-    /// flags avoid allocating structural comparisons in the budgeted adapter;
-    /// they do not replace the subsequent native validation of the rows.
-    pub(super) fn with_identity_row_selection(mut self, nodes: &[CheckedSemanticNodeV2]) -> Self {
-        self.identity_row_selection.declarations =
-            self.selected_exact_declaration_rows
+/// Derive producer membership again after every final carry/rekey. These
+/// flags avoid allocating structural comparisons in the budgeted adapter;
+/// they do not replace the subsequent native validation of the rows.
+pub(super) fn with_identity_row_selection(
+    mut emission: Emission,
+    nodes: &[CheckedSemanticNodeV2],
+) -> Emission {
+    let declarations = emission
+        .selected_exact_declaration_rows()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| {
+            nodes
                 .iter()
-                .enumerate()
-                .filter_map(|(index, row)| {
-                    nodes.iter().any(|node| {
-                fsl_semantics::model::intake::selected_exact_declaration_row_matches_node(row, node)
-            }).then_some(index)
+                .any(|node| {
+                    fsl_semantics::model::intake::selected_exact_declaration_row_matches_node(
+                        row, node,
+                    )
                 })
-                .collect();
-        self.identity_row_selection.fields = self
-            .selected_exact_field_rows
-            .iter()
-            .enumerate()
-            .filter_map(|(index, row)| {
-                nodes
-                    .iter()
-                    .any(|node| {
-                        fsl_semantics::model::intake::selected_exact_field_row_matches_node(
-                            row, node,
-                        )
-                    })
-                    .then_some(index)
-            })
-            .collect();
-        self
-    }
+                .then_some(index)
+        })
+        .collect();
+    let fields = emission
+        .selected_exact_field_rows()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| {
+            nodes
+                .iter()
+                .any(|node| {
+                    fsl_semantics::model::intake::selected_exact_field_row_matches_node(row, node)
+                })
+                .then_some(index)
+        })
+        .collect();
+    fsl_package_base::internal::set_emission_identity_selection(
+        &mut emission,
+        declarations,
+        fields,
+    );
+    emission
+}
 
+impl Emission {
     pub(super) fn materialize_identity_rows(
         &self,
         package: &filament_contract_model::CheckedPackageV2,
@@ -68,17 +79,15 @@ impl Emission {
         budget: &mut NativeJoinBudget,
     ) -> Result<(Vec<SelectedExactDeclarationRow>, Vec<SelectedExactFieldRow>), IdentityFileRefusal>
     {
+        let (declaration_indexes, field_indexes) =
+            fsl_package_base::internal::emission_identity_selection(self);
         let locus = charge::start(budget, "identity_rows")?;
         // The native reader peeks at its owned input iterator. Build that
         // input only after accounting for each producer-owned copy.
-        charge::items(
-            budget,
-            locus,
-            self.identity_row_selection.declarations.len(),
-        )?;
-        let mut declarations = Vec::with_capacity(self.identity_row_selection.declarations.len());
-        for &index in &self.identity_row_selection.declarations {
-            let row = &self.selected_exact_declaration_rows[index];
+        charge::items(budget, locus, declaration_indexes.len())?;
+        let mut declarations = Vec::with_capacity(declaration_indexes.len());
+        for &index in declaration_indexes {
+            let row = &self.selected_exact_declaration_rows()[index];
             let locus = NativeJoinLocus {
                 source: NativeJoinLocusSource::AdapterRow(index),
                 form: "identity_declaration_input",
@@ -87,10 +96,10 @@ impl Emission {
             declaration(budget, locus, row)?;
             declarations.push(row.clone());
         }
-        charge::items(budget, locus, self.identity_row_selection.fields.len())?;
-        let mut fields = Vec::with_capacity(self.identity_row_selection.fields.len());
-        for &index in &self.identity_row_selection.fields {
-            let row = &self.selected_exact_field_rows[index];
+        charge::items(budget, locus, field_indexes.len())?;
+        let mut fields = Vec::with_capacity(field_indexes.len());
+        for &index in field_indexes {
+            let row = &self.selected_exact_field_rows()[index];
             let locus = adapter_locus(index, "identity_field_input");
             charge::work(budget, locus, 1)?;
             field(budget, locus, row)?;
@@ -128,16 +137,16 @@ impl Emission {
             fields.push(row.clone());
         }
         let locus = package_locus("identity_record_output");
-        charge::items(budget, locus, self.selected_source_record_rows.len())?;
-        let mut records = Vec::with_capacity(self.selected_source_record_rows.len());
-        for (index, row) in self.selected_source_record_rows.iter().enumerate() {
+        charge::items(budget, locus, self.selected_source_record_rows().len())?;
+        let mut records = Vec::with_capacity(self.selected_source_record_rows().len());
+        for (index, row) in self.selected_source_record_rows().iter().enumerate() {
             let locus = adapter_locus(index, "identity_record_output");
             records.push(copy_source_record(row, budget, locus)?);
         }
         let locus = package_locus("identity_tuple_output");
-        charge::items(budget, locus, self.selected_source_tuple_rows.len())?;
-        let mut tuples = Vec::with_capacity(self.selected_source_tuple_rows.len());
-        for (index, row) in self.selected_source_tuple_rows.iter().enumerate() {
+        charge::items(budget, locus, self.selected_source_tuple_rows().len())?;
+        let mut tuples = Vec::with_capacity(self.selected_source_tuple_rows().len());
+        for (index, row) in self.selected_source_tuple_rows().iter().enumerate() {
             let locus = adapter_locus(index, "identity_tuple_output");
             charge::work(budget, locus, 1)?;
             charge::node(budget, locus, &row.structural_node)?;
@@ -166,19 +175,19 @@ impl Emission {
             tuples.push(row.clone());
         }
         let locus = package_locus("identity_union_output");
-        charge::items(budget, locus, self.selected_source_union_rows.len())?;
-        let mut unions = Vec::with_capacity(self.selected_source_union_rows.len());
-        for (index, row) in self.selected_source_union_rows.iter().enumerate() {
+        charge::items(budget, locus, self.selected_source_union_rows().len())?;
+        let mut unions = Vec::with_capacity(self.selected_source_union_rows().len());
+        for (index, row) in self.selected_source_union_rows().iter().enumerate() {
             let locus = adapter_locus(index, "identity_union_output");
             unions.push(copy_source_union(row, budget, locus)?);
         }
         let locus = package_locus("identity_object_output");
-        charge::items(budget, locus, self.selected_source_object_rows.len())?;
-        let mut objects = Vec::with_capacity(self.selected_source_object_rows.len());
+        charge::items(budget, locus, self.selected_source_object_rows().len())?;
+        let mut objects = Vec::with_capacity(self.selected_source_object_rows().len());
         let mut source_object_member_facts =
-            Vec::with_capacity(self.source_object_member_facts.len());
-        charge::items(budget, locus, self.source_object_member_facts.len())?;
-        for (index, facts) in self.source_object_member_facts.iter().enumerate() {
+            Vec::with_capacity(self.source_object_member_facts().len());
+        charge::items(budget, locus, self.source_object_member_facts().len())?;
+        for (index, facts) in self.source_object_member_facts().iter().enumerate() {
             let locus = adapter_locus(index, "identity_object_member_output");
             charge::items(budget, locus, facts.len())?;
             source_object_member_facts.push(
@@ -196,9 +205,10 @@ impl Emission {
                     .collect::<Result<Vec<_>, NativeRowError>>()?,
             );
         }
-        let mut source_object_operations = Vec::with_capacity(self.source_object_operations.len());
-        charge::items(budget, locus, self.source_object_operations.len())?;
-        for (index, own) in self.source_object_operations.iter().enumerate() {
+        let mut source_object_operations =
+            Vec::with_capacity(self.source_object_operations().len());
+        charge::items(budget, locus, self.source_object_operations().len())?;
+        for (index, own) in self.source_object_operations().iter().enumerate() {
             let locus = adapter_locus(index, "identity_object_operation_output");
             charge::items(budget, locus, own.len())?;
             source_object_operations.push(
@@ -211,7 +221,7 @@ impl Emission {
                     .collect::<Result<Vec<_>, NativeRowError>>()?,
             );
         }
-        for (index, row) in self.selected_source_object_rows.iter().enumerate() {
+        for (index, row) in self.selected_source_object_rows().iter().enumerate() {
             objects.push(copy_source_object(
                 row,
                 budget,
@@ -219,9 +229,9 @@ impl Emission {
             )?);
         }
         let locus = package_locus("identity_operation_output");
-        charge::items(budget, locus, self.selected_source_operation_rows.len())?;
-        let mut operations = Vec::with_capacity(self.selected_source_operation_rows.len());
-        for (index, row) in self.selected_source_operation_rows.iter().enumerate() {
+        charge::items(budget, locus, self.selected_source_operation_rows().len())?;
+        let mut operations = Vec::with_capacity(self.selected_source_operation_rows().len());
+        for (index, row) in self.selected_source_operation_rows().iter().enumerate() {
             operations.push(copy_source_operation(
                 row,
                 budget,
@@ -237,17 +247,21 @@ impl Emission {
         charge::items(
             budget,
             locus,
-            self.selected_model_enum_declaration_rows.len(),
+            self.selected_model_enum_declaration_rows().len(),
         )?;
-        for (index, row) in self.selected_model_enum_declaration_rows.iter().enumerate() {
+        for (index, row) in self
+            .selected_model_enum_declaration_rows()
+            .iter()
+            .enumerate()
+        {
             let locus = adapter_locus(index, "identity_model_enum_declaration_output");
             charge::work(budget, locus, 1)?;
             charge::node(budget, locus, &row.structural_node)?;
             charge::text(budget, locus, &row.selected_document)?;
             charge::text(budget, locus, &row.original_identity)?;
         }
-        charge::items(budget, locus, self.selected_model_enum_member_rows.len())?;
-        for (index, row) in self.selected_model_enum_member_rows.iter().enumerate() {
+        charge::items(budget, locus, self.selected_model_enum_member_rows().len())?;
+        for (index, row) in self.selected_model_enum_member_rows().iter().enumerate() {
             let locus = adapter_locus(index, "identity_model_enum_member_output");
             charge::work(budget, locus, 1)?;
             charge::node(budget, locus, &row.structural_node)?;
@@ -259,8 +273,8 @@ impl Emission {
         }
         let model_enum_shapes = self.selected_ir_model_enum_shape_rows(budget)?;
         let locus = package_locus("identity_model_union_output");
-        charge::items(budget, locus, self.selected_model_union_rows.len())?;
-        for (index, row) in self.selected_model_union_rows.iter().enumerate() {
+        charge::items(budget, locus, self.selected_model_union_rows().len())?;
+        for (index, row) in self.selected_model_union_rows().iter().enumerate() {
             model_union(
                 budget,
                 adapter_locus(index, "identity_model_union_output"),
@@ -268,8 +282,8 @@ impl Emission {
             )?;
         }
         let locus = package_locus("identity_model_tuple_output");
-        charge::items(budget, locus, self.selected_tuple_declaration_rows.len())?;
-        for (index, row) in self.selected_tuple_declaration_rows.iter().enumerate() {
+        charge::items(budget, locus, self.selected_tuple_declaration_rows().len())?;
+        for (index, row) in self.selected_tuple_declaration_rows().iter().enumerate() {
             let locus = adapter_locus(index, "identity_model_tuple_output");
             charge::work(budget, locus, 1)?;
             charge::node(budget, locus, &row.structural_node)?;
@@ -288,7 +302,7 @@ impl Emission {
                 }
             }
         }
-        let model_tuples = self.selected_tuple_declaration_rows.clone();
+        let model_tuples = self.selected_tuple_declaration_rows().clone();
         Ok(ReadIdentityRows::of_rows_with_source_rows(
             package,
             declarations,
@@ -303,12 +317,12 @@ impl Emission {
         .with_source_tuples(tuples)
         .with_source_enums(self.selected_source_enum_rows(budget)?)
         .with_model_enums(
-            self.selected_model_enum_declaration_rows.clone(),
-            self.selected_model_enum_member_rows.clone(),
+            self.selected_model_enum_declaration_rows().clone(),
+            self.selected_model_enum_member_rows().clone(),
             model_enum_shapes,
         )
         .with_model_tuples(model_tuples)
-        .with_model_unions(self.selected_model_union_rows.clone()))
+        .with_model_unions(self.selected_model_union_rows().clone()))
     }
 }
 

@@ -545,7 +545,7 @@ fn clock_configurations(recording: &mut Recording) {
     let [temporal] = graph.temporal_clauses() else {
         panic!("one clause");
     };
-    let selections = [crate::emit::TemporalClockSelection::new(
+    let selections = [crate::emit::temporal_clock_selection(
         graph.source().clone(),
         crate::emit::tests::temporal_span(&graph, temporal),
         timed,

@@ -568,7 +568,11 @@ fn rewarded(declarations: &[&str]) -> (Vec<u8>, Emission) {
 pub(super) fn read_wire_over(wire: &Value, document: Option<&[u8]>) -> Read {
     let mut edited = wire.clone();
     crate::wire_id::write_operand_rows(&mut edited);
-    let bytes = filament_canonical::to_vec(&edited, ceiling().canonical()).expect("canonical");
+    let bytes = filament_canonical::to_vec(
+        &edited,
+        fsl_package_base::internal::canonical_limits(ceiling()),
+    )
+    .expect("canonical");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in edited["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());

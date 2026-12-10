@@ -5,8 +5,8 @@
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::read::{read_checked_package_v2, TimedModelNodes};
 use crate::emit::timed_models_of;
+use crate::read::{read_checked_package_v2, TimedModelNodes};
 use filament_contract_model::CheckedPackageEvidence;
 use filament_semantic_value::checking::CheckMode;
 
