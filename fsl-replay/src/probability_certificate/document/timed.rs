@@ -3392,7 +3392,6 @@ fn window_written<'a>(
 }
 
 #[cfg(test)]
-#[path = "timed/window_written_tests.rs"]
 mod window_written_tests;
 
 /// Whether the formula is a plain form: one `eventually`, `always` or
