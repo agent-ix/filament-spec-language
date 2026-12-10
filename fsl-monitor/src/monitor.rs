@@ -640,7 +640,7 @@ impl Runs<'_> {
     /// The temporal clause named `name`, when the package declares it.
     fn node(&self, name: &str) -> Option<&CheckedTemporalClauseNode> {
         self.package
-            .checked()
+            .graph()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause().name() == name)
@@ -753,7 +753,7 @@ impl Runs<'_> {
     /// earlier clause's verdict never hides an admission failure.
     #[implements("FR-641-AC-9")]
     fn admit_positions(&self, input: &TraceInput) -> Result<(), Failure> {
-        let graph = self.package.checker_record();
+        let graph = self.package.graph();
         for clause in &self.request.clauses {
             // A clause the package does not declare admits nothing here: its
             // run reports the missing name.
