@@ -172,16 +172,16 @@ pub(super) fn clock_time_unit(clock: &fsl_package::ClockConfiguration) -> Option
 #[ix_trace_rs::string_edge]
 fn package_declares_unit(package: &CheckedPackageV2, unit: &str) -> bool {
     package.resolved_graph().nodes.iter().any(|node| {
-        package.node_kind(&node.node_id)
+        // The name filter runs first: `node_kind` searches the graph by id.
+        node.declaration.as_ref().is_some_and(|declaration| {
+            declaration
+                .qualified_name
+                .last()
+                .is_some_and(|last| last.as_ref() == unit)
+        }) && package.node_kind(&node.node_id)
             == Some(CheckedNodeKind::ScalarType(
                 fsl_package::contract_model::ScalarTypeForm::Unit,
             ))
-            && node.declaration.as_ref().is_some_and(|declaration| {
-                declaration
-                    .qualified_name
-                    .last()
-                    .is_some_and(|last| last.as_ref() == unit)
-            })
     })
 }
 

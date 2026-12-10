@@ -358,14 +358,14 @@ pub trait AnalysisView: sealed::Sealed {
     fn value_function(&self, name: &str) -> Option<ValueFunction> {
         use filament_contract_model::CheckedOccurrenceRole;
         let mut found = self.package().resolved_graph().nodes.iter().filter(|node| {
-            self.package().node_kind(&node.node_id)
+            // The name filter runs first: `node_kind` searches the graph by id.
+            node.declaration.as_ref().is_some_and(|declared| {
+                let qualified: Vec<&str> =
+                    declared.qualified_name.iter().map(AsRef::as_ref).collect();
+                qualified_name_matches(&qualified, name)
+            }) && self.package().node_kind(&node.node_id)
                 == Some(CheckedNodeKind::Function(FunctionForm::PureFunction))
                 && !is_clause_function(node)
-                && node.declaration.as_ref().is_some_and(|declared| {
-                    let qualified: Vec<&str> =
-                        declared.qualified_name.iter().map(AsRef::as_ref).collect();
-                    qualified_name_matches(&qualified, name)
-                })
         });
         let node = found.next()?;
         if found.next().is_some() {

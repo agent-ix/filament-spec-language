@@ -2325,14 +2325,15 @@ impl<'wire> BareWalker<'wire> {
     fn selected_function(&self, function: FunctionSelector<'_>) -> Option<&CheckedSemanticNodeV2> {
         match function {
             FunctionSelector::Name(name) => self.index.nodes.values().copied().find(|node| {
-                has_kind(
+                // The name filter runs first: `has_kind` searches the graph by id.
+                node.declaration.as_ref().is_some_and(|declaration| {
+                    declaration.qualified_name.len() == 1
+                        && declaration.qualified_name[0].as_ref() == name
+                }) && has_kind(
                     self.index.admitted,
                     node,
                     CheckedNodeKind::Function(FunctionForm::PureFunction),
-                ) && node.declaration.as_ref().is_some_and(|declaration| {
-                    declaration.qualified_name.len() == 1
-                        && declaration.qualified_name[0].as_ref() == name
-                })
+                )
             }),
             FunctionSelector::Node(key) => self
                 .index
@@ -4061,6 +4062,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             occurrence,
             captured_body: false,
             selected_region: None,
+            // Unmetered on the preparation route too, as `has_kind` is: a kind
+            // test charged nothing before it read Contract IR's kind table, and
+            // the metered `Self::node_kind` would add a per-node charge.
             body_walk_node: reader_body_walk_node(self.admitted().node_kind(&node.node_id)),
             key: Some(key),
             owner: self.owner,
