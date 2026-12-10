@@ -839,13 +839,7 @@ fn apply_argument(
     }
 
     if let Some(visitor) = walk.diagnostic_recommendation_visitor {
-        let argument_origins = argument_origins.ok_or_else(|| stop(BROKEN))?;
-        visitor(super::walk::DiagnosticRecommendation {
-            population: &row.population,
-            receiver: &row.reference,
-            arguments: &args,
-            argument_origins,
-        })?;
+        visitor(super::walk::DiagnosticRecommendation)?;
         return Ok(());
     }
 
@@ -3575,16 +3569,12 @@ impl Run<'_, '_, '_> {
                 Conjunction::True => {
                     if let Some(visitor) = self.walk.diagnostic_outcome_visitor {
                         visitor(super::walk::DiagnosticOutcome {
-                            population: &self.row.population,
                             receiver: &self.row.reference,
                             arguments: self.args,
-                            argument_origins: self.argument_origins.ok_or_else(|| stop(BROKEN))?,
                             state: &candidate,
-                            post_observation: evidence.as_ref().ok_or_else(|| stop(BROKEN))?,
                             result: result.as_ref(),
                             result_origins: result_origins.as_ref(),
                             transition: self.transition,
-                            effect: &effect,
                         })?;
                         continue;
                     }

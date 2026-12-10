@@ -281,34 +281,24 @@ type SelectedCache<'s> = RefCell<BTreeMap<EffectiveId, BTreeMap<DeclarationKey, 
 
 /// The actual typed call accepted by the original recommendations-only
 /// precondition branch, before any result or post-state is generated.
-pub(crate) struct DiagnosticRecommendation<'call> {
-    pub(crate) population: &'call DeclarationKey,
-    pub(crate) receiver: &'call ObjectReference,
-    pub(crate) arguments: &'call [(String, Value)],
-    pub(crate) argument_origins: &'call [ReferenceOrigins],
+pub(crate) struct DiagnosticRecommendation;
 }
 
 /// Consume an original accepted call while its native frame remains borrowed.
 /// The caller funds any actual retained data before promoting those originals.
 pub(crate) type DiagnosticRecommendationVisitor<'visitor> =
-    dyn for<'call> Fn(DiagnosticRecommendation<'call>) -> Result<(), ExpansionStop> + 'visitor;
+    dyn Fn(DiagnosticRecommendation) -> Result<(), ExpansionStop> + 'visitor;
 
 /// Borrowed native data after the selected postconditions hold, before a
 /// successor or result text is allocated. The actual row retains population
 /// authority without a receiver-value or membership inference.
 pub(crate) struct DiagnosticOutcome<'o> {
-    pub(crate) population: &'o DeclarationKey,
     pub(crate) receiver: &'o ObjectReference,
     pub(crate) arguments: &'o [(String, Value)],
-    pub(crate) argument_origins: &'o [ReferenceOrigins],
     pub(crate) state: &'o ModelState,
-    pub(crate) post_observation: &'o Observation,
     pub(crate) result: Option<&'o Value>,
     pub(crate) result_origins: Option<&'o ReferenceOrigins>,
     pub(crate) transition: &'o ModelTransition,
-    /// Native effect metadata before any result text is materialized.
-    /// The current typed result is supplied separately above.
-    pub(crate) effect: &'o super::StepEffect,
 }
 
 /// Consume one borrowed native outcome. The caller admits any retained data
@@ -1008,14 +998,6 @@ impl<'s, 'a> Walk<'s, 'a> {
     }
 
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    pub(super) fn copied_population_choice(
-        &self,
-        population: &filament_exact::NodeKey,
-    ) -> Result<filament_exact::NodeKey, ExpansionStop> {
-        copied_population_choice(self.system, population)
-    }
-
-    #[implements("FR-226-AC-9", "FR-226-AC-13")]
     pub(super) fn diagnostic_reference_choices(
         &self,
     ) -> Result<(Vec<ObjectReference>, Vec<filament_exact::NodeKey>), ExpansionStop> {
@@ -1117,21 +1099,6 @@ impl<'s, 'a> Walk<'s, 'a> {
     #[implements("FR-226-AC-13")]
     pub(super) fn record_scalar_stop(&self, cause: fsl_foundation::budget::DiagnosticStop) {
         record_scalar_stop(self.system, self.diagnostic_stop, cause)
-    }
-
-    #[implements("FR-226-AC-13")]
-    pub(super) fn construct_native_value(
-        &self,
-        build: &mut impl FnMut(
-            &mut super::domain::values::Values<'_>,
-        ) -> Result<Option<Value>, super::ModelKeyExpansionError>,
-    ) -> Result<Option<Value>, ExpansionStop> {
-        construct_native_value(
-            self.system,
-            self.diagnostic_value_constructor
-                .ok_or_else(|| stop(BROKEN))?,
-            build,
-        )
     }
 
     #[implements("FR-226-AC-13")]

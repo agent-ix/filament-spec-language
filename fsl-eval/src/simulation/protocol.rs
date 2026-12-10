@@ -2955,21 +2955,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         }
     }
 
-    /// Borrow the actual native selected-over reference and its ORIGINAL P.
-    /// No legacy iterator/nth, clone, type/name lookup, reference equality or
-    /// observed-population membership inference occurs on this consumer path.
-    #[implements("FR-125-AC-9")]
-    pub(crate) fn selected_diagnostic_over(
-        &self,
-    ) -> Result<Option<(&filament_checked::key::DeclarationKey, &ObjectReference)>, ProtocolRefusal>
-    {
-        preparation::selected_diagnostic_over(
-            &self.model,
-            &self.over_values,
-            self.selected_over_population,
-        )
-    }
-
     /// The checked protocol clause.
     pub fn protocol(&self) -> &'a CheckedProtocol {
         self.protocol
