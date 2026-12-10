@@ -987,9 +987,9 @@ impl<'a> CheckedPlanReader<'a> {
                 ) => Ok(Evaluated::Undefined),
                 filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Incomplete(cause),
-                ) => Err(RuleStop::FamilyIncomplete(
+                ) => Err(RuleStop::FamilyIncomplete(Box::new(
                     fsl_eval::semantic_incomplete::snapshot(cause),
-                )),
+                ))),
                 filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Refused(_),
                 ) => {
@@ -1735,7 +1735,7 @@ impl PlanRules for CheckedPlanReader<'_> {
             fsl_semantics::source::TimeSourceKind::Dense => {
                 let current = self
                     .timed_state_of_prefix(prefix)
-                    .map_err(RuleStop::NativeConstruction)?;
+                    .map_err(|stop| RuleStop::NativeConstruction(Box::new(stop)))?;
                 let Some(current) = current else {
                     self.fault
                         .get_or_insert_with(|| "a timed plan prefix cannot be replayed".to_owned());

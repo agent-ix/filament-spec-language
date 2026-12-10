@@ -515,7 +515,7 @@ impl PlanView<'_> {
 #[derive(Debug)]
 pub enum RuleStop {
     /// The original native model constructor stopped before a state existed.
-    NativeConstruction(ExpansionStop),
+    NativeConstruction(Box<ExpansionStop>),
     /// The evaluation meter denied a charge (`accounting.<counter>`).
     Accounting {
         /// The counter, e.g. `work_units`.
@@ -531,7 +531,7 @@ pub enum RuleStop {
     /// The run was cancelled.
     Cancelled(CancelCause),
     /// A semantic family stopped independently of the meter.
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original semantic cause retained in its native conjunction table.
     RetainedFamilyIncomplete(RetainedPlanSemanticIncomplete),
     /// Meter denied bytes while retaining semantic-incomplete projection fields.

@@ -46,6 +46,9 @@ impl ExactProbBuildRecord {
 ///
 /// Returns the original physical native construction failure before publishing
 /// a terminal record; a configured limit keeps its existing settlement rule.
+// Keep the original issue intact so allocation locations and native outcomes
+// survive this settlement boundary without cloning or reshaping them.
+#[allow(clippy::result_large_err)]
 #[implements("FSpec-FR-331-AC-74", "FR-203-AC-2")]
 pub fn settle_exact_prob_build_issue(
     issue: ExactProbBuildIssue,
@@ -146,6 +149,7 @@ pub fn settle_exact_prob_build_issue(
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
 
 #[implements("FR-203-AC-2", "FR-090-AC-27")]
+#[allow(clippy::result_large_err)]
 fn predicate_shared(
     outcome: Arc<ClauseOutcome>,
     incomplete: impl Fn(ModelCheckLimit, u64) -> ExactProbBuildRecord,
@@ -185,6 +189,7 @@ fn predicate_shared(
 }
 
 #[implements("FR-203-AC-2", "FR-090-AC-27")]
+#[allow(clippy::result_large_err)]
 fn predicate(
     outcome: ClauseOutcome,
     incomplete: impl Fn(ModelCheckLimit, u64) -> ExactProbBuildRecord,
@@ -220,9 +225,9 @@ fn predicate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_eval::simulation::ExpansionStop;
     use filament_exact::{CancelCause, Integer, IntegerInterval, ScalarLimits};
     use fsl_eval::simulation::model::ExpansionLimits;
+    use fsl_eval::simulation::ExpansionStop;
     use ix_trace_rs::trace;
 
     #[trace("FR-090-AC-27", "FR-203-AC-2")]

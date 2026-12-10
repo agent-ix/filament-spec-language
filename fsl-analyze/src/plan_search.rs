@@ -111,7 +111,7 @@ pub enum PlanStatus {
 #[derive(Debug)]
 pub enum PlanStopCause {
     /// An original native failure prevented the next evaluation or model state.
-    NativeFailure(PlanSearchError),
+    NativeFailure(Box<PlanSearchError>),
     /// The requested policy set contains a policy with no admitted instance.
     Inconclusive(Box<fsl_replay::InconclusiveCause>),
     /// A planner limit or an evaluation-meter counter denied a charge.
@@ -156,7 +156,7 @@ pub enum PlanStopCause {
         state: Vec<u8>,
     },
     /// A family-specific semantic result stopped an evaluation.
-    FamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original semantic cause retained in its native conjunction table.
     RetainedFamilySemanticIncomplete(RetainedPlanSemanticIncomplete),
     /// The evaluation meter denied a funded semantic-incomplete projection.
@@ -169,7 +169,7 @@ impl PlanStopCause {
     pub(crate) fn from_family_incomplete(
         cause: fsl_foundation::semantic_incomplete::SemanticIncomplete,
     ) -> Self {
-        Self::FamilySemanticIncomplete(cause)
+        Self::FamilySemanticIncomplete(Box::new(cause))
     }
 }
 
@@ -299,7 +299,7 @@ pub enum PlanSearchError {
     Output(#[from] fsl_replay::CauseCodecError),
     /// The original native clause failed, retaining its request and point.
     #[error("native clause evaluation failed: {0:?}")]
-    NativeEvaluation(fsl_eval::simulation::model::ClauseOutcome),
+    NativeEvaluation(Box<fsl_eval::simulation::model::ClauseOutcome>),
     /// The original native failure retained in its conjunction table.
     #[error("native clause evaluation failed: {0:?}")]
     RetainedNativeEvaluation(SharedClauseOutcome),
@@ -317,7 +317,7 @@ pub enum PlanSearchError {
     TransitionKey,
     /// Native expansion broke an invariant of the model system.
     #[error("native model expansion failed: {}/{}", .0.cause.code(), .0.cause.cause())]
-    Expansion(ExpansionStop),
+    Expansion(Box<ExpansionStop>),
     /// The independent checker could not read the checked-package request.
     #[error("plan certificate checker input failed: {0}")]
     CertificateCheckerInput(String),
@@ -336,11 +336,25 @@ pub enum PlanSearchError {
     /// An evaluation the replay asked for was stopped by the meter or a
     /// cancellation. Never a method failure: the run settles `incomplete`.
     #[error("plan replay was stopped: {0:?}")]
-    RuleStopped(RuleStop),
+    RuleStopped(Box<RuleStop>),
     /// A plan passes through a state whose invariant cannot be decided: it
     /// is not admissible evidence, and the run settles `incomplete`.
     #[error("plan replay reached a state whose invariant `{0}` is undetermined")]
     InvariantUndetermined(String),
+}
+
+impl PlanSearchError {
+    fn expansion(stop: ExpansionStop) -> Self {
+        Self::Expansion(Box::new(stop))
+    }
+
+    fn native_evaluation(outcome: fsl_eval::simulation::model::ClauseOutcome) -> Self {
+        Self::NativeEvaluation(Box::new(outcome))
+    }
+
+    fn rule_stopped(stop: RuleStop) -> Self {
+        Self::RuleStopped(Box::new(stop))
+    }
 }
 
 /// A search node's identity (FSpec FR-801 "Search nodes").
@@ -503,7 +517,7 @@ impl From<RuleStop> for Stop {
 pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
         RuleStop::NativeConstruction(stop) => {
-            PlanStopCause::NativeFailure(PlanSearchError::Expansion(stop))
+            PlanStopCause::NativeFailure(Box::new(PlanSearchError::expansion(*stop)))
         }
         RuleStop::Accounting { counter, value } => PlanStopCause::LimitReached {
             limit: counter,
@@ -518,7 +532,7 @@ pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
                 .to_owned(),
         },
         RuleStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
-        RuleStop::FamilyIncomplete(cause) => PlanStopCause::from_family_incomplete(cause),
+        RuleStop::FamilyIncomplete(cause) => PlanStopCause::from_family_incomplete(*cause),
         RuleStop::RetainedFamilyIncomplete(source) => {
             PlanStopCause::RetainedFamilySemanticIncomplete(source)
         }
@@ -530,14 +544,14 @@ fn checker_stop_cause(stop: fsl_replay::PlanCertificateCheckStop) -> PlanStopCau
     use fsl_replay::{PlanCertificateCheckFailure as Failure, PlanCertificateCheckStop as Stop};
 
     match stop {
-        Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(match *failure {
-            Failure::Expansion(stop) => PlanSearchError::Expansion(stop),
-            Failure::NativeEvaluation(outcome) => PlanSearchError::NativeEvaluation(*outcome),
+        Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
+            Failure::Expansion(stop) => PlanSearchError::expansion(stop),
+            Failure::NativeEvaluation(outcome) => PlanSearchError::native_evaluation(*outcome),
             Failure::RetainedNativeEvaluation(outcome) => {
                 PlanSearchError::RetainedNativeEvaluation(outcome)
             }
             Failure::CheckerInput(message) => PlanSearchError::CertificateCheckerInput(message),
-        }),
+        })),
         Stop::LimitReached {
             limit,
             value,
@@ -554,13 +568,13 @@ fn checker_stop_cause(stop: fsl_replay::PlanCertificateCheckStop) -> PlanStopCau
         Stop::InvariantUndetermined { invariant, state } => {
             PlanStopCause::InvariantUndetermined { invariant, state }
         }
-        Stop::FamilySemanticIncomplete(cause) => PlanStopCause::FamilySemanticIncomplete(*cause),
+        Stop::FamilySemanticIncomplete(cause) => PlanStopCause::FamilySemanticIncomplete(cause),
         Stop::RetainedFamilySemanticIncomplete(source) => {
             match RetainedPlanSemanticIncomplete::new(source) {
                 Ok(retained) => PlanStopCause::RetainedFamilySemanticIncomplete(retained),
-                Err(source) => {
-                    PlanStopCause::NativeFailure(PlanSearchError::RetainedNativeEvaluation(source))
-                }
+                Err(source) => PlanStopCause::NativeFailure(Box::new(
+                    PlanSearchError::RetainedNativeEvaluation(source),
+                )),
             }
         }
     }
@@ -604,7 +618,7 @@ pub fn search<R: PlanRules, C: PlanCertificateChecker>(
     checker: &mut C,
     request: PlanSearchRequest<'_>,
 ) -> Result<PlanResult, PlanSearchError> {
-    let initial = system.try_initial().map_err(PlanSearchError::Expansion)?;
+    let initial = system.try_initial().map_err(PlanSearchError::expansion)?;
     if initial.len() != 1 {
         return Err(PlanSearchError::InitialStates(initial.len()));
     }
@@ -748,7 +762,7 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         let Some(start) = self
             .system
             .try_initial()
-            .map_err(|stop| Stop::Error(PlanSearchError::Expansion(stop)))?
+            .map_err(|stop| Stop::Error(PlanSearchError::expansion(stop)))?
             .into_iter()
             .next()
         else {
@@ -1806,7 +1820,7 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
                     certificate: Some(report),
                     certified: false,
                     explored: self.explored,
-                    cause: Some(stop_cause(stop)),
+                    cause: Some(stop_cause(*stop)),
                     negative_step: self.negative_step,
                 });
             }
@@ -1902,8 +1916,8 @@ fn expansion_stop(stop: ExpansionStop, system: &ModelSystem<'_>) -> Stop {
         }
         // A legacy native-model candidate ceiling is not a plan work unit.
         // Source search/replay/checking use the gated cursor instead.
-        Some(ExpansionLimit::MaxCandidates) => Stop::Error(PlanSearchError::Expansion(stop)),
-        None => Stop::Error(PlanSearchError::Expansion(stop)),
+        Some(ExpansionLimit::MaxCandidates) => Stop::Error(PlanSearchError::expansion(stop)),
+        None => Stop::Error(PlanSearchError::expansion(stop)),
     }
 }
 

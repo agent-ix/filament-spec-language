@@ -504,7 +504,7 @@ pub fn plan_outcome(
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
     if matches!(result.cause, Some(PlanStopCause::NativeFailure(_))) {
         if let Some(PlanStopCause::NativeFailure(original)) = result.cause.take() {
-            return Err(original);
+            return Err(*original);
         }
     }
     let reported = result.plan.is_some();
@@ -655,7 +655,7 @@ fn cause_member(
     mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
     Ok(match cause {
-        PlanStopCause::NativeFailure(original) => return Err(original),
+        PlanStopCause::NativeFailure(original) => return Err(*original),
         PlanStopCause::LimitReached {
             limit,
             value,
@@ -796,14 +796,15 @@ mod tests {
     fn native_plan_stop_returns_the_original_failure_before_json() {
         use fsl_analyze::plan_search::{PlanSearchError, PlanStopCause, RuleStop};
         let stop = fsl_eval::simulation::ExpansionStop::allocation(usize::MAX);
-        let original = PlanSearchError::Expansion(stop);
+        let original = PlanSearchError::Expansion(Box::new(stop));
         assert!(matches!(
-            cause_member(PlanStopCause::NativeFailure(original), None),
+            cause_member(PlanStopCause::NativeFailure(Box::new(original)), None),
             Err(PlanSearchError::Expansion(_)),
         ));
-        let original = PlanSearchError::RuleStopped(RuleStop::NativeConstruction(stop));
+        let original =
+            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeConstruction(Box::new(stop))));
         assert!(matches!(
-            cause_member(PlanStopCause::NativeFailure(original), None),
+            cause_member(PlanStopCause::NativeFailure(Box::new(original)), None),
             Err(PlanSearchError::RuleStopped(_)),
         ));
     }
@@ -988,7 +989,7 @@ mod tests {
             },
         );
         let value = cause_member(
-            fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(
+            fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(Box::new(
                 fsl_foundation::semantic_incomplete::SemanticIncomplete {
                     code: "unavailable_observation".to_owned(),
                     cause: "missing-required-valuation".to_owned(),
@@ -997,7 +998,7 @@ mod tests {
                     value_path: None,
                     source: Some(Box::new(DynamicFields)),
                 },
-            ),
+            )),
             Some(&mut owner),
         )
         .unwrap();

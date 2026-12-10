@@ -23,10 +23,7 @@ pub(crate) enum AdvanceError {
     Expansion(ExpansionStop),
     RetainedNativeEvaluation(SharedClauseOutcome),
     RetainedFamilyIncomplete(super::RetainedPlanSemanticIncomplete),
-    Undecided {
-        state: Vec<u8>,
-        clause: Option<String>,
-    },
+    Undecided,
     StateKey,
 }
 
@@ -120,7 +117,7 @@ pub(crate) fn actions_at(
         .map(|(declaring, name, _)| (declaring, name.to_owned()))
         .collect::<Vec<_>>();
     let mut actions: Vec<Action> = Vec::new();
-    let mut undecided = None;
+    let mut undecided = false;
     let mut denied = None;
     let mut family_incomplete = None;
     let mut native_failure = None;
@@ -152,18 +149,11 @@ pub(crate) fn actions_at(
             },
             Event::Undetermined {
                 transition,
-                clause,
                 outcome,
+                ..
             } => match &*outcome {
                 ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
-                    let state_key = system.state_key(
-                        state,
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    );
-                    undecided = Some((
-                        state_key.map(|(key, _)| key).unwrap_or_default(),
-                        Some(clause.to_owned()),
-                    ));
+                    undecided = true;
                     let _ = transition;
                     Control::Stop
                 }
@@ -212,8 +202,8 @@ pub(crate) fn actions_at(
     if let Some(stop) = denied {
         return Err(AdvanceError::Expansion(stop));
     }
-    if let Some((state, clause)) = undecided {
-        return Err(AdvanceError::Undecided { state, clause });
+    if undecided {
+        return Err(AdvanceError::Undecided);
     }
     Ok(actions)
 }

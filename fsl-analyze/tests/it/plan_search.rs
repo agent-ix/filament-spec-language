@@ -2248,10 +2248,10 @@ fn finite_payload_search_and_replay_preserve_retention_stops() {
     );
     assert!(matches!(
         replayed,
-        Err(PlanSearchError::RuleStopped(RuleStop::Accounting {
+        Err(PlanSearchError::RuleStopped(stop)) if matches!(*stop, RuleStop::Accounting {
             counter: "result_units",
             value: 10
-        }))
+        })
     ));
     assert_eq!(
         system.evaluation_meter().consumed(LimitKind::ResultUnits),
@@ -2296,7 +2296,7 @@ fn finite_payload_search_and_replay_preserve_retention_stops() {
             ObjectiveKind::StepSum,
         );
         assert!(
-            matches!(replayed,Err(PlanSearchError::RuleStopped(RuleStop::Cancelled(found))) if found==cause)
+            matches!(replayed,Err(PlanSearchError::RuleStopped(stop)) if matches!(*stop, RuleStop::Cancelled(found) if found==cause))
         );
         assert_eq!(
             system.evaluation_meter().consumed(LimitKind::ResultUnits),
