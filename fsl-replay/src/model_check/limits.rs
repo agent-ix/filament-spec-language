@@ -746,8 +746,8 @@ impl ReachedLimit {
 
 #[cfg(test)]
 mod tests {
-    use super::{ExactProbLimits, ModelCheckLimit};
     use crate::limits::statistical_limits::StatisticalLimit;
+    use crate::model_check::limits::{ExactProbLimits, ModelCheckLimit};
     use filament_exact::LimitKind;
     use ix_trace_rs::trace;
 
