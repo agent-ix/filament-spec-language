@@ -76,7 +76,7 @@ pub(super) fn division_interval(
 /// The kernel call the interpreter makes for `operator` (S6a,
 /// `IntegerDivision`), or `None` when `div` or `rem` has no admitted
 /// selection.
-#[implements("FR-562-AC-3", "FR-562-AC-4")]
+#[implements("FR-562-AC-2", "FR-562-AC-3", "FR-562-AC-4")]
 pub(crate) fn divide(
     operator: IntegerDivisionOperator,
     selection: Option<&AdmittedIntegerDivision>,
