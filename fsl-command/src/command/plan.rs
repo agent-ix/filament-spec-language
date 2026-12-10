@@ -395,7 +395,7 @@ pub(super) fn run_bytes(
                 .into_value();
                 Some(
                     outcome::dispositions(outcome, package.graph().package_name())
-                        .map_err(RunCause::ClauseOutput)?,
+                        .map_err(RunCause::clause_output)?,
                 )
             } else {
                 None

@@ -1034,7 +1034,7 @@ pub enum RunCause {
     Output(#[source] serde_json::Error),
     /// A typed clause report failed canonical wire production.
     #[error("cannot serialize clause-run result: {0}")]
-    ClauseOutput(#[source] fsl_replay::spine::NativeRunResultError),
+    ClauseOutput(#[source] std::pin::Pin<Box<fsl_replay::spine::NativeRunResultError>>),
     /// FR-1047: required request members the document lacks, all at once.
     #[error("{message}")]
     MissingMembers {
@@ -1058,7 +1058,7 @@ pub enum RunCause {
     #[error("{message}")]
     Identifier {
         /// The shared diagnostic retained in the structured JSON details.
-        diagnostic: ir::Diagnostic,
+        diagnostic: Box<ir::Diagnostic>,
         /// Plain request-facing sentence, without Rust's `Debug` rendering.
         message: String,
     },
@@ -1349,7 +1349,7 @@ pub enum RunCause {
     ReplayOutput {
         /// The codec failure.
         #[source]
-        error: fsl_replay::CauseCodecError,
+        error: std::pin::Pin<Box<fsl_replay::CauseCodecError>>,
         /// The all-or-nothing outcome document for this failed row.
         outcome: Box<fsl_replay::OutcomeDocument>,
     },
@@ -1461,12 +1461,30 @@ impl From<ir::Diagnostic> for RunCause {
         };
         Self::Identifier {
             message,
-            diagnostic: value,
+            diagnostic: Box::new(value),
         }
     }
 }
 
 impl RunCause {
+    // The boxed `#[source]` payloads are `Pin<Box<T>>`, not `Box<T>`: `Box<T>`
+    // is itself an `Error`, so `source()` would yield the box. `Pin<Box<T>>`
+    // is not, so `source()` yields the `T` that callers downcast to.
+    fn clause_output(error: impl Into<Box<fsl_replay::spine::NativeRunResultError>>) -> Self {
+        Self::ClauseOutput(Box::into_pin(error.into()))
+    }
+
+    /// The codec failure a clause-output cause retains, when that is its source.
+    fn codec_failure(&self) -> Option<&fsl_replay::CauseCodecError> {
+        match self {
+            Self::ClauseOutput(source) => match &**source {
+                fsl_replay::spine::NativeRunResultError::Witness(original) => Some(original),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// FR-1047: the `details` of a missing-members or format refusal.
     fn request_details(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
         match self {
@@ -1502,7 +1520,7 @@ impl RunCause {
                 }
                 _ => Code::RuntimeInvariant,
             },
-            Self::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+            Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
                 original.catalog().0
             }
             Self::Io { .. } => Code::IoError,
@@ -1634,7 +1652,7 @@ impl RunCause {
     #[implements("FR-286-AC-21")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
-            Self::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+            Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
                 original.catalog().0.category()
             }
             Self::Output(_)
@@ -2360,7 +2378,7 @@ impl RunError {
                     self.cause.to_string(),
                 )]),
             },
-            RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+            RunCause::ClauseOutput(_) if let Some(original) = self.cause.codec_failure() => {
                 let code = original.catalog().0;
                 OutcomeDocument::new(operation, None, code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::from_cause_codec_error(original)])
@@ -7236,6 +7254,39 @@ mod tests {
     use filament_semantic_value::catalog::InternalFault;
     use ix_trace_rs::trace;
 
+    /// A boxed error payload is a size choice only: `source()` still yields
+    /// the payload's own type, so a caller's downcast finds it.
+    #[trace("FR-621-AC-42")]
+    #[test]
+    fn boxed_error_payloads_stay_downcastable_through_source() {
+        use std::error::Error as _;
+
+        let join = AnalyzeReadError::from(fsl_package::NativeJoinFailure::UnitDefinitions {
+            setting: fsl_foundation::Setting::EmitOutputBytes,
+        });
+        assert!(join
+            .source()
+            .is_some_and(|source| source.is::<fsl_package::NativeJoinFailure>()));
+
+        let clause = RunCause::clause_output(fsl_replay::spine::NativeRunResultError::Witness(
+            fsl_replay::CauseCodecError::Shape("record"),
+        ));
+        assert!(clause
+            .source()
+            .is_some_and(|source| source.is::<fsl_replay::spine::NativeRunResultError>()));
+
+        let codec = fsl_replay::CauseCodecError::Empty("result row");
+        let replay = RunCause::ReplayOutput {
+            outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
+                0, &codec,
+            )),
+            error: Box::pin(codec),
+        };
+        assert!(replay
+            .source()
+            .is_some_and(|source| source.is::<fsl_replay::CauseCodecError>()));
+    }
+
     /// FR-255-AC-32: the command accounting override enters StageLimits,
     /// replaces the request counter, and funds the same Call meter.
     #[trace("FR-255-AC-32")]
@@ -7479,7 +7530,7 @@ mod tests {
                 outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
                     1, &codec,
                 )),
-                error: codec,
+                error: Box::pin(codec),
             },
             crate::Sources::default(),
         );
