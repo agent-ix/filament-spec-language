@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Readers of a checked graph's parameter and clause types.
 
 use super::*;

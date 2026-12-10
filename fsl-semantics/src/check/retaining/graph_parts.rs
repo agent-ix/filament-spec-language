@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Pieces of the retaining stages that read only their inputs.
 
 use super::*;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
 use ix_trace_rs::trace;
 
