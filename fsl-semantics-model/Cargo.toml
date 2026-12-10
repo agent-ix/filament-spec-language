@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "fsl-semantics-model"
+version = "0.1.0"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "ADR-041 rank-1 domain model semantics for FSL"
+
+[features]
+default = []
+test-heavy = []
+test-support = ["fsl-forms/test-support"]
+
+[dependencies]
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+fsl-forms = { path = "../fsl-forms" }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-semantics-value = { path = "../fsl-semantics-value" }
+filament-exact = { workspace = true }
+filament-checked = { workspace = true }
+filament-semantic-value = { workspace = true }
+filament-contract-model = { workspace = true }
+filament-walk = { workspace = true }
+serde_json = { version = "1.0.151", features = ["unbounded_depth", "raw_value", "arbitrary_precision"] }
+serde_path_to_error = "0.1.20"
+filament-canonical = { workspace = true, features = ["std", "serde_json"] }
+serde = { version = "1.0.228", features = ["derive"] }
+thiserror = "2.0.20"
+unicode-ident = "1.0.24"
+unicode-normalization = "0.1.25"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_downstream)", "cfg(kani)"] }
+
+[lints.clippy]
+all = "deny"
