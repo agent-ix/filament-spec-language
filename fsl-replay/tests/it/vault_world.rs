@@ -2577,7 +2577,7 @@ mod tp4 {
                 .expect("the instance has a reference");
             let evaluator_clause = self.clause();
             StateContext::clause(
-                &evaluator_clause,
+                evaluator_clause,
                 identity.occurrence().clone(),
                 vec![ContextBinding::instance(
                     identity.over().expect("the clause has an over node"),
@@ -2588,7 +2588,7 @@ mod tp4 {
 
         pub fn keys(&self) -> BuchiStates {
             let evaluator_clause = self.clause();
-            BuchiStates::clause(&evaluator_clause, &self.context(), SubjectKind::Ordinary)
+            BuchiStates::clause(evaluator_clause, &self.context(), SubjectKind::Ordinary)
                 .expect("the TP-4 key context translates")
         }
 
@@ -2598,7 +2598,7 @@ mod tp4 {
             let keys = self.keys();
             let evaluator_clause = self.clause();
             let mut automaton = translate(
-                &evaluator_clause,
+                evaluator_clause,
                 ModelCheckLimits::default().max_automaton_states,
                 filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
             )
@@ -2631,8 +2631,8 @@ mod tp4 {
                 Origin::new(Role::new("temporal"), 1),
             );
             let evaluator_clause = self.clause();
-            let context = StateContext::clause(&evaluator_clause, identity, Vec::new());
-            BuchiStates::clause(&evaluator_clause, &context, SubjectKind::Ordinary)
+            let context = StateContext::clause(evaluator_clause, identity, Vec::new());
+            BuchiStates::clause(evaluator_clause, &context, SubjectKind::Ordinary)
                 .expect("the foreign TP-4 key context builds")
         }
     }

@@ -70,7 +70,7 @@ pub(super) fn replay_evidence<S>(
     };
     let evaluator_clause = clause;
     let bindings = hyper_bindings(system, clause, evidence.over())?;
-    let letters = CheckedHyperLetters::for_evaluator(evaluator, &evaluator_clause, vec![system])
+    let letters = CheckedHyperLetters::for_evaluator(evaluator, evaluator_clause, vec![system])
         .map_err(|_| fault("the-HP-5-letters-match-the-subject"))?;
     match evidence {
         GraphEvidence::Witness { paths, .. } => {
@@ -102,7 +102,7 @@ pub(super) fn replay_evidence<S>(
                     &letters,
                     &bindings,
                     lasso,
-                    &quantifier.variable(),
+                    quantifier.variable(),
                     accounting,
                     cancel,
                 )? {
@@ -325,7 +325,7 @@ fn replay_lasso(
         system,
         &loop_states,
         trace_lasso.clone(),
-        &clause.quantifiers()[0].fairness(),
+        clause.quantifiers()[0].fairness(),
     )?
     .is_some()
     {
@@ -353,7 +353,7 @@ fn replay_lasso(
     let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
     let evaluator_clause = clause;
     match evaluate_tuple(
-        &evaluator_clause,
+        evaluator_clause,
         &[component],
         &mut tuple_letters,
         &mut meter,

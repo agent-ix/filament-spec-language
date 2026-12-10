@@ -100,7 +100,7 @@ fn refuted_record_requires_replay_and_backend_evidence() {
 
     let serialized = fsl_replay::ProofResultEnvelope::to_source(&first).unwrap();
     let second =
-        read_backend_provider_envelope(&serialized, fsl_replay::ReplayLimits::default()).unwrap();
+        read_backend_provider_envelope(serialized, fsl_replay::ReplayLimits::default()).unwrap();
     assert!(matches!(second[0].record().value(), TerminalValue::Refuted));
     assert_eq!(second[0].backend().as_str(), "replay-backend");
     assert_range_violation_replay(second[0].record().replay_result(), charges);

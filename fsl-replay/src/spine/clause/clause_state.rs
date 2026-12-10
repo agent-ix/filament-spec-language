@@ -638,7 +638,7 @@ impl<'a> ClauseState<'a> {
         let stream = match reading {
             Reading::Streamed | Reading::Subject => {
                 let mut meter = Meter::new(request.limits.accounting);
-                match ClauseStream::open(&clause.clause(), &mut meter) {
+                match ClauseStream::open(clause.clause(), &mut meter) {
                     Ok(Ok(stream)) => Some(stream),
                     Ok(Err(StreamStop::NativeConstruction(outcome))) => {
                         return Err(ClauseRefusal::NativeConstruction(
@@ -658,7 +658,7 @@ impl<'a> ClauseState<'a> {
             // position is read.
             Reading::Snapshot if request.kind != ClauseTraceKind::Timestamped => {
                 let mut meter = Meter::new(request.limits.accounting);
-                match ClauseStream::open(&clause.clause(), &mut meter) {
+                match ClauseStream::open(clause.clause(), &mut meter) {
                     Ok(Ok(stream)) => Some(stream),
                     Ok(Err(StreamStop::NativeConstruction(outcome))) => {
                         return Err(ClauseRefusal::NativeConstruction(
@@ -2623,7 +2623,7 @@ impl<'a> ClauseState<'a> {
             state.stream = match stream_text {
                 "null" => None,
                 carried => Some(
-                    ClauseStream::from_state(&clause.clause(), carried.as_bytes(), &mut meter)
+                    ClauseStream::from_state(clause.clause(), carried.as_bytes(), &mut meter)
                         .ok_or_else(mismatch)?,
                 ),
             };
@@ -2678,7 +2678,7 @@ impl<'a> ClauseState<'a> {
                 return Ok(state);
             }
             let mut stream =
-                ClauseStream::from_state(&clause.clause(), stream_text.as_bytes(), &mut meter)
+                ClauseStream::from_state(clause.clause(), stream_text.as_bytes(), &mut meter)
                     .ok_or_else(mismatch)?;
             if let Some(index) = object["stop"].as_u64() {
                 let position = state

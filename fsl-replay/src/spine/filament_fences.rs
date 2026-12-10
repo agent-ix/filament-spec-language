@@ -177,13 +177,13 @@ pub fn check_fences(
         )
         .map_err(|diagnostic| StageFailure::Refused(FilamentFenceCheckCause::Source(diagnostic)))?;
         let context =
-            fsl_source::clause_context(&package_identity, &original).map_err(|failures| {
+            fsl_source::clause_context(package_identity, &original).map_err(|failures| {
                 StageFailure::Refused(FilamentFenceCheckCause::Context(format!("{failures:?}")))
             })?;
         let fences = fsl_source::extract_filament_fences(
             &original,
             &context,
-            &package_identity,
+            package_identity,
             limits.extraction,
         )
         .map_err(|error| StageFailure::Refused(FilamentFenceCheckCause::Extraction(error)));
@@ -214,7 +214,7 @@ pub fn check_fences(
                 };
                 let (unit, body_offset) = synthetic_invariant(
                     request.alias,
-                    &package_identity,
+                    package_identity,
                     object_type,
                     index,
                     body.text(),

@@ -78,7 +78,7 @@ pub(in super::super) fn evaluate(
     let mut registry = Registry::new(Closure { package, cancel });
     registry
         .begin_expression(
-            &expression,
+            expression,
             arguments,
             SessionLimits::default(),
             objects,

@@ -753,7 +753,7 @@ pub fn call_site<S: CallSiteSelection>(
     )
     .map_err(refusal)?
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = spine::select(&parsed, packages, limits.model, &cancel)
         .map_err(refusal)?
         .into_value();
     // FR-640: a library clause on a clock compiles under the `clocks` the

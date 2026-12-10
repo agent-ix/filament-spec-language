@@ -69,14 +69,14 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let by_kind = self.subject_kind == SubjectKind::Protocol;
         let automaton = if matches!(clause.activation(), Activation::Each { guarded: false }) {
             super::super::automaton::translate_per_activation(
-                &evaluator,
+                evaluator,
                 by_kind,
                 self.limits.max_automaton_states,
             )
         } else if by_kind {
-            translate_counted(&evaluator, self.limits.max_automaton_states)
+            translate_counted(evaluator, self.limits.max_automaton_states)
         } else {
-            translate(&evaluator, self.limits.max_automaton_states)
+            translate(evaluator, self.limits.max_automaton_states)
         }
         .map_err(|error| self.automaton_error(error))?;
         let mut monitor = Monitor::bad_prefix(automaton, self.limits.max_automaton_states)

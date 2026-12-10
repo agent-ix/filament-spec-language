@@ -497,7 +497,7 @@ pub(super) fn replay(
     if !claim.fairness().is_empty() {
         return Err(unsupported());
     }
-    let timed = TimedSystem::for_subject(system, &claim.subject()).map_err(|_| unsupported())?;
+    let timed = TimedSystem::for_subject(system, claim.subject()).map_err(|_| unsupported())?;
     let route = super::admission::certificate_route(
         system,
         &timed,

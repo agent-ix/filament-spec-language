@@ -814,7 +814,7 @@ pub(super) fn claim_measure(
                     MeasureReads {
                         from: None,
                         until: None,
-                        holds: Some(&fraction.predicate()),
+                        holds: Some(fraction.predicate()),
                         reward: name,
                     },
                     bound.clone(),
@@ -834,7 +834,7 @@ pub(super) fn claim_measure(
                 MeasureReads {
                     from: None,
                     until: None,
-                    holds: Some(&fraction.predicate()),
+                    holds: Some(fraction.predicate()),
                     reward: name,
                 },
                 bound.clone(),
@@ -2084,7 +2084,7 @@ pub(in crate::probability_certificate) fn replay(
         ProbabilityDocumentError::Graph(error) => Error::Graph(error),
         _ => unsupported(),
     };
-    let timed = TimedSystem::for_subject(system, &claim.subject()).map_err(|_| unsupported())?;
+    let timed = TimedSystem::for_subject(system, claim.subject()).map_err(|_| unsupported())?;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let route = super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
         .map_err(from_document)?;
@@ -2248,7 +2248,7 @@ pub(in crate::probability_certificate) fn replay_undefined(
     if claim.activation().is_each() || evidence.instance.is_some() {
         return Err(unsupported());
     }
-    let timed = TimedSystem::for_subject(system, &claim.subject()).map_err(|_| unsupported())?;
+    let timed = TimedSystem::for_subject(system, claim.subject()).map_err(|_| unsupported())?;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let route = super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
         .map_err(from_document)?;
@@ -2437,7 +2437,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
     let Some(objective) = document.timed.clone() else {
         return Err(ProbabilityDocumentError::MalformedMember("objective").into());
     };
-    let timed = TimedSystem::for_subject(system, &claim.subject())
+    let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let route =
         super::admission::certificate_route(system, &timed, claim, document_limits, cancel)?;

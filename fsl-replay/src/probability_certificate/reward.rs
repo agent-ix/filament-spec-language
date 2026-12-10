@@ -92,7 +92,7 @@ pub(super) fn objective(
     storage: &mut u64,
 ) -> Result<ProbabilityRewardObjective, ProbabilityDocumentError> {
     let value_type = system
-        .reward_value_type(&claim.subject(), name.as_str())
+        .reward_value_type(claim.subject(), name.as_str())
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     charge(storage, limits.storage_bytes, name.as_str().len() as u64)?;
     let unit = match value_type {

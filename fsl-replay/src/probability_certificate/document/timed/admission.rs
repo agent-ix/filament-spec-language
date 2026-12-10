@@ -750,7 +750,7 @@ pub(crate) fn timed_certificate_route(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
-    let timed = TimedSystem::for_subject(system, &claim.subject())
+    let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     certificate_route(system, &timed, claim, limits, cancel)
 }

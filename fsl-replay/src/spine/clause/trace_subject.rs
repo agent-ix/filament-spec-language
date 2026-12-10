@@ -475,7 +475,7 @@ pub(super) fn run_subject_observing(
     };
     let evaluator_clause = node.clause();
     let (result, inactive) = fsl_eval::temporal::evaluate_reporting_inactive(
-        &evaluator_clause,
+        evaluator_clause,
         TemporalTrace::Finite { len },
         &mut letters,
         &mut meter,
@@ -670,7 +670,7 @@ pub(crate) fn push_subject_sample(
     );
     let evaluator_clause = node.clause();
     stream.push(
-        &evaluator_clause,
+        evaluator_clause,
         &mut letters,
         TemporalPosition::new(position),
         meter,
@@ -710,7 +710,7 @@ pub(crate) fn reread_subject_stop(
     );
     let evaluator_clause = node.clause();
     stream.reread_stop(
-        &evaluator_clause,
+        evaluator_clause,
         &mut letters,
         TemporalPosition::new(position),
         meter,

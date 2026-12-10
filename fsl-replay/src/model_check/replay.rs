@@ -1494,7 +1494,7 @@ fn replay_model_trace_from_package_with_target<
             .with_read_storage_limit(u64::MAX);
         let (admitted, dependencies) = supply.admit_package(
             request.package().bytes(),
-            &packages,
+            packages,
             read_limits,
             &mut budget,
         )?;
@@ -1546,7 +1546,7 @@ fn replay_model_trace_from_package_with_target<
         // else the one this replay admitted the package under.
         let mut input = fsl_eval::simulation::model::PackageModelInput::of(
             &bare,
-            &packages,
+            packages,
             limits.spine.model,
         )
         .map_err(|_| fault("package-route-input"))?;
@@ -1575,7 +1575,7 @@ fn replay_model_trace_from_package_with_target<
         let meter = request.accounting_limits();
         let admission = ModelSimulationRequest {
             input: input.input(),
-            packages: &packages,
+            packages: packages,
             normalization: limits.spine.model,
             snapshots: &documents,
             initial: subject.initial.clone(),
@@ -2075,7 +2075,7 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
         poll_cancel(cancel)?;
         let letters = own_clause_letters(&system, clause, envelope.occurrence_key())?;
         let formula = Some(FormulaReplay {
-            clause: &evaluator_clause,
+            clause: evaluator_clause,
             letters: &letters,
             meter: subject.limits.meter,
         });
@@ -2572,7 +2572,7 @@ fn replay_protocol_trace_from_package_with_target<
         .with_read_storage_limit(u64::MAX);
     let (admitted, dependencies) = supply.admit_package(
         request.package().bytes(),
-        &packages,
+        packages,
         read_limits,
         &mut budget,
     )?;
@@ -2615,7 +2615,7 @@ fn replay_protocol_trace_from_package_with_target<
         validate_model_subject_selection(target, &read)?;
     }
     let mut input =
-        fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, limits.spine.model)
+        fsl_eval::simulation::model::PackageModelInput::of(&bare, packages, limits.spine.model)
             .map_err(|_| fault("package-route-input"))?;
     if let Some((budget, identity)) = reference_budget {
         input = input.with_reference_budget(budget, identity);
@@ -2628,7 +2628,7 @@ fn replay_protocol_trace_from_package_with_target<
     let model_input = input.input();
     let simulation = ModelSimulationRequest {
         input: model_input.clone(),
-        packages: &packages,
+        packages: packages,
         normalization: limits.spine.model,
         snapshots: &documents,
         initial: subject.model.initial.clone(),
