@@ -265,6 +265,8 @@ fn has_cfg_test(attributes: &[syn::Attribute]) -> bool {
 struct Declared {
     name: String,
     private: bool,
+    /// Plain `pub`: the item is part of its crate's public surface.
+    public: bool,
     form: Form,
 }
 
@@ -288,6 +290,7 @@ impl Collector {
         self.declared.push(Declared {
             name: name.to_string(),
             private: is_private(visibility),
+            public: matches!(visibility, syn::Visibility::Public(_)),
             form: Form::Item,
         });
     }
@@ -326,6 +329,7 @@ impl Collector {
         self.declared.push(Declared {
             name,
             private: is_private(visibility),
+            public: matches!(visibility, syn::Visibility::Public(_)),
             form,
         });
     }
@@ -351,9 +355,15 @@ impl Collector {
                 continue;
             };
             let visible = visibility_before(&trees, index);
+            // A `pub(..)` restriction is a group before the keyword.
+            let restricted = matches!(
+                index.checked_sub(1).and_then(|at| trees.get(at)),
+                Some(TokenTree::Group(_))
+            );
             self.declared.push(Declared {
                 name: name.to_string(),
                 private: !visible,
+                public: visible && !restricted,
                 form: Form::Item,
             });
         }
@@ -412,7 +422,7 @@ fn declared_items(source: &str) -> Vec<Declared> {
 fn provider_names(source: &str) -> BTreeSet<String> {
     declared_items(source)
         .into_iter()
-        .filter(|declared| !declared.private && declared.form == Form::Item)
+        .filter(|declared| declared.public && declared.form == Form::Item)
         .map(|declared| declared.name)
         .collect()
 }
@@ -700,6 +710,16 @@ fn fsl_crates_hold_no_second_checked_type() {
         remaining.is_empty() && stale.is_empty(),
         "FSL items that duplicate a filament-checked type: {by_file:#?}\nallowlist: {stale:#?}"
     );
+}
+
+#[test]
+#[trace("TC-400", "FR-400-AC-5")]
+fn the_provider_names_are_its_public_types() {
+    let names = provider_names(
+        "pub struct Shown; pub(crate) struct Internal; struct Private; \
+         make! { pub enum Made {} } make! { pub(crate) enum Hidden {} }",
+    );
+    assert_eq!(names, ["Made", "Shown"].map(str::to_owned).into());
 }
 
 #[test]
