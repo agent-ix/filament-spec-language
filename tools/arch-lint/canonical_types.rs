@@ -1750,6 +1750,12 @@ mod tests {
                     Some(site("fsl-workspace/src/lib.rs", 2)),
                     site("filament-checked/src/lib.rs", 1),
                 ),
+                finding(
+                    Rule::CheckedType,
+                    "WorkspaceShape",
+                    Some(site("filament-checked/src/lib.rs", 1)),
+                    site("fsl-workspace/src/lib.rs", 2),
+                ),
             ],
             "shared-leaf tags, workspace namesakes, and ecosystem copies are all reported; the second Evaluation in its owner is not"
         );
