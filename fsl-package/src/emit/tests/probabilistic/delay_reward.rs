@@ -1,5 +1,5 @@
 use super::*;
-pub(super) fn delay_package(delay: &str) -> (Vec<u8>, CheckedPackage) {
+pub(in crate::emit::tests) fn delay_package(delay: &str) -> (Vec<u8>, CheckedPackage) {
     let document = super::timed_source::package_units_document();
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
@@ -611,7 +611,7 @@ pub(super) fn reward_order_changes_no_node_and_the_expression_changes_the_identi
 /// resolved id of the node at position `i` of `wire`'s graph, `depth` levels
 /// deep: an index names a position, so two ids are the same identity only when
 /// their resolved forms are (FSpec FR-322 "Operand index segments").
-pub(super) fn resolved_id(wire: &Value, id: &Value, depth: usize) -> Value {
+pub(in crate::emit::tests) fn resolved_id(wire: &Value, id: &Value, depth: usize) -> Value {
     let mut id = id.clone();
     if depth == 0 {
         return id;
