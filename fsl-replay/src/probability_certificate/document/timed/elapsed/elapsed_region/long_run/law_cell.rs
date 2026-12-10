@@ -2057,7 +2057,11 @@ mod tests {
         let region = CheckerRegion::from_places(&[3], &[ClockPlace::Integer(0)]).unwrap();
         let (mut cell, ages) = LawCell::new(&region, &[0], &[3], 1, 1, &mut budget).unwrap();
         cell.minimum(&[0], &mut budget).unwrap();
-        let atom = PlaceConstraint::new(0, ClockOp::Equal, fraction(1, 1));
+        let atom = PlaceConstraint::new(
+            0,
+            fsl_eval::simulation::model::evaluator_clock_op(ClockOp::Equal),
+            fraction(1, 1),
+        );
         let borrowed = cell.split_atom(None, &ages, &atom, 1, &mut budget).unwrap();
         let proposals = cell.proposals.as_ptr();
         let source_ages = cell.source_ages.as_ptr();
@@ -2124,7 +2128,11 @@ mod tests {
         let spent = *budget.storage;
         budget.limits.storage_bytes = spent;
         let bytes = u64::try_from(3 * std::mem::size_of::<(bool, LawCell)>()).unwrap();
-        let atom = PlaceConstraint::new(0, ClockOp::Equal, fraction(1, 1));
+        let atom = PlaceConstraint::new(
+            0,
+            fsl_eval::simulation::model::evaluator_clock_op(ClockOp::Equal),
+            fraction(1, 1),
+        );
         assert!(
             matches!(cell.split_atom_owned(None, &ages, &atom, 1, &mut budget),
             Err(Error::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual })
@@ -3237,7 +3245,11 @@ mod tests {
             cell.split_age_equality(&ages[0], &ages[0], &mut budget),
             Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
         ));
-        let atom = PlaceConstraint::new(0, ClockOp::Equal, fraction(1, 1));
+        let atom = PlaceConstraint::new(
+            0,
+            fsl_eval::simulation::model::evaluator_clock_op(ClockOp::Equal),
+            fraction(1, 1),
+        );
         assert!(matches!(
             cell.split_atom(None, &ages, &atom, 1, &mut budget),
             Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
@@ -3269,7 +3281,7 @@ mod tests {
         cell.minimum(&[1], &mut budget).unwrap();
         let atom = PlaceConstraint::new(
             0,
-            ClockOp::Equal,
+            fsl_eval::simulation::model::evaluator_clock_op(ClockOp::Equal),
             Rational::from_integer(Integer::from(1_u64)),
         );
         let branches = cell.split_atom(None, &ages, &atom, 2, &mut budget).unwrap();
