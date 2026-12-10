@@ -207,32 +207,6 @@ enum After {
     Enter(ProtocolNodeId),
 }
 
-/// Production entry: one owner, one value/origin arena and ONE expansion
-/// CandidateCount span the whole joint relation. The adapter owns the original
-/// prepared model/program and fixes O; an Applied post-state is never its next O.
-#[implements("FR-226-AC-11", "FR-226-AC-13")]
-pub(super) fn run<'program>(
-    native: &super::native::Native<'_, 'program, '_>,
-    initial: Vec<Configuration>,
-    producers: &mut Producers<'_>,
-    candidates: &mut CandidateCount,
-    owner: &DiagnosticBudget,
-    activation: &[super::start::Roots],
-) -> Completion {
-    let mut warnings = Vec::new();
-    let stop = run_into(
-        native,
-        initial,
-        producers,
-        candidates,
-        owner,
-        activation,
-        &mut warnings,
-    )
-    .err();
-    Completion { warnings, stop }
-}
-
 /// A denied extension retains the already validated prefix by move. The
 /// conversion into the admitted warning stream does not run this relation again.
 pub(super) struct Completion {

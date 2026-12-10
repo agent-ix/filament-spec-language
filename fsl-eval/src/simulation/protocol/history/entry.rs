@@ -5,33 +5,12 @@ use ix_trace_rs::implements;
 
 use super::admission::ProjectionStop;
 use super::bindings::Binding;
-use super::driver::{self, Completion, Configuration};
+use super::driver::{self, Configuration};
 use super::native::{Native, Stop};
 use super::producer::{ProducerIndex, Producers, Site};
 use super::start::{self, Roots};
 use crate::simulation::model::CandidateCount;
 use crate::simulation::protocol::identity::ThreadPath;
-
-/// The actual selected over value is already admitted by the enclosing native
-/// preparation. Every guard, ordered capture, dependency and joint extension
-/// here shares its one expansion counter and the original request owner.
-///
-/// At fixed O the original trigger products stay rooted while all actual
-/// live instances share one frontier. Their native controls, queues, roles,
-/// registrations and frozen captures remain independent; runtime ordinals
-/// come from the original least-free allocator and are never representatives.
-#[implements("FR-226-AC-13", "FR-226-AC-16")]
-#[implements("FR-226-AC-9", "FR-226-AC-11")]
-pub(super) fn run(
-    native: &Native<'_, '_, '_>,
-    over: ProducerIndex,
-    producers: &mut Producers<'_>,
-    candidates: &mut CandidateCount,
-) -> Completion {
-    let mut warnings = Vec::new();
-    let stop = run_into(native, over, producers, candidates, &mut warnings).err();
-    Completion { warnings, stop }
-}
 
 /// Only absence in BOTH original endpoint owners proves this empty relation.
 /// Compensation templates carry attempted endpoints independently of attempts.
