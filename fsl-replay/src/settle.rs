@@ -10,6 +10,7 @@ pub mod zone_check;
 
 /// Settle a value-validity engine outcome or unsupported disposition.
 #[implements("FR-483-AC-1", "FR-483-AC-2", "FR-483-AC-3", "FR-483-AC-4")]
+#[allow(clippy::type_complexity)]
 pub fn settle_value_outcome(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
@@ -28,6 +29,7 @@ pub fn settle_value_outcome(
 
 /// Settle one operation-contract engine outcome or unsupported disposition.
 #[implements("FR-483-AC-1", "FR-483-AC-2", "FR-483-AC-3", "FR-483-AC-4")]
+#[allow(clippy::type_complexity)]
 pub fn settle_contract_outcome(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
