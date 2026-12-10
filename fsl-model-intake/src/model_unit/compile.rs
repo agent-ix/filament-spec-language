@@ -6,7 +6,7 @@ pub(super) fn canonicalize(
     identity: String,
     document: &Value,
     encoded: &[u8],
-    object_links: &ObjectLinks,
+    object_links: &[ObjectLinks],
     input_bytes: u64,
 ) -> Result<CompiledModelUnit, Vec<CompleteDiagnostic>> {
     validate_nonobject_links(document, encoded, object_links, parsed)?;
