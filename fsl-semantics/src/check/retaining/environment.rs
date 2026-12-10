@@ -94,7 +94,6 @@ pub(in crate::check) struct Declarations {
     pub(in crate::check) hyper_clauses: Vec<HyperDeclaration>,
     pub(in crate::check) native_names: BTreeSet<String>,
     pub(in crate::check) nominal_spans: BTreeMap<NodeKey, Span>,
-    pub(in crate::check) operation_clauses: Vec<OperationClauseDeclaration>,
     pub(in crate::check) probabilistic: Vec<ProbabilisticDeclaration>,
     pub(in crate::check) profile_selections: Vec<AuthoredProfileSelection>,
     pub(in crate::check) protocol_attempts: Vec<Vec<AttemptDeclaration>>,
@@ -106,7 +105,6 @@ pub(in crate::check) struct Declarations {
     pub(in crate::check) selected_views: BTreeMap<String, EffectiveView>,
     pub(in crate::check) source_owners: BTreeMap<String, RawSourceRef>,
     pub(in crate::check) sources: Vec<RawSourceRef>,
-    pub(in crate::check) state_clauses: Vec<StateClauseDeclaration>,
     pub(in crate::check) state_graph_claims: Vec<StateGraphDeclaration>,
     pub(in crate::check) synthesis_forms: Vec<SynthesisForm>,
     pub(in crate::check) task_set_forms: Vec<TaskSetDeclaration>,
@@ -114,7 +112,6 @@ pub(in crate::check) struct Declarations {
     pub(in crate::check) temporal_selections: Vec<TemporalSelection>,
     pub(in crate::check) terminals: Vec<TerminalClauseDeclaration>,
     pub(in crate::check) time_sources: Vec<ModelTimeSource>,
-    pub(in crate::check) type_invariants: Vec<TypeInvariantDeclaration>,
     pub(in crate::check) unit_alias_names: BTreeSet<String>,
     pub(in crate::check) units: UnitGraph,
     pub(in crate::check) verification_plans: Vec<VerificationPlanForm>,
@@ -129,10 +126,17 @@ pub(in crate::check) struct FunctionInputs {
     pub(in crate::check) meter: Meter,
 }
 
+/// What only the Clauses stage takes.
+pub(in crate::check) struct ClauseInputs {
+    pub(in crate::check) state_clauses: Vec<StateClauseDeclaration>,
+    pub(in crate::check) operation_clauses: Vec<OperationClauseDeclaration>,
+    pub(in crate::check) type_invariants: Vec<TypeInvariantDeclaration>,
+    pub(in crate::check) timed_drafts: TimedDrafts,
+}
+
 /// The rest of the admitted unit, for the stages from Functions on.
 pub(in crate::check) struct Remaining {
     pub(in crate::check) declarations: Declarations,
-    pub(in crate::check) timed_drafts: TimedDrafts,
     pub(in crate::check) regions: DeclarationRegions,
     pub(in crate::check) checked_task_sets: task_set::TaskSetsDraft,
     pub(in crate::check) task_sets_admitted: bool,
@@ -171,11 +175,14 @@ pub(in crate::check) struct ModelRoots {
 /// The parameter targets and the result targets, by function.
 type PopulationTargets = (Vec<Vec<Option<EffectiveId>>>, Vec<Option<EffectiveId>>);
 
+/// The environment, its spans, and what the later stages take.
+type BuiltEnvironment = (Environment, Spans, FunctionInputs, ClauseInputs, Remaining);
+
 /// Build the environment of `admitted`'s declarations.
 ///
 /// This consumes `admitted`. Later stages read what it takes from the
 /// declarations in the [`Environment`] and [`Spans`], and the rest in
-/// [`FunctionInputs`] and [`Remaining`].
+/// [`FunctionInputs`], [`ClauseInputs`] and [`Remaining`].
 ///
 /// # Errors
 ///
@@ -185,7 +192,7 @@ type PopulationTargets = (Vec<Vec<Option<EffectiveId>>>, Vec<Option<EffectiveId>
 pub(in crate::check) fn build(
     admitted: Admitted,
     run: &CheckRun<'_>,
-) -> Result<(Environment, Spans, FunctionInputs, Remaining), Vec<SemanticCheckRefusal>> {
+) -> Result<BuiltEnvironment, Vec<SemanticCheckRefusal>> {
     let Admitted {
         mut declarations,
         mut meter,
@@ -331,23 +338,31 @@ pub(in crate::check) fn build(
         extension_selections,
         extension_definitions,
     };
-    let (declarations, function_inputs) = later_declarations(declarations, meter);
+    let (declarations, function_inputs, clause_inputs) =
+        later_declarations(declarations, meter, timed_drafts);
     let remaining = Remaining {
         declarations,
-        timed_drafts,
         regions,
         checked_task_sets,
         task_sets_admitted,
     };
-    Ok((environment, spans, function_inputs, remaining))
+    Ok((
+        environment,
+        spans,
+        function_inputs,
+        clause_inputs,
+        remaining,
+    ))
 }
 
-/// Splits off what the Functions stage takes and what the later stages read.
+/// Splits off what the Functions and Clauses stages take and what the later
+/// stages read.
 /// The pattern names every field, so a new one must be placed.
 fn later_declarations(
     declarations: PackageDeclarations,
     meter: Meter,
-) -> (Declarations, FunctionInputs) {
+    timed_drafts: TimedDrafts,
+) -> (Declarations, FunctionInputs, ClauseInputs) {
     let PackageDeclarations {
         pending_types: _,
         model_inputs: _,
@@ -454,7 +469,6 @@ fn later_declarations(
         hyper_clauses,
         native_names,
         nominal_spans,
-        operation_clauses,
         probabilistic,
         profile_selections,
         protocol_attempts,
@@ -466,7 +480,6 @@ fn later_declarations(
         selected_views,
         source_owners,
         sources,
-        state_clauses,
         state_graph_claims,
         synthesis_forms,
         task_set_forms,
@@ -474,7 +487,6 @@ fn later_declarations(
         temporal_selections,
         terminals,
         time_sources,
-        type_invariants,
         unit_alias_names,
         units,
         verification_plans,
@@ -485,7 +497,13 @@ fn later_declarations(
         function_selections,
         meter,
     };
-    (later, function_inputs)
+    let clause_inputs = ClauseInputs {
+        state_clauses,
+        operation_clauses,
+        type_invariants,
+        timed_drafts,
+    };
+    (later, function_inputs, clause_inputs)
 }
 
 /// The package scope the declarations resolve against, with the object
