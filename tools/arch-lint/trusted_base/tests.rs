@@ -131,6 +131,53 @@ impl Fixture {
         self.write("fsl-analyze/src/lib.rs", source)
     }
 
+    /// A moved fairness kernel with only the existing `fsl-eval` facade
+    /// available to replay.
+    fn fairness_kernel(&self) -> &Self {
+        self.write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"fsl-eval\", \"fsl-eval-kernel\", \"fsl-replay\", \"fsl-analyze\"]\nresolver = \"2\"\n",
+        )
+        .package("fsl-eval-kernel", "")
+        .package(
+            "fsl-eval",
+            "fsl-eval-kernel = { path = \"../fsl-eval-kernel\" }\n",
+        )
+        .write(
+            "fsl-eval-kernel/src/lib.rs",
+            "pub mod fairness {
+pub mod constraint { pub struct Constraint; impl Constraint { pub fn is_taken_by() {} } }
+pub mod graph {
+    pub struct Identity(u64); impl Identity { pub const fn new(value: u64) -> Self { Self(value) } }
+    pub struct Vertex(usize); impl Vertex { pub const fn new(index: usize) -> Self { Self(index) } }
+    pub struct Graph; impl Graph { pub fn new() {} }
+    pub enum EdgeLabel { Stutter }
+}
+pub mod lasso {
+    use super::graph::{Identity, EdgeLabel};
+    pub struct LoopStep { pub enabled: std::collections::BTreeSet<Identity>, pub label: EdgeLabel }
+    impl LoopStep { pub fn new(enabled: impl IntoIterator<Item = Identity>, label: EdgeLabel) -> Self {
+        Self { enabled: enabled.into_iter().collect(), label }
+    } }
+    pub fn check_loop() {}
+}
+pub mod refine { pub fn analyze() {} }
+pub mod scc { pub fn components() {} pub fn is_live() {} }
+pub use constraint::Constraint;
+pub use graph::{EdgeLabel, Graph, Identity, Vertex};
+pub use lasso::{check_loop, LoopStep};
+pub use refine::analyze;
+pub use scc::{components, is_live};
+}",
+        )
+        .write(
+            "fsl-eval/src/lib.rs",
+            "pub mod fairness {
+pub use fsl_eval_kernel::fairness::{analyze, check_loop, components, is_live, Constraint, EdgeLabel, Graph, Identity, LoopStep, Vertex};
+}",
+        )
+    }
+
     fn run(&self, policy: &Policy) -> Outcome {
         check(self.0.path(), policy).unwrap()
     }
@@ -618,52 +665,38 @@ fn native_fairness_data_does_not_admit_loop_or_graph_judgments() {
         except: &[],
         recorded: &[],
         type_items: &[
-            "fsl_eval::fairness::constraint::Constraint",
-            "fsl_eval::fairness::lasso::LoopStep",
-            "fsl_eval::fairness::graph::Identity",
-            "fsl_eval::fairness::graph::EdgeLabel",
+            "fsl_eval_kernel::fairness::constraint::Constraint",
+            "fsl_eval_kernel::fairness::lasso::LoopStep",
+            "fsl_eval_kernel::fairness::graph::Identity",
+            "fsl_eval_kernel::fairness::graph::EdgeLabel",
         ],
     }];
     let fixture = Fixture::new();
-    fixture.write(
-        "fsl-eval/src/lib.rs",
-        "pub mod fairness {
-pub mod constraint { pub struct Constraint; impl Constraint { pub fn is_taken_by() {} } }
-pub mod graph {
-    pub struct Identity(u64); impl Identity { pub const fn new(value: u64) -> Self { Self(value) } }
-    pub enum EdgeLabel { Stutter }
-}
-pub mod lasso {
-    use super::graph::{Identity, EdgeLabel};
-    pub struct LoopStep { pub enabled: std::collections::BTreeSet<Identity>, pub label: EdgeLabel }
-    impl LoopStep { pub fn new(enabled: impl IntoIterator<Item = Identity>, label: EdgeLabel) -> Self {
-        Self { enabled: enabled.into_iter().collect(), label }
-    } }
-    pub fn check_loop() {}
-}
-pub mod refine { pub fn analyze() {} }
-}",
-    );
+    fixture.fairness_kernel();
     fixture.checker(
-        "use fsl_eval::fairness::constraint::Constraint;
-use fsl_eval::fairness::lasso::LoopStep;
-use fsl_eval::fairness::graph::{Identity, EdgeLabel};
+        "use fsl_eval::fairness::Constraint;
+use fsl_eval::fairness::LoopStep;
+use fsl_eval::fairness::{Identity, EdgeLabel};
 pub fn probe() {
     let _ = LoopStep::new([Identity::new(7)], EdgeLabel::Stutter);
     Constraint::is_taken_by();
-    fsl_eval::fairness::lasso::check_loop();
-    fsl_eval::fairness::refine::analyze();
+    fsl_eval::fairness::components();
+    fsl_eval::fairness::is_live();
+    fsl_eval::fairness::check_loop();
+    fsl_eval::fairness::analyze();
 }",
     );
     const CONSTRUCTORS: &[(&str, &str)] = &[
-        ("fsl_eval::fairness::graph::Identity::new", "C-2"),
-        ("fsl_eval::fairness::lasso::LoopStep::new", "C-2"),
+        ("fsl_eval_kernel::fairness::graph::Identity::new", "C-2"),
+        ("fsl_eval_kernel::fairness::lasso::LoopStep::new", "C-2"),
     ];
     for constructor in CONSTRUCTORS {
         assert!(data::FSL.codec.contains(constructor));
     }
-    fixture.analyze("pub fn supplied() { let _ = fsl_eval::fairness::lasso::LoopStep::new(
-        [fsl_eval::fairness::graph::Identity::new(7)], fsl_eval::fairness::graph::EdgeLabel::Stutter); }");
+    fixture.analyze(
+        "pub fn supplied() { let _ = fsl_eval::fairness::LoopStep::new(
+        [fsl_eval::fairness::Identity::new(7)], fsl_eval::fairness::EdgeLabel::Stutter); }",
+    );
     let outcome = fixture.run(&Policy {
         base: FAIRNESS_DATA,
         codec: CONSTRUCTORS,
@@ -671,9 +704,11 @@ pub fn probe() {
     });
     assert!(outcome.errors.is_empty(), "{}", outcome.report());
     assert_eq!(outcome.findings, [
-        "checker code names fsl_eval::fairness::constraint::Constraint::is_taken_by outside the trusted base: fsl-replay/src/certificate.rs:6",
-        "checker code names fsl_eval::fairness::lasso::check_loop outside the trusted base: fsl-replay/src/certificate.rs:7",
-        "checker code names fsl_eval::fairness::refine::analyze outside the trusted base: fsl-replay/src/certificate.rs:8",
+        "checker code names fsl_eval_kernel::fairness::constraint::Constraint::is_taken_by outside the trusted base: fsl-replay/src/certificate.rs:6",
+        "checker code names fsl_eval_kernel::fairness::scc::components outside the trusted base: fsl-replay/src/certificate.rs:7",
+        "checker code names fsl_eval_kernel::fairness::scc::is_live outside the trusted base: fsl-replay/src/certificate.rs:8",
+        "checker code names fsl_eval_kernel::fairness::lasso::check_loop outside the trusted base: fsl-replay/src/certificate.rs:9",
+        "checker code names fsl_eval_kernel::fairness::refine::analyze outside the trusted base: fsl-replay/src/certificate.rs:10",
     ]);
 }
 
@@ -872,30 +907,24 @@ fn literal_vertex_assembly_does_not_admit_graph_construction() {
         extent: Extent::TypeItems,
         except: &[],
         recorded: &[],
-        type_items: &["fsl_eval::fairness::graph::Vertex"],
+        type_items: &["fsl_eval_kernel::fairness::graph::Vertex"],
     }];
     let fixture = Fixture::new();
-    fixture.write(
-        "fsl-eval/src/lib.rs",
-        "pub mod fairness { pub mod graph {
-pub struct Vertex(usize); impl Vertex { pub fn new(index: usize) -> Self { Self(index) } }
-pub struct Graph; impl Graph { pub fn new() {} }
-} }",
-    );
+    fixture.fairness_kernel();
     const CALLS: &str = "pub fn probe() {
-    fsl_eval::fairness::graph::Vertex::new(0);
-    fsl_eval::fairness::graph::Graph::new();
+    fsl_eval::fairness::Vertex::new(0);
+    fsl_eval::fairness::Graph::new();
 }";
     fixture.checker(CALLS).analyze(CALLS);
     let outcome = fixture.run(&Policy {
         base: VERTEX_DATA,
-        codec: &[("fsl_eval::fairness::graph::Vertex::new", "C-2")],
+        codec: &[("fsl_eval_kernel::fairness::graph::Vertex::new", "C-2")],
         ..BARE
     });
     assert!(outcome.errors.is_empty(), "{}", outcome.report());
     assert_eq!(outcome.findings, [
-        "checker code names fsl_eval::fairness::graph::Graph outside the trusted base: fsl-replay/src/certificate.rs:3",
-        "function fsl_eval::fairness::graph::Graph::new is shared outside the trusted base: checker code at fsl-replay/src/certificate.rs:3, producer code at fsl-analyze/src/lib.rs:3",
+        "checker code names fsl_eval_kernel::fairness::graph::Graph outside the trusted base: fsl-replay/src/certificate.rs:3",
+        "function fsl_eval_kernel::fairness::graph::Graph::new is shared outside the trusted base: checker code at fsl-replay/src/certificate.rs:3, producer code at fsl-analyze/src/lib.rs:3",
     ]);
 }
 
