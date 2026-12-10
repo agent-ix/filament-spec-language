@@ -17,10 +17,16 @@ pub enum AdmittedDeclarationRefusal {
     NotPlannerLocal(&'static str),
     /// Original cyclic, authenticated mismatch or native projection refusal.
     #[error(transparent)]
-    Composition(#[from] PackageCompositionRefusal),
+    Composition(Box<PackageCompositionRefusal>),
     /// A prepaid declaration output buffer could not reserve storage.
     #[error(transparent)]
     Allocation(#[from] std::collections::TryReserveError),
+}
+
+impl From<PackageCompositionRefusal> for AdmittedDeclarationRefusal {
+    fn from(refusal: PackageCompositionRefusal) -> Self {
+        Self::Composition(Box::new(refusal))
+    }
 }
 
 fn charge(
@@ -313,9 +319,8 @@ mod admitted_declaration_tests {
                 assert!(matches!(source, Err(DeclarationRefusal::Cyclic)));
                 assert!(matches!(
                     actual,
-                    Err(AdmittedDeclarationRefusal::Composition(
-                        PackageCompositionRefusal::Cyclic
-                    ))
+                    Err(AdmittedDeclarationRefusal::Composition(refusal))
+                        if matches!(refusal.as_ref(), PackageCompositionRefusal::Cyclic)
                 ));
                 assert_eq!(budget.consumed().work, before.work + 2);
             }
@@ -353,11 +358,14 @@ mod admitted_declaration_tests {
             let bare = fixture.bare(&mut short).unwrap();
             let projected = projection(&bare, &mut short);
             let refusal = PlannerDeclaration::from_admitted(projected, &mut short).unwrap_err();
-            let AdmittedDeclarationRefusal::Composition(PackageCompositionRefusal::Native {
+            let AdmittedDeclarationRefusal::Composition(refusal) = refusal else {
+                panic!("the new output's original native denial is retained");
+            };
+            let PackageCompositionRefusal::Native {
                 denied,
                 locus,
                 configured_bound,
-            }) = refusal
+            } = *refusal
             else {
                 panic!("the new output's original native denial is retained");
             };
@@ -404,11 +412,14 @@ mod admitted_declaration_tests {
             let projected = projection(&bare, &mut budget);
             assert_eq!(budget.consumed(), prefix);
             let refusal = PlannerDeclaration::from_admitted(projected, &mut budget).unwrap_err();
-            let AdmittedDeclarationRefusal::Composition(PackageCompositionRefusal::Native {
+            let AdmittedDeclarationRefusal::Composition(refusal) = refusal else {
+                panic!("the same ledger stops preparation at its first unpaid operation");
+            };
+            let PackageCompositionRefusal::Native {
                 denied,
                 locus,
                 configured_bound,
-            }) = refusal
+            } = *refusal
             else {
                 panic!("the same ledger stops preparation at its first unpaid operation");
             };
@@ -437,10 +448,13 @@ mod admitted_declaration_tests {
             .accounted_charge(NativeJoinChargeKind::Storage, 1, original_locus)
             .unwrap_err();
         let refusal = PlannerDeclaration::from_admitted(projected, &mut prior).unwrap_err();
+        let AdmittedDeclarationRefusal::Composition(refusal) = refusal else {
+            panic!("prior native denial is retained by the declaration refusal");
+        };
         assert!(
-            matches!(refusal, AdmittedDeclarationRefusal::Composition(PackageCompositionRefusal::Native {
+            matches!(refusal.as_ref(), PackageCompositionRefusal::Native {
             denied, locus: Some(actual), configured_bound,
-        }) if denied == original && actual == original_locus && configured_bound == prefix.storage)
+        } if *denied == original && *actual == original_locus && *configured_bound == prefix.storage)
         );
         assert_eq!(prior.consumed(), before);
     }
