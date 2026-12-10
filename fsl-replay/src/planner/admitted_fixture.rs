@@ -227,11 +227,9 @@ fn witnesses(
     admitted: &CheckedPackageV2,
     budget: &mut NativeJoinBudget,
 ) -> (ReadIdentityRows, ReadEqualityRows, Arc<[u8]>, Arc<[u8]>) {
-    let identities = emission
-        .identity_rows(admitted, budget)
+    let identities = fsl_package::identity_rows(&emission, admitted, budget)
         .expect("actual emitted identity rows");
-    let equality = emission
-        .equality_witness(admitted, budget)
+    let equality = fsl_package::equality_witness(&emission, admitted, budget)
         .expect("actual emitted equality rows");
     assert_eq!(
         identities.declarations().is_empty(),

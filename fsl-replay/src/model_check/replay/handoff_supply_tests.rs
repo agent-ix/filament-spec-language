@@ -87,12 +87,10 @@ fn emitted(name: &str, declarations: &str) -> (Emission, CheckedPackageV2) {
 fn artifact(name: &str, declarations: &str) -> DependencyArtifact {
     let (emission, package) = emitted(name, declarations);
     let mut budget = join_budget();
-    let identities = emission
-        .identity_rows(&package, &mut budget)
-        .expect("identity rows");
-    let equality = emission
-        .equality_witness(&package, &mut budget)
-        .expect("equality rows");
+    let identities =
+        fsl_package::identity_rows(&emission, &package, &mut budget).expect("identity rows");
+    let equality =
+        fsl_package::equality_witness(&emission, &package, &mut budget).expect("equality rows");
     DependencyArtifact {
         identity: package.name().to_owned(),
         bytes: emission.package().bytes().into(),

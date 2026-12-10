@@ -834,8 +834,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
     let admitted = fsl_package::admit_checked_package(emission.package().bytes(), &domain, limits)
         .expect("the emitted timed bytes admit");
     let mut budget = limits.native_join_limits().budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
         .expect("the emission's identity rows join");
     let bare = BarePackage::new(&admitted)
         .with_supply(
@@ -1235,14 +1234,11 @@ fn package_holds_equals_source_holds_where_undefined() {
     )
     .expect("the strict reader admits the Kernel package's emission");
     let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let rows = read
-        .emission()
-        .identity_rows(read.admitted(), &mut rows_budget)
+    let rows = fsl_package::identity_rows(&read.emission(), read.admitted(), &mut rows_budget)
         .expect("identity rows join the package");
-    let equality = read
-        .emission()
-        .equality_witness(read.admitted(), &mut rows_budget)
-        .expect("the emission writes its equality witness");
+    let equality =
+        fsl_package::equality_witness(&read.emission(), read.admitted(), &mut rows_budget)
+            .expect("the emission writes its equality witness");
     let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let bare = BarePackage::new(read.admitted())
         .with_supply(
@@ -1641,7 +1637,6 @@ const STATE_GRAPH_CLAIMS: &str = "\
 fn graph_predicates(
     form: &filament_checked::model::state_graph::StateGraphForm,
 ) -> Vec<&filament_checked::model::state_graph::CheckedStatePredicate> {
-
     match form.view() {
         StateGraphFormView::Possible { target } => vec![target],
         StateGraphFormView::AlwaysPossible { from, target } => vec![from, target],
@@ -1693,8 +1688,14 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
         assert_eq!(package.occurrence(), source.occurrence(), "{name}");
         assert_eq!(package.claim().kind(), source.claim().kind(), "{name}");
         assert_eq!(
-            fsl_semantics::source::state_graph_requirements(package.claim(), occurrence.node().clone()),
-            fsl_semantics::source::state_graph_requirements(source.claim(), occurrence.node().clone()),
+            fsl_semantics::source::state_graph_requirements(
+                package.claim(),
+                occurrence.node().clone()
+            ),
+            fsl_semantics::source::state_graph_requirements(
+                source.claim(),
+                occurrence.node().clone()
+            ),
             "{name}"
         );
         assert_eq!(
@@ -1989,8 +1990,9 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
                 .conditions()
                 .get(&source_id.index())
                 .expect("a holds atom has a condition");
-            let expected = derive_atom_reads(graph, &model, clause.clause().over(), condition.root())
-                .expect("the source atom reads");
+            let expected =
+                derive_atom_reads(graph, &model, clause.clause().over(), condition.root())
+                    .expect("the source atom reads");
             let read = package
                 .holds_reads(&model, &key, atom.position)
                 .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", clause.clause().name()));
@@ -2005,8 +2007,8 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
                 .map(|(name, value_type)| (name.to_owned(), value_type.clone())),
         );
         if let Some((guard, _)) = clause.guard() {
-            let expected =
-                derive_guard_reads(graph, &model, &binders, guard.root()).expect("the source guard reads");
+            let expected = derive_guard_reads(graph, &model, &binders, guard.root())
+                .expect("the source guard reads");
             let read = package
                 .activation_guard_reads(&model, &key)
                 .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", clause.clause().name()))

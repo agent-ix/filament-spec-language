@@ -231,16 +231,12 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
         &mut joins,
     )
     .expect("the genuine emitted package admits");
-    let identities = unit
-        .emitted_unit
-        .emission()
-        .identity_rows(&admitted, &mut joins)
-        .expect("the actual emission identity rows join");
-    let equality = unit
-        .emitted_unit
-        .emission()
-        .equality_witness(&admitted, &mut joins)
-        .expect("the actual equality witness joins");
+    let identities =
+        fsl_package::identity_rows(&unit.emitted_unit.emission(), &admitted, &mut joins)
+            .expect("the actual emission identity rows join");
+    let equality =
+        fsl_package::equality_witness(&unit.emitted_unit.emission(), &admitted, &mut joins)
+            .expect("the actual equality witness joins");
     let bare = BarePackage::new(&admitted)
         .with_canonical_bytes(unit.emitted.bytes())
         .with_supply(

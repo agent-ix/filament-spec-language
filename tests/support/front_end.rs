@@ -389,7 +389,7 @@ fn default_clock_selections(checked: &CheckedUnit) -> Vec<fsl_package::TemporalC
                 // Every other profile is not clock-configured and takes no selection.
                 _ => return None,
             };
-            Some(fsl_package::TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 graph.source().clone(),
                 facts.span(),
                 clock,

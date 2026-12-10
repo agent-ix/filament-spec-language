@@ -3823,8 +3823,8 @@ mod tests {
             .unwrap();
             let admitted = read.admitted();
             let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-            let identities = emitted.identity_rows(admitted, &mut budget).unwrap();
-            let equality = emitted.equality_witness(admitted, &mut budget).unwrap();
+            let identities = fsl_package::identity_rows(&emitted, admitted, &mut budget).unwrap();
+            let equality = fsl_package::equality_witness(&emitted, admitted, &mut budget).unwrap();
             let bare = fsl_package::BarePackage::new(admitted)
                 .with_supply(
                     fsl_package::BareSupply {

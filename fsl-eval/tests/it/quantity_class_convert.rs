@@ -131,7 +131,11 @@ fn truth_at(package: &CheckedPackage, name: &str, magnitude: Rational) -> bool {
 
 fn truth_at_many(package: &CheckedPackage, name: &str, magnitudes: &[Rational]) -> bool {
     let callable = package.graph().callable(name).expect("a callable");
-    assert_eq!(callable.parameters().len(), magnitudes.len(), "{name} arity");
+    assert_eq!(
+        callable.parameters().len(),
+        magnitudes.len(),
+        "{name} arity"
+    );
     let arguments = callable
         .parameters()
         .iter()
@@ -970,11 +974,9 @@ fn with_bare<T>(
     )
     .expect("the bytes are admitted");
     let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(read.admitted(), &mut budget())
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget())
         .expect("identity rows");
-    let equality = emission
-        .equality_witness(read.admitted(), &mut budget())
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget())
         .expect("equality rows");
     let bare = fsl_package::BarePackage::new(read.admitted())
         .with_supply(
@@ -1040,7 +1042,11 @@ fn package_class_conversions_and_compound_operations_match_source() {
                 quantity(&source),
                 "{name}: value and unit"
             );
-            let expected_type = package.graph().callable(name).expect("the callable").result();
+            let expected_type = package
+                .graph()
+                .callable(name)
+                .expect("the callable")
+                .result();
             assert_eq!(
                 expected_type,
                 &ValueType::Quantity(quantity(&bytes).unit().clone())

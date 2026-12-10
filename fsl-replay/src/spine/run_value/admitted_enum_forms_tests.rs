@@ -40,7 +40,7 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
         other => panic!("strict admission of genuine bytes: {other:?}"),
     };
     let mut joins = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let original = emission.identity_rows(&admitted, &mut joins).unwrap();
+    let original = fsl_package::identity_rows(&emission, &admitted, &mut joins).unwrap();
     let bytes = original.to_bytes(&admitted).unwrap();
     let read = ReadIdentityRows::read(&bytes, &admitted, &mut joins).unwrap();
     let bare = BarePackage::new(&admitted)

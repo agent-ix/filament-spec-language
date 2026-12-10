@@ -1004,7 +1004,7 @@ fn temporal_clock_selections(
                 }
                 TemporalProfile::InfiniteTrace | TemporalProfile::Timed => return None,
             };
-            Some(TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 parsed.source().reference().clone(),
                 form.span(),
                 clock,

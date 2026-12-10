@@ -628,10 +628,9 @@ mod tests {
         assert_eq!(package_refusal.code().category().exit_code(), 21);
 
         let mut aligned_budget = read_limits.native_join_budget();
-        let equality = emitted
-            .emission()
-            .equality_witness(&admitted, &mut aligned_budget)
-            .expect("the genuine emission supplies its equality witness");
+        let equality =
+            fsl_package::equality_witness(&emitted.emission(), &admitted, &mut aligned_budget)
+                .expect("the genuine emission supplies its equality witness");
         let aligned_identities = fsl_package::ReadIdentityRows::of_rows(
             &admitted,
             selected.selected_models().exact_declaration_rows().to_vec(),

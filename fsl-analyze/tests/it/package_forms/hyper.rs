@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Genuine joint-state evaluation of a package atom through the shared machine.
 
-use filament_checked::model::hyper::CheckedHyperClause;
 use super::*;
+use filament_checked::model::hyper::CheckedHyperClause;
 use fsl_eval::hyper::HyperSlot;
-
 
 const ASYMMETRIC: &str = "hyper Equal using t0 over behaviours (c: M::Counter) \
     forall trace a of M forall trace b of M \
@@ -55,8 +54,12 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
     let form = bare
         .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("the package form");
-    let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(form, bare.world().expect("world").types(), 1_000_000)
-            .expect("the package clause");
+    let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
+        form,
+        bare.world().expect("world").types(),
+        1_000_000,
+    )
+    .expect("the package clause");
     assert!(rebuilt.condition(atom(&rebuilt)).is_none());
     let source = source;
     std::fs::write(ws.path("program.fsl"), b"not a native unit").expect("overwrite source");
@@ -164,8 +167,12 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
     let form = bare
         .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("package form");
-    let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(form, bare.world().expect("world").types(), 1_000_000)
-            .expect("the package clause");
+    let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
+        form,
+        bare.world().expect("world").types(),
+        1_000_000,
+    )
+    .expect("the package clause");
     let source = source;
     let present = objects(&handoff, 0);
     let absent = ObjectEnvironment::default();
@@ -247,8 +254,12 @@ fn package_hyper_atom_refuses_wrong_binding_shapes_without_charges() {
     let form = bare
         .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("package form");
-    let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(form, bare.world().expect("world").types(), 1_000_000)
-            .expect("the package clause");
+    let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
+        form,
+        bare.world().expect("world").types(),
+        1_000_000,
+    )
+    .expect("the package clause");
     let claim = rebuilt.occurrence().expect("claim occurrence");
     let environment = objects(&handoff, 0);
     for (bindings, components) in [
@@ -307,11 +318,9 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                 fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits)
                     .expect("the strict reader admits the Linked bytes");
             let mut budget = limits.native_join_budget();
-            let identities = emission
-                .identity_rows(&admitted, &mut budget)
+            let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
                 .expect("identity rows");
-            let equality = emission
-                .equality_witness(&admitted, &mut budget)
+            let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
                 .expect("equality rows");
             let bare = BarePackage::new(&admitted)
                 .with_supply(

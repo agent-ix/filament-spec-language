@@ -1040,11 +1040,9 @@ pub(super) fn run_bytes(
         }),
     };
     let emission = compiled.emitted.emission();
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
         .map_err(|failure| refused("/request/synthesis", format!("identity rows: {failure:?}")))?;
-    let equality = emission
-        .equality_witness(&admitted, &mut budget)
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
         .map_err(|failure| refused("/request/synthesis", format!("equality rows: {failure:?}")))?;
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_canonical_bytes(emission.package().bytes())

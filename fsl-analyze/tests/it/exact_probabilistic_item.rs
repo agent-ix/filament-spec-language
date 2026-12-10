@@ -65,8 +65,8 @@ fn reidentified_base(
 ) -> ProbabilityCertificateDocument {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
     use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
+    use filament_checked::model::probabilistic::ProbForm;
+    use filament_checked::model::probabilistic::ProbScheduler;
     let base = &doc["objective"]["base"];
     assert!(
         base.get("reward").is_none(),
@@ -539,11 +539,9 @@ fn witness_replay_spends_the_remainder_after_production() {
     )
     .expect("the emitted package admits");
     let mut join_budget = package_limits.native_join_limits().budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut join_budget)
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut join_budget)
         .expect("the emitted identities join");
-    let equality = emission
-        .equality_witness(&admitted, &mut join_budget)
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut join_budget)
         .expect("the emitted equality witness joins");
     let bare = BarePackage::new(&admitted)
         .with_supply(
@@ -1920,10 +1918,10 @@ fn rekey_undefined(
     name: &str,
     witness: &mut fsl_replay::ProbabilityUndefinedWitness,
 ) {
+    use filament_checked::model::probabilistic::Event;
+    use filament_checked::model::probabilistic::ProbForm;
     use fsl_eval::automaton::QualifiedBoundedMonitor;
     use fsl_eval::simulation::model::PredicateReading;
-    use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let claim = world.claim(name);
     witness.path.item = claim_identity(claim).unwrap();
@@ -1937,12 +1935,8 @@ use filament_checked::model::probabilistic::ProbForm;
     else {
         panic!("bounded formula");
     };
-    let mut monitor = QualifiedBoundedMonitor::for_observations(
-        formula.formula(),
-        &context,
-        100,
-    )
-    .unwrap();
+    let mut monitor =
+        QualifiedBoundedMonitor::for_observations(formula.formula(), &context, 100).unwrap();
     let predicate = formula.condition(monitor.atom().index()).unwrap();
     witness.evaluation.site.locus = fsl_replay::UndefinedLocus::Atom(
         filament_checked::model::temporal::FormulaNodeId::from_arena_index(monitor.atom().index()),
@@ -2148,9 +2142,9 @@ fn external_always_world(bound: &str) -> World {
 }
 
 fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> ProbabilityProductKey {
-    use fsl_eval::automaton::QualifiedBoundedMonitor;
     use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
+    use filament_checked::model::probabilistic::ProbForm;
+    use fsl_eval::automaton::QualifiedBoundedMonitor;
     let claim = world.claim("External");
     let binding = claim_binding(system, claim).unwrap();
     let reference = binding.as_ref().map(|binding| &binding.reference);
@@ -2162,12 +2156,8 @@ use filament_checked::model::probabilistic::ProbForm;
     else {
         panic!("bounded formula");
     };
-    let mut monitor = QualifiedBoundedMonitor::for_observations(
-        formula.formula(),
-        &context,
-        100,
-    )
-    .unwrap();
+    let mut monitor =
+        QualifiedBoundedMonitor::for_observations(formula.formula(), &context, 100).unwrap();
     let control = monitor.start(true).unwrap();
     let monitor_key = monitor.key(control).unwrap();
     let raw = system

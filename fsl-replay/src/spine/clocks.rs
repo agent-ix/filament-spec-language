@@ -164,7 +164,13 @@ impl RequestClocks {
                     clock,
                     ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. }
                 )
-                .then(|| TemporalClockSelection::new(source.clone(), form.span(), clock.clone()))
+                .then(|| {
+                    fsl_package::temporal_clock_selection(
+                        source.clone(),
+                        form.span(),
+                        clock.clone(),
+                    )
+                })
             })
             .collect()
     }
@@ -295,7 +301,7 @@ impl RequestClocks {
             };
             for (trace, clock) in derived_configurations(&declaration, traces)?.unwrap_or_default()
             {
-                let mut selection = TemporalClockSelection::new(
+                let mut selection = fsl_package::temporal_clock_selection(
                     declaration.source.clone(),
                     declaration.span,
                     clock,
@@ -410,7 +416,7 @@ impl RequestClocks {
                 vec![(None, clock.clone())]
             };
             for (trace, clock) in clocks {
-                let mut selection = TemporalClockSelection::new(
+                let mut selection = fsl_package::temporal_clock_selection(
                     declaration.source.clone(),
                     declaration.span,
                     clock,

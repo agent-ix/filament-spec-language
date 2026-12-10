@@ -292,7 +292,11 @@ fn native_observation(
     let clause = package.graph().state_clause("NoCycle").unwrap();
     let observations = no_cycle_observations(
         clause.identity().clone(),
-        node_environment(package.graph().scope().types(), clause.context().clone(), &["a"]),
+        node_environment(
+            package.graph().scope().types(),
+            clause.context().clone(),
+            &["a"],
+        ),
         node_reference(clause.context().clone(), "a"),
     );
     let mut evaluation = package
@@ -820,7 +824,11 @@ fn observed_source_and_admitted_package_share_native_recording() {
     let clause = package.graph().state_clause("NoCycle").expect("clause");
     let observations = no_cycle_observations(
         clause.identity().clone(),
-        node_environment(package.graph().scope().types(), clause.context().clone(), &["a"]),
+        node_environment(
+            package.graph().scope().types(),
+            clause.context().clone(),
+            &["a"],
+        ),
         node_reference(clause.context().clone(), "a"),
     );
     let name = QualifiedName::unqualified("NoCycle").unwrap();
@@ -842,14 +850,18 @@ fn observed_source_and_admitted_package_share_native_recording() {
         EmitLimits::fixture(),
     )
     .expect("read package");
-    let rows = read
-        .emission()
-        .identity_rows(read.admitted(), &mut limits.native_join_budget())
-        .expect("admitted identity rows");
-    let equality = read
-        .emission()
-        .equality_witness(read.admitted(), &mut limits.native_join_budget())
-        .expect("admitted equality witness");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut limits.native_join_budget(),
+    )
+    .expect("admitted identity rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut limits.native_join_budget(),
+    )
+    .expect("admitted equality witness");
     let bare = fsl_package::BarePackage::new(read.admitted())
         .with_supply(
             fsl_package::BareSupply {

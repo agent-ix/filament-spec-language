@@ -733,8 +733,7 @@ fn emission_identity_file(
     limits: fsl_package::NativeJoinLimits,
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
-    emission
-        .identity_rows(package, budget)
+    fsl_package::identity_rows(&emission, package, budget)
         .map_err(|refused| match refused {
             fsl_package::IdentityFileRefusal::Rows(rows) => match limits.refusal(rows, budget) {
                 Some(denial) => Error::NativeJoinExhausted(Box::new(denial)),
@@ -774,8 +773,7 @@ fn emission_equality_file(
     limits: fsl_package::NativeJoinLimits,
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
-    emission
-        .equality_witness(package, budget)
+    fsl_package::equality_witness(&emission, package, budget)
         .map_err(|error| match limits.refusal(error, budget) {
             Some(denial) => Error::NativeJoinExhausted(Box::new(denial)),
             None => unnameable("equality adapter refused without a resource denial".to_owned()),

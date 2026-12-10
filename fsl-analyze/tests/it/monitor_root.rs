@@ -309,8 +309,7 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
 
 fn json(root: &PlanRoot) -> serde_json::Value {
     // The resolved form: a node's ids name graph positions, not operand slots.
-    fsl_package::wire_id::resolved_package_value(root.emission().package().bytes())
-        .unwrap()
+    fsl_package::wire_id::resolved_package_value(root.emission().package().bytes()).unwrap()
 }
 
 /// The first of each kind of the plan root's keys: the root and its four
@@ -959,9 +958,7 @@ fn retained_source_record_rows_name_the_final_bindings_and_the_ir_join_accepts_t
     let root = root_of(&authored(ROOT_SHAPES[0]), "C", &target()).expect("the plan root");
     let package = admitted(&root);
     let rows = ir_source_record_rows(&root);
-    let handoff = root
-        .emission()
-        .identity_rows(&package, &mut native_budget)
+    let handoff = fsl_package::identity_rows(&root.emission(), &package, &mut native_budget)
         .expect("the final emission retains required handoff facts");
     let bytes = handoff
         .to_bytes(&package)
@@ -1238,7 +1235,10 @@ fn the_actual_combined_checked_unit_retains_its_source_and_time_facts() {
         })
         .expect("the selected model object key")
     );
-    assert_eq!(source.source, filament_checked::model::temporal::TimeSourceKind::Dense);
+    assert_eq!(
+        source.source,
+        filament_checked::model::temporal::TimeSourceKind::Dense
+    );
     assert!(source.tick_operation_anchor.is_none());
     assert!(source.tick_operation_key.is_none());
     assert!(source
@@ -1628,11 +1628,9 @@ fn reach_model_type(reached: ReachedModelType) {
             other => panic!("the genuine custom-domain plan root must read: {other:?}"),
         };
     let mut budget = NativeJoinBudget::new(100_000_000, 100_000_000);
-    let identities = emission
-        .identity_rows(&package, &mut budget)
+    let identities = fsl_package::identity_rows(&emission, &package, &mut budget)
         .expect("same-emission identity rows");
-    let equality = emission
-        .equality_witness(&package, &mut budget)
+    let equality = fsl_package::equality_witness(&emission, &package, &mut budget)
         .expect("same-emission equality rows");
     let enums = emission
         .selected_source_enum_rows(&mut budget)

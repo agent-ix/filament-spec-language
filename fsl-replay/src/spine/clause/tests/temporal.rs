@@ -952,7 +952,7 @@ fn temporal_clock_selections(
                 }
                 _ => return None,
             };
-            Some(TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 parsed.source().reference().clone(),
                 form.span(),
                 clock,
@@ -1680,15 +1680,16 @@ fn observed_replay_request(
         loop_start,
         fairness: clause_node.clause().fairness().to_vec(),
         interval: match &kind {
-            crate::ObservedTemporalKind::Formula => clause_facts
-                .operators()
-                .iter()
-                .find_map(|operator| match operator.interval.as_ref() {
-                    Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)) => {
-                        Some(*interval)
+            crate::ObservedTemporalKind::Formula => {
+                clause_facts.operators().iter().find_map(|operator| {
+                    match operator.interval.as_ref() {
+                        Some(filament_checked::model::temporal::CheckedInterval::Steps(
+                            interval,
+                        )) => Some(*interval),
+                        _ => None,
                     }
-                    _ => None,
-                }),
+                })
+            }
             crate::ObservedTemporalKind::UndefinedEvaluation { .. } => None,
         },
         kind,
@@ -5740,7 +5741,7 @@ fn mixed_unit_clock_with_declarations(
         .find(|form| matches!(form.form(), fsl_forms::DeclarationForm::Temporal(_)))
         .map(fsl_forms::ParsedForm::span)
         .expect("the clause form");
-    let selections = vec![fsl_package::TemporalClockSelection::new(
+    let selections = vec![fsl_package::temporal_clock_selection(
         parsed.source().reference().clone(),
         span,
         fsl_package::ClockConfiguration::TimestampedEvent {

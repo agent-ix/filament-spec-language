@@ -639,7 +639,7 @@ fn clause_clock_selections(
                 matches!(form.form(), fsl_forms::DeclarationForm::Temporal(_))
                     && form.declared_name() == Some(selection.clause.as_str())
             })?;
-            Some(fsl_package::TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 parsed.source().reference().clone(),
                 form.span(),
                 selection.clock.clone(),
@@ -740,7 +740,7 @@ pub(crate) fn clock_selections(
             // FR-640: one row per quantified trace, each with the one
             // clock its single model reads.
             for quantifier in hyper.quantifiers() {
-                let mut traced = fsl_package::TemporalClockSelection::new(
+                let mut traced = fsl_package::temporal_clock_selection(
                     checked.source().reference().clone(),
                     span,
                     selection.clock.clone(),
@@ -750,7 +750,7 @@ pub(crate) fn clock_selections(
             }
             continue;
         }
-        joined.push(fsl_package::TemporalClockSelection::new(
+        joined.push(fsl_package::temporal_clock_selection(
             checked.source().reference().clone(),
             span,
             selection.clock.clone(),

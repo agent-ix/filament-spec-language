@@ -2,6 +2,8 @@
 //! Model-refinement execution over original admitted package rows.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::refinement::CheckedHistoryRow;
+use filament_checked::model::refinement::CheckedStepClass;
 use filament_contract_model::{CheckedNodeId, RefinementKey, RefinementStepTarget};
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::fairness::FairnessConstraint;
@@ -11,8 +13,6 @@ use fsl_package::{
     BarePackage, BareWorld, ReaderProtocolProjection, RefinementRowRefusal, RefinementView,
 };
 use fsl_semantics::check::{AbstractSide, AbstractStepClass};
-use filament_checked::model::refinement::CheckedHistoryRow;
-use filament_checked::model::refinement::CheckedStepClass;
 use ix_trace_rs::implements;
 
 use super::read::{
@@ -781,11 +781,9 @@ step Impl::Counter::retryB -> stutter;
         .expect("the protocol package reads");
         let admitted = read.admitted();
         let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        let identities = emitted
-            .identity_rows(admitted, &mut budget)
+        let identities = fsl_package::identity_rows(&emitted, admitted, &mut budget)
             .expect("original identities");
-        let equality = emitted
-            .equality_witness(admitted, &mut budget)
+        let equality = fsl_package::equality_witness(&emitted, admitted, &mut budget)
             .expect("original equality");
         let bare = BarePackage::new(admitted)
             .with_supply(

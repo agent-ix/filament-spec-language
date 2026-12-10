@@ -103,7 +103,7 @@ fn selections(parsed: &fsl_cst::ParsedSource) -> Vec<TemporalClockSelection> {
                 "filament.temporal.timed/v1" => ClockConfiguration::Timed { unit: "ms".into() },
                 _ => return None,
             };
-            Some(TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 parsed.source().reference().clone(),
                 form.span(),
                 clock,
@@ -2059,7 +2059,10 @@ use fsl_replay::spine::{
     ClauseTraceKind,
 };
 
-fn clause_node<'a>(world: &'a World, name: &str) -> &'a filament_checked::model::temporal::CheckedTemporalClauseNode {
+fn clause_node<'a>(
+    world: &'a World,
+    name: &str,
+) -> &'a filament_checked::model::temporal::CheckedTemporalClauseNode {
     world
         .unit
         .package()
@@ -5120,7 +5123,12 @@ fn qsl_2750_atom(world: &World) -> u64 {
             .formula()
             .nodes()
             .iter()
-            .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Aggregate { .. }))
+            .position(|node| {
+                matches!(
+                    node,
+                    filament_checked::model::temporal::FormulaNode::Aggregate { .. }
+                )
+            })
             .expect("the real checked clause contains its aggregate atom"),
     )
     .unwrap()

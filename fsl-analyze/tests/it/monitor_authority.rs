@@ -270,8 +270,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
 
     let emission = context.root().emission();
     let package = context.admitted_package();
-    let identity_rows = emission
-        .identity_rows(package, &mut budget)
+    let identity_rows = fsl_package::identity_rows(&emission, package, &mut budget)
         .expect("the final emission supplies its original identity rows");
     assert_eq!(
         identity_rows.declarations(),
@@ -306,8 +305,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
     }
 
     let mut type_budget = budget;
-    let equality = emission
-        .equality_witness(package, &mut type_budget)
+    let equality = fsl_package::equality_witness(&emission, package, &mut type_budget)
         .expect("the same emission supplies its equality rows");
     let source_enums = emission
         .selected_source_enum_rows(&mut type_budget)

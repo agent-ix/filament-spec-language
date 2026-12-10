@@ -494,7 +494,7 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
                 sequence_authority: "aggregate-samples".into(),
             }
         };
-        let selections = [fsl_package::TemporalClockSelection::new(
+        let selections = [fsl_package::temporal_clock_selection(
             parsed.source().reference().clone(),
             Span {
                 start: text.find("temporal Exact ").unwrap(),

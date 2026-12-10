@@ -7,13 +7,13 @@
 //! operation's joined effect frame, and no population, so the model-check
 //! input of such a package stays refused (FR-940-AC-6).
 
+use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
 use fsl_package::{
     BarePackage, BareSupply, CheckedPackage, EmitLimits, SourceModelFault, UnreadModelForm,
     V2ReadLimits,
 };
-use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_units_with_cancel, ModelPackageInput};
@@ -120,9 +120,7 @@ fn through_doctored_rows<T>(
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
     let mut rows_budget = V2ReadLimits::fixture().native_join_budget();
-    let rows = read
-        .emission()
-        .identity_rows(admitted, &mut rows_budget)
+    let rows = fsl_package::identity_rows(&read.emission(), admitted, &mut rows_budget)
         .expect("the identity rows join the package");
     let text = String::from_utf8(rows.to_bytes(admitted).expect("the rows write"))
         .expect("the rows are text");
@@ -237,7 +235,10 @@ fn the_package_route_rebuilds_a_boolean_parameter_and_an_inheriting_workload() {
     let model = rebuilt("source-object-probabilistic", &package)
         .unwrap_or_else(|pending| panic!("the route rebuilds the model: {pending}"));
     assert_equal_to_s3(&model, package.graph().probabilistic_model());
-    assert_eq!(model.workload("Input").expect("rebuilt").operations().len(), 2);
+    assert_eq!(
+        model.workload("Input").expect("rebuilt").operations().len(),
+        2
+    );
 }
 
 /// FR-740-AC-6: a package of two units, each declaring objects, rebuilds each

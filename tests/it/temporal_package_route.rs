@@ -464,7 +464,11 @@ fn selections(
                         .and_then(|(_, span)| span)
                 })
                 .expect("a clause or template of that name");
-            TemporalClockSelection::new(unit.source().reference().clone(), span, clock.clone())
+            fsl_package::temporal_clock_selection(
+                unit.source().reference().clone(),
+                span,
+                clock.clone(),
+            )
         })
         .collect()
 }
@@ -1660,7 +1664,7 @@ pub(super) fn same_named_clauses() -> Built {
         .iter()
         .enumerate()
         .map(|(index, facts)| {
-            TemporalClockSelection::new(
+            fsl_package::temporal_clock_selection(
                 unit.source().reference().clone(),
                 facts.span(),
                 ClockConfiguration::EventPosition {

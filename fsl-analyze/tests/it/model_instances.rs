@@ -1633,12 +1633,18 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
             V2ReadLimits::fixture(),
         )
         .expect("the written package admits");
-        let identities = emission
-            .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-            .expect("authentic identity rows");
-        let equality = emission
-            .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-            .expect("authentic equality rows");
+        let identities = fsl_package::identity_rows(
+            &emission,
+            &admitted,
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("authentic identity rows");
+        let equality = fsl_package::equality_witness(
+            &emission,
+            &admitted,
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("authentic equality rows");
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {

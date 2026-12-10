@@ -83,7 +83,7 @@ fn compile(documents: &ModelDocuments, text: &str, clock: ClockConfiguration) ->
         .iter()
         .find(|form| matches!(form.form(), fsl_forms::DeclarationForm::Temporal(_)))
         .expect("the actual temporal declaration");
-    let selections = [TemporalClockSelection::new(
+    let selections = [fsl_package::temporal_clock_selection(
         cst.source().reference().clone(),
         declaration.span(),
         clock,

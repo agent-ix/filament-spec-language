@@ -107,7 +107,7 @@ pub(crate) fn with_routes<'c>(
                 .map(move |index| facts.compensation_span(index))
         })
         .map(|span| {
-            fsl_package::TemporalClockSelection::new(
+            fsl_package::temporal_clock_selection(
                 graph.source().clone(),
                 span.expect("the checker keeps the span of each template"),
                 fsl_package::ClockConfiguration::Timed { unit: "s".into() },
@@ -139,12 +139,18 @@ pub(crate) fn with_routes<'c>(
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("the actual emitted package admits: {other:?}"),
     };
-    let identities = emission
-        .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("identity rows");
-    let equality = emission
-        .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("equality witness");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identity rows");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality witness");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {

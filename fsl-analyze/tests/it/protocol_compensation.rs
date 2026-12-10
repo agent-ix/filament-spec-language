@@ -1052,7 +1052,7 @@ fn a_prefix_through_a_compensation_replays() {
         .find(|(protocol, _)| protocol.name() == "Pay")
         .map(|(_, facts)| facts)
         .expect("the checked protocol has facts");
-    let selection = TemporalClockSelection::new(
+    let selection = fsl_package::temporal_clock_selection(
         graph.source().clone(),
         pay_facts
             .compensation_span(0)
