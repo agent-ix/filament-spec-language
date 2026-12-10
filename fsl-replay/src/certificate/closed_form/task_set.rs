@@ -13,7 +13,7 @@ use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet
 use filament_exact::{Identifier, Rational};
 use fsl_foundation::diagnostic::Code;
 
-use crate::certificate::closed_form::outcome::ClosedFormAnalysis;
+use crate::proof_result::claim_forms::ClosedFormAnalysis;
 use fsl_foundation::QualifiedName;
 
 /// The accessors the closed-form recomputation reads off the provider's
@@ -385,8 +385,12 @@ impl ScheduleSubject {
     /// The closed-form analysis the claim names (RT-7).
     pub fn analysis(&self) -> ClosedFormAnalysis {
         match &self.claim {
-            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => ClosedFormAnalysis::EdfQpa,
-            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc) => ClosedFormAnalysis::AmcRtb,
+            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => {
+                ClosedFormAnalysis::EdfQpa
+            }
+            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc) => {
+                ClosedFormAnalysis::AmcRtb
+            }
             ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority)
             | ClosedFormScheduleClaim::Response { .. } => ClosedFormAnalysis::FixedPriorityRta,
         }
@@ -401,7 +405,10 @@ impl ScheduleSubject {
     }
 
     /// The tasks of higher priority than `task`.
-    pub fn higher_priority<'a>(&'a self, task: &'a ClosedFormTask) -> impl Iterator<Item = &'a ClosedFormTask> {
+    pub fn higher_priority<'a>(
+        &'a self,
+        task: &'a ClosedFormTask,
+    ) -> impl Iterator<Item = &'a ClosedFormTask> {
         self.task_set
             .tasks()
             .iter()
@@ -412,8 +419,12 @@ impl ScheduleSubject {
     /// task a response claim names, the task's deadline otherwise.
     pub fn bound<'a>(&'a self, task: &'a ClosedFormTask) -> &'a Rational {
         match &self.claim {
-            ClosedFormScheduleClaim::Response { task: named, bound } if *named == task.name => bound,
-            ClosedFormScheduleClaim::Response { .. } | ClosedFormScheduleClaim::Schedulable(_) => &task.deadline,
+            ClosedFormScheduleClaim::Response { task: named, bound } if *named == task.name => {
+                bound
+            }
+            ClosedFormScheduleClaim::Response { .. } | ClosedFormScheduleClaim::Schedulable(_) => {
+                &task.deadline
+            }
         }
     }
 
@@ -421,7 +432,9 @@ impl ScheduleSubject {
     /// for a response claim, every task otherwise, highest priority first.
     pub fn analysed(&self) -> Vec<&ClosedFormTask> {
         match &self.claim {
-            ClosedFormScheduleClaim::Response { task, .. } => self.task_set.task(task).into_iter().collect(),
+            ClosedFormScheduleClaim::Response { task, .. } => {
+                self.task_set.task(task).into_iter().collect()
+            }
             ClosedFormScheduleClaim::Schedulable(_) => self.by_priority(),
         }
     }

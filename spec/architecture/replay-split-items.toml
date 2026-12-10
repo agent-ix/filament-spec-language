@@ -46,27 +46,9 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "certificate::closed_form::outcome::ClosedFormOutcome"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
 item = "certificate::product::ProductClosureCertificate"
 class = "move-down"
 held_by = ["#4555"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::scc::ProofCertificate"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::state_graph::StateGraphCertificate"
-class = "move-down"
-held_by = []
 note = "envelopes -> certificate"
 
 [[item]]

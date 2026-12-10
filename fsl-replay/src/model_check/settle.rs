@@ -30,7 +30,6 @@ use crate::certificate::closure::{
     check_protocol_components, CertificateRejection, CertificateRequest, ClosureRefusal,
     ProtocolCertificateRequest, TemporalCertificateCheck,
 };
-use crate::certificate::scc::ProofCertificate;
 use crate::certificate::settlement::ModelCheckSettlementError;
 use crate::certificate::smt::{
     check_smt_proof, validate_smt_proof_basis, SmtProofCheck, SmtProofOutcome,
@@ -43,6 +42,7 @@ use crate::model_check::replay::{
     no_value_cause, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
     StrongFairnessHint,
 };
+use crate::proof_result::proof_certificate::ProofCertificate;
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
     MemoryBoundMember, ProofBasis, RecordWarning, RecordWarnings, SettlementBasis,
@@ -1755,7 +1755,9 @@ impl Row {
                     | ReplayRefusal::ReplayMaterializationReservationSizeOverflow
             )
         {
-            return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(refusal)));
+            return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
+                refusal,
+            )));
         }
         if let Some(requested) = refusal.native_allocation_requested() {
             return Err(ModelCheckSettlementError::NativeConstruction(

@@ -9,8 +9,9 @@ use fsl_eval::automaton::AutomatonStateKey;
 use fsl_eval::simulation::StateKey;
 use ix_trace_rs::trace;
 
-use super::{Component, ComponentCertificate, ComponentWitness, ProductStateRef};
-use crate::certificate::closure::ClosureCertificate;
+use super::{
+    ClosureCertificate, Component, ComponentCertificate, ComponentWitness, ProductStateRef,
+};
 
 mod derived {
     #[derive(Clone, Debug, Eq, PartialEq)]

@@ -102,7 +102,6 @@ use fsl_eval::simulation::{
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_semantics::model::observation::AdmissionFailure;
-use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 use crate::certificate::check::{
     admit, admit_read_identities, expansion_halt, family_incomplete, finish, poll, stopped, widen,
@@ -119,6 +118,7 @@ use crate::certificate::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::model_check::identity::ClauseRootRefusal;
 use crate::model_check::item::{CheckItem, ItemRefusal, ModelCheckItem};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
+pub(crate) use crate::proof_result::proof_certificate::{ClosureCertificate, ProductStateRef};
 use crate::proof_result::{IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember};
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_package::TemporalClockSelection;
@@ -128,41 +128,6 @@ mod captures;
 use zero_progress::{ZeroGraph, ZeroProgressStop};
 
 mod zero_progress;
-
-/// One product state of a certificate: its model state's
-/// `filament.simulation.state-key/v1` state key and its automaton state's
-/// canonical key.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ProductStateRef {
-    /// The model state's complete canonical key bytes.
-    pub model_state: StateKey,
-    /// The translation's canonical key of the automaton state.
-    pub automaton_state: AutomatonStateKey,
-}
-
-impl Serialize for ProductStateRef {
-    /// `{"model_state": <base64url key octets>, "automaton_state": <base64url
-    /// key octets>}`; base64url is FR-331's transport of the octets.
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use base64::Engine as _;
-        let mut object = serializer.serialize_struct("ProductStateRef", 2)?;
-        object.serialize_field(
-            "model_state",
-            &crate::shared_wire::state_key_text(&self.model_state),
-        )?;
-        let octets = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .encode(self.automaton_state.as_bytes());
-        object.serialize_field("automaton_state", &octets)?;
-        object.end()
-    }
-}
-
-/// FR-338's closure certificate: the product states EN-1 explored.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
-pub struct ClosureCertificate {
-    /// The product states, in any order.
-    pub states: Vec<ProductStateRef>,
-}
 
 /// A certificate rule that failed and where (wire `certificate-rejected{rule,
 /// at}`).
@@ -2084,11 +2049,9 @@ impl<S: ClauseConstraints> Check<'_, S> {
             fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. } => {
                 ClosureRefusal::Encoding.into()
             }
-            fsl_eval::automaton::AutomatonError::Cancelled(source) => Halt::Check(
-                Box::new(TemporalCertificateCheck::Stopped(
-                    IncompleteCause::Cancelled { source },
-                )),
-            ),
+            fsl_eval::automaton::AutomatonError::Cancelled(source) => Halt::Check(Box::new(
+                TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source }),
+            )),
             _ => fault("automaton-transition").into(),
         }
     }
