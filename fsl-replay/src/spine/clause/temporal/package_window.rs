@@ -16,29 +16,7 @@ use ix_trace_rs::implements;
 
 use super::package_selection::PackageSelectionNotRead;
 use super::{ClauseDisposition, RunRefusal, TemporalVerdict, TraceInput, WindowRun};
-
-/// A mandatory source attribution unavailable beside an original result.
-#[derive(Debug)]
-pub struct PackageAtomAttributionFailure {
-    /// The actual selected claim occurrence.
-    pub selector: OccurrenceKey,
-    /// The formula use that required attribution, when one was selected.
-    pub atom: Option<usize>,
-    /// The exact consuming slot supplied by the evaluator's caller.
-    pub slot: Option<filament_contract_model::CheckedUseLocationSlot>,
-    /// The helper's untouched typed reason.
-    pub reason: UseSourceRefusal,
-    /// The exact owning artifact row or member.
-    pub pointer: String,
-    /// The original budget denial, when the owning reader supplied one.
-    pub budget_context: Option<fsl_foundation::diagnostic::BudgetDenial>,
-    /// The original finite-window result, before any label was rendered.
-    pub original_window: Option<Box<crate::PackageWindowEvaluation>>,
-    /// The original condition refusal, before any locus was rendered.
-    pub original_refusal: Option<super::super::CallOutcome>,
-    /// The whole original evaluation when attribution itself refused.
-    pub original_evaluation: Option<Box<filament_eval::Evaluation>>,
-}
+use crate::spine::PackageAtomAttributionFailure;
 
 pub(super) struct Context<'a, 'p> {
     pub package: &'a fsl_package::BarePackage<'p>,

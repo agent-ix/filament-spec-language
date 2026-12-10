@@ -23,11 +23,13 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::argument::{self, Stopped};
 use super::{
-    arguments, call_failure_to_replay_refusal, consumed, declaration_occurrence, function_target,
-    recompile, request_limits, select, value_parity_obligation, value_parity_preimage, Claim,
-    ReplayRefusal, ScalarIdentityMismatch, Selected,
+    arguments, call_failure_to_replay_refusal, consumed, function_target, recompile,
+    request_limits, select, Claim, ReplayRefusal, ScalarIdentityMismatch, Selected,
 };
 use crate::bounds::ReplayLimits;
+use crate::call_site::value_identity::{
+    declaration_occurrence, value_parity_obligation, value_parity_preimage,
+};
 use crate::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue};
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::scalar::{

@@ -25,10 +25,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 97
+upward = 90
 sideways = 5
 scc_modules = 34
-items_upward = 356
+items_upward = 340
 items_sideways = 7
 
 [[crates]]
@@ -67,7 +67,7 @@ package = "fsl-replay-engine"
 rank = 3
 paths = [
     "refinement_query",
-    "composite", "contract_check", "execute", "instance_records", "outcome::engine::zone",
+    "compile_entry", "composite", "contract_check", "execute", "instance_records", "outcome::engine::zone",
     "model_check", "monitor_plan", "not_digitisable", "protocol_analysis",
     "refinement", "scalar", "scalar_smt", "statistical", "value_check",
     "spine::protocol_premises", "spine::protocol_proof", "spine::protocol_structure",

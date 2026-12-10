@@ -34972,9 +34972,9 @@ baseline	fsl-replay	const	spine::clause::clause_state::CLAUSE_STATE_FORMAT
 origin	fsl-replay	const	spine::clause::correction::EVIDENCE_LEDGER_FORMAT
 baseline	fsl-replay	const	spine::clause::correction::EVIDENCE_LEDGER_FORMAT
 origin	fsl-replay	const	spine::clause::temporal::DEFAULT_MODEL_MAX_CANDIDATES
-baseline	fsl-replay	const	spine::clause::temporal::DEFAULT_MODEL_MAX_CANDIDATES
 origin	fsl-replay	const	spine::clause::temporal::SAMPLE_AUTHORITY
-baseline	fsl-replay	const	spine::clause::temporal::SAMPLE_AUTHORITY
+baseline	fsl-replay	const	spine::run_vocabulary::DEFAULT_MODEL_MAX_CANDIDATES	replaces	fsl-replay	const	spine::clause::temporal::DEFAULT_MODEL_MAX_CANDIDATES
+baseline	fsl-replay	const	spine::run_vocabulary::SAMPLE_AUTHORITY	replaces	fsl-replay	const	spine::clause::temporal::SAMPLE_AUTHORITY
 origin	fsl-replay	enum	admitted::AdmittedCompositeForm
 baseline	fsl-replay	enum	admitted::AdmittedCompositeForm
 origin	fsl-replay	enum	admitted::AdmittedLookupRefusal
@@ -35007,6 +35007,7 @@ origin	fsl-replay	enum	axes::ExecutionAxis
 baseline	fsl-replay	enum	axes::ExecutionAxis
 origin	fsl-replay	enum	axes::TruthAxis
 baseline	fsl-replay	enum	axes::TruthAxis
+baseline	fsl-replay	enum	call_site::value_identity::IdentityEncodeError	replaces	fsl-replay	enum	execute::parity_identity::IdentityEncodeError
 origin	fsl-replay	enum	canonical_atom::Malformation
 baseline	fsl-replay	enum	canonical_atom::Malformation
 origin	fsl-replay	enum	certificate::closed_form::check::CertificateRefusal
@@ -35113,7 +35114,6 @@ baseline	fsl-replay	enum	execute::operator_parity::ScalarIdentityMismatch
 origin	fsl-replay	enum	execute::parity_identity::Domain
 baseline	fsl-replay	enum	execute::parity_identity::Domain
 origin	fsl-replay	enum	execute::parity_identity::IdentityEncodeError
-baseline	fsl-replay	enum	execute::parity_identity::IdentityEncodeError
 origin	fsl-replay	enum	execute::refusal::ReplayRefusal
 baseline	fsl-replay	enum	execute::refusal::ReplayRefusal
 origin	fsl-replay	enum	execute::state_clause::ClauseIdentityMismatch
@@ -35677,7 +35677,6 @@ baseline	fsl-replay	enum	spine::clause::ClauseRunSelection
 origin	fsl-replay	enum	spine::clause::ClauseRunSource
 baseline	fsl-replay	enum	spine::clause::ClauseRunSource
 origin	fsl-replay	enum	spine::clause::ClauseRunStage
-baseline	fsl-replay	enum	spine::clause::ClauseRunStage
 origin	fsl-replay	enum	spine::clause::ConsequentEventRefusal
 baseline	fsl-replay	enum	spine::clause::ConsequentEventRefusal
 origin	fsl-replay	enum	spine::clause::ConsequentSourceEvents
@@ -35847,6 +35846,7 @@ origin	fsl-replay	enum	spine::request::WatermarkWire
 baseline	fsl-replay	enum	spine::request::WatermarkWire
 origin	fsl-replay	enum	spine::run_value::CanonicalValueReadError
 baseline	fsl-replay	enum	spine::run_value::CanonicalValueReadError
+baseline	fsl-replay	enum	spine::run_vocabulary::ClauseRunStage	replaces	fsl-replay	enum	spine::clause::ClauseRunStage
 origin	fsl-replay	enum	spine::subject::ComponentKind
 baseline	fsl-replay	enum	spine::subject::ComponentKind
 origin	fsl-replay	enum	spine::subject::RoleKind
@@ -36051,6 +36051,11 @@ origin	fsl-replay	field	call_site::sealed::CompiledCallSiteUnit::package
 baseline	fsl-replay	field	call_site::sealed::CompiledCallSiteUnit::package
 origin	fsl-replay	field	call_site::sealed::CompiledCallSiteUnit::package_name
 baseline	fsl-replay	field	call_site::sealed::CompiledCallSiteUnit::package_name
+baseline	fsl-replay	field	call_site::value_identity::ValueParityArgument::parameter	replaces	fsl-replay	field	execute::parity_identity::ValueParityArgument::parameter
+baseline	fsl-replay	field	call_site::value_identity::ValueParityArgument::position	replaces	fsl-replay	field	execute::parity_identity::ValueParityArgument::position
+baseline	fsl-replay	field	call_site::value_identity::ValueParityArgument::semantic_type	replaces	fsl-replay	field	execute::parity_identity::ValueParityArgument::semantic_type
+baseline	fsl-replay	field	call_site::value_identity::ValueParityPreimage::arguments	replaces	fsl-replay	field	execute::parity_identity::ValueParityPreimage::arguments
+baseline	fsl-replay	field	call_site::value_identity::ValueParityPreimage::node	replaces	fsl-replay	field	execute::parity_identity::ValueParityPreimage::node
 origin	fsl-replay	field	certificate::closed_form::check::ClosedFormResult::originating_obligation
 baseline	fsl-replay	field	certificate::closed_form::check::ClosedFormResult::originating_obligation
 origin	fsl-replay	field	certificate::closed_form::check::ClosedFormResult::outcome
@@ -36743,9 +36748,7 @@ baseline	fsl-replay	field	contract_check::entry::ContractReplayRequest::claim
 origin	fsl-replay	field	contract_check::entry::ContractReplayRequest::subject
 baseline	fsl-replay	field	contract_check::entry::ContractReplayRequest::subject
 origin	fsl-replay	field	execute::LimitAboveReader::reader
-baseline	fsl-replay	field	execute::LimitAboveReader::reader
 origin	fsl-replay	field	execute::LimitAboveReader::requested
-baseline	fsl-replay	field	execute::LimitAboveReader::requested
 origin	fsl-replay	field	execute::ReplayJob::cancel
 baseline	fsl-replay	field	execute::ReplayJob::cancel
 origin	fsl-replay	field	execute::ReplayJob::limits
@@ -36773,15 +36776,10 @@ baseline	fsl-replay	field	execute::parity_identity::ParityPreimage::obligation_k
 origin	fsl-replay	field	execute::parity_identity::ParityPreimage::occurrence
 baseline	fsl-replay	field	execute::parity_identity::ParityPreimage::occurrence
 origin	fsl-replay	field	execute::parity_identity::ValueParityArgument::parameter
-baseline	fsl-replay	field	execute::parity_identity::ValueParityArgument::parameter
 origin	fsl-replay	field	execute::parity_identity::ValueParityArgument::position
-baseline	fsl-replay	field	execute::parity_identity::ValueParityArgument::position
 origin	fsl-replay	field	execute::parity_identity::ValueParityArgument::semantic_type
-baseline	fsl-replay	field	execute::parity_identity::ValueParityArgument::semantic_type
 origin	fsl-replay	field	execute::parity_identity::ValueParityPreimage::arguments
-baseline	fsl-replay	field	execute::parity_identity::ValueParityPreimage::arguments
 origin	fsl-replay	field	execute::parity_identity::ValueParityPreimage::node
-baseline	fsl-replay	field	execute::parity_identity::ValueParityPreimage::node
 origin	fsl-replay	field	hybrid::CertificateRecord::form
 baseline	fsl-replay	field	hybrid::CertificateRecord::form
 origin	fsl-replay	field	hybrid::CertificateRecord::kind
@@ -37071,6 +37069,8 @@ baseline	fsl-replay	field	limits::spine_limits::DependencyLimits::source_bytes	r
 baseline	fsl-replay	field	limits::spine_limits::ExportLimits::nodes	replaces	fsl-replay	field	spine::ExportLimits::nodes
 baseline	fsl-replay	field	limits::spine_limits::ExportLimits::output_bytes	replaces	fsl-replay	field	spine::ExportLimits::output_bytes
 baseline	fsl-replay	field	limits::spine_limits::ExportLimits::work_units	replaces	fsl-replay	field	spine::ExportLimits::work_units
+baseline	fsl-replay	field	limits::spine_limits::LimitAboveReader::reader	replaces	fsl-replay	field	execute::LimitAboveReader::reader
+baseline	fsl-replay	field	limits::spine_limits::LimitAboveReader::requested	replaces	fsl-replay	field	execute::LimitAboveReader::requested
 baseline	fsl-replay	field	limits::spine_limits::PackageEmissionLimits::use_location_storage	replaces	fsl-replay	field	spine::lifecycle::PackageEmissionLimits::use_location_storage
 baseline	fsl-replay	field	limits::spine_limits::PackageEmissionLimits::use_location_work_units	replaces	fsl-replay	field	spine::lifecycle::PackageEmissionLimits::use_location_work_units
 baseline	fsl-replay	field	limits::spine_limits::ProgressLimits::covered_positions	replaces	fsl-replay	field	spine::ProgressLimits::covered_positions
@@ -38763,7 +38763,6 @@ baseline	fsl-replay	field	protocol_analysis::ChoicePremise::owner
 origin	fsl-replay	field	protocol_analysis::ChoicePremise::visible
 baseline	fsl-replay	field	protocol_analysis::ChoicePremise::visible
 origin	fsl-replay	field	protocol_analysis::MissingMember::member
-baseline	fsl-replay	field	protocol_analysis::MissingMember::member
 origin	fsl-replay	field	protocol_analysis::ProjectionBoundsDraft::max_depth
 baseline	fsl-replay	field	protocol_analysis::ProjectionBoundsDraft::max_depth
 origin	fsl-replay	field	protocol_analysis::ProjectionKey::bounds
@@ -39554,6 +39553,7 @@ origin	fsl-replay	field	spine::SuppliedLibrary::path
 baseline	fsl-replay	field	spine::SuppliedLibrary::path
 origin	fsl-replay	field	spine::SuppliedLibrary::source
 baseline	fsl-replay	field	spine::SuppliedLibrary::source
+baseline	fsl-replay	field	spine::analysis_key::MissingMember::member	replaces	fsl-replay	field	protocol_analysis::MissingMember::member
 origin	fsl-replay	field	spine::bind::BoundOperand::ordinal
 baseline	fsl-replay	field	spine::bind::BoundOperand::ordinal
 origin	fsl-replay	field	spine::bind::BoundOperand::range
@@ -39751,11 +39751,8 @@ baseline	fsl-replay	field	spine::clause::OperationContractViolation::position
 origin	fsl-replay	field	spine::clause::OperationContractViolation::span
 baseline	fsl-replay	field	spine::clause::OperationContractViolation::span
 origin	fsl-replay	field	spine::clause::OperationName::model
-baseline	fsl-replay	field	spine::clause::OperationName::model
 origin	fsl-replay	field	spine::clause::OperationName::object
-baseline	fsl-replay	field	spine::clause::OperationName::object
 origin	fsl-replay	field	spine::clause::OperationName::operation
-baseline	fsl-replay	field	spine::clause::OperationName::operation
 origin	fsl-replay	field	spine::clause::ProgramBatchCallOutcome::outcome
 baseline	fsl-replay	field	spine::clause::ProgramBatchCallOutcome::outcome
 origin	fsl-replay	field	spine::clause::ProgramBatchCallOutcome::requirements
@@ -40193,23 +40190,14 @@ baseline	fsl-replay	field	spine::clause::temporal::package_selection::PackageSna
 origin	fsl-replay	field	spine::clause::temporal::package_selection::PackageSnapshotRequest::trace
 baseline	fsl-replay	field	spine::clause::temporal::package_selection::PackageSnapshotRequest::trace
 origin	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::atom
-baseline	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::atom
 origin	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::budget_context
-baseline	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::budget_context
 origin	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::original_evaluation
-baseline	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::original_evaluation
 origin	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::original_refusal
-baseline	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::original_refusal
 origin	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::original_window
-baseline	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::original_window
 origin	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::pointer
-baseline	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::pointer
 origin	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::reason
-baseline	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::reason
 origin	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::selector
-baseline	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::selector
 origin	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::slot
-baseline	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::slot
 origin	fsl-replay	field	spine::clause::trace_refusal::TraceRefusal::expected
 baseline	fsl-replay	field	spine::clause::trace_refusal::TraceRefusal::expected
 origin	fsl-replay	field	spine::clause::trace_refusal::TraceRefusal::locus
@@ -40816,6 +40804,18 @@ origin	fsl-replay	field	spine::run_value::UnitBoundDefect::constraint
 baseline	fsl-replay	field	spine::run_value::UnitBoundDefect::constraint
 origin	fsl-replay	field	spine::run_value::UnitBoundDefect::keyword
 baseline	fsl-replay	field	spine::run_value::UnitBoundDefect::keyword
+baseline	fsl-replay	field	spine::run_vocabulary::OperationName::model	replaces	fsl-replay	field	spine::clause::OperationName::model
+baseline	fsl-replay	field	spine::run_vocabulary::OperationName::object	replaces	fsl-replay	field	spine::clause::OperationName::object
+baseline	fsl-replay	field	spine::run_vocabulary::OperationName::operation	replaces	fsl-replay	field	spine::clause::OperationName::operation
+baseline	fsl-replay	field	spine::run_vocabulary::PackageAtomAttributionFailure::atom	replaces	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::atom
+baseline	fsl-replay	field	spine::run_vocabulary::PackageAtomAttributionFailure::budget_context	replaces	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::budget_context
+baseline	fsl-replay	field	spine::run_vocabulary::PackageAtomAttributionFailure::original_evaluation	replaces	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::original_evaluation
+baseline	fsl-replay	field	spine::run_vocabulary::PackageAtomAttributionFailure::original_refusal	replaces	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::original_refusal
+baseline	fsl-replay	field	spine::run_vocabulary::PackageAtomAttributionFailure::original_window	replaces	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::original_window
+baseline	fsl-replay	field	spine::run_vocabulary::PackageAtomAttributionFailure::pointer	replaces	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::pointer
+baseline	fsl-replay	field	spine::run_vocabulary::PackageAtomAttributionFailure::reason	replaces	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::reason
+baseline	fsl-replay	field	spine::run_vocabulary::PackageAtomAttributionFailure::selector	replaces	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::selector
+baseline	fsl-replay	field	spine::run_vocabulary::PackageAtomAttributionFailure::slot	replaces	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::slot
 origin	fsl-replay	field	spine::subject::BuildProvenance::limits
 baseline	fsl-replay	field	spine::subject::BuildProvenance::limits
 origin	fsl-replay	field	spine::subject::BuildProvenance::usage
@@ -41127,15 +41127,13 @@ baseline	fsl-replay	field	witness::value::WitnessField::name
 origin	fsl-replay	field	witness::value::WitnessField::slot
 baseline	fsl-replay	field	witness::value::WitnessField::slot
 origin	fsl-replay	function	admitted::compile_admitted
-baseline	fsl-replay	function	admitted::compile_admitted
 origin	fsl-replay	function	application::acquire_checked_closure
-baseline	fsl-replay	function	application::acquire_checked_closure
 origin	fsl-replay	function	application::acquire_checked_closure_with_integer_division
-baseline	fsl-replay	function	application::acquire_checked_closure_with_integer_division
 origin	fsl-replay	function	call_replay_context::run_with_replay_context
 baseline	fsl-replay	function	call_replay_context::run_with_replay_context
 origin	fsl-replay	function	call_requirements::call_requirements_for
 baseline	fsl-replay	function	call_requirements::call_requirements_for
+baseline	fsl-replay	function	call_site::value_identity::value_parity_obligation	replaces	fsl-replay	function	execute::parity_identity::value_parity_obligation
 origin	fsl-replay	function	certificate::closed_form::check::check_closed_form
 baseline	fsl-replay	function	certificate::closed_form::check::check_closed_form
 origin	fsl-replay	function	certificate::closure::check_components
@@ -41168,6 +41166,9 @@ origin	fsl-replay	function	certificate::zone_certificate::check_zone_certificate
 baseline	fsl-replay	function	certificate::zone_certificate::check_zone_certificate_accounted
 origin	fsl-replay	function	clause_evaluation::evaluate_clause
 baseline	fsl-replay	function	clause_evaluation::evaluate_clause
+baseline	fsl-replay	function	compile_entry::acquire_checked_closure	replaces	fsl-replay	function	application::acquire_checked_closure
+baseline	fsl-replay	function	compile_entry::acquire_checked_closure_with_integer_division	replaces	fsl-replay	function	application::acquire_checked_closure_with_integer_division
+baseline	fsl-replay	function	compile_entry::compile_admitted	replaces	fsl-replay	function	admitted::compile_admitted
 origin	fsl-replay	function	contract_check::entry::read_contract_counterexample_document
 baseline	fsl-replay	function	contract_check::entry::read_contract_counterexample_document
 origin	fsl-replay	function	contract_check::entry::replay_contract_counterexample
@@ -41187,7 +41188,6 @@ baseline	fsl-replay	function	execute::operator_parity::replay_operator_parity
 origin	fsl-replay	function	execute::parity_identity::parity_obligation
 baseline	fsl-replay	function	execute::parity_identity::parity_obligation
 origin	fsl-replay	function	execute::parity_identity::value_parity_obligation
-baseline	fsl-replay	function	execute::parity_identity::value_parity_obligation
 origin	fsl-replay	function	execute::state_clause::replay_state_clause
 baseline	fsl-replay	function	execute::state_clause::replay_state_clause
 origin	fsl-replay	function	execute::value_parity::replay_value_parity
@@ -43923,13 +43923,9 @@ origin	fsl-replay	method	proof_result::warning_retention::RecordWarnings::try_sp
 baseline	fsl-replay	method	proof_result::warning_retention::RecordWarnings::try_split_with_value
 origin	fsl-replay	method	protocol_analysis::InconclusiveCause::as_str
 origin	fsl-replay	method	protocol_analysis::KeyReadError::cause
-baseline	fsl-replay	method	protocol_analysis::KeyReadError::cause
 origin	fsl-replay	method	protocol_analysis::KeyReadError::code
-baseline	fsl-replay	method	protocol_analysis::KeyReadError::code
 origin	fsl-replay	method	protocol_analysis::MissingMember::cause
-baseline	fsl-replay	method	protocol_analysis::MissingMember::cause
 origin	fsl-replay	method	protocol_analysis::MissingMember::code
-baseline	fsl-replay	method	protocol_analysis::MissingMember::code
 origin	fsl-replay	method	protocol_analysis::ProtocolAnalysisKey::from_json
 baseline	fsl-replay	method	protocol_analysis::ProtocolAnalysisKey::from_json
 origin	fsl-replay	method	protocol_analysis::ProtocolAnalysisKey::to_json
@@ -44652,6 +44648,10 @@ origin	fsl-replay	method	spine::UnitListRefusal::code
 baseline	fsl-replay	method	spine::UnitListRefusal::code
 origin	fsl-replay	method	spine::UnitListRefusal::region
 baseline	fsl-replay	method	spine::UnitListRefusal::region
+baseline	fsl-replay	method	spine::analysis_key::KeyReadError::cause	replaces	fsl-replay	method	protocol_analysis::KeyReadError::cause
+baseline	fsl-replay	method	spine::analysis_key::KeyReadError::code	replaces	fsl-replay	method	protocol_analysis::KeyReadError::code
+baseline	fsl-replay	method	spine::analysis_key::MissingMember::cause	replaces	fsl-replay	method	protocol_analysis::MissingMember::cause
+baseline	fsl-replay	method	spine::analysis_key::MissingMember::code	replaces	fsl-replay	method	protocol_analysis::MissingMember::code
 origin	fsl-replay	method	spine::bind::BindRefusal::cause
 baseline	fsl-replay	method	spine::bind::BindRefusal::cause
 origin	fsl-replay	method	spine::bind::BindRefusal::code
@@ -51440,7 +51440,6 @@ baseline	fsl-replay	reexport	execute::FrameIdentityMismatch
 origin	fsl-replay	reexport	execute::FrameReplayResult
 baseline	fsl-replay	reexport	execute::FrameReplayResult
 origin	fsl-replay	reexport	execute::IdentityEncodeError
-baseline	fsl-replay	reexport	execute::IdentityEncodeError
 origin	fsl-replay	reexport	execute::ObjectEnvironmentFailure
 baseline	fsl-replay	reexport	execute::ObjectEnvironmentFailure
 origin	fsl-replay	reexport	execute::ParityArgument
@@ -51458,9 +51457,7 @@ baseline	fsl-replay	reexport	execute::StateClauseReplayResult
 origin	fsl-replay	reexport	execute::Unresolved
 baseline	fsl-replay	reexport	execute::Unresolved
 origin	fsl-replay	reexport	execute::ValueParityArgument
-baseline	fsl-replay	reexport	execute::ValueParityArgument
 origin	fsl-replay	reexport	execute::ValueParityPreimage
-baseline	fsl-replay	reexport	execute::ValueParityPreimage
 origin	fsl-replay	reexport	execute::ValueParityReport
 baseline	fsl-replay	reexport	execute::ValueParityReport
 origin	fsl-replay	reexport	execute::ValueParityResult
@@ -51480,7 +51477,6 @@ baseline	fsl-replay	reexport	execute::replay_value_parity
 origin	fsl-replay	reexport	execute::settle_verified_shadow
 baseline	fsl-replay	reexport	execute::settle_verified_shadow
 origin	fsl-replay	reexport	execute::value_parity_obligation
-baseline	fsl-replay	reexport	execute::value_parity_obligation
 origin	fsl-replay	reexport	hybrid::AdmittedHybridProcessItem
 baseline	fsl-replay	reexport	hybrid::AdmittedHybridProcessItem
 origin	fsl-replay	reexport	hybrid::AdmittedHybridProcessRequest
@@ -53431,7 +53427,6 @@ baseline	fsl-replay	reexport	spine::clause::CorrectionRecord
 origin	fsl-replay	reexport	spine::clause::CorrectionRefusal
 baseline	fsl-replay	reexport	spine::clause::CorrectionRefusal
 origin	fsl-replay	reexport	spine::clause::DEFAULT_MODEL_MAX_CANDIDATES
-baseline	fsl-replay	reexport	spine::clause::DEFAULT_MODEL_MAX_CANDIDATES
 origin	fsl-replay	reexport	spine::clause::EVIDENCE_LEDGER_FORMAT
 baseline	fsl-replay	reexport	spine::clause::EVIDENCE_LEDGER_FORMAT
 origin	fsl-replay	reexport	spine::clause::EvidenceLedgerFile
@@ -53463,7 +53458,6 @@ baseline	fsl-replay	reexport	spine::clause::ObservedPosition
 origin	fsl-replay	reexport	spine::clause::OverObject
 baseline	fsl-replay	reexport	spine::clause::OverObject
 origin	fsl-replay	reexport	spine::clause::PackageAtomAttributionFailure
-baseline	fsl-replay	reexport	spine::clause::PackageAtomAttributionFailure
 origin	fsl-replay	reexport	spine::clause::PackageAuthentication
 baseline	fsl-replay	reexport	spine::clause::PackageAuthentication
 origin	fsl-replay	reexport	spine::clause::PackageBehaviours
@@ -53507,7 +53501,6 @@ baseline	fsl-replay	reexport	spine::clause::RenderedClauseAtom
 origin	fsl-replay	reexport	spine::clause::RunRelation
 baseline	fsl-replay	reexport	spine::clause::RunRelation
 origin	fsl-replay	reexport	spine::clause::SAMPLE_AUTHORITY
-baseline	fsl-replay	reexport	spine::clause::SAMPLE_AUTHORITY
 origin	fsl-replay	reexport	spine::clause::SharedFiniteWindowReport
 baseline	fsl-replay	reexport	spine::clause::SharedFiniteWindowReport
 origin	fsl-replay	reexport	spine::clause::SharedWindowEvaluation
@@ -53599,7 +53592,6 @@ baseline	fsl-replay	reexport	spine::clause::settle_correction
 origin	fsl-replay	reexport	spine::clause::settle_run_correction
 baseline	fsl-replay	reexport	spine::clause::settle_run_correction
 origin	fsl-replay	reexport	spine::clause::temporal::PackageAtomAttributionFailure
-baseline	fsl-replay	reexport	spine::clause::temporal::PackageAtomAttributionFailure
 origin	fsl-replay	reexport	spine::clause::temporal::PackageSelectionNotRead
 baseline	fsl-replay	reexport	spine::clause::temporal::PackageSelectionNotRead
 origin	fsl-replay	reexport	spine::clause::temporal::PackageSnapshotRequest
@@ -53960,6 +53952,8 @@ origin	fsl-replay	struct	call_site::ValueParitySite
 baseline	fsl-replay	struct	call_site::ValueParitySite
 origin	fsl-replay	struct	call_site::sealed::CompiledCallSiteUnit
 baseline	fsl-replay	struct	call_site::sealed::CompiledCallSiteUnit
+baseline	fsl-replay	struct	call_site::value_identity::ValueParityArgument	replaces	fsl-replay	struct	execute::parity_identity::ValueParityArgument
+baseline	fsl-replay	struct	call_site::value_identity::ValueParityPreimage	replaces	fsl-replay	struct	execute::parity_identity::ValueParityPreimage
 origin	fsl-replay	struct	certificate::closed_form::check::ClosedFormResult
 baseline	fsl-replay	struct	certificate::closed_form::check::ClosedFormResult
 origin	fsl-replay	struct	certificate::plan::checker::PlanCertificateBinding
@@ -54028,7 +54022,6 @@ baseline	fsl-replay	struct	composite::VerifiedShadowReport
 origin	fsl-replay	struct	contract_check::entry::ContractReplayRequest
 baseline	fsl-replay	struct	contract_check::entry::ContractReplayRequest
 origin	fsl-replay	struct	execute::LimitAboveReader
-baseline	fsl-replay	struct	execute::LimitAboveReader
 origin	fsl-replay	struct	execute::frame::FrameReplayResult
 baseline	fsl-replay	struct	execute::frame::FrameReplayResult
 origin	fsl-replay	struct	execute::parity_identity::BoundEntries
@@ -54038,9 +54031,7 @@ baseline	fsl-replay	struct	execute::parity_identity::ParityArgument
 origin	fsl-replay	struct	execute::parity_identity::ParityPreimage
 baseline	fsl-replay	struct	execute::parity_identity::ParityPreimage
 origin	fsl-replay	struct	execute::parity_identity::ValueParityArgument
-baseline	fsl-replay	struct	execute::parity_identity::ValueParityArgument
 origin	fsl-replay	struct	execute::parity_identity::ValueParityPreimage
-baseline	fsl-replay	struct	execute::parity_identity::ValueParityPreimage
 origin	fsl-replay	struct	execute::state_clause::StateClauseReplayResult
 baseline	fsl-replay	struct	execute::state_clause::StateClauseReplayResult
 origin	fsl-replay	struct	execute::value_parity::ValueParityReport
@@ -54130,6 +54121,7 @@ baseline	fsl-replay	struct	limits::EngineLimits
 origin	fsl-replay	struct	limits::WorkerCounts
 baseline	fsl-replay	struct	limits::WorkerCounts
 baseline	fsl-replay	struct	limits::spine_limits::DependencyLimits	replaces	fsl-replay	struct	spine::DependencyLimits
+baseline	fsl-replay	struct	limits::spine_limits::LimitAboveReader	replaces	fsl-replay	struct	execute::LimitAboveReader
 baseline	fsl-replay	struct	limits::spine_limits::ProgressLimits	replaces	fsl-replay	struct	spine::ProgressLimits
 origin	fsl-replay	struct	model_check::counterexample::ModelClauseCounterexample
 baseline	fsl-replay	struct	model_check::counterexample::ModelClauseCounterexample
@@ -54818,7 +54810,6 @@ baseline	fsl-replay	struct	spine::clause::ConsequentSourceEvent
 origin	fsl-replay	struct	spine::clause::OperationContractViolation
 baseline	fsl-replay	struct	spine::clause::OperationContractViolation
 origin	fsl-replay	struct	spine::clause::OperationName
-baseline	fsl-replay	struct	spine::clause::OperationName
 origin	fsl-replay	struct	spine::clause::ProgramBatchCallOutcome
 baseline	fsl-replay	struct	spine::clause::ProgramBatchCallOutcome
 origin	fsl-replay	struct	spine::clause::ProgramBatchOutcome
@@ -54924,7 +54915,6 @@ baseline	fsl-replay	struct	spine::clause::temporal::TraceBinding
 origin	fsl-replay	struct	spine::clause::temporal::package_selection::PackageSnapshotRequest
 baseline	fsl-replay	struct	spine::clause::temporal::package_selection::PackageSnapshotRequest
 origin	fsl-replay	struct	spine::clause::temporal::package_window::PackageAtomAttributionFailure
-baseline	fsl-replay	struct	spine::clause::temporal::package_window::PackageAtomAttributionFailure
 origin	fsl-replay	struct	spine::clause::trace_refusal::TraceRefusal
 baseline	fsl-replay	struct	spine::clause::trace_refusal::TraceRefusal
 origin	fsl-replay	struct	spine::clause::trace_subject::PackageTraceSubjectRequest
@@ -55130,6 +55120,8 @@ origin	fsl-replay	struct	spine::run_value::ArgumentDefect
 baseline	fsl-replay	struct	spine::run_value::ArgumentDefect
 origin	fsl-replay	struct	spine::run_value::UnitBoundDefect
 baseline	fsl-replay	struct	spine::run_value::UnitBoundDefect
+baseline	fsl-replay	struct	spine::run_vocabulary::OperationName	replaces	fsl-replay	struct	spine::clause::OperationName
+baseline	fsl-replay	struct	spine::run_vocabulary::PackageAtomAttributionFailure	replaces	fsl-replay	struct	spine::clause::temporal::package_window::PackageAtomAttributionFailure
 origin	fsl-replay	struct	spine::subject::BuildProvenance
 baseline	fsl-replay	struct	spine::subject::BuildProvenance
 origin	fsl-replay	struct	spine::subject::DeclarationProfileComponent
@@ -55572,6 +55564,9 @@ origin	fsl-replay	variant	call_site::CallSiteRefusal::UnknownOperation
 baseline	fsl-replay	variant	call_site::CallSiteRefusal::UnknownOperation
 origin	fsl-replay	variant	call_site::CallSiteRefusal::UnknownPopulation
 baseline	fsl-replay	variant	call_site::CallSiteRefusal::UnknownPopulation
+baseline	fsl-replay	variant	call_site::value_identity::IdentityEncodeError::DuplicateKey	replaces	fsl-replay	variant	execute::parity_identity::IdentityEncodeError::DuplicateKey
+baseline	fsl-replay	variant	call_site::value_identity::IdentityEncodeError::IntegerBeyondEncoder	replaces	fsl-replay	variant	execute::parity_identity::IdentityEncodeError::IntegerBeyondEncoder
+baseline	fsl-replay	variant	call_site::value_identity::IdentityEncodeError::PositionOrder	replaces	fsl-replay	variant	execute::parity_identity::IdentityEncodeError::PositionOrder
 origin	fsl-replay	variant	canonical_atom::CanonicalAtomError::BindingSiteOperands
 baseline	fsl-replay	variant	canonical_atom::CanonicalAtomError::BindingSiteOperands
 origin	fsl-replay	variant	canonical_atom::CanonicalAtomError::CallIdentity
@@ -56258,11 +56253,8 @@ baseline	fsl-replay	variant	execute::parity_identity::Domain::Bounds
 origin	fsl-replay	variant	execute::parity_identity::Domain::Range
 baseline	fsl-replay	variant	execute::parity_identity::Domain::Range
 origin	fsl-replay	variant	execute::parity_identity::IdentityEncodeError::DuplicateKey
-baseline	fsl-replay	variant	execute::parity_identity::IdentityEncodeError::DuplicateKey
 origin	fsl-replay	variant	execute::parity_identity::IdentityEncodeError::IntegerBeyondEncoder
-baseline	fsl-replay	variant	execute::parity_identity::IdentityEncodeError::IntegerBeyondEncoder
 origin	fsl-replay	variant	execute::parity_identity::IdentityEncodeError::PositionOrder
-baseline	fsl-replay	variant	execute::parity_identity::IdentityEncodeError::PositionOrder
 origin	fsl-replay	variant	execute::refusal::ReplayRefusal::Admission
 baseline	fsl-replay	variant	execute::refusal::ReplayRefusal::Admission
 origin	fsl-replay	variant	execute::refusal::ReplayRefusal::AmbiguousOperation
@@ -59570,13 +59562,9 @@ baseline	fsl-replay	variant	spine::clause::ClauseRunSource::Extracted
 origin	fsl-replay	variant	spine::clause::ClauseRunSource::Program
 baseline	fsl-replay	variant	spine::clause::ClauseRunSource::Program
 origin	fsl-replay	variant	spine::clause::ClauseRunStage::Admit
-baseline	fsl-replay	variant	spine::clause::ClauseRunStage::Admit
 origin	fsl-replay	variant	spine::clause::ClauseRunStage::Compile
-baseline	fsl-replay	variant	spine::clause::ClauseRunStage::Compile
 origin	fsl-replay	variant	spine::clause::ClauseRunStage::Evaluate
-baseline	fsl-replay	variant	spine::clause::ClauseRunStage::Evaluate
 origin	fsl-replay	variant	spine::clause::ClauseRunStage::Select
-baseline	fsl-replay	variant	spine::clause::ClauseRunStage::Select
 origin	fsl-replay	variant	spine::clause::ConsequentEventRefusal::CalledFunction
 baseline	fsl-replay	variant	spine::clause::ConsequentEventRefusal::CalledFunction
 origin	fsl-replay	variant	spine::clause::ConsequentEventRefusal::DecisionNotRecorded
@@ -60270,6 +60258,10 @@ origin	fsl-replay	variant	spine::run_value::CanonicalValueReadError::Fault
 baseline	fsl-replay	variant	spine::run_value::CanonicalValueReadError::Fault
 origin	fsl-replay	variant	spine::run_value::CanonicalValueReadError::Refusal
 baseline	fsl-replay	variant	spine::run_value::CanonicalValueReadError::Refusal
+baseline	fsl-replay	variant	spine::run_vocabulary::ClauseRunStage::Admit	replaces	fsl-replay	variant	spine::clause::ClauseRunStage::Admit
+baseline	fsl-replay	variant	spine::run_vocabulary::ClauseRunStage::Compile	replaces	fsl-replay	variant	spine::clause::ClauseRunStage::Compile
+baseline	fsl-replay	variant	spine::run_vocabulary::ClauseRunStage::Evaluate	replaces	fsl-replay	variant	spine::clause::ClauseRunStage::Evaluate
+baseline	fsl-replay	variant	spine::run_vocabulary::ClauseRunStage::Select	replaces	fsl-replay	variant	spine::clause::ClauseRunStage::Select
 origin	fsl-replay	variant	spine::subject::ComponentKind::Dependencies
 baseline	fsl-replay	variant	spine::subject::ComponentKind::Dependencies
 origin	fsl-replay	variant	spine::subject::ComponentKind::Language

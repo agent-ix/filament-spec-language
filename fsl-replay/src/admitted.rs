@@ -30,10 +30,8 @@ use fsl_semantics::library::LibraryName;
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::CheckedGraph;
 
-use crate::compile::{recompile_request, CompileRequest};
-use crate::execute::{LimitAboveReader, ReplayRefusal};
+use crate::limits::spine_limits::LimitAboveReader;
 use crate::spine::CompileRefusal;
-use crate::spine::EmittedUnit;
 
 /// One case of an admitted enum: its identifier and the key the checker
 /// minted for its member node.
@@ -627,103 +625,7 @@ pub enum AdmittedRefusal {
     Fault(#[source] FaultEnvelope),
 }
 
-impl From<ReplayRefusal> for AdmittedRefusal {
-    fn from(refusal: ReplayRefusal) -> Self {
-        match refusal {
-            ReplayRefusal::Recompile { refusal, .. } => classify(*refusal),
-            ReplayRefusal::RecompileWithProtocolResults { refusal, .. }
-            | ReplayRefusal::RefinementInternals { refusal, .. } => classify(*refusal),
-            ReplayRefusal::DependencyInput(refusal) => {
-                classify(CompileRefusal::DependencyInput(refusal))
-            }
-            ReplayRefusal::LimitAboveReader(limit) => {
-                Self::Resource(AdmittedResource::AboveReader(limit))
-            }
-            ReplayRefusal::Fault(fault) => Self::Fault(FaultEnvelope::new(fault)),
-            // The compile path raises no replay-only refusal; one here is a
-            // broken invariant, not a caller error. Each is named so that a
-            // new variant forces a decision.
-            ReplayRefusal::ConsumingUse { .. }
-            | ReplayRefusal::RuntimeValuePathComparison(_)
-            | ReplayRefusal::ValueMaterialization(_)
-            | ReplayRefusal::WitnessCodec(_)
-            | ReplayRefusal::CertificateRetention { .. }
-            | ReplayRefusal::OutputAdmission(_)
-            | ReplayRefusal::ReplayMaterializationHostAllocationFailed { .. }
-            | ReplayRefusal::ReplayMaterializationReservationSizeOverflow
-            | ReplayRefusal::FamilyIncomplete(_)
-            | ReplayRefusal::Request(_)
-            | ReplayRefusal::Package(_)
-            | ReplayRefusal::PackageWithIdentity { .. }
-            | ReplayRefusal::PackageEvidence(_)
-            | ReplayRefusal::DomainPackages(_)
-            | ReplayRefusal::SourceCount(_)
-            | ReplayRefusal::PackageSources(_)
-            | ReplayRefusal::PackageRead(_)
-            | ReplayRefusal::CatalogPackage(_)
-            | ReplayRefusal::CatalogUnavailable(_)
-            | ReplayRefusal::HostAllocationFailed(_)
-            | ReplayRefusal::DependencySources { .. }
-            | ReplayRefusal::DependencySelections(_)
-            | ReplayRefusal::InvalidPackageName(_)
-            | ReplayRefusal::UnknownFunction { .. }
-            | ReplayRefusal::UnknownOwner { .. }
-            | ReplayRefusal::NotImportable { .. }
-            | ReplayRefusal::ImportedFunctionTarget { .. }
-            | ReplayRefusal::ClaimOccurrence { .. }
-            | ReplayRefusal::UnknownParameter(_)
-            | ReplayRefusal::DuplicateArgument(_)
-            | ReplayRefusal::UnboundParameter(_)
-            | ReplayRefusal::Witness { .. }
-            | ReplayRefusal::Input(_)
-            | ReplayRefusal::NativePayload { .. }
-            | ReplayRefusal::Storage { .. }
-            | ReplayRefusal::Supplied(_)
-            | ReplayRefusal::UnsupportedHelper(_)
-            | ReplayRefusal::Cancelled(_)
-            | ReplayRefusal::NotAPredicate { .. }
-            | ReplayRefusal::NotAValueFunction { .. }
-            | ReplayRefusal::ScalarIdentity(_)
-            | ReplayRefusal::ParityBound(_)
-            | ReplayRefusal::UnknownOperation { .. }
-            | ReplayRefusal::WrongReplayTarget { .. }
-            | ReplayRefusal::WrongObservedTemporalTarget { .. }
-            | ReplayRefusal::WrongObservedTemporalSource
-            | ReplayRefusal::WrongModelGraphEntry
-            | ReplayRefusal::ModelGraphMismatch { .. }
-            | ReplayRefusal::ModelGraphEvidence { .. }
-            | ReplayRefusal::WrongModelGraphSource
-            | ReplayRefusal::WrongProtocolAnalysisEntry
-            | ReplayRefusal::TargetMismatch { .. }
-            | ReplayRefusal::MalformedOperationTarget { .. }
-            | ReplayRefusal::AmbiguousOperation { .. }
-            | ReplayRefusal::FrameIdentity(_)
-            | ReplayRefusal::UnknownClause { .. }
-            | ReplayRefusal::UnknownRefinement { .. }
-            | ReplayRefusal::RefinementSubject(_)
-            | ReplayRefusal::MissingFairnessPremise { .. }
-            | ReplayRefusal::ObservedTemporalMismatch { .. }
-            | ReplayRefusal::ObservedTemporalInput(_)
-            | ReplayRefusal::ObservedTemporalRefusal(_)
-            | ReplayRefusal::ClauseIdentity(_)
-            | ReplayRefusal::WrongObservation { .. }
-            | ReplayRefusal::Admission(_)
-            | ReplayRefusal::UnusedObjectEnvironment
-            | ReplayRefusal::UnusedProfileSelections { .. }
-            | ReplayRefusal::ForeignReference { .. }
-            | ReplayRefusal::UnitBound { .. }
-            | ReplayRefusal::ObjectEnvironment(_)
-            | ReplayRefusal::ModelTrace(_)
-            | ReplayRefusal::HybridTrace(_)
-            | ReplayRefusal::HybridCertificate(_)
-            | ReplayRefusal::UnfairLasso { .. } => Self::Fault(FaultEnvelope::new(
-                InternalFault::new("replay", "compile-refuses-only-compile-refusals"),
-            )),
-        }
-    }
-}
-
-fn classify(refusal: CompileRefusal) -> AdmittedRefusal {
+pub(crate) fn classify(refusal: CompileRefusal) -> AdmittedRefusal {
     if matches!(
         refusal.code(),
         Code::StageLimitExceeded | Code::ResourceExhausted
@@ -732,30 +634,6 @@ fn classify(refusal: CompileRefusal) -> AdmittedRefusal {
     } else {
         AdmittedRefusal::Package(Box::new(refusal))
     }
-}
-
-/// Compile the request as [`crate::compile_package`] does and return the
-/// emitted package together with the [`AdmittedContext`] its check admitted,
-/// the package-bound enum key table a contract generator looks keys up in
-/// instead of building them (FR-394).
-///
-/// # Errors
-///
-/// [`AdmittedRefusal::Package`] for a unit, library or dependency input that
-/// does not compile, [`AdmittedRefusal::Resource`] for a stage limit reached
-/// or an S1 limit above the reader limit, and [`AdmittedRefusal::Fault`] for
-/// a broken FSL invariant.
-pub fn compile_admitted(
-    request: CompileRequest<'_>,
-) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
-    let compiled = recompile_request(request)?;
-    let context = context_of(
-        compiled.checked.package(),
-        &compiled.package,
-        compiled.emitted.package(),
-    )
-    .map_err(AdmittedRefusal::Fault)?;
-    Ok(compiled.emitted.with_context(context))
 }
 
 pub(crate) fn context_of(

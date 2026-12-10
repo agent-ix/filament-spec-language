@@ -23,15 +23,10 @@ use fsl_eval::value::PackageClosure;
 use fsl_package::{CheckedPackage, EmittedPackage};
 use fsl_semantics::check::ExpressionRecord;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use crate::admitted::{context_of, AdmittedContext, AdmittedRefusal};
-use crate::bounds::ReplayLimits;
-use crate::compile::{recompile_request, CompileRequest, CompileUnit};
-use crate::request::StageLimits;
-use crate::spine::DependencyInput;
-use crate::spine::EmittedUnit;
+use crate::spine::{CheckedUnit, EmittedUnit};
 
 /// The checked form of a nominal declaration available through the closure facade.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -801,60 +796,21 @@ pub enum NestedCallSiteRefusal {
     Unreachable,
 }
 
-/// Acquire and retain the checked closure from the one shared compilation path.
-pub fn acquire_checked_closure(
-    unit: CompileUnit<'_>,
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: StageLimits,
-    replay_limits: ReplayLimits,
+pub(crate) fn retain_compiled_closure(
+    checked: &CheckedUnit,
+    emitted: EmittedUnit,
+    package_name: LibraryName,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let compiled = recompile_request(CompileRequest::new(
-        unit,
-        packages,
-        dependencies,
-        limits,
-        replay_limits,
-    ))?;
-    retain_compiled_closure(compiled)
-}
-
-/// Acquire a source-backed checked closure with its owner-admitted division law.
-/// The same selection reaches checking, emission, and the retained executable
-/// body; this does not create a bytes-only execution entry.
-pub fn acquire_checked_closure_with_integer_division(
-    unit: CompileUnit<'_>,
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    integer_division: &filament_checked::integer_division::AdmittedIntegerDivision,
-    limits: StageLimits,
-    replay_limits: ReplayLimits,
-) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let compiled = recompile_request(CompileRequest {
-        integer_division: Some(integer_division),
-        ..CompileRequest::new(unit, packages, dependencies, limits, replay_limits)
-    })?;
-    retain_compiled_closure(compiled)
-}
-
-fn retain_compiled_closure(
-    compiled: crate::execute::Recompiled,
-) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let package_name = compiled.package.clone();
-    let context = context_of(
-        compiled.checked.package(),
-        &package_name,
-        compiled.emitted.package(),
-    )
-    .map_err(AdmittedRefusal::Fault)?;
+    let context = context_of(checked.package(), &package_name, emitted.package())
+        .map_err(AdmittedRefusal::Fault)?;
     Ok(CheckedClosureCompilation {
-        package: compiled.emitted,
+        package: emitted,
         context,
         handle: CheckedClosureHandle {
-            package: Arc::clone(compiled.checked.shared_package()),
+            package: Arc::clone(checked.shared_package()),
             package_name,
             acquisition: Arc::new(()),
-            library_packages: Arc::clone(compiled.checked.shared_library_packages()),
+            library_packages: Arc::clone(checked.shared_library_packages()),
         },
     })
 }
@@ -1005,7 +961,10 @@ pub enum CheckedApplicationProgress<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spine::SuppliedLibrary;
+    use crate::bounds::ReplayLimits;
+    use crate::request::StageLimits;
+    use crate::spine::{DependencyInput, SuppliedLibrary};
+    use crate::{acquire_checked_closure, acquire_checked_closure_with_integer_division};
     use filament_eval::{Body, BodyFailure, ChildRequest, FamilyOutcome, Resume, Transition};
     use filament_exact::{
         Cancel, CancelCause, Integer, LimitKind, Outcome, ScalarLimits, ValueType,
@@ -1013,6 +972,7 @@ mod tests {
     use filament_semantic_value::call::InputRefusal;
     use filament_semantic_value::location::ExpressionLocation as Location;
     use fsl_foundation::SourceIdentity;
+    use fsl_semantics::model::intake::ModelPackageInput;
     use ix_trace_rs::trace;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2036,13 +1996,11 @@ mod tests {
     }
     /// The checked body's own call-expression locations, read without the facade.
     fn oracle(package: &CheckedPackage, callable: &CallableSelection) -> Vec<Location> {
-        let mut pending = vec![
-            package
-                .graph()
-                .function_by_identity(callable.key().clone())
-                .expect("checked caller")
-                .body(),
-        ];
+        let mut pending = vec![package
+            .graph()
+            .function_by_identity(callable.key().clone())
+            .expect("checked caller")
+            .body()];
         let mut locations = Vec::new();
         while let Some(node) = pending.pop() {
             if matches!(

@@ -29,7 +29,7 @@
 
 [[item]]
 item = "call_site::CallSiteRefusal"
-class = "invert"
+class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
@@ -106,46 +106,10 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "execute::callable_parameter_keys"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> engine; function or constant, body not checked"
-
-[[item]]
-item = "execute::declaration_occurrence"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> engine; function or constant, body not checked"
-
-[[item]]
-item = "execute::LimitAboveReader"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> engine"
-
-[[item]]
-item = "execute::parity_identity::value_parity_obligation"
-class = "move-down"
-held_by = []
-note = "spine -> engine; function or constant, body not checked"
-
-[[item]]
-item = "execute::parity_identity::ValueParityPreimage"
-class = "move-down"
-held_by = []
-note = "spine -> engine"
-
-[[item]]
 item = "execute::recompile"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
-item = "execute::Recompiled"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> engine"
 
 [[item]]
 item = "execute::ReplayRefusal"
@@ -164,24 +128,6 @@ item = "execute::request_limits"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "certificate -> engine, spine -> engine; function or constant, body not checked"
-
-[[item]]
-item = "execute::run_spine_with_temporal_selections_and_execution_points"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> engine; function or constant, body not checked"
-
-[[item]]
-item = "execute::SpineUnit"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> engine"
-
-[[item]]
-item = "execute::value_parity_preimage"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> engine; function or constant, body not checked"
 
 [[item]]
 item = "hybrid_replay::HybridCounterexample"
@@ -560,12 +506,6 @@ item = "protocol_analysis::admit_recording_read_charge"
 class = "move-down"
 held_by = ["#4555"]
 note = "envelopes -> engine; function or constant, body not checked"
-
-[[item]]
-item = "protocol_analysis::KeyReadError"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
 
 [[item]]
 item = "protocol_analysis::node_text"
@@ -994,12 +934,6 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
-item = "spine::clause::ClauseRunStage"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
 item = "spine::clause::ClauseRunUsage"
 class = "move-down"
 held_by = ["#4555"]
@@ -1166,12 +1100,6 @@ item = "spine::clause::OperationContractViolation"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::OperationName"
-class = "move-down"
-held_by = ["#4555"]
-note = "engine -> clause, spine -> clause"
 
 [[item]]
 item = "spine::clause::package_authentication::authenticate_emission"
@@ -1438,12 +1366,6 @@ held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
-item = "spine::clause::temporal::DEFAULT_MODEL_MAX_CANDIDATES"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
 item = "spine::clause::temporal::disposition_report"
 class = "move-down"
 held_by = ["#4555"]
@@ -1516,12 +1438,6 @@ held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
-item = "spine::clause::temporal::package_window::PackageAtomAttributionFailure"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
 item = "spine::clause::temporal::PackageSampledRequest"
 class = "invert"
 held_by = ["#4555"]
@@ -1571,12 +1487,6 @@ note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::temporal::run_package_valuation"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::temporal::SAMPLE_AUTHORITY"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
