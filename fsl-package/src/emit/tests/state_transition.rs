@@ -948,7 +948,10 @@ fn an_execution_point_on_a_clause_of_the_operation_gives_no_transition() {
             Default::default(),
             fsl_semantics::check::AssemblyRun {
                 cancel: &filament_exact::Cancel::new(),
-                execution_points: BTreeMap::from([(clause.to_owned(), point)]),
+                execution_points: BTreeMap::from([(
+                    clause.to_owned(),
+                    fsl_semantics::value::AcceptedPoint::new(point),
+                )]),
             },
         )
         .expect("the unit assembles")

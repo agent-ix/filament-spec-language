@@ -585,7 +585,7 @@ fn the_checked_identity_types_spell_the_package_kinds() {
         .copied()
     {
         let field = crate::term_scan::step_identity_field(kind);
-        let Some(ValueType::Composite(key)) =
+        let Some(ValueType::Composite(ref key)) =
             fsl_semantics::source::step_identity_value_type(field, "p")
         else {
             panic!("an identity type is a composite");
@@ -596,6 +596,6 @@ fn the_checked_identity_types_spell_the_package_kinds() {
                 kind.as_wire().to_owned()
             ))
         );
-        assert_eq!(fsl_semantics::source::step_identity_kind(&key), Some(field));
+        assert_eq!(fsl_semantics::source::step_identity_kind(key), Some(field));
     }
 }

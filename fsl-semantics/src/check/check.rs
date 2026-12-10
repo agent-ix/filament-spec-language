@@ -576,10 +576,10 @@ impl PackageDeclarations {
     /// in-process caller passes the configurations the request path takes, so
     /// a role-clock timed clause has the same binding unit either way (FR-933).
     #[must_use]
-    pub fn with_clock_configurations(
-        self,
-        clocks: &BTreeMap<String, filament_contract_model::ClockConfiguration>,
-    ) -> Self {
+    pub fn with_clock_configurations<C>(self, clocks: &BTreeMap<String, C>) -> Self
+    where
+        for<'a> crate::model::carried::ClockFact: From<&'a C>,
+    {
         let units = self
             .temporal_clauses
             .iter()
@@ -587,7 +587,7 @@ impl PackageDeclarations {
                 let clock = clocks.get(&clause.form.clock.as_ref()?.text)?;
                 Some(super::temporal_clause::ClockUnitSelection {
                     declaration_span: clause.span,
-                    clock: clock.clone(),
+                    clock: clock.into(),
                 })
             })
             .collect();

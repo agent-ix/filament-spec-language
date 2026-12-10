@@ -405,7 +405,7 @@ pub(super) fn emit_with_clock(
     let declarations =
         assembled().with_clock_units(vec![fsl_semantics::check::ClockUnitSelection {
             declaration_span: span,
-            clock: clock_in(timestamp_unit),
+            clock: (&clock_in(timestamp_unit)).into(),
         }]);
     let mut owner =
         crate::UseEmissionBudget::new(EmitLimits::fixture(), &filament_exact::Cancel::new());

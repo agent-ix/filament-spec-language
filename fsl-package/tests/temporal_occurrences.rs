@@ -402,7 +402,7 @@ temporal Window using t over (e: M::Tick) clock "events" on origin {
     let graph = declarations_named(source, &model, "acme/orders")
         .with_clock_units(vec![fsl_semantics::check::ClockUnitSelection {
             declaration_span: span,
-            clock: clock.clone(),
+            clock: (&clock).into(),
         }])
         .check(
             CheckMode::Linked,

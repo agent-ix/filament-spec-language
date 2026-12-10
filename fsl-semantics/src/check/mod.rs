@@ -699,9 +699,6 @@ pub use checked_dispatch::{
 use filament_checked::model::operation_clause::CheckedOperationClause;
 use filament_checked::model::population::{CheckedPopulationBound, PopulationDomain};
 use filament_checked::model::type_node::CheckedTypeNode;
-/// A clock role's configuration, as a request's `clocks` member writes it and
-/// [`PackageDeclarations::with_clock_configurations`] takes it (FR-640).
-pub use filament_contract_model::ClockConfiguration;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,

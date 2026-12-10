@@ -455,7 +455,12 @@ fn execution_points(recording: &mut Recording) {
             Default::default(),
             fsl_semantics::check::AssemblyRun {
                 cancel: &filament_exact::Cancel::new(),
-                execution_points: points,
+                execution_points: points
+                    .into_iter()
+                    .map(|(clause, point)| {
+                        (clause, fsl_semantics::value::AcceptedPoint::new(point))
+                    })
+                    .collect(),
             },
         )
         .expect("the unit assembles")

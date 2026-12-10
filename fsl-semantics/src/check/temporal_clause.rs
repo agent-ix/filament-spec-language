@@ -156,8 +156,8 @@ pub struct TemporalSelection {
 pub struct ClockUnitSelection {
     /// The span of the whole clause declaration.
     pub declaration_span: Span,
-    /// The selected clock configuration.
-    pub clock: filament_contract_model::ClockConfiguration,
+    /// What the selected clock configuration says.
+    pub clock: crate::model::carried::ClockFact,
 }
 
 /// A `temporal` clause as the assembler hands it to the check: its form and
@@ -897,9 +897,9 @@ fn check_clause(
                             .iter()
                             .find(|selected| selected.declaration_span == declaration.span)
                             .and_then(|selected| match &selected.clock {
-                                filament_contract_model::ClockConfiguration::TimestampedEvent {
-                                    timestamp_unit,
-                                } => Some(timestamp_unit.to_string()),
+                                crate::model::carried::ClockFact::TimestampedEvent { unit } => {
+                                    Some(unit.clone())
+                                }
                                 _ => None,
                             });
                         let target = match selected {

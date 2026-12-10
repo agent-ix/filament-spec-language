@@ -110,8 +110,6 @@ use crate::value::semantic_node::{identity_limit, NominalRefusal, OwnerSelection
 use filament_checked::construct;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
-use filament_contract_model::{
-    ExecutionPoint, };
 use filament_exact::UnitId;
 use filament_semantic_value::declaration::PendingTypeEnvironment;
 use filament_semantic_value::declaration::{
@@ -132,7 +130,7 @@ pub struct AssemblyRun<'a> {
     /// The caller's cancel handle, polled at every type-environment charge.
     pub cancel: &'a Cancel,
     /// Accepted execution points by state-clause name.
-    pub execution_points: BTreeMap<String, filament_contract_model::ExecutionPoint>,
+    pub execution_points: BTreeMap<String, crate::value::member::AcceptedPoint>,
 }
 
 /// The sources an assembly reads: the primary source that owns the package,
@@ -3940,7 +3938,7 @@ struct AssemblyStage0<'a> {
     source_owners: BTreeMap<String, RawSourceRef>,
     source_order: Vec<SourceOwner>,
     cancel: &'a Cancel,
-    execution_points: BTreeMap<String, ExecutionPoint>,
+    execution_points: BTreeMap<String, crate::value::member::AcceptedPoint>,
     model_selection_units: Vec<usize>,
     repeated_model_selection_units: Vec<(usize, usize)>,
     import_selection_units: Vec<usize>,
@@ -7258,7 +7256,7 @@ fn state_clauses(
     resolve: &Resolve<'_>,
     models: &[AdmittedModel],
     predicates: &BTreeSet<&str>,
-    execution_points: &BTreeMap<String, filament_contract_model::ExecutionPoint>,
+    execution_points: &BTreeMap<String, crate::value::member::AcceptedPoint>,
 ) -> Result<Vec<StateClauseDeclaration>, AssemblyRefusal> {
     let Resolve {
         source,
@@ -7393,10 +7391,7 @@ fn state_clauses(
             .cloned()
             .unwrap_or_else(|| source.clone());
         let name = form.name.name;
-        let execution_point = execution_points
-            .get(&name)
-            .cloned()
-            .map(crate::value::member::AcceptedPoint::new);
+        let execution_point = execution_points.get(&name).cloned();
         clauses.push(StateClauseDeclaration {
             kind: form.kind,
             authored_operation: form

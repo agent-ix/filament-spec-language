@@ -3502,7 +3502,7 @@ fn clock_units(
         .iter()
         .map(|selection| fsl_semantics::check::ClockUnitSelection {
             declaration_span: selection.declaration_span,
-            clock: selection.clock.clone(),
+            clock: (&selection.clock).into(),
         })
         .collect()
 }
@@ -4135,7 +4135,16 @@ impl<'a> Resolution<'a> {
             })
         })?;
         let cancel = self.cancel;
-        let execution_points = frame.execution_points.clone();
+        let execution_points = frame
+            .execution_points
+            .iter()
+            .map(|(name, point)| {
+                (
+                    name.clone(),
+                    fsl_semantics::value::AcceptedPoint::new(point.clone()),
+                )
+            })
+            .collect();
         let mut declarations = charged(cancel, &mut self.work.s3, || {
             if source_units.len() > 1 {
                 PackageDeclarations::assemble_units(

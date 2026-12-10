@@ -1619,7 +1619,10 @@ fn point_bound_emission(
                     operation: operation(),
                 },
             };
-            ((*clause).to_owned(), point)
+            (
+                (*clause).to_owned(),
+                fsl_semantics::value::AcceptedPoint::new(point),
+            )
         })
         .collect();
     let graph = PackageDeclarations::assemble_with_execution_points_and_cancel(
