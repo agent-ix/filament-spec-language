@@ -114,7 +114,7 @@ pub enum StatisticalStop {
     /// clause meter.
     Expansion(ExpansionStop),
     /// A semantic family stopped independently of the meter.
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original shared semantic-family stop, retained without copying its cause.
     FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The caller's `Cancel` handle was cancelled (FR-276).
