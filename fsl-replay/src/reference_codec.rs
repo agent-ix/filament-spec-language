@@ -12,6 +12,7 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
 use fsl_package::{CheckedPackage, CheckedPackageV2, ReferenceCatalog, ReferenceDeclaration};
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::population::PopulationBinding;
 use ix_trace_rs::implements;
@@ -1949,7 +1950,10 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 {
                     continue;
                 }
-                for member in objects.population_members(&declaration.node).unwrap_or(&[]) {
+                for member in objects
+                    .population_members(&PopulationKey::from_declaration(declaration))
+                    .unwrap_or(&[])
+                {
                     scope.work(1)?;
                     if !scope.equal_text(member.object().as_str(), object)?
                         || !scope.effective_matches(&native["object_type"], member.object_type())?

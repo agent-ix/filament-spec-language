@@ -1870,7 +1870,9 @@ fn bind_snapshot_population_views<'a>(
         admit_binding, AdmissionMeter, AdmissionOutcome, PopulationDocument, PopulationMember,
     };
 
-    let Some(members) = objects.population_members(named) else {
+    let Some(members) = objects.population_members(
+        &fsl_semantics::model::key::PopulationKey::decode(named.to_owned()),
+    ) else {
         return Ok(objects);
     };
     let wrong = || Box::new(RunRefusal::WrongValueKind { position });

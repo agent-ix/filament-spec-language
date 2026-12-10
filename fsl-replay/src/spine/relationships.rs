@@ -690,7 +690,9 @@ fn read_snapshot_subject(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let reference = objects
-        .population_members(population)
+        .population_members(&fsl_semantics::model::key::PopulationKey::decode(
+            population.to_owned(),
+        ))
         .and_then(|members| {
             members
                 .iter()

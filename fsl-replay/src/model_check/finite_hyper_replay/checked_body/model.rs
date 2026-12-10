@@ -28,6 +28,7 @@ use fsl_eval::value::{
 use fsl_semantics::model::{
     object_environment::ObjectEnvironment, observation::OutOfRange, population::PopulationBinding,
 };
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::model_query::{evaluate_all_instances, evaluate_lookup, ModelQueryHalt};
 use std::collections::{BTreeSet, VecDeque};
 
@@ -149,7 +150,7 @@ pub(super) fn authored_bound_refusal(
     bound: &AuthoredBound,
 ) -> Result<Option<Refusal>, InternalFault> {
     let Some(count) = objects
-        .population_size(&bound.population.node)
+        .population_size(&PopulationKey::from_declaration(&bound.population))
         .filter(|count| *count > bound.maximum)
     else {
         return Ok(None);
@@ -357,7 +358,7 @@ impl<'a> Model<'a, '_> {
     ) -> Result<Value, Halt> {
         let objects = self.objects_for(node)?;
         let members = objects
-            .population_members(&population.node)
+            .population_members(&PopulationKey::from_declaration(population))
             .ok_or_else(|| invariant("population-members-unobserved"))?;
         let ValueType::Collection(result_type) = node.value_type() else {
             return Err(invariant("population-objects-collection-result-expected"));
@@ -427,7 +428,7 @@ impl<'a> Model<'a, '_> {
         let objects = self.objects_for(node)?;
         Self::require_complete_population(objects, population)?;
         objects
-            .population_members(&population.node)
+            .population_members(&PopulationKey::from_declaration(population))
             .ok_or_else(|| invariant("named-population-unobserved"))
     }
 
@@ -539,8 +540,8 @@ impl<'a> Model<'a, '_> {
     ) -> Result<(), Halt> {
         let listed = objects
             .population_completeness()
-            .contains_key(&population.node);
-        if !objects.population_complete(&population.node) {
+            .contains_key(&PopulationKey::from_declaration(population));
+        if !objects.population_complete(&PopulationKey::from_declaration(population)) {
             return Err(Halt::Family(FamilyResult::Refused(Box::new(
                 NamedPopulationIncomplete {
                     population: population.node.clone(),
@@ -824,7 +825,7 @@ impl<'a> Model<'a, '_> {
                 .ok_or_else(|| invariant("attribute-slot-unresolved"))?;
             return Err(Halt::Family(FamilyResult::Undefined(Box::new(
                 StateModelUndefined::AbsentKey {
-                    binding: binding.clone(),
+                    binding: binding.as_str().to_owned(),
                     key: render_identity(reference.object().as_str().as_bytes()),
                 },
             ))));
