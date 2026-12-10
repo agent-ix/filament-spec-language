@@ -14,7 +14,6 @@ pub mod letter;
 pub mod monitor;
 pub mod numbering;
 pub mod past;
-pub mod policy;
 pub mod qualified_bounded;
 pub mod state;
 pub mod timed_claim;
@@ -52,19 +51,18 @@ pub use key_state::{
 pub use letter::{Atom, Guard, Letter, MAX_ATOMS};
 pub use monitor::{Monitor, SafetyAutomaton};
 pub use numbering::{Interned, Numbering};
-pub use policy::{PolicyContext, PolicyState, PolicyStateCode, PolicyStateError, StepPolicy};
 pub use qualified_bounded::{QualifiedBoundedError, QualifiedBoundedMonitor};
 pub use state::StateId;
 pub use timed_claim::{
     has_timed_interval, position_automaton, ClockedEdge, PositionAutomaton, TimedClaim,
 };
 pub use timed_window::{
-    bounded_formula_verdict, bounded_window_verdict, Atoms, Read, Stamp, Undefined, WindowAtomStop,
-    WindowClaim, WindowFault, WindowRefusal, WindowState,
+    IntoWindowAtomReading, Read, Stamp, Undefined, WindowAtomReading, WindowAtomStop, WindowClaim,
+    WindowFault, WindowRefusal, WindowState, WindowValue,
 };
-pub(crate) use translate::UNMETERED;
+pub use translate::UNMETERED;
 pub use translate::{
     translate, translate_body, translate_counted, translate_itself, translate_negation,
-    translate_per_activation, translate_position_clause, translate_position_negation,
-    AtomSymmetry, AutomatonKind, PropertyAutomaton,
+    translate_per_activation, translate_position_clause, translate_position_negation, AtomSymmetry,
+    AutomatonKind, PropertyAutomaton,
 };

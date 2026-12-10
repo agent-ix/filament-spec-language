@@ -40,19 +40,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
 
-use crate::temporal::{
-    AtomReading, InsufficientDataEvaluation, TemporalOutcome, TemporalPosition, UndefinedCause,
-    UndefinedEvaluation,
-};
-use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_checked::model::temporal::TimedPropertyForm;
+use crate::{ClockOp, PlaceConstraint};
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId, UnaryTemporal,
 };
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TimedInterval;
 use filament_walk::drop_children;
-use fsl_eval_kernel::{ClockOp, PlaceConstraint};
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 
@@ -70,7 +64,7 @@ pub enum WindowRefusal {
     /// A formula node the formula names is not in its arena.
     #[error("the formula names a node outside its arena")]
     FormulaNode,
-    /// A read of [`bounded_window_verdict`] broke an invariant.
+    /// The FSL bounded-window adapter read broke an invariant.
     #[error("the window automaton broke an invariant: {0:?}")]
     Broken(WindowFault),
 }
@@ -207,15 +201,26 @@ pub struct WindowState {
     undefined: Option<usize>,
 }
 
+/// The window monitor's result for an instance at one reached state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WindowValue {
+    /// The clause's state is false.
+    False,
+    /// The available prefix has not decided the clause.
+    Unknown,
+    /// The clause's state is true.
+    True,
+}
+
 /// An undefined reading: the instance's index, the atom and its cause.
 #[derive(Clone, Debug)]
-pub struct Undefined {
+pub struct Undefined<Cause> {
     /// The instance's index.
     pub instance: usize,
     /// The atom read undefined.
     pub atom: FormulaNodeId,
     /// Its cause.
-    pub cause: UndefinedCause,
+    pub cause: Cause,
 }
 
 /// Where a position lies on the time axis.
@@ -230,34 +235,55 @@ pub enum Stamp<'a> {
 }
 
 /// What a position reads: its automaton state, or a stop.
-pub enum Read {
+pub enum Read<Stop> {
     /// The automaton state.
     State(usize),
     /// The read broke an invariant.
     Fault(WindowFault),
     /// An atom's reading stopped.
-    Atom(WindowAtomStop),
+    Atom(Stop),
     /// `max_states` automaton states are reached.
     AutomatonStates,
 }
 
 /// Why a position's atom gives no reading.
 #[derive(Debug, thiserror::Error)]
-pub enum WindowAtomStop {
+pub enum WindowAtomStop<Stop> {
     /// The claim has no instance of the index read.
     #[error("window-instance")]
     Instance,
     /// The letters reached no truth value.
     #[error("{0:?}")]
-    Letter(Box<crate::model_subject::AtomStop>),
+    Letter(Box<Stop>),
 }
 
-/// The reading of atom `atom` for the instance of index `instance` at the
-/// position being read.
-pub type Atoms<'f> = dyn FnMut(usize, FormulaNodeId) -> Result<AtomReading, WindowAtomStop> + 'f;
+/// One source-free reading supplied for an atom at a position.
+#[derive(Clone, Debug)]
+pub enum WindowAtomReading<Cause> {
+    /// The atom is true.
+    True,
+    /// The atom is false.
+    False,
+    /// The atom lacks required window data and contributes unknown.
+    Insufficient,
+    /// The atom has an undefined cause owned by the caller.
+    Undefined(Cause),
+}
+
+/// Convert the caller's atom value into the source-free reading representation.
+pub trait IntoWindowAtomReading<Cause> {
+    /// Move the caller's reading into this automaton's input vocabulary.
+    fn into_window_atom_reading(self) -> WindowAtomReading<Cause>;
+}
+
+impl<Cause> IntoWindowAtomReading<Cause> for WindowAtomReading<Cause> {
+    fn into_window_atom_reading(self) -> WindowAtomReading<Cause> {
+        self
+    }
+}
 
 /// FR-242's TT-2 automaton for one clause, with the states it has reached.
-pub struct WindowClaim {
+pub struct WindowClaim<Cause> {
     instances: usize,
     /// The clause's value over its obligations.
     root: Expr,
@@ -270,11 +296,11 @@ pub struct WindowClaim {
     period: Option<Rational>,
     states: Vec<WindowState>,
     index: BTreeMap<WindowState, usize>,
-    undefined: Vec<Option<Undefined>>,
+    undefined: Vec<Option<Undefined<Cause>>>,
     max_states: u64,
 }
 
-impl WindowClaim {
+impl<Cause> WindowClaim<Cause> {
     /// The automaton of `formula` over `instances` instances; `period` is a
     /// tick source's.
     ///
@@ -344,7 +370,7 @@ impl WindowClaim {
     }
 
     /// The undefined reading that made `q` bad, if any.
-    pub fn undefined(&self, q: usize) -> Option<&Undefined> {
+    pub fn undefined(&self, q: usize) -> Option<&Undefined<Cause>> {
         self.undefined.get(q).and_then(Option::as_ref)
     }
 
@@ -353,8 +379,18 @@ impl WindowClaim {
     pub fn violated(&self, q: usize) -> Option<usize> {
         let state = self.states.get(q)?;
         (0..self.instances).find(|&at| {
-            self.value(state, at) == Tri::False
+            self.state_value(state, at) == Tri::False
                 && !state.insufficient.get(at).copied().unwrap_or(true)
+        })
+    }
+
+    /// The clause's state for one instance at a reached state.
+    pub fn value(&self, q: usize, instance: usize) -> Option<WindowValue> {
+        let state = self.states.get(q)?;
+        Some(match self.state_value(state, instance) {
+            Tri::False => WindowValue::False,
+            Tri::Unknown => WindowValue::Unknown,
+            Tri::True => WindowValue::True,
         })
     }
 
@@ -384,7 +420,7 @@ impl WindowClaim {
 
     /// The clause's value for instance `at` in `state`; an open obligation
     /// reads unknown.
-    fn value(&self, state: &WindowState, at: usize) -> Tri {
+    fn state_value(&self, state: &WindowState, at: usize) -> Tri {
         let count = self.obligations.len();
         state
             .statuses
@@ -433,7 +469,13 @@ impl WindowClaim {
     }
 
     /// The state position 0 reads, at time 0.
-    pub fn initial(&mut self, atoms: &mut Atoms<'_>) -> Read {
+    pub fn initial<Reading, Stop>(
+        &mut self,
+        atoms: &mut dyn FnMut(usize, FormulaNodeId) -> Result<Reading, Stop>,
+    ) -> Read<Stop>
+    where
+        Reading: IntoWindowAtomReading<Cause>,
+    {
         let open = WindowState {
             tail: false,
             stamp: self.period.as_ref().map(|_| zero()),
@@ -452,13 +494,16 @@ impl WindowClaim {
 
     /// The state a position at `stamp` reads from automaton state `from`;
     /// `stutter` for an idle-tail position.
-    pub fn step(
+    pub fn step<Reading, Stop>(
         &mut self,
         from: usize,
         stamp: Stamp<'_>,
         stutter: bool,
-        atoms: &mut Atoms<'_>,
-    ) -> Read {
+        atoms: &mut dyn FnMut(usize, FormulaNodeId) -> Result<Reading, Stop>,
+    ) -> Read<Stop>
+    where
+        Reading: IntoWindowAtomReading<Cause>,
+    {
         let Some(mut previous) = self.states.get(from).cloned() else {
             return Read::Fault(WindowFault::UnknownState);
         };
@@ -485,14 +530,17 @@ impl WindowClaim {
         self.position(previous, &at, false, stutter, atoms)
     }
 
-    fn position(
+    fn position<Reading, Stop>(
         &mut self,
         previous: WindowState,
         stamp: &Rational,
         first: bool,
         stutter: bool,
-        atoms: &mut Atoms<'_>,
-    ) -> Read {
+        atoms: &mut dyn FnMut(usize, FormulaNodeId) -> Result<Reading, Stop>,
+    ) -> Read<Stop>
+    where
+        Reading: IntoWindowAtomReading<Cause>,
+    {
         let count = self.obligations.len();
         let mut next = WindowState {
             tail: previous.tail || stutter,
@@ -506,20 +554,22 @@ impl WindowClaim {
                 let mut values = BTreeMap::new();
                 for &atom in &self.atoms {
                     let value = match atoms(at, atom) {
-                        Ok(AtomReading::True) => Tri::True,
-                        Ok(AtomReading::False) => Tri::False,
-                        Ok(AtomReading::Undefined(UndefinedCause::InsufficientData(_))) => {
-                            next.insufficient[at] = true;
-                            Tri::Unknown
-                        }
-                        Ok(AtomReading::Undefined(cause)) => {
-                            undefined = Some(Undefined {
-                                instance: at,
-                                atom,
-                                cause,
-                            });
-                            break;
-                        }
+                        Ok(reading) => match reading.into_window_atom_reading() {
+                            WindowAtomReading::True => Tri::True,
+                            WindowAtomReading::False => Tri::False,
+                            WindowAtomReading::Insufficient => {
+                                next.insufficient[at] = true;
+                                Tri::Unknown
+                            }
+                            WindowAtomReading::Undefined(cause) => {
+                                undefined = Some(Undefined {
+                                    instance: at,
+                                    atom,
+                                    cause,
+                                });
+                                break;
+                            }
+                        },
                         Err(stop) => return Read::Atom(stop),
                     };
                     values.insert(atom, value);
@@ -571,98 +621,6 @@ impl WindowClaim {
         self.undefined.push(undefined);
         Read::State(q)
     }
-}
-
-/// FR-242's TT-2 translation read on one finite timed trace, as the
-/// reference evaluator `evaluate_timed_at` reads it at the origin: the
-/// positions have the time stamps `stamps` (non-decreasing) and
-/// `atoms(atom, position)` gives each atom's reading. Every atom is read at
-/// every position. A trace that ends while an obligation is open, its
-/// window still reachable, leaves it unknown, as the evaluator's scan past
-/// the trace does.
-///
-/// # Errors
-///
-/// [`WindowRefusal::UnsupportedForm`] for a clause that is not a
-/// `BoundedWindow`, [`WindowRefusal::NestedWindow`] as the engine
-/// refuses it, [`WindowRefusal::Broken`] for a broken invariant.
-#[doc(hidden)]
-pub fn bounded_window_verdict(
-    node: &CheckedTemporalClauseNode,
-    stamps: &[Rational],
-    atoms: &mut dyn FnMut(FormulaNodeId, usize) -> AtomReading,
-) -> Result<TemporalOutcome, WindowRefusal> {
-    if !matches!(
-        node.clause().timed_form(),
-        Some(TimedPropertyForm::BoundedWindow { .. })
-    ) {
-        return Err(WindowRefusal::UnsupportedForm);
-    }
-    let clause = node.clause();
-    bounded_formula_verdict(clause.formula(), stamps, atoms)
-}
-
-/// FR-254's timed statistical event reader over one sampled trace.
-pub fn bounded_formula_verdict(
-    formula: &CheckedFormula,
-    stamps: &[Rational],
-    atoms: &mut dyn FnMut(FormulaNodeId, usize) -> AtomReading,
-) -> Result<TemporalOutcome, WindowRefusal> {
-    let mut window = WindowClaim::new(formula, 1, None, u64::MAX)?;
-    let mut q = None;
-    let mut undefined = None;
-    let mut insufficient = None;
-    for (position, stamp) in stamps.iter().enumerate() {
-        let at = TemporalPosition::new(u64::try_from(position).unwrap_or(u64::MAX));
-        let mut read = |_: usize, atom: FormulaNodeId| {
-            let reading = atoms(atom, position);
-            if let AtomReading::Undefined(UndefinedCause::InsufficientData(data)) = &reading {
-                if insufficient.is_none() {
-                    insufficient = Some(InsufficientDataEvaluation {
-                        at,
-                        atom,
-                        data: *data,
-                    });
-                }
-            }
-            Ok(reading)
-        };
-        let read = match q {
-            None => window.initial(&mut read),
-            Some(from) => window.step(from, Stamp::At(stamp), false, &mut read),
-        };
-        q = Some(match read {
-            Read::State(next) => next,
-            Read::Fault(fault) => return Err(WindowRefusal::Broken(fault)),
-            Read::Atom(_) | Read::AutomatonStates => {
-                return Err(WindowRefusal::Broken(WindowFault::UnboundedReadStopped))
-            }
-        });
-        if let Some(found) = q.and_then(|q| window.undefined(q)) {
-            undefined.get_or_insert_with(|| UndefinedEvaluation {
-                at,
-                cause: found.cause.clone(),
-            });
-            break;
-        }
-    }
-    let Some(q) = q else {
-        return Ok(TemporalOutcome::Pending);
-    };
-    if let Some(undefined) = undefined {
-        return Ok(TemporalOutcome::Undefined(undefined));
-    }
-    let state = window
-        .state(q)
-        .ok_or(WindowRefusal::Broken(WindowFault::UnknownState))?;
-    Ok(match (window.value(state, 0), insufficient) {
-        (_, Some(insufficient)) => TemporalOutcome::InsufficientData(insufficient),
-        (Tri::False, None) => TemporalOutcome::Violated {
-            at: TemporalPosition::new(0),
-        },
-        (Tri::True, None) => TemporalOutcome::Holds,
-        (Tri::Unknown, None) => TemporalOutcome::Pending,
-    })
 }
 
 /// A state predicate's value under the position's atom `values`.
@@ -983,7 +941,7 @@ fn zero() -> Rational {
     Rational::from_integer(Integer::zero())
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 /// Test-support access to checked-formula walk differential assertions.
 pub mod test_support {
     use super::*;

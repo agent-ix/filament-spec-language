@@ -301,6 +301,7 @@ const CLASSES: Classes = Classes {
         "fsl-package",
         "fsl-route",
         "fsl-eval",
+        "fsl-eval-kernel",
     ],
     producer_crates: &[
         "fsl-analyze",
@@ -312,7 +313,6 @@ const CLASSES: Classes = Classes {
         "fsl-inspect",
         "fsl-conformance",
         "fsl-jit",
-        "fsl-eval-kernel",
         "tools/fsl-hybrid-test-provider",
         "filament-spec-language",
         "fsl-model-intake",
@@ -409,7 +409,7 @@ const BASE: &[BaseRow] = &[
     module("B-8", &["fsl_eval::model_subject"], &[]),
     BaseRow {
         id: "B-9",
-        modules: &["fsl_eval::automaton"],
+        modules: &["fsl_eval_kernel::automaton"],
         prefix: "",
         extent: Extent::Recorded,
         except: &[],

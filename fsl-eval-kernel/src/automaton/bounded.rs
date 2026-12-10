@@ -45,7 +45,7 @@ use crate::automaton::key::{
     ContextActivation, KeyRefusal, NotTranslated, StateContext, TranslationRefusal,
     AUTOMATON_STATE_KEY_V1,
 };
-use crate::simulation::model::encode::Enc;
+use crate::Enc;
 
 /// Which operator the bounded root is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,7 +57,8 @@ pub enum BoundedKind {
 }
 
 impl BoundedKind {
-    pub(super) fn decide(self, remaining: u64, holds: bool) -> BoundedState {
+    /// Decide a bounded state after reading the current atom.
+    pub fn decide(self, remaining: u64, holds: bool) -> BoundedState {
         match (self, holds) {
             (BoundedKind::Eventually, true) => BoundedState::Accept,
             (BoundedKind::Always, false) => BoundedState::Reject,
@@ -66,7 +67,8 @@ impl BoundedKind {
             }
         }
     }
-    pub(super) fn step(self, before: BoundedState, counted: bool, holds: bool) -> BoundedState {
+    /// Advance the bounded state by one position.
+    pub fn step(self, before: BoundedState, counted: bool, holds: bool) -> BoundedState {
         let BoundedState::Open { remaining } = before else {
             return before;
         };
@@ -84,7 +86,7 @@ impl BoundedKind {
     }
 
     /// The window kind's spelling in a key.
-    pub(super) const fn window(self) -> &'static str {
+    pub const fn window(self) -> &'static str {
         match self {
             Self::Eventually => "deadline",
             Self::Always => "extent",
