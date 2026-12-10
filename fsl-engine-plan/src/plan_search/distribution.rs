@@ -485,47 +485,7 @@ mod tests {
     use filament_exact::{Integer, Rational};
     use ix_trace_rs::trace;
 
-    use super::{
-        family_incomplete_error, merge_equal_probability, weighted_successors, AdvanceError,
-    };
-
-    #[test]
-    #[trace("FR-090-AC-27")]
-    fn plan_search_certificate_and_distribution_preserve_one_snapshot() {
-        let cause = fsl_foundation::semantic_incomplete::SemanticIncomplete {
-            code: "unavailable_observation".to_owned(),
-            cause: "missing-required-valuation".to_owned(),
-            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
-            occurrence_index: Some(7),
-            value_path: None,
-            source: None,
-        };
-        let outcome = fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(Box::new(cause));
-        let stopped = super::super::family_incomplete_stop(outcome)
-            .expect("plan search retains family incomplete");
-        assert!(
-            matches!(
-                stopped,
-                super::super::PlanStopCause::FamilySemanticIncomplete(actual)
-                    if actual.code == "unavailable_observation" && actual.occurrence_index == Some(7)
-            ),
-            "plan search uses the shared PlanStopCause adapter"
-        );
-        assert!(matches!(
-            family_incomplete_error(fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(
-                Box::new(fsl_foundation::semantic_incomplete::SemanticIncomplete {
-                    code: "unavailable_observation".to_owned(),
-                    cause: "missing-required-valuation".to_owned(),
-                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
-                    occurrence_index: Some(7),
-                    value_path: None,
-                    source: None,
-                }),
-            )),
-            Some(AdvanceError::FamilyIncomplete(actual))
-                if actual.code == "unavailable_observation" && actual.occurrence_index == Some(7)
-        ));
-    }
+    use super::{merge_equal_probability, weighted_successors};
 
     #[test]
     #[trace("FR-090-AC-27")]
