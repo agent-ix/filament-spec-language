@@ -6,7 +6,10 @@ pub mod evidence;
 mod lower;
 mod map;
 pub mod outcome;
+mod source;
 pub mod tools;
+
+pub use source::{map_compiled_package, produce_compiled_source_export};
 
 /// The selected output-mapping target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,6 +60,28 @@ pub struct EffectiveLimits {
     pub(crate) nodes: u64,
     /// Maximum mapper work units.
     pub(crate) work_units: u64,
+}
+/// One export request admitted strictly by the command edge.
+#[derive(Debug)]
+pub struct ExportRequest {
+    /// Selected output mapping profile.
+    pub target: Target,
+    /// Authored obligations selected for mapping.
+    pub obligations: Vec<String>,
+    /// Minimum mapping fidelity requested.
+    pub floor: Floor,
+    /// The requested observer (FSpec FR-817); this build runs none.
+    pub observer: Option<String>,
+    /// Initial snapshot path, when supplied.
+    pub initial: Option<String>,
+    /// Request-level mapping limits.
+    pub limits: ExportRequestLimits,
+    /// Output path from the request, when supplied.
+    pub output: Option<String>,
+    /// The protocol subjects named for clauses whose activation requires them.
+    pub protocols: Vec<fsl_analyze::analyze::document::ProtocolSelection>,
+    /// The replicated-role universes supplied by the caller.
+    pub universes: Vec<fsl_analyze::analyze::document::DocumentSelection>,
 }
 /// Caller-supplied export limits.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

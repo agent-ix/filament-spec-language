@@ -23,6 +23,12 @@ use request::Request;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
+/// The facts of the compiled program the outcome's `package` member names.
+struct Program {
+    identity: String,
+    version: String,
+}
+
 fn producer_error(error: fsl_export::ExportError) -> RunCause {
     match error {
         fsl_export::ExportError::Mapper { construct, reason } => {
@@ -38,12 +44,6 @@ fn producer_error(error: fsl_export::ExportError) -> RunCause {
             reason,
         },
     }
-}
-
-/// The facts of the compiled program the outcome's `package` member names.
-struct Program {
-    identity: String,
-    version: String,
 }
 
 /// Run the request at `directory`/`bytes` when it carries an `export` member.
@@ -407,31 +407,6 @@ fn output_name(request: &Request, output: Option<&Path>) -> Option<String> {
         .or_else(|| output.map(|path| path.display().to_string()))
 }
 
-/// Recover the checked bound's token region for the emitted `fsl:` map. The
-/// maximum and population themselves come from the checked graph; source text
-/// is consulted only to retain the authored token's byte span.
-#[implements("FR-1035-AC-4")]
-fn population_bound_region(
-    source: &str,
-    authority: &str,
-    identity: &str,
-    label: &str,
-) -> Option<String> {
-    let declaration = format!("bound {label} on ");
-    let start_line = source
-        .split_inclusive('\n')
-        .scan(0usize, |offset, line| {
-            let start = *offset;
-            *offset += line.len();
-            Some((start, line))
-        })
-        .find(|(_, line)| line.trim_start().starts_with(&declaration))?;
-    let (line_start, line) = start_line;
-    let start = line_start.checked_add(line.find('[')?)?;
-    let end = line_start.checked_add(line.find(']')?)?.checked_add(1)?;
-    Some(format!("{authority}/{identity}:{start}-{end}"))
-}
-
 /// The file the export writes: the member's, the caller's, or none. A path
 /// that exists refuses before any stage runs (FR-1015).
 fn target_path(
@@ -576,80 +551,27 @@ fn compile_and_map(
                 &mut budget,
             )
             .map_err(admission_cause)?;
-            let graph = checked.package().graph();
-            let clauses: Vec<fsl_export::ClauseFact> = graph
-                .state_clauses()
-                .iter()
-                .map(|clause| {
-                    fsl_export::ClauseFact::new(
-                        clause.name().to_owned(),
-                        (clause.kind()
-                            == filament_semantic_value::temporal::StateClauseKind::Invariant)
-                            .then(|| clause.identity()),
-                        "state/state_clause",
-                        !clause.population_bounds().is_empty(),
-                        clause
-                            .population_bounds()
-                            .iter()
-                            .map(|bound| {
-                                fsl_export::PopulationBound::new(
-                                    bound.label.clone(),
-                                    bound.population.node.clone(),
-                                    bound.maximum,
-                                    population_bound_region(
-                                        source.source().text(),
-                                        &source.source().identity().authority,
-                                        &source.source().identity().identity,
-                                        &bound.label,
-                                    ),
-                                )
-                            })
-                            .collect(),
-                    )
-                })
-                .chain(graph.temporal_clauses().iter().map(|node| {
-                    fsl_export::ClauseFact::new(
-                        node.clause().name().to_owned(),
-                        Some(node.identity()),
-                        "temporal/temporal_clause",
-                        false,
-                        Vec::new(),
-                    )
-                }))
-                .chain(graph.hybrid_claim_sites().iter().map(|site| {
-                    fsl_export::ClauseFact::new(
-                        site.name.clone(),
-                        Some(site.identity.clone()),
-                        "temporal/temporal_clause",
-                        false,
-                        Vec::new(),
-                    )
-                }))
-                .collect();
-            let mapped = fsl_export::map_package(
-                &admitted,
-                &program.identity,
-                &clauses,
-                &models,
-                initial.as_ref().map(|snapshot| snapshot.document()),
-                &MapSelection::new(
-                    request.target,
-                    &request.obligations,
-                    &request.protocols,
-                    !request.universes.is_empty(),
-                ),
-                &effective,
-            )
-            .map_err(producer_error)?;
-            Ok(ReplayDerivation::new(
+            let selection = MapSelection::new(
+                request.target,
+                &request.obligations,
+                &request.protocols,
+                !request.universes.is_empty(),
+            );
+            fsl_export::produce_compiled_source_export(
                 cancel,
                 checked,
                 packages,
                 initial,
                 spine_limits,
                 program.identity.clone(),
-            ))
-            .map(|derivation| (mapped, derivation))
+                &admitted,
+                source.source().text(),
+                &source.source().identity().authority,
+                &models,
+                &selection,
+                &effective,
+            )
+            .map_err(producer_error)
         },
     )?;
     let (mapped, derivation) = mapped;

@@ -26,22 +26,8 @@ const MEMBERS: [&str; 10] = [
 /// The observers of FSpec FR-817.
 const OBSERVERS: [&str; 4] = ["sany", "tlc", "apalache", "lean"];
 
-/// One export request, read strictly.
-#[derive(Debug)]
-pub(super) struct Request {
-    pub(super) target: Target,
-    pub(super) obligations: Vec<String>,
-    pub(super) floor: Floor,
-    /// The requested observer (FSpec FR-817); this build runs none.
-    pub(super) observer: Option<String>,
-    pub(super) initial: Option<String>,
-    pub(super) limits: ExportRequestLimits,
-    pub(super) output: Option<String>,
-    /// The protocol subjects named for clauses whose activation requires them.
-    pub(super) protocols: Vec<ProtocolSelection>,
-    /// The replicated-role universes supplied by the caller.
-    pub(super) universes: Vec<DocumentSelection>,
-}
+/// The export crate's typed producer request, decoded at the command edge.
+pub(super) type Request = fsl_export::ExportRequest;
 
 /// A member the reader refuses, with its FR-805 `cause`.
 fn refuse(pointer: &str, cause: &'static str, reason: impl Into<String>) -> RunCause {

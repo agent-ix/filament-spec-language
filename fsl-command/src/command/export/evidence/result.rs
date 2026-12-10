@@ -2,8 +2,8 @@
 //! Adapt producer-owned evidence documents to the native command result.
 
 use crate::command::{NativeResult, RunResult};
-use fsl_export::evidence::{outcome::EvidenceOutcome, Assembled};
-use serde_json::{json, Value};
+use fsl_export::evidence::outcome::EvidenceOutcome;
+use serde_json::json;
 
 pub(super) fn command_result(outcome: EvidenceOutcome) -> RunResult {
     let exit_code = outcome.exit_code();
@@ -16,51 +16,4 @@ pub(super) fn command_result(outcome: EvidenceOutcome) -> RunResult {
         requirements: None,
         sources: crate::Sources::default(),
     }
-}
-
-pub(super) fn probe_failure(
-    member: &Value,
-    assembled: &Assembled,
-    failure: &fsl_export::tools::ToolUnavailable,
-    limits: fsl_replay::spine::EvidenceLimits,
-    versions: &Value,
-) -> RunResult {
-    command_result(fsl_export::evidence::outcome::probe_failure(
-        member,
-        assembled,
-        failure,
-        limits,
-        versions,
-        env!("CARGO_PKG_VERSION"),
-    ))
-}
-
-pub(super) fn unavailable(
-    member: &Value,
-    assembled: &Assembled,
-    tool: &str,
-    reason: &str,
-    versions: &Value,
-) -> RunResult {
-    command_result(fsl_export::evidence::outcome::unavailable(
-        member,
-        assembled,
-        tool,
-        reason,
-        versions,
-        env!("CARGO_PKG_VERSION"),
-    ))
-}
-
-pub(super) fn unsupported_projection(
-    member: &Value,
-    assembled: &Assembled,
-    tool: &str,
-) -> RunResult {
-    command_result(fsl_export::evidence::outcome::unsupported_projection(
-        member,
-        assembled,
-        tool,
-        env!("CARGO_PKG_VERSION"),
-    ))
 }

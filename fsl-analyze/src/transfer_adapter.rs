@@ -20,11 +20,13 @@ use serde_json::{json, Map, Value};
 
 use crate::analyze::document::{
     analyze_document, resolve_items, AnalyzeDocumentError, AnalyzeRun, DocumentSelection,
-    ItemSelection, Negotiate, ResolvedItem, SubjectSelection,
+    ItemSelection, Negotiate, ResolvedItem, SubjectSelection, UniverseRefusal,
 };
 use crate::analyze::{AnalyzeLimits, Engines, SourceProvision, SubjectBinding};
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision};
+use fsl_semantics::model::observation::{
+    document_reference, AdmissionFailure, DocumentProvision, DocumentRef,
+};
 
 /// Checked declarations selected for one refinement transfer.
 pub(crate) struct SelectedTransfer<'g> {
@@ -291,6 +293,312 @@ pub fn transfer_subject(
         protocol: None,
         memory: Vec::new(),
     })
+}
+
+/// Request parts needed to admit transfer observations and both subjects.
+pub struct TransferSubjectsInput<'a> {
+    /// Observation key to file path mappings from the admitted request.
+    observations: &'a std::collections::BTreeMap<String, String>,
+    /// Already-read observation bytes, keyed by their request file path.
+    observation_bytes: &'a std::collections::BTreeMap<String, Vec<u8>>,
+    /// Abstract subject's initial observation keys.
+    abstract_initial: &'a [String],
+    /// Concrete subject's initial observation keys.
+    concrete_initial: &'a [String],
+}
+
+impl<'a> TransferSubjectsInput<'a> {
+    /// Build the document-admission input from the request edge's decoded fields.
+    pub fn new(
+        observations: &'a std::collections::BTreeMap<String, String>,
+        observation_bytes: &'a std::collections::BTreeMap<String, Vec<u8>>,
+        abstract_initial: &'a [String],
+        concrete_initial: &'a [String],
+    ) -> Self {
+        Self {
+            observations,
+            observation_bytes,
+            abstract_initial,
+            concrete_initial,
+        }
+    }
+}
+
+/// A refused transfer observation or subject admission.
+pub enum TransferSubjectsFailure {
+    /// The request's observation map could not be resolved to unique documents.
+    Observation {
+        /// The request member to report.
+        member: String,
+        /// Why the observation could not be admitted.
+        reason: &'static str,
+    },
+    /// An initial key does not name an admitted observation.
+    Subject(TransferSubjectRefusal),
+    /// A selected universe is not supported by its admitted observations.
+    Universe(UniverseRefusal),
+}
+
+/// The admitted observation documents and abstract/concrete subjects.
+pub struct TransferSubjects {
+    documents: DocumentProvision,
+    abstract_subject: SubjectSelection,
+    concrete_subject: SubjectSelection,
+}
+
+impl TransferSubjects {
+    /// Admitted observation documents.
+    pub fn documents(&self) -> &DocumentProvision {
+        &self.documents
+    }
+
+    /// Abstract subject selection.
+    pub fn abstract_subject(&self) -> &SubjectSelection {
+        &self.abstract_subject
+    }
+
+    /// Concrete subject selection.
+    pub fn concrete_subject(&self) -> &SubjectSelection {
+        &self.concrete_subject
+    }
+}
+
+/// Resolve observation keys to document identities and admit the two subjects.
+#[implements("FR-1031-AC-1")]
+pub fn admit_transfer_subjects(
+    input: TransferSubjectsInput<'_>,
+) -> Result<TransferSubjects, TransferSubjectsFailure> {
+    let TransferSubjectsInput {
+        observations,
+        observation_bytes,
+        abstract_initial,
+        concrete_initial,
+    } = input;
+    let mut documents = DocumentProvision::new();
+    let mut references = std::collections::BTreeMap::new();
+    let mut by_file = std::collections::BTreeMap::<&String, DocumentRef>::new();
+    for (key, file) in observations {
+        let reference = match by_file.get(file) {
+            Some(reference) => reference.clone(),
+            None => {
+                let bytes = observation_bytes.get(file).ok_or_else(|| {
+                    TransferSubjectsFailure::Observation {
+                        member: "/refinement_transfer/observations".to_owned(),
+                        reason: "missing observation bytes",
+                    }
+                })?;
+                let reference = document_reference(bytes).ok_or_else(|| {
+                    TransferSubjectsFailure::Observation {
+                        member: format!("/refinement_transfer/observations/{key}"),
+                        reason: "the observation has no document identity",
+                    }
+                })?;
+                if documents.insert(reference.clone(), bytes.clone()).is_some() {
+                    return Err(TransferSubjectsFailure::Observation {
+                        member: format!("/refinement_transfer/observations/{key}"),
+                        reason: "the observation identity is provisioned more than once",
+                    });
+                }
+                by_file.insert(file, reference.clone());
+                reference
+            }
+        };
+        references.insert(
+            key.clone(),
+            DocumentSelection {
+                authority: reference.authority,
+                identity: reference.identity,
+            },
+        );
+    }
+    let abstract_subject = transfer_subject(abstract_initial, &references, "abstract")
+        .map_err(TransferSubjectsFailure::Subject)?;
+    let concrete_subject = transfer_subject(concrete_initial, &references, "concrete")
+        .map_err(TransferSubjectsFailure::Subject)?;
+    abstract_subject
+        .check_universes(&documents)
+        .map_err(TransferSubjectsFailure::Universe)?;
+    concrete_subject
+        .check_universes(&documents)
+        .map_err(TransferSubjectsFailure::Universe)?;
+    Ok(TransferSubjects {
+        documents,
+        abstract_subject,
+        concrete_subject,
+    })
+}
+
+/// Build the published analysis limits from a transfer's caller limits.
+#[implements("FR-255-AC-32")]
+pub fn transfer_analysis_limits(limits: &fsl_replay::CallerLimits) -> AnalyzeLimits {
+    AnalyzeLimits {
+        observation: limits.observation,
+        normalization: limits.spine.model,
+        accounting: limits.accounting.0,
+        emit: limits.spine.package.emit().with_read(limits.spine.imports),
+        read: limits.spine.imports,
+        ..AnalyzeLimits::published(crate::analyze::DeadlineSupply::Unbounded)
+    }
+}
+
+/// All admitted route fields needed to execute native refinement transfer.
+pub struct TransferRouteInput<'a> {
+    /// The checked source unit that owns the selected declarations.
+    checked: &'a CheckedUnit,
+    /// Request model packages used to resolve subject bindings.
+    packages: &'a ModelPackageInput,
+    /// Observation key to file path mappings from the request.
+    observations: &'a std::collections::BTreeMap<String, String>,
+    /// Already-read observation bytes keyed by request file path.
+    observation_bytes: &'a std::collections::BTreeMap<String, Vec<u8>>,
+    /// Abstract subject's initial observation keys.
+    abstract_initial: &'a [String],
+    /// Concrete subject's initial observation keys.
+    concrete_initial: &'a [String],
+    /// Abstract model selected by the request.
+    abstract_model: &'a str,
+    /// Concrete model selected by the request.
+    concrete_model: &'a str,
+    /// Concrete initial keys retained in the result wire.
+    concrete_initial_wire: &'a [String],
+    /// Package identity named by the result wire.
+    package_name: &'a str,
+    /// Selected refinement declaration name.
+    refinement: &'a str,
+    /// Selected temporal claim names in request order.
+    clauses: &'a [String],
+    /// Optional supplied refinement premise result.
+    supplied_refinement: Option<&'a Value>,
+    /// Optional supplied claim premise results by clause name.
+    supplied_claims: Option<&'a std::collections::BTreeMap<String, Value>>,
+    /// Optional planner work limit from the request.
+    max_work: Option<u64>,
+    /// Effective caller limits.
+    limits: &'a fsl_replay::CallerLimits,
+    /// Registered analyzers for premise settlement.
+    engines: &'a Engines,
+    /// Effective certification policy.
+    certification: CertificationPolicy,
+    /// Analyzer negotiation supplied by the command edge.
+    negotiate: &'a dyn Negotiate,
+    /// Cancellation token for this request.
+    cancel: &'a Cancel,
+}
+
+impl<'a> TransferRouteInput<'a> {
+    /// Build the adapter input from decoded request data and admitted files.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        checked: &'a CheckedUnit,
+        packages: &'a ModelPackageInput,
+        observations: &'a std::collections::BTreeMap<String, String>,
+        observation_bytes: &'a std::collections::BTreeMap<String, Vec<u8>>,
+        abstract_initial: &'a [String],
+        concrete_initial: &'a [String],
+        abstract_model: &'a str,
+        concrete_model: &'a str,
+        concrete_initial_wire: &'a [String],
+        package_name: &'a str,
+        refinement: &'a str,
+        clauses: &'a [String],
+        supplied_refinement: Option<&'a Value>,
+        supplied_claims: Option<&'a std::collections::BTreeMap<String, Value>>,
+        max_work: Option<u64>,
+        limits: &'a fsl_replay::CallerLimits,
+        engines: &'a Engines,
+        certification: CertificationPolicy,
+        negotiate: &'a dyn Negotiate,
+        cancel: &'a Cancel,
+    ) -> Self {
+        Self {
+            checked,
+            packages,
+            observations,
+            observation_bytes,
+            abstract_initial,
+            concrete_initial,
+            abstract_model,
+            concrete_model,
+            concrete_initial_wire,
+            package_name,
+            refinement,
+            clauses,
+            supplied_refinement,
+            supplied_claims,
+            max_work,
+            limits,
+            engines,
+            certification,
+            negotiate,
+            cancel,
+        }
+    }
+}
+
+/// Why route observation admission or native transfer execution refused.
+pub enum TransferRouteFailure {
+    /// The route's observations or subjects could not be admitted.
+    Subjects(TransferSubjectsFailure),
+    /// The checked transfer could not be selected, settled, or certified.
+    Execution(TransferExecutionFailure),
+}
+
+/// Admit route observations and execute the selected native refinement transfer.
+#[implements("FR-1030-AC-1", "FR-1031-AC-1", "FR-1031-AC-5")]
+pub fn execute_transfer_route(
+    input: TransferRouteInput<'_>,
+) -> Result<TransferExecutionResult, TransferRouteFailure> {
+    let TransferRouteInput {
+        checked,
+        packages,
+        observations,
+        observation_bytes,
+        abstract_initial,
+        concrete_initial,
+        abstract_model,
+        concrete_model,
+        concrete_initial_wire,
+        package_name,
+        refinement,
+        clauses,
+        supplied_refinement,
+        supplied_claims,
+        max_work,
+        limits,
+        engines,
+        certification,
+        negotiate,
+        cancel,
+    } = input;
+    let subjects = admit_transfer_subjects(TransferSubjectsInput::new(
+        observations,
+        observation_bytes,
+        abstract_initial,
+        concrete_initial,
+    ))
+    .map_err(TransferRouteFailure::Subjects)?;
+    execute_transfer(TransferExecutionInput::new(
+        checked,
+        packages,
+        subjects.documents(),
+        subjects.abstract_subject(),
+        subjects.concrete_subject(),
+        abstract_model,
+        concrete_model,
+        concrete_initial_wire,
+        package_name,
+        refinement,
+        clauses,
+        supplied_refinement,
+        supplied_claims,
+        max_work,
+        engines,
+        transfer_analysis_limits(limits),
+        certification,
+        negotiate,
+        cancel,
+    ))
+    .map_err(TransferRouteFailure::Execution)
 }
 
 /// Encode a transfer subject using the analyze document's wire fields.

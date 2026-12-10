@@ -135,38 +135,7 @@ pub(super) fn bind(
         Rederived::Outcome(result) => return Ok(Binding::Unchanged(result)),
         Rederived::Assembled(assembled) => *assembled,
     };
-    let record = assembled
-        .records()
-        .iter()
-        .find(|record| record.obligation() == obligation);
-    match record {
-        Some(record) if record.supports_any_target() => {}
-        Some(other) => {
-            return Err(refuse(
-                "/obligation",
-                "invalid-value",
-                format!(
-                    "the export records `{obligation}` as {}, which no target result can support",
-                    other.disposition_name()
-                ),
-            ));
-        }
-        None => {
-            return Err(refuse(
-                "/obligation",
-                "invalid-value",
-                format!("the export holds no record of `{obligation}`"),
-            ));
-        }
-    }
-    let canonical = |value: &Value| fsl_foundation::canonical_json::encode(value).ok();
-    let derived = canonical(&assembled.export()["package"]);
-    if derived.is_none() || derived != body.get("package").and_then(canonical) {
-        return Err(refuse(
-            "/package",
-            "invalid-value",
-            "the package is not the package this request's export assembles; export again and pass its package member",
-        ));
-    }
+    fsl_export::evidence::validate_binding(&assembled, obligation, body.get("package"))
+        .map_err(super::settlement_error)?;
     Ok(Binding::Bound(Box::new(assembled)))
 }

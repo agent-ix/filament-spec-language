@@ -4,14 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
-use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_foundation::Code;
 use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{CallerLimits, CertificationPolicy};
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::model::observation::{document_reference, DocumentProvision, DocumentRef};
-use ix_trace_rs::implements;
 use serde_json::Map;
 
 use super::{
@@ -137,56 +133,59 @@ struct Transfer<'a> {
     observation_bytes: &'a BTreeMap<String, Vec<u8>>,
 }
 
-/// One subject's selection and the snapshots it reads.
-struct Subjects {
-    documents: DocumentProvision,
-    abstract_subject: SubjectSelection,
-    concrete: SubjectSelection,
-}
-
 impl Transfer<'_> {
     #[ix_trace_rs::string_edge]
     fn run(&self) -> Result<RunResult> {
-        let subjects = self.subjects()?;
-        let limits = self.analyze_limits();
-        let result: fsl_analyze::transfer_adapter::TransferExecutionResult =
-            fsl_analyze::transfer_adapter::execute_transfer(
-                fsl_analyze::transfer_adapter::TransferExecutionInput::new(
-                    &self.checked,
-                    self.packages,
-                    &subjects.documents,
-                    &subjects.abstract_subject,
-                    &subjects.concrete,
-                    &self.member.abstract_subject.model,
-                    &self.member.concrete.model,
-                    &self.member.concrete.initial,
-                    &package_name(self.checked.source().identity()),
-                    &self.member.refinement,
-                    &self.member.clauses,
-                    self.member
-                        .premises
-                        .as_ref()
-                        .and_then(|premises| premises.refinement.as_ref()),
-                    self.member
-                        .premises
-                        .as_ref()
-                        .map(|premises| &premises.claims),
-                    self.member.limits.max_work,
-                    self.settle.engines,
-                    limits,
-                    super::analyze::certification_for_profile(
-                        self.certification_override,
-                        self.checked.package().graph().assurance_profile_selected(),
-                    ),
-                    self.settle.negotiate,
-                    self.settle.cancel,
+        let result = fsl_analyze::transfer_adapter::execute_transfer_route(
+            fsl_analyze::transfer_adapter::TransferRouteInput::new(
+                self.checked,
+                self.packages,
+                &self.member.observations,
+                self.observation_bytes,
+                &self.member.abstract_subject.initial,
+                &self.member.concrete.initial,
+                &self.member.abstract_subject.model,
+                &self.member.concrete.model,
+                &self.member.concrete.initial,
+                &package_name(self.checked.source().identity()),
+                &self.member.refinement,
+                &self.member.clauses,
+                self.member
+                    .premises
+                    .as_ref()
+                    .and_then(|premises| premises.refinement.as_ref()),
+                self.member
+                    .premises
+                    .as_ref()
+                    .map(|premises| &premises.claims),
+                self.member.limits.max_work,
+                &self.limits,
+                self.settle.engines,
+                super::analyze::certification_for_profile(
+                    self.certification_override,
+                    self.checked.package().graph().assurance_profile_selected(),
                 ),
-            )
-            .map_err(
-                |failure: fsl_analyze::transfer_adapter::TransferExecutionFailure| match failure {
+                self.settle.negotiate,
+                self.settle.cancel,
+            ),
+        )
+        .map_err(|failure| match failure {
+            fsl_analyze::transfer_adapter::TransferRouteFailure::Subjects(failure) => match failure
+            {
+                fsl_analyze::transfer_adapter::TransferSubjectsFailure::Observation {
+                    member,
+                    reason,
+                } => invalid(member, reason),
+                fsl_analyze::transfer_adapter::TransferSubjectsFailure::Subject(refusal) => {
+                    invalid(refusal.member().to_owned(), refusal.reason())
+                }
+                fsl_analyze::transfer_adapter::TransferSubjectsFailure::Universe(error) => {
+                    RunCause::AnalyzeUniverse(error)
+                }
+            },
+            fsl_analyze::transfer_adapter::TransferRouteFailure::Execution(failure) => {
+                match failure {
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Selection(refusal) => {
-                        let refusal: &fsl_analyze::transfer_adapter::TransferSelectionRefusal =
-                            &refusal;
                         RunCause::TransferSelection {
                             stage: refusal.stage(),
                             member: refusal.member().to_owned(),
@@ -198,16 +197,12 @@ impl Transfer<'_> {
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::SuppliedPremise(
                         refusal,
-                    ) => {
-                        let refusal: &fsl_analyze::transfer_adapter::SuppliedPremiseRefusal =
-                            &refusal;
-                        admission(
-                            refusal.member().to_owned(),
-                            refusal.code(),
-                            refusal.cause(),
-                            refusal.message(),
-                        )
-                    }
+                    ) => admission(
+                        refusal.member().to_owned(),
+                        refusal.code(),
+                        refusal.cause(),
+                        refusal.message(),
+                    ),
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::AnalyzeDocument(
                         error,
                     ) => super::analyze::analyze_document_cause(error),
@@ -217,8 +212,9 @@ impl Transfer<'_> {
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::InvalidSelection(
                         reason,
                     ) => invalid("refinement_transfer", reason),
-                },
-            )?;
+                }
+            }
+        })?;
         let transfers = result
             .transfers()
             .iter()
@@ -252,96 +248,6 @@ impl Transfer<'_> {
             requirements: None,
             sources: super::super::Sources::default(),
         })
-    }
-
-    /// The observations' provisioned documents and both subjects.
-    fn subjects(&self) -> Result<Subjects> {
-        let member = self.member;
-        let mut documents = DocumentProvision::new();
-        let mut refs = BTreeMap::new();
-        let mut by_file = BTreeMap::<&String, DocumentRef>::new();
-        for (key, file) in &member.observations {
-            let reference = match by_file.get(file) {
-                Some(reference) => reference.clone(),
-                None => {
-                    let bytes = self.observation_bytes.get(file).ok_or_else(|| {
-                        invalid(
-                            "/refinement_transfer/observations",
-                            "missing observation bytes",
-                        )
-                    })?;
-                    let reference = document_reference(bytes).ok_or_else(|| {
-                        invalid(
-                            format!("/refinement_transfer/observations/{key}"),
-                            "the observation has no document identity",
-                        )
-                    })?;
-                    if documents.insert(reference.clone(), bytes.clone()).is_some() {
-                        return Err(invalid(
-                            format!("/refinement_transfer/observations/{key}"),
-                            "the observation identity is provisioned more than once",
-                        ));
-                    }
-                    by_file.insert(file, reference.clone());
-                    reference
-                }
-            };
-            refs.insert(
-                key.clone(),
-                DocumentSelection {
-                    authority: reference.authority,
-                    identity: reference.identity,
-                },
-            );
-        }
-        let abstract_subject = fsl_analyze::transfer_adapter::transfer_subject(
-            &member.abstract_subject.initial,
-            &refs,
-            "abstract",
-        )
-        .map_err(
-            |refusal: fsl_analyze::transfer_adapter::TransferSubjectRefusal| {
-                invalid(refusal.member().to_owned(), refusal.reason())
-            },
-        )?;
-        let concrete = fsl_analyze::transfer_adapter::transfer_subject(
-            &member.concrete.initial,
-            &refs,
-            "concrete",
-        )
-        .map_err(
-            |refusal: fsl_analyze::transfer_adapter::TransferSubjectRefusal| {
-                invalid(refusal.member().to_owned(), refusal.reason())
-            },
-        )?;
-        for subject in [&abstract_subject, &concrete] {
-            subject
-                .check_universes(&documents)
-                .map_err(RunCause::AnalyzeUniverse)?;
-        }
-        Ok(Subjects {
-            documents,
-            abstract_subject,
-            concrete,
-        })
-    }
-
-    /// The published analysis limits under the run's effective limits.
-    #[implements("FR-255-AC-32")]
-    fn analyze_limits(&self) -> AnalyzeLimits {
-        AnalyzeLimits {
-            observation: self.limits.observation,
-            normalization: self.limits.spine.model,
-            accounting: self.limits.accounting.0,
-            emit: self
-                .limits
-                .spine
-                .package
-                .emit()
-                .with_read(self.limits.spine.imports),
-            read: self.limits.spine.imports,
-            ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
-        }
     }
 }
 

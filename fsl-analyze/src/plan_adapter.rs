@@ -495,3 +495,151 @@ pub fn search_plan(
     }
     Ok((rules, result.map_err(PlanAdapterError::from)?))
 }
+
+/// A validated request to admit a plan model and execute native plan search.
+pub struct PlanExecutionInput<'a> {
+    /// The checked package carrying the plan.
+    package: &'a CheckedPackage,
+    /// The selected checked declaration.
+    synthesis: &'a CheckedSynthesis,
+    /// The admitted model and initial observation inputs.
+    model: ModelSimulationRequest<'a>,
+    /// Requested temporal policy names, in request order.
+    policies: &'a [String],
+    /// The finite range of candidate plan lengths.
+    lengths: PlanLengths,
+    /// Evaluation meter limits for source expressions.
+    scalar_limits: ScalarLimits,
+    /// Search limits supplied by the caller.
+    search_limits: PlanSearchLimits,
+    /// Cancellation signal for this run.
+    cancel: &'a filament_exact::Cancel,
+    /// Test-only search fault injection.
+    fault: Option<&'a plan_search::PlanFault>,
+}
+
+impl<'a> PlanExecutionInput<'a> {
+    /// Build the analysis input after request decoding and snapshot reading.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        package: &'a CheckedPackage,
+        synthesis: &'a CheckedSynthesis,
+        model: ModelSimulationRequest<'a>,
+        policies: &'a [String],
+        lengths: PlanLengths,
+        scalar_limits: ScalarLimits,
+        search_limits: PlanSearchLimits,
+        cancel: &'a filament_exact::Cancel,
+        fault: Option<&'a plan_search::PlanFault>,
+    ) -> Self {
+        Self {
+            package,
+            synthesis,
+            model,
+            policies,
+            lengths,
+            scalar_limits,
+            search_limits,
+            cancel,
+            fault,
+        }
+    }
+}
+
+/// Why plan model admission, policy selection, or search could not complete.
+#[derive(Debug, thiserror::Error)]
+pub enum PlanExecutionError {
+    /// The initial model could not be admitted.
+    #[error("plan model admission failed: {0:?}")]
+    Model(PlanModelError),
+    /// A named temporal policy is missing or unsupported.
+    #[error("plan policy {name:?} at request position {position}: {reason}")]
+    Policy {
+        /// The request position of the refused policy.
+        position: usize,
+        /// The authored policy name.
+        name: String,
+        /// Stable diagnostic code.
+        code: fsl_foundation::Code,
+        /// Stable diagnostic cause.
+        cause: &'static str,
+        /// Explanation for the refusal.
+        reason: String,
+    },
+    /// A selected policy overlaps an unlisted population.
+    #[error("plan policy uses unlisted population {0}")]
+    PolicyPopulation(String),
+    /// The checked rules or search could not complete.
+    #[error(transparent)]
+    Search(#[from] PlanAdapterError),
+}
+
+impl From<PlanModelError> for PlanExecutionError {
+    fn from(error: PlanModelError) -> Self {
+        Self::Model(error)
+    }
+}
+
+/// A failure while the analysis adapter executes or renders a plan.
+#[derive(Debug)]
+pub enum PlanRenderFailure<E> {
+    /// Model admission, policy selection, or plan search failed.
+    Analysis(PlanExecutionError),
+    /// The caller could not render the settled plan.
+    Render(E),
+}
+
+/// Admit the plan model, validate policies, run native search, and render while
+/// the admitted model and source rules remain available.
+///
+/// Request decoding and outcome rendering remain at the `fsl-command` edge.
+#[implements("FR-1012-AC-12", "FR-1011-AC-1")]
+pub fn execute_plan_with<T, E>(
+    input: PlanExecutionInput<'_>,
+    render: impl FnOnce(&ModelSystem<'_>, &SourcePlan<'_>, &PlanResult) -> Result<T, E>,
+) -> Result<(PlanResult, T), PlanRenderFailure<E>> {
+    let PlanExecutionInput {
+        package,
+        synthesis,
+        model,
+        policies: policy_names,
+        lengths,
+        scalar_limits,
+        search_limits,
+        cancel,
+        fault,
+    } = input;
+    let system = admit_plan_model(package, synthesis, model)
+        .map_err(PlanExecutionError::from)
+        .map_err(PlanRenderFailure::Analysis)?;
+    let policies = select_plan_policies(package, synthesis, lengths, policy_names).map_err(
+        |(position, name, code, cause, reason)| {
+            PlanRenderFailure::Analysis(PlanExecutionError::Policy {
+                position,
+                name,
+                code,
+                cause,
+                reason,
+            })
+        },
+    )?;
+    check_plan_policy_populations(&system, &policies)
+        .map_err(PlanExecutionError::PolicyPopulation)
+        .map_err(PlanRenderFailure::Analysis)?;
+    system.cancel_plan_with(cancel);
+    let (rules, result) = search_plan(PlanAdapterInput::new(
+        package,
+        synthesis,
+        &system,
+        policies,
+        lengths,
+        scalar_limits,
+        search_limits,
+        cancel,
+        fault,
+    ))
+    .map_err(PlanExecutionError::from)
+    .map_err(PlanRenderFailure::Analysis)?;
+    let rendered = render(&system, &rules, &result).map_err(PlanRenderFailure::Render)?;
+    Ok((result, rendered))
+}

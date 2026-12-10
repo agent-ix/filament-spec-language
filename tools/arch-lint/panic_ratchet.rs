@@ -123,7 +123,7 @@ fn check_with_baseline(
     }
     if passed {
         Ok(format!(
-            "panic-ratchet: all six production crates within baseline\n{report}"
+            "panic-ratchet: all production crates within baseline\n{report}"
         ))
     } else {
         Err(report)
