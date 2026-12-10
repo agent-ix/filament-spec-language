@@ -832,7 +832,7 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
                 WitnessSupplyFailure::Fault
             }
         };
-        let rows = crate::emit::identity_rows::identity_rows(self.emission, admitted, budget)
+        let rows = crate::emit::identity_rows::identity_rows(&self.emission, admitted, budget)
             .map_err(|refusal| match refusal {
                 crate::IdentityFileRefusal::Native(native) => exhausted(*native),
                 crate::IdentityFileRefusal::Rows(rows) => WitnessSupplyFailure::Rows(rows),

@@ -699,12 +699,11 @@ fn function_check_modes_key_an_indexed_function_id_by_its_operand_slot() {
     // The retained modes are read from the graph the bytes are encoded
     // from: every node after the same operand-slot pass.
     let operand_rows = write_operand_slots(&mut nodes, crate::EmitLimits::fixture()).unwrap();
-    let retained =
-        crate::emit::retained_nodes(&filament_contract_model::CheckedSemanticGraphV2 {
-            graph_version: GRAPH_V2.into(),
-            nodes,
-            operand_rows,
-        });
+    let retained = crate::emit::retained_nodes(&filament_contract_model::CheckedSemanticGraphV2 {
+        graph_version: GRAPH_V2.into(),
+        nodes,
+        operand_rows,
+    });
     let modes = &retained.function_modes;
     assert_eq!(modes[0].0, expected.node_id);
     assert!(modes

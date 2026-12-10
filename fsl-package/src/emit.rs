@@ -11257,11 +11257,13 @@ fn temporal_binding_rows(
             .get(&declaration_key)
             .cloned()
             .ok_or(EmitRefusal::SourceMapInvariant)?;
-        keyed.declarations.push((
-            declaration_key.clone(),
-            temporal.claim().ordinal(),
-            declaration.clone(),
-        ));
+        fsl_package_base::internal::temporal_binding_rows_parts_mut(&mut keyed)
+            .1
+            .push((
+                declaration_key.clone(),
+                temporal.claim().ordinal(),
+                declaration.clone(),
+            ));
         refs.push(TemporalClauseRef {
             declaration: declaration.clone(),
             occurrence: temporal.claim().ordinal(),
@@ -11349,7 +11351,9 @@ fn temporal_binding_rows(
             source_unit: Some(source_artifact(&source)),
             trace: None,
         };
-        keyed.rows.push((declaration_key, row.clone()));
+        fsl_package_base::internal::temporal_binding_rows_parts_mut(&mut keyed)
+            .0
+            .push((declaration_key, row.clone()));
         rows.push(row);
     }
 
@@ -11417,7 +11421,9 @@ fn temporal_binding_rows(
                 source_unit: None,
                 trace: Some(quantifier.variable().into()),
             };
-            keyed.rows.push((occurrence.node().clone(), row.clone()));
+            fsl_package_base::internal::temporal_binding_rows_parts_mut(&mut keyed)
+                .0
+                .push((occurrence.node().clone(), row.clone()));
             rows.push(row);
         }
     }
@@ -11465,8 +11471,8 @@ fn temporal_binding_rows(
             .cloned()
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         let claim_ordinal = occurrence.origin().ordinal();
-        keyed
-            .declarations
+        fsl_package_base::internal::temporal_binding_rows_parts_mut(&mut keyed)
+            .1
             .push((identity.clone(), claim_ordinal, declaration.clone()));
         for quantifier in hyper.quantifiers() {
             let row = filament_contract_model::TemporalBinding {
@@ -11477,7 +11483,9 @@ fn temporal_binding_rows(
                 source_unit: None,
                 trace: Some(quantifier.variable.clone().into()),
             };
-            keyed.rows.push((identity.clone(), row.clone()));
+            fsl_package_base::internal::temporal_binding_rows_parts_mut(&mut keyed)
+                .0
+                .push((identity.clone(), row.clone()));
             rows.push(row);
         }
     }
@@ -11551,7 +11559,9 @@ fn temporal_binding_rows(
                     source_unit: None,
                     trace: None,
                 };
-                keyed.rows.push((node_key.clone(), row.clone()));
+                fsl_package_base::internal::temporal_binding_rows_parts_mut(&mut keyed)
+                    .0
+                    .push((node_key.clone(), row.clone()));
                 rows.push(row);
             }
         }
@@ -11640,7 +11650,9 @@ fn temporal_binding_rows(
                         source_unit: None,
                         trace: None,
                     };
-                    keyed.rows.push(((*node_key).clone(), row.clone()));
+                    fsl_package_base::internal::temporal_binding_rows_parts_mut(&mut keyed)
+                        .0
+                        .push(((*node_key).clone(), row.clone()));
                     rows.push(row);
                 }
             }
@@ -11678,11 +11690,18 @@ fn temporal_binding_rows(
     } else if let Some(first) = first {
         return Err(first);
     }
-    keyed.rows.sort_by(|(left_key, left), (right_key, right)| {
-        (left_key, left.occurrence).cmp(&(right_key, right.occurrence))
-    });
+    fsl_package_base::internal::temporal_binding_rows_parts_mut(&mut keyed)
+        .0
+        .sort_by(|(left_key, left), (right_key, right)| {
+            (left_key, left.occurrence).cmp(&(right_key, right.occurrence))
+        });
     rows.clear();
-    rows.extend(keyed.rows.iter().map(|(_, row)| row.clone()));
+    rows.extend(
+        fsl_package_base::internal::temporal_binding_rows_parts_mut(&mut keyed)
+            .0
+            .iter()
+            .map(|(_, row)| row.clone()),
+    );
     refs.sort_by(|left, right| {
         (&left.declaration, left.occurrence).cmp(&(&right.declaration, right.occurrence))
     });
@@ -12112,18 +12131,16 @@ pub(crate) fn retained_nodes(graph: &CheckedSemanticGraphV2) -> RetainedNodes {
 }
 
 pub(crate) fn retained_nodes_for_nodes(nodes: &[CheckedSemanticNodeV2]) -> RetainedNodes {
-        let function_modes: Vec<_> = nodes
-            .iter()
-            .filter(|node| {
-                CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::Function)
-            })
-            .map(|node| {
-                (
-                    node.node_id.clone(),
-                    node.check_mode.map(|mode| mode.as_str()),
-                )
-            })
-            .collect();
+    let function_modes: Vec<_> = nodes
+        .iter()
+        .filter(|node| CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::Function))
+        .map(|node| {
+            (
+                node.node_id.clone(),
+                node.check_mode.map(|mode| mode.as_str()),
+            )
+        })
+        .collect();
     fsl_package_base::internal::retained_nodes(nodes.len(), function_modes)
 }
 

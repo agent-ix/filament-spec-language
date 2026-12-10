@@ -1656,6 +1656,7 @@ dependencies = [
 name = "fsl-package-base"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
  "filament-canonical",
  "filament-checked",
  "filament-contract-model",
