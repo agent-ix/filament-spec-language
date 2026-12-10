@@ -196,7 +196,7 @@ fn measure_predicates(measure: &BoundedMeasure) -> Vec<&CheckedPredicate> {
 
 /// The state predicates of `form`, in the order [`ClaimFacts::predicate`]
 /// numbers them.
-pub fn form_predicates(form: &ProbForm) -> Vec<&CheckedPredicate> {
+pub(crate) fn form_predicates(form: &ProbForm) -> Vec<&CheckedPredicate> {
     match form {
         ProbForm::Probability {
             event: Event::Formula { formula, .. },

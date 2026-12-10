@@ -26,9 +26,9 @@ mod timed;
 pub use hyper::{HyperClauseFacts, MatchConjunctFacts, RelationFacts};
 pub use plan::PlanFacts;
 pub use probabilistic::{
-    claim_predicates, form_predicates, ClaimFacts, ClaimPredicateFacts, ClockPartFacts,
-    ProbabilisticModelFacts,
+    claim_predicates, ClaimFacts, ClaimPredicateFacts, ClockPartFacts, ProbabilisticModelFacts,
 };
+pub(crate) use probabilistic::form_predicates;
 pub use protocol::ProtocolFacts;
 pub use refinement::{
     admit_universes, admitted_population_type, is_step_for_step, refinement_rows, RefinementFacts,

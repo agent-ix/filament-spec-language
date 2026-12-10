@@ -41,7 +41,8 @@ pub use view::{
     probabilistic_declaration_location, timed_form_member_path,
 };
 
-pub use claim::{admit_confidence, weighting_reward, weighting_reward_name};
+pub use claim::{admit_confidence, weighting_reward};
+pub(crate) use claim::weighting_reward_name;
 pub use claim::{
     package_claim, package_temporal_formula, ClaimMemberPath, ClaimNormalForm, OverBinding,
     PackageEachActivation, PackageProbabilityClaimBody, PackageProbabilityClaimForm,

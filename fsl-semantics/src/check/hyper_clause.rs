@@ -208,7 +208,7 @@ pub(crate) fn step_slot_type(read: &StepRead) -> Option<ValueType> {
 
 /// The type of an argument read: `Option<T>`, present exactly when the step
 /// is an `O` step.
-pub fn argument_read_type(argument: &ArgumentRead) -> ValueType {
+pub(crate) fn argument_read_type(argument: &ArgumentRead) -> ValueType {
     ValueType::Option(std::sync::Arc::new(argument.parameter_type().clone()))
 }
 

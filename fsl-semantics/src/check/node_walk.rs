@@ -160,7 +160,7 @@ pub(crate) fn protocol_references(root: CheckedNode<'_>) -> Vec<usize> {
 /// dispatched call through this table contributes, from every candidate, not
 /// only the one a particular receiver's runtime type would select, and
 /// regardless of runtime short-circuiting (TC-196 D08).
-pub fn dispatch_callees(table: &DispatchTable) -> BTreeSet<usize> {
+pub(crate) fn dispatch_callees(table: &DispatchTable) -> BTreeSet<usize> {
     let mut callees = BTreeSet::new();
     for (_, candidate) in table.entries() {
         callees.insert(candidate.body());

@@ -440,7 +440,7 @@ pub(super) fn sum_variant(name: Identifier) -> SumVariant {
 /// Admit `variants` as one sum's declared members, refusing a duplicate
 /// declared name and, for `ordered: false`, a declared order that is not
 /// already sorted by name (ADR-013 O-14/OQ-D).
-pub fn admit_sum_variants(
+pub(crate) fn admit_sum_variants(
     variants: Vec<SumVariant>,
     ordered: bool,
 ) -> Result<SumVariants, InvalidSumVariants> {
