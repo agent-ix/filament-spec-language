@@ -14,14 +14,14 @@ pub use fsl_eval_kernel::automaton::{
     translate_per_activation, translate_position_clause, translate_position_negation,
     AlwaysOffsets, Atom, AtomSymmetry, AutomatonError, AutomatonKind, AutomatonStateKey,
     BoundedKind, BoundedState, BoundedTranslation, BuchiPhase, BuchiState, BuchiStates,
-    ClockedEdge, Configuration, ContextActivation, ContextBinding, ContextBindingValue,
-    ContextRoot, CountedStep, DeadlineCounter, DistanceBucket, EventuallyWindows, Expired,
-    ExtentCounter, Gba, GbaBuilder, Guard, HistoryOperand, Interned, KeyRefusal, Letter, Monitor,
-    NotTranslated, Numbering, Obligation, Occurrence, OnEachStep, PastAgeCounter, PastMemory,
-    PastOperator, Polarity, PositionAutomaton, PropertyAutomaton, QualifiedBoundedError,
-    QualifiedBoundedMonitor, SafetyAutomaton, SafetyItem, SafetyState, SafetyStates,
-    SafetyTranslation, ShiftCounter, StateContext, StateId, Transition, TranslationRefusal,
-    Violated, Window, AUTOMATON_STATE_KEY_V1, MAX_ATOMS,
+    CaptureBound, CaptureVector, CapturedLane, ClockedEdge, Configuration, ContextActivation,
+    ContextBinding, ContextBindingValue, ContextRoot, CountedStep, DeadlineCounter, DistanceBucket,
+    EventuallyWindows, Expired, ExtentCounter, Gba, GbaBuilder, Guard, HistoryOperand, Interned,
+    KeyRefusal, Letter, Monitor, NotTranslated, Numbering, Obligation, Occurrence, OnEachStep,
+    PastAgeCounter, PastMemory, PastOperator, Polarity, PositionAutomaton, PropertyAutomaton,
+    QualifiedBoundedError, QualifiedBoundedMonitor, SafetyAutomaton, SafetyItem, SafetyState,
+    SafetyStates, SafetyTranslation, ShiftCounter, StateContext, StateId, Transition,
+    TranslationRefusal, Violated, Window, AUTOMATON_STATE_KEY_V1, MAX_ATOMS,
 };
 #[cfg(feature = "test-support")]
 pub use fsl_eval_kernel::automaton::{timed_claim_test_support, timed_window_test_support};
