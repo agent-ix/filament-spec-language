@@ -15,6 +15,7 @@ pub fn with_system_context<T>(
     fsl_replay::with_model_output_context(system, cancel, action)
 }
 
+/// Borrow the shared output context and convert the writer's codec refusal.
 #[implements("FR-940-AC-61", "FR-277-AC-14")]
 pub fn with_system<T>(
     system: &ModelSystem<'_>,
