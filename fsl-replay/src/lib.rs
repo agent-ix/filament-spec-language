@@ -89,7 +89,7 @@ pub mod test_support;
 extern crate self as fsl_replay;
 
 #[cfg(test)]
-#[path = "../../fsl-analyze/tests/it/timed_world.rs"]
+#[path = "../../fsl-analyze/tests/support/timed_world.rs"]
 mod timed_world;
 
 // ADR-020 §8 CasRefinesCounter fixture, compiled once for every unit test
@@ -103,7 +103,7 @@ mod refinement_cas;
     dead_code,
     reason = "private checker tests reuse only concrete timed hand models"
 )]
-#[path = "../../fsl-analyze/tests/it/timed_oracle/models.rs"]
+#[path = "../../fsl-analyze/tests/support/timed_hand_models.rs"]
 mod timed_hand_models;
 
 mod admitted;

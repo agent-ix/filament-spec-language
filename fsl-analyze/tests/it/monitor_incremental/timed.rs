@@ -5,7 +5,7 @@ use super::*;
 use fsl_package::number::ExactRational;
 use fsl_replay::spine::TimedObservation;
 
-#[path = "../timed_world.rs"]
+#[path = "../../support/timed_world.rs"]
 mod timed_world;
 
 const SOURCE: &str = r#"language "ix:native" edition "1-draft";

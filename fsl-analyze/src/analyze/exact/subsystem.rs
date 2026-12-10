@@ -325,7 +325,7 @@ pub(super) fn refute(
         }
         scheduler.sort_by(|a, b| a.0.cmp(&b.0));
     }
-    let item = match claim_subject::claim_identity(claim) {
+    let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),
     };

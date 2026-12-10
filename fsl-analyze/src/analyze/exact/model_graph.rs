@@ -5,6 +5,7 @@
 //! positive-probability choices. The checker builds its graph with its own
 //! code; neither calls the other.
 
+pub(super) use crate::engine_kernel::on_each_instancing::poll;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, ObjectReference, Rational};
@@ -105,18 +106,6 @@ pub(super) struct Question<'a> {
     /// and is kept with no choices, is never visited, and `states` bounds
     /// nothing.
     pub(super) expand: Option<&'a BTreeSet<Vec<u8>>>,
-}
-
-pub(super) fn poll(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
-    if let Some(cause) = cancel.tripped() {
-        return Err(ProbabilityDocumentError::Cancelled(cause));
-    }
-    if cancel.poll() {
-        if let Some(cause) = cancel.tripped() {
-            return Err(ProbabilityDocumentError::Cancelled(cause));
-        }
-    }
-    Ok(())
 }
 
 /// One visited graph member, charged to the item's work.

@@ -145,7 +145,7 @@ impl Query<'_, '_, '_> {
         let mut largest = match self.bound {
             Bound::AtLeast(value) | Bound::AtMost(value) => value.clone(),
         };
-        for constraint in crate::exact_probabilistic::model_constraints(self.timed) {
+        for constraint in crate::exact_probabilistic::model_constraints::model_constraints(self.timed) {
             if *constraint.bound() > largest {
                 largest = constraint.bound().clone();
             }

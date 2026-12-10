@@ -8,6 +8,8 @@
 //! settle `refuted` only when FR-202 replay independently reproduces the
 //! native path set or subsystem certificate; a solved value alone never does.
 
+mod timed_route;
+use timed_route::{fairness_free_route, region_product, timed_route, TimedRoute};
 mod accounting;
 mod bound_members;
 mod candidate;
@@ -30,7 +32,6 @@ mod measure_document;
 mod model_graph;
 #[cfg(feature = "test-support")]
 mod on_each;
-mod on_each_instancing;
 mod partial_document;
 mod proof_document;
 mod proof_mdp;
@@ -87,9 +88,9 @@ use num_bigint::BigInt;
 #[cfg(feature = "test-support")]
 pub use bound_members::proof_members;
 #[cfg(not(feature = "test-support"))]
-pub(crate) use claim_subject::{claim_binding, claim_identity};
+pub(crate) use claim_subject::claim_binding;
 #[cfg(feature = "test-support")]
-pub use claim_subject::{claim_binding, claim_identity, monitor_context};
+pub use claim_subject::{claim_binding, monitor_context};
 #[cfg(feature = "test-support")]
 pub use cyclic_admission::{
     admit_cyclic_eventual_subject, admit_cyclic_eventual_subject_with_identity,
@@ -106,7 +107,6 @@ pub use measure_document::{
 };
 #[cfg(feature = "test-support")]
 pub use on_each::{on_each_outcome, OnEach};
-pub(crate) use on_each_instancing::{on_each_has_instance, OnEachInstances};
 #[cfg(feature = "test-support")]
 pub use partial_document::partial_lower_proof_document;
 #[cfg(feature = "test-support")]
@@ -129,9 +129,9 @@ use crate::exact_probabilistic::{
     decide_always_with_budget, decide_bounded_event, decide_expected_reward,
     decide_expected_reward_with_budget, decide_reachability_with_budget, decide_until_with_budget,
     manifest as en5, ExtRational, FhError, FhResult, ProbBuild, ProbProduct, ProductRefusal,
-    ProductRequest, ProductStop, TimedRoute, UnboundedError, UnboundedObjective,
+    ProductRequest, ProductStop, UnboundedError, UnboundedObjective,
 };
-use crate::model_check::parameter_instances;
+use crate::engine_kernel::instance_tuples::parameter_instances;
 
 /// The certificate EN-5 produced and the core's checker accepted for a
 /// `proved` item (FR-281-AC-1: the record carries the certificate).
@@ -1637,7 +1637,7 @@ fn run_timed(
         .into_iter()
         .map(ExtRational::Finite)
         .collect::<Vec<_>>();
-    let identity = match claim_subject::claim_identity(claim) {
+    let identity = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(identity) => identity,
         Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
@@ -2742,7 +2742,7 @@ fn run_timed_mean(
             return max_states_limit(&limits, subject);
         }
         let checked = (|| {
-            let identity = claim_subject::claim_identity(claim)?;
+            let identity = crate::engine_kernel::claim_identity::claim_identity(claim)?;
             let mut certificate = certificate_of(
                 &product,
                 None,
@@ -2856,7 +2856,7 @@ fn run_timed_mean(
     // refutes the bound, or the value route decides. A bound the grid holds
     // on a closed route is never searched.
     let unreachable_minimum = infinite && matches!(bound, Bound::AtLeast(_));
-    let identity = claim_subject::claim_identity(claim);
+    let identity = crate::engine_kernel::claim_identity::claim_identity(claim);
     let binding = claim_binding(&system, claim);
     if !workload && !fair && !unreachable_minimum && (region || !holds) {
         // Without an identity or a binding there is no chain document to
@@ -3067,7 +3067,7 @@ fn region_not_built(
     let Ok(timed) = TimedSystem::for_subject(&system, &request.claim.subject()) else {
         return Ok(None);
     };
-    let issue = match crate::exact_probabilistic::timed_route(
+    let issue = match timed_route(
         &system,
         &timed,
         request.claim,
@@ -3107,7 +3107,7 @@ fn region_not_built(
             // FR-198: a claim whose only reason to be unbuilt is its fairness set
             // takes its fairness-free twin's route once the premise scan passes.
             fair_gate::admit(&system, &timed, request, cancel, subject)?;
-            match crate::exact_probabilistic::fairness_free_route(
+            match fairness_free_route(
                 &system,
                 &timed,
                 request.claim,
@@ -3142,7 +3142,7 @@ fn region_of(
 ) -> Result<bool, ProductStop> {
     match decided {
         Some(region) => Ok(region),
-        None => crate::exact_probabilistic::region_product(system, timed, claim, limits, cancel),
+        None => region_product(system, timed, claim, limits, cancel),
     }
 }
 
@@ -3197,7 +3197,7 @@ fn run_accounted(
 #[implements("FR-203-AC-20", "FR-203-AC-34", "FR-203-AC-37")]
 fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
     let system = ModelSystem::new_with_cancel(request.subject.simulation.clone(), cancel).ok()?;
-    let parameters = on_each_instancing::claim_parameters(&system, request.claim.claim());
+    let parameters = crate::engine_kernel::on_each_instancing::claim_parameters(&system, request.claim.claim());
     let failure = parameter_instances(&[&system], &parameters).err()?;
     Some(match instance_stop(failure) {
         InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
@@ -3712,7 +3712,7 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
     let mut reward_subject_undefined = None;
     let mut reward_subject_stopped = None;
     let reward_system = if expected_reward {
-        if let Err(error) = claim_subject::claim_identity(claim) {
+        if let Err(error) = crate::engine_kernel::claim_identity::claim_identity(claim) {
             return stop(graph_failure_at_claim(error, &limits, subject, Some(claim)));
         }
         let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
@@ -4748,7 +4748,7 @@ impl<'a> ClaimSystem<'a> {
         let cancel = cx.cancel;
         let simulation = &cx.simulation;
         let subject = cx.subject();
-        let item = match claim_subject::claim_identity(claim) {
+        let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
             Ok(item) => item,
             Err(error) => {
                 return stop(graph_failure_at_claim(error, &limits, subject, Some(claim)))
@@ -7135,7 +7135,7 @@ fn replay_produced_witness<
     let produced = produced.into();
     use crate::exact_probabilistic::ProductAction;
     let measure = fsl_semantics::check::claim_bounded_measure(claim.claim());
-    let item = match claim_subject::claim_identity(claim) {
+    let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),
     };
@@ -7883,7 +7883,7 @@ fn replay_timed_paths(
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     use crate::exact_probabilistic::ProductAction;
-    let item = match claim_subject::claim_identity(claim) {
+    let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),
     };

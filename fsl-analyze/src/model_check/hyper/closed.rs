@@ -46,10 +46,11 @@ use ix_trace_rs::implements;
 
 use super::closed_read::{closed_found_state_key, read_closed_undefined, ClosedRead};
 use super::{
-    combined, exhausted, fault, instance_fold, instance_verdict, stopped, widen, Ending,
-    HyperRefusal, Run, Totals,
+    combined, exhausted, fault, instance_fold, instance_verdict, stopped, widen, Ending, Run,
+    Totals,
 };
-use crate::model_check::ModelCheckRefusal;
+use crate::model_check::refusal::HyperRefusal;
+use crate::model_check::refusal::ModelCheckRefusal;
 
 /// What reading one tuple or searching one universal tuple ended with.
 enum Reading {

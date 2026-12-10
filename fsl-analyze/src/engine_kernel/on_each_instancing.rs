@@ -2,18 +2,15 @@
 //! FR-125 instancing of an `on each` claim: whether the subject has an
 //! initial state and the claim an instance, read from the populations only.
 //! The analyze route settles an empty instance set here before any product
-//! is built; the producer's own settlement (`super::on_each`, test support)
+//! is built; the producer's own settlement (the exact adapter's `on_each`, test support)
 //! reads the same instancing.
 
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{ExactProbabilityGraphError, ProbabilityDocumentError};
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::ClaimActivation;
 use ix_trace_rs::implements;
 
-use super::model_graph::poll;
-use crate::model_check::{parameter_instances, ParameterRequest};
+use crate::engine_kernel::instance_tuples::{parameter_instances, ParameterRequest};
 
 /// What an `on each` claim's instances are (FR-125 "Instancing").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,14 +26,11 @@ pub(crate) enum OnEachInstances {
 /// The object types `claim` ranges over, its `over` parameter then its
 /// `on each` binder, as FR-125's ordering reads them (`parameter_instances`).
 /// S3 admits only object types in both places.
-pub(super) fn claim_parameters<'a, 'm>(
+pub(crate) fn claim_parameters<'a, 'm>(
     system: &'a ModelSystem<'m>,
     claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> Vec<ParameterRequest<'a, 'm>> {
-    let over = claim
-        .over()
-        .as_ref()
-        .map(|over| (over.0, over.1));
+    let over = claim.over().as_ref().map(|over| (over.0, over.1));
     let each = claim
         .activation()
         .binder()
@@ -57,7 +51,7 @@ pub(super) fn claim_parameters<'a, 'm>(
 /// The producer's own FR-125 instancing reading of an `on each` claim, over
 /// its `over` type and its activation type together. Only the populations
 /// are read.
-pub(super) fn instancing(
+pub(crate) fn instancing(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<OnEachInstances, ProbabilityDocumentError> {
@@ -74,7 +68,7 @@ pub(super) fn instancing(
 }
 
 /// A population that does not expand, as the document refusal it settles.
-pub(super) fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> ProbabilityDocumentError {
+pub(crate) fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> ProbabilityDocumentError {
     ProbabilityDocumentError::from(match error {
         fsl_eval::simulation::NotSimulated::RequiresBound(_) => {
             ExactProbabilityGraphError::RequiresBound
@@ -106,4 +100,17 @@ pub(crate) fn on_each_has_instance(
 ) -> Result<OnEachInstances, ProbabilityDocumentError> {
     poll(cancel)?;
     instancing(system, claim)
+}
+
+/// Stop with the cancellation cause, if the run is cancelled.
+pub(crate) fn poll(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
+    if let Some(cause) = cancel.tripped() {
+        return Err(ProbabilityDocumentError::Cancelled(cause));
+    }
+    if cancel.poll() {
+        if let Some(cause) = cancel.tripped() {
+            return Err(ProbabilityDocumentError::Cancelled(cause));
+        }
+    }
+    Ok(())
 }

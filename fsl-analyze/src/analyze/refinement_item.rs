@@ -37,9 +37,8 @@ use serde_json::{json, Value};
 use super::items::{model_refusal, model_settlement_refusal};
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
-use crate::model_check::{
-    check_refinement_with_accounting, ModelCheckRefusal, RefinementCheckRequest,
-};
+use crate::model_check::{check_refinement_with_accounting, RefinementCheckRequest};
+use crate::model_check::refusal::ModelCheckRefusal;
 
 /// The checked refinement whose requirement record `claim` keys, when the
 /// package declares one.

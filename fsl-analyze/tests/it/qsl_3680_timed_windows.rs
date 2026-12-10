@@ -14,7 +14,7 @@ use serde_json::Value as Json;
 #[path = "../support/world.rs"]
 mod shared_world;
 
-#[path = "timed_world.rs"]
+#[path = "../support/timed_world.rs"]
 mod timed_world;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
