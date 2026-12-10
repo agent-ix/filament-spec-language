@@ -19,6 +19,7 @@ use super::{graph_parts, unlowered, CheckRun};
 use crate::model::normalize::EffectiveView;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{EffectiveId, NodeKey};
+use ix_trace_rs::implements;
 
 type Requirements = std::collections::HashMap<OccurrenceKey, claims::RequirementRecord>;
 
@@ -364,6 +365,7 @@ pub(in crate::check) fn check(
 /// FR-104 "Requirements": one `operation-contract` record per clause, keyed
 /// by its `claim` occurrence, and one per frame of an operation a `pre` or
 /// `post` clause names.
+#[implements("FR-104-AC-5")]
 fn publish_state_clauses(
     reading: &Reading<'_>,
     state_clause_forms: Vec<StateClauseDeclaration>,
@@ -1212,6 +1214,7 @@ fn record_refinements(
     Ok(())
 }
 
+#[implements("FR-114-AC-1")]
 fn bind_attempts(
     reading: &Reading<'_>,
     protocol_bindings: &[Vec<protocol_clause::BoundAttempt>],
