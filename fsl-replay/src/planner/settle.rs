@@ -61,7 +61,7 @@ impl Default for Budget {
 pub enum SettleRefusal {
     /// The original admitted operation stopped or denied cumulative native work.
     #[error(transparent)]
-    Contextual(#[from] super::RequestRefusal),
+    Contextual(Box<super::RequestRefusal>),
     /// The request does not belong to the declaration (slot count, roles or
     /// item node differ).
     #[error("the request does not belong to the declaration")]
@@ -79,6 +79,12 @@ pub enum SettleRefusal {
     /// A fairness constraint could not be written to compare it.
     #[error("a fairness constraint could not be written")]
     Constraint(#[from] KeyWireError),
+}
+
+impl From<super::RequestRefusal> for SettleRefusal {
+    fn from(refusal: super::RequestRefusal) -> Self {
+        Self::Contextual(Box::new(refusal))
+    }
 }
 
 /// The item's FR-360 label: `refuted` only for a composition's declared
