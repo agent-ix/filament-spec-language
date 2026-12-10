@@ -23,7 +23,7 @@ impl TerminalRecord {
     /// assignments (`ReplaySource::Input`). A reproduced violation settles
     /// `refuted`, naming `plugin` and keeping the replay result; a replay
     /// that did not reproduce it settles `inconclusive` with `replay-parity`;
-    /// a refusal settles through [`TerminalValue::from`]. A
+    /// a refusal settles through `TerminalValue`'s `From<&ReplayRefusal>`. A
     /// witness-arm result is not a plugin counterexample's replay and
     /// settles `failed`.
     #[implements("FR-289-AC-4", "FR-289-AC-5", "FR-289-AC-6")]

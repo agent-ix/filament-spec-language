@@ -333,7 +333,7 @@ fn certificate_rejection_vocabulary_is_constructible_through_the_public_facade()
 }
 
 /// FR-121-AC-16: an `InternalFault` built through `filament_semantic_value::catalog::InternalFault`
-/// is a `ReplayRefusal::Fault`, and `TerminalValue::from`
+/// is a `ReplayRefusal::Fault`, and `TerminalValue::from(&ReplayRefusal)`
 /// settles it `Failed` (an internal failure), never `Inconclusive`.
 #[trace("TC-516", "FR-121-AC-16")]
 #[test]
@@ -346,7 +346,7 @@ fn a_replay_fault_built_through_the_facade_settles_failed() {
 }
 
 /// FR-121-AC-17: a `CallSiteRefusal::Fault` built through the facade settles
-/// `Failed` by `TerminalValue::from`, never `Declined`.
+/// `Failed` by `TerminalValue::from(&CallSiteRefusal)`, never `Declined`.
 #[trace("TC-516", "FR-121-AC-17")]
 #[test]
 fn a_call_site_fault_built_through_the_facade_settles_failed() {
@@ -371,7 +371,7 @@ fn input_replay(replayed: Category, value: Option<EvaluatedValue>) -> ReplayResu
 /// FR-289-AC-4 to AC-7 / TC-773: a reproduced plugin counterexample settles
 /// `refuted`, names the plugin and keeps the replay result; a
 /// non-reproduction settles `replay-parity`; a refusal goes through
-/// `from_replay_refusal`; a fault is `failed`.
+/// `TerminalValue::from(&ReplayRefusal)`; a fault is `failed`.
 #[trace("TC-773", "FR-289-AC-4", "FR-289-AC-5", "FR-289-AC-6", "FR-289-AC-7")]
 #[test]
 fn plugin_counterexample_settles_by_its_replay() {
@@ -431,7 +431,7 @@ fn plugin_counterexample_settles_by_its_replay() {
 /// `inconclusive` `replay-refused`, like any counterexample's.
 #[trace("TC-773", "FR-289-AC-6")]
 #[test]
-fn plugin_counterexample_refusal_matches_from_replay_refusal() {
+fn plugin_counterexample_refusal_matches_the_replay_refusal_conversion() {
     let refusal = || ReplayRefusal::Cancelled(fsl_replay::CancelCause::Requested);
     let record = TerminalRecord::from_plugin_counterexample(
         RequestIndex::new(0),

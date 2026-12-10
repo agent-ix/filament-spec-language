@@ -29,8 +29,8 @@ Scope: FR-121-AC-25, FR-121-AC-26, FR-121-AC-27.
 3. Select an operation of a record value type, an event type, an enum, a
    persistence interface and a population of the package; over a package where `C` specializes `A`
    and `B`, each declaring `touch` and each named by a clause of the unit,
-   select `M::C::touch`. Map each refusal through
-   `TerminalValue::from_call_site_refusal`.
+   select `M::C::touch`. Map each refusal through the
+   `From<&CallSiteRefusal>` conversion to `TerminalValue`.
 
 Tag the tests `#[trace("TC-1162", "FR-121-AC-n")]`.
 
