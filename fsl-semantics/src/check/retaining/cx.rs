@@ -5,8 +5,7 @@
 //! statements on them as locals, and puts back the ones a later stage reads.
 
 use super::super::*;
-use super::admission::Admitted;
-use super::environment::{Environment, ModelRoots, ModelTables, Spans};
+use super::environment::{Declarations, Environment, ModelRoots, ModelTables, Remaining, Spans};
 use super::{CheckRun, ProtocolRefusals};
 use crate::check::abstraction::ModelNames;
 use crate::check::timed_model::TimedDrafts;
@@ -329,7 +328,7 @@ pub(in crate::check) struct Cx<'a> {
 
 impl<'a> Cx<'a> {
     pub(in crate::check) fn new(
-        admitted: Admitted,
+        remaining: Remaining,
         run: CheckRun<'a>,
         protocol_check_refusals: &'a mut Vec<ProtocolCheckRefusal>,
     ) -> Self {
@@ -341,15 +340,15 @@ impl<'a> Cx<'a> {
             reward_evaluator,
             policy,
         } = run;
-        let Admitted {
+        let Remaining {
             declarations,
             meter,
             timed_drafts,
             regions,
             checked_task_sets,
             task_sets_admitted,
-        } = admitted;
-        let PackageDeclarations {
+        } = remaining;
+        let Declarations {
             abstractions: self_abstractions,
             alias_names: self_alias_names,
             clock_reading: self_clock_reading,
@@ -396,7 +395,6 @@ impl<'a> Cx<'a> {
             unit_alias_names: self_unit_alias_names,
             units: self_units,
             verification_plans: self_verification_plans,
-            ..
         } = declarations;
         Self {
             mode: Late::new(mode),

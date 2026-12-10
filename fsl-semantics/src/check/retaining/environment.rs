@@ -6,11 +6,20 @@ use super::super::*;
 use super::admission::Admitted;
 use super::CheckRun;
 use crate::check::abstraction::ModelNames;
+use crate::check::timed_model::TimedDrafts;
+use crate::library::extension::HeldExtensions;
+use crate::model::normalize::EffectiveView;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchTable;
-use filament_exact::{EffectiveId, NodeKey};
+use filament_exact::{EffectiveId, Meter, NodeKey};
 use filament_semantic_value::declaration::PendingTypeEnvironment;
 use filament_semantic_value::selection::DefinitionRef;
+use filament_semantic_value::unit::UnitGraph;
+use fsl_forms::{
+    AbstractionDeclarationForm, CompositionDeclarationForm, ExtensionForm,
+    GuaranteeDeclarationForm, ProtocolDeclarationForm, SynthesisForm, VerificationPlanForm,
+};
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::Span;
 
@@ -69,6 +78,67 @@ pub(in crate::check) struct Environment {
     pub(in crate::check) extension_definitions: crate::library::extension::SelectedDefinitions,
 }
 
+/// The declarations the stages after Environment read. [`build`] consumes the
+/// others, so a later stage cannot name them.
+pub(in crate::check) struct Declarations {
+    pub(in crate::check) abstractions: Vec<AbstractionDeclarationForm>,
+    pub(in crate::check) alias_names: BTreeMap<String, AliasKind>,
+    pub(in crate::check) clock_reading: Vec<ClockReadingDeclaration>,
+    pub(in crate::check) clock_units: Vec<ClockUnitSelection>,
+    pub(in crate::check) compositions: Vec<CompositionDeclarationForm>,
+    pub(in crate::check) dimension_equivalences: Vec<DimensionEquivalence>,
+    pub(in crate::check) emit_unwritten_protocols: bool,
+    pub(in crate::check) emit_unwritten_refinements: bool,
+    pub(in crate::check) emit_unwritten_timed_members: bool,
+    pub(in crate::check) extension_forms: Vec<ExtensionForm>,
+    pub(in crate::check) function_modes: BTreeMap<String, CheckMode>,
+    pub(in crate::check) function_selections: BTreeMap<usize, AuthoredProfileSelection>,
+    pub(in crate::check) function_sources: BTreeMap<usize, Option<RawSourceRef>>,
+    pub(in crate::check) functions: Vec<FunctionDeclaration>,
+    pub(in crate::check) guarantees: Vec<GuaranteeDeclarationForm>,
+    pub(in crate::check) inductions: Vec<fsl_forms::InductionDeclarationForm>,
+    pub(in crate::check) held_extensions: HeldExtensions,
+    pub(in crate::check) hybrid_claims: Vec<HybridClaimDeclaration>,
+    pub(in crate::check) hybrids: Vec<HybridDeclaration>,
+    pub(in crate::check) hyper_clauses: Vec<HyperDeclaration>,
+    pub(in crate::check) native_names: BTreeSet<String>,
+    pub(in crate::check) nominal_spans: BTreeMap<NodeKey, Span>,
+    pub(in crate::check) operation_clauses: Vec<OperationClauseDeclaration>,
+    pub(in crate::check) probabilistic: Vec<ProbabilisticDeclaration>,
+    pub(in crate::check) profile_selections: Vec<AuthoredProfileSelection>,
+    pub(in crate::check) protocol_attempts: Vec<Vec<AttemptDeclaration>>,
+    pub(in crate::check) protocols: Vec<ProtocolDeclarationForm>,
+    pub(in crate::check) refinement_internals: Option<serde_json::Value>,
+    pub(in crate::check) refinement_support: RefinementSupport,
+    pub(in crate::check) refinements: Vec<RefinementDeclaration>,
+    pub(in crate::check) selected_rows: crate::model::intake::SelectedExactRows,
+    pub(in crate::check) selected_views: BTreeMap<String, EffectiveView>,
+    pub(in crate::check) source_owners: BTreeMap<String, RawSourceRef>,
+    pub(in crate::check) sources: Vec<RawSourceRef>,
+    pub(in crate::check) state_clauses: Vec<StateClauseDeclaration>,
+    pub(in crate::check) state_graph_claims: Vec<StateGraphDeclaration>,
+    pub(in crate::check) synthesis_forms: Vec<SynthesisForm>,
+    pub(in crate::check) task_set_forms: Vec<TaskSetDeclaration>,
+    pub(in crate::check) temporal_clauses: Vec<TemporalDeclaration>,
+    pub(in crate::check) temporal_selections: Vec<TemporalSelection>,
+    pub(in crate::check) terminals: Vec<TerminalClauseDeclaration>,
+    pub(in crate::check) time_sources: Vec<ModelTimeSource>,
+    pub(in crate::check) type_invariants: Vec<TypeInvariantDeclaration>,
+    pub(in crate::check) unit_alias_names: BTreeSet<String>,
+    pub(in crate::check) units: UnitGraph,
+    pub(in crate::check) verification_plans: Vec<VerificationPlanForm>,
+}
+
+/// The admitted unit as Environment hands it on.
+pub(in crate::check) struct Remaining {
+    pub(in crate::check) declarations: Declarations,
+    pub(in crate::check) meter: Meter,
+    pub(in crate::check) timed_drafts: TimedDrafts,
+    pub(in crate::check) regions: DeclarationRegions,
+    pub(in crate::check) checked_task_sets: task_set::TaskSetsDraft,
+    pub(in crate::check) task_sets_admitted: bool,
+}
+
 /// The source spans that later stages read and add to.
 pub(in crate::check) struct Spans {
     pub(in crate::check) site_spans: BTreeMap<String, fsl_forms::ExpressionSpans>,
@@ -104,9 +174,9 @@ type PopulationTargets = (Vec<Vec<Option<EffectiveId>>>, Vec<Option<EffectiveId>
 
 /// Build the environment of `admitted`'s declarations.
 ///
-/// This moves the declarations it takes into the result, and leaves their
-/// fields empty: later stages read them from the [`Environment`] and
-/// [`Spans`].
+/// This consumes `admitted`. Later stages read what it takes from the
+/// declarations in the [`Environment`] and [`Spans`], and the rest in
+/// [`Remaining`].
 ///
 /// # Errors
 ///
@@ -114,15 +184,22 @@ type PopulationTargets = (Vec<Vec<Option<EffectiveId>>>, Vec<Option<EffectiveId>
 /// IEEE profile, synthesis forms, dispatch declarations, model selections,
 /// model clause indices, population parameter and result types.
 pub(in crate::check) fn build(
-    admitted: &mut Admitted,
+    admitted: Admitted,
     run: &CheckRun<'_>,
-) -> Result<(Environment, Spans), Vec<SemanticCheckRefusal>> {
-    let declarations = &mut admitted.declarations;
+) -> Result<(Environment, Spans, Remaining), Vec<SemanticCheckRefusal>> {
+    let Admitted {
+        mut declarations,
+        mut meter,
+        timed_drafts,
+        regions,
+        checked_task_sets,
+        task_sets_admitted,
+    } = admitted;
     let package_unit_ids = declarations.model_spellings.package_unit_ids();
-    let scope = scope(declarations);
-    let model_function_bodies = model_function_bodies(declarations);
+    let scope = scope(&mut declarations);
+    let model_function_bodies = model_function_bodies(&declarations);
     let dispatch_tables = std::mem::take(&mut declarations.dispatch_tables);
-    let (scope, signatures) = signatures(scope, declarations)?;
+    let (scope, signatures) = signatures(scope, &declarations)?;
     let (checked_syntheses, synthesis_nodes) = synthesis::check_forms(
         &declarations.synthesis_forms,
         synthesis::SynthesisCheckContext {
@@ -142,12 +219,12 @@ pub(in crate::check) fn build(
             time_sources: &declarations.time_sources,
             hybrids: &declarations.hybrids,
             dispatch_tables: &dispatch_tables,
-            sealing_meter: &mut admitted.meter,
+            sealing_meter: &mut meter,
             limits: run.limits,
         },
     )?;
     dispatch_declarations(&scope, &signatures, &dispatch_tables)?;
-    let spans = spans(declarations);
+    let spans = spans(&mut declarations);
     let source = declarations.source.clone();
     let owner = node_key::SourceOwner::from(&source);
     let source_owners = declarations
@@ -256,7 +333,154 @@ pub(in crate::check) fn build(
         extension_selections,
         extension_definitions,
     };
-    Ok((environment, spans))
+    let remaining = Remaining {
+        declarations: later_declarations(declarations),
+        meter,
+        timed_drafts,
+        regions,
+        checked_task_sets,
+        task_sets_admitted,
+    };
+    Ok((environment, spans, remaining))
+}
+
+/// Splits off the declarations the later stages read. The pattern names every
+/// field, so a new one must be placed on one side.
+fn later_declarations(declarations: PackageDeclarations) -> Declarations {
+    let PackageDeclarations {
+        pending_types: _,
+        model_inputs: _,
+        selected_rows,
+        source: _,
+        sources,
+        source_owners,
+        function_sources,
+        package_name: _,
+        protocol_profile: _,
+        header_layers: _,
+        source_object_identity_fields: _,
+        types: _,
+        model_records: _,
+        relationships: _,
+        operations: _,
+        enums: _,
+        variant_types: _,
+        untyped_members: _,
+        aliases: _,
+        unit_alias_names,
+        model_type_aliases: _,
+        model_spellings: _,
+        alias_names,
+        native_names,
+        model_operations: _,
+        functions,
+        ieee_profile: _,
+        decimal_literal_limits: _,
+        integer_division: _,
+        dispatch_operations: _,
+        dispatch_tables: _,
+        models: _,
+        model_clauses: _,
+        function_modes,
+        resolved_signatures: _,
+        declared_type_spans: _,
+        declared_site_spans: _,
+        synthesized_spans: _,
+        source_operation_spans: _,
+        clause_declaration_spans: _,
+        embedding: _,
+        units,
+        nominal_spans,
+        imports: _,
+        function_selections,
+        state_clauses,
+        execution_point_keys: _,
+        protocols,
+        protocol_attempts,
+        temporal_clauses,
+        abstractions,
+        guarantees,
+        inductions,
+        compositions,
+        probabilistic,
+        state_graph_claims,
+        synthesis_forms,
+        temporal_selections,
+        timed_forms: _,
+        clock_reading,
+        dimension_equivalences,
+        task_set_forms,
+        verification_plans,
+        time_sources,
+        profile_selections,
+        hyper_clauses,
+        operation_clauses,
+        type_invariants,
+        terminals,
+        emit_unwritten_timed_members,
+        refinements,
+        hybrids,
+        extension_forms,
+        held_extensions,
+        hybrid_claims,
+        refinement_internals,
+        clock_units,
+        refinement_support,
+        emit_unwritten_refinements,
+        emit_unwritten_protocols,
+        operation_bodies: _,
+        operation_body_sources: _,
+        selected_views,
+        identity: _,
+    } = declarations;
+    Declarations {
+        abstractions,
+        alias_names,
+        clock_reading,
+        clock_units,
+        compositions,
+        dimension_equivalences,
+        emit_unwritten_protocols,
+        emit_unwritten_refinements,
+        emit_unwritten_timed_members,
+        extension_forms,
+        function_modes,
+        function_selections,
+        function_sources,
+        functions,
+        guarantees,
+        inductions,
+        held_extensions,
+        hybrid_claims,
+        hybrids,
+        hyper_clauses,
+        native_names,
+        nominal_spans,
+        operation_clauses,
+        probabilistic,
+        profile_selections,
+        protocol_attempts,
+        protocols,
+        refinement_internals,
+        refinement_support,
+        refinements,
+        selected_rows,
+        selected_views,
+        source_owners,
+        sources,
+        state_clauses,
+        state_graph_claims,
+        synthesis_forms,
+        task_set_forms,
+        temporal_clauses,
+        temporal_selections,
+        terminals,
+        time_sources,
+        type_invariants,
+        unit_alias_names,
+        units,
+        verification_plans,
+    }
 }
 
 /// The package scope the declarations resolve against, with the object
