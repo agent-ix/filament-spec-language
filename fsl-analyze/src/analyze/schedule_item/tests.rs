@@ -5,11 +5,11 @@
 use super::{settle_analyzed, stopped_outcome, ClosedFormRetentionError};
 use filament_exact::{Cancel, CancelCause, Identifier, Integer, Rational};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use fsl_replay::{
-    settle, Arrival, Certification, ClosedFormCheck, ClosedFormEvidence, ClosedFormOutcome,
-    Criticality, ExactRational, IncompleteCause, InconclusiveCause, JobIterates, ProofBasis,
-    QualifiedName, ScheduleClaim, ScheduleSubject, SchedulingPolicy, Task, TaskFixpoint, TaskSet,
-    TerminalValue, Wcet,
+    settle, Certification, ClosedFormCheck, ClosedFormEvidence, ClosedFormOutcome,
+    ClosedFormScheduleClaim, ClosedFormTask, ExactRational, IncompleteCause, InconclusiveCause,
+    JobIterates, ProofBasis, QualifiedName, ScheduleSubject, TaskFixpoint, TaskSet, TerminalValue,
 };
 use ix_trace_rs::trace;
 
@@ -18,7 +18,7 @@ fn integer(value: i64) -> Rational {
 }
 
 fn subject() -> ScheduleSubject {
-    let task = Task {
+    let task = ClosedFormTask {
         name: Identifier::new("task").unwrap(),
         arrival: Arrival::Periodic { period: integer(4) },
         deadline: integer(4),
