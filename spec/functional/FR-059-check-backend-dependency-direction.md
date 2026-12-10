@@ -204,6 +204,7 @@ can also be enabled without `test`.
 | FR-059-AC-21 | `arch-lint trace-ids` gets live and retired acceptance-criterion ids from the Quire traceability model and parsed corpus, and reports unknown ids, retired ids and path-qualified Rust `trace` attributes with distinct findings. A bare marker for a live criterion passes. | Test |
 | FR-059-AC-22 | `arch-lint default-feature-lib` checks each workspace package with a library target alone, as `cargo check -p <package> --lib` with default features, and fails naming every package that does not compile. A library that calls an item another workspace member only enables behind a feature fails, although the workspace build passes. `arch-lint guards` runs it. | Test |
 | FR-059-AC-23 | For a plan file's settlement-vocabulary table, the source check reports a forbidden engine crate when it names a listed settlement item in a definition, path, `use` import (including aliases), or method call; the adapter line ratchet and named checker exception still apply. | Test |
+| FR-059-AC-24 | For a crate-split plan that names its packages, `arch-lint crate-split` fails when a package other than the facade and its split crates depends on a split crate, when the facade re-exports a widened item, when a widened item has no caller in the higher crate its `widened` row names, when a `#[doc(hidden)] pub` item of a split crate has no `widened` row, and when such a row names no such item (ADR-039 criterion 3). | Test |
 
 ## Dependencies
 

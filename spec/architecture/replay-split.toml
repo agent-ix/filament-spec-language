@@ -33,6 +33,7 @@ items_sideways = 7
 
 [[crates]]
 name = "envelopes"
+package = "fsl-replay-base"
 rank = 0
 paths = [
     "axes", "bounds", "canonical_atom", "fault", "heavy_test", "id_text", "identity",
@@ -51,6 +52,7 @@ paths = [
 
 [[crates]]
 name = "spine"
+package = "fsl-replay-spine"
 rank = 1
 paths = [
     "admitted", "application", "backends", "build_inventory", "call_replay_context",
@@ -61,6 +63,7 @@ paths = [
 
 [[crates]]
 name = "engine"
+package = "fsl-replay-engine"
 rank = 3
 paths = [
     "refinement_query",
@@ -73,6 +76,7 @@ paths = [
 
 [[crates]]
 name = "certificate"
+package = "fsl-replay-certificate-check"
 rank = 2
 paths = [
     "certificate", "hybrid", "hybrid_replay", "probability_certificate",
@@ -82,11 +86,13 @@ paths = [
 
 [[crates]]
 name = "clause"
+package = "fsl-replay-clause"
 rank = 4
 paths = ["clause_evaluation", "spine::clause"]
 
 [[crates]]
 name = "settle"
+package = "fsl-replay-settle"
 rank = 4
 paths = [
     "model_check::existential_settle", "model_check::graph_settle",
@@ -99,5 +105,6 @@ paths = [
 
 [[crates]]
 name = "planner"
+package = "fsl-replay-planner"
 rank = 6
 paths = ["planner", "plan_certificate"]

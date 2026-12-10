@@ -18,6 +18,10 @@
 #              the higher crate keeps its type and the lower one carries a
 #              lower-crate payload, or the type moves up with its variant.
 #
+# A `widened` row is not a class: it names a `#[doc(hidden)] pub` item of a
+# split crate by its full path (`fsl_replay_base::...`) and, in `widened`, the
+# higher split package that names it (ADR-039 criterion 3).
+#
 # `held_by` lists the open PRs whose files include a defining or referencing
 # file; the cut coordinates with them. `note` gives the boundary.
 

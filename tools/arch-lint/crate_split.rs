@@ -32,6 +32,7 @@ use std::{
 use arch_lint::{
     error::{Code, Error, Result},
     walk,
+    widened_items::{self, WidenedRow},
 };
 use ix_trace_rs::implements;
 use serde::Deserialize;
@@ -94,6 +95,10 @@ struct PlannedCrate {
     name: String,
     rank: u8,
     paths: Vec<String>,
+    /// The package this planned crate becomes; the widened-item guards run
+    /// when a plan names one.
+    #[serde(default)]
+    package: Option<String>,
 }
 
 /// The committed classification of every crossing item.
@@ -105,7 +110,12 @@ struct Table {
 #[derive(Debug, Deserialize)]
 struct Classified {
     item: String,
+    #[serde(default)]
     class: String,
+    /// The higher split package that names a widened item; such a row has no
+    /// class and is not a crossing item.
+    #[serde(default)]
+    widened: Option<String>,
     #[serde(default)]
     held_by: Vec<String>,
     #[serde(default)]
@@ -1291,6 +1301,7 @@ fn item_report(
     let classes: BTreeMap<&str, &Classified> = table
         .item
         .iter()
+        .filter(|entry| entry.widened.is_none())
         .map(|entry| (entry.item.as_str(), entry))
         .collect();
     let upward = items.iter().filter(|item| !item.sideways).count();
@@ -1314,7 +1325,7 @@ fn item_report(
             _ => {}
         }
     }
-    for entry in &table.item {
+    for entry in table.item.iter().filter(|entry| entry.widened.is_none()) {
         if !CLASSES.contains(&entry.class.as_str()) {
             *passed = false;
             report.push_str(&format!(
@@ -1372,7 +1383,7 @@ fn item_report(
     let resolved = table
         .item
         .iter()
-        .filter(|entry| !crossing.contains(entry.item.as_str()))
+        .filter(|entry| entry.widened.is_none() && !crossing.contains(entry.item.as_str()))
         .count();
     report.push_str(&format!(
         "  classes of crossing items: {by_class:?}; classified entries that no longer cross: {resolved}\n"
@@ -1523,6 +1534,10 @@ pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<
             fs::read_to_string(&table_path).map_err(|error| Error::io(&table_path, error))?;
         let table: Table = toml::from_str(&table_text)
             .map_err(|error| Error::new(Code::LayeringPolicy, format!("{items_path}: {error}")))?;
+        for problem in widened_problems(root, &policy, &table)? {
+            passed = false;
+            report.push_str(&format!("  FAIL {items_path}: {problem}\n"));
+        }
         report.push_str(&item_report(
             &counts.items,
             &table,
@@ -1568,6 +1583,30 @@ pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<
         }
     }
     Ok((report, passed))
+}
+
+/// ADR-039 criterion 3's guards, for a plan that names its packages.
+fn widened_problems(root: &Path, policy: &Policy, table: &Table) -> Result<Vec<String>> {
+    let ranks: BTreeMap<String, u8> = policy
+        .crates
+        .iter()
+        .filter_map(|krate| Some((krate.package.clone()?, krate.rank)))
+        .collect();
+    let Some(facade) = policy.consumer_crate.as_deref().filter(|_| !ranks.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let rows: Vec<WidenedRow> = table
+        .item
+        .iter()
+        .filter_map(|entry| {
+            Some(WidenedRow {
+                item: entry.item.clone(),
+                caller: entry.widened.clone()?,
+            })
+        })
+        .collect();
+    widened_items::check(root, facade, &ranks, &rows)
+        .map_err(|error| Error::new(Code::LayeringPolicy, error))
 }
 
 fn load_policy(root: &Path, plan_path: &Path) -> Result<Policy> {
