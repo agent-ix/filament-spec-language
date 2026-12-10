@@ -378,7 +378,6 @@ baseline	file	fsl-forms/src/syntax.rs	-	5677
 baseline	file	fsl-inspect/src/render.rs	-	3715
 baseline	file	fsl-jit/src/translate.rs	-	5273
 baseline	file	fsl-model-intake/src/model_unit.rs	-	3459
-baseline	file	fsl-package/src/checked_v2/tests.rs	-	4340
 baseline	file	fsl-package/src/emit.rs	-	15194
 baseline	file	fsl-package/src/emit/tests.rs	-	5917
 baseline	file	fsl-package/src/emit/tests/admission_corpus.rs	-	4663
@@ -437,7 +436,6 @@ baseline	file	fsl-semantics/src/model/intake.rs	-	12087
 baseline	file	fsl-semantics/src/model/normalize.rs	-	5627
 baseline	file	fsl-semantics/src/model/observation.rs	-	5589
 baseline	file	fsl-semantics/src/model/observation/document.rs	-	7490
-baseline	file	fsl-semantics/src/model/state.rs	-	3997
 baseline	file	xtask/src/merge_gate_recipe.rs	-	4344
 baseline	file	xtask/src/test_suites.rs	-	4448
 baseline	function	fsl-analyze/src/analyze.rs	settle#1	838
@@ -469,7 +467,6 @@ baseline	function	fsl-analyze/src/analyze/request.rs	work#1	719
 baseline	function	fsl-analyze/src/analyze/state_graph_item.rs	run_digital#1	352
 baseline	function	fsl-analyze/src/exact_probabilistic/digital/class_race.rs	class_race#1	443
 baseline	function	fsl-analyze/src/exact_probabilistic/reset_long_run.rs	source#1	316
-baseline	function	fsl-analyze/src/exact_probabilistic/unbounded.rs	optimize_mec_fraction#1	434
 baseline	function	fsl-analyze/src/model_check/check.rs	check_reduced#1	322
 baseline	function	fsl-analyze/src/model_check/check.rs	explore#1	318
 baseline	function	fsl-analyze/src/model_check/graph.rs	retain_reduced_with_key_with_accounting#1	363

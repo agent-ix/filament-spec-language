@@ -440,39 +440,7 @@ fn emit_monitor_plan(
     let package: String = nodes[clause_at].node_id.package.to_string();
 
     // 1. The record fields FR-487 names that the surface cannot spell.
-    let mut renamed_types: BTreeSet<CheckedNodeId> = BTreeSet::new();
-    for name in plan.renamed_records {
-        let at = declared(&nodes, name, "a renamed record is declared")?;
-        rename_bindings(&mut nodes[at].body, plan.renames);
-        renamed_types.insert(nodes[at].node_id.clone());
-    }
-    // A derived node's path spells the field names its body holds, so a
-    // renamed projection is re-keyed as a renamed record value is.
-    let mut changes = Vec::new();
-    for node in nodes.iter_mut() {
-        if rename_projections(&mut node.body, &renamed_types, plan.renames)?
-            && node.declaration.is_none()
-        {
-            let new = renamed_id(&node.node_id, plan.renames);
-            if new != node.node_id {
-                changes.push((node.node_id.clone(), new));
-            }
-        }
-    }
-    let mut all_changes: Vec<(CheckedNodeId, CheckedNodeId)> = Vec::new();
-    for node in nodes.iter_mut() {
-        if written_kind(node) == Some(CheckedNodeKind::Value(ValueForm::RecordValue))
-            && renamed_types.contains(&node.semantic_type)
-        {
-            rename_bindings(&mut node.body, plan.renames);
-            let new = renamed_id(&node.node_id, plan.renames);
-            if new != node.node_id {
-                changes.push((node.node_id.clone(), new));
-            }
-        }
-    }
-    rekey(&mut nodes, &mut source_map, &changes);
-    all_changes.extend(changes);
+    let mut all_changes = rename_record_fields(&mut nodes, &mut source_map, plan)?;
 
     // 2. The entries: declaration-less function nodes keyed by content. A
     // function the entries call stays a named declaration, keyed by its
@@ -763,6 +731,43 @@ fn emit_monitor_plan(
         limits,
         &mut use_budget,
     )
+}
+
+fn rename_record_fields(
+    nodes: &mut Vec<CheckedSemanticNodeV2>,
+    source_map: &mut Vec<CheckedSourceMapEntry>,
+    plan: &MonitorPlanWire<'_>,
+) -> Result<Vec<(CheckedNodeId, CheckedNodeId)>, EmitRefusal> {
+    let mut renamed_types: BTreeSet<CheckedNodeId> = BTreeSet::new();
+    for name in plan.renamed_records {
+        let at = declared(nodes, name, "a renamed record is declared")?;
+        rename_bindings(&mut nodes[at].body, plan.renames);
+        renamed_types.insert(nodes[at].node_id.clone());
+    }
+    let mut changes = Vec::new();
+    for node in nodes.iter_mut() {
+        if rename_projections(&mut node.body, &renamed_types, plan.renames)?
+            && node.declaration.is_none()
+        {
+            let new = renamed_id(&node.node_id, plan.renames);
+            if new != node.node_id {
+                changes.push((node.node_id.clone(), new));
+            }
+        }
+    }
+    for node in nodes.iter_mut() {
+        if written_kind(node) == Some(CheckedNodeKind::Value(ValueForm::RecordValue))
+            && renamed_types.contains(&node.semantic_type)
+        {
+            rename_bindings(&mut node.body, plan.renames);
+            let new = renamed_id(&node.node_id, plan.renames);
+            if new != node.node_id {
+                changes.push((node.node_id.clone(), new));
+            }
+        }
+    }
+    rekey(nodes, source_map, &changes);
+    Ok(changes)
 }
 
 /// The body-root node of every declared `function` node the `roots` reach
