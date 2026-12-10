@@ -53,17 +53,17 @@ impl super::PlanCertificateChecker for CheckedPackagePlanCertificateChecker<'_> 
         cancel: &Cancel,
         plan_value: Option<&Rational>,
     ) -> Result<CertificateOutcome, PlanStopCause> {
-        fsl_replay::check_plan_certificate(
-            self.package,
-            self.synthesis,
-            &self.binding,
-            self.policies.clone(),
-            self.scalar_limits,
+        fsl_replay::check_plan_certificate(fsl_replay::PlanCertificateCheckRequest {
+            package: self.package,
+            synthesis: self.synthesis,
+            binding: &self.binding,
+            policies: self.policies.clone(),
+            scalar_limits: self.scalar_limits,
             transport,
             budget,
             cancel,
             plan_value,
-        )
+        })
         .map(certificate_outcome)
         .map_err(checker_stop_cause)
     }

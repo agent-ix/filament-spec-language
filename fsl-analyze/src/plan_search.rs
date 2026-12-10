@@ -538,9 +538,9 @@ fn checker_stop_cause(stop: fsl_replay::PlanCertificateCheckStop) -> PlanStopCau
     use fsl_replay::{PlanCertificateCheckFailure as Failure, PlanCertificateCheckStop as Stop};
 
     match stop {
-        Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(match failure {
+        Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(match *failure {
             Failure::Expansion(stop) => PlanSearchError::Expansion(stop),
-            Failure::NativeEvaluation(outcome) => PlanSearchError::NativeEvaluation(outcome),
+            Failure::NativeEvaluation(outcome) => PlanSearchError::NativeEvaluation(*outcome),
             Failure::RetainedNativeEvaluation(outcome) => {
                 PlanSearchError::RetainedNativeEvaluation(outcome)
             }
@@ -562,7 +562,7 @@ fn checker_stop_cause(stop: fsl_replay::PlanCertificateCheckStop) -> PlanStopCau
         Stop::InvariantUndetermined { invariant, state } => {
             PlanStopCause::InvariantUndetermined { invariant, state }
         }
-        Stop::FamilySemanticIncomplete(cause) => PlanStopCause::FamilySemanticIncomplete(cause),
+        Stop::FamilySemanticIncomplete(cause) => PlanStopCause::FamilySemanticIncomplete(*cause),
         Stop::RetainedFamilySemanticIncomplete(source) => {
             match RetainedPlanSemanticIncomplete::new(source) {
                 Ok(retained) => PlanStopCause::RetainedFamilySemanticIncomplete(retained),

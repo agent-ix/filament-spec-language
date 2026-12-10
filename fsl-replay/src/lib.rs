@@ -190,7 +190,8 @@ pub mod plan_certificate;
 pub mod plan_certificate_transport;
 pub use certificate::plan::{
     check_plan_certificate, PlanCertificateBinding, PlanCertificateCheckFailure,
-    PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
+    PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome,
+    PlanCertificateRule,
 };
 pub mod planner;
 mod probability_certificate;

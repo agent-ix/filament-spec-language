@@ -42,8 +42,7 @@ use num_integer::Integer as _;
 use num_traits::One;
 
 use super::types::{
-    Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanRules, PlanStep, PlanView,
-    RuleStop, StepTotal,
+    Direction, MonitorStep, ObjectiveEvaluation, PlanRules, PlanStep, PlanView, RuleStop, StepTotal,
 };
 
 /// Why a checked synthesis cannot be judged as a plan.
@@ -128,18 +127,13 @@ pub(crate) struct CheckedPlanReader<'a> {
     synthesis: &'a CheckedSynthesis,
     plan: &'a CheckedPlan,
     system: &'a ModelSystem<'a>,
-    limits: ScalarLimits,
     /// The index in the plan value's operation list of each operation text a
     /// transition carries.
     operations: BTreeMap<String, usize>,
     native_operations: std::sync::Arc<[(filament_exact::EffectiveId, String)]>,
-    native_timed_guards: Option<std::sync::Arc<[(filament_exact::EffectiveId, String, String)]>>,
     direction: Direction,
-    kind: ObjectiveKind,
-    merges: bool,
     goal_reads_final_attributes: bool,
     objective_reads_final_attributes: bool,
-    objective_reads_elapsed: bool,
     objective_reads_probability: bool,
     /// The temporal clauses the plan must satisfy, in the request's order
     /// (FSpec FR-803).
@@ -297,24 +291,6 @@ impl<'a> CheckedPlanReader<'a> {
             _ => Direction::Minimize,
         };
         let plan_key = shape.plan.clone();
-        let objective_reads_elapsed = plan.shape().time_source.is_some()
-            && synthesis
-                .objective()
-                .is_none_or(|body| reads_field(body, &plan_key, "elapsed"));
-        let kind = match synthesis.objective() {
-            None if plan.shape().time_source.is_some() => ObjectiveKind::General,
-            None => ObjectiveKind::StepSum,
-            Some(body) if is_step_sum(body, &plan_key) => ObjectiveKind::StepSum,
-            Some(_) => ObjectiveKind::General,
-        };
-        // FSpec FR-801: prefixes with equal nodes merge unless the goal, or
-        // an objective that is no per-step sum, reads `steps`.
-        let merges = plan.shape().time_source.is_none()
-            && !reads_field(synthesis.satisfies(), &plan_key, "steps")
-            && (kind == ObjectiveKind::StepSum
-                || synthesis
-                    .objective()
-                    .is_none_or(|body| !reads_field(body, &plan_key, "steps")));
         let attributes = |body: &CheckedBody| {
             shape
                 .inline
@@ -396,39 +372,16 @@ impl<'a> CheckedPlanReader<'a> {
             ),
             None => None,
         };
-        let native_timed_guards = timed
-            .as_ref()
-            .and_then(fsl_eval::simulation::model::TimedSystem::timed_model)
-            .map(|model| {
-                model
-                    .guards()
-                    .iter()
-                    .map(|guard| {
-                        (
-                            guard.operation().declaring.clone(),
-                            guard.operation().declaration.name().to_owned(),
-                            guard.clause().to_owned(),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .into()
-            });
-
         Ok(Self {
             package,
             synthesis,
             plan,
             system,
-            limits,
             operations,
             native_operations,
-            native_timed_guards,
             direction,
-            kind,
-            merges,
             goal_reads_final_attributes,
             objective_reads_final_attributes,
-            objective_reads_elapsed,
             objective_reads_probability,
             policies,
             traces: Vec::new(),
@@ -444,31 +397,11 @@ impl<'a> CheckedPlanReader<'a> {
         })
     }
 
-    /// The first internal fault an evaluation raised, if any: a plan the
-    /// rules could not judge is a method failure, never an answer.
-    pub(crate) fn fault(&self) -> Option<&str> {
-        self.fault.as_deref()
-    }
-
     /// The operation of `step` in the plan value's operation list.
     pub(crate) fn operation(&self, step: &ModelTransition) -> Option<&PlanOperation> {
         self.operations
             .get(step.operation())
             .and_then(|index| self.plan.shape().operations.get(*index))
-    }
-
-    /// The name of the operation `step` invokes.
-    pub(crate) fn operation_name(&self, step: &ModelTransition) -> Option<&str> {
-        self.operation(step)
-            .map(|operation| operation.name.as_str())
-    }
-
-    /// The timed value-form delay carried by a plan step, when the grammar is
-    /// timed (FSpec FR-808).
-    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    pub(crate) fn timed_delay(&self, step: &PlanStep) -> Option<(Rational, &str)> {
-        let source = self.plan.shape().time_source.as_ref()?;
-        Some((step.delay().clone(), source.unit.as_str()))
     }
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
@@ -987,9 +920,9 @@ impl<'a> CheckedPlanReader<'a> {
                 ) => Ok(Evaluated::Undefined),
                 filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Incomplete(cause),
-                ) => Err(RuleStop::FamilyIncomplete(
+                ) => Err(RuleStop::FamilyIncomplete(Box::new(
                     fsl_eval::semantic_incomplete::snapshot(cause),
-                )),
+                ))),
                 filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Refused(_),
                 ) => {
@@ -1561,54 +1494,6 @@ fn reads_field(body: &CheckedBody, record: &filament_exact::NodeKey, field: &str
     false
 }
 
-/// Whether `body` is a sum over the plan's steps whose term reads only the
-/// step it is evaluated for (FSpec FR-802 "Classification").
-fn is_step_sum(body: &CheckedBody, plan: &filament_exact::NodeKey) -> bool {
-    let root = step_sum_node(body.root());
-    if !matches!(
-        root.value_type(),
-        ValueType::Integer | ValueType::Int(_) | ValueType::Rational(_) | ValueType::Decimal(_)
-    ) {
-        return false;
-    }
-    if matches!(
-        root.kind(),
-        NodeKind::Field { field, .. } if field.name() == "length" && &field.declaration() == plan
-    ) {
-        return true;
-    }
-    let NodeKind::Query {
-        visit: Visit::Sum,
-        source,
-        body: term,
-        ..
-    } = root.kind()
-    else {
-        return false;
-    };
-    let source = root.at(*source);
-    let reads_steps = matches!(
-        source.kind(),
-        NodeKind::Field { field, .. } if field.name() == "steps" && &field.declaration() == plan
-    );
-    if !reads_steps {
-        return false;
-    }
-    let mut pending = vec![root.at(*term)];
-    while let Some(node) = pending.pop() {
-        let reads_plan = match node.kind() {
-            NodeKind::Local(_) => node.value_type() == &ValueType::Composite(plan.clone()),
-            NodeKind::Field { field, .. } => &field.declaration() == plan,
-            _ => false,
-        };
-        if reads_plan {
-            return false;
-        }
-        pending.extend(node.children());
-    }
-    true
-}
-
 /// Split only a root sum plus constant. The explicit `sum<N>` expression
 /// grammar also reaches this classifier and admits nonconstant additions.
 fn step_sum_node(root: CheckedNode<'_>) -> CheckedNode<'_> {
@@ -1669,14 +1554,6 @@ impl PlanRules for CheckedPlanReader<'_> {
 
     fn direction(&self) -> Direction {
         self.direction
-    }
-
-    fn objective_kind(&self) -> ObjectiveKind {
-        self.kind
-    }
-
-    fn merges_prefixes(&self) -> bool {
-        self.merges
     }
 
     fn step_key(&mut self, step: &PlanStep) -> Result<Self::StepKey, RuleStop> {
@@ -1749,21 +1626,6 @@ impl PlanRules for CheckedPlanReader<'_> {
         }))
     }
 
-    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    fn objective_bound(&self, plan: &PlanView<'_>) -> Option<(Rational, bool)> {
-        if !self.objective_reads_elapsed {
-            return None;
-        }
-        let mut sum = Rational::from_integer(Integer::zero());
-        let mut attained = true;
-        for step in plan.steps {
-            let (bound, step_attained) = step.objective_bound()?;
-            sum = sum.add(bound);
-            attained &= step_attained;
-        }
-        Some((sum, attained))
-    }
-
     fn native_operations(&self) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String)]>> {
         Some(self.native_operations.clone())
     }
@@ -1771,13 +1633,6 @@ impl PlanRules for CheckedPlanReader<'_> {
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
     fn probabilistic(&self) -> bool {
         self.plan.shape().probability.is_some()
-    }
-
-    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
-    fn native_timed_guards(
-        &self,
-    ) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String, String)]>> {
-        self.native_timed_guards.clone()
     }
 
     fn policy_states(&mut self) -> Result<Vec<Vec<u8>>, RuleStop> {
@@ -1790,14 +1645,6 @@ impl PlanRules for CheckedPlanReader<'_> {
         Ok(states)
     }
 
-    fn copy_policy_states(&mut self, monitors: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, RuleStop> {
-        if !self.positive_policies || monitors.is_empty() {
-            return Ok(monitors.to_vec());
-        }
-        StepPolicy::copy_states(monitors, &mut self.system.evaluation_meter())
-            .map_err(|error| self.policy_stop(error))
-    }
-
     fn compare_policy_states(
         &mut self,
         left: &[Vec<u8>],
@@ -1808,18 +1655,6 @@ impl PlanRules for CheckedPlanReader<'_> {
         }
         StepPolicy::compare_states(left, right, &mut self.system.evaluation_meter())
             .map_err(|error| self.policy_stop(error))
-    }
-
-    fn push_policy_index(&mut self, bucket: &mut Vec<usize>, node: usize) -> Result<(), RuleStop> {
-        if self.positive_policies && !self.policies.is_empty() {
-            self.policy_charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::ModelCandidate)
-                    .work(Integer::from(1_i64)),
-            )?;
-            self.policy_capacity(bucket, 1)?;
-        }
-        bucket.push(node);
-        Ok(())
     }
 
     fn policy_count(&self) -> usize {
@@ -2145,11 +1980,5 @@ impl PlanRules for CheckedPlanReader<'_> {
             None if self.last_objective_nan => ObjectiveEvaluation::NaN,
             None => ObjectiveEvaluation::Undefined,
         })
-    }
-
-    #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
-    fn begin_replay(&mut self) {
-        self.policy_letters = Vec::new();
-        self.system.begin_plan_replay(self.limits);
     }
 }

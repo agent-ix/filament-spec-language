@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared FR-650 plan-certificate data and rule interface.
 
-use std::collections::BTreeMap;
-
 use filament_exact::{CancelCause, LimitKind, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
@@ -20,70 +18,58 @@ pub(crate) fn zero() -> Rational {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum PlanLimit {
     /// `max_states`: one per distinct search node admitted.
-    MaxStates,
+    States,
     /// `max_work`: steps applied, monitor updates, goal and objective
     /// evaluations and frontier comparisons.
-    MaxWork,
+    Work,
     /// `max_certificate_entries`: one per certificate entry written.
-    MaxCertificateEntries,
+    CertificateEntries,
     /// `max_check_work`: one per entry read and one per successor
     /// re-derived by the certificate checker.
-    MaxCheckWork,
+    CheckWork,
     /// `max_state_key_bytes`: the byte length of one canonical state key.
-    MaxStateKeyBytes,
+    StateKeyBytes,
 }
 
 impl PlanLimit {
     /// Every member, in FSpec FR-801's table order.
     pub(crate) const ALL: [Self; 5] = [
-        Self::MaxStates,
-        Self::MaxWork,
-        Self::MaxCertificateEntries,
-        Self::MaxCheckWork,
-        Self::MaxStateKeyBytes,
+        Self::States,
+        Self::Work,
+        Self::CertificateEntries,
+        Self::CheckWork,
+        Self::StateKeyBytes,
     ];
 
     /// The bare member name a plan request's `limits` object uses.
     pub(crate) const fn member(self) -> &'static str {
         match self {
-            Self::MaxStates => "max_states",
-            Self::MaxWork => "max_work",
-            Self::MaxCertificateEntries => "max_certificate_entries",
-            Self::MaxCheckWork => "max_check_work",
-            Self::MaxStateKeyBytes => "max_state_key_bytes",
+            Self::States => "max_states",
+            Self::Work => "max_work",
+            Self::CertificateEntries => "max_certificate_entries",
+            Self::CheckWork => "max_check_work",
+            Self::StateKeyBytes => "max_state_key_bytes",
         }
     }
 
     /// The `plan_search.<member>` setting name (FSpec FR-461 Behavior 5).
     pub(crate) const fn setting(self) -> &'static str {
         match self {
-            Self::MaxStates => "plan_search.max_states",
-            Self::MaxWork => "plan_search.max_work",
-            Self::MaxCertificateEntries => "plan_search.max_certificate_entries",
-            Self::MaxCheckWork => "plan_search.max_check_work",
-            Self::MaxStateKeyBytes => "plan_search.max_state_key_bytes",
+            Self::States => "plan_search.max_states",
+            Self::Work => "plan_search.max_work",
+            Self::CertificateEntries => "plan_search.max_certificate_entries",
+            Self::CheckWork => "plan_search.max_check_work",
+            Self::StateKeyBytes => "plan_search.max_state_key_bytes",
         }
-    }
-
-    /// The member named `member`, if it is one of FR-801's.
-    pub(crate) fn from_member(member: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|limit| limit.member() == member)
-    }
-
-    /// The member whose setting is `setting`, if it is one of FR-801's.
-    pub(crate) fn from_setting(setting: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|limit| limit.setting() == setting)
     }
 
     /// FSpec FR-801's published default for this member.
     pub(crate) const fn default_value(self) -> u64 {
         match self {
-            Self::MaxStates => 10_000_000,
-            Self::MaxWork | Self::MaxCheckWork => 100_000_000,
-            Self::MaxCertificateEntries => 16_777_216,
-            Self::MaxStateKeyBytes => 1_048_576,
+            Self::States => 10_000_000,
+            Self::Work | Self::CheckWork => 100_000_000,
+            Self::CertificateEntries => 16_777_216,
+            Self::StateKeyBytes => 1_048_576,
         }
     }
 }
@@ -104,11 +90,11 @@ pub(crate) struct PlanSearchLimits {
 impl Default for PlanSearchLimits {
     fn default() -> Self {
         Self {
-            max_states: PlanLimit::MaxStates.default_value(),
-            max_work: PlanLimit::MaxWork.default_value(),
-            max_certificate_entries: PlanLimit::MaxCertificateEntries.default_value(),
-            max_check_work: PlanLimit::MaxCheckWork.default_value(),
-            max_state_key_bytes: PlanLimit::MaxStateKeyBytes.default_value(),
+            max_states: PlanLimit::States.default_value(),
+            max_work: PlanLimit::Work.default_value(),
+            max_certificate_entries: PlanLimit::CertificateEntries.default_value(),
+            max_check_work: PlanLimit::CheckWork.default_value(),
+            max_state_key_bytes: PlanLimit::StateKeyBytes.default_value(),
         }
     }
 }
@@ -122,30 +108,21 @@ impl PlanSearchLimits {
     /// The value in force for `limit`.
     pub(crate) const fn get(&self, limit: PlanLimit) -> u64 {
         match limit {
-            PlanLimit::MaxStates => self.max_states,
-            PlanLimit::MaxWork => self.max_work,
-            PlanLimit::MaxCertificateEntries => self.max_certificate_entries,
-            PlanLimit::MaxCheckWork => self.max_check_work,
-            PlanLimit::MaxStateKeyBytes => self.max_state_key_bytes,
+            PlanLimit::States => self.max_states,
+            PlanLimit::Work => self.max_work,
+            PlanLimit::CertificateEntries => self.max_certificate_entries,
+            PlanLimit::CheckWork => self.max_check_work,
+            PlanLimit::StateKeyBytes => self.max_state_key_bytes,
         }
-    }
-
-    /// Every member in force by setting name, defaults filled (FSpec
-    /// FR-805 `limits`).
-    pub(crate) fn by_setting(&self) -> BTreeMap<&'static str, u64> {
-        PlanLimit::ALL
-            .into_iter()
-            .map(|limit| (limit.setting(), self.get(limit)))
-            .collect()
     }
 
     fn slot(&mut self, limit: PlanLimit) -> &mut u64 {
         match limit {
-            PlanLimit::MaxStates => &mut self.max_states,
-            PlanLimit::MaxWork => &mut self.max_work,
-            PlanLimit::MaxCertificateEntries => &mut self.max_certificate_entries,
-            PlanLimit::MaxCheckWork => &mut self.max_check_work,
-            PlanLimit::MaxStateKeyBytes => &mut self.max_state_key_bytes,
+            PlanLimit::States => &mut self.max_states,
+            PlanLimit::Work => &mut self.max_work,
+            PlanLimit::CertificateEntries => &mut self.max_certificate_entries,
+            PlanLimit::CheckWork => &mut self.max_check_work,
+            PlanLimit::StateKeyBytes => &mut self.max_state_key_bytes,
         }
     }
 }
@@ -160,11 +137,11 @@ impl SettingLimits for PlanSearchLimits {
 
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         let limit = match setting {
-            Setting::PlanSearchMaxStates => PlanLimit::MaxStates,
-            Setting::PlanSearchMaxWork => PlanLimit::MaxWork,
-            Setting::PlanSearchMaxCertificateEntries => PlanLimit::MaxCertificateEntries,
-            Setting::PlanSearchMaxCheckWork => PlanLimit::MaxCheckWork,
-            Setting::PlanSearchMaxStateKeyBytes => PlanLimit::MaxStateKeyBytes,
+            Setting::PlanSearchMaxStates => PlanLimit::States,
+            Setting::PlanSearchMaxWork => PlanLimit::Work,
+            Setting::PlanSearchMaxCertificateEntries => PlanLimit::CertificateEntries,
+            Setting::PlanSearchMaxCheckWork => PlanLimit::CheckWork,
+            Setting::PlanSearchMaxStateKeyBytes => PlanLimit::StateKeyBytes,
             _ => return false,
         };
         *self.slot(limit) = bound;
@@ -174,11 +151,11 @@ impl SettingLimits for PlanSearchLimits {
 
 fn setting_for(limit: PlanLimit) -> Setting {
     match limit {
-        PlanLimit::MaxStates => Setting::PlanSearchMaxStates,
-        PlanLimit::MaxWork => Setting::PlanSearchMaxWork,
-        PlanLimit::MaxCertificateEntries => Setting::PlanSearchMaxCertificateEntries,
-        PlanLimit::MaxCheckWork => Setting::PlanSearchMaxCheckWork,
-        PlanLimit::MaxStateKeyBytes => Setting::PlanSearchMaxStateKeyBytes,
+        PlanLimit::States => Setting::PlanSearchMaxStates,
+        PlanLimit::Work => Setting::PlanSearchMaxWork,
+        PlanLimit::CertificateEntries => Setting::PlanSearchMaxCertificateEntries,
+        PlanLimit::CheckWork => Setting::PlanSearchMaxCheckWork,
+        PlanLimit::StateKeyBytes => Setting::PlanSearchMaxStateKeyBytes,
     }
 }
 
@@ -340,13 +317,6 @@ impl PlanStep {
         }
     }
 
-    /// Attach the exact nonnegative timed delay before this invocation.
-    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    pub(crate) fn with_delay(mut self, delay: Rational) -> Self {
-        self.delay = delay;
-        self
-    }
-
     /// Attach a timed delay and its exact elapsed infimum contribution.
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     pub(crate) fn with_timed_objective(
@@ -364,14 +334,6 @@ impl PlanStep {
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     pub(crate) fn delay(&self) -> &Rational {
         &self.delay
-    }
-
-    /// The exact elapsed infimum contribution and whether this step attains it.
-    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    pub(crate) fn objective_bound(&self) -> Option<(&Rational, bool)> {
-        self.objective_bound
-            .as_ref()
-            .map(|(value, attained)| (value, *attained))
     }
 
     /// Retain the values supplied by the native runtime's Completed event.
@@ -529,11 +491,7 @@ pub(crate) enum RuleStop {
     /// The run was cancelled.
     Cancelled(CancelCause),
     /// A semantic family stopped independently of the meter.
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
-    /// The original semantic cause retained in its native conjunction table.
-    RetainedFamilyIncomplete(RetainedPlanSemanticIncomplete),
-    /// Meter denied bytes while retaining semantic-incomplete projection fields.
-    MeterIncomplete(filament_exact::Incomplete),
+    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
 }
 
 /// A semantic-incomplete cause retained in the producer's original
@@ -555,21 +513,6 @@ impl RetainedPlanSemanticIncomplete {
         } else {
             Err(source)
         }
-    }
-
-    /// Borrow the validated original semantic cause without projecting it.
-    #[implements("FR-090-AC-27")]
-    pub(crate) fn cause(&self) -> &fsl_foundation::semantic_incomplete::SemanticIncomplete {
-        match &*self.source {
-            fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => cause,
-            _ => unreachable!("the retained source variant was validated before construction"),
-        }
-    }
-
-    /// Borrow the original conjunction handle with its owner and selected entry.
-    #[implements("FR-090-AC-27")]
-    pub(crate) fn source(&self) -> &SharedClauseOutcome {
-        &self.source
     }
 
     /// Consume the retained wrapper and return its original native outcome.
@@ -597,11 +540,6 @@ impl StepTotal {
             carried: None,
         }
     }
-
-    /// The exact mathematical value used for canonical objective ordering.
-    pub(crate) fn value(&self) -> &Rational {
-        &self.value
-    }
 }
 
 /// The goal, objective and policy rules of one plan synthesis, evaluated
@@ -617,14 +555,6 @@ pub(crate) trait PlanRules {
 
     /// The objective's direction.
     fn direction(&self) -> Direction;
-
-    /// The objective's FR-802 classification.
-    fn objective_kind(&self) -> ObjectiveKind;
-
-    /// Whether prefixes with equal search nodes may be merged: false when
-    /// the goal or the objective reads `steps` other than through a
-    /// per-step sum (FSpec FR-801 "Search nodes and completeness").
-    fn merges_prefixes(&self) -> bool;
 
     /// The FR-804 order key of `step`.
     ///
@@ -648,23 +578,9 @@ pub(crate) trait PlanRules {
         Ok(Some(step.clone()))
     }
 
-    /// A lower bound on the completed plan's objective, and whether a plan
-    /// attains it. Timed elapsed sources provide FR-808's exact infimum.
-    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    fn objective_bound(&self, _plan: &PlanView<'_>) -> Option<(Rational, bool)> {
-        None
-    }
-
     /// The admitted native operation order when this rule uses the gated
     /// source cursor. Other model integrations retain their native interface.
     fn native_operations(&self) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String)]>> {
-        None
-    }
-
-    /// The timed guards deferred to the timed transition relation.
-    fn native_timed_guards(
-        &self,
-    ) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String, String)]>> {
         None
     }
 
@@ -691,14 +607,6 @@ pub(crate) trait PlanRules {
         Ok(Vec::with_capacity(self.policy_count()))
     }
 
-    /// Retain an independent copy of policy-state vectors on the caller's ledger.
-    ///
-    /// # Errors
-    /// [`RuleStop`] before any denied representation allocation.
-    fn copy_policy_states(&mut self, monitors: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, RuleStop> {
-        Ok(monitors.to_vec())
-    }
-
     /// Compare monitor vectors through the rule's representation ledger.
     ///
     /// # Errors
@@ -709,15 +617,6 @@ pub(crate) trait PlanRules {
         right: &[Vec<u8>],
     ) -> Result<std::cmp::Ordering, RuleStop> {
         Ok(left.cmp(right))
-    }
-
-    /// Retain a node index in a model-key bucket.
-    ///
-    /// # Errors
-    /// The original representation storage or cancellation stop.
-    fn push_policy_index(&mut self, bucket: &mut Vec<usize>, node: usize) -> Result<(), RuleStop> {
-        bucket.push(node);
-        Ok(())
     }
 
     /// Policy `policy`'s monitor after reading the initial state.
@@ -863,11 +762,4 @@ pub(crate) trait PlanRules {
             .objective(plan)?
             .map_or(ObjectiveEvaluation::Undefined, ObjectiveEvaluation::Value))
     }
-
-    /// Called before the native replay of a reported plan. The replay runs
-    /// under its own allowance (FSpec FR-801, FR-650): an implementation
-    /// whose evaluation meter or cancellation stopped the search restores a
-    /// fresh meter for the replay's evaluations here, so a stopped search
-    /// still reports its best plan. The default changes nothing.
-    fn begin_replay(&mut self) {}
 }

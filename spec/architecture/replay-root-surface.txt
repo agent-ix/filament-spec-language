@@ -643,6 +643,7 @@ use PathSegment
 use PhaseProbe
 use PlanCertificateBinding
 use PlanCertificateCheckFailure
+use PlanCertificateCheckRequest
 use PlanCertificateCheckStop
 use PlanCertificateOutcome
 use PlanCertificateRule

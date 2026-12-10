@@ -21,20 +21,13 @@ pub(crate) enum DistributionKeyError {
 #[derive(Debug)]
 pub(crate) enum AdvanceError {
     Expansion(ExpansionStop),
-    NativeEvaluation(ClauseOutcome),
     RetainedNativeEvaluation(SharedClauseOutcome),
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     RetainedFamilyIncomplete(RetainedPlanSemanticIncomplete),
     Undecided {
         state: Vec<u8>,
         clause: Option<String>,
     },
     StateKey,
-}
-
-#[implements("FR-090-AC-27")]
-fn family_incomplete_error(outcome: ClauseOutcome) -> Option<AdvanceError> {
-    outcome.into_family_incomplete(AdvanceError::FamilyIncomplete)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

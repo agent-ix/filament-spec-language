@@ -23,6 +23,10 @@ use super::types::{
 /// model reader. This carries input documents and limits, never a producer
 /// `ModelSystem` or a decision made by one.
 pub struct PlanCertificateBinding<'a> {
+    /// The checked model package whose plan is being verified.
+    pub package: &'a CheckedPackage,
+    /// The checked synthesis declaration whose certificate is being verified.
+    pub synthesis: &'a CheckedSynthesis,
     /// The admitted model package inputs.
     pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// Model normalization limits selected for the checked run.
@@ -39,23 +43,35 @@ pub struct PlanCertificateBinding<'a> {
     pub observation: fsl_semantics::model::observation::ObservationLimits,
     /// Package emission limit for model evaluation.
     pub emit: fsl_package::EmitLimits,
+    /// The checked policy clauses, in the request's order.
+    pub policies: Vec<&'a TemporalClauseNode>,
+    /// Scalar limits selected for checker-owned model evaluation.
+    pub scalar_limits: ScalarLimits,
 }
 
 /// A rule the independent checker evaluates for each plan certificate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlanCertificateRule {
+    /// A re-derived step or closure record is absent or inconsistent.
     Closure,
+    /// A potential does not decrease by at least the step cost.
     Descent,
+    /// A goal entry does not satisfy the potential bound.
     Goal,
+    /// The initial entry or potential does not match the checked model.
     Initial,
+    /// A checked goal has an objective better than the reported plan.
     Improvement,
+    /// A closure certificate reaches no goal when one is required.
     GoalFree,
 }
 
 /// The independent checker's verdict for a plan certificate.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PlanCertificateOutcome {
+    /// The checker independently verified the certificate.
     Accepted,
+    /// The first failed rule and entry in the certificate.
     Rejected {
         /// The first rule the certificate failed.
         rule: PlanCertificateRule,
@@ -70,7 +86,7 @@ pub enum PlanCertificateCheckFailure {
     /// The model system could not expand the requested native state.
     Expansion(ExpansionStop),
     /// A native clause failed during model transition derivation.
-    NativeEvaluation(ClauseOutcome),
+    NativeEvaluation(Box<ClauseOutcome>),
     /// A retained native clause failed during stochastic derivation.
     RetainedNativeEvaluation(SharedClauseOutcome),
     /// The checked package could not be read by the checker.
@@ -81,7 +97,7 @@ pub enum PlanCertificateCheckFailure {
 #[derive(Debug)]
 pub enum PlanCertificateCheckStop {
     /// Native model evaluation failed.
-    NativeFailure(PlanCertificateCheckFailure),
+    NativeFailure(Box<PlanCertificateCheckFailure>),
     /// A named counter reached its bound.
     LimitReached {
         /// The counter name.
@@ -108,11 +124,31 @@ pub enum PlanCertificateCheckStop {
         state: Vec<u8>,
     },
     /// A semantic family could not complete the requested evaluation.
-    FamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original native clause outcome retaining its source authority.
     RetainedFamilySemanticIncomplete(SharedClauseOutcome),
-    /// The evaluation meter could not fund a semantic incomplete record.
-    MeterIncomplete(filament_exact::Incomplete),
+}
+
+/// All admitted inputs for one independent certificate check.
+pub struct PlanCertificateCheckRequest<'a> {
+    /// The checked model package whose plan is being verified.
+    pub package: &'a CheckedPackage,
+    /// The checked synthesis declaration whose certificate is being verified.
+    pub synthesis: &'a CheckedSynthesis,
+    /// Evidence and limits needed to construct the checker's own model reader.
+    pub binding: &'a PlanCertificateBinding<'a>,
+    /// The checked policy clauses, in the request's order.
+    pub policies: Vec<&'a TemporalClauseNode>,
+    /// Scalar limits selected for checker-owned model evaluation.
+    pub scalar_limits: ScalarLimits,
+    /// The data-only certificate supplied as evidence to the checker.
+    pub transport: PlanCertificateTransport,
+    /// Search budget available to certificate re-derivation.
+    pub budget: Budget,
+    /// Cancellation handle for checker-owned evaluation.
+    pub cancel: &'a Cancel,
+    /// Reported objective value, or `None` when checking infeasibility.
+    pub plan_value: Option<&'a Rational>,
 }
 
 pub(super) type CertificateRule = PlanCertificateRule;
@@ -123,7 +159,6 @@ pub(super) type PlanStopCause = PlanCertificateCheckStop;
 pub(super) enum Stop {
     Cause(PlanStopCause),
     Error(PlanSearchError),
-    Negative(usize),
 }
 
 pub(super) enum Admission {
@@ -140,11 +175,13 @@ pub(super) fn limit_reached(limit: PlanLimit, value: u64) -> PlanStopCause {
     }
 }
 
+pub(super) fn native_failure(failure: PlanSearchError) -> PlanStopCause {
+    PlanStopCause::NativeFailure(Box::new(failure))
+}
+
 pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
-        RuleStop::NativeConstruction(stop) => {
-            PlanStopCause::NativeFailure(PlanSearchError::Expansion(stop))
-        }
+        RuleStop::NativeConstruction(stop) => native_failure(PlanSearchError::Expansion(stop)),
         RuleStop::Accounting { counter, value } => PlanStopCause::LimitReached {
             limit: counter,
             value,
@@ -157,10 +194,6 @@ pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
         },
         RuleStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
         RuleStop::FamilyIncomplete(cause) => PlanStopCause::FamilySemanticIncomplete(cause),
-        RuleStop::RetainedFamilyIncomplete(source) => {
-            PlanStopCause::RetainedFamilySemanticIncomplete(source.into_source())
-        }
-        RuleStop::MeterIncomplete(incomplete) => PlanStopCause::MeterIncomplete(incomplete),
     }
 }
 
@@ -342,21 +375,24 @@ impl Certificate {
 
 /// Construct the checker-owned reader and verify a data-only certificate.
 pub fn check_plan_certificate(
-    package: &CheckedPackage,
-    synthesis: &CheckedSynthesis,
-    binding: &PlanCertificateBinding<'_>,
-    policies: Vec<&TemporalClauseNode>,
-    scalar_limits: ScalarLimits,
-    transport: PlanCertificateTransport,
-    budget: Budget,
-    cancel: &Cancel,
-    plan_value: Option<&Rational>,
+    request: PlanCertificateCheckRequest<'_>,
 ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
+    let PlanCertificateCheckRequest {
+        package,
+        synthesis,
+        binding,
+        policies,
+        scalar_limits,
+        transport,
+        budget,
+        cancel,
+        plan_value,
+    } = request;
     let model = synthesis
         .grammar_model()
         .and_then(|alias| package.graph().model_package_identity(alias))
         .ok_or_else(|| {
-            PlanStopCause::NativeFailure(PlanSearchError::CheckerInput(
+            native_failure(PlanSearchError::CheckerInput(
                 "checked plan has no admitted model".to_owned(),
             ))
         })?;
@@ -370,19 +406,17 @@ pub fn check_plan_certificate(
         observation: binding.observation,
         expansion: binding.expansion,
         meter: scalar_limits,
-        emit: binding.emit.clone(),
+        emit: binding.emit,
     };
     let system = ModelSystem::over_model(request, model).map_err(|failure| {
-        PlanStopCause::NativeFailure(PlanSearchError::CheckerInput(format!(
+        native_failure(PlanSearchError::CheckerInput(format!(
             "checker model admission failed: {failure}"
         )))
     })?;
     system.cancel_plan_with(cancel);
     let mut rules =
         super::reader::CheckedPlanReader::new(package, synthesis, &system, policies, scalar_limits)
-            .map_err(|error| {
-                PlanStopCause::NativeFailure(PlanSearchError::CheckerInput(error.to_string()))
-            })?;
+            .map_err(|error| native_failure(PlanSearchError::CheckerInput(error.to_string())))?;
     check_with_rules(&system, &mut rules, transport, budget, cancel, plan_value)
 }
 
@@ -399,12 +433,12 @@ fn check_with_rules<R: PlanRules>(
 ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
     let Some(lengths) = PlanLengths::new(transport.config.min_length, transport.config.max_length)
     else {
-        return Err(PlanStopCause::NativeFailure(PlanSearchError::CheckerInput(
+        return Err(native_failure(PlanSearchError::CheckerInput(
             "plan certificate has an invalid length domain".to_owned(),
         )));
     };
     if transport.config.max_state_key_bytes == 0 || transport.config.max_check_work == 0 {
-        return Err(PlanStopCause::NativeFailure(PlanSearchError::CheckerInput(
+        return Err(native_failure(PlanSearchError::CheckerInput(
             "plan certificate limits must be positive".to_owned(),
         )));
     }
@@ -418,36 +452,36 @@ fn check_with_rules<R: PlanRules>(
                 .iter()
                 .any(|(_, target)| *target >= transport.entries.len())
     }) {
-        return Err(PlanStopCause::NativeFailure(PlanSearchError::CheckerInput(
+        return Err(native_failure(PlanSearchError::CheckerInput(
             "plan certificate contains an out-of-range entry index".to_owned(),
         )));
     }
     let max_state_key_bytes = std::num::NonZeroU64::new(transport.config.max_state_key_bytes)
         .ok_or_else(|| {
-            PlanStopCause::NativeFailure(PlanSearchError::CheckerInput(
+            native_failure(PlanSearchError::CheckerInput(
                 "plan certificate limits must be positive".to_owned(),
             ))
         })?;
     let max_check_work =
         std::num::NonZeroU64::new(transport.config.max_check_work).ok_or_else(|| {
-            PlanStopCause::NativeFailure(PlanSearchError::CheckerInput(
+            native_failure(PlanSearchError::CheckerInput(
                 "plan certificate limits must be positive".to_owned(),
             ))
         })?;
     let mut limits = PlanSearchLimits::default();
-    limits.set(PlanLimit::MaxStateKeyBytes, max_state_key_bytes);
-    limits.set(PlanLimit::MaxCheckWork, max_check_work);
+    limits.set(PlanLimit::StateKeyBytes, max_state_key_bytes);
+    limits.set(PlanLimit::CheckWork, max_check_work);
     let certificate = Certificate::from_transport(transport);
-    super::algorithm::check(
+    super::algorithm::check(super::algorithm::CheckRequest {
         system,
         rules,
-        &certificate,
+        certificate: &certificate,
         lengths,
         limits,
         budget,
         cancel,
         plan_value,
-    )
+    })
 }
 
 #[cfg(test)]
@@ -468,8 +502,7 @@ mod tests {
     use serde_json::json;
 
     use super::super::types::{
-        Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanSearchLimits, PlanStep,
-        PlanView, RuleStop,
+        Direction, MonitorStep, ObjectiveEvaluation, PlanSearchLimits, PlanStep, PlanView, RuleStop,
     };
     use super::*;
     use crate::plan_certificate_transport::{
@@ -479,7 +512,6 @@ mod tests {
 
     struct EmptyRules {
         operations: std::sync::Arc<[(filament_exact::EffectiveId, String)]>,
-        objective: ObjectiveKind,
     }
 
     impl PlanRules for EmptyRules {
@@ -487,14 +519,6 @@ mod tests {
 
         fn direction(&self) -> Direction {
             Direction::Minimize
-        }
-
-        fn objective_kind(&self) -> ObjectiveKind {
-            self.objective
-        }
-
-        fn merges_prefixes(&self) -> bool {
-            false
         }
 
         fn step_key(&mut self, _: &PlanStep) -> Result<Self::StepKey, RuleStop> {
@@ -674,7 +698,7 @@ mod tests {
         test(&system, initial);
     }
 
-    fn make_rules(system: &ModelSystem<'_>, objective: ObjectiveKind) -> EmptyRules {
+    fn make_rules(system: &ModelSystem<'_>) -> EmptyRules {
         let operations = system
             .operations()
             .iter()
@@ -683,7 +707,6 @@ mod tests {
             .collect::<Vec<_>>();
         EmptyRules {
             operations: operations.into(),
-            objective,
         }
     }
 
@@ -743,7 +766,7 @@ mod tests {
             NativeCandidateControl as Control, NativeCandidateEvent as Event,
         };
 
-        let operations = make_rules(system, ObjectiveKind::General).operations;
+        let operations = make_rules(system).operations;
         let mut found = Vec::new();
         system
             .visit_plan_candidates(initial, &operations, None, &mut |event| {
@@ -806,7 +829,7 @@ mod tests {
                 let limits = PlanSearchLimits::default();
                 let cancel = Cancel::new();
                 let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
-                let mut rules = make_rules(system, ObjectiveKind::General);
+                let mut rules = make_rules(system);
                 let stop = check_with_rules(system, &mut rules, input, budget, &cancel, None)
                     .expect_err("the checker reports the undefined reachable contract");
                 assert!(matches!(
@@ -826,7 +849,7 @@ mod tests {
             let limits = PlanSearchLimits::default();
             let cancel = Cancel::new();
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
-            let mut rules = make_rules(system, ObjectiveKind::General);
+            let mut rules = make_rules(system);
             let outcome = check_with_rules(system, &mut rules, input, budget, &cancel, None)
                 .expect("a rejected certificate is a checker verdict");
             assert_eq!(
@@ -848,7 +871,7 @@ mod tests {
             let limits = PlanSearchLimits::default();
             let cancel = Cancel::new();
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
-            let mut rules = make_rules(system, ObjectiveKind::General);
+            let mut rules = make_rules(system);
             assert!(matches!(
                 check_with_rules(system, &mut rules, input, budget, &cancel, None),
                 Err(PlanCertificateCheckStop::NativeFailure(
@@ -868,7 +891,7 @@ mod tests {
             let mut dropped = two_entry_transport(system, initial.clone());
             dropped.entries[0].successors.clear();
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
-            let mut rules = make_rules(system, ObjectiveKind::General);
+            let mut rules = make_rules(system);
             assert_eq!(
                 check_with_rules(system, &mut rules, dropped, budget, &cancel, None)
                     .expect("drop is a verdict"),
@@ -882,7 +905,7 @@ mod tests {
             let mut forged_state = forged.clone();
             forged_state.entries[1].state = forged_state.entries[0].state.clone();
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
-            let mut rules = make_rules(system, ObjectiveKind::General);
+            let mut rules = make_rules(system);
             assert_eq!(
                 check_with_rules(system, &mut rules, forged_state, budget, &cancel, None)
                     .expect("forged state is a verdict"),
@@ -895,7 +918,7 @@ mod tests {
             let mut cycle = forged.clone();
             cycle.entries[1].parent.as_mut().expect("child parent").0 = 1;
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
-            let mut rules = make_rules(system, ObjectiveKind::General);
+            let mut rules = make_rules(system);
             assert_eq!(
                 check_with_rules(system, &mut rules, cycle, budget, &cancel, None)
                     .expect("cycle is a verdict"),
@@ -909,7 +932,7 @@ mod tests {
             accumulated.objective = CertificateObjective::StepSum;
             accumulated.entries[1].key.accumulated = Some(Rational::from_integer(999_i64.into()));
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
-            let mut rules = make_rules(system, ObjectiveKind::StepSum);
+            let mut rules = make_rules(system);
             assert_eq!(
                 check_with_rules(system, &mut rules, accumulated, budget, &cancel, None)
                     .expect("accumulated value is a verdict"),
@@ -925,7 +948,7 @@ mod tests {
             initial_value.entries[0].value = Some(Rational::from_integer((-5_i64).into()));
             initial_value.entries[1].value = None;
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
-            let mut rules = make_rules(system, ObjectiveKind::StepSum);
+            let mut rules = make_rules(system);
             assert_eq!(
                 check_with_rules(
                     system,
@@ -946,7 +969,7 @@ mod tests {
             policy_states.entries[0].monitors = vec![vec![1]];
             policy_states.entries[0].key.monitors = vec![vec![1]];
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
-            let mut rules = make_rules(system, ObjectiveKind::General);
+            let mut rules = make_rules(system);
             assert_eq!(
                 check_with_rules(system, &mut rules, policy_states, budget, &cancel, None)
                     .expect("policy-state mutation is a verdict"),

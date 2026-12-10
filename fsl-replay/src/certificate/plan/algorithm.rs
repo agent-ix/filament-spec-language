@@ -9,30 +9,46 @@ use fsl_foundation::setting::Setting;
 use ix_trace_rs::implements;
 
 use super::checker::{
-    admission, expansion_stop, limit_reached, retained_family_incomplete_stop, stop_cause,
-    Admission, Certificate, CertificateOutcome, CertificateRule, Entry, Kind as CertificateKind,
-    PlanSearchError, PlanStopCause, Stop,
+    admission, expansion_stop, limit_reached, native_failure, retained_family_incomplete_stop,
+    stop_cause, Admission, Certificate, CertificateOutcome, CertificateRule, Entry,
+    Kind as CertificateKind, PlanSearchError, PlanStopCause, Stop,
 };
 use super::types::{
-    Direction, MonitorStep, ObjectiveKind, PlanLengths, PlanLimit, PlanRules, PlanScenario,
-    PlanSearchLimits, PlanStep, PlanView, RuleStop, StepTotal,
+    Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanLengths, PlanLimit, PlanRules,
+    PlanScenario, PlanSearchLimits, PlanStep, PlanView, RuleStop, StepTotal,
 };
 
 fn zero() -> Rational {
     Rational::from_integer(filament_exact::Integer::from(0_i64))
 }
 
-impl PlanStopCause {
-    fn from_family_incomplete(
-        cause: fsl_foundation::semantic_incomplete::SemanticIncomplete,
-    ) -> Self {
-        Self::FamilySemanticIncomplete(cause)
-    }
-}
-
 struct CheckMeter<'c> {
     budget: Budget,
     _cancel: &'c Cancel,
+}
+
+pub(super) struct CheckRequest<'call, 'model, R> {
+    pub(super) system: &'call ModelSystem<'model>,
+    pub(super) rules: &'call mut R,
+    pub(super) certificate: &'call Certificate,
+    pub(super) lengths: PlanLengths,
+    pub(super) limits: PlanSearchLimits,
+    pub(super) budget: Budget,
+    pub(super) cancel: &'call Cancel,
+    pub(super) plan_value: Option<&'call Rational>,
+}
+
+struct DeterministicSuccessorRequest<'call, 'model, 'meter, R> {
+    system: &'call ModelSystem<'model>,
+    rules: &'call mut R,
+    certificate: &'call Certificate,
+    entry: &'call Entry,
+    index: usize,
+    entries: &'call [Entry],
+    states: &'call [ModelSimState],
+    steps: &'call [PlanStep],
+    meter: &'call mut CheckMeter<'meter>,
+    cancel: &'call Cancel,
 }
 
 impl CheckMeter<'_> {
@@ -43,7 +59,7 @@ impl CheckMeter<'_> {
             .map_err(|stop| match stop {
                 BudgetStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
                 BudgetStop::Limit(_) | BudgetStop::Accounting(_) => {
-                    limit_reached(PlanLimit::MaxCheckWork, bound)
+                    limit_reached(PlanLimit::CheckWork, bound)
                 }
             })
     }
@@ -61,15 +77,18 @@ impl CheckMeter<'_> {
 #[implements("FR-262-AC-14")]
 #[implements("FR-090-AC-27")]
 pub(crate) fn check<R: PlanRules>(
-    system: &ModelSystem<'_>,
-    rules: &mut R,
-    certificate: &Certificate,
-    lengths: PlanLengths,
-    limits: PlanSearchLimits,
-    budget: Budget,
-    cancel: &Cancel,
-    plan_value: Option<&Rational>,
+    request: CheckRequest<'_, '_, R>,
 ) -> Result<CertificateOutcome, PlanStopCause> {
+    let CheckRequest {
+        system,
+        rules,
+        certificate,
+        lengths,
+        limits,
+        budget,
+        cancel,
+        plan_value,
+    } = request;
     let mut meter = CheckMeter {
         budget,
         _cancel: cancel,
@@ -118,7 +137,7 @@ pub(crate) fn check<R: PlanRules>(
         super::distribution::key(
             system,
             std::slice::from_ref(&scenario),
-            limits.get(PlanLimit::MaxStateKeyBytes),
+            limits.get(PlanLimit::StateKeyBytes),
         )
         .is_ok_and(|key| key == first.key.state)
     } else {
@@ -148,7 +167,7 @@ pub(crate) fn check<R: PlanRules>(
             let matches = super::distribution::key(
                 system,
                 &entry.scenarios,
-                limits.get(PlanLimit::MaxStateKeyBytes),
+                limits.get(PlanLimit::StateKeyBytes),
             )
             .is_ok_and(|key| key == entry.key.state)
                 && entry
@@ -207,19 +226,18 @@ pub(crate) fn check<R: PlanRules>(
             }
             continue;
         }
-        if let Some(rule) = check_deterministic_successors(
+        if let Some(rule) = check_deterministic_successors(DeterministicSuccessorRequest {
             system,
             rules,
             certificate,
             entry,
             index,
             entries,
-            &states,
-            &steps,
-            &mut meter,
-            limits,
+            states: &states,
+            steps: &steps,
+            meter: &mut meter,
             cancel,
-        )? {
+        })? {
             return reject(rule, index);
         }
     }
@@ -296,18 +314,20 @@ pub(crate) fn check<R: PlanRules>(
 #[implements("FR-262-AC-14")]
 #[implements("FR-090-AC-27")]
 fn check_deterministic_successors<R: PlanRules>(
-    system: &ModelSystem<'_>,
-    rules: &mut R,
-    certificate: &Certificate,
-    entry: &Entry,
-    index: usize,
-    entries: &[Entry],
-    states: &[ModelSimState],
-    steps: &[PlanStep],
-    meter: &mut CheckMeter<'_>,
-    limits: PlanSearchLimits,
-    cancel: &Cancel,
+    request: DeterministicSuccessorRequest<'_, '_, '_, R>,
 ) -> Result<Option<CertificateRule>, PlanStopCause> {
+    let DeterministicSuccessorRequest {
+        system,
+        rules,
+        certificate,
+        entry,
+        index,
+        entries,
+        states,
+        steps,
+        meter,
+        cancel,
+    } = request;
     let native = rules.native_operations();
     let mut derived = Vec::new();
     if let Some(operations) = &native {
@@ -342,8 +362,8 @@ fn check_deterministic_successors<R: PlanRules>(
                                 }
                             };
                             let prefix = PlanView {
-                                states: &states,
-                                steps: &steps,
+                                states,
+                                steps,
                                 scenarios: &[],
                                 probability: None,
                             };
@@ -396,7 +416,7 @@ fn check_deterministic_successors<R: PlanRules>(
                             Control::Stop
                         }
                         ClauseOutcome::Allocation { .. } => {
-                            denied = Some(PlanStopCause::NativeFailure(
+                            denied = Some(native_failure(
                                 PlanSearchError::RetainedNativeEvaluation(outcome),
                             ));
                             Control::Stop
@@ -420,7 +440,7 @@ fn check_deterministic_successors<R: PlanRules>(
             }
             match expansion_stop(stop, system) {
                 Stop::Cause(cause) => return Err(cause),
-                Stop::Error(_) | Stop::Negative(_) => {
+                Stop::Error(_) => {
                     return Ok(Some(CertificateRule::Closure));
                 }
             }
@@ -457,7 +477,7 @@ fn check_deterministic_successors<R: PlanRules>(
         derived.sort_by(|left, right| left.0.cmp(&right.0));
     }
     let prefix_total = if certificate.objective == ObjectiveKind::StepSum {
-        let Some(total) = step_total(rules, &states, &steps)? else {
+        let Some(total) = step_total(rules, states, steps)? else {
             return Ok(Some(CertificateRule::Closure));
         };
         Some(total)
@@ -613,27 +633,18 @@ fn check_probabilistic_successors<R: PlanRules>(
         Err(super::distribution::AdvanceError::Expansion(stop)) => {
             return Err(match expansion_stop(stop, system) {
                 Stop::Cause(cause) => cause,
-                Stop::Error(error) => PlanStopCause::NativeFailure(error),
-                Stop::Negative(_) => PlanStopCause::NativeFailure(PlanSearchError::Expansion(stop)),
+                Stop::Error(error) => native_failure(error),
             });
         }
-        Err(super::distribution::AdvanceError::NativeEvaluation(original)) => {
-            return Err(PlanStopCause::NativeFailure(
-                PlanSearchError::NativeEvaluation(original),
-            ));
-        }
         Err(super::distribution::AdvanceError::RetainedNativeEvaluation(original)) => {
-            return Err(PlanStopCause::NativeFailure(
-                PlanSearchError::RetainedNativeEvaluation(original),
-            ));
+            return Err(native_failure(PlanSearchError::RetainedNativeEvaluation(
+                original,
+            )));
         }
         Err(super::distribution::AdvanceError::RetainedFamilyIncomplete(source)) => {
             return Err(PlanStopCause::RetainedFamilySemanticIncomplete(
                 source.into_source(),
             ));
-        }
-        Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
-            return Err(PlanStopCause::from_family_incomplete(cause));
         }
         Err(super::distribution::AdvanceError::Undecided { state, clause }) => {
             if let Some(clause) = clause {
@@ -672,29 +683,18 @@ fn check_probabilistic_successors<R: PlanRules>(
             Err(super::distribution::AdvanceError::Expansion(stop)) => {
                 return Err(match expansion_stop(stop, system) {
                     Stop::Cause(cause) => cause,
-                    Stop::Error(error) => PlanStopCause::NativeFailure(error),
-                    Stop::Negative(_) => {
-                        PlanStopCause::NativeFailure(PlanSearchError::Expansion(stop))
-                    }
+                    Stop::Error(error) => native_failure(error),
                 });
             }
-            Err(super::distribution::AdvanceError::NativeEvaluation(original)) => {
-                return Err(PlanStopCause::NativeFailure(
-                    PlanSearchError::NativeEvaluation(original),
-                ));
-            }
             Err(super::distribution::AdvanceError::RetainedNativeEvaluation(original)) => {
-                return Err(PlanStopCause::NativeFailure(
-                    PlanSearchError::RetainedNativeEvaluation(original),
-                ));
+                return Err(native_failure(PlanSearchError::RetainedNativeEvaluation(
+                    original,
+                )));
             }
             Err(super::distribution::AdvanceError::RetainedFamilyIncomplete(source)) => {
                 return Err(PlanStopCause::RetainedFamilySemanticIncomplete(
                     source.into_source(),
                 ));
-            }
-            Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
-                return Err(PlanStopCause::from_family_incomplete(cause));
             }
             Err(super::distribution::AdvanceError::Undecided { state, clause }) => {
                 if let Some(clause) = clause {
@@ -746,7 +746,7 @@ fn check_probabilistic_successors<R: PlanRules>(
             .map(|outcome| outcome.state.clone())
             .ok_or_else(|| PlanStopCause::LimitReached {
                 limit: "max_state_key_bytes",
-                value: limits.get(PlanLimit::MaxStateKeyBytes),
+                value: limits.get(PlanLimit::StateKeyBytes),
                 setting: "plan_search.max_state_key_bytes".to_owned(),
             })?;
         let prefix = PlanView {
@@ -800,7 +800,7 @@ fn check_probabilistic_successors<R: PlanRules>(
             return Ok(false);
         };
         let state_key =
-            super::distribution::key(system, &scenarios, limits.get(PlanLimit::MaxStateKeyBytes));
+            super::distribution::key(system, &scenarios, limits.get(PlanLimit::StateKeyBytes));
         let Ok(state_key) = state_key else {
             return Ok(false);
         };
@@ -865,7 +865,7 @@ fn invariants_hold(
         }
         Err(stop) => match expansion_stop(stop, system) {
             Stop::Cause(cause) => Err(cause),
-            Stop::Negative(_) | Stop::Error(_) => Ok(None),
+            Stop::Error(_) => Ok(None),
         },
     }
 }
@@ -880,14 +880,18 @@ fn objective_value<R: PlanRules>(
     scenarios: &[PlanScenario],
 ) -> Result<Option<Rational>, PlanStopCause> {
     match kind {
-        ObjectiveKind::General => rules
-            .objective(&PlanView {
+        ObjectiveKind::General => match rules
+            .objective_evaluation(&PlanView {
                 states,
                 steps,
                 scenarios,
                 probability: None,
             })
-            .map_err(stop_cause),
+            .map_err(stop_cause)?
+        {
+            ObjectiveEvaluation::Value(value) => Ok(Some(value)),
+            ObjectiveEvaluation::Undefined | ObjectiveEvaluation::NaN => Ok(None),
+        },
         ObjectiveKind::StepSum => {
             let Some(sum) = step_total(rules, states, steps)? else {
                 return Ok(None);

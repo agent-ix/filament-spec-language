@@ -9,6 +9,6 @@ mod types;
 
 pub use checker::{
     check_plan_certificate, PlanCertificateBinding, PlanCertificateCheckFailure,
-    PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
+    PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome,
+    PlanCertificateRule,
 };
-pub(crate) use reader::{CheckedPlanReader, PlanReaderError};
