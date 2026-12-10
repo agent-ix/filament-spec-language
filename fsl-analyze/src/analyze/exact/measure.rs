@@ -102,17 +102,8 @@ pub(super) fn run(
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, scalar);
     let mut meter = work.meter().with_cancel(cancel.clone());
     let mut storage = 0;
-    let kind = match &claim.form() {
-        ProbForm::Probability {
-            event: Event::Compare { .. },
-            ..
-        } => MeasurePayoffKind::Event,
-        ProbForm::MeanOfFraction { .. } => MeasurePayoffKind::Fraction,
-        ProbForm::Quantile { .. } if matches!(claim.scheduler(), ProbScheduler::Workload(_)) => {
-            MeasurePayoffKind::Satisfied
-        }
-        ProbForm::Quantile { .. } => MeasurePayoffKind::Shifted,
-        _ => return not_yet(NOT_YET),
+    let Some(kind) = measure_payoff_kind(claim) else {
+        return not_yet(NOT_YET);
     };
     let (payoff, reward, optimization) = match measure_objective(
         &system,
@@ -713,6 +704,21 @@ pub(super) fn run(
         &system,
         cancel,
     )
+}
+
+fn measure_payoff_kind(claim: fsl_replay::ClaimRef<'_>) -> Option<MeasurePayoffKind> {
+    match &claim.form() {
+        ProbForm::Probability {
+            event: Event::Compare { .. },
+            ..
+        } => Some(MeasurePayoffKind::Event),
+        ProbForm::MeanOfFraction { .. } => Some(MeasurePayoffKind::Fraction),
+        ProbForm::Quantile { .. } if matches!(claim.scheduler(), ProbScheduler::Workload(_)) => {
+            Some(MeasurePayoffKind::Satisfied)
+        }
+        ProbForm::Quantile { .. } => Some(MeasurePayoffKind::Shifted),
+        _ => None,
+    }
 }
 /// FR-1042 "Pairing, side and results": the direction in which the documents
 /// of `form`'s base meet the claim. A quantile compares its shifted payoff the

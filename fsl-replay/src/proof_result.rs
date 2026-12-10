@@ -2507,6 +2507,7 @@ pub struct RecordingObservationStorage {
     uncertified_basis: Box<ProofBasis>,
 }
 impl RecordingObservationStorage {
+    /// Reserve storage for the public observation copy of a native recording terminal.
     #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
     pub fn prepare(
         original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -4097,11 +4098,14 @@ impl TerminalRecord {
         self.recording_diagnostic.as_ref()
     }
 
+    /// Borrow the optional document diagnostics attached to this terminal.
     pub fn recording_document_diagnostics(
         &self,
     ) -> Option<&crate::outcome::RecordingDocumentDiagnostics> {
         self.recording_document_diagnostics.as_ref()
     }
+    /// Attach document diagnostics when their catalog matches this terminal.
+    /// Returns the unchanged terminal in `Err` when the catalog differs.
     pub fn with_recording_document_diagnostics(
         mut self,
         diagnostics: crate::outcome::RecordingDocumentDiagnostics,

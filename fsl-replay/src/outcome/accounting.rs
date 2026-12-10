@@ -1072,6 +1072,7 @@ pub struct RecordedRecordingAccounting {
     cell: std::sync::Arc<std::sync::OnceLock<Result<ItemAccounting, AccountingError>>>,
 }
 impl RecordingAccountingStorage {
+    /// Reserve storage for an item's original recording accounting result.
     #[implements("FR-621-AC-42")]
     pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -1104,6 +1105,7 @@ impl RecordingAccountingStorage {
     }
 }
 impl RecordedRecordingAccounting {
+    /// Borrow the original accounting result captured by this storage.
     #[implements("FR-621-AC-42")]
     pub fn original(&self) -> &Result<ItemAccounting, AccountingError> {
         // Only record(), which initializes before constructing Self, constructs this type.

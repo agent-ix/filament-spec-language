@@ -533,25 +533,48 @@ fn expression(
                 symmetric,
                 model_read,
                 opaque,
-            } => {
-                let from = values
-                    .len()
-                    .checked_sub(count)
-                    .ok_or_else(|| malformed(claim))?;
-                let children = values.split_off(from);
-                let mut value = combine(tag, children, associative, symmetric, budget)?;
-                value.opaque |= opaque && !value.traces.is_empty();
-                if model_read && value.traces.len() != 1 {
-                    return Err(malformed(claim));
-                }
-                values.push(value);
-            }
+            } => finish_work(
+                &mut values,
+                tag,
+                count,
+                associative,
+                symmetric,
+                model_read,
+                opaque,
+                budget,
+                claim,
+            )?,
         }
     }
     let [_] = values.as_slice() else {
         return Err(malformed(claim));
     };
     values.pop().ok_or_else(|| malformed(claim))
+}
+
+fn finish_work(
+    values: &mut Vec<Encoded>,
+    tag: Vec<u8>,
+    count: usize,
+    associative: bool,
+    symmetric: bool,
+    model_read: bool,
+    opaque: bool,
+    budget: &mut Budget<'_>,
+    claim: &OccurrenceKey,
+) -> Result<(), BareClauseRefusal> {
+    let from = values
+        .len()
+        .checked_sub(count)
+        .ok_or_else(|| malformed(claim))?;
+    let children = values.split_off(from);
+    let mut value = combine(tag, children, associative, symmetric, budget)?;
+    value.opaque |= opaque && !value.traces.is_empty();
+    if model_read && value.traces.len() != 1 {
+        return Err(malformed(claim));
+    }
+    values.push(value);
+    Ok(())
 }
 
 struct EncodedBody {

@@ -211,12 +211,8 @@ fn evaluate_snapshots(
         Err(disposition) => return early(*disposition),
     };
     let trace = screened.as_ref().map_or(trace, |screened| &screened.trace);
-    // A ledger retains progress; a trace that asserts none has nothing to
-    // retain (FR-502 Behavior).
-    if ledger.is_some() && !trace.carries_progress() {
-        return early(ClauseDisposition::TraceRefused(Box::new(
-            site.ledger_without_progress(),
-        )));
+    if let Some(disposition) = ledger_progress_refusal(&site, ledger, trace) {
+        return early(disposition);
     }
     let (_, over_type) = clause.over();
     let ValueType::Reference(type_identity) = over_type else {
@@ -503,6 +499,17 @@ fn evaluate_snapshots(
     finished.decisive = decisive;
     finished.authenticated_temporal_selection = authenticated;
     Ok(finished)
+}
+
+fn ledger_progress_refusal(
+    site: &PackageClauseSite<'_>,
+    ledger: Option<&super::ProgressLedger>,
+    trace: &TraceInput,
+) -> Option<ClauseDisposition> {
+    // A ledger retains progress; a trace that asserts none has nothing to
+    // retain (FR-502 Behavior).
+    (ledger.is_some() && !trace.carries_progress())
+        .then(|| ClauseDisposition::TraceRefused(Box::new(site.ledger_without_progress())))
 }
 
 fn finished(

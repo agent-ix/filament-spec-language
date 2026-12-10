@@ -1674,6 +1674,7 @@ pub struct RecordingDocumentDiagnosticStorage {
     cell: std::sync::Arc<std::sync::OnceLock<Vec<OutcomeDiagnostic>>>,
 }
 impl RecordingDocumentDiagnosticStorage {
+    /// Reserve bounded storage for a document diagnostic before native work begins.
     #[implements("FR-895-AC-58", "FR-990-AC-20")]
     pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -1772,6 +1773,8 @@ impl RecordingDocumentDiagnosticStorage {
             cell: std::sync::Arc::new(std::sync::OnceLock::new()),
         })
     }
+    /// Finalize the diagnostic against its document or selection path.
+    /// Returns `None` when the diagnostic lacks a usable pointer or exceeds the reserved capacity.
     #[implements("FR-990-AC-20")]
     pub fn finish(
         mut self,
@@ -2301,6 +2304,7 @@ pub struct RecordingFailureStorage {
 }
 
 #[derive(Debug)]
+/// Pre-funded fields used to build one recording result header.
 pub struct RecordingHeaderStorage {
     backend: String,
     detail: RecordingHeaderDetail,
@@ -2369,6 +2373,7 @@ impl RecordingHeaderStorage {
         true
     }
 
+    /// Set a known header field to text that fits its reserved buffer.
     #[implements("FR-621-AC-42")]
     pub fn set_str(&mut self, field: &str, value: &str) -> bool {
         let Some(position) = Self::FIELDS.iter().position(|name| *name == field) else {
@@ -2420,6 +2425,7 @@ impl RecordingHeaderStorage {
         self.set_primitive(field, RecordingHeaderScalar::Static(value))
     }
 
+    /// Set a known header field to the decimal spelling of a `u128` value.
     #[implements("FR-621-AC-42")]
     pub fn set_u128(&mut self, field: &str, value: u128) -> bool {
         use std::fmt::Write;
@@ -2600,6 +2606,7 @@ impl RecordingHeaderStorage {
         Some(item)
     }
 
+    /// Set a known header field to an unsigned numeric value.
     #[implements("FR-621-AC-42")]
     pub fn set_numeric(&mut self, field: &str, value: u128) -> bool {
         self.set_primitive(field, RecordingHeaderScalar::Unsigned(value))
@@ -2957,6 +2964,7 @@ impl RecordingFailureStorage {
         true
     }
 
+    /// Borrow each pending item's header with its original request index.
     #[implements("FR-621-AC-42")]
     pub fn headers_mut(
         &mut self,
@@ -2993,6 +3001,8 @@ impl RecordingFailureStorage {
         Some(self.items)
     }
 
+    /// Retain a matching original partial terminal and its accounting result.
+    /// Returns `false` if the prepared item cannot accept the record.
     #[implements("FR-621-AC-42")]
     pub fn retain_original_partial_record(
         &mut self,
@@ -3078,6 +3088,7 @@ impl RecordingDiagnostic {
             .get()
             .expect("only finalized private diagnostic storage is published")
     }
+    /// Return the catalog code and cause stored in this diagnostic.
     pub fn catalog(&self) -> filament_semantic_value::catalog::CatalogCode {
         filament_semantic_value::catalog::CatalogCode::new(self.item().code, self.item().cause)
     }
@@ -3120,6 +3131,7 @@ pub struct RecordingDiagnosticStorage {
     cell: std::sync::Arc<std::sync::OnceLock<ItemDiagnostic>>,
 }
 impl RecordingDiagnosticStorage {
+    /// Reserve storage for one item's recording diagnostic before native work begins.
     #[implements("FR-895-AC-58", "FR-990-AC-20")]
     pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -3157,9 +3169,11 @@ impl RecordingDiagnosticStorage {
             cell: std::sync::Arc::new(std::sync::OnceLock::new()),
         })
     }
+    /// Borrow the pre-funded header fields before finalizing the diagnostic.
     pub fn header_mut(&mut self) -> &mut RecordingHeaderStorage {
         &mut self.header
     }
+    /// Take the backend identifier recorded in the header, if one was set.
     pub fn take_backend(&mut self) -> Option<fsl_foundation::BackendId> {
         if self.header.backend.is_empty() {
             return None;
@@ -3168,6 +3182,7 @@ impl RecordingDiagnosticStorage {
             &mut self.header.backend,
         )))
     }
+    /// Finalize the recording diagnostic with its catalog classification.
     #[implements("FR-990-AC-20")]
     pub fn finish(
         self,
@@ -3231,6 +3246,8 @@ pub struct SharedRecordingOutput {
     withheld: bool,
 }
 impl SharedRecordingOutput {
+    /// Create a shared view when `output` contains only raw recording rows.
+    /// Returns `None` when the recording rows are absent or supplemental output is already present.
     #[implements("FR-621-AC-42")]
     pub fn try_new(output: std::sync::Arc<ProtocolConformanceOutput>) -> Option<Self> {
         if output.recording.is_none()
@@ -3255,6 +3272,7 @@ impl SharedRecordingOutput {
     pub fn output(&self) -> &ProtocolConformanceOutput {
         &self.raw
     }
+    /// Borrow the shared handle to the unchanged raw conformance output.
     #[implements("FR-621-AC-42")]
     pub fn raw_handle(&self) -> &std::sync::Arc<ProtocolConformanceOutput> {
         &self.raw
@@ -3297,6 +3315,7 @@ impl SharedRecordingOutput {
             }
         })
     }
+    /// Return a view containing the raw output without supplemental metadata.
     #[implements("FR-621-AC-42")]
     pub fn raw_only(&self) -> Self {
         Self {
@@ -3307,22 +3326,27 @@ impl SharedRecordingOutput {
             withheld: false,
         }
     }
+    /// Mark this view as withholding proof claims.
     #[implements("FR-1052-AC-9")]
     pub fn withhold_proofs(&mut self) {
         self.withheld = true;
     }
+    /// Borrow the optional global conformance summary.
     #[implements("FR-990-AC-19")]
     pub fn global(&self) -> Option<&ConformanceGlobalOutput> {
         self.global.as_deref()
     }
+    /// Borrow the optional per-instance recovery summaries.
     #[implements("FR-990-AC-19")]
     pub fn summaries(&self) -> Option<&[ConformanceInstanceRecoveryOutput]> {
         self.summaries.as_deref().map(Vec::as_slice)
     }
+    /// Return whether proof claims are withheld from this view.
     #[implements("FR-1052-AC-9")]
     pub fn proofs_withheld(&self) -> bool {
         self.withheld
     }
+    /// Return the global label after applying the proof-withholding policy.
     #[implements("FR-1052-AC-9")]
     pub fn global_label(&self) -> Option<&str> {
         self.global.as_deref().map(|global| {
@@ -3333,6 +3357,7 @@ impl SharedRecordingOutput {
             }
         })
     }
+    /// Return the global basis, using `unsettled` when a proved result is withheld.
     #[implements("FR-1052-AC-9")]
     pub fn global_basis(&self) -> Option<&str> {
         self.global.as_deref().map(|global| {
@@ -3343,12 +3368,14 @@ impl SharedRecordingOutput {
             }
         })
     }
+    /// Return global completion status after applying the proof-withholding policy.
     #[implements("FR-1052-AC-9")]
     pub fn global_complete(&self) -> Option<bool> {
         self.global
             .as_deref()
             .map(|global| global.complete && !(self.withheld && global.label == "proved"))
     }
+    /// Return the global cause, substituting the withheld-proof cause when needed.
     #[implements("FR-1052-AC-9")]
     pub fn global_cause(&self) -> Option<&str> {
         self.global.as_deref().and_then(|global| {
