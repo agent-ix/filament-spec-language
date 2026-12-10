@@ -1338,7 +1338,7 @@ mod tp4 {
             (undecided(), absent(), unchecked_solver_inconclusive),
         ];
         let published = |path: &str| -> Json {
-            let bytes = filament_specification::published_file(path).expect("FSpec publishes it");
+            let bytes = crate::published_fspec::file(path);
             serde_json::from_slice(bytes).expect("the schema is JSON")
         };
         let schema = published("proposals/backend-provider-v1/schema.json");
