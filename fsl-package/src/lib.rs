@@ -272,7 +272,6 @@ pub use protocol_occurrence::{
     RepeatDimension, RoleLifetime, RoleModelMember, RoleReplication, RoleSlot,
     RuntimeBindingRequirement, SubjectKind,
 };
-pub use fsl_foundation::ident::PopulationName;
 #[cfg(feature = "std")]
 pub use protocol_occurrence_key::{
     OccurrenceKeyError, ProtocolOccurrenceKey, WorkflowInstanceIdentity,

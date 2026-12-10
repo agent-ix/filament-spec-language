@@ -248,20 +248,63 @@ fn check_workspace(workspace: &Path) -> Result<Vec<String>> {
             scan.visit_file(ast);
             family_hits.extend(scan.violations);
         }
-        violations.extend(compare_inventory(family, &family_hits));
+        violations.extend(compare_inventory(
+            family,
+            &family_hits,
+            origin_positions(&family.name),
+        ));
     }
     Ok(violations)
 }
 
-fn compare_inventory(family: &Family, hits: &[String]) -> Vec<String> {
+/// The PR1 population positions. The editable TOML inventory may only shrink
+/// from this fixed origin list; adding a new public string position requires
+/// an explicit guard change.
+const POPULATION_ORIGIN_POSITIONS: &[&str] = &[
+    "fsl-analyze/src/analyze/document.rs::enum::UniverseRefusal::variant::Incomplete::population (field)",
+    "fsl-analyze/src/analyze/document.rs::struct::AmbiguousSourcePopulation::population (field)",
+    "fsl-analyze/src/analyze/document.rs::struct::ReferenceSelection::population (field)",
+    "fsl-replay/src/model_check/replay/native_wire.rs::impl::NativeProtocolPrefixView::method::recording_reference::population (parameter)",
+    "fsl-replay/src/outcome.rs::struct::DocumentObjectLocus::population (field)",
+    "fsl-replay/src/protocol_analysis/native_prefix.rs::impl::ProducerNativeProtocolPrefixView::method::recording_reference::population (parameter)",
+    "fsl-replay/src/refinement_query.rs::impl::RefinementUniverse::method::for_population::population (parameter)",
+    "fsl-replay/src/spine/clause.rs::enum::ClauseArgumentValue::variant::Reference::population (field)",
+    "fsl-replay/src/spine/clause/temporal.rs::struct::OverObject::population (field)",
+    "fsl-replay/src/spine/native_result/wire/locus.rs::struct::DocumentObject::population (field)",
+    "fsl-replay/src/spine/request.rs::struct::ObjectReferenceWire::population (field)",
+    "fsl-replay/src/spine/request.rs::struct::TemporalObjectWire::population (field)",
+    "fsl-replay/src/target.rs::struct::ReplayOverBinding::population (field)",
+    "fsl-bench/src/world.rs::struct::Model::population (field)",
+    "fsl-eval/src/temporal/evidence/request.rs::struct::EvidenceRef::population (field)",
+    "fsl-eval/src/value/expression/causes.rs::struct::OnlyNotOneCause::population (field)",
+    "fsl-qualification/src/matrix.rs::struct::MonitorInput::population (field)",
+    "fsl-semantics/src/check/refinement.rs::enum::RefinementCause::variant::PopulationBound::population (field)",
+];
+
+fn origin_positions(family: &str) -> &'static [&'static str] {
+    match family {
+        "population" => POPULATION_ORIGIN_POSITIONS,
+        _ => &[],
+    }
+}
+
+fn compare_inventory(family: &Family, hits: &[String], origin: &[&str]) -> Vec<String> {
     let expected: std::collections::BTreeSet<_> = family
         .remaining
         .iter()
         .chain(family.excluded.iter())
-        .filter_map(inventory_path)
+        .filter_map(|entry| inventory_path(entry.as_str()))
         .collect();
+    let origin: std::collections::BTreeSet<_> =
+        origin.iter().map(|site| (*site).to_owned()).collect();
     let actual: std::collections::BTreeSet<_> = hits.iter().cloned().collect();
     let mut violations = Vec::new();
+    for site in expected.difference(&origin) {
+        violations.push(format!(
+            "{} inventory adds a position beyond its origin: {site}",
+            family.name
+        ));
+    }
     for site in actual.difference(&expected) {
         violations.push(format!(
             "{} family has an unlisted string position: {site}",
@@ -307,6 +350,11 @@ pub fn run(workspace: &Path) -> Result<Outcome> {
 mod tests {
     use super::{compare_inventory, Family, PublicPositions};
     use syn::visit::Visit;
+
+    const TEST_ORIGIN: &[&str] = &[
+        "replay.rs::Replay::population (field)",
+        "fixture.rs::Fixture::population (field)",
+    ];
 
     #[test]
     fn rejects_public_string_population_parameter() {
@@ -429,14 +477,14 @@ mod tests {
             "replay.rs::Replay::population (field)".to_owned(),
             "fixture.rs::Fixture::population (field)".to_owned(),
         ];
-        assert!(compare_inventory(&family, &hits).is_empty());
+        assert!(compare_inventory(&family, &hits, TEST_ORIGIN).is_empty());
     }
 
     #[test]
     fn rejects_unlisted_inventory_hits() {
         let family = inventory_family();
         let hits = ["new.rs::New::population (field)".to_owned()];
-        let errors = compare_inventory(&family, &hits);
+        let errors = compare_inventory(&family, &hits, TEST_ORIGIN);
         assert_eq!(errors.len(), 3); // one new hit and two stale entries
         assert!(errors
             .iter()
@@ -447,9 +495,26 @@ mod tests {
     fn rejects_stale_inventory_hits() {
         let family = inventory_family();
         let hits = ["replay.rs::Replay::population (field)".to_owned()];
-        let errors = compare_inventory(&family, &hits);
+        let errors = compare_inventory(&family, &hits, TEST_ORIGIN);
         assert_eq!(errors.len(), 1);
         assert!(errors[0].contains("inventory entry is stale"));
+    }
+
+    #[test]
+    fn rejects_added_inventory_rows() {
+        let mut family = inventory_family();
+        family
+            .remaining
+            .push("new.rs::New::population (field) | newly approved identity".into());
+        let hits = [
+            "replay.rs::Replay::population (field)".to_owned(),
+            "fixture.rs::Fixture::population (field)".to_owned(),
+            "new.rs::New::population (field)".to_owned(),
+        ];
+
+        let errors = compare_inventory(&family, &hits, TEST_ORIGIN);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("inventory adds a position beyond its origin"));
     }
 
     #[test]

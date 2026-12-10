@@ -30,10 +30,10 @@ use filament_exact::{
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::OperationClauseKind;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, AdmittedValueOrigins, Observation, SelfKind,
 };
-use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::population::{decide_frame, FrameDecision, FrameObject, FrameStop};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StateObjects};
 use ix_trace_rs::implements;

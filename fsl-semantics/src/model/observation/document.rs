@@ -3509,7 +3509,10 @@ fn collect_references(raw: &SnapshotValue, into: &mut Vec<(String, String)>) {
     while let Some(form) = pending.pop() {
         match form {
             RawForm::Reference(reference) => {
-                into.push((reference.population.as_str().to_owned(), reference.key.clone()));
+                into.push((
+                    reference.population.as_str().to_owned(),
+                    reference.key.clone(),
+                ));
             }
             RawForm::Present(inner) => pending.push(inner.form()),
             // Pushed last-first, so the first item walks first.
@@ -3555,7 +3558,10 @@ fn collect_object_references(
         match (form, &value_type) {
             (RawForm::Reference(reference), ValueType::Reference(target)) => {
                 if !crate::model::clock_reference::is_clock_type(target) {
-                    into.push((reference.population.as_str().to_owned(), reference.key.clone()));
+                    into.push((
+                        reference.population.as_str().to_owned(),
+                        reference.key.clone(),
+                    ));
                 }
             }
             (RawForm::Present(inner), ValueType::Option(payload)) => {

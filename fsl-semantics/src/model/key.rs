@@ -70,6 +70,12 @@ impl PopulationKey {
     }
 }
 
+impl std::fmt::Display for PopulationKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 /// The structural key of a model declaration node: the declaring package's
 /// identity, the path `[tag, form, node]` (the IR node string is one opaque
 /// segment, never split or hashed) and ordinal 0.
@@ -633,6 +639,7 @@ mod population_key_tests {
         let a = PopulationKey::decode("a".to_owned());
         let b = PopulationKey::decode("b".to_owned());
         assert!(a < b);
+        assert_eq!(a.to_string(), "a");
         assert_eq!(serde_json::to_vec(&a).unwrap(), br#""a""#);
 
         let mut map = BTreeMap::new();

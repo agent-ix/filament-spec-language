@@ -308,7 +308,6 @@ pub use call_site::{
     CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
     ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
 };
-pub use fsl_foundation::ident::PopulationRef;
 pub use certificate::closed_form::check::{
     check_closed_form, CertificateRefusal, ClaimTriple, ClosedFormResult,
 };
@@ -374,6 +373,7 @@ pub use certificate::zone_certificate::{
     ZoneCertificateWireError, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
+pub use fsl_foundation::ident::PopulationRef;
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_semantics::check::wire_id::{structural_key, WireGraph, WireIdError};
 // FR-491: the state-clause evaluation entry and its typed result, at the root

@@ -1830,7 +1830,7 @@ fn structure_identity<'t>(
                 RawForm::Absent => done.push(intern(interner, vec![b'a'])),
                 RawForm::Reference(reference) => {
                     let mut bytes = vec![b'r'];
-        text(&mut bytes, reference.population.as_str());
+                    text(&mut bytes, reference.population.as_str());
                     text(&mut bytes, &reference.key);
                     done.push(intern(interner, bytes));
                 }
@@ -4555,11 +4555,7 @@ fn admit_pre_call(
     let usage = input.invocation_usage.merged_with(input.pre.usage);
     let self_population = input
         .self_object
-        .and_then(|object| {
-            admitted
-                .environment
-                .population_node(&object.population)
-        })
+        .and_then(|object| admitted.environment.population_node(&object.population))
         .cloned();
     let observation = Observation {
         identity: input.pre.identity,
@@ -4659,12 +4655,7 @@ fn admit_operation(
         .call
         .self_object
         .as_ref()
-        .and_then(|object| {
-            admitted
-                .pre
-                .environment
-                .population_node(&object.population)
-        })
+        .and_then(|object| admitted.pre.environment.population_node(&object.population))
         .cloned();
     let usage = admitted.usage();
     let pre = Observation {
@@ -5010,12 +5001,7 @@ pub fn admit_frame_invocation<'a, 't>(
         .call
         .self_object
         .as_ref()
-        .and_then(|object| {
-            admitted
-                .pre
-                .environment
-                .population_node(&object.population)
-        })
+        .and_then(|object| admitted.pre.environment.population_node(&object.population))
         .cloned();
     let usage = admitted.usage();
     let operation_contract = OperationContractObservations {

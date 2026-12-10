@@ -16,10 +16,10 @@ use super::super::helpers::{
 };
 use super::super::{AdmissionFailure, ObservationPreparationError};
 use crate::model::clock_reference::DeclaredClockPlaces;
+use crate::model::footprint::FootprintBudget;
+use crate::model::key::PopulationKey;
 use crate::model::normalize::ObjectUniverse;
 use crate::model::object_environment::ObjectEnvironment;
-use crate::model::key::PopulationKey;
-use crate::model::footprint::FootprintBudget;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::object_closure::ObjectClosure;
@@ -462,10 +462,12 @@ impl<B: DiagnosticPreparationBudget + FootprintBudget + ?Sized> Provision for Ca
         ObjectEnvironment::new_with_budget(closure, self.budget)
             .and_then(|environment| environment.with_extents_with_budget(extents, self.budget))
             .and_then(|environment| {
-                environment.with_population_sizes_with_budget(key_population_map(sizes), self.budget)
+                environment
+                    .with_population_sizes_with_budget(key_population_map(sizes), self.budget)
             })
             .and_then(|environment| {
-                environment.with_population_members_with_budget(key_population_map(members), self.budget)
+                environment
+                    .with_population_members_with_budget(key_population_map(members), self.budget)
             })
             .and_then(|environment| {
                 environment.with_population_completeness_with_budget(

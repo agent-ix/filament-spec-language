@@ -2168,9 +2168,10 @@ fn admit_population(
 ) -> Result<(), ArgumentStop> {
     use fsl_semantics::model::population::AdmissionOutcome;
     use ArgumentStop::Undecodable;
-    let population_key =
-        fsl_semantics::model::key::PopulationKey::decode(name.to_owned());
-    let node = environment.population_node(&population_key).ok_or(Undecodable)?;
+    let population_key = fsl_semantics::model::key::PopulationKey::decode(name.to_owned());
+    let node = environment
+        .population_node(&population_key)
+        .ok_or(Undecodable)?;
     let provenance = environment.population_provenance(node).ok_or(Undecodable)?;
     let declaration = provenance.declaration();
     let model = compiled
