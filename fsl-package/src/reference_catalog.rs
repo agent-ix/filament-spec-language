@@ -414,8 +414,16 @@ fn insert_declaration<'a>(
         return Err(ReferenceCatalogError::ForeignModel);
     };
     if node.ordinal != 0
-        || !text_equal(tag, "model", budget)?
-        || !text_equal(form, "object_type", budget)?
+        || !text_equal(
+            tag,
+            filament_contract_model::CheckedNodeTag::Model.as_wire(),
+            budget,
+        )?
+        || !text_equal(
+            form,
+            filament_contract_model::ModelForm::ObjectType.as_wire(),
+            budget,
+        )?
         || !text_equal(&node.package, &key.package, budget)?
         || !text_equal(original, &key.node, budget)?
         || !text_equal(&row.selected_document, &key.package, budget)?

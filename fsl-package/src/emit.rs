@@ -6529,6 +6529,9 @@ fn checked_occurrence_role(
     })
 }
 
+/// The producer's own mapping from an origin role to the wire role (ADR-044:
+/// the producer calls no `from_wire`).
+#[ix_trace_rs::string_edge]
 fn producer_occurrence_role(origin: &Origin) -> Option<CheckedOccurrenceRole> {
     match origin.role().as_str() {
         "declaration" => Some(CheckedOccurrenceRole::Declaration),

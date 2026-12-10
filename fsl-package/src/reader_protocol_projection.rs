@@ -1380,6 +1380,12 @@ fn is_equality_identity(identity: &str) -> bool {
     )
 }
 
+/// Whether an equality operation identity is the `ne` one.
+#[ix_trace_rs::string_edge]
+fn is_not_equal(identity: Option<&str>) -> bool {
+    identity.is_some_and(|identity| identity.ends_with(".ne"))
+}
+
 /// The refusal FR-390 reports: the first by [`UnsupportedView::order`], never
 /// the walk order that found it.
 fn first_refusal(
@@ -5035,7 +5041,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         // owner before its new shallow reference; this does not qualify
         // allocator recovery of the remaining original owned Clone paths.
         let equality = CheckedEquality::from_admitted_decision(decision);
-        let operator = if identity.is_some_and(|identity| identity.ends_with(".ne")) {
+        let operator = if is_not_equal(identity) {
             EqualityOperator::NotEqual
         } else {
             EqualityOperator::Equal
