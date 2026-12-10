@@ -160,7 +160,7 @@ impl TemporalClauseFacts {
 
     /// The nominal dimension and unit nodes of the `duration` window of the
     /// aggregate at formula arena index `index`, its dependency closure.
-    pub fn window_nominal_nodes(&self, index: usize) -> &[TimeNominalNode] {
+    pub(crate) fn window_nominal_nodes(&self, index: usize) -> &[TimeNominalNode] {
         self.window_nominal_nodes
             .get(&index)
             .map_or(&[], Vec::as_slice)

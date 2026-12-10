@@ -15,7 +15,6 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use ix_trace_rs::implements;
 
-use crate::check::SourceCheckedGraph;
 use crate::model::state::StateModel;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::observation::Observation;
@@ -23,7 +22,14 @@ use filament_checked::model::operation::OperationDeclaration;
 use filament_checked::node::NodeKind;
 use filament_checked::CheckedNode;
 
+mod observation;
 mod read_node;
+
+pub use observation::admit_location_match_with_work;
+pub(crate) use observation::{
+    location_equal_with_work, observation_of_read_with_work, observed_reads,
+    observed_reads_with_budget, observations_of,
+};
 
 pub use read_node::{
     derive_constraint_reads_over, derive_guard_reads_over, derive_node_reads_over,
@@ -35,6 +41,25 @@ pub use read_node::{
     derive_footprint_over_selecting_with_budget, derive_selected_footprint_over_with_budget,
 };
 pub use read_node::{pre_observed_locations_with_budget, PreReadLocations};
+
+/// Checked source data needed by the model-owned footprint derivation.
+/// Implementations remain in the checking layer, which owns checked graphs.
+pub trait FootprintGraph {
+    /// The type environment used to check the graph.
+    fn footprint_types(&self) -> &TypeEnvironment;
+    /// The checked state clauses in source order.
+    fn footprint_state_clauses(&self) -> &[CheckedStateClause];
+    /// The body of a checked function by its stable index.
+    fn footprint_function_body(&self, index: usize) -> Option<CheckedNode<'_>>;
+    /// The dispatched bodies and preconditions linked to this application.
+    fn footprint_dispatch_functions(&self, application: CheckedNode<'_>) -> Option<Vec<usize>>;
+    /// The same dispatch lookup with the original caller's work admission.
+    fn footprint_dispatch_functions_with_budget(
+        &self,
+        application: CheckedNode<'_>,
+        budget: &mut dyn FootprintBudget,
+    ) -> Result<Option<Vec<usize>>, FootprintDerivationError>;
+}
 
 /// The populations each created reference literal of a subject names, by the
 /// literal's object type and identity.
@@ -169,24 +194,44 @@ pub enum FootprintDerivationError {
 }
 
 /// Borrows the actual caller adapter. It owns no allowance or counters.
-pub(super) struct FootprintAdmission<'budget> {
+pub(crate) struct FootprintAdmission<'budget> {
     budget: std::cell::RefCell<&'budget mut dyn FootprintBudget>,
 }
 
 impl<'budget> FootprintAdmission<'budget> {
     #[implements("FR-226-AC-13")]
-    pub(super) fn new(budget: &'budget mut dyn FootprintBudget) -> Self {
+    pub(crate) fn new(budget: &'budget mut dyn FootprintBudget) -> Self {
         Self {
             budget: std::cell::RefCell::new(budget),
         }
     }
 
+    pub(crate) fn into_budget(self) -> &'budget mut dyn FootprintBudget {
+        self.budget.into_inner()
+    }
+
     #[implements("FR-226-AC-13")]
-    pub(super) fn work(&self, units: usize) -> Result<(), FootprintDerivationError> {
+    pub(crate) fn work(&self, units: usize) -> Result<(), FootprintDerivationError> {
         let units = u64::try_from(units).map_err(|_| FootprintDerivationError::SizeOverflow)?;
+        self.visit(units)
+    }
+
+    pub(crate) fn visit(&self, units: u64) -> Result<(), FootprintDerivationError> {
         self.budget
             .borrow_mut()
             .work(units)
+            .map_err(|_| FootprintDerivationError::Denied)
+    }
+
+    pub(crate) fn admit_node_comparisons(
+        &self,
+        left: &NodeKey,
+        right: &NodeKey,
+        count: usize,
+    ) -> Result<(), FootprintDerivationError> {
+        self.budget
+            .borrow_mut()
+            .admit_node_comparisons(left, right, count)
             .map_err(|_| FootprintDerivationError::Denied)
     }
 
@@ -199,7 +244,7 @@ impl<'budget> FootprintAdmission<'budget> {
     }
 
     #[implements("FR-226-AC-13")]
-    pub(super) fn push<T>(
+    pub(crate) fn push<T>(
         &self,
         values: &mut Vec<T>,
         value: T,
@@ -278,7 +323,7 @@ impl<'budget> FootprintAdmission<'budget> {
 /// [`FootprintRefusal::Unresolved`] when the model does not declare a type
 /// the derivation needs.
 pub fn derive_footprint(
-    graph: &SourceCheckedGraph,
+    graph: &dyn FootprintGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -305,7 +350,7 @@ pub fn derive_footprint(
 ///
 /// As [`derive_footprint`].
 pub fn derive_selected_footprint(
-    graph: &SourceCheckedGraph,
+    graph: &dyn FootprintGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -333,7 +378,7 @@ pub fn derive_selected_footprint(
     reason = "the plain variant's arguments plus the subject-bound literals and the population selector"
 )]
 pub fn derive_selected_footprint_with_reference_literals(
-    graph: &SourceCheckedGraph,
+    graph: &dyn FootprintGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -343,8 +388,8 @@ pub fn derive_selected_footprint_with_reference_literals(
     select: &dyn Fn(NodeKey) -> bool,
 ) -> Result<SymbolicFootprint, FootprintRefusal> {
     derive_from(
-        graph.scope().types(),
-        graph.state_clauses(),
+        graph.footprint_types(),
+        graph.footprint_state_clauses(),
         model,
         Some(graph),
         Some(reference_literals),
@@ -364,7 +409,7 @@ pub fn derive_selected_footprint_with_reference_literals(
 /// back to the call's receiver or arguments. Reads in call arguments remain in
 /// the caller's checked body.
 pub fn derive_attempt_footprint_fallback(
-    graph: &SourceCheckedGraph,
+    graph: &dyn FootprintGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -391,7 +436,7 @@ pub fn derive_attempt_footprint_fallback(
     reason = "the plain variant's arguments plus the subject-bound literals and the population selector"
 )]
 pub fn derive_attempt_footprint_fallback_with_reference_literals(
-    graph: &SourceCheckedGraph,
+    graph: &dyn FootprintGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -402,7 +447,7 @@ pub fn derive_attempt_footprint_fallback_with_reference_literals(
 ) -> Result<SymbolicFootprint, FootprintRefusal> {
     let derivation = Derivation {
         reader: Reader::for_graph_with_reference_literals(graph, model, reference_literals)?,
-        clauses: source_clauses(graph.state_clauses())?,
+        clauses: source_clauses(graph.footprint_state_clauses())?,
         receiver_type,
         declaring,
         operation,
@@ -456,7 +501,7 @@ pub(crate) fn derive_from(
     types: &TypeEnvironment,
     clauses: &[CheckedStateClause],
     model: &StateModel,
-    graph: Option<&SourceCheckedGraph>,
+    graph: Option<&dyn FootprintGraph>,
     reference_literals: Option<&ReferenceLiterals>,
     operation: Operation<'_>,
     select: &dyn Fn(NodeKey) -> bool,
@@ -515,7 +560,7 @@ trait FootprintProvision {
     fn dispatch<'a, N: ReadNode<'a>>(
         &self,
         node: N,
-        graph: Option<&'a SourceCheckedGraph>,
+        graph: Option<&'a dyn FootprintGraph>,
     ) -> Result<Option<Vec<usize>>, Self::Error>;
 
     fn population_order(
@@ -576,7 +621,7 @@ impl FootprintProvision for LegacyFootprint {
     fn dispatch<'a, N: ReadNode<'a>>(
         &self,
         node: N,
-        graph: Option<&'a SourceCheckedGraph>,
+        graph: Option<&'a dyn FootprintGraph>,
     ) -> Result<Option<Vec<usize>>, Self::Error> {
         Ok(node.dispatch_functions(graph))
     }
@@ -675,7 +720,7 @@ impl FootprintProvision for FootprintAdmission<'_> {
     fn dispatch<'a, N: ReadNode<'a>>(
         &self,
         node: N,
-        graph: Option<&'a SourceCheckedGraph>,
+        graph: Option<&'a dyn FootprintGraph>,
     ) -> Result<Option<Vec<usize>>, Self::Error> {
         node.dispatch_functions_with_budget(graph, &mut **self.budget.borrow_mut())
     }
@@ -922,7 +967,7 @@ fn parameter_target_using<'value, E>(
 /// when the model does not declare a type the derivation needs.
 #[implements("FR-156-AC-6")]
 pub fn derive_atom_reads(
-    graph: &SourceCheckedGraph,
+    graph: &dyn FootprintGraph,
     model: &StateModel,
     over: &(String, ValueType),
     condition: CheckedNode<'_>,
@@ -953,7 +998,7 @@ pub fn derive_atom_reads(
 /// As [`derive_atom_reads`].
 #[implements("FR-337-AC-14")]
 pub fn derive_guard_reads(
-    graph: &SourceCheckedGraph,
+    graph: &dyn FootprintGraph,
     model: &StateModel,
     parameters: &[(String, ValueType)],
     condition: CheckedNode<'_>,
@@ -999,7 +1044,7 @@ pub fn derive_guard_reads(
 /// As [`derive_atom_reads`].
 #[implements("FR-216-AC-6")]
 pub fn derive_slot_reads(
-    graph: &SourceCheckedGraph,
+    graph: &dyn FootprintGraph,
     model: &StateModel,
     name: &str,
     parameters: &[(String, ValueType)],
@@ -1037,7 +1082,7 @@ pub fn derive_slot_reads(
 /// As [`derive_atom_reads`].
 #[implements("FR-216-AC-5")]
 pub fn derive_node_reads(
-    graph: &SourceCheckedGraph,
+    graph: &dyn FootprintGraph,
     model: &StateModel,
     name: &str,
     parameters: &[(String, ValueType)],
@@ -1075,7 +1120,7 @@ pub fn derive_node_reads(
 /// As [`derive_atom_reads`].
 #[implements("FR-940-AC-6")]
 pub fn derive_constraint_reads(
-    graph: &SourceCheckedGraph,
+    graph: &dyn FootprintGraph,
     model: &StateModel,
     clause: &CheckedStateClause,
 ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
@@ -1197,7 +1242,7 @@ impl<'c> BodyScope<'c> {
         let mut work = |units| admission.visit(units);
         let found = match (self.observed, location) {
             (Observed::Clause(observations), Some(location)) => {
-                super::observation::observation_of_read_with_work(
+                observation_of_read_with_work(
                     observations,
                     location,
                     &mut work,
@@ -1218,7 +1263,7 @@ struct Reader<'a> {
     types: &'a TypeEnvironment,
     model: &'a StateModel,
     populations: Vec<PopulationTypes<'a>>,
-    graph: Option<&'a SourceCheckedGraph>,
+    graph: Option<&'a dyn FootprintGraph>,
     reference_literals: Option<&'a ReferenceLiterals>,
 }
 
@@ -1236,7 +1281,7 @@ impl<'a> Reader<'a> {
     fn over(
         types: &'a TypeEnvironment,
         model: &'a StateModel,
-        graph: Option<&'a SourceCheckedGraph>,
+        graph: Option<&'a dyn FootprintGraph>,
         reference_literals: Option<&'a ReferenceLiterals>,
     ) -> Result<Self, FootprintRefusal> {
         Self::over_using(types, model, graph, reference_literals, &LegacyFootprint)
@@ -1245,7 +1290,7 @@ impl<'a> Reader<'a> {
     fn over_using<P: FootprintProvision>(
         types: &'a TypeEnvironment,
         model: &'a StateModel,
-        graph: Option<&'a SourceCheckedGraph>,
+        graph: Option<&'a dyn FootprintGraph>,
         reference_literals: Option<&'a ReferenceLiterals>,
         provision: &P,
     ) -> Result<Self, P::Error> {
@@ -1259,11 +1304,11 @@ impl<'a> Reader<'a> {
     }
 
     fn for_graph(
-        graph: &'a SourceCheckedGraph,
+        graph: &'a dyn FootprintGraph,
         model: &'a StateModel,
     ) -> Result<Self, FootprintRefusal> {
         Ok(Self {
-            types: graph.scope().types(),
+            types: graph.footprint_types(),
             model,
             populations: populations(model)?,
             graph: Some(graph),
@@ -1272,12 +1317,12 @@ impl<'a> Reader<'a> {
     }
 
     fn for_graph_with_reference_literals(
-        graph: &'a SourceCheckedGraph,
+        graph: &'a dyn FootprintGraph,
         model: &'a StateModel,
         reference_literals: &'a ReferenceLiterals,
     ) -> Result<Self, FootprintRefusal> {
         Ok(Self {
-            types: graph.scope().types(),
+            types: graph.footprint_types(),
             model,
             populations: populations(model)?,
             graph: Some(graph),
@@ -2544,7 +2589,7 @@ fn select_with_budget(
 )]
 #[implements("FR-155-AC-2", "FR-155-AC-4", "FR-226-AC-13")]
 pub fn derive_selected_footprint_with_budget<'source>(
-    graph: &'source SourceCheckedGraph,
+    graph: &'source dyn FootprintGraph,
     model: &'source StateModel,
     fields: &BTreeMap<DeclarationKey, std::sync::Arc<Vec<crate::model::state::StateField>>>,
     operation: PackageOperation<'source>,
@@ -2574,7 +2619,7 @@ pub fn derive_selected_footprint_with_budget<'source>(
 )]
 #[implements("FR-155-AC-2", "FR-155-AC-4", "FR-226-AC-13")]
 pub fn derive_footprint_selecting_with_budget<'source>(
-    graph: &'source SourceCheckedGraph,
+    graph: &'source dyn FootprintGraph,
     model: &'source StateModel,
     fields: &BTreeMap<DeclarationKey, std::sync::Arc<Vec<crate::model::state::StateField>>>,
     operation: PackageOperation<'source>,
@@ -2584,13 +2629,13 @@ pub fn derive_footprint_selecting_with_budget<'source>(
 ) -> Result<SymbolicFootprint, FootprintDerivationError> {
     let admission = FootprintAdmission::new(budget);
     let reader = Reader::over_using(
-        graph.scope().types(),
+        graph.footprint_types(),
         model,
         Some(graph),
         Some(reference_literals),
         &admission,
     )?;
-    let clauses = source_clauses_using(graph.state_clauses(), &admission)?;
+    let clauses = source_clauses_using(graph.footprint_state_clauses(), &admission)?;
     let PackageOperation {
         receiver_type,
         declaring,
@@ -2862,7 +2907,289 @@ fn descendants_using<'a, N: ReadNode<'a>, E>(
 }
 
 #[cfg(test)]
-mod funded_population_tests;
+mod funded_population_tests {
+    use super::*;
+    use filament_exact::{
+        Cancel, Charge, ChargePoint, Integer, IntegerDecimalBudget, ReservationDenied, ScalarLimits,
+    };
+    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticUsage};
+    use fsl_foundation::Setting;
+    use ix_trace_rs::trace;
+
+    /// A native semantic-IR model with deliberately unsorted population rows.
+    /// Its ordinary StateModel output is the independent ordering oracle.
+    fn model() -> StateModel {
+        let mut document: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../examples/config-version/model.semantic-ir.json"
+        ))
+        .expect("real native semantic-IR fixture");
+        let rows = document["populations"]
+            .as_array_mut()
+            .expect("native populations");
+        let later = serde_json::from_str(
+            &serde_json::to_string(&rows[0])
+                .unwrap()
+                .replace("config_history", "z_history"),
+        )
+        .unwrap();
+        rows.insert(0, later);
+        let bytes = serde_json::to_vec(&document).unwrap();
+        let packages = crate::test_package_input([bytes.as_slice()]).unwrap();
+        let (selection, document) = crate::model::intake::admit(
+            "example/config-version",
+            &packages,
+            fsl_foundation::IntakeLimits::default(),
+        )
+        .unwrap();
+        let package = crate::model::intake::read_domain_package(selection, &document).unwrap();
+        let limits = crate::model::accounting::ModelNormalizationLimits::default();
+        let crate::model::normalize::NormalizeOutcome::Completed(view) =
+            crate::model::normalize::normalize(&package, limits)
+        else {
+            panic!("real model fixture normalizes");
+        };
+        let types = crate::check::model_type_environment("M", &view).unwrap();
+        StateModel::from_views([view], &types, limits)
+    }
+
+    fn limits(work: u64) -> ScalarLimits {
+        ScalarLimits {
+            integer_bits: 64,
+            decimal_digits: 64,
+            scale_expansion: 64,
+            text_input_bytes: 64,
+            text_scalars: 64,
+            normalized_scalars: 64,
+            unit_edges: 64,
+            value_occurrences: 64,
+            work_units: work,
+            result_units: 64,
+            projection_bytes: 1_000_000,
+        }
+    }
+
+    /// Borrows this test's actual request owner; no synthetic success meter.
+    struct Admission<'owner> {
+        owner: &'owner DiagnosticBudget,
+        first: Option<BudgetStop>,
+    }
+
+    impl Admission<'_> {
+        fn admitted(&mut self, result: Result<(), BudgetStop>) -> Result<(), ReservationDenied> {
+            if self.first.is_some() {
+                return Err(ReservationDenied);
+            }
+            match result {
+                Ok(()) => Ok(()),
+                Err(stop) => {
+                    self.first = Some(stop);
+                    Err(ReservationDenied)
+                }
+            }
+        }
+    }
+
+    impl filament_exact::Reservation for Admission<'_> {
+        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+            if self.first.is_some() {
+                return Err(ReservationDenied);
+            }
+            let result = self
+                .owner
+                .retain(u64::try_from(bytes).expect("native fixture length fits u64"));
+            self.admitted(result)
+        }
+    }
+
+    impl IntegerDecimalBudget for Admission<'_> {
+        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+            if self.first.is_some() {
+                return Err(ReservationDenied);
+            }
+            let result = self
+                .owner
+                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)));
+            self.admitted(result)
+        }
+    }
+
+    impl FootprintBudget for Admission<'_> {
+        fn admit_node_comparisons(
+            &mut self,
+            _left: &NodeKey,
+            _right: &NodeKey,
+            _count: usize,
+        ) -> Result<(), ReservationDenied> {
+            unreachable!("population metadata uses actual declaration text, not opaque nodes")
+        }
+    }
+
+    fn collect<'model>(
+        model: &'model StateModel,
+        retained: u64,
+        work: u64,
+    ) -> (
+        Result<Vec<PopulationTypes<'model>>, FootprintDerivationError>,
+        DiagnosticUsage,
+        Option<BudgetStop>,
+    ) {
+        let request = Cancel::new();
+        let owner = DiagnosticBudget::new(retained, limits(work), &request);
+        let mut admission = Admission {
+            owner: &owner,
+            first: None,
+        };
+        let result = populations_with_budget(model, &FootprintAdmission::new(&mut admission));
+        (result, owner.usage(), admission.first)
+    }
+
+    fn assert_owner_rows(model: &StateModel, actual: &[PopulationTypes<'_>]) {
+        let expected = model.populations();
+        assert_eq!(actual.len(), expected.len());
+        for (actual, expected) in actual.iter().zip(&expected) {
+            assert_eq!(actual.key, &expected.key);
+            assert_eq!(actual.members.len(), expected.member_types.len());
+            for (actual, expected) in actual.members.iter().zip(&expected.member_types) {
+                let owner = model
+                    .type_identity_with_work(expected, &mut |_| Ok::<(), ()>(()))
+                    .unwrap()
+                    .unwrap();
+                assert!(std::ptr::eq(*actual, owner));
+            }
+            let mut borrowed_original = false;
+            model
+                .try_for_each_population_with_work(&mut |_| Ok::<(), ()>(()), &mut |key, _, _| {
+                    borrowed_original |= std::ptr::eq(actual.key, key);
+                    Ok(())
+                })
+                .unwrap();
+            assert!(
+                borrowed_original,
+                "reader keeps the original admitted declaration"
+            );
+        }
+    }
+
+    /// Metadata component control, not complete producer/H acceptance.
+    #[trace("FR-226-AC-13", "FR-155-AC-7")]
+    #[test]
+    fn population_metadata_retains_original_ids_and_ordinary_order_at_exact_storage_bound() {
+        let model = model();
+        let (result, usage, stopped) = collect(&model, 1_000_000, 1_000_000);
+        let actual = result.expect("sufficient real diagnostic owner");
+        assert!(stopped.is_none());
+        assert_owner_rows(&model, &actual);
+        assert!(actual[0].key.node.ends_with("/config_history"));
+        assert!(actual[1].key.node.ends_with("/z_history"));
+        assert!(usage.retained_bytes > 0);
+        for bound in [
+            0,
+            usage.retained_bytes - 1,
+            usage.retained_bytes,
+            usage.retained_bytes + 1,
+        ] {
+            let (result, used, stopped) = collect(&model, bound, 1_000_000);
+            if bound < usage.retained_bytes {
+                assert!(matches!(result, Err(FootprintDerivationError::Denied)));
+                let Some(BudgetStop::Limit(stop)) = stopped else {
+                    panic!("original retained-byte stop");
+                };
+                assert_eq!(stop.setting(), Setting::AnalysisRetainedBytes);
+                assert_eq!(stop.configured_bound(), bound);
+                assert!(used.retained_bytes <= bound);
+            } else {
+                assert_owner_rows(
+                    &model,
+                    &result.expect("exact storage admits native metadata"),
+                );
+                assert!(stopped.is_none());
+                assert_eq!(used, usage);
+            }
+        }
+    }
+
+    /// Work is independently bounded on the same native metadata derivation.
+    #[trace("FR-226-AC-13", "FR-155-AC-7")]
+    #[test]
+    fn population_metadata_work_denial_preserves_the_original_owner_record() {
+        let model = model();
+        let (_, usage, _) = collect(&model, 1_000_000, 1_000_000);
+        assert!(usage.work_units > 0);
+        for bound in [
+            0,
+            usage.work_units - 1,
+            usage.work_units,
+            usage.work_units + 1,
+        ] {
+            let (result, used, stopped) = collect(&model, 1_000_000, bound);
+            if bound < usage.work_units {
+                assert!(matches!(result, Err(FootprintDerivationError::Denied)));
+                let Some(BudgetStop::Accounting(original)) = stopped else {
+                    panic!("original native work denial");
+                };
+                assert_eq!(original.limit, bound);
+                assert!(used.work_units <= bound);
+            } else {
+                assert_owner_rows(&model, &result.expect("exact work admits native metadata"));
+                assert!(stopped.is_none());
+                assert_eq!(used, usage);
+            }
+        }
+    }
+    /// Native expression-location equality is checked independently from its
+    /// old Ord implementation, including distinct but equal parent chains.
+    #[trace("FR-226-AC-13", "FR-155-AC-5")]
+    #[test]
+    fn native_observation_location_lookup_is_funded_without_path_materialization() {
+        use filament_semantic_value::location::ExpressionOwner;
+        let owner = || ExpressionOwner::StateClause {
+            clause: "step/post".repeat(8),
+            index: 7,
+        };
+        let left = Location::at(owner(), &[4, 2, 9, 1]);
+        let equal = Location::at(owner(), &[4, 2, 9, 1]);
+        let unequal = Location::at(owner(), &[4, 2, 8, 1]);
+        assert!(!left.shares_chain_with(&equal));
+        let run = |right: &Location, bound| {
+            let request = Cancel::new();
+            let budget = DiagnosticBudget::new(1_000_000, limits(bound), &request);
+            let mut admission = Admission {
+                owner: &budget,
+                first: None,
+            };
+            let result =
+                location_equal_with_work(&left, right, &mut |units| {
+                    admission.work(units)
+                });
+            (result, budget.usage(), admission.first)
+        };
+        let (actual, usage, stopped) = run(&equal, 1_000_000);
+        assert_eq!(actual, Ok(left == equal));
+        assert!(stopped.is_none());
+        assert!(usage.work_units > 0);
+        assert_eq!(run(&unequal, 1_000_000).0, Ok(left == unequal));
+        for bound in [
+            0,
+            usage.work_units - 1,
+            usage.work_units,
+            usage.work_units + 1,
+        ] {
+            let (result, used, stopped) = run(&equal, bound);
+            if bound < usage.work_units {
+                assert!(result.is_err());
+                let Some(BudgetStop::Accounting(original)) = stopped else {
+                    panic!("original native diagnostic work denial");
+                };
+                assert_eq!(original.limit, bound);
+                assert!(used.work_units <= bound);
+            } else {
+                assert_eq!(result, Ok(true));
+                assert!(stopped.is_none());
+                assert_eq!(used, usage);
+            }
+        }
+    }
+}
 
 /// FR-356-AC-9, FR-356-AC-11, TC-902: the callee-body walks of the footprint
 /// derivation keep the native stack constant. The old recursive bodies stay
@@ -2970,11 +3297,11 @@ mod stack_safe {
                 .into_iter()
         }
 
-        fn callee(self, _graph: Option<&'a SourceCheckedGraph>, function: usize) -> Option<Self> {
+        fn callee(self, _graph: Option<&'a dyn FootprintGraph>, function: usize) -> Option<Self> {
             self.arena.bodies.get(function).map(|root| self.at(*root))
         }
 
-        fn dispatch_functions(self, _graph: Option<&'a SourceCheckedGraph>) -> Option<Vec<usize>> {
+        fn dispatch_functions(self, _graph: Option<&'a dyn FootprintGraph>) -> Option<Vec<usize>> {
             match self.kind() {
                 NodeKind::Dispatch { table, .. } => self.arena.tables.get(*table).cloned(),
                 _ => None,

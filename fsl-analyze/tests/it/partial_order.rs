@@ -31,7 +31,7 @@ use fsl_replay::{
     ResultLabel, SettlementBasis, TerminalValue,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
-use fsl_semantics::check::footprint::{FootprintObject, SymbolicLocation};
+use fsl_semantics::model::footprint::{FootprintObject, SymbolicLocation};
 use ix_trace_rs::trace;
 
 use crate::por_world::{self, gate, gate_state, gate_with, ring, ring_state, Fixture, Guard};

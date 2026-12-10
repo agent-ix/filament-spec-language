@@ -116,7 +116,7 @@ impl IntegerDecimalBudget for Admission<'_> {
         )
     }
 }
-impl fsl_semantics::source::footprint::FootprintBudget for Admission<'_> {
+impl fsl_semantics::model::footprint::FootprintBudget for Admission<'_> {
     fn admit_node_comparisons(
         &mut self,
         _: &filament_exact::NodeKey,

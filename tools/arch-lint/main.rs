@@ -943,7 +943,7 @@ mod tests {
         write(root, "fsl-replay/src/lib.rs", "pub fn run() {}\n");
         write(
             root,
-            "fsl-semantics/src/value/model_query.rs",
+            "fsl-semantics/src/model/model_query.rs",
             "fn f() {\n    filament_checked::construct::term(k);\n    filament_checked::construct::term(d);\n}\n",
         );
 
@@ -963,8 +963,8 @@ mod tests {
         };
         assert!(line_of("T12-A").ends_with("pass --cg to give it a tree to scan"));
         assert!(line_of("T12-G").ends_with(": FAIL"), "{report}");
-        assert!(report.contains("model_query.rs:2 (module value::model_query, fn f)"));
-        assert!(report.contains("model_query.rs:3 (module value::model_query, fn f)"));
+        assert!(report.contains("model_query.rs:2 (module model::model_query, fn f)"));
+        assert!(report.contains("model_query.rs:3 (module model::model_query, fn f)"));
         assert!(report.ends_with("missing input: pass --cg to evaluate every rule"));
 
         // `--fsl-only`: the same tree is no usage error. T12-A is skipped,

@@ -18,14 +18,14 @@ use ix_trace_rs::implements;
 
 use super::claim::{EventDraft, MeasureDraft, ProbFormDraft};
 use super::{ClaimDraft, ProbabilisticModelDraft, RewardDraft};
-use crate::check::node_path;
+use crate::check::source_facts::ClaimFacts;
 use crate::model::key::declaring_node_key;
+use crate::value::node_path;
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::probabilistic::{
     CheckedDelay, CheckedProbabilisticClaim, CheckedProbabilisticModel, CheckedRandomParameter,
     ProbScheduler,
 };
-use crate::check::source_facts::ClaimFacts;
 use filament_checked::model::task::Workload;
 
 mod owned_operations;

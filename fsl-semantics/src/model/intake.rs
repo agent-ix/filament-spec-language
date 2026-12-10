@@ -6749,7 +6749,9 @@ fn resolve_clock_reference_types(
             snapshot.iter().find(|record| record.key() == key)
         });
         if matches!(resolved, Some((ValueTypeRef::Clock, 0))) {
-            alias.target = ValueTypeRef::Resolved(Box::new(crate::check::clock_reference_type()));
+            alias.target = ValueTypeRef::Resolved(Box::new(
+                crate::model::clock_reference::clock_reference_type(),
+            ));
         } else {
             refusals.push(
                 NodeCtx::new(definition, format!("$.types[{position}]")).malformed_in(

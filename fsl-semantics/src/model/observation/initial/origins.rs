@@ -17,7 +17,7 @@ use crate::model::observation::{
     fault, AdmissionFailure, Observation, ObservationPreparationError,
 };
 use crate::model::state::{ModelState, StateField, StateModel};
-use crate::source::footprint::FootprintBudget;
+use crate::model::footprint::FootprintBudget;
 
 type Row = (NodeKey, String, FieldRef, ReferenceOrigins);
 

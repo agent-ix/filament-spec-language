@@ -46,7 +46,7 @@ fn funded_diagnostic_visitation_keeps_canonical_order_and_first_denial() {
             self.finish(result)
         }
     }
-    impl crate::check::footprint::FootprintBudget for Admission<'_> {
+    impl crate::model::footprint::FootprintBudget for Admission<'_> {
         fn admit_node_comparisons(
             &mut self,
             left: &NodeKey,

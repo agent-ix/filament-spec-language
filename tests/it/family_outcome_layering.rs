@@ -36,7 +36,7 @@ const CAUSE_TYPES: [&str; 4] = [
 /// The modules ordered below the `check` core (ADR-011 §6.1, §6.2): layer 1
 /// `fsl-cst`, layer 2 `fsl-forms`, and the layer-3 `semantic_value`, `model`
 /// and `library` modules, plus the layer-3 `value` modules that sit beside the
-/// evaluator (`value::model_query`) and the type environment
+/// evaluator (`model::model_query`) and the type environment
 /// (`value::environment_stage`). The layer-SV crate `filament-semantic-value` is
 /// its own repository and is not scanned here.
 const BELOW_CORE: [&str; 9] = [

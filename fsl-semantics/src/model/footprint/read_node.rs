@@ -13,10 +13,9 @@ use ix_trace_rs::implements;
 
 use super::{
     constraint_reads_of, BodyScope, Derivation, DerivationClause, FootprintAdmission,
-    FootprintBudget, FootprintDerivationError, FootprintObject, FootprintProvision,
-    FootprintRefusal, Observed, Reader, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
+    FootprintBudget, FootprintDerivationError, FootprintGraph, FootprintObject, FootprintRefusal,
+    Observed, Reader, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
 };
-use crate::check::SourceCheckedGraph;
 use crate::model::state::StateModel;
 use filament_checked::model::observation::Observation;
 use filament_checked::node::NodeKind;
@@ -58,17 +57,17 @@ pub trait ReadNode<'a>: Copy + 'a {
     /// The visitor's first refusal, before any later operand is visited.
     #[implements("FR-155-AC-2", "FR-226-AC-13")]
     fn try_for_each_child<E>(self, child: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E> {
-        crate::check::node_walk::try_for_each_node_child(self.kind(), &mut |id| child(self.at(id)))
+        self.children().try_for_each(child)
     }
 
     /// The body of function `function` that a call at this node calls: out
     /// of `graph` for a checked body, out of the projection for a package
     /// node, which ignores `graph`.
-    fn callee(self, graph: Option<&'a SourceCheckedGraph>, function: usize) -> Option<Self>;
+    fn callee(self, graph: Option<&'a dyn FootprintGraph>, function: usize) -> Option<Self>;
 
     /// The possible function bodies and precondition clauses for this
     /// dispatched call, or `None` when this node source has no linked table.
-    fn dispatch_functions(self, _graph: Option<&'a SourceCheckedGraph>) -> Option<Vec<usize>> {
+    fn dispatch_functions(self, _graph: Option<&'a dyn FootprintGraph>) -> Option<Vec<usize>> {
         None
     }
 
@@ -79,7 +78,7 @@ pub trait ReadNode<'a>: Copy + 'a {
     /// Original caller denial or actual allocation/size failure.
     fn dispatch_functions_with_budget(
         self,
-        _graph: Option<&'a SourceCheckedGraph>,
+        _graph: Option<&'a dyn FootprintGraph>,
         _budget: &mut dyn FootprintBudget,
     ) -> Result<Option<Vec<usize>>, FootprintDerivationError> {
         Ok(None)
@@ -112,26 +111,16 @@ impl<'a> ReadNode<'a> for CheckedNode<'a> {
         CheckedNode::children_iter(self)
     }
 
-    fn callee(self, graph: Option<&'a SourceCheckedGraph>, function: usize) -> Option<Self> {
-        graph?.function_state(function).map(|state| state.body())
+    fn callee(self, graph: Option<&'a dyn FootprintGraph>, function: usize) -> Option<Self> {
+        graph?.footprint_function_body(function)
     }
 
-    fn dispatch_functions(self, graph: Option<&'a SourceCheckedGraph>) -> Option<Vec<usize>> {
-        let graph = graph?;
-        let application = graph.node_key(self)?.clone();
-        let decision = graph
-            .dispatch_producer_decisions()
-            .get(&(application, self.location().clone()))?;
-        let mut functions = BTreeSet::new();
-        for (_, candidate) in decision.table.entries() {
-            functions.insert(candidate.body());
-            functions.extend(candidate.precondition_clauses().iter().copied());
-        }
-        Some(functions.into_iter().collect())
+    fn dispatch_functions(self, graph: Option<&'a dyn FootprintGraph>) -> Option<Vec<usize>> {
+        graph?.footprint_dispatch_functions(self)
     }
     fn dispatch_functions_with_budget(
         self,
-        graph: Option<&'a SourceCheckedGraph>,
+        graph: Option<&'a dyn FootprintGraph>,
         budget: &mut dyn FootprintBudget,
     ) -> Result<Option<Vec<usize>>, FootprintDerivationError> {
         let admission = FootprintAdmission::new(budget);
@@ -139,67 +128,8 @@ impl<'a> ReadNode<'a> for CheckedNode<'a> {
         let Some(graph) = graph else {
             return Ok(None);
         };
-        admission.work(1)?;
-        let Some(application) = graph.node_key(self) else {
-            return Ok(None);
-        };
-        // Traverse the existing immutable owner table. Native equality is
-        // retained, and no temporary NodeKey/ExpressionLocation is cloned.
-        for ((candidate, location), decision) in graph.dispatch_producer_decisions() {
-            admission.work(1)?;
-            admission
-                .budget
-                .borrow_mut()
-                .admit_node_comparisons(application, candidate, 1)
-                .map_err(|_| FootprintDerivationError::Denied)?;
-            if candidate != application {
-                continue;
-            }
-            if !crate::check::observation::location_equal_with_work(
-                location,
-                self.location(),
-                &mut |units| admission.visit(units),
-            )? {
-                continue;
-            }
-            let mut functions = Vec::new();
-            for (_, candidate) in decision.table.entries() {
-                admission.work(1)?;
-                insert_function(&mut functions, candidate.body(), &admission)?;
-                for function in candidate.precondition_clauses() {
-                    admission.work(1)?;
-                    insert_function(&mut functions, *function, &admission)?;
-                }
-            }
-            return Ok(Some(functions));
-        }
-        Ok(None)
+        graph.footprint_dispatch_functions_with_budget(self, admission.into_budget())
     }
-}
-
-/// Same sorted unique native function indices as the original BTreeSet,
-/// using only fallible admitted list growth and scalar comparisons.
-fn insert_function(
-    functions: &mut Vec<usize>,
-    function: usize,
-    admission: &FootprintAdmission<'_>,
-) -> Result<(), FootprintDerivationError> {
-    let mut at = functions.len();
-    for (index, candidate) in functions.iter().enumerate() {
-        admission.work(1)?;
-        match candidate.cmp(&function) {
-            std::cmp::Ordering::Equal => return Ok(()),
-            std::cmp::Ordering::Greater => {
-                at = index;
-                break;
-            }
-            std::cmp::Ordering::Less => {}
-        }
-    }
-    admission.work(functions.len() - at)?;
-    admission.push(functions, function)?;
-    functions[at..].rotate_right(1);
-    Ok(())
 }
 
 /// Borrow one real native parameter name/type from existing clause metadata.
@@ -246,11 +176,7 @@ impl PreReadLocations for BTreeSet<Location> {
     ) -> Result<bool, FootprintDerivationError> {
         for candidate in self {
             work(1)?;
-            if crate::check::observation::location_equal_with_work(
-                candidate,
-                location,
-                &mut |units| work(units),
-            )? {
+            if super::location_equal_with_work(candidate, location, &mut |units| work(units))? {
                 return Ok(true);
             }
         }
@@ -268,11 +194,7 @@ impl PreReadLocations for Vec<&Location> {
     ) -> Result<bool, FootprintDerivationError> {
         for candidate in self {
             work(1)?;
-            if crate::check::observation::location_equal_with_work(
-                candidate,
-                location,
-                &mut |units| work(units),
-            )? {
+            if super::location_equal_with_work(candidate, location, &mut |units| work(units))? {
                 return Ok(true);
             }
         }
@@ -499,7 +421,7 @@ pub fn pre_observed_locations<'a, N: ReadNode<'a>>(
     clause: Observation,
     roots: usize,
 ) -> BTreeSet<Location> {
-    crate::check::observation::observed_reads(root, clause, roots)
+    super::observed_reads(root, clause, roots)
         .into_iter()
         .filter(|(_, observation)| *observation == Observation::Pre)
         .filter_map(|(node, _)| node.location().cloned())
@@ -532,7 +454,7 @@ pub fn reference_literals_of<'a, N: ReadNode<'a>>(root: N) -> Vec<(EffectiveId, 
 pub fn derive_node_reads_over_with_budget<'node, N: ReadNode<'node>>(
     types: &'node TypeEnvironment,
     model: &'node StateModel,
-    graph: Option<&'node SourceCheckedGraph>,
+    graph: Option<&'node dyn FootprintGraph>,
     name: &str,
     parameters: &[(&str, &ValueType)],
     receivers: &[usize],
@@ -682,8 +604,7 @@ pub fn pre_observed_locations_with_budget<'node, N: ReadNode<'node>>(
     roots: usize,
     budget: &mut dyn FootprintBudget,
 ) -> Result<Vec<&'node Location>, FootprintDerivationError> {
-    let observed =
-        crate::check::observation::observed_reads_with_budget(root, clause, roots, budget)?;
+    let observed = super::observed_reads_with_budget(root, clause, roots, budget)?;
     let admission = FootprintAdmission::new(budget);
     let mut found = Vec::new();
     for (node, observation) in observed {

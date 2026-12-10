@@ -133,7 +133,7 @@ impl HyperClauseFacts {
 
     /// The span of each quantifier's written fairness constraints, one per
     /// member of its fairness set.
-    pub fn fairness_spans(&self) -> &[Vec<Span>] {
+    pub(crate) fn fairness_spans(&self) -> &[Vec<Span>] {
         &self.fairness_spans
     }
 }

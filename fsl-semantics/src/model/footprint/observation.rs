@@ -24,7 +24,7 @@ use std::convert::Infallible;
 use std::marker::PhantomData;
 use std::ops::ControlFlow;
 
-use super::footprint::ReadNode;
+use super::ReadNode;
 use filament_checked::model::observation::Observation;
 use filament_checked::node::Slot;
 use filament_checked::CheckedNode;
@@ -132,9 +132,9 @@ pub(crate) fn observed_reads_with_budget<'node, N: ReadNode<'node>>(
     root: N,
     clause: Observation,
     roots: usize,
-    budget: &mut dyn super::footprint::FootprintBudget,
-) -> Result<Vec<(N, Observation)>, super::footprint::FootprintDerivationError> {
-    let admission = super::footprint::FootprintAdmission::new(budget);
+    budget: &mut dyn super::FootprintBudget,
+) -> Result<Vec<(N, Observation)>, super::FootprintDerivationError> {
+    let admission = super::FootprintAdmission::new(budget);
     let provision = PaidObservation(&admission);
     let mut walk = Walk {
         roots,
@@ -224,11 +224,9 @@ impl ObservationProvision for LegacyObservation {
     }
 }
 
-struct PaidObservation<'admission, 'budget>(
-    &'admission super::footprint::FootprintAdmission<'budget>,
-);
+struct PaidObservation<'admission, 'budget>(&'admission super::FootprintAdmission<'budget>);
 impl ObservationProvision for PaidObservation<'_, '_> {
-    type Error = super::footprint::FootprintDerivationError;
+    type Error = super::FootprintDerivationError;
     fn work(&self, units: usize) -> Result<(), Self::Error> {
         self.0.work(units)
     }
@@ -306,18 +304,18 @@ impl ObservationProvision for PaidObservation<'_, '_> {
 /// the real owner may still stop this allocator step through its work hook.
 /// Native allocator failure remains the toolkit's original typed refusal.
 struct ObservationReservation<'admission, 'budget> {
-    admission: &'admission super::footprint::FootprintAdmission<'budget>,
+    admission: &'admission super::FootprintAdmission<'budget>,
 }
 impl filament_walk::Reservation for ObservationReservation<'_, '_> {
     fn reserve(&mut self, _bytes: usize) -> Result<(), filament_walk::Denied> {
         self.admission.work(1).map_err(|_| filament_walk::Denied)
     }
 }
-fn walk_refusal(original: filament_walk::Refusal) -> super::footprint::FootprintDerivationError {
+fn walk_refusal(original: filament_walk::Refusal) -> super::FootprintDerivationError {
     match original {
-        filament_walk::Refusal::Denied { .. } => super::footprint::FootprintDerivationError::Denied,
+        filament_walk::Refusal::Denied { .. } => super::FootprintDerivationError::Denied,
         filament_walk::Refusal::Allocation { requested } => {
-            super::footprint::FootprintDerivationError::Allocation { requested }
+            super::FootprintDerivationError::Allocation { requested }
         }
     }
 }

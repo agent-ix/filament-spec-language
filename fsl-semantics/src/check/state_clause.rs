@@ -21,7 +21,7 @@
 use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
 use filament_checked::model::operation::ClauseOperation;
-use filament_checked::model::population::PopulationDomain;
+use crate::model::state::PopulationDomain;
 use filament_checked::node::{AuthoredBound, NodeKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,7 +36,6 @@ use super::check::{bind_parameters, Signatures, StateContext, Typer};
 use super::claims::{wire, RequirementRecord};
 use super::facts::{CheckedFacts, Definedness};
 use super::lowering::{AdmittedModel, LoweredClause};
-use super::observation::observations_of;
 use super::references::{body_objects, ModelReferences};
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::Scope;
@@ -45,6 +44,7 @@ use crate::family::{
     FamilyContract, Requirements,
 };
 use crate::model::domain_package::DomainPackageRecord;
+use crate::model::footprint::observations_of;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::dispatch::DispatchTable;
@@ -575,25 +575,16 @@ pub(crate) fn population_of(
     object: EffectiveId,
     types: &TypeEnvironment,
 ) -> Result<Option<PopulationDomain>, Vec<DeclarationKey>> {
-    let mut package_roots = BTreeSet::new();
-    let found: Vec<(usize, &DeclarationKey, EffectiveId, Option<&AuthoredBound>)> = models
+    let tables: Vec<_> = models
         .iter()
-        .filter(|model| package_roots.insert(model.selection().identity.as_str()))
-        .flat_map(|model| model.populations_of(object.clone(), |sub, sup| types.conforms(sub, sup)))
+        .map(|model| {
+            (
+                model.declaration_table(),
+                model.authored_population_bounds(),
+            )
+        })
         .collect();
-    match found.as_slice() {
-        [] => Ok(None),
-        // The domain names the population's own covering member type, not
-        // `object` (SR-736 FND-010): `Sub` and `ConfigVersion` clauses over
-        // `config_history` key the same `PopulationDomain`.
-        [(ordinal, _, member, bound)] => Ok(Some(filament_checked::construct::population_domain(member.clone(), *ordinal, bound.map(|bound| bound.maximum)))),
-        many => {
-            let mut keys: Vec<DeclarationKey> =
-                many.iter().map(|(_, key, _, _)| (*key).clone()).collect();
-            keys.sort();
-            Err(keys)
-        }
-    }
+    crate::model::state::population_of(&tables, object, types)
 }
 
 /// Every population whose member type overlaps `object` by subtyping, in
@@ -605,22 +596,16 @@ pub(crate) fn populations_overlapping(
     object: EffectiveId,
     types: &TypeEnvironment,
 ) -> Vec<PopulationDomain> {
-    let mut package_roots = BTreeSet::new();
-    let mut found: Vec<(&DeclarationKey, PopulationDomain)> = models
+    let tables: Vec<_> = models
         .iter()
-        .filter(|model| package_roots.insert(model.selection().identity.as_str()))
-        .flat_map(|model| {
-            model.populations_overlapping(object.clone(), |sub, sup| types.conforms(sub, sup))
-        })
-        .map(|(ordinal, key, member, bound)| {
+        .map(|model| {
             (
-                key,
-                filament_checked::construct::population_domain(member, ordinal, bound.map(|bound| bound.maximum)),
+                model.declaration_table(),
+                model.authored_population_bounds(),
             )
         })
         .collect();
-    found.sort_by_key(|(key, _)| *key);
-    found.into_iter().map(|(_, domain)| domain).collect()
+    crate::model::state::populations_overlapping(&tables, object, types)
 }
 
 /// The object a reachability `node` walks, when it is one: a field edge's
@@ -1030,14 +1015,21 @@ fn check_clause_typed(
         .iter()
         .flat_map(|claim| &claim.populations)
         .filter(|domain| domain.maximum().is_some() && !named_only.contains(*domain))
-        .filter_map(|domain| walked_bound(input.models, domain.object().clone(), input.scope.types()))
+        .filter_map(|domain| {
+            walked_bound(input.models, domain.object().clone(), input.scope.types())
+        })
         .chain(named_bounds)
         .collect();
     bounds.sort_by(|left, right| left.label.cmp(&right.label));
     bounds.dedup();
     let population_types = claims
         .iter()
-        .flat_map(|claim| claim.populations.iter().map(|domain| domain.object().clone()))
+        .flat_map(|claim| {
+            claim
+                .populations
+                .iter()
+                .map(|domain| domain.object().clone())
+        })
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
