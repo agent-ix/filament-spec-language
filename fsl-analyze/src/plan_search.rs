@@ -10,10 +10,8 @@
 //! hands the caller-evaluated goal, objective and policy rules to the
 //! [`PlanRules`] it is given. Every reported plan is replayed natively
 //! ([`replay`]). The checked-package implementation of [`PlanRules`] is
-//! [`fsl_replay::plan_certificate::CheckedPlanReader`]. The certificate
-//! checking algorithm remains here pending the D-9 move to `fsl-replay` under
-//! QSL-4411; it remains a named exception and must not be described as a core
-//! checker.
+//! [`fsl_replay::plan_certificate::CheckedPlanReader`]. It dispatches each
+//! written certificate through the independent replay checker.
 
 pub mod certificate;
 mod distribution;
@@ -30,6 +28,7 @@ use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use ix_trace_rs::implements;
 
+pub use certificate::CheckedPackagePlanCertificateChecker;
 pub use certificate::{Certificate, CertificateKind, CertificateOutcome, CertificateRule};
 
 pub use fsl_replay::plan_certificate::{
@@ -112,7 +111,7 @@ pub enum PlanStatus {
 #[derive(Debug)]
 pub enum PlanStopCause {
     /// An original native failure prevented the next evaluation or model state.
-    NativeFailure(PlanSearchError),
+    NativeFailure(Box<PlanSearchError>),
     /// The requested policy set contains a policy with no admitted instance.
     Inconclusive(Box<fsl_replay::InconclusiveCause>),
     /// A planner limit or an evaluation-meter counter denied a charge.
@@ -157,7 +156,7 @@ pub enum PlanStopCause {
         state: Vec<u8>,
     },
     /// A family-specific semantic result stopped an evaluation.
-    FamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original semantic cause retained in its native conjunction table.
     RetainedFamilySemanticIncomplete(RetainedPlanSemanticIncomplete),
     /// The evaluation meter denied a funded semantic-incomplete projection.
@@ -170,16 +169,8 @@ impl PlanStopCause {
     pub(crate) fn from_family_incomplete(
         cause: fsl_foundation::semantic_incomplete::SemanticIncomplete,
     ) -> Self {
-        Self::FamilySemanticIncomplete(cause)
+        Self::FamilySemanticIncomplete(Box::new(cause))
     }
-}
-
-/// Map the shared clause outcome into this route's family-incomplete stop.
-#[implements("FR-090-AC-27")]
-pub(crate) fn family_incomplete_stop(
-    outcome: fsl_eval::simulation::model::ClauseOutcome,
-) -> Option<PlanStopCause> {
-    outcome.into_family_incomplete(PlanStopCause::from_family_incomplete)
 }
 
 /// Retain the producer's original semantic-incomplete outcome unchanged.
@@ -286,6 +277,20 @@ pub struct PlanSearchRequest<'r> {
     pub fault: Option<&'r PlanFault>,
 }
 
+/// The rank-3 dispatch boundary from the certificate writer to an independent
+/// checker. Production callers use [`CheckedPackagePlanCertificateChecker`];
+/// test-only implementations must be selected explicitly.
+pub trait PlanCertificateChecker {
+    /// Check a moved, neutral transport produced by the certificate writer.
+    fn check(
+        &mut self,
+        transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
+        budget: Budget,
+        cancel: &Cancel,
+        plan_value: Option<&Rational>,
+    ) -> Result<CertificateOutcome, PlanStopCause>;
+}
+
 /// A plan search that could not produce a result.
 #[derive(Debug, thiserror::Error)]
 pub enum PlanSearchError {
@@ -294,7 +299,7 @@ pub enum PlanSearchError {
     Output(#[from] fsl_replay::CauseCodecError),
     /// The original native clause failed, retaining its request and point.
     #[error("native clause evaluation failed: {0:?}")]
-    NativeEvaluation(fsl_eval::simulation::model::ClauseOutcome),
+    NativeEvaluation(Box<fsl_eval::simulation::model::ClauseOutcome>),
     /// The original native failure retained in its conjunction table.
     #[error("native clause evaluation failed: {0:?}")]
     RetainedNativeEvaluation(SharedClauseOutcome),
@@ -312,7 +317,10 @@ pub enum PlanSearchError {
     TransitionKey,
     /// Native expansion broke an invariant of the model system.
     #[error("native model expansion failed: {}/{}", .0.cause.code(), .0.cause.cause())]
-    Expansion(ExpansionStop),
+    Expansion(Box<ExpansionStop>),
+    /// The independent checker could not read the checked-package request.
+    #[error("plan certificate checker input failed: {0}")]
+    CertificateCheckerInput(String),
     /// A reported plan failed native replay: a method failure naming the
     /// first failing step (FSpec FR-650, exit 30).
     #[error("plan replay failed at step {step}: `{operation}` is not enabled there")]
@@ -328,11 +336,25 @@ pub enum PlanSearchError {
     /// An evaluation the replay asked for was stopped by the meter or a
     /// cancellation. Never a method failure: the run settles `incomplete`.
     #[error("plan replay was stopped: {0:?}")]
-    RuleStopped(RuleStop),
+    RuleStopped(Box<RuleStop>),
     /// A plan passes through a state whose invariant cannot be decided: it
     /// is not admissible evidence, and the run settles `incomplete`.
     #[error("plan replay reached a state whose invariant `{0}` is undetermined")]
     InvariantUndetermined(String),
+}
+
+impl PlanSearchError {
+    fn expansion(stop: ExpansionStop) -> Self {
+        Self::Expansion(Box::new(stop))
+    }
+
+    fn native_evaluation(outcome: fsl_eval::simulation::model::ClauseOutcome) -> Self {
+        Self::NativeEvaluation(Box::new(outcome))
+    }
+
+    fn rule_stopped(stop: RuleStop) -> Self {
+        Self::RuleStopped(Box::new(stop))
+    }
 }
 
 /// A search node's identity (FSpec FR-801 "Search nodes").
@@ -403,9 +425,10 @@ pub(crate) struct Node<K> {
 }
 
 /// The search's internal state, shared with the certificate writer.
-pub(crate) struct Search<'s, 'a, R: PlanRules> {
+pub(crate) struct Search<'s, 'a, R: PlanRules, C: PlanCertificateChecker> {
     pub(crate) system: &'s ModelSystem<'a>,
     pub(crate) rules: &'s mut R,
+    pub(crate) checker: &'s mut C,
     pub(crate) request: PlanSearchRequest<'s>,
     pub(crate) kind: ObjectiveKind,
     pub(crate) dominance: bool,
@@ -494,7 +517,7 @@ impl From<RuleStop> for Stop {
 pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
         RuleStop::NativeConstruction(stop) => {
-            PlanStopCause::NativeFailure(PlanSearchError::Expansion(stop))
+            PlanStopCause::NativeFailure(Box::new(PlanSearchError::expansion(*stop)))
         }
         RuleStop::Accounting { counter, value } => PlanStopCause::LimitReached {
             limit: counter,
@@ -509,11 +532,70 @@ pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
                 .to_owned(),
         },
         RuleStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
-        RuleStop::FamilyIncomplete(cause) => PlanStopCause::from_family_incomplete(cause),
+        RuleStop::FamilyIncomplete(cause) => PlanStopCause::from_family_incomplete(*cause),
         RuleStop::RetainedFamilyIncomplete(source) => {
             PlanStopCause::RetainedFamilySemanticIncomplete(source)
         }
         RuleStop::MeterIncomplete(incomplete) => PlanStopCause::MeterIncomplete(incomplete),
+    }
+}
+
+fn checker_stop_cause(stop: fsl_replay::PlanCertificateCheckStop) -> PlanStopCause {
+    use fsl_replay::{PlanCertificateCheckFailure as Failure, PlanCertificateCheckStop as Stop};
+
+    match stop {
+        Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
+            Failure::Expansion(stop) => PlanSearchError::expansion(stop),
+            Failure::NativeEvaluation(outcome) => PlanSearchError::native_evaluation(*outcome),
+            Failure::RetainedNativeEvaluation(outcome) => {
+                PlanSearchError::RetainedNativeEvaluation(outcome)
+            }
+            Failure::CheckerInput(message) => PlanSearchError::CertificateCheckerInput(message),
+        })),
+        Stop::LimitReached {
+            limit,
+            value,
+            setting,
+        } => PlanStopCause::LimitReached {
+            limit,
+            value,
+            setting,
+        },
+        Stop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
+        Stop::ContractUndefined { clause, state } => {
+            PlanStopCause::ContractUndefined { clause, state }
+        }
+        Stop::InvariantUndetermined { invariant, state } => {
+            PlanStopCause::InvariantUndetermined { invariant, state }
+        }
+        Stop::FamilySemanticIncomplete(cause) => PlanStopCause::FamilySemanticIncomplete(cause),
+        Stop::RetainedFamilySemanticIncomplete(source) => {
+            match RetainedPlanSemanticIncomplete::new(source) {
+                Ok(retained) => PlanStopCause::RetainedFamilySemanticIncomplete(retained),
+                Err(source) => PlanStopCause::NativeFailure(Box::new(
+                    PlanSearchError::RetainedNativeEvaluation(source),
+                )),
+            }
+        }
+    }
+}
+
+fn certificate_outcome(outcome: fsl_replay::PlanCertificateOutcome) -> CertificateOutcome {
+    match outcome {
+        fsl_replay::PlanCertificateOutcome::Accepted => CertificateOutcome::Accepted,
+        fsl_replay::PlanCertificateOutcome::Rejected { rule, entry } => {
+            CertificateOutcome::Rejected {
+                rule: match rule {
+                    fsl_replay::PlanCertificateRule::Closure => CertificateRule::Closure,
+                    fsl_replay::PlanCertificateRule::Descent => CertificateRule::Descent,
+                    fsl_replay::PlanCertificateRule::Goal => CertificateRule::Goal,
+                    fsl_replay::PlanCertificateRule::Initial => CertificateRule::Initial,
+                    fsl_replay::PlanCertificateRule::Improvement => CertificateRule::Improvement,
+                    fsl_replay::PlanCertificateRule::GoalFree => CertificateRule::GoalFree,
+                },
+                entry,
+            }
+        }
     }
 }
 
@@ -530,12 +612,13 @@ impl From<PlanSearchError> for Stop {
 /// [`PlanSearchError`] for a model that cannot be searched and for a
 /// reported plan that fails native replay (a method failure).
 #[implements("FR-1012-AC-11")]
-pub fn search<R: PlanRules>(
+pub fn search<R: PlanRules, C: PlanCertificateChecker>(
     system: &ModelSystem<'_>,
     rules: &mut R,
+    checker: &mut C,
     request: PlanSearchRequest<'_>,
 ) -> Result<PlanResult, PlanSearchError> {
-    let initial = system.try_initial().map_err(PlanSearchError::Expansion)?;
+    let initial = system.try_initial().map_err(PlanSearchError::expansion)?;
     if initial.len() != 1 {
         return Err(PlanSearchError::InitialStates(initial.len()));
     }
@@ -577,6 +660,7 @@ pub fn search<R: PlanRules>(
         let mut search = Search {
             system,
             rules: &mut *rules,
+            checker: &mut *checker,
             request,
             budget: Budget::from_settings(&request.limits, system.meter_limits(), request.cancel),
             kind,
@@ -604,7 +688,7 @@ pub fn search<R: PlanRules>(
     }
 }
 
-impl<R: PlanRules> Search<'_, '_, R> {
+impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
     /// FSpec FR-801 "Charge order" step 5: grant one `limit` unit or deny.
     fn charge(&mut self, limit: PlanLimit) -> Result<(), Stop> {
         let count = match limit {
@@ -678,7 +762,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
         let Some(start) = self
             .system
             .try_initial()
-            .map_err(|stop| Stop::Error(PlanSearchError::Expansion(stop)))?
+            .map_err(|stop| Stop::Error(PlanSearchError::expansion(stop)))?
             .into_iter()
             .next()
         else {
@@ -1679,12 +1763,9 @@ impl<R: PlanRules> Search<'_, '_, R> {
         }
         let entries = written.entries();
         let goal_value = best.and_then(|index| self.nodes[index].goal.clone());
-        let outcome = match certificate::check(
-            self.system,
-            &mut *self.rules,
-            &written,
-            self.request.lengths,
-            self.request.limits,
+        let transport = certificate::transport(written, self.request.lengths, self.request.limits);
+        let outcome = match self.checker.check(
+            transport,
             self.budget.clone(),
             self.request.cancel,
             goal_value.as_ref(),
@@ -1739,7 +1820,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     certificate: Some(report),
                     certified: false,
                     explored: self.explored,
-                    cause: Some(stop_cause(stop)),
+                    cause: Some(stop_cause(*stop)),
                     negative_step: self.negative_step,
                 });
             }
@@ -1835,8 +1916,8 @@ fn expansion_stop(stop: ExpansionStop, system: &ModelSystem<'_>) -> Stop {
         }
         // A legacy native-model candidate ceiling is not a plan work unit.
         // Source search/replay/checking use the gated cursor instead.
-        Some(ExpansionLimit::MaxCandidates) => Stop::Error(PlanSearchError::Expansion(stop)),
-        None => Stop::Error(PlanSearchError::Expansion(stop)),
+        Some(ExpansionLimit::MaxCandidates) => Stop::Error(PlanSearchError::expansion(stop)),
+        None => Stop::Error(PlanSearchError::expansion(stop)),
     }
 }
 

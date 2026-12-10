@@ -41,7 +41,7 @@ use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
-use num_traits::One;
+use num_traits::{CheckedMul, One};
 
 use super::types::{
     Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanRules, PlanStep, PlanView,
@@ -372,7 +372,13 @@ impl<'a> CheckedPlanReader<'a> {
                 let body = if goal_reads_final_attributes {
                     synthesis.satisfies()
                 } else {
-                    synthesis.objective().expect("objective attribute read")
+                    synthesis
+                        .objective()
+                        .ok_or_else(|| PlanReaderError::UnsupportedForm {
+                            form: "final-attribute objective projection requires an objective"
+                                .to_owned(),
+                            location: synthesis.satisfies().root().location().clone(),
+                        })?
                 };
                 return Err(PlanReaderError::UnsupportedForm {
                     form: "ambiguous grammar-object state-field projection (requires exactly one stable grammar object)".to_owned(),
@@ -498,6 +504,12 @@ impl<'a> CheckedPlanReader<'a> {
             return Ok(None);
         };
         for (index, step) in prefix.steps.iter().enumerate() {
+            let Some(next_index) = index.checked_add(1) else {
+                return Ok(None);
+            };
+            let Some(next_state) = prefix.states.get(next_index) else {
+                return Ok(None);
+            };
             let Some((receiver, arguments)) = step.native_values() else {
                 return Ok(None);
             };
@@ -505,18 +517,12 @@ impl<'a> CheckedPlanReader<'a> {
                 return Ok(None);
             };
             let Some((_, reached)) = timed
-                .steps_for_candidate(
-                    &delayed,
-                    step.invocation(),
-                    receiver,
-                    arguments,
-                    &prefix.states[index + 1],
-                )
+                .steps_for_candidate(&delayed, step.invocation(), receiver, arguments, next_state)
                 .ok()
                 .and_then(|states| {
                     states.into_iter().find(|(candidate, reached)| {
-                        self.same_state(candidate.post(), &prefix.states[index + 1])
-                            && self.same_state(reached.discrete(), &prefix.states[index + 1])
+                        self.same_state(candidate.post(), next_state)
+                            && self.same_state(reached.discrete(), next_state)
                     })
                 })
             else {
@@ -676,11 +682,12 @@ impl<'a> CheckedPlanReader<'a> {
             .collect::<Option<Vec<_>>>()?;
         let mut steps = Vec::with_capacity(view.steps.len());
         for (position, step) in view.steps.iter().enumerate() {
+            let next_position = position.checked_add(1)?;
             steps.push(self.step_value(
                 step,
-                first + position,
+                first.checked_add(position)?,
                 states.get(position)?.clone(),
-                states.get(position + 1)?.clone(),
+                states.get(next_position)?.clone(),
             )?);
         }
         let steps = from_admitted(
@@ -1002,9 +1009,9 @@ impl<'a> CheckedPlanReader<'a> {
                 ) => Ok(Evaluated::Undefined),
                 filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Incomplete(cause),
-                ) => Err(RuleStop::FamilyIncomplete(
+                ) => Err(RuleStop::FamilyIncomplete(Box::new(
                     fsl_eval::semantic_incomplete::snapshot(cause),
-                )),
+                ))),
                 filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Refused(_),
                 ) => {
@@ -1070,7 +1077,7 @@ impl<'a> CheckedPlanReader<'a> {
                     })?),
             )?;
             values
-                .try_reserve_exact(needed - values.len())
+                .try_reserve_exact(extra)
                 .map_err(|_| RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
         }
         Ok(())
@@ -1088,7 +1095,10 @@ impl<'a> CheckedPlanReader<'a> {
             cache.push(policy);
             self.policy_cache = cache;
         }
-        Ok(self.policy_cache[index])
+        self.policy_cache
+            .get(index)
+            .copied()
+            .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
     }
 
     #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
@@ -1146,7 +1156,11 @@ impl<'a> CheckedPlanReader<'a> {
             let _ = self.has_empty_policy_instance()?;
         }
         let policy = self.compiled_policy(index)?;
-        let node = self.policies[index];
+        let node = self
+            .policies
+            .get(index)
+            .copied()
+            .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
         let policy_instances = self
             .policy_instances
             .as_ref()
@@ -1284,7 +1298,10 @@ impl<'a> CheckedPlanReader<'a> {
             Ok(MonitorStep::Continue(encoded))
         })();
         drop(letters);
-        self.policy_letters[index] = Some(prepared);
+        let Some(policy_letters) = self.policy_letters.get_mut(index) else {
+            return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
+        };
+        *policy_letters = Some(prepared);
         result
     }
 
@@ -1369,8 +1386,11 @@ impl<'a> CheckedPlanReader<'a> {
         let Some(body) = self.synthesis.objective() else {
             return Ok(Some(Value::Integer(Integer::one())));
         };
+        let Some(next_index) = index.checked_add(1) else {
+            return Ok(None);
+        };
         let (Some(states), Some(steps)) = (
-            plan.states.get(index..=index + 1),
+            plan.states.get(index..=next_index),
             plan.steps.get(index..=index),
         ) else {
             return Ok(None);
@@ -1451,7 +1471,10 @@ impl<'a> CheckedPlanReader<'a> {
                         .type_identity(&object.type_identity)
                         .is_some_and(|identity| types.conforms(identity, grammar.clone()))
                     {
-                        count += 1;
+                        let Some(next_count) = count.checked_add(1) else {
+                            return false;
+                        };
+                        count = next_count;
                     }
                 }
             }
@@ -1525,7 +1548,7 @@ fn least_delay(
     } else if lower.1 {
         (lower.0.clone(), lower.0.clone(), true)
     } else {
-        let denominator = grid_scale * 2;
+        let denominator = grid_scale.checked_mul(&BigInt::from(2_i64))?;
         let midpoint = Rational::new(Integer::from(1_i64), Integer::from_big(denominator)).ok()?;
         (lower.0.add(&midpoint), lower.0.clone(), false)
     };
@@ -1750,7 +1773,7 @@ impl PlanRules for CheckedPlanReader<'_> {
             filament_checked::model::temporal::TimeSourceKind::Dense => {
                 let current = self
                     .timed_state_of_prefix(prefix)
-                    .map_err(RuleStop::NativeConstruction)?;
+                    .map_err(|stop| RuleStop::NativeConstruction(Box::new(stop)))?;
                 let Some(current) = current else {
                     self.fault
                         .get_or_insert_with(|| "a timed plan prefix cannot be replayed".to_owned());
@@ -1852,7 +1875,12 @@ impl PlanRules for CheckedPlanReader<'_> {
         let mut policy_instances = Vec::new();
         let mut has_empty = false;
         for index in 0..self.policies.len() {
-            let over = self.policies[index].clause().over().1.clone();
+            let Some(policy) = self.policies.get(index).copied() else {
+                return Err(RuleStop::Cancelled(
+                    filament_exact::CancelCause::Requested,
+                ));
+            };
+            let over = policy.clause().over().1.clone();
             let instances = if matches!(over, ValueType::Reference(_)) {
                 let instances = self
                     .system

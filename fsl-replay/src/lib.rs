@@ -187,6 +187,12 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded"),
 ];
 pub mod plan_certificate;
+pub mod plan_certificate_transport;
+pub use certificate::plan::{
+    check_plan_certificate, PlanCertificateBinding, PlanCertificateCheckFailure,
+    PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome,
+    PlanCertificateRule,
+};
 pub mod planner;
 mod probability_certificate;
 mod probability_certificate_wire;
@@ -395,6 +401,7 @@ pub use composite::{
     VerifiedShadowResult,
 };
 pub use exact_probabilistic::ExactProbBuildIssue;
+pub use exact_probabilistic::ExactProbBuildRecord;
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{
@@ -484,7 +491,7 @@ pub use model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult, SmtMet
 pub use model_check::hyper_smt_query::{
     encode_hyper_query, HyperProductIdentity, HyperQuery, HyperQueryRequest,
 };
-pub use settle::exact_probabilistic::{settle_exact_prob_build_issue, ExactProbBuildRecord};
+pub use settle::exact_probabilistic::settle_exact_prob_build_issue;
 pub use spine::EmittedUnit;
 /// The SMT replay API for HP-2 products, kept together as the replay module's
 /// narrow downstream surface (FR-315).

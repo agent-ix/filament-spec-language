@@ -340,7 +340,7 @@ fn compare(
 ) -> Result<Ordering, SetupStop> {
     producers
         .with_metadata_admission(
-            |admission| -> Result<_, fsl_semantics::source::footprint::FootprintDerivationError> {
+            |admission| -> Result<_, fsl_semantics::model::footprint::FootprintDerivationError> {
                 crate::simulation::footprint::admit_object_comparisons(left, right, 1, admission)?;
                 Ok(left.cmp(right))
             },

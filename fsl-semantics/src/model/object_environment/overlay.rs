@@ -76,7 +76,7 @@ impl ObjectEnvironment {
         budget: &mut B,
     ) -> Result<Self, ObservationPreparationError>
     where
-        B: DiagnosticPreparationBudget + crate::source::footprint::FootprintBudget + ?Sized,
+        B: DiagnosticPreparationBudget + crate::model::footprint::FootprintBudget + ?Sized,
     {
         Ok(self.with_reference_origin_indices(base.with_delta_with_budget(rows, budget)?))
     }
@@ -115,7 +115,7 @@ impl ReferenceOriginIndices {
         budget: &mut B,
     ) -> Result<Self, ObservationPreparationError>
     where
-        B: DiagnosticPreparationBudget + crate::source::footprint::FootprintBudget + ?Sized,
+        B: DiagnosticPreparationBudget + crate::model::footprint::FootprintBudget + ?Sized,
     {
         let mut provision = Funded(budget);
         let (fields, delta) = delta_using(&self.fields, &self.delta, rows, &mut provision)?;
@@ -320,7 +320,7 @@ impl<B: IntegerDecimalBudget + ?Sized> Provision for Primitive<'_, B> {
 }
 
 struct Funded<'a, B: ?Sized>(&'a mut B);
-impl<B: DiagnosticPreparationBudget + crate::source::footprint::FootprintBudget + ?Sized> Provision
+impl<B: DiagnosticPreparationBudget + crate::model::footprint::FootprintBudget + ?Sized> Provision
     for Funded<'_, B>
 {
     type Error = ObservationPreparationError;

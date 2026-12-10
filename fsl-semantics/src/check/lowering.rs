@@ -118,12 +118,13 @@ pub(crate) use hyper::{
 };
 pub(crate) use model::ParentSlotFailure;
 pub(crate) use model::{
-    bound_origin, clock_type_identity, equivalence_origin, model_declaration_key, quantity_origin,
-    record_node_key, strictly_below, QuantityKind, SourceClockLayout, SourceClockPlace,
+    bound_origin, clock_type_identity, equivalence_origin, quantity_origin, strictly_below,
+    QuantityKind, SourceClockLayout, SourceClockPlace,
 };
+pub use crate::model::clock_reference::PlaceRow;
 pub use model::{
     clock_field_member_type, collection_kind, model_root_key, source_object_owner_chain,
-    AdmittedModel, ForeignView, ModelClause, PlaceRow, SelectedModelEnumDeclaration,
+    AdmittedModel, ForeignView, ModelClause, SelectedModelEnumDeclaration,
     SelectedModelEnumMember, SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload,
     SelectedOperationMember, SourceClockEntry, SourceClockMembers,
 };
@@ -801,7 +802,7 @@ impl SemanticGraph {
     pub(super) fn node_ref_with_budget(
         &self,
         key: &NodeKey,
-        budget: &mut (impl super::footprint::FootprintBudget + ?Sized),
+        budget: &mut (impl crate::model::footprint::FootprintBudget + ?Sized),
     ) -> Result<Option<&SemanticNode>, filament_exact::ReservationDenied> {
         budget.work(1)?;
         let mut keys = self.order.iter();
@@ -1324,9 +1325,11 @@ fn declaration_key(
     owner_model: Option<&NodeKey>,
     ordinal: u64,
 ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    let path =
-        super::node_path::owner_clause_path(names.iter().map(Identifier::as_str), owner_model)?;
-    super::node_path::node_key(package_name, path, ordinal)
+    let path = crate::value::node_path::owner_clause_path(
+        names.iter().map(Identifier::as_str),
+        owner_model,
+    )?;
+    crate::value::node_path::node_key(package_name, path, ordinal)
 }
 
 /// The declared structural key of a step-relation node, which is built

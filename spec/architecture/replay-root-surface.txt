@@ -3,6 +3,7 @@ mod canonical_atom
 mod contract_check
 mod outcome
 mod plan_certificate
+mod plan_certificate_transport
 mod planner
 mod protocol_analysis
 mod refinement
@@ -641,6 +642,12 @@ use ParityReason
 use ParseCounts
 use PathSegment
 use PhaseProbe
+use PlanCertificateBinding
+use PlanCertificateCheckFailure
+use PlanCertificateCheckRequest
+use PlanCertificateCheckStop
+use PlanCertificateOutcome
+use PlanCertificateRule
 use PlanId
 use PlanRootPremises
 use PlannerDeclaration
@@ -1130,6 +1137,7 @@ use check_hybrid_certificate
 use check_match_witness
 use check_model_relation_closure
 use check_package_hyper_closure
+use check_plan_certificate
 use check_probability_certificate
 use check_probability_certificate_package
 use check_probability_certificate_source

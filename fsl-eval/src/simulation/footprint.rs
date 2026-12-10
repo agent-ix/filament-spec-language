@@ -94,13 +94,13 @@ impl Location {
     /// checks without relying on a previous comparison's allowance.
     #[implements("FR-155-AC-1", "FR-226-AC-13")]
     pub(crate) fn admit_comparisons<
-        B: fsl_semantics::source::footprint::FootprintBudget + ?Sized,
+        B: fsl_semantics::model::footprint::FootprintBudget + ?Sized,
     >(
         &self,
         other: &Self,
         count: usize,
         budget: &mut B,
-    ) -> Result<(), fsl_semantics::source::footprint::FootprintDerivationError> {
+    ) -> Result<(), fsl_semantics::model::footprint::FootprintDerivationError> {
         if count == 0 {
             return Ok(());
         }
@@ -191,12 +191,12 @@ impl Location {
 /// Work on fixed discriminants and the actual initialized text lengths.
 /// Overflow is a typed size failure, never an invented budget denial.
 #[implements("FR-226-AC-13")]
-fn comparison_work<B: fsl_semantics::source::footprint::FootprintBudget + ?Sized>(
+fn comparison_work<B: fsl_semantics::model::footprint::FootprintBudget + ?Sized>(
     budget: &mut B,
     units: usize,
     count: usize,
-) -> Result<(), fsl_semantics::source::footprint::FootprintDerivationError> {
-    use fsl_semantics::source::footprint::FootprintDerivationError;
+) -> Result<(), fsl_semantics::model::footprint::FootprintDerivationError> {
+    use fsl_semantics::model::footprint::FootprintDerivationError;
     let work = units
         .checked_mul(count)
         .and_then(|n| u64::try_from(n).ok())
@@ -207,21 +207,21 @@ fn comparison_work<B: fsl_semantics::source::footprint::FootprintBudget + ?Sized
 }
 
 #[implements("FR-226-AC-13")]
-fn comparison_text<B: fsl_semantics::source::footprint::FootprintBudget + ?Sized>(
+fn comparison_text<B: fsl_semantics::model::footprint::FootprintBudget + ?Sized>(
     budget: &mut B,
     text: &str,
     count: usize,
-) -> Result<(), fsl_semantics::source::footprint::FootprintDerivationError> {
+) -> Result<(), fsl_semantics::model::footprint::FootprintDerivationError> {
     comparison_work(budget, 1, count)?;
     comparison_work(budget, text.len(), count)
 }
 
 #[implements("FR-226-AC-13")]
-fn comparison_path<B: fsl_semantics::source::footprint::FootprintBudget + ?Sized>(
+fn comparison_path<B: fsl_semantics::model::footprint::FootprintBudget + ?Sized>(
     budget: &mut B,
     path: &crate::simulation::protocol::ThreadPath,
     count: usize,
-) -> Result<(), fsl_semantics::source::footprint::FootprintDerivationError> {
+) -> Result<(), fsl_semantics::model::footprint::FootprintDerivationError> {
     use crate::simulation::protocol::PathStep;
     comparison_work(budget, 2, count)?;
     for step in &path.steps {
@@ -238,22 +238,22 @@ fn comparison_path<B: fsl_semantics::source::footprint::FootprintBudget + ?Sized
 }
 
 #[implements("FR-226-AC-13")]
-fn comparison_declaration<B: fsl_semantics::source::footprint::FootprintBudget + ?Sized>(
+fn comparison_declaration<B: fsl_semantics::model::footprint::FootprintBudget + ?Sized>(
     budget: &mut B,
     key: &DeclarationKey,
     count: usize,
-) -> Result<(), fsl_semantics::source::footprint::FootprintDerivationError> {
+) -> Result<(), fsl_semantics::model::footprint::FootprintDerivationError> {
     comparison_text(budget, &key.package, count)?;
     comparison_text(budget, &key.node, count)
 }
 
 #[implements("FR-226-AC-13")]
-fn comparison_object<B: fsl_semantics::source::footprint::FootprintBudget + ?Sized>(
+fn comparison_object<B: fsl_semantics::model::footprint::FootprintBudget + ?Sized>(
     budget: &mut B,
     object: &ObjectReference,
     count: usize,
-) -> Result<(), fsl_semantics::source::footprint::FootprintDerivationError> {
-    use fsl_semantics::source::footprint::FootprintDerivationError;
+) -> Result<(), fsl_semantics::model::footprint::FootprintDerivationError> {
+    use fsl_semantics::model::footprint::FootprintDerivationError;
     let root = object.universe().root_type();
     // This sole original owner walk admits a complete native node comparison
     // bound; using the same borrowed root on both sides covers either side's
@@ -270,11 +270,11 @@ fn comparison_object<B: fsl_semantics::source::footprint::FootprintBudget + ?Siz
 }
 
 #[implements("FR-226-AC-13")]
-fn admit_location<B: fsl_semantics::source::footprint::FootprintBudget + ?Sized>(
+fn admit_location<B: fsl_semantics::model::footprint::FootprintBudget + ?Sized>(
     mut location: &Location,
     count: usize,
     budget: &mut B,
-) -> Result<(), fsl_semantics::source::footprint::FootprintDerivationError> {
+) -> Result<(), fsl_semantics::model::footprint::FootprintDerivationError> {
     use crate::simulation::protocol::ProtocolLocation;
     // Messages/Race contain just one nested Location, so a borrowed cursor
     // visits arbitrarily deep native locations without a pending list.
@@ -350,13 +350,13 @@ fn admit_location<B: fsl_semantics::source::footprint::FootprintBudget + ?Sized>
 /// The same original native ObjectReference component admission used by
 /// Location comparisons, for universe ordering before native Eq/Ord.
 pub(crate) fn admit_object_comparisons<
-    B: fsl_semantics::source::footprint::FootprintBudget + ?Sized,
+    B: fsl_semantics::model::footprint::FootprintBudget + ?Sized,
 >(
     left: &ObjectReference,
     right: &ObjectReference,
     count: usize,
     budget: &mut B,
-) -> Result<(), fsl_semantics::source::footprint::FootprintDerivationError> {
+) -> Result<(), fsl_semantics::model::footprint::FootprintDerivationError> {
     if count == 0 {
         return Ok(());
     }
@@ -407,7 +407,7 @@ mod funded_location_tests {
     };
     use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
     use fsl_foundation::diagnostic::DiagnosticFrameError;
-    use fsl_semantics::source::footprint::{FootprintBudget, FootprintDerivationError};
+    use fsl_semantics::model::footprint::{FootprintBudget, FootprintDerivationError};
     use ix_trace_rs::trace;
 
     struct Admission<'a> {

@@ -6,7 +6,7 @@
 //!
 //! - [`value`]: the §6.2 `semantic_value` modules (definitions, enumerations,
 //!   units, quantities, declarations, containment, semantic nodes), plus
-//!   `value::model_query` (§6.2 `model`);
+//!   `model::model_query` (§6.2 `model`);
 //! - [`model`]: domain packages, keys, normalization, dispatch, population
 //!   and conformance, with `model::intake`, the only module that names the
 //!   FCD crates;
@@ -24,9 +24,10 @@
 pub mod check;
 mod fault;
 pub use check::evaluator;
-pub use check::{clock_reference_target, PackageDeclarations};
+pub use check::PackageDeclarations;
 pub use check::{ExpressionRecord, SourceCheckedGraph as CheckedGraph};
 pub use check::{RewardEvaluationFailure, RewardEvaluator};
+pub use model::clock_reference::clock_reference_target;
 pub mod family;
 pub mod library;
 pub mod model;

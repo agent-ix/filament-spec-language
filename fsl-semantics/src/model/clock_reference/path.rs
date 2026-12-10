@@ -3,10 +3,10 @@
 //! Resolution rows have already been checked; original declaration scopes
 //! come from their actual source or admitted-package declaration context.
 
-use crate::fault::clock_path as fault;
+use crate::model::fault::clock_path as fault;
 use filament_semantic_value::catalog::InternalFault;
 
-use crate::check::PlaceRow;
+use super::PlaceRow;
 use filament_checked::model::timed::{
     ClockCollectionShape as CheckedCollectionShape, ClockPlaceStep,
 };

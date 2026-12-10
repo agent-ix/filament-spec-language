@@ -22,7 +22,7 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Incomplete, Meter, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::bound::ProofBound;
-use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
 use ix_trace_rs::implements;
 
 use crate::simulation::model::{ClauseOutcome, ModelSimState, ModelSimulationRequest};

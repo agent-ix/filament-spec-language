@@ -82,6 +82,7 @@
 //! initial node of the certificate's `initials` (FSpec FR-418).
 
 mod divergence;
+mod identity;
 mod wire;
 pub(crate) use crate::limits::CertificateCheckLimits;
 pub use wire::{ZoneCertificateReferenceError, ZoneCertificateWireError};
@@ -1216,58 +1217,13 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     // The recompiled item's identity (FR-245): a clause's `claim`
     // occurrence in the package, or the derived item's kind.
     let named = obligation_identity::Read::identity(&certificate.obligation);
-    let recompiled = if let Some(source) = source {
-        match request.item.clone() {
-            CertifiedItem::Clause { claim } => own_clause
-                .as_ref()
-                .map_or(ItemIdentity::UnlistedClause, |_| {
-                    ItemIdentity::Clause(claim)
-                }),
-            CertifiedItem::DeadlockFreedom => ItemIdentity::DeadlockFreedom,
-            CertifiedItem::TimeLockFreedom => ItemIdentity::TimeLockFreedom,
-            CertifiedItem::Refinement {
-                refinement,
-                abstract_initial,
-                ..
-            } => refinement.facts().requirement_occurrence().map_or(
-                ItemIdentity::Other,
-                |occurrence| ItemIdentity::Refinement {
-                    occurrence: occurrence.clone(),
-                    abstract_initial: abstract_initial.iter().cloned().collect(),
-                },
-            ),
-            CertifiedItem::StateGraph { claim, .. } => source
-                .graph()
-                .state_graph_claim(claim.name())
-                .filter(|own| own.occurrence() == claim.occurrence())
-                .and_then(|own| own.occurrence())
-                .map_or(ItemIdentity::Other, |occurrence| {
-                    ItemIdentity::StateGraph(occurrence.clone())
-                }),
-            CertifiedItem::Schedulability { claim } => source
-                .graph()
-                .task_sets()
-                .claims()
-                .iter()
-                .find(|own| {
-                    own.name() == claim.name()
-                        && fsl_semantics::source::schedule_claim_occurrence(own)
-                            == fsl_semantics::source::schedule_claim_occurrence(claim)
-                })
-                .and_then(fsl_semantics::source::schedule_claim_occurrence)
-                .map_or(ItemIdentity::Other, ItemIdentity::Schedulability),
-        }
-    } else if let CertifiedItem::Clause { claim } = &request.item {
-        own_clause
-            .as_ref()
-            .map_or(ItemIdentity::UnlistedClause, |_| {
-                ItemIdentity::Clause(claim.clone())
-            })
-    } else if let CertifiedItem::StateGraph { claim, .. } = request.item {
-        package_state_graph_identity(&simulation.input, claim)
-    } else {
-        return Err(ZoneCertificateRefusal::Fault(CheckerFault::SourceForms));
-    };
+    let recompiled = identity::recompiled_item_identity(
+        &request.item,
+        own_clause.is_some(),
+        source,
+        &simulation.input,
+    )
+    .map_err(ZoneCertificateRefusal::Fault)?;
     if named != recompiled || recompiled == ItemIdentity::Other {
         return Err(ZoneCertificateRefusal::IdentityMismatch {
             certificate: Box::new(named),

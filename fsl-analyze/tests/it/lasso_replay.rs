@@ -279,7 +279,7 @@ fn a_lasso_reproduces_with_its_formula_false_on_the_unrolled_trace() {
 #[trace("TC-520", "FR-125-AC-18")]
 #[test]
 fn a_guarded_on_each_prefix_replays_through_production_letters() {
-    use fsl_semantics::check::footprint::FootprintObject;
+    use fsl_semantics::model::footprint::FootprintObject;
 
     let document = document(false);
     let clause = "temporal Reaches using t0 over (c: M::Counter) clock \"model-steps\" \
@@ -327,7 +327,7 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
         .iter()
         .any(|read| matches!(
             read,
-            fsl_semantics::check::footprint::SymbolicLocation::Field {
+            fsl_semantics::model::footprint::SymbolicLocation::Field {
                 object: FootprintObject::Receiver,
                 ..
             }

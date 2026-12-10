@@ -107,13 +107,12 @@
 //! fn _use(_: AdmittedIeeeProfile) {}
 //! ```
 
-// ADR-011 §6.1 layer 3: the §6.2 `semantic_value` submodules and
-// `value::model_query` (§6.2: `model`), with the flat re-exports of their own items. The layer-5 S6a
-// evaluator, `value::expression`, is in the `fsl-eval` crate's own `value`
-// module and imports these by their
+// ADR-011 §6.1 layer 3: the §6.2 `semantic_value` submodules, with the flat
+// re-exports of their own items. The layer-5 S6a evaluator, `value::expression`,
+// is in the `fsl-eval` crate's own `value` module and imports these by their
 // `fsl_semantics::value::<submodule>` path. The `pub` submodules are those
-// it imports by submodule path: `enumeration`, `environment_stage` and
-// `model_query`; `declaration`, `containment`, `quantity` and `stop` are in
+// it imports by submodule path: `enumeration` and `environment_stage`;
+// `declaration`, `containment`, `quantity` and `stop` are in
 // the `filament-semantic-value` crate (ADR-011 layer SV). `definition` and `semantic_node` stay
 // `pub(crate)`: their consumers outside `value` are `check`, `model` and
 // `library`, all in this crate. `decimal`, `ieee`,
@@ -124,9 +123,11 @@ pub(crate) mod definition;
 mod diagnostics_catalog;
 pub mod enumeration;
 pub mod environment_stage;
+pub mod identity;
 pub mod layer;
+pub(crate) mod limits;
 pub(crate) mod member;
-pub mod model_query;
+pub mod node_path;
 pub mod nominal_payload;
 pub(crate) mod semantic_node;
 pub(crate) mod unit;

@@ -15,7 +15,7 @@ use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation};
 use fsl_foundation::QualifiedName;
 use fsl_package::emit;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::footprint::{derive_footprint, SymbolicLocation};
+use fsl_semantics::model::footprint::{derive_footprint, SymbolicLocation};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_observations, admit_trace_snapshot, AdmissionFailure, AdmittedObservations, ClauseFacts,
@@ -444,7 +444,7 @@ fn footprint(
     unit: &Unit,
     object_type: &str,
     operation: &str,
-) -> fsl_semantics::check::footprint::SymbolicFootprint {
+) -> fsl_semantics::model::footprint::SymbolicFootprint {
     let graph = unit.graph();
     let model = StateModel::new(
         graph.model_selections(),

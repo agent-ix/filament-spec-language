@@ -441,7 +441,6 @@ const LAYER_PERMITTED_MODULES: &[&str] = &[
     // the permitted `enumeration`, `semantic_node` and `unit` modules and K.
     "value::nominal_payload",
     "model",
-    "value::model_query",
     // The type environment's stage-limit mapping (F and SV imports only).
     "value::environment_stage",
     "library",
