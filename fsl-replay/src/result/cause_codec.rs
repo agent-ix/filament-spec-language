@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The cause codec's refusal type, its borrowed catalog classification, the
-//! state-value codec and FR-283's decisive wire form.
+//! state element shape check and FR-283's decisive wire form.
 
 use filament_canonical::NodeRef;
 use filament_exact::Value;
 use filament_semantic_value::declaration::EnvironmentFailure;
 use fsl_foundation::runtime_value_path_wire::{OccurrenceWire, RuntimeValuePathWire};
-use fsl_foundation::value_wire::{
-    decode_element, encode_element, validate_element_shape, ValueWireContext,
-};
-use fsl_package::CheckedPackage;
+use fsl_foundation::value_wire::{encode_element, validate_element_shape};
 use serde::Serialize;
 use serde_json::value::RawValue;
 
@@ -144,25 +141,6 @@ pub(crate) fn validate_state_element(node: NodeRef<'_>) -> Result<(), CauseCodec
     validate_element_shape(node).map_err(|_| CauseCodecError::Shape("deciding_element"))
 }
 
-/// FR-269's element encoding of `value`, as the canonical JSON text a carried
-/// clause state writes a capture in (FR-820 "Bytes"); `None` when a
-/// `filament-canonical` limit or number bound refuses it.
-pub(crate) fn encode_state_value(value: &Value) -> Option<String> {
-    encode_element(value).ok().map(|raw| raw.get().to_owned())
-}
-
-/// The value [`encode_state_value`] wrote, read against `package`'s admitted
-/// declarations; `None` for text that is not one closed element form.
-pub(crate) fn decode_state_value(package: &CheckedPackage, text: &str) -> Option<Value> {
-    let document = filament_canonical::read(text.as_bytes(), u64::MAX).ok()?;
-    validate_element_shape(document.root()).ok()?;
-    decode_element(
-        document.root(),
-        ValueWireContext::new(package.graph().scope().types()),
-    )
-    .ok()
-}
-
 /// FR-283's `decisive` member of a temporal violation's monitor record and
 /// item: `quantifier` and `index` absent when no quantifier decides.
 #[derive(Serialize)]
@@ -194,7 +172,7 @@ impl DecisiveWire {
 
 /// Whether `left` and `right` have the same typed value encoding; a value
 /// with no encoding is the same as nothing.
-pub(crate) fn same_encoding(left: &Value, right: &Value) -> bool {
+pub(super) fn same_encoding(left: &Value, right: &Value) -> bool {
     matches!(
         (encode_element(left), encode_element(right)),
         (Ok(left), Ok(right)) if left.get() == right.get()

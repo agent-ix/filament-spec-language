@@ -33,16 +33,14 @@ use crate::model_check::counterexample::ObservedTemporalKind;
 mod cause_codec;
 mod wire;
 use crate::identity::TracePosition;
-pub(crate) use cause_codec::{
-    decode_state_value, encode_state_value, validate_state_element, DecisiveWire,
-};
+pub(crate) use cause_codec::{validate_state_element, DecisiveWire};
 pub use cause_codec::{CauseCodecError, IncompleteProjectionNativeFailure};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::expression_location_wire::ExpressionLocationWire;
 use fsl_foundation::runtime_value_path_wire::{path_identity_count, path_output_work};
 use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
-pub(crate) use wire::{ProtocolWitnessWire, RecordWire};
+pub(crate) use wire::{decode_state_value, encode_state_value, ProtocolWitnessWire, RecordWire};
 
 /// Serialize the canonical runtime value path for value-invariant items and
 /// semantic-incomplete outcomes.
@@ -848,19 +846,19 @@ impl SeparatingWitnessRecord {
                 32 + occurrence.origin().role().as_str().len() + 8
             }
         };
-        let steps: usize =
-            self.value_path
-                .steps
-                .iter()
-                .map(|step| match step {
-                    ValuePathStep::Field(name) | ValuePathStep::Member(name) => name.len(),
-                    ValuePathStep::Index(_) => 8,
-                    ValuePathStep::OptionValue => 1,
-                    ValuePathStep::MapKey(value) => crate::result::encode_state_value(value)
-                        .map_or(usize::MAX, |text| text.len()),
-                    ValuePathStep::Reference(object) => 64 + object.object().as_str().len(),
-                })
-                .sum();
+        let steps: usize = self
+            .value_path
+            .steps
+            .iter()
+            .map(|step| match step {
+                ValuePathStep::Field(name) | ValuePathStep::Member(name) => name.len(),
+                ValuePathStep::Index(_) => 8,
+                ValuePathStep::OptionValue => 1,
+                ValuePathStep::MapKey(value) => crate::result::wire::encode_state_value(value)
+                    .map_or(usize::MAX, |text| text.len()),
+                ValuePathStep::Reference(object) => 64 + object.object().as_str().len(),
+            })
+            .sum();
         self.quantifier.as_ref().map_or(0, |quantifier| {
             32 + quantifier.origin().role().as_str().len()
         }) + 8

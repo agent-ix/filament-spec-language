@@ -28,10 +28,10 @@ items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
 upward = 79
-sideways = 4
+sideways = 5
 scc_modules = 34
-items_upward = 307
-items_sideways = 5
+items_upward = 309
+items_sideways = 7
 
 [[crates]]
 name = "envelopes"

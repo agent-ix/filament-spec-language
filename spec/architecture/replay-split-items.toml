@@ -580,6 +580,18 @@ held_by = ["#4555", "#4556"]
 note = "envelopes -> spine"
 
 [[item]]
+item = "result::wire::decode_state_value"
+class = "move-down"
+held_by = ["#4555", "#4939"]
+note = "clause -> settle, envelopes -> settle; function or constant, body not checked"
+
+[[item]]
+item = "result::wire::encode_state_value"
+class = "move-down"
+held_by = ["#4555", "#4939"]
+note = "clause -> settle, envelopes -> settle; function or constant, body not checked"
+
+[[item]]
 item = "result::wire::expression_location_json"
 class = "move-down"
 held_by = ["#4555", "#4939"]
