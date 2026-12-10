@@ -6,7 +6,7 @@
 //! a key outside [`ALLOWED_TICKETS`].
 
 /// One keyed case.
-pub(crate) struct Pending {
+pub struct Pending {
     /// The runner: `finite-window` or `state-core`.
     pub runner: &'static str,
     /// The case id in the fixture (state-core ids are `file/id`).

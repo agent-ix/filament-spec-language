@@ -54,7 +54,7 @@
 //! `filament_semantic_value::object_closure`) belong to FR-143's own closed object
 //! closure, so this rung's typed wrappers stay in `crate::model`'s own
 //! identity domain rather than constructing that type themselves.
-//! `crate::value::model_query` is the documented canonical encoding this
+//! `crate::model::model_query` is the documented canonical encoding this
 //! module's own module docs once called for: FR-143 defines a reference's
 //! `universe` and most-specific `type` as literally this crate's own
 //! `filament.model.object-universe/v2` and
@@ -669,7 +669,7 @@ pub struct PopulationBinding {
     /// Every declared object type of `domain_package`'s effective view,
     /// `DeclarationKey` to its FR-150-derived [`EffectiveId`] and back,
     /// shared with the admitting view. The FR-143 reference-identity bridge
-    /// (`crate::value::model_query`) reads the reverse direction to
+    /// (`crate::model::model_query`) reads the reverse direction to
     /// translate a checked `Reference<T>`'s `T` (its `EffectiveId`, ADR-013
     /// O-05) back into the `DeclarationKey` [`all_instances`]/[`lookup`]
     /// take, for every declared type, not only ones a current member happens

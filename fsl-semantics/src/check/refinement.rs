@@ -89,11 +89,11 @@ use super::check::{
 };
 use super::ir::static_integer_range;
 use super::lowering::AdmittedModel;
-use super::observation::observations_of;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::state_clause::{observation_of, ClauseDeclarations};
 use crate::family::CheckContext;
 use crate::model::domain_package::PopulationRecord;
+use crate::model::footprint::observations_of;
 use crate::model::intake::type_identity_segment;
 use crate::model::state::MemberBound;
 use crate::value::layer::HeaderLayer;
@@ -3241,9 +3241,9 @@ impl<'c, 'a> Checker<'c, 'a> {
                 }
             }
             if let Some(source) = source {
-                let Ok(order_key) = super::lowering::model_declaration_key(
+                let Ok(order_key) = crate::model::key::model_declaration_key(
                     &target.record.key.package,
-                    super::NodeTag::Relation,
+                    "relation",
                     "population",
                     &target.record.key.node,
                 ) else {

@@ -244,6 +244,8 @@ permanently, as `fsl-replay` does under ADR-039. Its `lib.rs` holds only
 Each public module path of today (`fsl_semantics::model::state`,
 `fsl_semantics::check`, ...) is a facade module that lists its items
 explicitly, generated from and checked against the root-surface file.
+The unchanged-facade clause covers these crate-root facade names; nested
+module paths may change when a cut moves an item to its owning module.
 `pub use fsl_semantics_model as model` and `pub use
 fsl_semantics_model::state::*` are not allowed, so the items widened for the
 split do not become `fsl_semantics::model::...` paths. It re-exports no item

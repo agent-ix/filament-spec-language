@@ -5052,7 +5052,10 @@ fn a_second_alias_names_every_package_type_as_the_first_alias_does() {
         .object_types()
         .find(|declared| declared.name() == "ClockReference")
         .expect("the canonical native clock support type is declared");
-    assert_eq!(clock.key(), crate::check::clock_reference_target());
+    assert_eq!(
+        clock.key(),
+        crate::model::clock_reference::clock_reference_target()
+    );
 }
 
 /// FR-480-AC-10 (QSL-1578): selecting the package under a second alias adds no
@@ -5296,7 +5299,10 @@ fn two_units_name_one_package_through_their_own_aliases() {
         .object_types()
         .find(|declared| declared.name() == "ClockReference")
         .expect("the canonical native clock support type is declared");
-    assert_eq!(clock.key(), crate::check::clock_reference_target());
+    assert_eq!(
+        clock.key(),
+        crate::model::clock_reference::clock_reference_target()
+    );
     assert_eq!(checked.model_roots().count(), 1);
 }
 

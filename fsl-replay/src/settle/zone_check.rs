@@ -8,8 +8,6 @@
 //! checked. The caller supplies both: `check` runs the certificate checker
 //! and `replay` the replay.
 
-use filament_exact::Cancel;
-use fsl_foundation::budget::OutputAdmission;
 use crate::{
     CertificateRejection, CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit,
     ModelTraceReplayResult, ModelTraceSettlement, NonZeno, ProofBasis, ReachedLimit,
@@ -18,6 +16,8 @@ use crate::{
     ZoneCertificateVerdict,
 };
 use crate::{Certification, Execution};
+use filament_exact::Cancel;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::family::UnsupportedItem;
 use ix_trace_rs::implements;
@@ -564,7 +564,7 @@ fn violated(
 
 fn replay_refusal(refusal: ReplayRefusal) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     if is_replay_materialization_failure(&refusal) {
-        return Err(ZoneCheckRefusal::ReplayMaterialization(refusal));
+        return Err(ZoneCheckRefusal::ReplayMaterialization(Box::new(refusal)));
     }
     if let Some(requested) = refusal.native_allocation_requested() {
         return Err(ZoneCheckRefusal::NativeConstruction(
@@ -634,14 +634,13 @@ mod tests {
         let ZoneCheckRefusal::ReplayMaterialization(original) = refusal else {
             panic!("the original replay failure must reach the request boundary");
         };
-        let ReplayRefusal::OutputAdmission(original_failure) = &original
-        else {
+        let original = *original;
+        let ReplayRefusal::OutputAdmission(original_failure) = &original else {
             panic!("the original typed owner refusal must remain available before projection");
         };
         let original_pointer = std::ptr::from_ref(original_failure);
         assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
-        let ReplayRefusal::OutputAdmission(after_settlement) = &original
-        else {
+        let ReplayRefusal::OutputAdmission(after_settlement) = &original else {
             panic!("settlement must retain the original typed owner refusal");
         };
         assert!(std::ptr::eq(

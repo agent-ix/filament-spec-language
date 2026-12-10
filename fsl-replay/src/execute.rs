@@ -321,7 +321,7 @@ impl ReplayRefusal {
     /// Borrow the original native or codec physical allocation request.
     /// Output-owner denials retain their separate typed payloads.
     #[implements("FR-286-AC-43")]
-    pub fn native_allocation_requested(&self) -> Option<usize> {
+    pub(crate) fn native_allocation_requested(&self) -> Option<usize> {
         match self {
             Self::RuntimeValuePathComparison(
                 fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::ValueFunding(

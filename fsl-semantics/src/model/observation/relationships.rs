@@ -428,7 +428,7 @@ pub(super) fn model_facts_with_budget<B>(
 ) -> Result<ModelFacts, super::ObservationPreparationError>
 where
     B: fsl_foundation::budget::DiagnosticPreparationBudget
-        + crate::source::footprint::FootprintBudget
+        + crate::model::footprint::FootprintBudget
         + ?Sized,
 {
     model_facts_using(

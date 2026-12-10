@@ -158,7 +158,7 @@ impl<'a> PreparedDiagnosticPoints<'a> {
             work(self.budget, 1)?;
             if matches!(row.scope, Scope::Source(original) if original.shares_checked_owner_with(graph))
             {
-                fsl_semantics::source::admit_location_match_with_work(
+                fsl_semantics::model::footprint::admit_location_match_with_work(
                     row.location,
                     &mut |units| work(self.budget, units),
                 )?;
@@ -347,7 +347,7 @@ impl<'a> PreparedDiagnosticPoints<'a> {
                 | (Scope::Package(_, _), Scope::Source(_)) => false,
             };
             if same_scope {
-                fsl_semantics::source::admit_location_match_with_work(
+                fsl_semantics::model::footprint::admit_location_match_with_work(
                     row.location,
                     &mut |units| work(budget, units),
                 )?;
@@ -374,7 +374,7 @@ impl<'a> PreparedDiagnosticPoints<'a> {
             // Admit the original native equality algorithm for the worst case
             // of matching this row. This original owner helper never builds a
             // path or invokes ExpressionLocation::Ord.
-            fsl_semantics::source::admit_location_match_with_work(row.location, &mut |units| {
+            fsl_semantics::model::footprint::admit_location_match_with_work(row.location, &mut |units| {
                 work(budget, units)
             })?;
         }

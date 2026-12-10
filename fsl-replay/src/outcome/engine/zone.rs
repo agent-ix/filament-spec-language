@@ -148,7 +148,7 @@ pub enum ZoneCheckOutcome<S> {
 pub enum ZoneCheckRefusal {
     /// Replay materialization stopped with its original native output or reservation refusal.
     #[error(transparent)]
-    ReplayMaterialization(crate::ReplayRefusal),
+    ReplayMaterialization(Box<crate::ReplayRefusal>),
     /// The original native constructor stopped before a value existed.
     #[error("native construction stopped: {0:?}")]
     NativeConstruction(ExpansionStop),

@@ -78,7 +78,11 @@ const CLASSES: Classes = Classes {
         "settle.rs",
         "settle/**",
     ],
-    out_of_scope_files: &["statistical/**", "protocol_analysis/**"],
+    out_of_scope_files: &[
+        "statistical/**",
+        "protocol_analysis/**",
+        "plan_certificate_transport.rs",
+    ],
     producer_files: &[
         "admitted.rs",
         "application.rs",
@@ -463,7 +467,21 @@ const BASE: &[BaseRow] = &[
         extent: Extent::TypeItems,
         except: &[],
         recorded: lists::B12,
-        type_items: lists::B12_NATIVE_INTERFACE,
+        type_items: lists::B12_TYPE_ITEMS,
+    },
+    BaseRow {
+        id: "B-13",
+        modules: &[
+            "fsl_eval::automaton::policy",
+            "fsl_eval::semantic_incomplete",
+            "fsl_eval::value::collections",
+            "fsl_eval::value::expression",
+        ],
+        prefix: "",
+        extent: Extent::Recorded,
+        except: &[],
+        recorded: lists::B13,
+        type_items: lists::B13_TYPE_ITEMS,
     },
 ];
 
@@ -564,7 +582,7 @@ const ROUTES: &[&str] = &[
     "R-26", "R-27", "R-28", "R-29", "R-30", "R-31", "R-32", "R-33", "R-34", "R-35", "R-36", "R-37",
     "R-38", "R-39", "R-40", "R-41", "R-42", "R-43", "R-44", "R-45", "R-46", "R-47", "R-48", "R-49",
     "R-50", "R-51", "R-52", "R-53", "R-54", "R-55", "R-56", "R-57", "R-58", "R-59", "R-60", "R-61",
-    "R-62", "R-63",
+    "R-62", "R-63", "R-64",
 ];
 
 /// The check's data for this repository.

@@ -28,7 +28,6 @@ fn ordinary_references_clock_preserves_real_allocation_and_retry() {
     let graph = &checked.graph;
     let table = graph.clock_declaration_table();
     let selections = ModelSelections::new(graph.model_selections(), graph.source_packages())
-        .with_clock_places(graph.timed_models())
         .with_clock_declaration_table(table);
     let views = model_views(
         selections,
@@ -214,10 +213,10 @@ fn composite_fixture(
         normalize_view(&package, ModelNormalizationLimits::default())
             .expect("fixture model normalizes"),
     );
-    let tuple_key = crate::check::record_node_key(&records[0])
+    let tuple_key = crate::model::key::record_node_key(&records[0])
         .expect("tuple key resolves")
         .expect("tuple has a model node");
-    let holder_key = crate::check::record_node_key(&records[3])
+    let holder_key = crate::model::key::record_node_key(&records[3])
         .expect("union key resolves")
         .expect("union has a model node");
     let settled_holder = filament_exact::NodeKey::new(

@@ -1232,7 +1232,7 @@ fn a_decided_bounded_claim_still_reads_every_atom_up_to_its_horizon() {
 #[test]
 fn the_production_letters_read_the_counter_guard_and_its_footprint() {
     use fsl_eval::simulation::model::ModelSystem;
-    use fsl_semantics::check::footprint::{FootprintObject, SymbolicLocation};
+    use fsl_semantics::model::footprint::{FootprintObject, SymbolicLocation};
 
     let run = |guard: &str| {
         let activation = format!("{} when ({guard})", each("Counter"));
@@ -1316,7 +1316,7 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
 fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibility() {
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::simulation::TransitionSystem;
-    use fsl_semantics::check::footprint::{FootprintObject, SymbolicLocation};
+    use fsl_semantics::model::footprint::{FootprintObject, SymbolicLocation};
 
     let run = |profile: &str, guard: &str, formula: &str| {
         let activation = format!("{} when ({guard})", each("Counter"));
@@ -2186,7 +2186,7 @@ fn a_partial_order_run_reads_the_guards_footprint() {
     };
     let no_rule = || {
         Err(
-            fsl_semantics::check::footprint::FootprintRefusal::UnsupportedForm {
+            fsl_semantics::model::footprint::FootprintRefusal::UnsupportedForm {
                 clause: "C0".to_owned(),
                 form: "when",
             },

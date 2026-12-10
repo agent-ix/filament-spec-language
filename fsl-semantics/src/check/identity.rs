@@ -404,7 +404,7 @@ impl ModelCorrespondence {
 // O-14/C-26: checked type descriptors and the kernel `ValueType` conversion
 // ---------------------------------------------------------------------
 
-/// [`admit_sum_variants`]'s refusal.
+/// `admit_sum_variants`'s refusal.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum InvalidSumVariants {
     /// Two variants declared the same name.
@@ -440,7 +440,7 @@ pub(super) fn sum_variant(name: Identifier) -> SumVariant {
 /// Admit `variants` as one sum's declared members, refusing a duplicate
 /// declared name and, for `ordered: false`, a declared order that is not
 /// already sorted by name (ADR-013 O-14/OQ-D).
-pub fn admit_sum_variants(
+pub(crate) fn admit_sum_variants(
     variants: Vec<SumVariant>,
     ordered: bool,
 ) -> Result<SumVariants, InvalidSumVariants> {
@@ -468,7 +468,7 @@ pub fn admit_sum_variants(
 /// that variant's own name (OQ-F ruling), never from its position in
 /// `variants` (FR-088-AC-10). The kernel `EnumShape` additionally carries
 /// each variant's canonical rank (ADR-013 O-14/OQ-D): `variants` is already
-/// in FR-141 canonical order ([`admit_sum_variants`] refused any other order
+/// in FR-141 canonical order (`admit_sum_variants` refused any other order
 /// for an unordered sum), so the rank is exactly each variant's index here.
 // PR #300 review finding 11: a checked-in `deny`, not only ADR-011 §5's
 // documented convention -- adding a `CheckedTypeNode` form without a

@@ -1092,83 +1092,14 @@ impl<'g> Expander<'g> {
                     count,
                     locus,
                 } => {
-                    let start = values.len().checked_sub(count).expect("call arguments");
-                    let arguments = values.split_off(start);
-                    let unreachable = ExpansionGap::UnreachableFunction(function);
-                    let state = self
-                        .graph
-                        .function_state(function.get())
-                        .ok_or_else(|| unreachable.clone())?;
-                    let signature = self
-                        .graph
-                        .callable(state.name())
-                        .ok_or_else(|| unreachable.clone())?;
-                    if signature.parameters().len() != arguments.len() {
-                        return Err(unreachable.into());
-                    }
-                    let arguments = arguments
-                        .into_iter()
-                        .zip(signature.parameters())
-                        .enumerate()
-                        .map(|(parameter, (argument, (_, ty)))| match result_kind(ty) {
-                            Some(ResultKind::Number(range)) if !range.is_unbounded() => {
-                                Exp::Ranged {
-                                    value: Box::new(argument),
-                                    range,
-                                    role: RangeRole::Parameter {
-                                        function,
-                                        parameter,
-                                    },
-                                    locus: locus.clone(),
-                                }
-                            }
-                            _ => argument,
-                        })
-                        .collect::<Vec<_>>();
-                    let result = result_kind(signature.result()).ok_or(
-                        ExpansionGap::UnsupportedBodyForm {
-                            function,
-                            node: state.body().id().index(),
-                        },
-                    )?;
-                    if self.is_recursive(function.get()) {
-                        let measured = signature
-                            .parameters()
-                            .iter()
-                            .map(|(_, ty)| matches!(ty, ValueType::Integer | ValueType::Int(_)))
-                            .collect();
-                        values.push(Exp::Recursive(RecursiveCall {
-                            function,
-                            arguments,
-                            measured,
-                            result,
-                            locus,
-                        }));
-                        continue;
-                    }
-                    let slots = state.slots().max(arguments.len());
-                    let mut frame_slots = vec![None; slots];
-                    for (slot, argument) in frame_slots.iter_mut().zip(arguments) {
-                        *slot = Some(argument);
-                    }
-                    let frame = frames.len();
-                    frames.push(Frame { slots: frame_slots });
-                    if let ResultKind::Number(range) = result {
-                        if !range.is_unbounded() {
-                            pending.push(Task::WrapRange {
-                                range,
-                                function,
-                                locus: locus.clone(),
-                            });
-                        }
-                    }
-                    pending.push(Task::FinishBody);
-                    pending.push(Task::Node {
+                    self.expand_call(
                         function,
-                        node: state.body(),
-                        frame,
-                        locus: locus.in_body(function, state.body().id().index()),
-                    });
+                        count,
+                        locus,
+                        &mut values,
+                        &mut frames,
+                        &mut pending,
+                    )?;
                 }
                 Task::WrapRange {
                     range,
@@ -1226,6 +1157,91 @@ impl<'g> Expander<'g> {
             }
         }
         Ok(values.pop().expect("expansion produced a value"))
+    }
+
+    fn expand_call<'t>(
+        &mut self,
+        function: CheckedFunctionRef,
+        count: usize,
+        locus: TermLocus,
+        values: &mut Vec<Exp>,
+        frames: &mut Vec<Frame>,
+        pending: &mut Vec<Task<'t, 'g>>,
+    ) -> Result<(), HybridReplayRefusal> {
+        let start = values.len().checked_sub(count).expect("call arguments");
+        let arguments = values.split_off(start);
+        let unreachable = ExpansionGap::UnreachableFunction(function);
+        let state = self
+            .graph
+            .function_state(function.get())
+            .ok_or_else(|| unreachable.clone())?;
+        let signature = self
+            .graph
+            .callable(state.name())
+            .ok_or_else(|| unreachable.clone())?;
+        if signature.parameters().len() != arguments.len() {
+            return Err(unreachable.into());
+        }
+        let arguments = arguments
+            .into_iter()
+            .zip(signature.parameters())
+            .enumerate()
+            .map(|(parameter, (argument, (_, ty)))| match result_kind(ty) {
+                Some(ResultKind::Number(range)) if !range.is_unbounded() => Exp::Ranged {
+                    value: Box::new(argument),
+                    range,
+                    role: RangeRole::Parameter {
+                        function,
+                        parameter,
+                    },
+                    locus: locus.clone(),
+                },
+                _ => argument,
+            })
+            .collect::<Vec<_>>();
+        let result = result_kind(signature.result()).ok_or(ExpansionGap::UnsupportedBodyForm {
+            function,
+            node: state.body().id().index(),
+        })?;
+        if self.is_recursive(function.get()) {
+            let measured = signature
+                .parameters()
+                .iter()
+                .map(|(_, ty)| matches!(ty, ValueType::Integer | ValueType::Int(_)))
+                .collect();
+            values.push(Exp::Recursive(RecursiveCall {
+                function,
+                arguments,
+                measured,
+                result,
+                locus,
+            }));
+            return Ok(());
+        }
+        let slots = state.slots().max(arguments.len());
+        let mut frame_slots = vec![None; slots];
+        for (slot, argument) in frame_slots.iter_mut().zip(arguments) {
+            *slot = Some(argument);
+        }
+        let frame = frames.len();
+        frames.push(Frame { slots: frame_slots });
+        if let ResultKind::Number(range) = result {
+            if !range.is_unbounded() {
+                pending.push(Task::WrapRange {
+                    range,
+                    function,
+                    locus: locus.clone(),
+                });
+            }
+        }
+        pending.push(Task::FinishBody);
+        pending.push(Task::Node {
+            function,
+            node: state.body(),
+            frame,
+            locus: locus.in_body(function, state.body().id().index()),
+        });
+        Ok(())
     }
 
     /// The functions `function`'s body calls.

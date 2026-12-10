@@ -615,7 +615,7 @@ pub(crate) struct Letters {
     reads: Vec<Result<BTreeSet<SymbolicLocation>, FootprintRefusal>>,
 }
 
-use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
 
 impl Letters {
     fn index(&self, atom: FormulaNodeId) -> usize {

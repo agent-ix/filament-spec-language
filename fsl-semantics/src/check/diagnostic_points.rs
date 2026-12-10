@@ -6,8 +6,8 @@ use ix_trace_rs::implements;
 use filament_exact::{NodeKey, Origin, ReservationDenied};
 use filament_semantic_value::location::ExpressionLocation;
 
-use super::footprint::FootprintBudget;
 use super::SourceCheckedGraph;
+use crate::model::footprint::FootprintBudget;
 use crate::source::BodyTerm;
 
 impl SourceCheckedGraph {
@@ -46,7 +46,7 @@ impl SourceCheckedGraph {
         location: &ExpressionLocation,
         budget: &mut (impl FootprintBudget + ?Sized),
     ) -> Result<Option<(&'a NodeKey, &'a Origin)>, ReservationDenied> {
-        super::observation::admit_location_match_with_work(location, &mut |units| {
+        crate::model::footprint::admit_location_match_with_work(location, &mut |units| {
             budget.work(units)
         })?;
         budget.work(1)?;
@@ -56,7 +56,7 @@ impl SourceCheckedGraph {
             let Some(candidate) = locations.next() else {
                 break;
             };
-            super::observation::location_equal_with_work(candidate, location, &mut |units| {
+            crate::model::footprint::location_equal_with_work(candidate, location, &mut |units| {
                 budget.work(units)
             })?;
         }

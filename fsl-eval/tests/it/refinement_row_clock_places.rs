@@ -451,10 +451,7 @@ fn numeric_selectors_do_not_authorize_a_map_template() {
         .find(|clock| clock.slots().any(|shape| shape.is_map()))
         .expect("actual map declaration");
     assert_eq!(map_clock.field(), &key(CLOCKS, "Call/mo"));
-    let declared = DeclaredClockPlaces::with_declaration_table(
-        graph.timed_models(),
-        graph.clock_declaration_table(),
-    );
+    let declared = DeclaredClockPlaces::with_declaration_table(graph.clock_declaration_table());
     assert!(
         graph.clock_declaration_table().entries().next().is_some(),
         "the actual non-map clock declarations remain present"

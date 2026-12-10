@@ -449,7 +449,7 @@ impl TimedModelNodes {
             }],
             recursion_group: None,
             declaration: Some(CheckedDeclaration {
-                qualified_name: fsl_semantics::check::node_path::timed_root_name(source_alias)
+                qualified_name: fsl_semantics::value::node_path::timed_root_name(source_alias)
                     .into_iter()
                     .map(Into::into)
                     .collect(),
