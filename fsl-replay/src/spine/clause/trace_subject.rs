@@ -374,7 +374,7 @@ pub(crate) fn read_subject_letter(
     for (index, formula_node) in formula.nodes().iter().enumerate() {
         if matches!(
             formula_node,
-            FormulaNode::Holds { .. } | FormulaNode::Aggregate { .. }
+            FormulaNode::Holds | FormulaNode::Aggregate { .. }
         ) {
             let id = formula.node_id(index)?;
             let reading = letters.read_atom(id, at, meter).ok()?;
@@ -868,7 +868,7 @@ fn descend_false_formula(
                     continue;
                 };
                 match formula {
-                    FormulaNode::Aggregate { .. } | FormulaNode::Holds { .. } => {
+                    FormulaNode::Aggregate { .. } | FormulaNode::Holds => {
                         decisions.push(match atom_values.get(&(id.index(), position)) {
                             Some(Some(true)) => FormulaDecision::True,
                             Some(Some(false)) => FormulaDecision::False(

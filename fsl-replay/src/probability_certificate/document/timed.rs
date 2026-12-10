@@ -3247,7 +3247,7 @@ fn deadline_event(
     if !interval.lower().is_zero() || !interval.lower_closed() || !interval.upper_closed() {
         return None;
     }
-    let filament_checked::model::temporal::FormulaNode::Holds { .. } =
+    let filament_checked::model::temporal::FormulaNode::Holds =
         formula.formula().nodes().get(operand.index())?
     else {
         return None;
@@ -3315,7 +3315,7 @@ fn window_written<'a>(
         match task {
             Task::Visit(index) => match formula.formula().nodes().get(index)? {
                 FormulaNode::Constant(value) => results.push(Written::Truth(*value)),
-                FormulaNode::Holds { .. } => {
+                FormulaNode::Holds => {
                     predicates.push(formula.condition(index)?);
                     results.push(Written::Predicate {
                         index: predicates.len() - 1,
@@ -3405,7 +3405,7 @@ fn plain_window(formula: &filament_checked::model::probabilistic::CheckedTempora
     use filament_checked::model::temporal::UnaryTemporal;
     let nodes = formula.formula().nodes();
     let holds = |id: &filament_checked::model::temporal::FormulaNodeId| {
-        matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. }))
+        matches!(nodes.get(id.index()), Some(FormulaNode::Holds))
     };
     // One closed `[0, D]` window: an open end or a later start is a window
     // formula (FR-204 "Form shapes").
@@ -3556,7 +3556,7 @@ use filament_checked::model::probabilistic::ProbForm;
     let horizon = time_units(timed_horizon, scale)?;
     let condition = |index: usize| formula.condition(index);
     let direct_holds = |index: usize| {
-        matches!(checked.nodes().get(index), Some(FormulaNode::Holds { .. }))
+        matches!(checked.nodes().get(index), Some(FormulaNode::Holds))
             .then(|| condition(index))
             .flatten()
     };

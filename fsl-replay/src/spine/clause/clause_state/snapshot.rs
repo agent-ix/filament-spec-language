@@ -380,7 +380,7 @@ impl<'a> ClauseState<'a> {
         if position >= seen
             || !matches!(
                 self.node.clause().formula().nodes().get(atom.atom.index()),
-                Some(FormulaNode::Holds { .. })
+                Some(FormulaNode::Holds)
             )
         {
             return Ok(None);
