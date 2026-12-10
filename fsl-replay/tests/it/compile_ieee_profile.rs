@@ -37,7 +37,7 @@ fn compile(text: &str) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> 
 fn wire(text: &str) -> Value {
     let compiled = compile(text).unwrap_or_else(|error| panic!("{text}\n{error:?}"));
     let mut wire = serde_json::from_slice(compiled.package().bytes()).expect("emitted JSON");
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
+    fsl_package::wire_id::resolve_operand_slots(&mut wire)
         .expect("every operand slot names a row entry");
     wire
 }
@@ -1143,7 +1143,7 @@ fn fma_base_wire() -> Value {
 /// the refusal's `(code, cause)` as the published tags.
 fn strict_read(wire: &Value) -> Result<(), (String, String)> {
     let mut slotted = wire.clone();
-    fsl_semantics::check::wire_id::write_operand_rows(&mut slotted);
+    fsl_package::wire_id::write_operand_rows(&mut slotted);
     let bytes = serde_json::to_vec(&slotted).unwrap();
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {

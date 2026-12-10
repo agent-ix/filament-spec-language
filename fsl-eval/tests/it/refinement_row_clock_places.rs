@@ -381,7 +381,9 @@ fn raw_clock_data_outcomes_on_the_refinement_route() {
                     .expect("admitted state observes")
                     .environment;
                 let owner = environment
-                    .population_members(&crate::ring_queue::node(CLOCKS, "calls"))
+                    .population_members(&fsl_semantics::model::key::PopulationKey::decode(
+                        crate::ring_queue::node(CLOCKS, "calls"),
+                    ))
                     .expect("calls population")
                     .iter()
                     .find(|owner| owner.object().as_str() == "c1")

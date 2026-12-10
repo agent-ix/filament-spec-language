@@ -519,7 +519,7 @@ fn current_selection(
                 name: "validate".to_owned(),
             },
             self_object: self_key.map(|key| SelectedObject {
-                population: POPULATION.to_owned(),
+                population: fsl_semantics::model::key::PopulationKey::decode(POPULATION.to_owned()),
                 key: key.to_owned(),
             }),
         },

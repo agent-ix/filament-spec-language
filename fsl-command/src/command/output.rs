@@ -7,6 +7,7 @@ use super::{IntakeLimitKind, RunCause, RunError, RunResult};
 use crate::formal_source::FormalSource;
 use fsl_foundation::source::SourceReadCause;
 use fsl_foundation::Diagnostic;
+use fsl_replay::spine::NativeRunResultError;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -212,14 +213,14 @@ impl NativeResult {
     pub(super) fn lowering_document(
         document: &fsl_analyze::tl_lowering_result::TlLoweringDocument,
     ) -> Result<Self, serde_json::Error> {
-        serde_json::to_value(document).map(|value| Self::ordinary(value))
+        serde_json::to_value(document).map(Self::ordinary)
     }
 
     /// The FR-1030 `native-refinement-transfer-result/1` document.
     pub(super) fn transfer_document(
         document: &super::wire::RefinementTransferDocument,
     ) -> Result<Self, serde_json::Error> {
-        serde_json::to_value(document).map(|value| Self::ordinary(value))
+        serde_json::to_value(document).map(Self::ordinary)
     }
 
     /// FR-1037's bounded synthesis outcome.
@@ -232,7 +233,7 @@ impl NativeResult {
     pub(super) fn model_based_test_document(
         document: &super::wire::ModelBasedTestDocument,
     ) -> Result<Self, serde_json::Error> {
-        serde_json::to_value(document).map(|value| Self::ordinary(value))
+        serde_json::to_value(document).map(Self::ordinary)
     }
 
     /// The FR-862 replay result: FR-323's `results` disposition.
@@ -264,13 +265,6 @@ impl NativeResult {
     /// Inspect the encoded observations without changing the admitted shape.
     pub fn as_value(&self) -> &Value {
         self.0.value()
-    }
-
-    /// Mutable access for a sibling outcome adapter that adds typed fields
-    /// after the shared result document has been constructed.
-    pub(super) fn as_value_mut(&mut self) -> &mut Value {
-        self.1 = None;
-        self.0.ordinary_mut()
     }
 }
 
@@ -362,7 +356,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 )),
             )
         }
-        RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+        RunCause::ClauseOutput(_) if let Some(original) = error.cause.codec_failure() => {
             let diagnostic = fsl_replay::OutcomeDiagnostic::from_cause_codec_error(original);
             let mut diagnostic = serde_json::to_value(diagnostic)?;
             let details = match diagnostic
@@ -551,9 +545,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             },
             types::Details::Object(details.clone()),
         ),
-        RunCause::ClauseOutput(_) | RunCause::AnalyzeAccounting(_) => {
-            (types::Stage::Output, types::Details::Empty {})
-        }
+        RunCause::ClauseOutput(_) => (types::Stage::Output, types::Details::Empty {}),
         RunCause::Identifier { diagnostic, .. } => (
             types::Stage::Request,
             types::Details::Identifier(diagnostic),
@@ -920,7 +912,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 }
                 _ => Some("established-invariant-broken"),
             },
-            RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+            RunCause::ClauseOutput(_) if let Some(original) = error.cause.codec_failure() => {
                 Some(original.catalog().1)
             }
             RunCause::SynthesisUnsupported { .. } => Some("not-yet-implemented"),
@@ -1001,7 +993,7 @@ pub(super) fn clause_report(
         None,
         output_owner,
     )
-    .map_err(RunCause::ClauseOutput)?;
+    .map_err(RunCause::clause_output)?;
     clause_result(&report, selection, &bytes)
 }
 
@@ -1026,23 +1018,23 @@ fn project_clause_incomplete(
                 use filament_exact::ValueFundingError;
                 let error = match failure {
                     IncompleteProjectionFailure::Pending => {
-                        fsl_replay::spine::NativeRunResultError::IncompleteProjection(
+                        NativeRunResultError::IncompleteProjection(
                             fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending,
                         )
                     }
                     IncompleteProjectionFailure::Unavailable => {
-                        fsl_replay::spine::NativeRunResultError::IncompleteProjection(
+                        NativeRunResultError::IncompleteProjection(
                             fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
                         )
                     }
                     IncompleteProjectionFailure::Funding(ValueFundingError::Policy(failure)) => {
-                        fsl_replay::spine::NativeRunResultError::Witness(
+                        NativeRunResultError::Witness(
                             fsl_replay::CauseCodecError::IncompleteProjectionAdmission(failure),
                         )
                     }
                     IncompleteProjectionFailure::Funding(ValueFundingError::Allocation {
                         requested,
-                    }) => fsl_replay::spine::NativeRunResultError::Witness(
+                    }) => NativeRunResultError::Witness(
                         fsl_replay::CauseCodecError::IncompleteProjectionNative(
                             fsl_replay::IncompleteProjectionNativeFailure::Allocation {
                                 requested,
@@ -1051,7 +1043,7 @@ fn project_clause_incomplete(
                     ),
                     IncompleteProjectionFailure::Funding(ValueFundingError::Capacity {
                         requested,
-                    }) => fsl_replay::spine::NativeRunResultError::Witness(
+                    }) => NativeRunResultError::Witness(
                         fsl_replay::CauseCodecError::IncompleteProjectionNative(
                             fsl_replay::IncompleteProjectionNativeFailure::Capacity {
                                 requested,
@@ -1059,7 +1051,7 @@ fn project_clause_incomplete(
                         ),
                     ),
                 };
-                RunCause::ClauseOutput(error)
+                RunCause::clause_output(error)
             })?;
     }
     Ok(())
@@ -1087,7 +1079,7 @@ pub(super) fn clause_report_with_extraction(
         Some(extraction),
         output_owner,
     )
-    .map_err(RunCause::ClauseOutput)?;
+    .map_err(RunCause::clause_output)?;
     clause_result(&report, selection, &bytes)
 }
 
@@ -1101,10 +1093,8 @@ fn settle_correction(
 ) -> super::Result<()> {
     fsl_replay::spine::settle_run_correction(report, selection, output_owner).map_err(
         |failure| match failure {
-            fsl_replay::spine::NativeRunResultError::Correction(refusal) => {
-                RunCause::TemporalCorrection(refusal)
-            }
-            other => RunCause::ClauseOutput(other),
+            NativeRunResultError::Correction(refusal) => RunCause::TemporalCorrection(refusal),
+            other => RunCause::clause_output(other),
         },
     )?;
     Ok(())
@@ -1142,7 +1132,7 @@ fn extraction_original_regions(
         None,
         output_owner,
     )
-    .map_err(RunCause::ClauseOutput)?;
+    .map_err(RunCause::clause_output)?;
     let document: Value = serde_json::from_slice(&bytes).map_err(RunCause::Output)?;
     let Some(locus) = document.pointer("/disposition/refusal/locus").cloned() else {
         return Ok(None);
@@ -1518,9 +1508,7 @@ fn spine_run_document(
     let call_category = outcome.category();
     let lifecycle =
         fsl_replay::OutcomeDocument::from_call(&mut outcome, output_admission.as_deref_mut())
-            .map_err(|error| {
-                RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(error))
-            })?;
+            .map_err(|error| RunCause::clause_output(NativeRunResultError::Witness(error)))?;
     // FR-963: the run's category is the most severe of the call's and
     // every settled item's, the call's on a tie.
     let category = settled.as_ref().map_or(call_category, |settled| {
@@ -1605,9 +1593,7 @@ fn spine_run_document(
             let fields = cause
                 .projected_fields()
                 .map_err(|state| {
-                    RunCause::ClauseOutput(
-                        fsl_replay::spine::NativeRunResultError::IncompleteProjection(state),
-                    )
+                    RunCause::clause_output(NativeRunResultError::IncompleteProjection(state))
                 })?
                 .map(|fields| {
                     let owner = output_admission
@@ -1616,17 +1602,13 @@ fn spine_run_document(
                     fsl_replay::projected_fields_json(fields, owner)
                 })
                 .transpose()
-                .map_err(|error| {
-                    RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(error))
-                })?;
+                .map_err(|error| RunCause::clause_output(NativeRunResultError::Witness(error)))?;
             let value_path = cause
                 .source_value_path()
-                .map(|path| {
-                    fsl_replay::runtime_value_path_json(path, output_admission.as_deref_mut())
-                })
+                .map(|path| fsl_replay::runtime_value_path_json(path, output_admission))
                 .transpose()
-                .map_err(fsl_replay::spine::NativeRunResultError::Witness)
-                .map_err(super::RunCause::ClauseOutput)?;
+                .map_err(NativeRunResultError::Witness)
+                .map_err(super::RunCause::clause_output)?;
             types::SpineOutcome::FamilyIncomplete {
                 code: cause.code.clone(),
                 cause: cause.cause.clone(),
@@ -1781,9 +1763,7 @@ mod tests {
                 cause,
                 sources: crate::Sources::default(),
             };
-            let RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) =
-                &error.cause
-            else {
+            let Some(original) = error.cause.codec_failure() else {
                 panic!("the original codec source must survive the command boundary");
             };
             let original_failure = original
@@ -1840,9 +1820,7 @@ mod tests {
             assert_eq!(document["diagnostics"][0]["code"], code);
             assert_eq!(document["diagnostics"][0]["cause"], cause);
             assert_eq!(document["diagnostics"][0]["details"], rendered["details"]);
-            let RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) =
-                &error.cause
-            else {
+            let Some(original) = error.cause.codec_failure() else {
                 unreachable!()
             };
             assert!(std::ptr::eq(
@@ -1857,7 +1835,7 @@ mod tests {
     fn malformed_codec_output_stays_an_output_failure_without_a_budget_or_native_request() {
         let failure = RunError {
             recording_retained: None,
-            cause: RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(
+            cause: RunCause::clause_output(NativeRunResultError::Witness(
                 fsl_replay::CauseCodecError::Shape("record"),
             )),
             sources: crate::Sources::default(),
@@ -1872,9 +1850,7 @@ mod tests {
         assert!(document["last_stage"].is_null());
         assert_eq!(document["category"], "internal-failure");
         assert_eq!(document["diagnostics"][0]["code"], "output-failure");
-        let RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(
-            fsl_replay::CauseCodecError::Shape("record"),
-        )) = &failure.cause
+        let Some(fsl_replay::CauseCodecError::Shape("record")) = failure.cause.codec_failure()
         else {
             panic!("the original malformed source is retained");
         };
@@ -2943,7 +2919,7 @@ mod tests {
             let row = fsl_package::NativeRowError::from_budget(&budget)
                 .expect("real first unpaid request");
             let failure = RunError::new(
-                RunCause::RecordingResultRead(crate::command::AnalyzeReadError::NativeJoin(
+                RunCause::RecordingResultRead(crate::command::AnalyzeReadError::from(
                     fsl_package::NativeJoinFailure::Rows(row).with_budget(&budget),
                 )),
                 crate::Sources::default(),

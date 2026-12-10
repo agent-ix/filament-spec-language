@@ -36,7 +36,7 @@ use fsl_replay::value_check::{ValueCheckSelection, ValueTarget};
 use fsl_replay::{Certification, InconclusiveCause, Value};
 use fsl_route::request::{ExtentClassification, ItemKind, RequirementItem};
 use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderOrigin, Registry};
-use fsl_semantics::check::wire_id::WireGraph;
+use fsl_package::wire_id::WireGraph;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
@@ -3123,7 +3123,7 @@ fn settle_plugin_terminal(
         ));
     }
     let record = TerminalRecord::from_plugin_refusal_value(index, backend, value).map_err(
-        |(_original, _refusal)| {
+        |_| {
             Refusal::Failed(
                 InternalFault::new("external-provider", "plugin-terminal-not-a-refusal")
                     .catalog_code(),
@@ -3398,7 +3398,7 @@ fn component_premises(
     premises: &[serde_json::Value],
     assumptions: &[Vec<usize>],
 ) -> Result<Vec<serde_json::Value>, serde_json::Error> {
-    use fsl_semantics::check::wire_id::{component_key_held, key_subject_package};
+    use fsl_package::wire_id::{component_key_held, key_subject_package};
     use serde::ser::Error as _;
     let mut assumed = assumptions.iter();
     premises

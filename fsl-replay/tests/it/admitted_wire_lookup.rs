@@ -30,7 +30,7 @@ fn id(text: &str) -> Identifier {
 /// The wire id of the declared node `key`, as the emitted package spells
 /// it: its declaration path, all strings.
 fn wire(key: &NodeKey) -> CheckedNodeId {
-    fsl_semantics::check::wire_id::declared_id(key).expect("a declared node")
+    fsl_package::wire_id::declared_id(key).expect("a declared node")
 }
 
 /// The key `id` names in `context`'s package, resolved through its wire graph.

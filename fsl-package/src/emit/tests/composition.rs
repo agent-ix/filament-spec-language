@@ -111,13 +111,13 @@ fn dependency_source(identity: &str, unit: &str, dependencies: &[&Dependency]) -
     );
     let emission = emit_checked(&package).expect("the dependency emits");
     let identity = LibraryName::new(identity).expect("a library identity");
-    let view = crate::checked_v2::read_import_view(
+    let view = crate::read_import_view(
         &package,
         &emission,
         identity.clone(),
         &models,
-        &mut crate::checked_v2::AdmittedPackages::default(),
-        crate::checked_v2::V2ReadLimits::fixture(),
+        &mut crate::read::AdmittedPackages::default(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
     )
     .expect("the dependency import view is admitted");
@@ -621,16 +621,52 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
     }));
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
-    crate::checked_v2::read_import_view(
+    crate::read_import_view(
         &package,
         &emission,
         library(),
         &models,
-        &mut crate::checked_v2::AdmittedPackages::default(),
-        crate::checked_v2::V2ReadLimits::fixture(),
+        &mut crate::read::AdmittedPackages::default(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
     )
     .expect("IR admits the composition against its component packages");
+}
+
+#[trace("FR-640-AC-17", "FR-264-AC-7")]
+#[test]
+fn an_admitted_dependency_is_not_emitted_again_for_a_later_closure_read() {
+    let world = World::new();
+    let package = world.checked("assume-guarantee", CASE_ONE_MEMBERS);
+    let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
+    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let mut admitted = crate::read::AdmittedPackages::default();
+
+    for dependency in [&world.producer, &world.consumer] {
+        let emission = emit_checked(&dependency.package).expect("the dependency emits");
+        crate::read_import_view(
+            &dependency.package,
+            &emission,
+            dependency.identity.clone(),
+            &models,
+            &mut admitted,
+            crate::V2ReadLimits::fixture(),
+            crate::EmitLimits::fixture(),
+        )
+        .expect("the dependency is admitted into the shared cache");
+    }
+
+    let emission = emit_checked(&package).expect("the composition emits");
+    crate::read_import_view(
+        &package,
+        &emission,
+        library(),
+        &models,
+        &mut admitted,
+        crate::V2ReadLimits::fixture(),
+        crate::EmitLimits::new(0),
+    )
+    .expect("cached dependencies need no second emission");
 }
 
 #[trace("FR-530-AC-11", "FSpec-TC-985", "FSpec-FR-322-AC-660")]
@@ -678,13 +714,13 @@ fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
     })));
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
-    crate::checked_v2::read_import_view(
+    crate::read_import_view(
         &package,
         &emission,
         library(),
         &models,
-        &mut crate::checked_v2::AdmittedPackages::default(),
-        crate::checked_v2::V2ReadLimits::fixture(),
+        &mut crate::read::AdmittedPackages::default(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
     )
     .expect("strict admission retains the selected body and lock binding");
@@ -772,14 +808,14 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models =
         fsl_model_intake::package_input([document.as_slice()]).expect("the actual model package");
-    let read = crate::checked_v2::read_evaluation_emission(
+    let read = crate::read_evaluation_emission(
         &package,
         &emission,
         library(),
         &models,
-        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
-        crate::checked_v2::SourceWitnessSupplier::new(&emission),
+        crate::read::SourceWitnessSupplier::new(&emission),
     )
     .expect("the pinned strict reader admits the source emission and its dependencies");
     let admitted = read.admitted();
@@ -1087,10 +1123,10 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
     let Read::Verified {
         admitted: reordered,
         ..
-    } = crate::checked_v2::read_v2(
+    } = crate::read::read_v2(
         &bytes,
         library(),
-        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         &evidence,
     )
     else {
@@ -1135,14 +1171,14 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models =
         fsl_model_intake::package_input([document.as_slice()]).expect("the actual model package");
-    let read = crate::checked_v2::read_evaluation_emission(
+    let read = crate::read_evaluation_emission(
         &package,
         &emission,
         library(),
         &models,
-        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
-        crate::checked_v2::SourceWitnessSupplier::new(&emission),
+        crate::read::SourceWitnessSupplier::new(&emission),
     )
     .expect("the authentic sparse composition admits before mutation");
     let admitted = read.admitted();
@@ -1226,13 +1262,13 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
                 changed["source_map"][position]["regions"][0]["start"].clone();
         }
         let bytes = serde_json::to_vec(&changed).expect("mutated artifact");
-        let result = crate::checked_v2::read_v2(
+        let result = crate::read::read_v2(
             &bytes,
             library(),
-            crate::checked_v2::V2ReadLimits::fixture(),
+            crate::V2ReadLimits::fixture(),
             &evidence,
         );
-        let Read::Refused(crate::checked_v2::V2ReadRefusal::Envelope { refusal, .. }) = result
+        let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) = result
         else {
             panic!("the malformed coordinate refuses: {result:?}");
         };
@@ -1265,7 +1301,7 @@ fn a_composition_without_its_component_packages_is_not_admitted() {
         .expect("the local marker keeps the composition package nonempty");
     let emission = emit_checked(&package).expect("the composition emits");
     match read_back(&emission) {
-        Read::Refused(crate::checked_v2::V2ReadRefusal::Envelope { refusal, .. }) => {
+        Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) => {
             assert_eq!(
                 refusal.code,
                 filament_contract_model::CheckedPackageRefusalCode::MalformedWire
@@ -1468,13 +1504,13 @@ fn a_transitive_component_operand_uses_a_local_index() {
     let model_bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let models =
         fsl_model_intake::package_input([model_bytes.as_slice()]).expect("the model package");
-    crate::checked_v2::read_import_view(
+    crate::read_import_view(
         &package,
         &emission,
         LibraryName::new("pkg").expect("the root package identity"),
         &models,
-        &mut crate::checked_v2::AdmittedPackages::default(),
-        crate::checked_v2::V2ReadLimits::fixture(),
+        &mut crate::read::AdmittedPackages::default(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
     )
     .expect("the package with a transitive component operand is admitted");

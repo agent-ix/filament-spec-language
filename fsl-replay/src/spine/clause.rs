@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_checked::model::state_clause::CheckedStateClause;
-use filament_exact::{Cancel, Identifier, Meter, ScalarLimits, Value, ValueType};
+use filament_exact::{Cancel, Meter, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::Source;
@@ -74,18 +74,16 @@ pub use progress::{
 };
 pub use temporal::TemporalBounds;
 use temporal::TemporalRun;
-pub use temporal::SAMPLE_AUTHORITY;
 pub use temporal::{
     admit_progress, authenticate_package_trace, clause_trace_binding, disposition_report,
     name_clause_atom, render_clause_atom, run_package_sampled, run_package_snapshots,
     run_package_temporal, run_package_valuation, sample_position, AdmittedLate,
     FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
-    FiniteWindowSupport, LateEntry, LateInputs, OverObject, PackageAtomAttributionFailure,
-    PackageSampledRequest, PackageSelectionNotRead, PackageSnapshotRequest, PackageTemporalRequest,
-    ProgressRefusal, RenderedClauseAtom, SharedFiniteWindowReport, SharedWindowEvaluation,
-    TemporalAuthentication, TimedObservation, TimestampedCover, TimestampedMissingValuation,
-    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
-    DEFAULT_MODEL_MAX_CANDIDATES,
+    FiniteWindowSupport, LateEntry, LateInputs, OverObject, PackageSampledRequest,
+    PackageSelectionNotRead, PackageSnapshotRequest, PackageTemporalRequest, ProgressRefusal,
+    RenderedClauseAtom, SharedFiniteWindowReport, SharedWindowEvaluation, TemporalAuthentication,
+    TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
+    TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
 };
 pub(crate) use temporal::{trace_refusal, verdict};
 pub use trace_refusal::profile_reads;
@@ -101,7 +99,9 @@ use super::call::{
 };
 pub(crate) use super::call::{CallOutcome, CallValue, RunRefusal};
 use super::lifecycle as front_end;
-use super::{CompileRefusal, DependencyInput, RequestClocks, SpineLimits};
+use super::{
+    ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
+};
 use crate::proof_result::SettlementBasis;
 use crate::result::SeparatingWitnessRecord;
 use crate::witness::derive_separating_witness;
@@ -255,32 +255,6 @@ impl ClauseRunSelection {
     }
 }
 
-/// FR-115: the operation a `Frame` selection names, `M::T::op`: model
-/// alias `M`, object type `T` and operation `op`, as FR-104 spells a
-/// clause's operation. [`CheckedGraph::resolve_operation`] resolves it once
-/// against the compiled package.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OperationName {
-    /// The model alias `M`.
-    pub model: Identifier,
-    /// The object type `T`.
-    pub object: Identifier,
-    /// The operation `op`.
-    pub operation: Identifier,
-}
-
-impl std::fmt::Display for OperationName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}::{}::{}",
-            self.model.as_str(),
-            self.object.as_str(),
-            self.operation.as_str()
-        )
-    }
-}
-
 /// FR-109 Inputs' unit: the program source, or an I3 extracted source.
 ///
 /// `#[non_exhaustive]`: the `Extracted` variant exists only under the
@@ -421,19 +395,6 @@ pub enum ClauseRunBatchOutcome {
     Reports(Vec<ClauseRunReport>),
     /// The shared compile refused before any selection ran.
     CompileRefusal(Box<ClauseRunReport>),
-}
-
-/// FR-109's disposition stage.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ClauseRunStage {
-    /// Compile (S1 to S4).
-    Compile,
-    /// Name resolution.
-    Select,
-    /// FR-106 admission.
-    Admit,
-    /// S6a evaluation.
-    Evaluate,
 }
 
 /// FR-109's disposition: one record per non-`Evaluate` stage, or the S6a
@@ -978,7 +939,7 @@ impl ClauseDisposition {
                     invocation: empty_document(),
                     pre: empty_document(),
                     post: empty_document(),
-                    population: String::new(),
+                    population: fsl_semantics::model::key::PopulationKey::decode(String::new()),
                     change: fsl_semantics::model::observation::FrameChange::FieldWrite {
                         object: String::new(),
                         field: String::new(),
@@ -2137,9 +2098,7 @@ impl From<ClauseRunRequest> for ClauseRun<'_> {
 /// declarations take their configurations from `request.clocks` by clock
 /// name (FR-640).
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
-pub fn run_clause<'a>(
-    run: impl Into<ClauseRun<'a>>,
-) -> Result<ClauseRunReport, ClauseRunRefusal> {
+pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, ClauseRunRefusal> {
     let ClauseRun {
         request,
         temporal_selections,

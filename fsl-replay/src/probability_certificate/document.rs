@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-201's closed probability document profiles and strict JCS codec.
 
+pub(crate) use crate::model_check::limits::ProbabilityDocumentIoLimits;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use ix_trace_rs::implements;
@@ -104,6 +105,7 @@ pub use reset_long_run::{
 };
 mod partial;
 pub(super) mod refutation;
+pub(crate) use crate::proof_result::claim_forms::SubsystemBoundKind;
 #[cfg(feature = "test-support")]
 pub use long_run::LongRunProbabilityPhase;
 #[cfg(feature = "test-support")]
@@ -117,7 +119,6 @@ pub use long_run::{
     LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
     LongRunProbabilityDocument, WeightedLongRunProbabilityDocument,
 };
-pub use refutation::SubsystemBoundKind;
 mod timed;
 pub(crate) use timed::digital_key_clocks;
 #[cfg(feature = "test-support")]
@@ -150,9 +151,9 @@ pub fn write_elapsed_quantile_subsystem(
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     writer::write_elapsed_quantile_subsystem(document, limits, cancel)
 }
+pub(crate) use crate::shared_wire::key_scope::ModelKeyScope;
 pub(super) use key::admit_general_node_with_scope;
 pub(crate) use key::is_model_state_key;
-pub(crate) use key::ModelKeyScope;
 pub(super) use key::{
     activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
     model_product_key, model_product_key_with_budget, pending_product_key_with_budget,
@@ -174,25 +175,6 @@ const BOUNDED_FAIR_PROFILE: &str = "filament.probability-objective/bounded-fair-
 const FAIR_MDP_PROFILE: &str = "filament.probability-objective/cyclic-mdp-fair-eventual/v1";
 const TIMED_PROFILE: &str = "filament.probability-objective/timed-product/v1";
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
-
-/// Caller-owned byte and working-storage ceilings for certificate transport.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ProbabilityDocumentIoLimits {
-    /// Maximum canonical certificate document bytes.
-    pub bytes: u64,
-    /// Maximum working bytes admitted by the canonical writer or reader.
-    pub storage_bytes: u64,
-}
-
-impl Default for ProbabilityDocumentIoLimits {
-    fn default() -> Self {
-        let bytes = crate::CertificateCheckLimits::default().max_certificate_bytes;
-        Self {
-            bytes,
-            storage_bytes: bytes,
-        }
-    }
-}
 
 /// A distinct exhausted ceiling in the closed certificate profile.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

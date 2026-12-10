@@ -47,7 +47,6 @@ use crate::value::nominal_payload::{
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
-use filament_contract_model::{ModelForm, SelectedOperationIdentity};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::quantity::QuantityUnit;
 use filament_semantic_value::unit::{NominalDeclaration, NominalUnitForm};
@@ -469,19 +468,35 @@ pub struct AdmittedModel {
     references: Vec<(EffectiveId, String, EffectiveId)>,
 }
 
+/// The kind of model declaration that declares an operation member.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeclaringForm {
+    /// An object type with no interface features.
+    ObjectType,
+    /// An object type that is a systems interface.
+    SystemsInterface,
+    /// A state machine.
+    StateMachine,
+    /// A process.
+    Process,
+}
+
 /// The selected model facts needed to join one lowered operation anchor.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectedOperationMember {
     /// The selected domain document identity.
     pub selected_document: Box<str>,
     /// The closed form of the declaring model declaration.
-    pub declaring_form: ModelForm,
+    pub declaring_form: DeclaringForm,
     /// The original IR identity of the declaring model node.
     pub original_model_identity: Box<str>,
     /// The original IR identity of the operation member.
     pub original_operation_identity: Box<str>,
-    /// The structured identity selected by FSL's model stage.
-    pub selected_operation_identity: SelectedOperationIdentity,
+    /// The declaring effective type the model stage selected.
+    pub declaring: EffectiveId,
+    /// The operation's name in that declaration, which with `declaring`
+    /// identifies the checked operation.
+    pub operation: Box<str>,
 }
 
 /// Selected model declaration facts retained for one lowered enum node.
@@ -837,11 +852,11 @@ impl AdmittedModel {
         let declaring_key = self.declarations.types.get(&operation.declaring())?;
         let declaring_form = match self.declarations.records.get(declaring_key)? {
             DomainPackageRecord::ObjectType(object) if object.interface_features.is_some() => {
-                ModelForm::SystemsInterface
+                DeclaringForm::SystemsInterface
             }
-            DomainPackageRecord::ObjectType(_) => ModelForm::ObjectType,
-            DomainPackageRecord::StateMachine(_) => ModelForm::StateMachine,
-            DomainPackageRecord::Process(_) => ModelForm::Process,
+            DomainPackageRecord::ObjectType(_) => DeclaringForm::ObjectType,
+            DomainPackageRecord::StateMachine(_) => DeclaringForm::StateMachine,
+            DomainPackageRecord::Process(_) => DeclaringForm::Process,
             _ => return None,
         };
         Some(SelectedOperationMember {
@@ -849,10 +864,8 @@ impl AdmittedModel {
             declaring_form,
             original_model_identity: declaring_key.node.as_str().into(),
             original_operation_identity: operation_key.node.as_str().into(),
-            selected_operation_identity: SelectedOperationIdentity::new(
-                operation.declaring().clone(),
-                operation.declaration().name(),
-            ),
+            declaring: operation.declaring().clone(),
+            operation: operation.declaration().name().into(),
         })
     }
 

@@ -64,7 +64,7 @@ impl RetainedUncertifiedProof {
     pub(super) fn retain_checked(
         original: TerminalValue,
         owner: &mut OutputAdmission,
-    ) -> Result<Self, (TerminalValue, OutputAdmissionFailure)> {
+    ) -> Result<Self, Box<(TerminalValue, OutputAdmissionFailure)>> {
         let source = match original {
             TerminalValue::ProofView(view) => {
                 let (original, certification) = view.into_parts();
@@ -78,7 +78,7 @@ impl RetainedUncertifiedProof {
                 if let Err(failure) =
                     owner.admit_output_materialization(TerminalValue::retention_bytes())
                 {
-                    return Err((original, failure));
+                    return Err(Box::new((original, failure)));
                 }
                 Arc::new(original)
             }
@@ -117,6 +117,7 @@ impl TerminalValue {
         owner: &mut OutputAdmission,
     ) -> Result<(Self, Self), (Self, OutputAdmissionFailure)> {
         self.split_with_fixed_storage(0, owner)
+            .map_err(|failure| *failure)
     }
 
     /// Admit the fixed warning-source layout together with the value, before
@@ -127,7 +128,7 @@ impl TerminalValue {
         self,
         additional: usize,
         owner: &mut OutputAdmission,
-    ) -> Result<(Self, Self), (Self, OutputAdmissionFailure)> {
+    ) -> Result<(Self, Self), Box<(Self, OutputAdmissionFailure)>> {
         let sibling = self.retention_handle_or_scalar();
         let native_bytes = if sibling.is_some() {
             0
@@ -141,7 +142,7 @@ impl TerminalValue {
             .expect("the fixed terminal and warning-source layouts fit address space");
         if bytes != 0 {
             if let Err(failure) = owner.admit_output_materialization(bytes) {
-                return Err((self, failure));
+                return Err(Box::new((self, failure)));
             }
         }
         if let Some(sibling) = sibling {
@@ -348,32 +349,32 @@ impl TerminalValue {
                 },
                 InconclusiveCause::ProtocolAnalysis(cause) => {
                     InconclusiveCause::ProtocolAnalysis(match cause {
-                        crate::protocol_analysis::InconclusiveCause::Horizon => {
-                            crate::protocol_analysis::InconclusiveCause::Horizon
+                        crate::proof_result::protocol_causes::InconclusiveCause::Horizon => {
+                            crate::proof_result::protocol_causes::InconclusiveCause::Horizon
                         }
-                        crate::protocol_analysis::InconclusiveCause::PremiseNotStated {
+                        crate::proof_result::protocol_causes::InconclusiveCause::PremiseNotStated {
                             member,
                         } => {
-                            crate::protocol_analysis::InconclusiveCause::PremiseNotStated { member }
+                            crate::proof_result::protocol_causes::InconclusiveCause::PremiseNotStated { member }
                         }
-                        crate::protocol_analysis::InconclusiveCause::ReplayDisagreed => {
-                            crate::protocol_analysis::InconclusiveCause::ReplayDisagreed
+                        crate::proof_result::protocol_causes::InconclusiveCause::ReplayDisagreed => {
+                            crate::proof_result::protocol_causes::InconclusiveCause::ReplayDisagreed
                         }
-                        crate::protocol_analysis::InconclusiveCause::Unforced => {
-                            crate::protocol_analysis::InconclusiveCause::Unforced
+                        crate::proof_result::protocol_causes::InconclusiveCause::Unforced => {
+                            crate::proof_result::protocol_causes::InconclusiveCause::Unforced
                         }
-                        crate::protocol_analysis::InconclusiveCause::StrategyReplayFailed => {
-                            crate::protocol_analysis::InconclusiveCause::StrategyReplayFailed
+                        crate::proof_result::protocol_causes::InconclusiveCause::StrategyReplayFailed => {
+                            crate::proof_result::protocol_causes::InconclusiveCause::StrategyReplayFailed
                         }
-                        crate::protocol_analysis::InconclusiveCause::CutCount => {
-                            crate::protocol_analysis::InconclusiveCause::CutCount
+                        crate::proof_result::protocol_causes::InconclusiveCause::CutCount => {
+                            crate::proof_result::protocol_causes::InconclusiveCause::CutCount
                         }
-                        crate::protocol_analysis::InconclusiveCause::Undecided => {
-                            crate::protocol_analysis::InconclusiveCause::Undecided
+                        crate::proof_result::protocol_causes::InconclusiveCause::Undecided => {
+                            crate::proof_result::protocol_causes::InconclusiveCause::Undecided
                         }
-                        crate::protocol_analysis::InconclusiveCause::InstanceBoundReached {
+                        crate::proof_result::protocol_causes::InconclusiveCause::InstanceBoundReached {
                             max_live_instances,
-                        } => crate::protocol_analysis::InconclusiveCause::InstanceBoundReached {
+                        } => crate::proof_result::protocol_causes::InconclusiveCause::InstanceBoundReached {
                             max_live_instances: *max_live_instances,
                         },
                     })

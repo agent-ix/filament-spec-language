@@ -99,7 +99,7 @@ pub(super) enum AnalyzeGraphError {
     NoEmission,
     /// The package bytes hold no readable graph.
     #[error(transparent)]
-    Graph(#[from] fsl_semantics::check::wire_id::WireGraphError),
+    Graph(#[from] fsl_package::wire_id::WireGraphError),
 }
 
 /// Why an admitted operation could not supply bounded canonical meaning.
@@ -130,7 +130,6 @@ pub(super) struct AnalyzeInputs<'a> {
     pub(super) package: Package<'a>,
     pub(super) documents: &'a DocumentProvision,
     pub(super) limits: AnalyzeLimits,
-    pub(super) certification: Option<CertificationPolicy>,
     pub(super) effective_certification: CertificationPolicy,
     pub(super) selections: &'a [ItemSelection],
     pub(super) subject: &'a SubjectSelection,
@@ -150,7 +149,6 @@ impl<'a> AnalyzeInputs<'a> {
             package: Package::Source(package),
             documents: &routed.documents,
             limits: routed.limits,
-            certification: routed.certification,
             effective_certification: super::certification_for_profile(
                 routed.certification,
                 package.graph().assurance_profile_selected(),
@@ -211,20 +209,18 @@ impl<'a> AnalyzeInputs<'a> {
     pub(super) fn wire_graph(
         &self,
         selected: &AnalyzeSelection<'_>,
-    ) -> Result<fsl_semantics::check::wire_id::WireGraph, AnalyzeGraphError> {
+    ) -> Result<fsl_package::wire_id::WireGraph, AnalyzeGraphError> {
         match &self.package {
             Package::Source(_) => {
                 let emission = selected
                     .source_emission()
                     .ok_or(AnalyzeGraphError::NoEmission)?;
-                Ok(
-                    fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
-                        emission.package().bytes(),
-                    )?,
-                )
+                Ok(fsl_package::wire_id::WireGraph::read_package_bytes(
+                    emission.package().bytes(),
+                )?)
             }
             Package::Admitted(_, bytes, _, _) => {
-                Ok(fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes)?)
+                Ok(fsl_package::wire_id::WireGraph::read_package_bytes(bytes)?)
             }
         }
     }
@@ -644,6 +640,50 @@ impl Encode for DeclaredMeaning<'_> {
     }
 }
 
+impl Encode for Meaning<'_> {
+    #[implements("FR-620-AC-19")]
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        writer.begin_object()?;
+        macro_rules! field { ($($name:ident),+ $(,)?) => { $(
+            writer.name(stringify!($name))?;
+            writer.serialize(&self.$name)?;
+        )+ }; }
+        field!(
+            package,
+            dependencies,
+            sources,
+            documents,
+            settings,
+            required,
+            require_certified,
+            fingerprint,
+            spill,
+            subject,
+            memory,
+            invocation,
+            diagnostics,
+            selected,
+            routes,
+            operation_deadline_ms,
+            frontend_deadline_ms,
+            provider_limits
+        );
+        writer.name("requests")?;
+        writer.begin_array()?;
+        for request in self.requests {
+            request.encode_into(writer)?;
+        }
+        writer.end_array()?;
+        writer.name("declared")?;
+        writer.begin_array()?;
+        for selection in &self.declared {
+            selection.encode_into(writer)?;
+        }
+        writer.end_array()?;
+        writer.end_object()
+    }
+}
+
 #[cfg(test)]
 mod recording_selection_meaning_tests {
     use super::*;
@@ -712,49 +752,5 @@ mod recording_selection_meaning_tests {
         );
         selected["execution_instance"]["identity"][2] = json!(129);
         assert_ne!(meaning(&selected), original);
-    }
-}
-
-impl Encode for Meaning<'_> {
-    #[implements("FR-620-AC-19")]
-    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
-        writer.begin_object()?;
-        macro_rules! field { ($($name:ident),+ $(,)?) => { $(
-            writer.name(stringify!($name))?;
-            writer.serialize(&self.$name)?;
-        )+ }; }
-        field!(
-            package,
-            dependencies,
-            sources,
-            documents,
-            settings,
-            required,
-            require_certified,
-            fingerprint,
-            spill,
-            subject,
-            memory,
-            invocation,
-            diagnostics,
-            selected,
-            routes,
-            operation_deadline_ms,
-            frontend_deadline_ms,
-            provider_limits
-        );
-        writer.name("requests")?;
-        writer.begin_array()?;
-        for request in self.requests {
-            request.encode_into(writer)?;
-        }
-        writer.end_array()?;
-        writer.name("declared")?;
-        writer.begin_array()?;
-        for selection in &self.declared {
-            selection.encode_into(writer)?;
-        }
-        writer.end_array()?;
-        writer.end_object()
     }
 }

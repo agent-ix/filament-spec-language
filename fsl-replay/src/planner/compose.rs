@@ -145,7 +145,7 @@ pub struct FixedPointResultRecord {
 /// The planner's work budget ran out.
 enum Exhausted {
     Planner,
-    Original(super::RequestRefusal),
+    Original(Box<super::RequestRefusal>),
 }
 
 /// FSpec FR-492 `limits.max_work`: slot reads, pool comparisons, SCC groups,
@@ -162,7 +162,7 @@ impl Meter<'_> {
         match self.charge_n(units) {
             Ok(()) => Ok(false),
             Err(Exhausted::Planner) => Ok(true),
-            Err(Exhausted::Original(error)) => Err(error.into()),
+            Err(Exhausted::Original(error)) => Err((*error).into()),
         }
     }
 
@@ -174,7 +174,7 @@ impl Meter<'_> {
         if let Some(context) = self.context {
             context
                 .charge(1, 0, "planner_settlement_work")
-                .map_err(Exhausted::Original)?;
+                .map_err(|error| Exhausted::Original(Box::new(error)))?;
         }
         self.spent += 1;
         Ok(())
@@ -189,7 +189,7 @@ impl Meter<'_> {
         if let Some(context) = self.context {
             context
                 .charge(u128::from(units), 0, "planner_settlement_work")
-                .map_err(Exhausted::Original)?;
+                .map_err(|error| Exhausted::Original(Box::new(error)))?;
         }
         self.spent += units;
         Ok(())
@@ -372,7 +372,7 @@ pub(super) fn settle_composition(
                 slots.push(outcome);
                 entries.extend(entry);
             }
-            Err(Exhausted::Original(error)) => return Err(error.into()),
+            Err(Exhausted::Original(error)) => return Err((*error).into()),
             Err(Exhausted::Planner) => {
                 exhausted = true;
                 break;
@@ -472,7 +472,7 @@ fn settle_fixed_point(
                 slots.push(outcome);
                 entries.extend(entry);
             }
-            Err(Exhausted::Original(error)) => return Err(error.into()),
+            Err(Exhausted::Original(error)) => return Err((*error).into()),
             Err(Exhausted::Planner) => {
                 return work_limited(declaration, request, item, max_work, slots, entries);
             }
@@ -753,7 +753,7 @@ impl Composition<'_> {
                 if let Some(context) = meter.context {
                     context
                         .json(wire, "planner_result_copy")
-                        .map_err(Exhausted::Original)?;
+                        .map_err(|error| Exhausted::Original(Box::new(error)))?;
                 }
             }
         }
@@ -839,7 +839,7 @@ impl Composition<'_> {
                 if let Some(wire) = &entry.wire {
                     context
                         .json(wire, "planner_pool_comparison")
-                        .map_err(Exhausted::Original)?;
+                        .map_err(|error| Exhausted::Original(Box::new(error)))?;
                 }
             }
             if !self.discharges(derived, entry) {

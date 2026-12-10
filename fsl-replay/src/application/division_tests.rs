@@ -3,8 +3,9 @@
 
 use super::*;
 use crate::{
-    admit_integer_division, compile_package, AdmittedIntegerDivision, DefinitionRole,
-    SourceIdentity,
+    acquire_checked_closure_with_integer_division, admit_integer_division, compile_package,
+    AdmittedIntegerDivision, CompileUnit, DefinitionRole, DependencyInput, ReplayLimits,
+    SourceIdentity, StageLimits,
 };
 use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
@@ -465,7 +466,7 @@ fn bounded_domains_ending(wire: &serde_json::Value, maximum: &str) -> usize {
 /// operand's source type, which is also the division application's own type.
 fn assert_division_operand_compared_at_integer(body: &str, wire: &serde_json::Value) {
     let mut wire = wire.clone();
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
+    fsl_package::wire_id::resolve_operand_slots(&mut wire)
         .expect("every operand slot names a row entry");
     let nodes = wire["semantic_graph"]["nodes"].as_array().unwrap();
     let integer = nodes

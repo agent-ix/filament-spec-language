@@ -88,7 +88,7 @@ fn export_checked(
     let mut checked: Value =
         serde_json::from_slice(&std::fs::read(directory.path().join("package.json")).unwrap())
             .unwrap();
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut checked)
+    fsl_package::wire_id::resolve_operand_slots(&mut checked)
         .expect("the native operand slots resolve");
     (directory, result, checked)
 }

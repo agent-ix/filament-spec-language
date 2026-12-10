@@ -26,7 +26,7 @@ use filament_canonical::{Encode, Error, FixedShape, Limits, Sink, Writer};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{InvalidNodeKey, NodeKey, OriginalDeclarationKey};
 use ix_trace_rs::implements;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 mod preparation;
 
@@ -45,6 +45,36 @@ const LIMITS: Limits = Limits::new(u64::MAX);
 /// original declaration keys. Re-exported at this path so every
 /// `crate::model::key::EffectiveId` import keeps working unchanged.
 pub use filament_exact::EffectiveId;
+
+/// The declaration-node text used to identify a population in snapshots.
+/// Its ordering is the ordering of that text, preserving map iteration and
+/// canonical snapshot bytes.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct PopulationKey(String);
+
+impl PopulationKey {
+    /// Decode the exact text accepted by the existing snapshot reader.
+    pub fn decode(text: String) -> Self {
+        Self(text)
+    }
+
+    /// Key a population by the declaration node recorded by its model.
+    pub fn from_declaration(declaration: &DeclarationKey) -> Self {
+        Self(declaration.node.clone())
+    }
+
+    /// The exact declaration-node text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for PopulationKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
 
 /// The structural key of a model declaration node: the declaring package's
 /// identity, the path `[tag, form, node]` (the IR node string is one opaque
@@ -596,5 +626,25 @@ mod declaration_identity_tests {
             declaration_identity_text_with(&key, |_| Err(Error::Allocation { requested: 64 }));
 
         assert!(matches!(result, Err(Error::Allocation { requested: 64 })));
+    }
+}
+
+#[cfg(test)]
+mod population_key_tests {
+    use super::PopulationKey;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn transparent_population_key_preserves_text_order_and_map_bytes() {
+        let a = PopulationKey::decode("a".to_owned());
+        let b = PopulationKey::decode("b".to_owned());
+        assert!(a < b);
+        assert_eq!(a.to_string(), "a");
+        assert!(serde_json::to_vec(&a).is_ok_and(|bytes| bytes.as_slice() == br#""a""#));
+
+        let mut map = BTreeMap::new();
+        map.insert(b, 2_u8);
+        map.insert(a, 1_u8);
+        assert!(serde_json::to_vec(&map).is_ok_and(|bytes| bytes.as_slice() == br#"{"a":1,"b":2}"#));
     }
 }

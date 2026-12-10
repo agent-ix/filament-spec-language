@@ -742,8 +742,6 @@ pub(super) fn run_bytes(
     bytes: &[u8],
     run_limits: super::RunLimits,
     overrides: &super::RequestOverrides<'_>,
-    engines: &fsl_analyze::analyze::Engines,
-    cancel: &filament_exact::Cancel,
     settle: &super::settle::Settle<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<Option<super::RunResult>> {
@@ -960,15 +958,14 @@ pub(super) fn run_bytes(
         })
         .ok_or_else(|| missing_name("the declaration is not a checked synthesis"))?;
     if checked.plan().is_some() {
-        let wire = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
-            compiled.emitted.package().bytes(),
-        )
-        .map_err(|_| {
-            refused(
-                "/request/synthesis",
-                "the emitted hybrid package has no wire graph",
-            )
-        })?;
+        let wire =
+            fsl_package::wire_id::WireGraph::read_package_bytes(compiled.emitted.package().bytes())
+                .map_err(|_| {
+                    refused(
+                        "/request/synthesis",
+                        "the emitted hybrid package has no wire graph",
+                    )
+                })?;
         let selected_name = claim.name.as_ref();
         let synthesis_node = graph
             .synthesis_claims()
@@ -987,8 +984,8 @@ pub(super) fn run_bytes(
                 declaration: claim.name.as_ref(),
                 package: compiled.checked.package(),
                 checked,
-                engines,
-                cancel,
+                engines: settle.engines,
+                cancel: settle.cancel,
                 wire: &wire,
                 synthesis_node,
                 member: &requested.member,

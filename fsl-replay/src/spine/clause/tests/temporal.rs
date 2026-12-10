@@ -5166,9 +5166,8 @@ fn a_violation_without_its_counterexample_is_a_record_error() {
     }));
     assert!(matches!(
         crate::OutcomeDocument::from_clause_runs(None, [("V", &run)]),
-        Err(crate::ClauseRunNotAnItem::Record(
-            crate::spine::NativeRunResultError::Counterexample
-        ))
+        Err(crate::ClauseRunNotAnItem::Record(error))
+            if matches!(error.as_ref(), crate::spine::NativeRunResultError::Counterexample)
     ));
 }
 

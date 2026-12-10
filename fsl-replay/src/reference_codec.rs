@@ -11,9 +11,9 @@ use filament_semantic_value::model_transition::{InvalidModelTransition, ModelTra
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
 use fsl_package::{CheckedPackage, CheckedPackageV2, ReferenceCatalog, ReferenceDeclaration};
-use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::population::PopulationBinding;
+use fsl_semantics::model::{intake::SelectedModels, key::PopulationKey};
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 use std::cell::RefCell;
@@ -22,6 +22,7 @@ mod output;
 pub(crate) mod refusal;
 pub use output::{
     with_model_output_context, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind,
+    TaskProductReferenceError, ZoneCertificateReferenceError, ZoneCertificateWireError,
 };
 mod values;
 
@@ -449,7 +450,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
             ("type", "task-transition-template"),
             (
                 "action",
-                crate::certificate::task_product::action_name(template.action),
+                crate::task_transition::action_name(template.action),
             ),
             ("taskset", template.task_set.as_str()),
             ("task", template.task.as_str()),
@@ -530,7 +531,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
         })?;
         let action = self.scope.member("action", |s| {
             let text = s.string(&map["action"])?;
-            for (name, action) in crate::certificate::task_product::ACTIONS {
+            for (name, action) in crate::task_transition::ACTIONS {
                 if s.equal_text(text, name)? {
                     return Ok(action);
                 }
@@ -1943,13 +1944,13 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 let Some(population) = populations.next() else {
                     break;
                 };
-                let declaration = &population.key;
-                if !scope.equal_text(&declaration.package, &selected.population.package)?
-                    || !scope.equal_text(&declaration.node, &selected.population.node)?
+                if !scope.equal_text(&population.key.package, &selected.population.package)?
+                    || !scope.equal_text(&population.key.node, &selected.population.node)?
                 {
                     continue;
                 }
-                for member in objects.population_members(&declaration.node).unwrap_or(&[]) {
+                let population_key = PopulationKey::from_declaration(&population.key);
+                for member in objects.population_members(&population_key).unwrap_or(&[]) {
                     scope.work(1)?;
                     if !scope.equal_text(member.object().as_str(), object)?
                         || !scope.effective_matches(&native["object_type"], member.object_type())?
@@ -3247,7 +3248,7 @@ mod tests {
                 view,
                 checked.graph().scope().types(),
                 environment,
-                population,
+                &fsl_semantics::model::key::PopulationKey::decode(population.to_owned()),
                 &["a", object_key],
             )
             .expect("population facts come from the admitted snapshot");

@@ -567,7 +567,7 @@ fn rewarded(declarations: &[&str]) -> (Vec<u8>, Emission) {
 /// package evidence.
 pub(super) fn read_wire_over(wire: &Value, document: Option<&[u8]>) -> Read {
     let mut edited = wire.clone();
-    fsl_semantics::check::wire_id::write_operand_rows(&mut edited);
+    crate::wire_id::write_operand_rows(&mut edited);
     let bytes = filament_canonical::to_vec(&edited, ceiling().canonical()).expect("canonical");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in edited["lock"]["required_features"].as_array().unwrap() {
@@ -624,7 +624,7 @@ pub(super) fn set_clause(wire: &mut Value, function: usize, clause: &str) {
 }
 
 pub(super) fn refusal_of(read: Read) -> filament_contract_model::CheckedPackageRefusal {
-    let Read::Refused(crate::checked_v2::V2ReadRefusal::Envelope { refusal, .. }) = read else {
+    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) = read else {
         panic!("the edited package is refused with an envelope");
     };
     *refusal

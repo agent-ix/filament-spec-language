@@ -202,7 +202,7 @@ fn cause_of(failure: StageFailure<MonitorRefusal>) -> RunCause {
 
 fn report_value(status: &ClauseStatus) -> Result<(Value, Value, Value)> {
     let bytes =
-        write_clause_run_result(status.record().report()).map_err(RunCause::ClauseOutput)?;
+        write_clause_run_result(status.record().report()).map_err(RunCause::clause_output)?;
     let document: Value = serde_json::from_slice(&bytes).map_err(RunCause::Output)?;
     let take = |member: &str| document.get(member).cloned().unwrap_or(Value::Null);
     Ok((take("disposition"), take("basis"), take("ledger")))
@@ -978,10 +978,8 @@ fn drive(
                             &packages,
                             std::iter::once(&program).chain(libraries.iter().copied()),
                             selections,
-                            None,
                             routed,
                             &settle,
-                            fsl_replay::Operation::Analyze,
                         )
                     })
                 })

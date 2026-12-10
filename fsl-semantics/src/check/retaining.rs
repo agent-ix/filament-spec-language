@@ -7,11 +7,55 @@ use crate::check::node_walk::NodeWalk;
 use filament_checked::model::temporal::{TemporalProfile, TimeSourceKind};
 use filament_checked::CheckedBody;
 
+pub(super) mod admission;
 mod cx;
+pub(super) mod environment;
 mod graph_parts;
-use crate::check::timed_model::TimedDrafts;
 pub(super) use cx::{Cx, Late};
-use filament_exact::{Meter, ScalarLimits};
+use filament_exact::ScalarLimits;
+
+/// What the pass does once a protocol declaration's own checks refuse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ProtocolRefusals {
+    /// End the check after the refinements and report the refusals found so
+    /// far, since the later stages would only add consequences of the
+    /// refusal (an unkeyed reference to the protocol, a work budget it
+    /// already spent).
+    StopAfterRefinements,
+    /// Run the later stages past the refused protocol, so the other
+    /// protocols keep their results (FR-383).
+    KeepIndependent(StateClauseRefusals),
+}
+
+/// What the pass does when the only refusals ahead of the protocol clauses
+/// are refused state clauses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StateClauseRefusals {
+    /// End the check with them.
+    Refuse,
+    /// Keep them on the unit and check the protocol clauses anyway.
+    KeepOnUnit,
+}
+
+/// What a check was asked to do. Every stage reads it; none changes it.
+pub(super) struct CheckRun<'a> {
+    pub(super) mode: CheckMode,
+    pub(super) limits: CheckingLimits,
+    pub(super) cancel: Cancel,
+    pub(super) reward_evaluator: &'a dyn RewardEvaluator,
+    pub(super) policy: ProtocolRefusals,
+}
+
+impl CheckRun<'_> {
+    /// The limits of the checking stage's work meter.
+    pub(super) fn meter_limits(&self) -> ScalarLimits {
+        ScalarLimits {
+            work_units: self.limits.work_budget(),
+            integer_bits: self.limits.rational_bits(),
+            ..family::SCALAR_LIMITS_UNLIMITED
+        }
+    }
+}
 
 /// Take the named fields out of the carried state as locals.
 macro_rules! checkout {
@@ -28,1131 +72,6 @@ macro_rules! checkin {
     ($cx:ident; $($n:ident),* $(,)?) => {
         $($cx.$n = Late::new($n);)*
     };
-}
-
-impl PackageDeclarations {
-    /// The timed facet gate (FR-230): refuses incomplete timed declarations and
-    /// records each admitted `time` source on `self.time_sources`.
-    pub(super) fn admit_timed_declarations(
-        &mut self,
-        limits: &CheckingLimits,
-    ) -> Result<(), Vec<SemanticCheckRefusal>> {
-        // FR-230: S2 retains every timed declaration independent of header
-        // selection. S3 owns the facet gate and keeps incomplete timed
-        // constructs from silently entering the checked package.
-        if !self.timed_forms.is_empty() {
-            let required = crate::value::layer::HeaderLayer::TemporalComplete;
-            let selected = self.header_layers.clone();
-            let admitted = crate::value::layer::HeaderLayer::closure(&selected).contains(&required);
-            let units = time_units::TimeUnits::new(
-                &self.units,
-                &self.nominal_spans,
-                &self.models,
-                &self.dimension_equivalences,
-                &self.source,
-                &self.package_name,
-            )
-            .owned_by(&self.source_owners, &self.package_name);
-            // The model a `time invariant` or `urgent` declaration belongs
-            // to (FR-230 "Timed facet gate"): the one model the unit's
-            // `time` members name, else the unit's one selected model.
-            let timed_model: Option<&str> = {
-                let named: std::collections::BTreeSet<&str> = self
-                    .timed_forms
-                    .iter()
-                    .filter_map(|form| match form {
-                        TimedDeclaration::TimeSource { form, .. } => Some(form.model.name.as_str()),
-                        TimedDeclaration::TimeInvariant(_)
-                        | TimedDeclaration::Urgent(_)
-                        | TimedDeclaration::ClockType(_) => None,
-                    })
-                    .collect();
-                match (named.len(), self.models.as_slice()) {
-                    (1, _) => named.into_iter().next(),
-                    (0, [model]) => model.alias(),
-                    _ => None,
-                }
-            };
-            let mut seen_time_sources = BTreeMap::new();
-            let refusals = self
-                .timed_forms
-                .iter()
-                .filter_map(|form| {
-                    if admitted {
-                        if let TimedDeclaration::TimeSource {
-                            form: source,
-                            owner,
-                        } = form
-                        {
-                            // FR-480 "Selections and imports": the model the
-                            // time source's own unit binds its alias to.
-                            let alias = source.model.name.as_str();
-                            let timed = self
-                                .model_spellings
-                                .model(&self.models, self.source_owners.get(owner), alias)
-                                .or_else(|| {
-                                    self.models.iter().find(|model| {
-                                        model.visible_in(self.source_owners.get(owner))
-                                            && model.source_object_time_node(alias).is_some()
-                                    })
-                                });
-                            // FR-230: at most one `time` member per state model, so
-                            // two aliases of one package are one key; an alias
-                            // that did not resolve keys by its spelling.
-                            let identity = timed.map(|model| &model.selection().identity);
-                            let key = (identity, if identity.is_some() { "" } else { alias });
-                            if let Some(&first) = seen_time_sources.get(&key) {
-                                return Some(SemanticCheckRefusal {
-                                    location: root(Origin::Expression),
-                                    cause: Box::new(CheckCause::Temporal(Edge::new(
-                                        TemporalCause::DuplicateTimeSource {
-                                            model: source.model.name.clone(),
-                                            first,
-                                            span: source.span,
-                                        },
-                                    ))),
-                                });
-                            }
-                            seen_time_sources.insert(key, source.span);
-                            if let Some(model) = timed {
-                                let model_nodes = model.source_object_time_node(alias).map_or_else(
-                                    || model.object_type_model_node_keys(),
-                                    |node| vec![node],
-                                );
-                                let [model_node] = model_nodes.as_slice() else {
-                                    let cause = if model_nodes.is_empty() {
-                                        TemporalCause::MissingTimedModel {
-                                            name: source.model.name.clone(),
-                                            span: source.model.span,
-                                        }
-                                    } else {
-                                        TemporalCause::AmbiguousTimedModel {
-                                            name: source.model.name.clone(),
-                                            span: source.model.span,
-                                        }
-                                    };
-                                    return Some(SemanticCheckRefusal {
-                                        location: root(Origin::Expression),
-                                        cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
-                                    });
-                                };
-                                let target = match units.target(&source.unit.name) {
-                                    Ok(Some(target)) => target,
-                                    Ok(None) => {
-                                        return Some(SemanticCheckRefusal {
-                                            location: root(Origin::Expression),
-                                            cause: Box::new(CheckCause::Temporal(Edge::new(
-                                                TemporalCause::MalformedTimeUnit {
-                                                    name: source.unit.name.clone(),
-                                                    span: source.unit.span,
-                                                },
-                                            ))),
-                                        });
-                                    }
-                                    Err(cause) => {
-                                        return Some(SemanticCheckRefusal {
-                                            location: root(Origin::Expression),
-                                            cause: Box::new(CheckCause::Temporal(Edge::new(
-                                                TemporalCause::TimeQuantity {
-                                                    cause: Box::new(cause),
-                                                    span: source.unit.span,
-                                                },
-                                            ))),
-                                        });
-                                    }
-                                };
-                                let mut tick_operation_key = None;
-                                let mut tick_operation_span = None;
-                                let source_kind = match &source.source {
-                                    fsl_forms::TimeSourceSyntax::Dense => TimeSourceKind::Dense,
-                                    fsl_forms::TimeSourceSyntax::Tick { operation, period } => {
-                                        let operations = model.tick_operation_keys(operation);
-                                        let [resolved] = operations.as_slice() else {
-                                            let cause = if operations.is_empty() {
-                                                TemporalCause::MissingTickOperation {
-                                                    name: operation.name.clone(),
-                                                    span: operation.span,
-                                                }
-                                            } else {
-                                                TemporalCause::AmbiguousTickOperation {
-                                                    name: operation.name.clone(),
-                                                    span: operation.span,
-                                                }
-                                            };
-                                            return Some(SemanticCheckRefusal {
-                                                location: root(Origin::Expression),
-                                                cause: Box::new(CheckCause::Temporal(Edge::new(
-                                                    cause,
-                                                ))),
-                                            });
-                                        };
-                                        tick_operation_key = Some((*resolved).clone());
-                                        tick_operation_span = Some(operation.span);
-                                        let magnitude = match probabilistic::exact_value(
-                                            &period.magnitude,
-                                            limits.rational_bits(),
-                                        ) {
-                                            Ok(value) => value,
-                                            Err(probabilistic::ExactFault::ZeroDenominator) => {
-                                                return Some(SemanticCheckRefusal {
-                                                    location: root(Origin::Expression),
-                                                    cause: Box::new(CheckCause::Temporal(
-                                                        Edge::new(TemporalCause::ZeroDenominator {
-                                                            span: period.magnitude.span,
-                                                        }),
-                                                    )),
-                                                });
-                                            }
-                                            Err(probabilistic::ExactFault::AboveCeiling {
-                                                bits,
-                                            }) => {
-                                                return Some(SemanticCheckRefusal {
-                                                    location: root(Origin::Expression),
-                                                    cause: Box::new(CheckCause::ResourceExhausted(
-                                                        Box::new(StageLimitCause {
-                                                            stage: CheckingStage::Typing,
-                                                            kind: CheckingLimitKind::RationalBits,
-                                                            limit: limits.rational_bits(),
-                                                            actual: u128::from(bits),
-                                                            region: region::region(
-                                                                &self.source,
-                                                                self.embedding.as_deref(),
-                                                                period.magnitude.span,
-                                                            ),
-                                                        }),
-                                                    )),
-                                                });
-                                            }
-                                        };
-                                        let converted = match units.convert(
-                                            &magnitude,
-                                            &period.unit.name,
-                                            &target,
-                                        ) {
-                                            Ok(value) => value,
-                                            Err(cause) => {
-                                                // A period of another time
-                                                // dimension refuses at the
-                                                // period; one that is no time
-                                                // unit, at the unit.
-                                                let span = if matches!(
-                                                    cause,
-                                                    TimeUnitCause::OtherTimeDimension { .. }
-                                                ) {
-                                                    period.span
-                                                } else {
-                                                    period.unit.span
-                                                };
-                                                return Some(SemanticCheckRefusal {
-                                                    location: root(Origin::Expression),
-                                                    cause: Box::new(CheckCause::Temporal(
-                                                        Edge::new(TemporalCause::TimeQuantity {
-                                                            cause: Box::new(cause),
-                                                            span,
-                                                        }),
-                                                    )),
-                                                });
-                                            }
-                                        };
-                                        if converted.is_zero()
-                                            || converted.numerator().is_negative()
-                                        {
-                                            return Some(SemanticCheckRefusal {
-                                                location: root(Origin::Expression),
-                                                cause: Box::new(CheckCause::Temporal(Edge::new(
-                                                    TemporalCause::InvalidTickPeriod {
-                                                        span: period.span,
-                                                    },
-                                                ))),
-                                            });
-                                        }
-                                        TimeSourceKind::Tick {
-                                            operation: resolved.node.clone(),
-                                            period: converted,
-                                        }
-                                    }
-                                };
-                                self.time_sources.push(ModelTimeSource {
-                                    model: source.model.name.clone(),
-                                    span: source.span,
-                                    declared_in: self.source_owners.get(owner).cloned(),
-                                    model_node: model_node.clone(),
-                                    tick_operation_key,
-                                    tick_operation_span,
-                                    tick_operation_anchor: None,
-                                    source: source_kind,
-                                    unit: source.unit.name.clone(),
-                                    unit_node: target.unit(),
-                                    time_dimension: target.dimension(),
-                                    nominal_nodes: target.nominal_nodes().to_vec(),
-                                });
-                                return None;
-                            }
-                            return Some(SemanticCheckRefusal {
-                                location: root(Origin::Expression),
-                                cause: Box::new(CheckCause::Temporal(Edge::new(
-                                    TemporalCause::MissingTimedModel {
-                                        name: source.model.name.clone(),
-                                        span: source.model.span,
-                                    },
-                                ))),
-                            });
-                        }
-                        // FR-230 "Clock-typed positions": a `Clock` in a
-                        // declared type position is admitted (the assembler
-                        // kept its declaration out of the value world); one
-                        // inside an expression has no checked form.
-                        if let TimedDeclaration::ClockType(position) = form {
-                            return match position.site {
-                                ClockSite::Declaration => None,
-                                // FR-230 "Records, tuples and unions": a
-                                // clock-bearing value read whole, or a
-                                // literal with a clock component outside a
-                                // reset.
-                                ClockSite::Expression(used) => Some(SemanticCheckRefusal {
-                                    location: root(Origin::Expression),
-                                    cause: Box::new(CheckCause::Temporal(Edge::new(match used {
-                                        ClockUse::Literal => TemporalCause::ClockWrite {
-                                            span: position.span,
-                                        },
-                                        ClockUse::Conversion
-                                        | ClockUse::Instances
-                                        | ClockUse::Accumulation => {
-                                            TemporalCause::ClockReadOutsideConstraint {
-                                                span: position.span,
-                                            }
-                                        }
-                                    }))),
-                                }),
-                            };
-                        }
-                        // A time invariant and an `urgent` declaration are
-                        // checked with the clauses they read (`timed_model`).
-                        return None;
-                    }
-                    let cause =
-                        CheckCause::Temporal(Edge::new(TemporalCause::TimedFacetRequired {
-                            construct: form.construct(),
-                            owner: form.owner(timed_model).to_owned(),
-                            selected: selected.clone(),
-                            required,
-                            span: form.span(),
-                        }));
-                    Some(SemanticCheckRefusal {
-                        location: root(Origin::Expression),
-                        cause: Box::new(cause),
-                    })
-                })
-                .collect::<Vec<_>>();
-            if !refusals.is_empty() {
-                return Err(refusals);
-            }
-        }
-        Ok(())
-    }
-
-    /// The checking stage's work meter and the timed reader's drafts, read
-    /// before the state clauses are typed (FR-230).
-    pub(super) fn timed_prelude(
-        &mut self,
-        limits: &CheckingLimits,
-        cancel: &Cancel,
-    ) -> Result<(ScalarLimits, Meter, TimedDrafts, DeclarationRegions), Vec<SemanticCheckRefusal>>
-    {
-        // The checking stage's work meter, created before the timed reader so
-        // its unfoldings and every later charge draw on the one budget.
-        let contract_meter_limits = filament_exact::ScalarLimits {
-            work_units: limits.work_budget(),
-            integer_bits: limits.rational_bits(),
-            ..family::SCALAR_LIMITS_UNLIMITED
-        };
-        let mut contract_meter =
-            filament_exact::Meter::new(contract_meter_limits).with_cancel(cancel.clone());
-        // FR-230: the clocks of each timed model, read out of the state
-        // clauses before they are typed.
-        let timed_drafts = {
-            let units = time_units::TimeUnits::new(
-                &self.units,
-                &self.nominal_spans,
-                &self.models,
-                &self.dimension_equivalences,
-                &self.source,
-                &self.package_name,
-            )
-            .owned_by(&self.source_owners, &self.package_name);
-            timed_model::prepare(
-                &timed_model::Inputs {
-                    models: &self.models,
-                    types: &self.types,
-                    time_sources: &self.time_sources,
-                    timed_forms: &self.timed_forms,
-                    source_owners: &self.source_owners,
-                    spellings: &self.model_spellings,
-                    clock_reading: &self.clock_reading,
-                    operation_bodies: &self.operation_bodies,
-                    units: &units,
-                    rational_bits: limits.rational_bits(),
-                    nodes: limits.nodes(),
-                    model_spans: &self.declared_type_spans,
-                    locate: &|span| region::region(&self.source, self.embedding.as_deref(), span),
-                },
-                &mut self.state_clauses,
-                &mut contract_meter,
-            )
-            .map_err(|refusal| vec![refusal])?
-        };
-        // FR-096: a family limit's locus resolves through the unit's spans.
-        let regions = self.regions();
-        Ok((contract_meter_limits, contract_meter, timed_drafts, regions))
-    }
-}
-
-pub(super) fn stage_names_and_task_sets(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRefusal>> {
-    checkout!(cx; limits,self_dimension_equivalences,self_embedding,self_execution_point_keys,self_functions,self_header_layers,self_models,self_nominal_spans,self_package_name,self_source,self_state_clauses,self_task_set_forms,self_units);
-    let mut refusals = Vec::new();
-    let unit_refusals = Vec::new();
-    // FSL FR-246: the task sets and the claims over them. They are timed
-    // forms, so FR-230's facet gate admits them; every defect is reported.
-    let mut checked_task_sets = task_set::TaskSetsDraft::default();
-    let mut task_sets_admitted = false;
-    if !self_task_set_forms.is_empty() {
-        let required = crate::value::layer::HeaderLayer::TemporalComplete;
-        let selected = self_header_layers.clone();
-        let admitted = crate::value::layer::HeaderLayer::closure(&selected).contains(&required);
-        task_sets_admitted = admitted;
-        if admitted {
-            let units = time_units::TimeUnits::new(
-                &self_units,
-                &self_nominal_spans,
-                &self_models,
-                &self_dimension_equivalences,
-                &self_source,
-                &self_package_name,
-            );
-            let checked = task_set::check(
-                &self_task_set_forms,
-                &units,
-                limits.rational_bits(),
-                &self_package_name,
-            );
-            for finding in checked.findings {
-                refusals.push(SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(match finding {
-                        task_set::Finding::Cause(cause) => CheckCause::Temporal(Edge::new(cause)),
-                        task_set::Finding::RationalBits { span, bits } => {
-                            CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-                                stage: CheckingStage::Typing,
-                                kind: CheckingLimitKind::RationalBits,
-                                limit: limits.rational_bits(),
-                                actual: u128::from(bits),
-                                region: region::region(
-                                    &self_source,
-                                    self_embedding.as_deref(),
-                                    span,
-                                ),
-                            }))
-                        }
-                    }),
-                });
-            }
-            checked_task_sets = checked.model;
-        } else {
-            refusals.extend(self_task_set_forms.iter().map(|form| SemanticCheckRefusal {
-                location: root(Origin::Expression),
-                cause: Box::new(CheckCause::Temporal(Edge::new(
-                    TemporalCause::TimedFacetRequired {
-                        construct: form.construct(),
-                        owner: form.owner(),
-                        selected: selected.clone(),
-                        required,
-                        span: form.span(),
-                    },
-                ))),
-            }));
-        }
-    }
-    // One pass groups every declaration by name, so the
-    // duplicate check is a map lookup per declaration, not a pairwise
-    // comparison. Each group's declarations stay in declaration order,
-    // functions first. FR-104/FR-109: state clauses and functions share
-    // one selection namespace, so a clause named like another clause or
-    // a function refuses at every declaration of the name.
-    let mut by_name: BTreeMap<&str, Vec<Location>> = BTreeMap::new();
-    for (index, function) in self_functions.iter().enumerate() {
-        by_name
-            .entry(function.name.as_str())
-            .or_default()
-            .push(body_location(index, &function.name));
-    }
-    for (index, clause) in self_state_clauses.iter().enumerate() {
-        by_name
-            .entry(clause.name.as_str())
-            .or_default()
-            .push(clause_location(index, &clause.name));
-    }
-    let declarations = self_functions
-        .iter()
-        .enumerate()
-        .map(|(index, function)| (function.name.as_str(), body_location(index, &function.name)))
-        .chain(
-            self_state_clauses
-                .iter()
-                .enumerate()
-                .map(|(index, clause)| {
-                    (clause.name.as_str(), clause_location(index, &clause.name))
-                }),
-        );
-    for (name, location) in declarations {
-        let loci = by_name.get(name).map_or(&[][..], Vec::as_slice);
-        if loci.len() > 1 {
-            refusals.push(SemanticCheckRefusal {
-                location,
-                cause: Box::new(CheckCause::AmbiguousName {
-                    name: name.to_owned(),
-                    loci: loci.to_vec(),
-                }),
-            });
-        }
-    }
-    // FR-488: a function parameter in the reserved slot form is refused
-    // at the parameter's own identifier.
-    for (index, function) in self_functions.iter().enumerate() {
-        let spans = function.parameter_spans();
-        for (position, (name, _)) in function.parameters.iter().enumerate() {
-            let identifier = spans
-                .and_then(|spans| spans.get(position))
-                .and_then(|span| {
-                    Some(fsl_foundation::Span {
-                        start: span.start,
-                        end: span.start.checked_add(name.len())?,
-                    })
-                });
-            refusals.extend(reserved_slot_refusal(
-                name,
-                identifier,
-                &body_location(index, &function.name),
-            ));
-        }
-    }
-    if !refusals.is_empty() {
-        return Err(refusals);
-    }
-    if let Some(name) = self_execution_point_keys.iter().find(|name| {
-        !self_state_clauses
-            .iter()
-            .any(|clause| &clause.name == *name)
-    }) {
-        return Err(vec![SemanticCheckRefusal {
-            location: root(Origin::Expression),
-            cause: Box::new(CheckCause::MissingName(name.clone())),
-        }]);
-    }
-    checkin!(cx; limits,self_dimension_equivalences,self_embedding,self_functions,self_header_layers,self_models,self_nominal_spans,self_package_name,self_source,self_state_clauses,self_task_set_forms,self_units,checked_task_sets,refusals,task_sets_admitted,unit_refusals);
-    Ok(())
-}
-
-pub(super) fn stage_scope(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRefusal>> {
-    checkout!(cx; self_aliases,self_clock_reading,self_decimal_literal_limits,self_dispatch_operations,self_enums,self_function_selections,self_functions,self_header_layers,self_hybrid_claims,self_hybrids,self_hyper_clauses,self_ieee_profile,self_imports,self_integer_division,self_model_clauses,self_model_operations,self_model_records,self_model_spellings,self_model_type_aliases,self_models,self_operation_clauses,self_operations,self_package_name,self_probabilistic,self_protocols,self_refinements,self_relationships,self_source,self_source_owners,self_state_clauses,self_state_graph_claims,self_temporal_clauses,self_terminals,self_time_sources,self_type_invariants,self_types,self_unit_alias_names,self_units,self_untyped_members,self_variant_types);
-    // Every declared signature is resolved against the package `Scope`
-    // before dispatch validation, which compares resolved types.
-    let complete_value = self_function_selections
-        .values()
-        .any(state_clause::is_complete_value)
-        || self_state_clauses
-            .iter()
-            .any(|clause| state_clause::is_complete_value(&clause.selection));
-    // Model intake currently admits only `filament.model.complete/v1`.
-    // Carry that selection into S3 so the inherited-edge rule is
-    // confined to a package with an admitted model.
-    let complete_model = !self_models.is_empty();
-    let package_unit_ids = self_model_spellings.package_unit_ids();
-    let scope = Scope::new(
-        self_types,
-        self_operations,
-        self_enums,
-        self_aliases,
-        self_model_operations,
-        self_ieee_profile,
-        self_dispatch_operations,
-    )
-    .with_variant_types(self_variant_types)
-    .with_untyped_members(self_untyped_members)
-    .with_model_spellings(self_model_spellings)
-    .with_source_owners(self_source_owners.clone())
-    .with_primary_source(self_source.clone())
-    .with_type_argument_aliases(
-        self_unit_alias_names.clone(),
-        self_model_type_aliases.clone(),
-    )
-    .with_model_records(self_model_records)
-    .with_unit_bounds(&self_models)
-    .with_relationships(self_relationships)
-    .with_imports(self_imports)
-    .with_integer_division(self_integer_division)
-    .with_complete_value(complete_value)
-    .with_decimal_literal_limits(self_decimal_literal_limits)
-    .with_known_populations(refinement::population_names(&self_models))
-    .with_clock_places(&self_models)
-    .with_clock_place_keys(&self_models, &self_time_sources, &self_package_name)
-    .with_clock_reading(
-        self_clock_reading
-            .iter()
-            .map(|declaration| declaration.function.name.clone())
-            .collect(),
-    )
-    .with_history_names(refinement::history_names(&self_refinements))
-    .with_complete_model(complete_model)
-    .with_model_ports(
-        self_models
-            .iter()
-            .flat_map(AdmittedModel::port_roles)
-            .collect(),
-    )
-    .with_declared_units(&self_units)
-    .with_protocols(
-        self_protocols
-            .iter()
-            .map(|protocol| protocol.name.name.as_str()),
-    );
-    let model_selected = crate::value::layer::HeaderLayer::closure(&self_header_layers)
-        .contains(&crate::value::layer::HeaderLayer::ModelComplete);
-    let mut model_context_calls = Vec::new();
-    if model_selected {
-        for clause in &self_state_clauses {
-            model_context_calls.extend(layer::called_functions(&clause.body));
-        }
-        for clause in &self_operation_clauses {
-            model_context_calls.extend(layer::called_functions(&clause.clause.expression));
-        }
-        for temporal in &self_temporal_clauses {
-            add_temporal_model_calls(&temporal.form, &mut model_context_calls);
-        }
-        for claim in &self_state_graph_claims {
-            let mut include_predicate = |predicate: &fsl_forms::StateGraphPredicateForm| {
-                for operand in &predicate.operands {
-                    model_context_calls.extend(layer::called_functions(&operand.expression));
-                }
-                for scope in &predicate.scopes {
-                    for (_, value) in scope {
-                        model_context_calls.extend(layer::called_functions(&value.expression));
-                    }
-                }
-            };
-            match &claim.form.kind {
-                fsl_forms::StateGraphClaimKind::Possible { target } => {
-                    include_predicate(target);
-                }
-                fsl_forms::StateGraphClaimKind::AlwaysPossible { from, target } => {
-                    if let Some(from) = from {
-                        include_predicate(from);
-                    }
-                    include_predicate(target);
-                }
-                fsl_forms::StateGraphClaimKind::UniquePath { from, to } => {
-                    include_predicate(from);
-                    include_predicate(to);
-                }
-            }
-        }
-        for invariant in &self_type_invariants {
-            model_context_calls.extend(layer::called_functions(&invariant.invariant.expression));
-        }
-        for terminal in &self_terminals {
-            if let terminal::TerminalClauseKind::When { predicate, .. } = &terminal.kind {
-                model_context_calls.extend(layer::called_functions(&predicate.expression));
-            }
-        }
-        for claim in &self_hybrid_claims {
-            add_temporal_model_calls(&claim.form, &mut model_context_calls);
-        }
-        for hybrid in &self_hybrids {
-            if let Some(initial) = &hybrid.form.initial {
-                for entry in &initial.entries {
-                    model_context_calls
-                        .extend(layer::called_functions(&entry.condition.expression));
-                }
-            }
-            for mode in &hybrid.form.modes {
-                model_context_calls.extend(layer::called_functions(&mode.invariant.expression));
-                for equation in &mode.equations {
-                    model_context_calls.extend(layer::called_functions(&equation.rate.expression));
-                }
-                for transition in &mode.transitions {
-                    model_context_calls
-                        .extend(layer::called_functions(&transition.guard.expression));
-                    model_context_calls
-                        .extend(layer::called_functions(&transition.reset.expression));
-                }
-            }
-        }
-        for declaration in &self_probabilistic {
-            match declaration {
-                ProbabilisticDeclaration::Random(random) => {
-                    for value in &random.support {
-                        model_context_calls
-                            .extend(layer::called_functions(&value.value.expression));
-                    }
-                }
-                ProbabilisticDeclaration::Reward(reward) => {
-                    model_context_calls
-                        .extend(layer::called_functions(&reward.expression.expression));
-                }
-                ProbabilisticDeclaration::Claim(claim) => {
-                    add_activation_model_calls(&claim.activation, &mut model_context_calls);
-                    add_probabilistic_body_model_calls(&claim.body, &mut model_context_calls);
-                }
-                ProbabilisticDeclaration::Delay(_) | ProbabilisticDeclaration::Workload(_) => {}
-            }
-        }
-        for hyper in &self_hyper_clauses {
-            match hyper {
-                HyperDeclaration::Behaviours(form) => {
-                    if let Some(matched) = &form.match_block {
-                        model_context_calls.extend(layer::called_functions(&matched.expression));
-                    }
-                    add_temporal_formula_model_calls(&form.body, &mut model_context_calls);
-                }
-                HyperDeclaration::Finite(form) => {
-                    model_context_calls.extend(layer::called_functions(&form.body.expression));
-                }
-                HyperDeclaration::Relation(form) => {
-                    model_context_calls.extend(layer::called_functions(&form.body.expression));
-                }
-            }
-        }
-        for refinement in &self_refinements {
-            for row in &refinement.form.rows {
-                match row {
-                    fsl_forms::RefinementRowForm::Object(row) => {
-                        for field in &row.fields {
-                            model_context_calls
-                                .extend(layer::called_functions(&field.value.expression));
-                        }
-                    }
-                    fsl_forms::RefinementRowForm::History(row) => {
-                        for update in &row.updates {
-                            model_context_calls
-                                .extend(layer::called_functions(&update.value.expression));
-                        }
-                    }
-                    fsl_forms::RefinementRowForm::Population(_)
-                    | fsl_forms::RefinementRowForm::Step(_)
-                    | fsl_forms::RefinementRowForm::Fairness(_) => {}
-                }
-            }
-        }
-    }
-    let function_indices: std::collections::BTreeMap<_, _> = self_functions
-        .iter()
-        .enumerate()
-        .map(|(index, function)| (function.name.as_str(), index))
-        .collect();
-    let mut model_function_bodies = vec![false; self_functions.len()];
-    // Operation bodies and their synthesized precondition functions are
-    // model-family declarations even when no ordinary named function
-    // calls them. They can read model populations just like clauses
-    // reached from a model-context function.
-    for index in self_model_clauses.keys() {
-        if let Some(model_function) = model_function_bodies.get_mut(*index) {
-            *model_function = true;
-        }
-    }
-    while let Some(name) = model_context_calls.pop() {
-        let Some(index) = function_indices.get(name.as_str()).copied() else {
-            continue;
-        };
-        if model_function_bodies[index] {
-            continue;
-        }
-        model_function_bodies[index] = true;
-        model_context_calls.extend(layer::called_functions(&self_functions[index].body));
-    }
-    checkin!(cx; self_clock_reading,self_function_selections,self_functions,self_header_layers,self_hybrid_claims,self_hybrids,self_hyper_clauses,self_model_clauses,self_models,self_operation_clauses,self_package_name,self_probabilistic,self_protocols,self_refinements,self_source,self_source_owners,self_state_clauses,self_state_graph_claims,self_temporal_clauses,self_terminals,self_time_sources,self_type_invariants,self_unit_alias_names,self_units,model_function_bodies,package_unit_ids,scope);
-    Ok(())
-}
-
-pub(super) fn stage_signatures_and_models(
-    cx: &mut Cx<'_>,
-) -> Result<(), Vec<SemanticCheckRefusal>> {
-    checkout!(cx; contract_meter,limits,refusals,scope,self_clause_declaration_spans,self_declared_site_spans,self_declared_type_spans,self_dimension_equivalences,self_dispatch_tables,self_embedding,self_functions,self_header_layers,self_held_extensions,self_hybrids,self_hyper_clauses,self_model_clauses,self_model_inputs,self_models,self_package_name,self_pending_types,self_probabilistic,self_profile_selections,self_protocol_profile,self_refinements,self_resolved_signatures,self_source,self_source_object_identity_fields,self_source_owners,self_state_clauses,self_synthesis_forms,self_synthesized_spans,self_temporal_clauses,self_time_sources);
-    let symmetric_objects = self_models
-        .iter()
-        .flat_map(|model| model.symmetric_object_types(|sub, sup| scope.types().conforms(sub, sup)))
-        .collect();
-    let scope = scope.with_symmetric_objects(symmetric_objects);
-    let dispatch_tables = self_dispatch_tables;
-    if let Some(index) = self_resolved_signatures.first_out_of_range(self_functions.len()) {
-        return Err(vec![invalid_dispatch(
-            root(Origin::Expression),
-            InvalidDispatchDeclaration::ResolvedSignatureOutOfRange { index },
-        )]);
-    }
-    let mut signatures: Vec<Signature> = Vec::with_capacity(self_functions.len());
-    for (index, function) in self_functions.iter().enumerate() {
-        let location = body_location(index, &function.name);
-        let resolved = match self_resolved_signatures.get(index) {
-            // `check::checked_dispatch`'s synthesized clauses: already
-            // resolved from a model signature, never rendered back into
-            // syntax (see that module's own doc).
-            Some((parameters, result)) => Ok((parameters.clone(), result.clone())),
-            None => resolve_signature(&scope, function, &location),
-        };
-        match resolved {
-            Ok((parameters, result)) => signatures.push(Signature {
-                name: function.name.clone(),
-                parameters,
-                result,
-                callable_by_name: function.callable_by_name(),
-            }),
-            Err(mut function_refusals) => refusals.append(&mut function_refusals),
-        }
-    }
-    if !refusals.is_empty() {
-        return Err(refusals);
-    }
-    let signature_bounds: BTreeMap<String, check::SignatureBounds> = self_functions
-        .iter()
-        .map(|function| {
-            let bounds = check::SignatureBounds {
-                parameters: function
-                    .parameters
-                    .iter()
-                    .map(|(_, form)| scope.form_bounds(form))
-                    .collect(),
-                result: scope.form_bounds(&function.result),
-            };
-            (function.name.clone(), bounds)
-        })
-        .collect();
-    let mut scope = scope.with_signature_bounds(signature_bounds);
-    let has_ieee_literal = self_functions.iter().any(|function| {
-        function.body.contains_ieee_literal()
-            || function
-                .measure
-                .as_ref()
-                .is_some_and(fsl_forms::Expression::contains_ieee_literal)
-    }) || self_state_clauses
-        .iter()
-        .any(|clause| clause.body.contains_ieee_literal())
-        || self_temporal_clauses
-            .iter()
-            .any(temporal_clause::TemporalDeclaration::has_ieee_literal)
-        || self_hyper_clauses
-            .iter()
-            .any(hyper_clause::declaration_has_ieee_literal)
-        || self_synthesis_forms.iter().any(|form| {
-            form.objective
-                .as_ref()
-                .is_some_and(|objective| objective.expression.expression.contains_ieee_literal())
-                || form.satisfies.expression.contains_ieee_literal()
-        });
-    scope
-        .select_declared_ieee_profile(&signatures, has_ieee_literal)
-        .map_err(|refusal| vec![refusal])?;
-    let signatures = Signatures::new(signatures);
-    let (checked_syntheses, synthesis_nodes) = synthesis::check_forms(
-        &self_synthesis_forms,
-        synthesis::SynthesisCheckContext {
-            scope: &scope,
-            signatures: &signatures,
-            source: &self_source,
-            source_owners: &self_source_owners,
-            package_name: &self_package_name,
-            profile_selections: &self_profile_selections,
-            models: &self_models,
-            hybrid_models: &self_hybrids
-                .iter()
-                .map(|declaration| declaration.form.name.name.clone())
-                .collect(),
-            probabilistic: &self_probabilistic,
-            time_sources: &self_time_sources,
-            hybrids: &self_hybrids,
-            dispatch_tables: &dispatch_tables,
-            sealing_meter: &mut contract_meter,
-            limits,
-        },
-    )?;
-    let mut seen_operations = std::collections::BTreeSet::new();
-    for operation in &scope.dispatch_operations {
-        if !seen_operations.insert((operation.receiver_type.clone(), operation.member.clone())) {
-            refusals.push(invalid_dispatch(
-                root(Origin::Expression),
-                InvalidDispatchDeclaration::DuplicateOperation {
-                    receiver_type: operation.receiver_type.clone(),
-                    member: operation.member.clone(),
-                },
-            ));
-        }
-    }
-    if !refusals.is_empty() {
-        return Err(refusals);
-    }
-    for operation in &scope.dispatch_operations {
-        let Some(table) = dispatch_tables.get(operation.table) else {
-            refusals.push(invalid_dispatch(
-                root(Origin::Expression),
-                InvalidDispatchDeclaration::TableOutOfRange {
-                    member: operation.member.clone(),
-                    table: operation.table,
-                },
-            ));
-            continue;
-        };
-        for (_, candidate) in table.entries() {
-            if let Err(refusal) = validate_dispatch_function(
-                signatures.as_slice(),
-                candidate.body(),
-                &operation.parameters,
-                &operation.result,
-                DispatchFunctionRole::Body,
-            ) {
-                refusals.push(refusal);
-            }
-            if let Some(precondition) = candidate.precondition() {
-                if let Err(refusal) = validate_dispatch_function(
-                    signatures.as_slice(),
-                    precondition,
-                    &operation.parameters,
-                    &ValueType::Boolean,
-                    DispatchFunctionRole::Precondition,
-                ) {
-                    refusals.push(refusal);
-                }
-            }
-            for &clause in candidate.precondition_clauses() {
-                if let Err(refusal) = validate_dispatch_function(
-                    signatures.as_slice(),
-                    clause,
-                    &operation.parameters,
-                    &ValueType::Boolean,
-                    DispatchFunctionRole::PreconditionClause,
-                ) {
-                    refusals.push(refusal);
-                }
-            }
-        }
-    }
-    if !refusals.is_empty() {
-        return Err(refusals);
-    }
-    let source = self_source;
-    let package_name = self_package_name;
-    let mut type_spans = self_declared_type_spans;
-    for (index, equivalence) in self_dimension_equivalences.iter().enumerate() {
-        type_spans.insert(lowering::equivalence_origin(index), equivalence.span);
-    }
-    for refinement in &self_refinements {
-        type_spans.insert(
-            refinement_origin(&refinement.form.name.name),
-            refinement.form.span,
-        );
-    }
-    for (index, source) in self_time_sources.iter().enumerate() {
-        type_spans.insert(time_source_origin(index), source.span);
-        if let Some(span) = source.tick_operation_span {
-            type_spans.insert(time_operation_origin(index), span);
-        }
-    }
-    let site_spans = self_declared_site_spans;
-    let synthesized_spans = self_synthesized_spans;
-    let clause_declaration_spans = self_clause_declaration_spans;
-    let embedding = self_embedding;
-    let form_spans = self_functions
-        .iter()
-        .map(|function| function.spans().cloned())
-        .collect();
-    let function_parameter_spans: Vec<_> = self_functions
-        .iter()
-        .map(|function| function.parameter_spans().map(<[_]>::to_vec))
-        .collect();
-    let owner = node_key::SourceOwner::from(&source);
-    let source_owners: BTreeMap<String, node_key::SourceOwner> = self_source_owners
-        .iter()
-        .map(|(name, source)| (name.clone(), node_key::SourceOwner::from(source)))
-        .collect();
-    let protocol_profile = self_protocol_profile;
-    let header_layers = self_header_layers;
-    let source_object_identity_fields = self_source_object_identity_fields;
-    let source_packages: Vec<_> = self_models
-        .iter()
-        .filter_map(|model| model.source_package().cloned())
-        .collect();
-    let mut held_extensions: Vec<_> = self_held_extensions.iter().collect();
-    held_extensions.sort_by(|a, b| {
-        let (a, b) = (a.definition(), b.definition());
-        (a.authority(), a.identity()).cmp(&(b.authority(), b.identity()))
-    });
-    let extension_selections: Vec<_> = held_extensions
-        .iter()
-        .map(|held| held.definition().clone())
-        .collect();
-    let extension_definitions: Vec<_> = held_extensions
-        .iter()
-        .map(|held| held.checked_definition().clone())
-        .collect();
-    let models = self_models;
-    let operation_effects = checked_model_operation_effects(&models, &source);
-    let model_inputs = self_model_inputs;
-    let model_versions = model_inputs
-        .as_ref()
-        .map(|(_, versions, _)| versions.clone())
-        .unwrap_or_default();
-    let pending_types = self_pending_types.map(|staged| std::cell::RefCell::new(staged.0));
-    let (model_objects, object_types) = model_object_tables(&models);
-    let (model_owners, owner_types) = model_owner_tables(&models);
-    let model_non_owners = model_non_owner_tables(&models);
-    let model_names = abstraction::model_names(&models);
-    // FSpec FR-490: the model alias of each temporal clause's subject, and
-    // the unit's `predicate` declarations.
-    let temporal_subject_aliases: BTreeMap<String, String> = self_temporal_clauses
-        .iter()
-        .filter_map(|clause| {
-            Some((
-                clause.form.name.name.clone(),
-                SourceCheckedGraph::subject_alias_of(&clause.form.over.value_type.head)?,
-            ))
-        })
-        .collect();
-    let predicate_names: std::collections::BTreeSet<String> = self_functions
-        .iter()
-        .filter(|function| function.kind() == fsl_forms::DeclarationKind::Predicate)
-        .map(|function| function.name.clone())
-        .collect();
-    let model_populations = model_population_tables(&models);
-    let population_bounds = checked_population_bounds(&models);
-    let population_keys = population_key_table(&models);
-    let protocol_population_types = models
-        .iter()
-        .flat_map(AdmittedModel::named_populations)
-        .filter_map(|population| {
-            let node = crate::model::key::population_node_key(population.key).ok()?;
-            Some((node, (population.key.clone(), population.members)))
-        })
-        .collect();
-    let declaration_keys = models
-        .iter()
-        .flat_map(AdmittedModel::record_keys)
-        .cloned()
-        .collect();
-    let object_nodes = object_types
-        .keys()
-        .chain(owner_types.keys())
-        .filter_map(|declaration| {
-            models
-                .iter()
-                .find_map(|model| model.model_node_key(declaration))
-                .map(|node| (declaration.clone(), node))
-        })
-        .collect();
-    // FR-094 (ADR-013 O-01): a selection is the identity alone, so aliases
-    // that admit one package share its selection; two different admitted
-    // packages under one identity refuse.
-    let mut admitted_by_identity: BTreeMap<String, &AdmittedModel> = BTreeMap::new();
-    let mut selections_by_identity = BTreeMap::new();
-    for model in &models {
-        // The synthetic source package supplies checked object and
-        // operation declarations; it is not a domain model selection.
-        if model.alias() == Some("") {
-            continue;
-        }
-        let selection = model.selection();
-        if let Some(existing) = admitted_by_identity.get(&selection.identity) {
-            if !existing.same_package(model) {
-                return Err(vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::InternalFault(Box::new(
-                        KeyFault::DuplicateModelSelection(selection.identity.clone()),
-                    ))),
-                }]);
-            }
-        } else {
-            admitted_by_identity.insert(selection.identity.clone(), model);
-            selections_by_identity.insert(selection.identity.clone(), selection.clone());
-        }
-    }
-    let model_selections: Vec<_> = selections_by_identity.into_values().collect();
-    // FR-094 (ADR-013 O-01): aliases that select one package version
-    // share one model root; conflicting versions of one identity refuse.
-    // FSpec FR-322 `model_root`: one key per selection, from the check's
-    // identity limits, shared by the refinement headers and the emitter.
-    let mut model_roots = Vec::with_capacity(model_selections.len());
-    for selection in &model_selections {
-        match model_root_key(selection) {
-            Ok(key) => model_roots.push(key),
-            Err(fault) => {
-                return Err(vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::ModelRootKey(
-                        fault.to_string(),
-                    )))),
-                }]);
-            }
-        }
-    }
-    let model_root_locations = model_selections
-        .iter()
-        .map(|selection| {
-            let alias = admitted_by_identity
-                .get(&selection.identity)
-                .and_then(|model| model.alias())
-                .unwrap_or(&selection.identity);
-            Location::root(Origin::TypeDeclaration {
-                name: alias.to_owned(),
-            })
-        })
-        .collect();
-    if let Some((&index, _)) = self_model_clauses.range(self_functions.len()..).next() {
-        return Err(vec![invalid_dispatch(
-            root(Origin::Expression),
-            InvalidDispatchDeclaration::ModelClauseOutOfRange { index },
-        )]);
-    }
-    let model_clauses = self_model_clauses;
-    let operation_bodies = checked_model_operation_bodies(&models, &model_clauses, &source);
-    // FR-094: the object type `T` of each `Population<T>[N]` parameter,
-    // from its resolved type form (the checked type carries only `N`).
-    let mut population_targets: Vec<Vec<Option<filament_exact::EffectiveId>>> =
-        Vec::with_capacity(self_functions.len());
-    // The object type `T` of a `Population<T>[N]` result, likewise.
-    let mut result_population_targets: Vec<Option<filament_exact::EffectiveId>> =
-        Vec::with_capacity(self_functions.len());
-    for (index, function) in self_functions.iter().enumerate() {
-        let location = body_location(index, &function.name);
-        let mut targets = Vec::with_capacity(function.parameters.len());
-        for (_, form) in &function.parameters {
-            match type_form::population_target(
-                &scope.for_declaration(&function.name),
-                form,
-                &location,
-            ) {
-                Ok(target) => targets.push(target),
-                Err(refusal) => refusals.push(refusal),
-            }
-        }
-        population_targets.push(targets);
-        match type_form::population_target(
-            &scope.for_declaration(&function.name),
-            &function.result,
-            &location,
-        ) {
-            Ok(target) => result_population_targets.push(target),
-            Err(refusal) => {
-                refusals.push(refusal);
-                result_population_targets.push(None);
-            }
-        }
-    }
-    if !refusals.is_empty() {
-        return Err(refusals);
-    }
-    let drafts: Vec<(
-        Signature,
-        family::CheckedDeclarationBody,
-        fsl_forms::DeclarationKind,
-    )> = Vec::with_capacity(self_functions.len());
-    checkin!(cx; contract_meter,limits,refusals,scope,self_dimension_equivalences,self_functions,self_held_extensions,self_hybrids,self_hyper_clauses,self_probabilistic,self_profile_selections,self_refinements,self_resolved_signatures,self_source_owners,self_state_clauses,self_synthesis_forms,self_temporal_clauses,self_time_sources,checked_syntheses,clause_declaration_spans,declaration_keys,dispatch_tables,drafts,embedding,extension_definitions,extension_selections,form_spans,function_parameter_spans,header_layers,model_clauses,model_inputs,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,model_versions,models,object_nodes,object_types,operation_bodies,operation_effects,owner,owner_types,package_name,pending_types,population_bounds,population_keys,population_targets,predicate_names,protocol_population_types,protocol_profile,result_population_targets,signatures,site_spans,source,source_object_identity_fields,source_owners,source_packages,synthesis_nodes,synthesized_spans,temporal_subject_aliases,type_spans);
-    Ok(())
 }
 
 pub(super) fn stage_function_drafts(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRefusal>> {
@@ -2041,11 +960,12 @@ pub(super) fn stage_timed_models(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChec
     Ok(())
 }
 
+#[implements("FR-503-AC-6")]
 pub(super) fn stage_refinements_and_protocols(
     cx: &mut Cx<'_>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     let cancel = &cx.cancel.get().clone();
-    checkout!(cx; continue_state_clause_refusals,contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,function_kinds,independent_protocols,limits,model_inputs,model_roots,model_selections,model_versions,models,nodes_used,package_name,pending_types,protocol_check_refusals,protocol_profile,refusals,regions,scope,self_alias_names,self_clock_reading,self_native_names,self_profile_selections,self_protocol_attempts,self_protocols,self_refinement_internals,self_refinement_support,self_refinements,self_source_owners,self_state_graph_claims,self_temporal_clauses,self_terminals,signatures,state_clause_forms,typed_clauses,unit_refusals);
+    checkout!(cx; contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,function_kinds,limits,model_inputs,model_roots,model_selections,model_versions,models,nodes_used,package_name,pending_types,protocol_check_refusals,protocol_profile,policy,refusals,regions,scope,self_alias_names,self_clock_reading,self_native_names,self_profile_selections,self_protocol_attempts,self_protocols,self_refinement_internals,self_refinement_support,self_refinements,self_source_owners,self_state_graph_claims,self_temporal_clauses,self_terminals,signatures,state_clause_forms,typed_clauses,unit_refusals);
     // FR-135 to FR-137: each `refinement` declaration, its rows typed as
     // state-clause bodies over the concrete object. FR-147: the
     // `refinement_internals` value is parsed once. A refinement over a
@@ -2173,7 +1093,7 @@ pub(super) fn stage_refinements_and_protocols(
                 check_one_refinement!(index, refinement, &[], true);
             }
         }
-        if continue_state_clause_refusals
+        if policy == ProtocolRefusals::KeepIndependent(StateClauseRefusals::KeepOnUnit)
             && refusals
                 .iter()
                 .all(|refusal| matches!(refusal.location.origin, Origin::StateClause { .. }))
@@ -2857,10 +1777,10 @@ pub(super) fn stage_refinements_and_protocols(
         checked.abstract_subject_node = root_of(checked.abstract_model_selection());
         checked.concrete_subject_node = root_of(checked.concrete_model_selection());
     }
-    if !independent_protocols && !protocol_check_refusals.is_empty() {
+    if policy == ProtocolRefusals::StopAfterRefinements && !protocol_check_refusals.is_empty() {
         return Err(refusals);
     }
-    checkin!(cx; continue_state_clause_refusals,contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,function_kinds,independent_protocols,limits,model_roots,model_selections,model_versions,models,nodes_used,package_name,pending_types,protocol_check_refusals,protocol_profile,refusals,regions,scope,self_alias_names,self_clock_reading,self_native_names,self_profile_selections,self_protocol_attempts,self_protocols,self_refinement_internals,self_refinement_support,self_refinements,self_source_owners,self_state_graph_claims,self_temporal_clauses,self_terminals,signatures,state_clause_forms,typed_clauses,unit_refusals,access_views,checked_protocols,protocol_bindings,protocol_places,refinements,selected_protocols);
+    checkin!(cx; contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,function_kinds,limits,model_roots,model_selections,model_versions,models,nodes_used,package_name,pending_types,protocol_check_refusals,protocol_profile,policy,refusals,regions,scope,self_alias_names,self_clock_reading,self_native_names,self_profile_selections,self_protocol_attempts,self_protocols,self_refinement_internals,self_refinement_support,self_refinements,self_source_owners,self_state_graph_claims,self_temporal_clauses,self_terminals,signatures,state_clause_forms,typed_clauses,unit_refusals,access_views,checked_protocols,protocol_bindings,protocol_places,refinements,selected_protocols);
     Ok(())
 }
 
@@ -6101,8 +5021,8 @@ pub(super) fn stage_hybrid_and_requirement_records(
                 ))),
             }]
         };
-        let emission = checked.v2_emission().map_err(|_| unkeyable())?;
-        let node = claims::wire(emission.identity.clone());
+        let identity = checked.v2_identity().map_err(|_| unkeyable())?;
+        let node = claims::wire(identity.clone());
         let boolean = refinement_booleans
             .get(checked.name())
             .cloned()
@@ -6146,7 +5066,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
             object_node_of(&object_types, &object_nodes, object)
         };
         let inputs = step_simulation::ExtentInputs {
-            node: emission.identity,
+            node: identity,
             boolean,
             contracts: &contract_populations,
             clauses: &clause_populations,
@@ -6334,7 +5254,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
 pub(super) fn stage_assemble_graph(
     cx: &mut Cx<'_>,
 ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
-    checkout!(cx; checked_hybrid_claim_list,checked_hybrid_models,checked_hybrid_syntheses,checked_node_keys,checked_protocols,checked_relations,checked_syntheses,checked_task_sets,clause_declaration_spans,contract_diagnostics,contract_meter,declaration_keys,dispatch_producer_decisions,dispatch_tables,drafts,embedding,equality_producer_data,equality_producer_identities,evaluation_units,extension_definitions,extension_selections,finite_hyper_nodes,form_spans,function_check_modes,function_formed,header_layers,hybrid_claim_sites,hyper_clause_facts,hyper_nodes,identities,limits,lowered_protocol_members,lowered_relations,lowered_syntheses,model_correspondence,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,models,object_nodes,object_types,occurrences,operation_bodies,operation_clauses,operation_effects,operation_frames,owner_types,package_name,parameter_spans,population_bounds,population_keys,predicate_names,probabilistic_model,protocol_bindings,protocol_check_refusals,protocol_places,protocol_population_types,refinements,regions,requirements,reward_evaluator,scope,self_abstractions,self_compositions,self_emit_unwritten_refinements,self_emit_unwritten_timed_members,self_function_sources,self_guarantees,self_inductions,self_profile_selections,self_protocols,self_refinements,self_selected_exact_identity_rows,self_selected_tuple_declaration_rows,self_selected_views,self_source_owners,self_sources,self_time_sources,self_unit_alias_names,self_verification_plans,semantic_graph,site_spans,source,source_object_identity_fields,source_packages,source_parameter_nodes,state_clauses,state_graph_claim_facts,state_graph_nodes,synthesized_spans,temporal_clauses,temporal_clause_facts,temporal_subject_aliases,terminals,time_units,timed_models,type_invariants,type_nodes,type_spans,unit_refusals,use_captures);
+    checkout!(cx; checked_hybrid_claim_list,checked_hybrid_models,checked_hybrid_syntheses,checked_node_keys,checked_protocols,checked_relations,checked_syntheses,checked_task_sets,clause_declaration_spans,contract_diagnostics,contract_meter,declaration_keys,dispatch_producer_decisions,dispatch_tables,drafts,embedding,equality_producer_data,equality_producer_identities,evaluation_units,extension_definitions,extension_selections,finite_hyper_nodes,form_spans,function_check_modes,function_formed,header_layers,hybrid_claim_sites,hyper_clause_facts,hyper_nodes,identities,limits,lowered_protocol_members,lowered_relations,lowered_syntheses,model_correspondence,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,models,object_nodes,object_types,occurrences,operation_bodies,operation_clauses,operation_effects,operation_frames,owner_types,package_name,parameter_spans,population_bounds,population_keys,predicate_names,probabilistic_model,protocol_bindings,protocol_check_refusals,protocol_places,protocol_population_types,refinements,regions,requirements,reward_evaluator,scope,self_abstractions,self_compositions,self_emit_unwritten_refinements,self_emit_unwritten_timed_members,self_function_sources,self_guarantees,self_inductions,self_profile_selections,self_protocols,self_refinements,self_selected_rows,self_selected_views,self_source_owners,self_sources,self_time_sources,self_unit_alias_names,self_verification_plans,semantic_graph,site_spans,source,source_object_identity_fields,source_packages,source_parameter_nodes,state_clauses,state_graph_claim_facts,state_graph_nodes,synthesized_spans,temporal_clauses,temporal_clause_facts,temporal_subject_aliases,terminals,time_units,timed_models,type_invariants,type_nodes,type_spans,unit_refusals,use_captures);
     let state_clause_facts = scope.facts.take_state_clause_facts();
     let operation_clause_facts = scope.facts.take_operation_clause_facts();
     let functions = CheckedFunctions::new(
@@ -6642,8 +5562,7 @@ pub(super) fn stage_assemble_graph(
         embedding,
         model_selections,
         selected_views: self_selected_views,
-        selected_exact_identity_rows: self_selected_exact_identity_rows,
-        selected_tuple_declaration_rows: self_selected_tuple_declaration_rows,
+        selected_rows: self_selected_rows,
         operation_effects,
         operation_bodies,
         protocol_population_types,

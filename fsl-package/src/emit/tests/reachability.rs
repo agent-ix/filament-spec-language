@@ -187,8 +187,8 @@ pub(super) fn lower_package(
             fsl_semantics::family::ClaimExtent::Bounded => 0,
         })
         .collect();
-    let selected_exact_declarations = graph.selected_exact_declaration_rows().to_vec();
-    let selected_exact_fields = graph.selected_exact_field_rows().to_vec();
+    let selected_exact_declarations = graph.selected_rows().declarations().to_vec();
+    let selected_exact_fields = graph.selected_rows().fields().to_vec();
     let temporal_selections = graph
         .temporal_clauses()
         .iter()
@@ -298,7 +298,8 @@ pub(super) fn lower_package(
     let selected_exact_identities = ir.as_ref().map_err(Clone::clone).and_then(|admitted| {
         package
             .graph()
-            .selected_exact_identities(
+            .selected_rows()
+            .exact_identities(
                 admitted,
                 &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
             )

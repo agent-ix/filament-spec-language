@@ -15,8 +15,8 @@ use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation};
 use fsl_foundation::QualifiedName;
 use fsl_package::emit;
 use fsl_package::CheckedPackage;
-use fsl_semantics::model::footprint::{derive_footprint, SymbolicLocation};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::footprint::{derive_footprint, SymbolicLocation};
 use fsl_semantics::model::observation::{
     admit_observations, admit_trace_snapshot, AdmissionFailure, AdmittedObservations, ClauseFacts,
     ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits, OperationFacts,
@@ -258,7 +258,7 @@ impl Unit {
             ClauseSelectionInput::PreCall {
                 snapshot: snapshot.clone(),
                 self_object: Some(SelectedObject {
-                    population: ident(population),
+                    population: fsl_semantics::model::key::PopulationKey::decode(ident(population)),
                     key: key.to_owned(),
                 }),
                 parameters: BTreeMap::new(),
@@ -283,7 +283,7 @@ impl Unit {
                     name: "validate".to_owned(),
                 },
                 self_object: Some(SelectedObject {
-                    population: ident("counters"),
+                    population: fsl_semantics::model::key::PopulationKey::decode(ident("counters")),
                     key: key.to_owned(),
                 }),
             },
@@ -632,7 +632,7 @@ fn a_population_domain_evaluates_as_its_all_instances_spelling() {
                     name: "validate".to_owned(),
                 },
                 self_object: Some(SelectedObject {
-                    population: ident("widgets"),
+                    population: fsl_semantics::model::key::PopulationKey::decode(ident("widgets")),
                     key: "w1".to_owned(),
                 }),
             },
@@ -842,7 +842,9 @@ fn a_missing_row_an_open_extent_and_an_uncovered_subtype_each_have_their_own_cau
                         name: "validate".to_owned(),
                     },
                     self_object: Some(SelectedObject {
-                        population: ident("widgets"),
+                        population: fsl_semantics::model::key::PopulationKey::decode(ident(
+                            "widgets",
+                        )),
                         key: "w1".to_owned(),
                     }),
                 },

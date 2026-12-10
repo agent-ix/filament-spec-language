@@ -11,7 +11,7 @@ use filament_semantic_value::checking::CheckMode;
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::checked_v2::{read_terminal, read_terminals, ReadTerminalDeclaration, V2ReadRefusal};
+use crate::read::{read_terminal, read_terminals, ReadTerminalDeclaration, V2ReadRefusal};
 
 mod emission_boundaries;
 
@@ -83,7 +83,7 @@ fn read_envelope(envelope: &Value, wire: &Value) -> Read {
 
 /// FSL's I2 read of the emitted bytes: IR's admitted package.
 fn admit(compiled: &Compiled) -> Arc<filament_contract_model::CheckedPackageV2> {
-    crate::checked_v2::read_checked_package_v2(
+    crate::read::read_checked_package_v2(
         compiled.emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -128,7 +128,7 @@ fn node_with<'w>(wire: &'w Value, key: &Value) -> &'w Value {
 }
 
 fn key(wire: &Value, value: &Value) -> NodeKey {
-    fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+    crate::wire_id::WireGraph::of_package_value(wire)
         .unwrap()
         .key_of_value(value)
         .expect("a structural node key")
@@ -283,7 +283,7 @@ fn refusal_after(
     edit: impl FnOnce(&mut Value),
 ) -> filament_contract_model::CheckedPackageRefusal {
     let mut envelope = compiled.wire.clone();
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&envelope).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&envelope).unwrap();
     let node = envelope["semantic_graph"]["nodes"]
         .as_array_mut()
         .expect("nodes")
@@ -367,7 +367,7 @@ fn a_checked_terminal_declaration_is_held_by_the_package_as_its_node() {
 #[trace("TC-1142", "FR-411-AC-1")]
 #[test]
 fn a_packages_terminals_resolve_through_their_emitted_nodes() {
-    use crate::checked_v2::{resolve_terminals, PackageTerminalDeclaration};
+    use crate::read::{resolve_terminals, PackageTerminalDeclaration};
 
     let resolved = |declaration: &str| {
         let text = unit(declaration);
@@ -411,7 +411,7 @@ fn a_packages_terminals_resolve_through_their_emitted_nodes() {
 #[trace("TC-1142", "FR-411-AC-1")]
 #[test]
 fn resolution_follows_the_node_not_the_checked_declaration() {
-    use crate::checked_v2::{resolve_terminals, TerminalResolveRefusal};
+    use crate::read::{resolve_terminals, TerminalResolveRefusal};
 
     let packages = fsl_model_intake::package_input([document()]).unwrap();
     let checked = || {

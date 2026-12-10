@@ -12,7 +12,7 @@ use ix_trace_rs::implements;
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_term::{fault, walk_failure};
-use crate::checked_v2::wire_graph;
+use crate::read::wire_graph;
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::reader_protocol_projection::{BareWalker, ReaderProtocolProjection};
 
@@ -355,7 +355,7 @@ pub(crate) fn locate_plan_candidate_refusal(
     let Ok(mut wire) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return;
     };
-    let Ok(graph) = fsl_semantics::check::wire_id::WireGraph::of_package_value(&wire) else {
+    let Ok(graph) = crate::wire_id::WireGraph::of_package_value(&wire) else {
         return;
     };
     let Some(locus) = refusal.locus.as_ref().and_then(|id| graph.key(id).ok()) else {
@@ -364,7 +364,7 @@ pub(crate) fn locate_plan_candidate_refusal(
     if graph.keys().get(position) != Some(&locus) {
         return;
     }
-    if fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire).is_err() {
+    if crate::wire_id::resolve_operand_slots(&mut wire).is_err() {
         return;
     }
     let Some(nodes) = wire["semantic_graph"]["nodes"].as_array() else {
@@ -494,7 +494,7 @@ fn parse_objective(term: &CheckedTerm) -> Option<(&str, &str, &CheckedNodeId)> {
 fn malformed(package: &CheckedPackageV2, declaration: &CheckedNodeId) -> BareSelectionFailure {
     use crate::protocol_selection::SlotSelectionFailure;
 
-    let key = crate::checked_v2::wire_graph(package)
+    let key = crate::read::wire_graph(package)
         .ok()
         .and_then(|graph| graph.key(declaration).ok());
     match key {

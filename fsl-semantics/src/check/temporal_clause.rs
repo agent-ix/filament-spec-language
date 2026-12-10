@@ -156,8 +156,8 @@ pub struct TemporalSelection {
 pub struct ClockUnitSelection {
     /// The span of the whole clause declaration.
     pub declaration_span: Span,
-    /// The selected clock configuration.
-    pub clock: filament_contract_model::ClockConfiguration,
+    /// What the selected clock configuration says.
+    pub clock: crate::model::carried::ClockFact,
 }
 
 /// A `temporal` clause as the assembler hands it to the check: its form and
@@ -897,9 +897,9 @@ fn check_clause(
                             .iter()
                             .find(|selected| selected.declaration_span == declaration.span)
                             .and_then(|selected| match &selected.clock {
-                                filament_contract_model::ClockConfiguration::TimestampedEvent {
-                                    timestamp_unit,
-                                } => Some(timestamp_unit.to_string()),
+                                crate::model::carried::ClockFact::TimestampedEvent { unit } => {
+                                    Some(unit.clone())
+                                }
                                 _ => None,
                             });
                         let target = match selected {
@@ -1122,7 +1122,7 @@ fn check_clause(
 }
 
 /// The span of each `holds` and aggregate atom of `formula`, by arena index.
-fn atom_spans(formula: &TemporalFormulaForm) -> BTreeMap<usize, Span> {
+pub(crate) fn atom_spans(formula: &TemporalFormulaForm) -> BTreeMap<usize, Span> {
     formula
         .iter()
         .filter_map(|(id, node)| match node {
@@ -2021,7 +2021,7 @@ pub struct PackageClauseForm {
     pub formula: Vec<PackageFormulaNode>,
     /// Exact authored interval members, indexed by the admitted Formula visit.
     /// The shared pair retains its original source-arena ordinal separately.
-    pub temporal_intervals: Vec<Option<filament_contract_model::CheckedTemporalIntervalSource>>,
+    pub temporal_intervals: Vec<Option<crate::model::carried::CarriedIntervalSource>>,
     /// The admitted model-operation fairness constraints, in first-occurrence
     /// order, with their authenticated effective declaring identities.
     pub fairness: Vec<FairnessConstraint>,

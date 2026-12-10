@@ -56,15 +56,7 @@ pub(super) fn run_in_scope(
     let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form() else {
         return not_yet(NOT_YET);
     };
-    let delay_weight = matches!(
-        weight,
-        Some(filament_checked::model::probabilistic::Weighting::Delay)
-    );
-    let weight = match weight {
-        Some(filament_checked::model::probabilistic::Weighting::Reward(name)) => Some(name),
-        Some(filament_checked::model::probabilistic::Weighting::Delay) => None,
-        None => None,
-    };
+    let (delay_weight, weight) = long_run_weighting(weight);
     if !matches!(
         fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity()),
         Some(
@@ -539,6 +531,20 @@ pub(super) fn run_in_scope(
         &system,
         cancel,
     )
+}
+
+fn long_run_weighting(
+    weight: &Option<filament_checked::model::probabilistic::Weighting>,
+) -> (bool, Option<&filament_exact::Identifier>) {
+    let delay = matches!(
+        weight,
+        Some(filament_checked::model::probabilistic::Weighting::Delay)
+    );
+    let reward = match weight {
+        Some(filament_checked::model::probabilistic::Weighting::Reward(name)) => Some(name),
+        Some(filament_checked::model::probabilistic::Weighting::Delay) | None => None,
+    };
+    (delay, reward)
 }
 
 /// What an every-scheduler long-run solve reads (FR-411 "Long-run fractions").

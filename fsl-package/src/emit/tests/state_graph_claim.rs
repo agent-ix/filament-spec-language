@@ -10,7 +10,7 @@ use filament_semantic_value::checking::CheckMode;
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::checked_v2::{
+use crate::read::{
     clause_roots, resolve_clause_root, resolve_state_graph_root, state_graph_roots,
     ClauseRootUnresolved, StateGraphKind, StateGraphRoot, V2ReadRefusal,
 };
@@ -88,7 +88,7 @@ fn read_bytes(bytes: &[u8], wire: &Value) -> Read {
 pub(super) fn admit(
     compiled: &Compiled,
 ) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
-    crate::checked_v2::read_checked_package_v2(
+    crate::read::read_checked_package_v2(
         compiled.emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -147,7 +147,7 @@ pub(super) fn claim_of<'w>(wire: &'w Value, kind: &str) -> &'w Value {
 }
 
 pub(super) fn key(wire: &Value, node: &Value) -> NodeKey {
-    fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+    crate::wire_id::WireGraph::of_package_value(wire)
         .unwrap()
         .key_of_value(&node["node_id"])
         .expect("a structural node key")
@@ -229,7 +229,7 @@ fn the_three_forms_emit_claim_nodes_the_i2_read_admits() {
     assert_eq!(
         unique_root.from(),
         Some(
-            &fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+            &crate::wire_id::WireGraph::of_package_value(wire)
                 .unwrap()
                 .key_of_value(target(binding(&unique["body"], "from")))
                 .unwrap()
@@ -237,7 +237,7 @@ fn the_three_forms_emit_claim_nodes_the_i2_read_admits() {
     );
     assert_eq!(
         unique_root.target(),
-        &fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+        &crate::wire_id::WireGraph::of_package_value(wire)
             .unwrap()
             .key_of_value(target(binding(&unique["body"], "target")))
             .unwrap()

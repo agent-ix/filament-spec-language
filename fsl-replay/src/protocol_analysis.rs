@@ -12,6 +12,10 @@
 //! (`max_states`, `max_transitions`, the evaluation meter) are outside the
 //! key (PA-14).
 
+pub use crate::proof_result::protocol_causes::{
+    InconclusiveCause, UnsupportedCause, UnsupportedSlug,
+};
+pub use crate::spine::analysis_key::{KeyReadError, MissingMember};
 use std::collections::BTreeSet;
 
 use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2};
@@ -308,71 +312,6 @@ fn charge_original_budget(
     };
     result?;
     poll()
-}
-
-/// The refusal of a key with an absent member: `invalid_runtime_input` with
-/// cause `missing-member`, naming the member (FR-572, PA-13).
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("invalid_runtime_input/missing-member: the analysis key carries no `{member}`")]
-pub struct MissingMember {
-    /// The absent key member; a nested member is named by its path, such as
-    /// `channels[0].delivery`.
-    pub member: String,
-}
-
-impl MissingMember {
-    /// A refusal naming `member`.
-    #[must_use]
-    pub fn new(member: impl Into<String>) -> Self {
-        Self {
-            member: member.into(),
-        }
-    }
-
-    /// The catalog code of the refusal.
-    #[must_use]
-    pub const fn code(&self) -> &'static str {
-        "invalid_runtime_input"
-    }
-
-    /// The catalog cause of the refusal.
-    #[must_use]
-    pub const fn cause(&self) -> &'static str {
-        "missing-member"
-    }
-}
-
-/// Why a stored key did not read.
-#[derive(Debug, thiserror::Error)]
-pub enum KeyReadError {
-    /// A member is absent.
-    #[error(transparent)]
-    Missing(#[from] MissingMember),
-    /// A member is present in a shape the key does not admit, or is a member
-    /// the key kind does not have.
-    #[error("the analysis key does not read: {0}")]
-    Malformed(#[from] serde_json::Error),
-    /// The `kind` is present but names neither a projection nor a
-    /// realizability key.
-    #[error("the analysis key kind `{0}` is neither projection nor realizability")]
-    UnknownKind(String),
-}
-
-impl KeyReadError {
-    /// The catalog code of the refusal.
-    #[must_use]
-    pub const fn code(&self) -> &'static str {
-        "invalid_runtime_input"
-    }
-
-    /// The catalog cause of the refusal.
-    #[must_use]
-    pub const fn cause(&self) -> &'static str {
-        match self {
-            Self::Missing(_) => "missing-member",
-            Self::Malformed(_) | Self::UnknownKind(_) => "invalid-value",
-        }
-    }
 }
 
 /// The two bounds that are key members (PA-14). There is no default.
@@ -1014,120 +953,6 @@ pub struct RunLimit {
     pub limit: crate::ModelCheckLimit,
     /// The value in force.
     pub value: u64,
-}
-
-/// The cause slug of a construct outside the `bounded-static` profile
-/// (FR-575), under the `unsupported_projection` code.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum UnsupportedSlug {
-    /// A protocol activated `on each` trigger rather than `on origin`.
-    ActivationOnEach,
-    /// A role with a dynamic population.
-    DynamicRolePopulation,
-    /// A queue with a symbolic capacity.
-    SymbolicQueueCapacity,
-    /// A `join` that is not `all`, or carries an `outstanding` policy.
-    UnsupportedJoin,
-    /// A `repeat`.
-    Repeat,
-    /// A compensation.
-    Compensation,
-    /// A timed `await`.
-    TimedAwait,
-    /// A control outside the profile's list: `check`, `attempt`, `effect`,
-    /// `event`, `commit` or `fence`.
-    UnsupportedControl,
-    /// Realizability only: a construct `fsl-eval` refuses to step.
-    EvaluatorUnsupported,
-}
-
-impl UnsupportedSlug {
-    /// The slug's kebab-case spelling.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ActivationOnEach => "activation-on-each",
-            Self::DynamicRolePopulation => "dynamic-role-population",
-            Self::SymbolicQueueCapacity => "symbolic-queue-capacity",
-            Self::UnsupportedJoin => "unsupported-join",
-            Self::Repeat => "repeat",
-            Self::Compensation => "compensation",
-            Self::TimedAwait => "timed-await",
-            Self::UnsupportedControl => "unsupported-control",
-            Self::EvaluatorUnsupported => "evaluator-unsupported",
-        }
-    }
-
-    /// The catalog code every slug sits under.
-    #[must_use]
-    pub const fn code(self) -> &'static str {
-        "unsupported_projection"
-    }
-}
-
-/// A construct outside the bounded static profile (FR-575): its slug and
-/// the checked node id of the construct.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UnsupportedCause {
-    /// The construct's slug.
-    pub slug: UnsupportedSlug,
-    /// The construct's checked node id.
-    pub node: CheckedNodeId,
-    /// The named policy of an `unsupported-join`, or the `fsl-eval` cause.
-    pub detail: Option<String>,
-}
-
-/// Why a search is inconclusive (FR-573).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum InconclusiveCause {
-    /// The method completed up to the horizon without a counterexample.
-    Horizon,
-    /// A realizability premise the claim did not state (PA-8).
-    PremiseNotStated {
-        /// `role_knowledge`, `environment`, or `capacities` for a symbolic
-        /// capacity the subject's binding gives no value (FSpec FR-785).
-        member: &'static str,
-    },
-    /// The counterexample's replay disagreed with the checked graph
-    /// (ADR-018 SM-7).
-    ReplayDisagreed,
-    /// Realizability: a role's observation class has no common winning
-    /// action and no refutation is forced (PA-18).
-    Unforced,
-    /// Realizability: the strategy table failed the in-engine replay walk
-    /// (PA-19).
-    StrategyReplayFailed,
-    /// Realizability: a channel's open delivery range was cut at its
-    /// capacity and the horizon, and the result depended on it (PA-7).
-    CutCount,
-    /// Realizability: the result depended on an evaluation `fsl-eval` left
-    /// undecided: an undetermined clause or protocol expression, or a
-    /// terminal predicate undefined or refused at a terminal state.
-    Undecided,
-    /// Realizability reached the configured live-instance bound while an
-    /// activation remained enabled.
-    InstanceBoundReached {
-        /// The `max_live_instances` value in force.
-        max_live_instances: u64,
-    },
-}
-
-impl InconclusiveCause {
-    /// The cause's FR-331 wire spelling (FR-573).
-    #[must_use]
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Horizon => "bound-reached",
-            Self::PremiseNotStated { .. } => "premise-not-stated",
-            Self::ReplayDisagreed => "replay-disagreed",
-            Self::Unforced => "unforced-refutation",
-            Self::StrategyReplayFailed => "strategy-replay-failed",
-            Self::CutCount => "cut-count",
-            Self::Undecided => "undecided-evaluation",
-            Self::InstanceBoundReached { .. } => "instance-bound-reached",
-        }
-    }
 }
 
 /// The settlement of one analysis, by the FR-360 labels (PA-20). `A` is the

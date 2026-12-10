@@ -158,14 +158,14 @@ pub(super) fn run_bytes(
         &mut output_owner,
     ));
     match result {
-        Ok(mut result) => {
+        Ok(result) => {
             let row = result
                 .to_function_json(Some(&mut output_owner))
                 .map_err(|error| RunCause::ReplayOutput {
                     outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
                         0, &error,
                     )),
-                    error,
+                    error: Box::pin(error),
                 })?;
             let row: Value = serde_json::from_str(&row).map_err(RunCause::Output)?;
             let outcome = fsl_replay::OutcomeDocument::from_replay_with_row(&result, row.clone());

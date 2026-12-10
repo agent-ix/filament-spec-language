@@ -22,6 +22,7 @@ use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::call::WrongSnapshotCause;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 use fsl_semantics::model::observation::AdmissionRecord;
 
@@ -442,7 +443,7 @@ impl CatalogCoded for ObjectFieldIllTyped {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct NamedPopulationIncomplete {
     /// The population's declaration identity.
-    pub population: String,
+    pub population: PopulationKey,
     /// Whether the snapshot lists a row for the population at all.
     pub listed: bool,
 }
@@ -458,7 +459,10 @@ impl CatalogCoded for NamedPopulationIncomplete {
     }
 
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
-        Some(BTreeMap::from([("population", self.population.clone())]))
+        Some(BTreeMap::from([(
+            "population",
+            self.population.as_str().to_owned(),
+        )]))
     }
 
     /// The original cause writes its own fields through the native owner.
@@ -467,7 +471,7 @@ impl CatalogCoded for NamedPopulationIncomplete {
         &self,
         output: &mut FieldFormatter<'_>,
     ) -> Result<Option<()>, ProjectionFailure> {
-        output.text("population", &self.population)?;
+        output.text("population", self.population.as_str())?;
         Ok(Some(()))
     }
 }

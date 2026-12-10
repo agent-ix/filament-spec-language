@@ -1018,10 +1018,9 @@ pub fn execute_transfer(
     });
     let refinement_node = selected
         .source
-        .facts()
-        .v2_emission()
-        .map_err(|_| TransferExecutionFailure::Fault)?
-        .identity
+        .refinement()
+        .identity()
+        .ok_or(TransferExecutionFailure::Fault)?
         .clone();
     let budget = fsl_replay::planner::Budget {
         max_work: max_work.unwrap_or(fsl_replay::planner::DEFAULT_MAX_WORK),

@@ -934,7 +934,7 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
         self.scope.remember(
             self.scope
                 .key(self.system.model().recording_reference_with_budget(
-                    population,
+                    &fsl_semantics::model::key::PopulationKey::decode(population.to_owned()),
                     key,
                     declared,
                     self.scope.original.1,

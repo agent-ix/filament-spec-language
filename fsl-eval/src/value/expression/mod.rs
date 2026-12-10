@@ -100,6 +100,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedLimits, SuppliedPhase, SuppliedRun, SuppliedStop,
 };
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::SelfKind;
 use ix_trace_rs::implements;
@@ -162,7 +163,10 @@ fn protocol_reference_failure(
     };
     let locus = match record.fields.get("population") {
         Some(population) if matches!(record.catalog.code(), "incomplete_population") => {
-            match authority.environment().population_node(population) {
+            match authority
+                .environment()
+                .population_node(&PopulationKey::decode(population.clone()))
+            {
                 Some(node) => CallAdmissionLocus::Population(node.clone()),
                 None => {
                     return CallFailure::Fault(InternalFault::new(
@@ -1310,7 +1314,7 @@ pub(crate) fn evaluate_model_holds_at_claim(
     package: &CheckedPackage,
     atom: &HoldsAtom,
     over: Value,
-    absent_population: Option<&str>,
+    absent_population: Option<&PopulationKey>,
     captures: &[Value],
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -1336,9 +1340,9 @@ pub(crate) fn evaluate_model_holds_at_claim(
                 "absent-model-over-is-reference",
             )));
         };
-        machine = machine.with_absent_key(0, population.to_owned(), key.clone());
+        machine = machine.with_absent_key(0, population.as_str().to_owned(), key.clone());
         if clause.clause().trigger().is_some() {
-            machine = machine.with_absent_key(1, population.to_owned(), key.clone());
+            machine = machine.with_absent_key(1, population.as_str().to_owned(), key.clone());
         }
     }
     machine
@@ -1422,7 +1426,7 @@ pub(crate) fn evaluate_model_guard_at_claim(
     package: &CheckedPackage,
     clause: &NodeKey,
     over: Value,
-    absent_population: Option<&str>,
+    absent_population: Option<&PopulationKey>,
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
     meter: &mut Meter,
@@ -1450,7 +1454,7 @@ pub(crate) fn evaluate_model_guard_at_claim(
             )));
         };
         for slot in [0, 1] {
-            machine = machine.with_absent_key(slot, population.to_owned(), key.clone());
+            machine = machine.with_absent_key(slot, population.as_str().to_owned(), key.clone());
         }
     }
     machine
@@ -2885,7 +2889,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         &self,
         atom: &HoldsAtom,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -2932,7 +2936,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         &self,
         clause: &NodeKey,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
@@ -2982,7 +2986,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         &self,
         atom: &HoldsAtom,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -3045,7 +3049,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         &self,
         clause: &NodeKey,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
@@ -3950,7 +3954,8 @@ fn evaluate_hyper_holds_inner(
         match binding {
             crate::hyper::HyperSlot::Bound(value) => values.push(value),
             crate::hyper::HyperSlot::Absent { key, population } => {
-                machine = machine.with_absent_key(slot, population, key.clone());
+                machine =
+                    machine.with_absent_key(slot, population.as_str().to_owned(), key.clone());
                 values.push(Value::Reference(key));
             }
         }
@@ -4455,7 +4460,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         &self,
         atom: &HoldsAtom,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -4480,9 +4485,9 @@ impl CheckedPackageEvaluation for CheckedPackage {
                     "absent-model-over-is-reference",
                 )));
             };
-            machine = machine.with_absent_key(0, population.to_owned(), key.clone());
+            machine = machine.with_absent_key(0, population.as_str().to_owned(), key.clone());
             if clause.clause().trigger().is_some() {
-                machine = machine.with_absent_key(1, population.to_owned(), key.clone());
+                machine = machine.with_absent_key(1, population.as_str().to_owned(), key.clone());
             }
         }
         machine
@@ -4559,7 +4564,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         &self,
         clause: &NodeKey,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
@@ -4588,7 +4593,8 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 )));
             };
             for slot in [0, 1] {
-                machine = machine.with_absent_key(slot, population.to_owned(), key.clone());
+                machine =
+                    machine.with_absent_key(slot, population.as_str().to_owned(), key.clone());
             }
         }
         machine
@@ -4618,7 +4624,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         &self,
         atom: &HoldsAtom,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -4677,7 +4683,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         &self,
         clause: &NodeKey,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,

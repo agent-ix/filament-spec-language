@@ -15,7 +15,7 @@ use std::{
     sync::Arc,
 };
 
-use super::use_budget::UseEmissionBudget;
+use crate::UseEmissionBudget;
 use filament_contract_model::CheckedNodePathSegment as Segment;
 use filament_contract_model::{
     CheckedNodeKind, CheckedSemanticNodeV2, CheckedTerm, CompositeTypeForm, ScalarTypeForm,
@@ -354,10 +354,10 @@ pub fn emit_monitor_plan_over(
     identity: fsl_semantics::library::LibraryName,
     evidence: &filament_contract_model::CheckedPackageEvidence,
     plan: &MonitorPlanWire<'_>,
-    limits: crate::checked_v2::V2ReadLimits,
+    limits: crate::V2ReadLimits,
     emit: crate::checked::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
-    let read = crate::checked_v2::read_checked_package_v2_at(
+    let read = crate::read::read_checked_package_v2_at(
         retained.package().bytes(),
         identity,
         retained.artifact_identity().clone(),
@@ -408,7 +408,7 @@ fn emit_monitor_plan(
     // graph goes to wire form for the edits. The clause is selected in that
     // form too, by its own identity.
     let inspection = super::inspection_source_map(ids, &source_map, None, None, &mut use_budget)?;
-    let clause_id = fsl_semantics::check::wire_id::structural_id(plan.clause);
+    let clause_id = crate::wire_id::structural_id(plan.clause);
     let mut clauses = nodes
         .iter()
         .enumerate()
@@ -440,39 +440,7 @@ fn emit_monitor_plan(
     let package: String = nodes[clause_at].node_id.package.to_string();
 
     // 1. The record fields FR-487 names that the surface cannot spell.
-    let mut renamed_types: BTreeSet<CheckedNodeId> = BTreeSet::new();
-    for name in plan.renamed_records {
-        let at = declared(&nodes, name, "a renamed record is declared")?;
-        rename_bindings(&mut nodes[at].body, plan.renames);
-        renamed_types.insert(nodes[at].node_id.clone());
-    }
-    // A derived node's path spells the field names its body holds, so a
-    // renamed projection is re-keyed as a renamed record value is.
-    let mut changes = Vec::new();
-    for node in nodes.iter_mut() {
-        if rename_projections(&mut node.body, &renamed_types, plan.renames)?
-            && node.declaration.is_none()
-        {
-            let new = renamed_id(&node.node_id, plan.renames);
-            if new != node.node_id {
-                changes.push((node.node_id.clone(), new));
-            }
-        }
-    }
-    let mut all_changes: Vec<(CheckedNodeId, CheckedNodeId)> = Vec::new();
-    for node in nodes.iter_mut() {
-        if written_kind(node) == Some(CheckedNodeKind::Value(ValueForm::RecordValue))
-            && renamed_types.contains(&node.semantic_type)
-        {
-            rename_bindings(&mut node.body, plan.renames);
-            let new = renamed_id(&node.node_id, plan.renames);
-            if new != node.node_id {
-                changes.push((node.node_id.clone(), new));
-            }
-        }
-    }
-    rekey(&mut nodes, &mut source_map, &changes);
-    all_changes.extend(changes);
+    let mut all_changes = rename_record_fields(&mut nodes, &mut source_map, plan)?;
 
     // 2. The entries: declaration-less function nodes keyed by content. A
     // function the entries call stays a named declaration, keyed by its
@@ -763,6 +731,43 @@ fn emit_monitor_plan(
         limits,
         &mut use_budget,
     )
+}
+
+fn rename_record_fields(
+    nodes: &mut Vec<CheckedSemanticNodeV2>,
+    source_map: &mut Vec<CheckedSourceMapEntry>,
+    plan: &MonitorPlanWire<'_>,
+) -> Result<Vec<(CheckedNodeId, CheckedNodeId)>, EmitRefusal> {
+    let mut renamed_types: BTreeSet<CheckedNodeId> = BTreeSet::new();
+    for name in plan.renamed_records {
+        let at = declared(nodes, name, "a renamed record is declared")?;
+        rename_bindings(&mut nodes[at].body, plan.renames);
+        renamed_types.insert(nodes[at].node_id.clone());
+    }
+    let mut changes = Vec::new();
+    for node in nodes.iter_mut() {
+        if rename_projections(&mut node.body, &renamed_types, plan.renames)?
+            && node.declaration.is_none()
+        {
+            let new = renamed_id(&node.node_id, plan.renames);
+            if new != node.node_id {
+                changes.push((node.node_id.clone(), new));
+            }
+        }
+    }
+    for node in nodes.iter_mut() {
+        if written_kind(node) == Some(CheckedNodeKind::Value(ValueForm::RecordValue))
+            && renamed_types.contains(&node.semantic_type)
+        {
+            rename_bindings(&mut node.body, plan.renames);
+            let new = renamed_id(&node.node_id, plan.renames);
+            if new != node.node_id {
+                changes.push((node.node_id.clone(), new));
+            }
+        }
+    }
+    rekey(nodes, source_map, &changes);
+    Ok(changes)
 }
 
 /// The body-root node of every declared `function` node the `roots` reach
@@ -1550,7 +1555,7 @@ pub(super) fn finish(
         selected_source_collection_rows: rows.selected_source_collection_rows,
         selected_exact_declaration_rows: rows.selected_exact_declaration_rows,
         selected_exact_field_rows: rows.selected_exact_field_rows,
-        identity_row_selection: super::identity_rows::IdentityRowSelection::default(),
+        identity_row_selection: super::IdentityRowSelection::default(),
         equality_producer_identity_rows: rows.equality_producer_identity_rows,
         equality_fact_witness_rows: rows.equality_fact_witness_rows,
         retained_nodes,
@@ -1611,7 +1616,7 @@ mod tests {
         let limits = crate::checked::EmitLimits::new(1 << 20);
         let retained = super::super::emit(&checked, &crate::EmitRequest::new(limits))
             .expect("scalar functions emit");
-        let read_limits = crate::checked_v2::V2ReadLimits::fixture().for_ir();
+        let read_limits = crate::V2ReadLimits::fixture().for_ir();
         let base = match read_checked_package(
             retained.package().bytes(),
             read_limits,
@@ -1752,7 +1757,7 @@ mod tests {
         let limits = crate::checked::EmitLimits::new(1 << 20);
         let retained = super::super::emit(&checked, &crate::EmitRequest::new(limits))
             .expect("scalar functions emit");
-        let read_limits = crate::checked_v2::V2ReadLimits::fixture().for_ir();
+        let read_limits = crate::V2ReadLimits::fixture().for_ir();
         let base = match read_checked_package(
             retained.package().bytes(),
             read_limits,
@@ -2041,7 +2046,7 @@ mod tests {
             .remove("requirement_items")
             .expect("the final package carries requirement_items");
         let stripped = serde_json::to_vec(&stripped).unwrap();
-        let read_limits = crate::checked_v2::V2ReadLimits::fixture().for_ir();
+        let read_limits = crate::V2ReadLimits::fixture().for_ir();
         let refusal = match read_checked_package(&stripped, read_limits, &rekeyed.evidence) {
             CheckedPackageDispatchResult::Refused(refusal) => refusal,
             other => panic!("record nodes without rows must be refused: {other:?}"),

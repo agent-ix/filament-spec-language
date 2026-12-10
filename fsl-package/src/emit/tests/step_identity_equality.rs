@@ -9,6 +9,7 @@ use super::*;
 use filament_checked::node::CheckedLiteral;
 use filament_contract_model::NativeJoinBudget;
 use filament_semantic_value::checking::CheckMode;
+use ix_trace_rs::trace;
 
 const CLAUSE: &str = r#"
 temporal Same using T over (view: M::OrderView) clock "model-steps" on origin {
@@ -284,7 +285,7 @@ fn a_bare_identity_equality_is_admitted() {
 #[ix_trace_rs::trace("FSpec-TC-2068", "FSpec-FR-322-AC-481")]
 #[test]
 fn a_bare_identity_equality_refuses_another_operation_family() {
-    use crate::checked_v2::V2ReadRefusal;
+    use crate::read::V2ReadRefusal;
     use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
 
     let (emission, document) = emitted(BARE);
@@ -325,7 +326,7 @@ fn a_bare_identity_equality_refuses_another_operation_family() {
 #[ix_trace_rs::trace("FSpec-TC-2068", "FSpec-FR-322-AC-481")]
 #[test]
 fn a_bare_identity_equality_refuses_bytes_and_another_identity_kind() {
-    use crate::checked_v2::V2ReadRefusal;
+    use crate::read::V2ReadRefusal;
     use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
     let clause = r#"temporal Same using T over (view: M::OrderView) clock "model-steps" on origin {
       capture sent: Option<filament::protocol::Message> = filament::protocol::message(OrderFlow::Requested);
@@ -482,7 +483,7 @@ fn with_projected_atom(clause: &str, inspect: impl FnOnce(&crate::ReaderProtocol
         .iter()
         .position(|entry| entry.kind() == Some(crate::checked_views::FormulaOperation::Holds))
         .expect("holds atom");
-    let key = crate::checked_v2::wire_graph(&admitted)
+    let key = crate::read::wire_graph(&admitted)
         .unwrap()
         .key(&clause.declaration)
         .unwrap();
@@ -522,7 +523,7 @@ fn a_step_identity_option_equality_projects_on_the_package_route() {
             })
             .expect("projected identity read");
         let expected = fsl_semantics::source::step_identity_value_type(
-            filament_contract_model::StepIdentityKind::Message,
+            filament_checked::node::StepIdentityField::Message,
             package,
         )
         .expect("canonical identity type");
@@ -575,4 +576,27 @@ fn a_step_identity_literal_fix_preserves_an_ordinary_reference_option() {
         assert_eq!(identity.original().package(), "acme/orders");
         assert_eq!(identity.original().node(), "ix://acme/orders/OrderView");
     });
+}
+
+#[test]
+#[trace("FSpec-FR-828-AC-1")]
+fn the_checked_identity_types_spell_the_package_kinds() {
+    for kind in filament_contract_model::StepIdentityKind::ALL
+        .iter()
+        .copied()
+    {
+        let field = crate::term_scan::step_identity_field(kind);
+        let Some(ValueType::Composite(ref key)) =
+            fsl_semantics::source::step_identity_value_type(field, "p")
+        else {
+            panic!("an identity type is a composite");
+        };
+        assert_eq!(
+            key.path().as_slice().last(),
+            Some(&filament_exact::PathSegment::Text(
+                kind.as_wire().to_owned()
+            ))
+        );
+        assert_eq!(fsl_semantics::source::step_identity_kind(key), Some(field));
+    }
 }

@@ -11,6 +11,7 @@ use filament_canonical::{Node, NodeRef};
 use filament_exact::{CollectionKind, Identifier, Integer, Rational, ScalarLimits};
 use fsl_eval::temporal::{LateCutoff, StampInterval};
 use fsl_foundation::serde_object::{deserialize_objects, from_object};
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     collection_kind_of_tag, AnchorKind, ClauseSelection, ClauseSelectionInput, ContextSide,
     DocumentRef, NativeKind, ObservationLimits, PostStateRange, RawNativeKind, SelectedAnchor,
@@ -700,7 +701,7 @@ impl ClauseRunSelectionWire {
                 name: clause.name.clone(),
                 observation: clause.observation.clone(),
                 self_object: clause.self_object.as_ref().map(|object| SelectedObject {
-                    population: object.population.clone(),
+                    population: PopulationKey::decode(object.population.clone()),
                     key: object.key.clone(),
                 }),
                 anchor,
@@ -1432,7 +1433,7 @@ fn snapshot_value(value: NodeRef<'_>) -> Result<SnapshotValue, LocatedReason> {
                             }
                         };
                         values.push(SnapshotValue::reference(SelectedObject {
-                            population: population.to_owned(),
+                            population: PopulationKey::decode(population.to_owned()),
                             key: key.to_owned(),
                         }));
                     }
@@ -2440,7 +2441,7 @@ mod tests {
     fn pre_call_selection_reads_with_and_without_self() {
         assert_eq!(pre_call_self(None), None);
         let object = SelectedObject {
-            population: "p".into(),
+            population: fsl_semantics::model::key::PopulationKey::decode("p".to_owned()),
             key: "k".into(),
         };
         assert_eq!(pre_call_self(Some(object.clone())), Some(object));

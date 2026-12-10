@@ -43,7 +43,7 @@ use fsl_replay::settle::zone_check::{settle_timed_refinement, settle_zone_check,
 
 use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
 use crate::claim_family::{claim_family, kind_family};
-use crate::model_check::{check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting, check_protocol_finalizing, check_protocol_finalizing_with_accounting, manifest as en1, ModelCheckRequest, ProtocolCheckRequest, ProtocolFinalizer};
+use crate::model_check::{check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting, check_protocol_finalizing_with_accounting, manifest as en1, ModelCheckRequest, ProtocolCheckRequest, ProtocolFinalizer};
 use crate::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 use crate::statistical::{
     check_statistical_with_references, manifest as en4, StatisticalOutputRefusal,
@@ -316,7 +316,7 @@ fn settle_model_item_inner(
                 super::accounting::update(&mut accounting, |core| {
                     super::settlement::accounting::model_parameters(core, &record, owner)?;
                     if let Some(constraint) = &constraint {
-                        core.set_constraint(fsl_semantics::check::wire_id::structural_id(
+                        core.set_constraint(fsl_package::wire_id::structural_id(
                             constraint,
                         ))?;
                     }
@@ -487,7 +487,7 @@ pub(super) fn settle_protocol_item(
         super::accounting::update(&mut accounting, |core| {
             super::settlement::accounting::model_parameters(core, record, owner)?;
             if let Some(constraint) = &constraint_node {
-                core.set_constraint(fsl_semantics::check::wire_id::structural_id(constraint))?;
+                core.set_constraint(fsl_package::wire_id::structural_id(constraint))?;
             }
             if let Some(bytes) = spill {
                 core.set_spill_memory_ceiling(bytes)?;
@@ -698,7 +698,7 @@ pub fn settle_protocol_item_retaining_native(
         session,
         applicable,
     };
-    check_protocol_finalizing(
+    crate::model_check::check_protocol_finalizing(
         request,
         constraint,
         reductions,
@@ -2304,61 +2304,59 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
     use fsl_eval::simulation::model::PendingPackageForm;
     use fsl_replay::ProtocolSystemsRefusal;
     match refusal {
-        ProtocolSystemsRefusal::Package(
+        ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
             PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(failure))
-            | PendingPackageForm::Reward(fsl_package::BareSelectionFailure::NativeJoin(failure)),
-        ) => match failure.limit() {
-            Some(limit) => {
-                let detail = limit
-                    .catalog_fields()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
-                    .collect();
-                Refusal::failed_with_detail(limit.catalog_code(), detail)
-            }
-            None => Refusal::Failed(BROKEN),
-        },
-        ProtocolSystemsRefusal::Package(PendingPackageForm::Model(failure)) => {
-            if let AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) =
-                failure
-            {
-                if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED {
-                    return super::document::effect_decision::allocation_refusal(record);
+            | PendingPackageForm::Reward(fsl_package::BareSelectionFailure::NativeJoin(failure)) => {
+                match failure.limit() {
+                    Some(limit) => {
+                        let detail = limit
+                            .catalog_fields()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
+                            .collect();
+                        Refusal::failed_with_detail(limit.catalog_code(), detail)
+                    }
+                    None => Refusal::Failed(BROKEN),
                 }
             }
-            admission(failure)
-        }
-        ProtocolSystemsRefusal::Package(
-            PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure),
-        ) => match failure.clone().into_view("") {
-            Ok(view) => {
-                let (code, cause) = view.catalog();
-                Refusal::Unsupported(CatalogCode::new(code, cause))
+            PendingPackageForm::Model(failure) => {
+                if let AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) =
+                    failure
+                {
+                    if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED {
+                        return super::document::effect_decision::allocation_refusal(record);
+                    }
+                }
+                admission(failure)
             }
-            Err(fsl_package::SlotSelectionFailure::Fault(fault)) => {
-                Refusal::Failed(fault.catalog_code())
+            PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure) => {
+                match failure.clone().into_view("") {
+                    Ok(view) => {
+                        let (code, cause) = view.catalog();
+                        Refusal::Unsupported(CatalogCode::new(code, cause))
+                    }
+                    Err(fsl_package::SlotSelectionFailure::Fault(fault)) => {
+                        Refusal::Failed(fault.catalog_code())
+                    }
+                    Err(_) => Refusal::Failed(INVALID_VALUE),
+                }
             }
-            Err(_) => Refusal::Failed(INVALID_VALUE),
-        },
-        ProtocolSystemsRefusal::Package(PendingPackageForm::Operations(refusal)) => {
-            Refusal::Failed(
+            PendingPackageForm::Operations(refusal) => Refusal::Failed(
                 refusal
                     .errors()
                     .first()
                     .map(|error| error.cause.catalog_code())
                     .unwrap_or(BROKEN),
-            )
-        }
-        ProtocolSystemsRefusal::Package(
+            ),
             PendingPackageForm::Form { .. }
             | PendingPackageForm::MultipleTimedPreconditions { .. }
             | PendingPackageForm::MultipleTimedPostconditions { .. }
-            | PendingPackageForm::Probabilistic(_),
-        ) => Refusal::Unsupported(NOT_YET),
-        ProtocolSystemsRefusal::Package(
-            PendingPackageForm::SourceModel(_) | PendingPackageForm::ProbabilisticNodes(_),
-        ) => Refusal::Failed(BROKEN),
+            | PendingPackageForm::Probabilistic(_) => Refusal::Unsupported(NOT_YET),
+            PendingPackageForm::SourceModel(_) | PendingPackageForm::ProbabilisticNodes(_) => {
+                Refusal::Failed(BROKEN)
+            }
+        },
         ProtocolSystemsRefusal::BudgetUnavailable => Refusal::Failed(BROKEN),
         // The checker forwards these through their existing ModelCheckRefusal
         // variants; wrapping them as an owner-construction failure is a fault.
@@ -2470,11 +2468,11 @@ mod tests {
         }
         .with_budget(&budget);
         let refusal = model_refusal(ModelCheckRefusal::RefinementSubject(Box::new(
-            fsl_replay::ProtocolSystemsRefusal::Package(
+            fsl_replay::ProtocolSystemsRefusal::Package(Box::new(
                 fsl_eval::simulation::model::PendingPackageForm::World(
                     fsl_package::BareSelectionFailure::NativeJoin(failure),
                 ),
-            ),
+            )),
         )));
         let Refusal::FailedWithDetail(code, detail) = refusal else {
             panic!("the native stage limit must retain its own diagnostic");
@@ -3099,7 +3097,7 @@ pub(super) fn product_settlement_refusal(
     original: fsl_replay::ProductClosureRefusal,
 ) -> Result<Refusal, AnalyzeRefusal> {
     if let fsl_replay::ProductClosureRefusal::Settlement(original) = original {
-        return model_settlement_refusal(original);
+        return model_settlement_refusal(*original);
     }
     if let fsl_replay::ProductClosureRefusal::OutputAdmission { rejection, failure } = original {
         return Err(AnalyzeRefusal::CertificateRetention { rejection, failure });

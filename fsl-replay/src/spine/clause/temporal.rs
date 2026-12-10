@@ -40,6 +40,7 @@ use super::{
     TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
 };
 use crate::proof_result::SettlementBasis;
+use crate::spine::SAMPLE_AUTHORITY;
 
 mod package_selection;
 mod package_window;
@@ -47,7 +48,6 @@ mod source_render;
 pub use package_selection::{
     run_package_snapshots, PackageSelectionNotRead, PackageSnapshotRequest,
 };
-pub use package_window::PackageAtomAttributionFailure;
 
 /// FR-330 Inputs: the observations a temporal clause is run over, each a
 /// snapshot named by its labels (FR-106).
@@ -305,13 +305,6 @@ impl TraceInput {
         }
     }
 }
-
-/// FR-641: the per-expansion candidate bound of a `model` trace that names
-/// none.
-pub const DEFAULT_MODEL_MAX_CANDIDATES: u64 = 1_000_000;
-
-/// The authority label of a position that carries a record sample.
-pub const SAMPLE_AUTHORITY: &str = "record-sample";
 
 /// FR-641: a record sample as one position of a
 /// [`ClauseRunSelection::SampledTemporal`](super::ClauseRunSelection)
@@ -1130,7 +1123,11 @@ pub(crate) fn complete_population_over_failure_from_resolution(
     match resolved {
         Ok(_) | Err(OverMiss::NotReference) => None,
         Err(OverMiss::Universe(failure)) => Some(failure),
-        Err(OverMiss::Missing) if environment.population_complete(&over.population) => {
+        Err(OverMiss::Missing)
+            if environment.population_complete(
+                &fsl_semantics::model::key::PopulationKey::decode(over.population.clone()),
+            ) =>
+        {
             let disposition = OverMiss::Missing.disposition(over);
             let ClauseDisposition::Admit(failure) = &disposition else {
                 unreachable!("a missing over object has an admission disposition")

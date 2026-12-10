@@ -27,6 +27,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{AssemblyCause, AssemblyError, CheckCause, SemanticCheckRefusal};
 use fsl_semantics::family::ClaimExtent;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
@@ -2055,9 +2056,9 @@ fn tc464_step1_healthy_parent_admits_one_current_observation() {
         .expect("an invariant admits a current observation");
     assert_eq!(current.identity.identity, "current-snap");
     assert_eq!(
-        current
-            .populations
-            .get("ix://example/config-version/config_history"),
+        current.populations.get(&PopulationKey::decode(
+            "ix://example/config-version/config_history".to_owned(),
+        )),
         Some(&true),
         "config_history is admitted complete"
     );
@@ -2113,7 +2114,9 @@ fn tc464_step2_a_reserialized_snapshot_gives_an_equal_value() {
             name: "validate".to_owned(),
         },
         self_object: Some(fsl_semantics::model::observation::SelectedObject {
-            population: "ix://example/config-version/config_history".to_owned(),
+            population: PopulationKey::decode(
+                "ix://example/config-version/config_history".to_owned(),
+            ),
             key: "child".to_owned(),
         }),
     };
@@ -2320,7 +2323,7 @@ fn tc464_reference(
 ) -> fsl_semantics::model::observation::SnapshotValue {
     fsl_semantics::model::observation::SnapshotValue::reference(
         fsl_semantics::model::observation::SelectedObject {
-            population: population.to_owned(),
+            population: PopulationKey::decode(population.to_owned()),
             key: key.to_owned(),
         },
     )
@@ -2348,7 +2351,9 @@ fn run_tc464_pre_call(
         fsl_semantics::model::observation::ClauseSelectionInput::PreCall {
             snapshot,
             self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                population: "ix://example/config-version/config_history".to_owned(),
+                population: PopulationKey::decode(
+                    "ix://example/config-version/config_history".to_owned(),
+                ),
                 key: "a".to_owned(),
             }),
             parameters: parameters
@@ -2566,7 +2571,7 @@ fn tc464_step5_a_non_reference_parameter_requires_no_population() {
         fsl_semantics::model::observation::ClauseSelectionInput::PreCall {
             snapshot: snapshot.clone(),
             self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                population: TC464_CONFIG_HISTORY.to_owned(),
+                population: PopulationKey::decode(TC464_CONFIG_HISTORY.to_owned()),
                 key: "a".to_owned(),
             }),
             parameters: BTreeMap::from([(
@@ -2692,7 +2697,7 @@ fn a_supertype_object_refuses_a_subtype_parameter_with_wrong_value_kind() {
         fsl_semantics::model::observation::ClauseSelectionInput::PreCall {
             snapshot: snapshot.clone(),
             self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                population: TC464_CONFIG_HISTORY.to_owned(),
+                population: PopulationKey::decode(TC464_CONFIG_HISTORY.to_owned()),
                 key: "a".to_owned(),
             }),
             parameters: BTreeMap::from([(
@@ -3175,7 +3180,9 @@ fn run_tc465_current_as(
                 name: "validate".to_owned(),
             },
             self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                population: "ix://example/config-version/config_history".to_owned(),
+                population: PopulationKey::decode(
+                    "ix://example/config-version/config_history".to_owned(),
+                ),
                 key: "child".to_owned(),
             }),
         },
@@ -3211,7 +3218,9 @@ fn run_tc465_current_with_limits(
                 name: "validate".to_owned(),
             },
             self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                population: "ix://example/config-version/config_history".to_owned(),
+                population: PopulationKey::decode(
+                    "ix://example/config-version/config_history".to_owned(),
+                ),
                 key: "child".to_owned(),
             }),
         },
@@ -3530,7 +3539,9 @@ fn tc465_row1_missing_document_is_incomplete() {
                 name: "validate".to_owned(),
             },
             self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                population: "ix://example/config-version/config_history".to_owned(),
+                population: PopulationKey::decode(
+                    "ix://example/config-version/config_history".to_owned(),
+                ),
                 key: "child".to_owned(),
             }),
         },
@@ -3691,7 +3702,9 @@ fn run_tc465_current_text(
                 name: "validate".to_owned(),
             },
             self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                population: "ix://example/config-version/config_history".to_owned(),
+                population: PopulationKey::decode(
+                    "ix://example/config-version/config_history".to_owned(),
+                ),
                 key: "child".to_owned(),
             }),
         },
@@ -3840,7 +3853,9 @@ fn tc465_row8_blank_authority_refuses_blank_label() {
                 name: "validate".to_owned(),
             },
             self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                population: "ix://example/config-version/config_history".to_owned(),
+                population: PopulationKey::decode(
+                    "ix://example/config-version/config_history".to_owned(),
+                ),
                 key: "child".to_owned(),
             }),
         },
@@ -3880,7 +3895,9 @@ fn tc465_row10_current_selecting_a_postcondition_refuses_wrong_observation() {
                 name: "validate".to_owned(),
             },
             self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                population: "ix://example/config-version/config_history".to_owned(),
+                population: PopulationKey::decode(
+                    "ix://example/config-version/config_history".to_owned(),
+                ),
                 key: "child".to_owned(),
             }),
         },
@@ -3924,7 +3941,9 @@ fn tc465_row12_anchor_mismatch_refuses_wrong_anchor() {
                 name: "other".to_owned(),
             },
             self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                population: "ix://example/config-version/config_history".to_owned(),
+                population: PopulationKey::decode(
+                    "ix://example/config-version/config_history".to_owned(),
+                ),
                 key: "child".to_owned(),
             }),
         },
@@ -4093,8 +4112,9 @@ fn one_snapshot_admitted_under_two_references_keeps_each_identity_and_the_full_t
 
     assert_eq!(one.populations, two.populations);
     assert_eq!(
-        one.populations
-            .get("ix://example/config-version/config_history"),
+        one.populations.get(&PopulationKey::decode(
+            "ix://example/config-version/config_history".to_owned(),
+        )),
         Some(&true)
     );
     assert_eq!(
@@ -4476,7 +4496,9 @@ fn tc465_row21_unresolved_self_refuses_wrong_role_mapping() {
                 name: "validate".to_owned(),
             },
             self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                population: "ix://example/config-version/config_history".to_owned(),
+                population: PopulationKey::decode(
+                    "ix://example/config-version/config_history".to_owned(),
+                ),
                 key: "ghost".to_owned(),
             }),
         },
@@ -4881,7 +4903,9 @@ fn a_deep_hierarchy_is_judged_by_the_callers_ancestor_steps_not_a_fixed_ceiling(
                         name: "validate".to_owned(),
                     },
                     self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                        population: "ix://example/config-version/config_history".to_owned(),
+                        population: PopulationKey::decode(
+                            "ix://example/config-version/config_history".to_owned(),
+                        ),
                         key: "child".to_owned(),
                     }),
                 },
@@ -5427,7 +5451,9 @@ fn tc465_row42_two_blank_labels_names_the_first_in_order() {
                 name: "validate".to_owned(),
             },
             self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                population: "ix://example/config-version/config_history".to_owned(),
+                population: PopulationKey::decode(
+                    "ix://example/config-version/config_history".to_owned(),
+                ),
                 key: "child".to_owned(),
             }),
         },
@@ -5711,7 +5737,7 @@ fn an_out_of_range_argument_refuses_whatever_the_limits() {
             fsl_semantics::model::observation::ClauseSelectionInput::PreCall {
                 snapshot: snapshot.clone(),
                 self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                    population: TC464_CONFIG_HISTORY.to_owned(),
+                    population: PopulationKey::decode(TC464_CONFIG_HISTORY.to_owned()),
                     key: "a".to_owned(),
                 }),
                 parameters: BTreeMap::from([(

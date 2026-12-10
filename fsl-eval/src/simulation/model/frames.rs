@@ -30,6 +30,7 @@ use filament_exact::{
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::OperationClauseKind;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, AdmittedValueOrigins, Observation, SelfKind,
 };
@@ -772,7 +773,7 @@ fn apply_argument(
                 self_population: self_population.clone().or_else(|| {
                     walk.observation
                         .environment
-                        .population_node(&row.population.node)
+                        .population_node(&PopulationKey::from_declaration(&row.population))
                         .cloned()
                 }),
                 parameters: args.clone(),
@@ -1475,7 +1476,7 @@ fn pre_observations(
         self_population: walk
             .observation
             .environment
-            .population_node(&row.population.node)
+            .population_node(&PopulationKey::from_declaration(&row.population))
             .cloned(),
         invocation: None,
         self_kind: SelfKind::Object,
@@ -2096,7 +2097,7 @@ impl Run<'_, '_, '_> {
                     .walk
                     .observation
                     .environment
-                    .population_node(&self.row.population.node)
+                    .population_node(&PopulationKey::from_declaration(&self.row.population))
                     .cloned(),
                 invocation: None,
                 self_kind: SelfKind::Object,
@@ -3100,7 +3101,7 @@ impl Run<'_, '_, '_> {
                         self.walk
                             .observation
                             .environment
-                            .population_node(&self.row.population.node)
+                            .population_node(&PopulationKey::from_declaration(&self.row.population))
                             .cloned()
                     }),
                     invocation: None,
@@ -3153,7 +3154,7 @@ impl Run<'_, '_, '_> {
                     self.walk
                         .observation
                         .environment
-                        .population_node(&self.row.population.node)
+                        .population_node(&PopulationKey::from_declaration(&self.row.population))
                         .cloned()
                 }),
                 parameters: self.args.to_vec(),
@@ -3412,7 +3413,7 @@ impl Run<'_, '_, '_> {
                 self.walk
                     .observation
                     .environment
-                    .population_node(&self.row.population.node)
+                    .population_node(&PopulationKey::from_declaration(&self.row.population))
                     .cloned()
             }),
             invocation: None,

@@ -118,7 +118,7 @@ fn units() -> SuppliedLibrary {
 
 /// `key` as the package bytes spell a node id.
 fn wire_node(key: &fsl_replay::NodeKey) -> serde_json::Value {
-    serde_json::to_value(fsl_semantics::check::wire_id::declared_id(key).expect("declared node"))
+    serde_json::to_value(fsl_package::wire_id::declared_id(key).expect("declared node"))
         .expect("a wire id serializes")
 }
 

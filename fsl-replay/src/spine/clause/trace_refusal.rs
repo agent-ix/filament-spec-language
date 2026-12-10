@@ -10,7 +10,7 @@ use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::TemporalProfile;
 use fsl_foundation::source::provenance::SourceRegion;
 
-use super::ClauseRunStage;
+use crate::spine::ClauseRunStage;
 
 /// Trace-refusal reasons accepted by the evaluated-record form of the
 /// native result reader. Admission records retain their generic fields.

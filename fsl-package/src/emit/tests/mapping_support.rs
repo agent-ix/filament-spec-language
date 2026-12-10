@@ -10,7 +10,7 @@ use super::temporal_clause::{
     admit, compile, declared, declared_on, evidence, unit, EVENT, INFINITE,
 };
 use super::*;
-use crate::checked_v2::V2ReadRefusal;
+use crate::read::V2ReadRefusal;
 use crate::checked_views::{
     mapping_support, temporal_subject, ActivationArgument, Classification, Closure, MappingRefusal,
     Support, Target, Unmatched, ViewRefusal, OUTSTANDING_PREMISES,
@@ -657,7 +657,7 @@ fn the_reader_refuses_a_package_with_no_profile_selection_row() {
 /// The outcome of reading `wire`'s canonical bytes.
 fn read_wire_outcome(wire: &Value) -> Read {
     let mut slotted = wire.clone();
-    fsl_semantics::check::wire_id::write_operand_rows(&mut slotted);
+    crate::wire_id::write_operand_rows(&mut slotted);
     let bytes = filament_canonical::to_vec(&slotted, ceiling().canonical()).expect("canonical");
     read_v2(&bytes, library(), V2ReadLimits::fixture(), &evidence(wire))
 }

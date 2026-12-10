@@ -7,6 +7,7 @@
 
 use serde_json::{json, Map, Value as Json};
 
+use crate::model::key::PopulationKey;
 use filament_checked::key::DeclarationKey;
 
 use super::{fault, AdmissionFailure, SnapshotValue};
@@ -38,7 +39,7 @@ pub struct EnvironmentObject {
 #[derive(Clone, Debug)]
 pub struct EnvironmentPopulation {
     /// The population's declaration identity.
-    pub population: String,
+    pub population: PopulationKey,
     /// Whether the document lists the population completely.
     pub complete: bool,
     /// The objects it lists, in document order.
@@ -82,7 +83,7 @@ pub fn write_environment_document(
                 })
                 .collect::<Result<_, AdmissionFailure>>()?;
             Ok(json!({
-                "population": population.population,
+                "population": population.population.as_str(),
                 "complete": population.complete,
                 "objects": objects,
             }))

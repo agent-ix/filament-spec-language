@@ -195,8 +195,7 @@ fn assert_refused_naming_file(path: &Path, executor: &mut Recorder) {
         crate::command::RunLimits::default(),
         &Cancel::new(),
     )
-    .err()
-    .expect("the request refuses");
+    .expect_err("the request refuses");
     assert!(
         refusal.to_string().contains("/request/extensions/0/file"),
         "{refusal}"
@@ -1110,7 +1109,7 @@ fn no_function_filter_by_single_segment_name_remains_outside_the_shared_definiti
                 scan(&path, needle, found);
             } else if path.extension().is_some_and(|extension| extension == "rs") {
                 let text = std::fs::read_to_string(&path).unwrap();
-                let function_filter = text.lines().any(|line| line.contains(&needle));
+                let function_filter = text.lines().any(|line| line.contains(needle));
                 if function_filter {
                     found.push(path.display().to_string());
                 }

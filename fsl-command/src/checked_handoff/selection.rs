@@ -392,7 +392,7 @@ impl CheckedHandoffSelection {
         // The native command keeps its already produced emission. Validate the
         // named reconstruction selectors without emitting that package again.
         crate::package_inputs::clock_selections(&compiled.checked, &request.temporal_selections)?;
-        let wire = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes)
+        let wire = fsl_package::wire_id::WireGraph::read_package_bytes(bytes)
             .map_err(Error::unreadable_graph)?;
         let id = |key: &filament_exact::NodeKey, what: &str| {
             wire.wire_id(key).map_err(|_| Error::Unnameable {
@@ -413,7 +413,7 @@ impl CheckedHandoffSelection {
                     continue;
                 }
                 let key = graph
-                    .protocol_node_keys(&protocol.name())
+                    .protocol_node_keys(protocol.name())
                     .and_then(|keys| keys.clause())
                     .ok_or_else(|| Error::Unnameable {
                         what: format!("protocol clause node of {}", protocol.name()),
@@ -444,7 +444,7 @@ impl CheckedHandoffSelection {
                     clock: selection.clock.clone(),
                 });
             rows.push(ClauseRow {
-                node: id(&node.identity(), "clause id")?,
+                node: id(node.identity(), "clause id")?,
                 name: text(clause.name()),
                 requirements,
                 activation: ActivationRow {
@@ -474,7 +474,7 @@ impl CheckedHandoffSelection {
                 })
         };
         for protocol in graph.protocols() {
-            let keys = graph.protocol_node_keys(&protocol.name());
+            let keys = graph.protocol_node_keys(protocol.name());
             for (index, template) in protocol.obligations().compensations().iter().enumerate() {
                 let key = keys
                     .and_then(|keys| keys.compensations().get(&index))
@@ -493,7 +493,7 @@ impl CheckedHandoffSelection {
         for protocol in graph.protocols() {
             for awaited in protocol.awaits() {
                 let key = graph
-                    .protocol_node_keys(&protocol.name())
+                    .protocol_node_keys(protocol.name())
                     .and_then(|keys| keys.nodes().get(&awaited.node()))
                     .ok_or_else(|| Error::Unnameable {
                         what: format!("Await node of {}::{}", protocol.name(), awaited.name()),
@@ -629,7 +629,7 @@ impl CheckedHandoffSelection {
             .iter()
             .filter(|protocol| {
                 graph
-                    .protocol_node_keys(&protocol.name())
+                    .protocol_node_keys(protocol.name())
                     .is_some_and(|keys| keys.clause().is_some())
             })
             .count();
@@ -637,7 +637,7 @@ impl CheckedHandoffSelection {
         let compensations: usize = graph
             .protocols()
             .iter()
-            .filter_map(|protocol| graph.protocol_node_keys(&protocol.name()))
+            .filter_map(|protocol| graph.protocol_node_keys(protocol.name()))
             .map(|keys| keys.compensations().len())
             .sum();
         node_counts.insert(text("protocol/compensation"), compensations as u64);

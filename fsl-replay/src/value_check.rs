@@ -33,6 +33,7 @@
 //!   site, holds when the occurrence completed, and is not decisive when the
 //!   call path never reached it.
 
+pub use crate::proof_result::claim_forms::ClaimForm;
 use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
@@ -54,25 +55,6 @@ use crate::spine::kernel_undefined_reason;
 use ix_trace_rs::implements;
 
 mod domain_walk;
-
-/// The claim form a target selects (FSpec FR-484 "Forms").
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum ClaimForm {
-    /// A Boolean clause: a `Boolean` function declaration's own occurrence.
-    Clause,
-    /// A scalar operation application of a function body.
-    ScalarOperation,
-}
-
-impl ClaimForm {
-    /// The form's wire spelling (FSpec FR-484 "Forms").
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Clause => "clause",
-            Self::ScalarOperation => "scalar-operation",
-        }
-    }
-}
 
 /// Why a claim selects no evaluable target.
 #[derive(Clone, Debug, Eq, PartialEq)]

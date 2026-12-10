@@ -13,7 +13,7 @@ use super::protocol_reference::clause_argument;
 use super::protocol_terminal::argument as named_argument;
 use super::reachability::{lower_with, Lowered};
 use super::*;
-use crate::checked_v2::V2ReadRefusal;
+use crate::read::V2ReadRefusal;
 use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
 use filament_contract_model::{
     ProtocolCorrelationGroup, ProtocolCorrelationProvenance, ProtocolCorrelationReadError,
@@ -373,7 +373,7 @@ fn pair(name: &str, level: &str) -> (String, String) {
 /// Sets `node`'s dependencies to the reference targets of its body, once each
 /// in ascending structural-key order (a control depends on what it names).
 fn redepend(envelope: &mut Value, position: usize) {
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(envelope).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(envelope).unwrap();
     let node = &mut envelope["semantic_graph"]["nodes"][position];
     let mut found = Vec::new();
     targets(&node["body"], &mut found);
@@ -1002,10 +1002,7 @@ fn assert_correlation_reencodes(lowered: &Lowered, base: &CheckedPackageV2) {
             inspection_source_map: (*retained.source_map).clone(),
         },
         limits,
-        &mut super::super::use_budget::UseEmissionBudget::new(
-            limits,
-            &filament_exact::Cancel::new(),
-        ),
+        &mut crate::UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
     )
     .expect("the monitor's final writer re-encodes the package");
     let timed = super::super::emit_timed_models(base, &[], limits)
@@ -1716,7 +1713,7 @@ fn admitted_config(declarations: &str) -> Value {
             domain_document().to_vec(),
         )
         .expect("a fresh evidence key");
-    crate::checked_v2::read_checked_package_v2(
+    crate::read::read_checked_package_v2(
         emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -2021,7 +2018,7 @@ fn two_contracts_are_listed_in_digest_order_whatever_the_source_order() {
              contracts [{listed}] as (tried: Boolean) {{ true }};\n\
              finish End as (outcome: Boolean) {{ true }};\n}}\n"
         ));
-        let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&wire).unwrap();
+        let graph = crate::wire_id::WireGraph::of_package_value(&wire).unwrap();
         control(&wire, &["Flow", "run", "Update"])["body"]["arguments"][3]["value"]["members"]
             .as_array()
             .unwrap()

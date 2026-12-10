@@ -13,7 +13,7 @@ use fsl_foundation::Code;
 
 use super::*;
 
-use crate::checked_v2::V2ReadRefusal;
+use crate::read::V2ReadRefusal;
 
 use super::abstraction::fixture as abstraction_fixture;
 use super::child_composite::fixture as ledger_fixture;
@@ -502,7 +502,8 @@ fn ledger_operation_effects_read_back_with_selected_type_projection() {
 
     let identities = checked
         .graph()
-        .selected_exact_identities(
+        .selected_rows()
+        .exact_identities(
             &admitted,
             &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
         )

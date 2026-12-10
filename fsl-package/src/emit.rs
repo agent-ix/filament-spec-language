@@ -15,7 +15,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     marker::PhantomData,
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, RwLock},
 };
 
 use filament_contract_model::{
@@ -35,19 +35,20 @@ use filament_contract_model::{
     CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedRational,
     CheckedRefinementStepRowRegion, CheckedScopedDeletion, CheckedSelection, CheckedSelectionRole,
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
-    CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, NominalBody, OperationBody,
-    OperationBodyRow, ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm,
-    ScalarTypeForm, StateForm, ValueForm,
+    CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, ModelForm, NominalBody,
+    ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm, ScalarTypeForm, StateForm,
+    ValueForm,
 };
 
+use crate::wire_id::{StructuralIds, StructuralKeys};
+use filament_checked::model::probabilistic::{CheckedProbabilisticModel, Event, ProbForm};
+use filament_checked::model::refinement::CheckedRefinement;
 use filament_checked::model::task::{
     Arrival, CheckedScheduleClaim, CheckedTaskSet, CheckedTaskSets, ScheduleClaim,
     SchedulingPolicy, Wcet,
 };
-use filament_checked::model::probabilistic::{CheckedProbabilisticModel, Event, ProbForm};
-use filament_checked::model::refinement::CheckedRefinement;
-use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -56,9 +57,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
 use fsl_semantics::check::quantity_spelling;
-use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm,
+    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm, DeclaringForm,
     FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole,
     LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Operator,
     Owner, SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
@@ -72,13 +72,17 @@ use fsl_semantics::value::{
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::string_edge;
 
+pub(crate) use super::TemporalClockSelection;
 use super::{CheckedPackage, EmittedPackage};
-use crate::checked::EmitLimits;
-use crate::checked_v2::{
-    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedResetTarget,
-    ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPlaces, ClockResetNode,
-    TimeInvariantNode, TimedModelNodes, TimedNodeMetadata, UrgencyNode,
+use crate::checked::{DependencyPath, EmitLimits, Import};
+use crate::operation_rows::{operation_body_rows, operation_effect_rows};
+use crate::read::{
+    AdmittedPackageRead, AdmittedPackages, CheckedClockPlace, CheckedConstraintTarget,
+    CheckedGuardPart, CheckedResetTarget, ClockComparison, ClockConstraintNode, ClockGuardNode,
+    ClockPlaces, ClockResetNode, EvaluationWitnessSupplier, ImportViewRefusal, TimeInvariantNode,
+    TimedModelNodes, TimedNodeMetadata, UrgencyNode,
 };
+use crate::refinement_body::refinement_body;
 use crate::source_operation::{
     declared_source_operations, source_identity_segment, source_node_for_declaration,
 };
@@ -86,6 +90,242 @@ use crate::source_operation::{
 use crate::test_support::{DocumentNodeDiagnostics, WriteIndexDiagnostics};
 #[cfg(any(test, feature = "test-support"))]
 use crate::test_support::{EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts};
+use crate::{LinkRefusal, ResolvedDependency};
+use crate::{SourceObjectMemberFacts, SourceObjectOperationFacts};
+use crate::{UseEmissionBudget, V2ReadLimits};
+use fsl_semantics::library::{ImportView, LibraryName};
+
+impl CheckedPackage {
+    /// Link a source graph with the exact owner its emissions run under.
+    /// Source checking without this preparation remains valid for evaluation.
+    /// Later emissions retain this owner's ledger prefix, native work/storage
+    /// limits and cancellation identity. They do not reconstruct its allowance.
+    ///
+    /// # Errors
+    /// Refuses an owner from another original source check.
+    #[cfg(feature = "std")]
+    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
+    pub fn link_prepared(
+        graph: CheckedGraph,
+        mut owner: crate::UseEmissionBudget,
+    ) -> Result<Self, EmitRefusal> {
+        if !owner.prepared_for(&graph) {
+            return Err(EmitRefusal::SourceUseOwnerRequired);
+        }
+        let mut package = Self::link(graph);
+        owner.reserve_source_grant()?;
+        package.source_use_owner = Some(Arc::new(std::sync::Mutex::new(owner)));
+        Ok(package)
+    }
+
+    /// The retained original owner, borrowed without rebuilding its allowance.
+    #[cfg(feature = "std")]
+    pub(crate) fn source_use_owner(
+        &self,
+    ) -> Option<&Arc<std::sync::Mutex<crate::UseEmissionBudget>>> {
+        self.source_use_owner.as_ref()
+    }
+
+    /// Whether this package was linked from a prepared source owner, so that
+    /// source emission must name an explicit operation.
+    #[cfg(feature = "std")]
+    #[must_use]
+    pub fn has_original_source_operation(&self) -> bool {
+        self.source_use_owner.is_some()
+    }
+
+    /// Explicitly resume the original source preparation/emission operation.
+    /// Repeated passes keep its cumulative consumption and first denial.
+    /// # Errors
+    /// Refuses absent, foreign, or poisoned original ownership.
+    #[cfg(feature = "std")]
+    #[implements("FSpec-FR-322-AC-666")]
+    pub fn original_source_operation(
+        &self,
+    ) -> Result<crate::SourceEmissionOperation<'_>, EmitRefusal> {
+        crate::SourceEmissionOperation::original(self)
+    }
+
+    /// Open an independent caller-owned E4 operation by borrowing authenticated
+    /// immutable source captures. Their original retention grant stays alive;
+    /// this operation pays its own traversal, copies and retained output.
+    /// # Errors
+    /// Refuses absent/foreign capture ownership or rebinding a caller's owner.
+    #[cfg(feature = "std")]
+    #[implements("FSpec-FR-322-AC-666")]
+    pub fn source_emission_operation<'a>(
+        &'a self,
+        owner: &'a mut crate::UseEmissionBudget,
+    ) -> Result<crate::SourceEmissionOperation<'a>, EmitRefusal> {
+        crate::SourceEmissionOperation::caller(self, owner)
+    }
+
+    /// The E4 link step with a dependency closure (ADR-011 §2.1 E4, §4
+    /// dependency binding): `graph` linked with each import's checked
+    /// package. The closure takes the imports and every dependency's own
+    /// closure; two selections of one library name unify only when their
+    /// canonical package bytes are equal (FR-307), else
+    /// [`LinkRefusal::ConflictingDefinition`].
+    /// A refusal yields no package. Each dependency emission the link makes
+    /// runs under the caller's `emit` ceiling (`emit.output_bytes`).
+    ///
+    /// The package keeps each library's emission as it is at this link
+    /// ([`Self::dependency_emission`]); two paths holding different bytes of
+    /// one library are a [`LinkRefusal::ConflictingDefinition`].
+    #[cfg(feature = "std")]
+    #[implements("FR-640-AC-17")]
+    pub fn link_with(
+        graph: CheckedGraph,
+        imports: Vec<Import>,
+        emit: EmitLimits,
+    ) -> Result<Self, LinkRefusal> {
+        let mut dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>> = BTreeMap::new();
+        let mut selections: BTreeMap<LibraryName, ResolvedDependency> = BTreeMap::new();
+        let mut dependency_emissions = BTreeMap::new();
+        let direct_imports = imports
+            .iter()
+            .map(|import| import.identity.clone())
+            .collect();
+        for import in imports {
+            let linked = check_dependency_emission(&import, emit)?;
+            let direct = ResolvedDependency {
+                package: Arc::clone(&import.package),
+                path: DependencyPath::Direct,
+            };
+            let transitive = import
+                .package
+                .selections
+                .iter()
+                .map(|(identity, resolved)| {
+                    (
+                        identity.clone(),
+                        ResolvedDependency {
+                            package: Arc::clone(&resolved.package),
+                            path: DependencyPath::Via {
+                                first: import.identity.clone(),
+                                package: Arc::clone(&import.package),
+                            },
+                        },
+                        import.package.dependency_emissions.get(identity).cloned(),
+                    )
+                });
+            let entries: Vec<_> = core::iter::once((import.identity.clone(), direct, Some(linked)))
+                .chain(transitive)
+                .collect();
+            for (identity, resolved, linked) in entries {
+                unify(
+                    &mut selections,
+                    &mut dependency_emissions,
+                    identity,
+                    resolved,
+                    linked,
+                )?;
+            }
+            dependencies.insert(import.identity, import.package);
+        }
+        Ok(Self {
+            graph: Arc::new(graph),
+            source_use_owner: None,
+            dependencies,
+            selections,
+            dependency_emissions,
+            direct_imports,
+            emission: RwLock::new(None),
+        })
+    }
+
+    /// Link imports and retain the owner of this original prepared source check.
+    ///
+    /// # Errors
+    /// Preserves ordinary linking failures. A caller must prepare this exact graph.
+    #[cfg(feature = "std")]
+    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
+    pub fn link_with_prepared(
+        graph: CheckedGraph,
+        imports: Vec<Import>,
+        emit: EmitLimits,
+        mut owner: crate::UseEmissionBudget,
+    ) -> Result<Self, LinkRefusal> {
+        if !owner.prepared_for(&graph) {
+            return Err(LinkRefusal::SourceUseOwnerRequired);
+        }
+        let mut package = Self::link_with(graph, imports, emit)?;
+        owner
+            .reserve_source_grant()
+            .map_err(LinkRefusal::SourceCapture)?;
+        package.source_use_owner = Some(Arc::new(std::sync::Mutex::new(owner)));
+        Ok(package)
+    }
+}
+
+/// The imported package's emission, checked to hold complete bytes under the
+/// imported library name. A remembered emission is reused when available.
+#[cfg(feature = "std")]
+fn check_dependency_emission(
+    import: &Import,
+    emit: EmitLimits,
+) -> Result<Arc<Emission>, LinkRefusal> {
+    let emission = match import.package.remembered_emission() {
+        Some(emission) => emission,
+        None => Arc::new(
+            if import.package.source_use_owner().is_some() {
+                import
+                    .package
+                    .original_source_operation()
+                    .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(emit)))
+            } else {
+                crate::emit(&import.package, &crate::EmitRequest::new(emit))
+            }
+            .map_err(|refusal| LinkRefusal::DependencyEmission {
+                identity: import.identity.clone(),
+                refusal: Some(Box::new(refusal)),
+            })?,
+        ),
+    };
+    if !emission.omitted().is_empty() {
+        return Err(LinkRefusal::DependencyEmission {
+            identity: import.identity.clone(),
+            refusal: None,
+        });
+    }
+    if emission.package().name() != import.identity.as_str() {
+        return Err(LinkRefusal::IdentityMismatch {
+            expected: import.identity.clone(),
+            actual: emission.package().name().into(),
+        });
+    }
+    Ok(emission)
+}
+
+/// Add one library of the closure: its selection, and the emission it was
+/// linked at. One identity reached twice unifies only when both hold the same
+/// canonical bytes (FR-307).
+#[cfg(feature = "std")]
+#[implements("FR-640-AC-17")]
+fn unify(
+    selections: &mut BTreeMap<LibraryName, ResolvedDependency>,
+    emissions: &mut BTreeMap<LibraryName, Arc<Emission>>,
+    identity: LibraryName,
+    resolved: ResolvedDependency,
+    linked: Option<Arc<Emission>>,
+) -> Result<(), LinkRefusal> {
+    if let Some(existing) = selections.get(&identity) {
+        let held = emissions.get(&identity).map(|held| held.package().bytes());
+        return if held == linked.as_deref().map(|linked| linked.package().bytes()) {
+            Ok(())
+        } else {
+            Err(LinkRefusal::ConflictingDefinition {
+                selections: Box::new([existing.clone(), resolved]),
+                identity,
+            })
+        };
+    }
+    if let Some(linked) = linked {
+        emissions.insert(identity.clone(), linked);
+    }
+    selections.insert(identity, resolved);
+    Ok(())
+}
 
 /// Whether a member binding is named `body`, the binding that carries a
 /// function's body term.
@@ -205,421 +445,6 @@ pub(crate) enum EmitProbeEvent<'a> {
 /// `DefinitionRef`.
 fn diagnostics_catalog() -> CheckedArtifactRef {
     artifact(&native_diagnostics_catalog())
-}
-
-/// Why the v2 emitter writes no bytes for `package` at all. A node that
-/// cannot be written is omitted instead ([`OmittedNode`]).
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum EmitRefusal {
-    /// No node of the package can be written, and FR-322 admits no empty
-    /// semantic graph.
-    #[error("no node of the package can be written to a checked-package/v2 graph")]
-    NothingToEmit {
-        /// Every node the wire would omit, with its cause.
-        omitted: Vec<OmittedNode>,
-    },
-    /// The graph has protocol-local refusals, so only its per-protocol result
-    /// API may expose the successful protocol nodes.
-    #[error("per-protocol refusals require a protocol-results emission")]
-    ProtocolResultsRequired,
-    /// Interval-bearing source emission requires its original prepared owner.
-    #[error("source emission requires its original prepared source-use owner")]
-    SourceUseOwnerRequired,
-    /// A later call changed the original native allowance or cancel identity.
-    #[error("source emission changed its original work/storage allowance or cancellation owner")]
-    SourceUseContextChanged,
-    /// A failed writer poisoned the retained original operation owner.
-    #[error("the original source-use operation owner is poisoned")]
-    SourceUseOwnerPoisoned,
-    /// The caller's region conversion places no region, or an empty one,
-    /// for one occurrence.
-    #[error("occurrence {role:?}/{ordinal} of node {node} has no source region")]
-    UnlocatedOccurrence {
-        /// The node.
-        node: NodeKey,
-        /// The occurrence's role.
-        role: CheckedOccurrenceRole,
-        /// The occurrence's ordinal.
-        ordinal: u64,
-    },
-    /// `check` recorded an occurrence role FR-322 does not name.
-    #[error("occurrence role {role} of node {node} is not an FR-322 occurrence role")]
-    UnknownOccurrenceRole {
-        /// The node.
-        node: NodeKey,
-        /// The role as `check` spelled it.
-        role: String,
-    },
-    /// A node body or the wire could not be encoded.
-    #[error("the checked-package/v2 wire could not be encoded: {reason}")]
-    Encoding {
-        /// The encoder's message.
-        reason: String,
-    },
-    /// The checker's retained protocol results and emitted node identities
-    /// do not agree.
-    #[error("the checked graph's per-protocol result mapping is incomplete")]
-    ProtocolResultInvariant,
-    /// The package's canonical bytes would exceed the caller's
-    /// `emit.output_bytes` ceiling (FR-264 Behavior 5). The emitter writes no
-    /// bytes.
-    #[error("{0}")]
-    OutputLimit(fsl_foundation::diagnostic::LimitExceeded),
-    /// The consuming-use producer stopped at its original caller allowance.
-    #[error("{limit} at {locus:?}")]
-    UseLocationLimit {
-        /// Original setting, configured bound and attempted cumulative count.
-        limit: fsl_foundation::diagnostic::LimitExceeded,
-        /// The exact nonowning producer position of the first unpaid operation.
-        locus: fsl_semantics::check::SourceUseLocus,
-        /// Original first unpaid amount; its resource is named by `limit`.
-        native_amount: u128,
-        /// Original native AuthorityRow operation, including a retained denial.
-        native_form: &'static str,
-    },
-    /// A paid producer reservation could not allocate its requested bytes.
-    #[error("use-location allocation of {requested} bytes failed at {locus:?}")]
-    UseLocationAllocation {
-        /// Full actual allocation request, in bytes.
-        requested: u128,
-        /// Original producer position.
-        locus: fsl_semantics::check::SourceUseLocus,
-    },
-    /// An opaque collection could not reserve the requested additional entries.
-    #[error(
-        "use-location reservation of {additional} additional entries failed at {locus:?}: {source}"
-    )]
-    UseLocationEntryAllocation {
-        /// Additional entry capacity requested from the collection owner.
-        additional: u128,
-        /// Original allocation error.
-        source: std::collections::TryReserveError,
-        /// Original producer position.
-        locus: fsl_semantics::check::SourceUseLocus,
-    },
-    /// The shared structural-key owner could not reserve its prepaid storage.
-    #[error("use-location structural-key allocation failed at {locus:?}: {source}")]
-    UseLocationKeyAllocation {
-        /// Original opaque owner error, without an invented byte request.
-        source: std::collections::TryReserveError,
-        /// Original producer position.
-        locus: fsl_semantics::check::SourceUseLocus,
-    },
-    /// A producer size cannot be represented on this platform.
-    #[error("use-location size overflow at {locus:?}")]
-    UseLocationSizeOverflow {
-        /// Original producer position.
-        locus: fsl_semantics::check::SourceUseLocus,
-    },
-    /// Compiler-retained capture facts disagree with their exact owner.
-    #[error("inconsistent use-location capture at {locus:?}")]
-    UseLocationInvariant {
-        /// Original position, absent only when the requested root is missing.
-        locus: Option<fsl_semantics::check::SourceUseLocus>,
-    },
-    /// A protocol reference is bound to a key that is not the key of a node
-    /// the emitter writes (FR-218 stale target): a reference binds a key,
-    /// never a name, and a name is never looked up again.
-    #[error(
-        "protocol reference {reference:?} is bound to {target:?}, which no written node carries"
-    )]
-    StaleProtocolReference {
-        /// The reference's node.
-        reference: CheckedNodeId,
-        /// The key it is bound to.
-        target: CheckedNodeId,
-    },
-    /// The package's abstraction relation has no node to write (FR-306).
-    #[error("the abstraction relation cannot be written: {0}")]
-    Abstraction(AbstractionNodeRefusal),
-    /// The caller's [`filament_exact::Cancel`] handle was cancelled, and the
-    /// emitter stopped at its next charge (FR-276).
-    #[error("the emitter was cancelled ({cause:?})")]
-    Cancelled {
-        /// Why the handle was cancelled.
-        cause: filament_exact::CancelCause,
-    },
-    /// The package declares checked random parameters, rewards or
-    /// workloads (FR-185 "Package emission"), which FR-322's v2 vocabulary
-    /// has no node for: the emitter refuses rather than write a package
-    /// without them, naming the first such declaration in source order.
-    #[error(
-        "{feature_name} `{declaration}` cannot be written to a checked-package/v2 graph yet",
-        feature_name = feature.display_name()
-    )]
-    ProbabilisticModelNotEmitted {
-        /// The first such declaration's name: `operation(parameter)` for a
-        /// random parameter, the declared name of a reward or a workload.
-        declaration: String,
-        /// Its feature.
-        feature: fsl_semantics::check::ProbabilisticFeature,
-        /// The unit's selected header profile identity, when it selects one.
-        profile: Option<&'static str>,
-        /// The checked source locus of the first unsupported declaration.
-        region: fsl_foundation::source::provenance::SourceRegion,
-    },
-    /// Interim fail-closed guard: this emission path does not yet map a
-    /// checked time source into `timed_model` nodes, and it cannot omit one
-    /// because the time source is part of the package's meaning.
-    /// [`emit_timed_models`] writes typed timed models; QSL-1032 maps
-    /// `CheckedGraph::time_sources` into them here and removes this guard
-    /// (FR-230-AC-32, TC-685 step 26).
-    #[error(
-        "timed model `{model}` is not yet mapped to checked-package/v2 timed nodes on this path (QSL-1032)"
-    )]
-    TimedModelNotEmitted {
-        /// The first timed model's alias.
-        model: String,
-    },
-    /// The typed timed models do not describe exactly the timed nodes in the
-    /// already-admitted base package.
-    #[error("typed timed models do not match the admitted package's timed-node set")]
-    TimedModelNodeSetMismatch,
-    /// A checked probabilistic claim has no emitted node or `claim`
-    /// occurrence to write its FR-322 row from (FR-498): lowering keys every
-    /// claim of an assembled package, so this is a broken invariant.
-    #[error("probabilistic claim `{claim}` has no emitted claim node and occurrence")]
-    UnkeyedProbabilisticClaim {
-        /// The claim's declared name (diagnostic text only).
-        claim: String,
-    },
-    /// A checked claim `under W` finds no emitted `workload` node named `W`
-    /// to resolve to (FSL FR-740, FSpec FR-640 "Emission"): S3 admits the
-    /// claim only over a recorded workload and S4 emits every recorded
-    /// workload, so this is a broken invariant.
-    #[error("probabilistic claim `{claim}` resolves to no emitted workload node `{workload}`")]
-    UnresolvedClaimWorkload {
-        /// The claim's declared name (diagnostic text only).
-        claim: String,
-        /// The workload the claim is stated under.
-        workload: String,
-    },
-    /// A checked claim whose form reads reward `R` finds no emitted `reward`
-    /// node named `R` on its subject's model (FSpec FR-640 "Emission"): S3
-    /// admits the form only over a recorded reward and S4 emits every recorded
-    /// reward, so this is a broken invariant.
-    #[error("probabilistic claim `{claim}` reads reward `{reward}`, which has no emitted node")]
-    UnresolvedClaimReward {
-        /// The claim's declared name (diagnostic text only).
-        claim: String,
-        /// The reward the claim's form reads.
-        reward: String,
-    },
-    /// The timed nodes cannot be put in FSpec FR-322's declared order.
-    #[error("timed aggregate order: {0}")]
-    TimedOrder(#[source] timed_order::OrderFault),
-    /// A typed timed model cannot be serialized with its available literals.
-    #[error("typed timed-model writer invariant: {0}")]
-    TimedModelWriterInvariant(&'static str),
-    /// The plan-root writer found the package missing a node it needs
-    /// (FSpec FR-487).
-    #[error("the tick-monitor plan cannot be written: {0}")]
-    MonitorPlanInvariant(&'static str),
-    /// A writer that re-encodes an admitted base package cannot carry the
-    /// base requirement rows (FSpec FR-825), because its graph does not hold
-    /// the base nodes at their base positions.
-    #[error("the base requirement rows cannot be carried: {0}")]
-    RequirementRowCarry(&'static str),
-    /// A writer that re-encodes an admitted base package cannot read the
-    /// base type-invariant table back through its funded accessor.
-    #[error("the base type-invariant table cannot be carried: {0}")]
-    TypeInvariantCarry(String),
-    /// FR-640: a clock selection keyed by clock name does not fit the
-    /// program's clock-bearing declarations.
-    #[error("{0}")]
-    ClockSelection(Box<ClockSelectionRefusal>),
-    /// FR-517, FR-640: an explicit clause-name clock selection for a hyper
-    /// clause whose traces range over more than one model, named by the
-    /// clause. Each trace's clock is derived from its model instead.
-    #[error(
-        "an explicit clock selection cannot serve traces over different models (declaration {declaration})"
-    )]
-    PerTraceClockConfigurations {
-        /// The clause's declared name.
-        declaration: String,
-    },
-    /// The strict reader refused the base package the plan root is written
-    /// over (FR-251 "Fault boundary", QSL-1822), so no plan root exists for
-    /// it. The refusal is the reader's, not a broken producer invariant. For
-    /// instance, Contract IR FR-347 "Function-call arguments" admits a helper
-    /// call only when each argument's type node is the parameter's own, so a
-    /// bounded model field passed to an `Integer` parameter is refused. The
-    /// reader's refusal is carried whole; its code is this refusal's code.
-    #[error("the tick-monitor plan cannot be written: the base package is refused ({0})")]
-    MonitorBaseRefused(#[source] Box<crate::checked_v2::V2ReadRefusal>),
-    /// The plan-root writer found a name or selection declared more than
-    /// once and refuses to bind the first (FSpec FR-487).
-    #[error("the tick-monitor plan cannot be written: {name} is declared more than once")]
-    MonitorPlanAmbiguous {
-        /// The ambiguous declared name.
-        name: String,
-    },
-    /// A checked refinement has no selected subject key to bind.
-    #[error("a checked refinement has no selected state-machine subject node")]
-    RefinementSubjectNotEmitted,
-    /// The refinement identity preimage exceeded the emitter's canonical
-    /// encoding limit or could not be encoded.
-    #[error("the checked refinement identity preimage could not be encoded")]
-    RefinementIdentityEncoding,
-    /// A literal's value could not be built as a checked JSON value.
-    #[error("a literal value could not be encoded as checked JSON")]
-    LiteralEncoding,
-    /// A checked refinement is not supported by the current emission slice.
-    #[error("the checked refinement body is not supported by the current V2 emission slice")]
-    RefinementNotEmitted,
-    /// A checked refinement's declaration occurrence has no original source region.
-    #[error("the checked refinement declaration has no source region")]
-    UnlocatedRefinementDeclaration,
-    /// The emitted source correspondence could not be represented in-process.
-    #[error("the emitted source map violated its typed correspondence invariant")]
-    SourceMapInvariant,
-    /// A lowering-local placeholder reached the wire boundary unresolved.
-    #[error("a checked node body contains an unresolved node reference")]
-    UnresolvedNodeReference,
-    /// A written node's path names an operand node the graph does not hold,
-    /// so the operand has no index segment (FR-322 "Operand index segments").
-    #[error("node {node:?} names operand {operand:?}, which the graph does not hold")]
-    OperandNotInGraph {
-        /// The written node.
-        node: Box<CheckedNodeId>,
-        /// Its operand.
-        operand: Box<CheckedNodeId>,
-    },
-    /// A dimension equivalence names a dimension of another package. IR
-    /// admits that only as a Package operand against a direct dependency
-    /// selection, which the emitter does not yet establish (QSL-1177); a
-    /// Local operand must not carry a foreign package.
-    #[error("dimension equivalence {node:?} names operand {operand:?} of another package")]
-    ForeignDimensionOperand {
-        /// The dimension-equivalence node.
-        node: Box<CheckedNodeId>,
-        /// The operand from another package.
-        operand: Box<CheckedNodeId>,
-    },
-    /// An equality producer identity row has no unique emitted application
-    /// occurrence to which it can be attached.
-    #[error(
-        "equality producer identity for application {application:?} has no unique emitted occurrence"
-    )]
-    MissingEqualityIdentityContext {
-        /// The exact checked application key retained by FSL lowering.
-        application: NodeKey,
-    },
-    /// A checked requirement names a fact without an emitted package form.
-    #[error("requirement kind {kind} has unsupported package shape {shape}")]
-    RequirementNotEmitted {
-        /// The record's capability spelling.
-        kind: &'static str,
-        /// The source fact without an emitted representation.
-        shape: &'static str,
-    },
-    /// A temporal declaration whose selected profile requires a clock
-    /// configuration has no exact producer selection.
-    #[error(
-        "{declaration} at {}/{} bytes {}..{} has no selected clock configuration",
-        .source_ref.authority(),
-        .source_ref.identity(),
-        .span.start,
-        .span.end
-    )]
-    MissingTemporalClockSelection {
-        /// The declaration's kind and qualified name.
-        declaration: String,
-        /// The checked source document.
-        source_ref: fsl_foundation::source::provenance::RawSourceRef,
-        /// The exact declaration locus.
-        span: fsl_foundation::Span,
-    },
-    /// A temporal clock selection does not name a configured declaration in
-    /// the checked source.
-    #[error(
-        "temporal clock selection at {source_ref:?} bytes {span:?} has no configured declaration"
-    )]
-    SurplusTemporalClockSelection {
-        /// The selected source document.
-        source_ref: fsl_foundation::source::provenance::RawSourceRef,
-        /// The selected declaration locus.
-        span: fsl_foundation::Span,
-    },
-    /// A temporal clock selection repeats one checked source locus.
-    #[error("temporal clock selection at {source_ref:?} bytes {span:?} is duplicated")]
-    DuplicateTemporalClockSelection {
-        /// The selected source document.
-        source_ref: fsl_foundation::source::provenance::RawSourceRef,
-        /// The selected declaration locus.
-        span: fsl_foundation::Span,
-    },
-    /// The selected configuration alternative does not match the checked
-    /// declaration's selected temporal profile.
-    #[error(
-        "temporal clock configuration at {source_ref:?} bytes {span:?} does not match profile {profile}"
-    )]
-    TemporalClockProfileMismatch {
-        /// The checked source document.
-        source_ref: fsl_foundation::source::provenance::RawSourceRef,
-        /// The exact declaration locus.
-        span: fsl_foundation::Span,
-        /// The selected temporal profile identity.
-        profile: &'static str,
-    },
-    /// A selected clock name or one of its exact configuration fields is
-    /// empty, oversized, noncanonical or outside its declared range.
-    #[error("temporal clock selection at {source_ref:?} bytes {span:?} has an invalid {field}")]
-    InvalidTemporalClockValue {
-        /// The checked source document.
-        source_ref: fsl_foundation::source::provenance::RawSourceRef,
-        /// The exact declaration locus.
-        span: fsl_foundation::Span,
-        /// The invalid clock member.
-        field: &'static str,
-    },
-    /// A dispatch producer decision has no unique emitted call occurrence or
-    /// one of its exact model/function identities is not in the emitted graph.
-    #[error(
-        "dispatch producer decision for application {application:?} has no complete emitted identity context"
-    )]
-    MissingDispatchIdentityContext {
-        /// The exact checked application key retained by FSL lowering.
-        application: NodeKey,
-    },
-    /// A term of an emitted protocol slot expression has no single emitted
-    /// application, recorded occurrence or slot site name to write its
-    /// FR-383 `protocol_locations` row from.
-    #[error("protocol slot term {application:?} has no complete emitted location context")]
-    MissingProtocolLocationContext {
-        /// The checked application key lowered at the term.
-        application: NodeKey,
-    },
-    /// A term of an emitted protocol slot expression whose kind always
-    /// lowers to an application has no application recorded at its
-    /// `Location`, so FR-383's one row per term cannot be written.
-    #[error("protocol slot term at {location:?} has no recorded application")]
-    UnrecordedProtocolTerm {
-        /// The checker's `Location` of the term.
-        location: Location,
-    },
-}
-
-/// One clock configuration selected for an exact checked temporal declaration
-/// or quantified hyper trace. The emitter obtains the clock name and
-/// structural declaration identity from the checked graph; this selection
-/// supplies only the independent typed clock configuration.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TemporalClockSelection {
-    /// The exact source document containing the checked declaration.
-    pub source: fsl_foundation::source::provenance::RawSourceRef,
-    /// The declaration's exact half-open source byte span.
-    pub declaration_span: fsl_foundation::Span,
-    /// The independently selected typed clock configuration.
-    pub clock: filament_contract_model::ClockConfiguration,
-    /// The selected temporal definition identity. Emission requires it to
-    /// equal the declaration's `temporal_profile` law, which the lock's
-    /// `profile_selections` row names (FSpec FR-322 "Temporal clock
-    /// bindings"); the wire carries no second copy.
-    pub definition: filament_contract_model::CheckedArtifactRef,
-    /// The quantified hyper trace this model-derived selection serves.
-    /// Configurable clock-role selections are unscoped.
-    pub trace: Option<Box<str>>,
 }
 
 impl TemporalClockSelection {
@@ -953,288 +778,18 @@ impl EmitRefusal {
     }
 }
 
-/// One node the wire omits, and why.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OmittedNode {
-    /// The omitted node.
-    pub node: CheckedNodeId,
-    /// Why it is omitted.
-    pub cause: OmissionCause,
-}
-
-/// Why a node is omitted from the wire.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum OmissionCause {
-    /// IR's v2 vocabulary has no such form for the tag.
-    UnsupportedForm {
-        /// The node's tag.
-        node_tag: NodeTag,
-        /// The node's form.
-        semantic_form: &'static str,
-    },
-    /// The node carries a `declaration` and no `declaration` occurrence, or
-    /// the reverse; FR-322 requires both or neither.
-    DeclarationOccurrenceMismatch,
-    /// A nominal node whose owner is not the checked unit's source, so the
-    /// lock the emitter writes selects no owner it joins.
-    UnlockedOwner,
-    /// A claim the emitter decides to write no node for: a timed presence
-    /// requirement is a presence read with no clause node of its own. The
-    /// records that name the claim are omitted with it (FR-062 "Packaging is
-    /// all-or-nothing").
-    NoClauseNode,
-    /// The node names a node the checked graph does not hold.
-    NamesAbsentNode(CheckedNodeId),
-    /// The node names a node the wire omits.
-    NamesOmittedNode(CheckedNodeId),
-}
-
 /// One source-owned record's FSL-stage declaration witness (FR-092 "Source
 /// record identity rows"). The checking stage identifies a source record's
 /// fields by declared name and issues them no member identity, so this row
-/// has no `MemberId`; only model records carry one.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SelectedSourceRecordRow {
-    /// The record declaration's emitted `composite_type` node.
-    pub structural_node: CheckedNodeId,
-    /// Authority of the selected raw source.
-    pub source_authority: Box<str>,
-    /// Identity of the selected raw source.
-    pub source_identity: Box<str>,
-    /// Original qualified declaration segments in that source.
-    pub qualified_declaration: Vec<Box<str>>,
-    /// The checked declaration's key, which every `ValueType::Composite` of
-    /// the record carries.
-    pub record_key: NodeKey,
-    /// Every member in declaration order, unselected members included.
-    pub members: Vec<SelectedSourceRecordMemberRow>,
-}
-
-/// One member of a [`SelectedSourceRecordRow`].
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SelectedSourceRecordMemberRow {
-    /// The declared field name, read from the checked declaration.
-    pub original_member_identity: Box<str>,
-    /// The record node's binding name, read from the emitted node.
-    pub admitted_name: Box<str>,
-    /// The declared presence, never inferred from an `Option` type.
-    pub presence: filament_exact::Presence,
-    /// The emitted type node the binding references; `None` for a clock
-    /// entry, which has no node (FR-367 "Member entries").
-    pub type_node: Option<CheckedNodeId>,
-    /// The checked field type after presence handling; `None` exactly for a
-    /// clock entry.
-    pub value_type: Option<filament_exact::ValueType>,
-    /// The FSpec FR-789 rendering of a clock entry's type; `None` for a data
-    /// entry.
-    pub member_type: Option<Box<str>>,
-    /// The collection layers of a clock entry, outermost first.
-    pub collections: Vec<filament_contract_model::SelectedClockCollectionLayer>,
-}
-
-/// The FR-531 member facts retained for each source-object member while its
-/// IR witness is reduced to name, target node and optionality. A source-object
-/// identity row constructor needs these exact checked facts to write
-/// `identities.json` without rebuilding member identity from display text.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SourceObjectMemberFacts {
-    /// The exact original declaration identity of the field.
-    pub original_member_identity: Box<str>,
-    /// The admitted member name.
-    pub admitted_name: Box<str>,
-    /// The field's checked required/optional presence.
-    pub presence: filament_exact::Presence,
-    /// The field's checked original value type; `None` for a clock entry,
-    /// which has no Exact value type.
-    pub value_type: Option<filament_exact::ValueType>,
-}
-
-/// One operation a source object type itself declares, as its FR-569
-/// "Source-object identity rows" `operations` entry carries it. The IR row
-/// type has no operations member, so these ride beside the rows, aligned
-/// one-for-one with them.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SourceObjectOperationFacts {
-    /// The operation's source identity, `<type>::<operation>`.
-    pub identity: Box<str>,
-    /// Whether the operation is a query: it has a result and an empty effect.
-    pub query: bool,
-}
-
-/// One model-owned enum (a variant type of a selected domain model)'s checked
-/// variant shape, joined to the final emitted declaration and case nodes
-/// (FR-092 "Model enum shape rows"). It carries the checker's
-/// [`filament_exact::EnumShape`] and each case's [`filament_exact::VariantId`] with
-/// the original model identities, and derives no variant from a node key.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SelectedModelEnumShapeRow {
-    /// The variant type declaration's emitted node.
-    pub structural_node: CheckedNodeId,
-    /// The checked declaration's key, which every enum type of it carries.
-    pub node_key: NodeKey,
-    /// The selected domain model document.
-    pub selected_document: Box<str>,
-    /// The declaration's original IR identity in that document.
-    pub original_identity: Box<str>,
-    /// The checked shape: the ordered flag and the canonical variant sequence.
-    pub shape: filament_exact::EnumShape,
-    /// Every case in the shape's canonical order.
-    pub cases: Vec<SelectedModelEnumShapeCaseRow>,
-}
-
-/// One case of a [`SelectedModelEnumShapeRow`].
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SelectedModelEnumShapeCaseRow {
-    /// The selected case label.
-    pub case: Box<str>,
-    /// The case's emitted member node.
-    pub structural_node: CheckedNodeId,
-    /// The case's checked member key.
-    pub member_key: NodeKey,
-    /// The case's original IR identity in the selected document.
-    pub member_original_identity: Box<str>,
-    /// The checked variant the shape holds at this case's rank.
-    pub variant: filament_exact::VariantId,
-}
 
 /// One collection type node the package carries, paired with the checker's
 /// collection type (FR-092 "Source collection rows"). A collection is
-/// anonymous, so the row has a node and no declaration or source owner.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SelectedSourceCollectionRow {
-    /// The collection type's emitted node: the `collection_bounds` domain of a
-    /// bounded collection, otherwise the collection composite node itself.
-    pub structural_node: CheckedNodeId,
-    /// The emitted collection composite node holding the element reference.
-    pub base_node: CheckedNodeId,
-    /// The emitted element type node the base references; a map's value
-    /// type node.
-    pub element_node: CheckedNodeId,
-    /// A map's emitted key type node, which the base references before the
-    /// value; `None` for every other collection.
-    pub key_node: Option<CheckedNodeId>,
-    /// The checker's `ValueType::Collection` or `ValueType::Map`, kind,
-    /// element and bound included.
-    pub value_type: filament_exact::ValueType,
-}
-
-/// The emitted package and the nodes it omits.
-#[derive(Clone)]
-pub struct Emission {
-    /// The v2 bytes and their manifest package name.
-    pub(crate) package: EmittedPackage,
-    /// The FR-001 identity of the source whose checked graph produced these bytes.
-    pub(crate) artifact_identity: RawSourceRef,
-    /// Every node of the checked graph the wire omits, and every
-    /// `claim`/`value_validity` record node omitted with its application,
-    /// ascending by node id.
-    pub(crate) omitted: Vec<OmittedNode>,
-    /// The lock's required features: the evidence IR's reader needs when
-    /// these bytes are read back as a dependency's import view (ADR-015 D-1
-    /// step 6).
-    pub(crate) evidence: CheckedPackageEvidence,
-    /// FR-322's feature-level report retained as typed data for inspection.
-    pub(crate) capability_report: Vec<CheckedCapability>,
-    /// The exact source correspondence emitted with these package bytes.
-    pub(crate) source_map: Arc<PackageSourceMap>,
-    /// FSL's selected model-operation witnesses, keyed by the admitted anchor
-    /// identities written in these bytes.
-    pub(crate) selected_operation_member_rows:
-        Vec<filament_contract_model::SelectedOperationMemberRow>,
-    /// FSL-stage tuple identities keyed by admitted model tuple nodes.
-    pub(crate) selected_tuple_declaration_rows:
-        Vec<filament_contract_model::SelectedTupleDeclarationRow>,
-    /// FSL-stage source-unit identities keyed by admitted source unit nodes.
-    pub(crate) selected_source_unit_rows: Vec<filament_contract_model::SelectedSourceUnitRow>,
-    /// FSL-stage identities for selected model-owned enum declarations/cases.
-    pub(crate) selected_model_enum_declaration_rows:
-        Vec<filament_contract_model::SelectedModelEnumDeclarationRow>,
-    pub(crate) selected_model_enum_member_rows:
-        Vec<filament_contract_model::SelectedModelEnumMemberRow>,
-    /// FSL-stage identities for emitted source-owned enum declarations and
-    /// their cases (FR-092 "Source enum identity rows").
-    pub(crate) selected_enum_declaration_rows:
-        Vec<filament_contract_model::SelectedEnumDeclarationRow>,
-    pub(crate) selected_enum_member_rows: Vec<filament_contract_model::SelectedEnumMemberRow>,
-    /// FSL-stage identities for emitted source-owned unions: declaration,
-    /// sealed members and ordered payload nodes (FR-092 "Source union
-    /// identity rows").
-    pub(crate) selected_source_union_rows: Vec<filament_contract_model::SelectedSourceUnionRow>,
-    /// FSL-stage declaration witnesses for emitted source-owned records
-    /// (FR-092 "Source record identity rows").
-    pub(crate) selected_source_record_rows: Vec<SelectedSourceRecordRow>,
-    /// FSL-stage source-object witnesses joined to their emitted nodes
-    /// (FR-569).
-    pub(crate) selected_source_object_rows: Vec<filament_contract_model::SelectedSourceObjectRow>,
-    /// Full FR-531 source-record-shaped member witnesses aligned with source
-    /// object rows and their members.
-    pub(crate) source_object_member_facts: Vec<Vec<SourceObjectMemberFacts>>,
-    /// The operations each source-object row's type declares, aligned with
-    /// `selected_source_object_rows`.
-    pub(crate) source_object_operations: Vec<Vec<SourceObjectOperationFacts>>,
-    /// FSL-stage source-operation witnesses joined to emitted anchors
-    /// (FR-390).
-    pub(crate) selected_source_operation_rows:
-        Vec<filament_contract_model::SelectedSourceOperationRow>,
-    /// FSL-stage declaration and ordered position witnesses for emitted
-    /// source-owned tuples (FR-092 "Source tuple identity rows").
-    pub(crate) selected_source_tuple_rows: Vec<filament_contract_model::SelectedSourceTupleRow>,
-    /// FSL-stage checked variant shapes of emitted model-owned enums.
-    pub(crate) selected_model_enum_shape_rows: Vec<SelectedModelEnumShapeRow>,
-    /// FSL-stage witnesses of emitted model-owned unions: case ranks,
-    /// authored positions, sealed members and payload nodes.
-    pub(crate) selected_model_union_rows: Vec<filament_contract_model::SelectedModelUnionRow>,
-    /// FSL-stage collection type facts for emitted collection nodes.
-    pub(crate) selected_source_collection_rows: Vec<SelectedSourceCollectionRow>,
-    /// The checking stage's selected model declaration rows (record, object,
-    /// declared unit), retained from the acquisition these bytes were
-    /// emitted from. A collection type is structural and has no declaration row.
-    pub(crate) selected_exact_declaration_rows:
-        Vec<filament_contract_model::SelectedExactDeclarationRow>,
-    /// The checking stage's selected record-field rows, retained from the same
-    /// acquisition.
-    pub(crate) selected_exact_field_rows: Vec<filament_contract_model::SelectedExactFieldRow>,
-    /// Exact FSL identity witnesses for emitted equality occurrences.
-    // Final-emission producer membership, computed before budgeted materialization.
-    identity_row_selection: identity_rows::IdentityRowSelection,
-    pub(crate) equality_producer_identity_rows: Vec<EqualityProducerEmissionRow>,
-    /// Per-fact equality witnesses joined to final structural node ids.
-    pub(crate) equality_fact_witness_rows: Vec<EqualityFactWitnessRow>,
-    /// The node count and function check modes read from the typed graph
-    /// nodes [`Self::package`] was encoded from. The typed nodes themselves
-    /// are not retained beside the bytes.
-    pub(crate) retained_nodes: RetainedNodes,
-    /// The `temporal_bindings` rows of the checked graph's temporal and
-    /// hyper clauses, keyed by the graph's own clause identity.
-    pub(crate) temporal_binding_rows: TemporalBindingRows,
-    /// The clause references, `profile_selections` and `temporal_bindings`
-    /// rows exactly as written into [`Self::package`] (FR-337).
-    pub(crate) temporal_rows: TemporalRows,
-}
 
 /// One declaration of a checked temporal clause as the emitter wrote it
 /// (FR-337): the id the emitted bytes assign its node, its claim occurrence
 /// ordinal, and the position of the clause in the checked graph's temporal
 /// clauses. The pair `declaration`, `occurrence` equals a
 /// `temporal_clause_names` row of the emitted bytes; no other derivation of
-/// the id exists.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TemporalClauseRef {
-    /// The emitted clause node.
-    pub declaration: CheckedNodeId,
-    /// The claim occurrence ordinal of this declaration.
-    pub occurrence: u64,
-    /// The position of the clause in the checked graph's temporal clauses.
-    pub clause: usize,
-}
-
-/// The temporal rows of an emission, exactly as written (FR-337, FR-515).
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct TemporalRows {
-    clauses: Vec<TemporalClauseRef>,
-    profile_selections: Vec<filament_contract_model::CheckedSelection>,
-    bindings: Vec<filament_contract_model::TemporalBinding>,
-}
 
 impl TemporalRows {
     /// One reference per claim occurrence of every checked temporal clause,
@@ -1258,12 +813,6 @@ impl TemporalRows {
 /// checked graph's temporal clauses and hyper clauses. Rows are keyed by the
 /// clause's [`NodeKey`], claim occurrence and optional quantified trace, so a
 /// reader finds a declaration's row without wire node identities (FR-522
-/// "Authentication").
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct TemporalBindingRows {
-    rows: Vec<(NodeKey, filament_contract_model::TemporalBinding)>,
-    declarations: Vec<(NodeKey, u64, filament_contract_model::CheckedNodeId)>,
-}
 
 impl TemporalBindingRows {
     /// The retained checked clause keys, occurrence ordinals and emitted
@@ -1542,110 +1091,8 @@ impl std::fmt::Debug for Emission {
 }
 
 /// A producer-side equality fact paired with its exact structural key and
-/// final checked id. These rows do not claim that the IR reader admits them.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EqualityFactWitnessRow {
-    application: NodeKey,
-    checked_application: CheckedNodeId,
-    occurrence: CheckedOccurrence,
-    source_map_entry: CheckedSourceMapEntry,
-    structural_key: NodeKey,
-    structural_node: CheckedNodeId,
-    owner: Option<CheckedNodeOwner>,
-    value_type: Option<filament_exact::ValueType>,
-    fact: EqualityFactWitness,
-    // Derived eligibility in this final emission, not an admission claim. It
-    // avoids building a temporary identity index in the budgeted row adapter.
-    selected_for_emission: bool,
-}
-
-/// The exact producer fact represented by an equality witness row.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum EqualityFactWitness {
-    /// A quantity operand's source or conversion target type.
-    OperandType {
-        position: usize,
-        role: EqualityOperandTypeRole,
-    },
-    /// A resolved unit paired to its quantity type and role.
-    Unit {
-        unit_id: filament_exact::UnitId,
-        quantity_type: CheckedNodeId,
-        operand_position: usize,
-        role: EqualityUnitRole,
-    },
-    /// A dimension declaration's role and stable position within its unit.
-    DimensionDeclaration {
-        unit_id: filament_exact::UnitId,
-        operand_position: usize,
-        role: fsl_semantics::check::EqualityDimensionRole,
-        ordinal: usize,
-    },
-    /// An ordered direct dimension term, retaining both structural endpoints.
-    DimensionTerm {
-        unit_id: filament_exact::UnitId,
-        operand_position: usize,
-        ordinal: usize,
-        base: NodeKey,
-        base_node: CheckedNodeId,
-        exponent: Box<str>,
-    },
-    /// An ordered conversion edge, retaining source and target structural IDs.
-    ConversionEdge {
-        unit_id: filament_exact::UnitId,
-        operand_position: usize,
-        ordinal: usize,
-        target: NodeKey,
-        target_node: CheckedNodeId,
-        scale: CheckedRational,
-        offset: CheckedRational,
-    },
-    /// A selected Text/Plan operand type and its comparison role.
-    TextPlanType {
-        position: usize,
-        role: EqualityOperandTypeRole,
-    },
-    /// One selected enum member, joined to its exact source and lowered
-    /// declarations and the member's checked-package node.
-    EnumMember {
-        source_declaration: NodeKey,
-        source_declaration_node: CheckedNodeId,
-        declaration: NodeKey,
-        declaration_node: CheckedNodeId,
-        member: NodeKey,
-        member_node: CheckedNodeId,
-        case: Box<str>,
-        ordinal: usize,
-        ordered: bool,
-    },
-}
-
-/// The operand role attached to a retained type identity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EqualityOperandTypeRole {
-    Source,
-    ConversionTarget,
-}
-
-/// Why a resolved UnitId is present in this equality's unit table.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EqualityUnitRole {
-    Source,
-    ConversionTarget,
-}
 
 /// One equality's FSL producer identities joined to its emitted checked node
-/// and exact occurrence. This is in-memory producer data, not wire data.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EqualityProducerEmissionRow {
-    application: NodeKey,
-    checked_node: CheckedNodeId,
-    occurrence: CheckedOccurrence,
-    location: filament_exact::Location,
-    source_map_entry: CheckedSourceMapEntry,
-    producer_identity: fsl_semantics::check::EqualityProducerIdentity,
-    producer_data: fsl_semantics::check::EqualityProducerData,
-}
 
 impl EqualityProducerEmissionRow {
     /// The exact FSL application key retained during lowering.
@@ -2083,7 +1530,7 @@ fn admitted(reference: &NodeRef) -> Result<NodeKey, EmitRefusal> {
 /// The structural kernel key of an id this emitter built, which holds no
 /// index segment, read through the task's key memo. An id read from a
 /// package resolves against that package's graph instead
-/// ([`fsl_semantics::check::wire_id::WireGraph::key`]).
+/// ([`crate::wire_id::WireGraph::key`]).
 fn admitted_key(keys: &mut StructuralKeys, id: &CheckedNodeId) -> Result<NodeKey, EmitRefusal> {
     keys.key(id).map_err(|_| EmitRefusal::SourceMapInvariant)
 }
@@ -2447,9 +1894,7 @@ impl<'g> Candidate<'g> {
         let mode = match self.source_graph {
             Some(graph) => index
                 .and_then(|index| graph.function_check_mode(index))
-                .or_else(|| {
-                    reward_function_check_mode(graph.probabilistic_model(), &self.key)
-                }),
+                .or_else(|| reward_function_check_mode(graph.probabilistic_model(), &self.key)),
             None => function_modes(index, &self.key),
         }
         .ok_or_else(|| encoding("a function node has no recorded check mode"))?;
@@ -3395,66 +2840,6 @@ fn member_value(
         },
     };
     Ok((typed, point))
-}
-
-/// FR-576: the `operation_bodies` rows of `graph`, sourced from the checked
-/// body function of each operation. A body node or declaring node the package
-/// does not carry makes the whole member unavailable, as for
-/// [`operation_effects_are_carried`]; the rows are never partial.
-fn operation_body_rows(
-    graph: &CheckedGraph,
-    emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
-    nodes: &[CheckedSemanticNodeV2],
-) -> Option<Vec<OperationBodyRow>> {
-    let carried: BTreeSet<&CheckedNodeId> = nodes.iter().map(|node| &node.node_id).collect();
-    graph
-        .operation_bodies()?
-        .iter()
-        .map(|row| {
-            let body = match row.body {
-                None => OperationBody::NoBody,
-                Some(index) => {
-                    let identity = graph.function_identity_at(index)?;
-                    OperationBody::Function {
-                        node: emitted_node_ids.get(&identity)?.clone(),
-                    }
-                }
-            };
-            let named = match &body {
-                OperationBody::Function { node } => carried.contains(node),
-                OperationBody::NoBody => true,
-            };
-            (named && carried.contains(&row.declaring)).then(|| OperationBodyRow {
-                document: row.document.as_str().into(),
-                declaring: row.declaring.clone(),
-                operation: row.operation.as_str().into(),
-                body,
-            })
-        })
-        .collect()
-}
-
-/// Whether every node an `operation_effects` row names is a node of the
-/// package. An omitted node (an unsupported form, or a node naming one) makes
-/// the effect unavailable, and a present member must cover every operation, so
-/// the whole member is then left out rather than refused by the reader
-/// (FR-496).
-fn operation_effects_are_carried(
-    rows: &[filament_contract_model::CheckedOperationEffectRow],
-    nodes: &[CheckedSemanticNodeV2],
-) -> bool {
-    let carried: BTreeSet<&CheckedNodeId> = nodes.iter().map(|node| &node.node_id).collect();
-    rows.iter().all(|row| {
-        let modified = row.effect.modifies.iter().map(|entry| match entry {
-            CheckedFrameModification::Field { declaration, .. }
-            | CheckedFrameModification::Relationship { declaration } => declaration,
-        });
-        std::iter::once(&row.declaring)
-            .chain(modified)
-            .chain(&row.effect.creates)
-            .chain(&row.effect.deletes)
-            .all(|id| carried.contains(id))
-    })
 }
 
 fn frame_term(ids: &StructuralIds, frame: &FrameTerm) -> Result<CheckedTerm, EmitRefusal> {
@@ -5132,7 +4517,7 @@ fn source_declaration_key_rewrites(
         graph,
         emission_composites(graph),
     )
-        .map_err(|_| EmitRefusal::SourceMapInvariant)
+    .map_err(|_| EmitRefusal::SourceMapInvariant)
 }
 
 /// The name a function body's rows carry: the checker's function name with a
@@ -6332,7 +5717,7 @@ fn inspection_source_map(
         );
         let mut regions = Vec::with_capacity(entry.regions.len());
         for region in &entry.regions {
-            let source = crate::checked_v2::raw_source_ref(&region.source)
+            let source = crate::read::raw_source_ref(&region.source)
                 .map_err(|_| EmitRefusal::SourceMapInvariant)?;
             regions.push(
                 SourceRegion::new(source, region.start, region.end)
@@ -6364,18 +5749,7 @@ fn refinement_node(
     ),
     EmitRefusal,
 > {
-    let emission = facts.v2_emission().map_err(|error| match error {
-        fsl_semantics::check::RefinementV2EncodingError::MissingSubject
-        | fsl_semantics::check::RefinementV2EncodingError::MissingRows => {
-            EmitRefusal::RefinementSubjectNotEmitted
-        }
-        fsl_semantics::check::RefinementV2EncodingError::Body(_)
-        | fsl_semantics::check::RefinementV2EncodingError::Term(_)
-        | fsl_semantics::check::RefinementV2EncodingError::Identity(_) => {
-            EmitRefusal::RefinementIdentityEncoding
-        }
-        fsl_semantics::check::RefinementV2EncodingError::Literal(_) => EmitRefusal::LiteralEncoding,
-    })?;
+    let emission = refinement_body(refinement, facts)?;
     let concrete_node = node_id(
         ids,
         refinement
@@ -7943,9 +7317,8 @@ fn order_dependencies(
     nodes: &mut [CheckedSemanticNodeV2],
     invariant: fn(&'static str) -> EmitRefusal,
 ) -> Result<(), EmitRefusal> {
-    let graph =
-        fsl_semantics::check::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
-            .map_err(|_| invariant("the writer's graph ids resolve"))?;
+    let graph = crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+        .map_err(|_| invariant("the writer's graph ids resolve"))?;
     for node in nodes.iter_mut() {
         let Ok(mut keyed) = node
             .dependencies
@@ -8494,7 +7867,7 @@ pub fn emit_timed_models(
         .first()
         .ok_or(EmitRefusal::SourceMapInvariant)
         .and_then(|source| {
-            crate::checked_v2::raw_source_ref(source).map_err(|_| EmitRefusal::SourceMapInvariant)
+            crate::read::raw_source_ref(source).map_err(|_| EmitRefusal::SourceMapInvariant)
         })?;
     let ids = &StructuralIds::default();
     let expected = base
@@ -8688,7 +8061,7 @@ pub fn emit_timed_models(
         selected_source_collection_rows: Vec::new(),
         selected_exact_declaration_rows: Vec::new(),
         selected_exact_field_rows: Vec::new(),
-        identity_row_selection: identity_rows::IdentityRowSelection::default(),
+        identity_row_selection: IdentityRowSelection::default(),
         equality_producer_identity_rows: Vec::new(),
         equality_fact_witness_rows: Vec::new(),
         retained_nodes: RetainedNodes::of(&semantic_graph),
@@ -8732,7 +8105,7 @@ fn emit_package_decoding(
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn checked_node_id_of(key: &NodeKey) -> CheckedNodeId {
-    fsl_semantics::check::wire_id::structural_id(key)
+    crate::wire_id::structural_id(key)
 }
 
 /// Whether IR's v2 vocabulary has the form `semantic_form` under `tag`.
@@ -9262,23 +8635,24 @@ fn emit_package_nodes(
     let selected_row_drafts = SelectedRowDrafts::of(ids, graph, &emitted_keys);
     let (mut source_map, mut sources) = source_map(graph, &order, &regions)?;
     sources.extend(graph.sources().into_iter().map(source_artifact));
-    let wire_nodes =
-        order
-            .iter()
-            .map(
-                |candidate| match denied().or_else(|| fault(&candidate.id)) {
-                    Some(refusal) => Err(refusal),
-                    None => {
-                        candidate.wire_node(ids, &selected_dimension_packages, &|index, key| {
-                            match index {
-                                Some(index) => graph.function_check_mode(index),
-                                None => reward_function_check_mode(graph.probabilistic_model(), key),
-                            }
-                        })
-                    }
-                },
-            )
-            .collect::<Result<Vec<_>, _>>()?;
+    let wire_nodes = order
+        .iter()
+        .map(
+            |candidate| match denied().or_else(|| fault(&candidate.id)) {
+                Some(refusal) => Err(refusal),
+                None => {
+                    candidate.wire_node(
+                        ids,
+                        &selected_dimension_packages,
+                        &|index, key| match index {
+                            Some(index) => graph.function_check_mode(index),
+                            None => reward_function_check_mode(graph.probabilistic_model(), key),
+                        },
+                    )
+                }
+            },
+        )
+        .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
     induction::append(
         ids,
@@ -9667,7 +9041,7 @@ fn emit_package_nodes(
     let selected_source_collection_rows = source_collection_rows(graph, &emitted_node_ids)?;
     let operation_effects = graph
         .operation_effects()
-        .filter(|rows| operation_effects_are_carried(rows, &nodes));
+        .and_then(|frames| operation_effect_rows(frames, &nodes));
     let operation_body_rows = operation_body_rows(graph, &emitted_node_ids, &nodes);
     let correlation_rows = protocol_correlation_rows(graph, &producer_node_ids, &source_map)?;
     let streaming_views = nodes
@@ -9694,8 +9068,8 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::SourceRequirementOperand,
     ));
-    let selected_exact_declaration_rows = graph.selected_exact_declaration_rows().to_vec();
-    let selected_exact_field_rows = graph.selected_exact_field_rows().to_vec();
+    let selected_exact_declaration_rows = graph.selected_rows().declarations().to_vec();
+    let selected_exact_field_rows = graph.selected_rows().fields().to_vec();
     let TypedGraph {
         semantic_graph,
         document_node_graph,
@@ -9756,7 +9130,7 @@ fn emit_package_nodes(
                 temporal_clause_names: (!temporal_clause_names.is_empty())
                     .then_some(temporal_clause_names.as_slice()),
                 claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
-                operation_effects,
+                operation_effects: operation_effects.as_deref(),
                 operation_bodies: operation_body_rows.as_deref(),
                 schedulability_claims: (!schedulability_claim_rows.is_empty())
                     .then_some(schedulability_claim_rows.as_slice()),
@@ -9823,7 +9197,7 @@ fn emit_package_nodes(
         selected_source_collection_rows,
         selected_exact_declaration_rows,
         selected_exact_field_rows,
-        identity_row_selection: identity_rows::IdentityRowSelection::default(),
+        identity_row_selection: IdentityRowSelection::default(),
         equality_producer_identity_rows,
         equality_fact_witness_rows,
         retained_nodes,
@@ -9956,7 +9330,7 @@ fn retain_refused_graph(
         .iter()
         .map(|node| node.node_id.clone())
         .collect::<Vec<_>>();
-    let wire = fsl_semantics::check::wire_id::WireGraph::with_operand_rows(&node_ids, operand_rows)
+    let wire = crate::wire_id::WireGraph::with_operand_rows(&node_ids, operand_rows)
         .map_err(|_| EmitRefusal::SourceMapInvariant)?;
     let mut final_unavailable = BTreeMap::new();
     for (key, cause) in std::mem::take(&mut retained.unavailable) {
@@ -10538,16 +9912,26 @@ impl SelectedRowDrafts {
                         filament_contract_model::SelectedOperationMemberRow {
                             anchor: node_id(ids, anchor),
                             selected_document: member.selected_document.clone(),
-                            declaring_form: member.declaring_form,
+                            declaring_form: match member.declaring_form {
+                                DeclaringForm::ObjectType => ModelForm::ObjectType,
+                                DeclaringForm::SystemsInterface => ModelForm::SystemsInterface,
+                                DeclaringForm::StateMachine => ModelForm::StateMachine,
+                                DeclaringForm::Process => ModelForm::Process,
+                            },
                             original_model_identity: member.original_model_identity.clone(),
                             original_operation_identity: member.original_operation_identity.clone(),
-                            selected_operation_identity: member.selected_operation_identity.clone(),
+                            selected_operation_identity:
+                                filament_contract_model::SelectedOperationIdentity::new(
+                                    member.declaring.clone(),
+                                    member.operation.clone(),
+                                ),
                         },
                     )
                 })
                 .collect();
         let tuple_declarations: Vec<filament_contract_model::SelectedTupleDeclarationRow> = graph
-            .selected_tuple_declaration_rows()
+            .selected_rows()
+            .tuples()
             .iter()
             .filter(|row| emitted_keys.contains(&row.node_key))
             .cloned()
@@ -13332,7 +12716,7 @@ fn operand_entries(
     bytes: &[u8],
     limits: EmitLimits,
 ) -> Result<Vec<CheckedOperandEntry>, EmitRefusal> {
-    fsl_semantics::check::wire_id::canonical_operand_entries(bytes, limits.output_bytes)
+    crate::wire_id::canonical_operand_entries(bytes, limits.output_bytes)
         .map_err(|_| EmitRefusal::SourceMapInvariant)
 }
 
@@ -13476,15 +12860,6 @@ pub(crate) fn document_nodes(
 /// What an [`Emission`] keeps of its typed nodes once their bytes are
 /// written. The typed nodes themselves are not kept: each is several times
 /// its encoded size, and they would stay resident for as long as the
-/// package remembers its emission (QSL-2894).
-#[derive(Clone, Debug)]
-pub(crate) struct RetainedNodes {
-    /// The number of nodes the bytes write.
-    node_count: usize,
-    /// Each `function` node's id exactly as the bytes spell it (operand-slot
-    /// segments) and its recorded `check_mode` spelling, in node order.
-    function_modes: Arc<[(CheckedNodeId, Option<&'static str>)]>,
-}
 
 impl RetainedNodes {
     /// What is retained of `graph`, whose nodes hold operand-slot segments:
@@ -13534,7 +12909,7 @@ const MAX_FOREIGN_WIRE_GRAPH_CACHE_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Default)]
 struct ForeignNodes {
     positions: HashMap<NodeKey, Vec<(Box<str>, u64)>>,
-    graphs: BTreeMap<fsl_semantics::library::LibraryName, fsl_semantics::check::wire_id::WireGraph>,
+    graphs: BTreeMap<fsl_semantics::library::LibraryName, crate::wire_id::WireGraph>,
     graph_source_bytes: u64,
     graph_cache_limit: u64,
 }
@@ -13545,7 +12920,7 @@ impl ForeignNodes {
     fn retain_graph(
         &mut self,
         identity: fsl_semantics::library::LibraryName,
-        graph: fsl_semantics::check::wire_id::WireGraph,
+        graph: crate::wire_id::WireGraph,
         graph_source_bytes: u64,
     ) -> bool {
         if graph_source_bytes
@@ -13579,10 +12954,8 @@ impl ForeignNodes {
             // Read the dependency's wire order from its own bytes, held by the
             // link-time emission to `limits.output_bytes`.
             // Retain only the positions needed by composition operands.
-            let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
-                emission.package().bytes(),
-            )
-            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+            let graph = crate::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
+                .map_err(|_| EmitRefusal::SourceMapInvariant)?;
             for (at, key) in (0_u64..).zip(graph.keys()) {
                 foreign
                     .positions
@@ -13646,7 +13019,7 @@ impl ForeignNodes {
             let graph_bytes = emission.package().bytes();
             let graph_source_bytes =
                 u64::try_from(graph_bytes.len()).map_err(|_| EmitRefusal::SourceMapInvariant)?;
-            let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(graph_bytes)
+            let graph = crate::wire_id::WireGraph::read_package_bytes(graph_bytes)
                 .map_err(|_| EmitRefusal::SourceMapInvariant)?;
             let wire_id = graph
                 .wire_id(key)
@@ -13979,7 +13352,7 @@ struct IndexSegmentInput<'a> {
 /// id written by a composition node.
 #[implements("FSpec-FR-322-AC-137")]
 fn component_target_packages(
-    ids: &mut fsl_semantics::check::wire_id::StructuralKeys,
+    ids: &mut crate::wire_id::StructuralKeys,
     node: &CheckedSemanticNodeV2,
 ) -> Result<HashMap<NodeKey, Box<str>>, EmitRefusal> {
     let CheckedTerm::ComponentComposition {
@@ -14036,7 +13409,7 @@ fn component_target_packages(
 /// substituted by one pass over the typed node. Original-root guards inspect
 /// direct fields only; no comparison walks two shared operand chains.
 ///
-/// [`StructuralKeys`]: fsl_semantics::check::wire_id::StructuralKeys
+/// [`StructuralKeys`]: crate::wire_id::StructuralKeys
 #[implements(
     "FSpec-FR-322-AC-278",
     "FR-869-AC-11",
@@ -14103,7 +13476,7 @@ fn write_index_segments(
         .enumerate()
         .map(|(at, key)| (key, at as u64))
         .collect();
-    let wire_of = |keys: &mut fsl_semantics::check::wire_id::StructuralKeys,
+    let wire_of = |keys: &mut crate::wire_id::StructuralKeys,
                    holder: &CheckedNodeId,
                    id: &CheckedNodeId,
                    preferred_package: Option<&str>,
@@ -14346,9 +13719,8 @@ fn read_index_segments(
 ) -> Result<(), EmitRefusal> {
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let is_index = |segment: &Segment| matches!(segment, Segment::Index(_));
-    let graph =
-        fsl_semantics::check::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
-            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+    let graph = crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+        .map_err(|_| EmitRefusal::SourceMapInvariant)?;
     let structural = |id: &CheckedNodeId| {
         graph
             .key(id)
@@ -14422,7 +13794,7 @@ fn supply_extension_definitions(
     for (selection, definition) in graph
         .extension_selections()
         .iter()
-        .zip(graph.extension_definitions())
+        .zip(graph.extension_definitions().checked())
     {
         let named = order.iter().any(|candidate| {
             matches!(
@@ -14464,10 +13836,15 @@ pub(crate) mod equality_reader;
 /// IR's `requires-bound` at the pinned IR revision.
 #[cfg(test)]
 mod extent_agreement;
-pub use clock_selection::{
-    clock_kind, is_model_binding_name, profile_clock_kind, ClockSelectionCause,
-    ClockSelectionDeclaration, ClockSelectionRefusal,
+pub(crate) use crate::base::IdentityRowSelection;
+pub(crate) use crate::base::{
+    Emission, EqualityFactWitness, EqualityFactWitnessRow, EqualityOperandTypeRole,
+    EqualityProducerEmissionRow, EqualityUnitRole, RetainedNodes, SelectedModelEnumShapeCaseRow,
+    SelectedModelEnumShapeRow, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
+    SelectedSourceRecordRow, TemporalBindingRows, TemporalClauseRef, TemporalRows,
 };
+pub(crate) use crate::base::{EmitRefusal, OmissionCause, OmittedNode};
+pub use clock_selection::{clock_kind, is_model_binding_name, profile_clock_kind};
 pub(crate) mod body_locations;
 mod id_map;
 mod identity_rows;
@@ -14475,10 +13852,172 @@ mod location_paths;
 mod original_roots;
 mod source_operation;
 mod use_budget;
+
+/// Produce every missing dependency emission before the byte-only reader is
+/// called. Linked emissions are retained verbatim; unlinked packages are
+/// emitted in dependency order with the same limits as the original path.
+#[implements("FR-640-AC-17")]
+fn provide_closure_emissions(
+    root: &CheckedPackage,
+    limits: EmitLimits,
+    already_admitted: Option<&AdmittedPackages>,
+) -> Result<BTreeMap<LibraryName, Emission>, ImportViewRefusal> {
+    let mut held = BTreeMap::new();
+    let mut packages = vec![root];
+    while let Some(package) = packages.pop() {
+        for (identity, dependency) in package.dependencies() {
+            if held
+                .insert(
+                    identity.clone(),
+                    (&**dependency, root.dependency_emission(identity)),
+                )
+                .is_none()
+            {
+                packages.push(dependency);
+            }
+        }
+    }
+
+    let mut emissions = BTreeMap::new();
+    let mut pending: Vec<(LibraryName, bool)> = root
+        .direct_dependency_selections()
+        .rev()
+        .map(|(identity, _)| (identity.clone(), false))
+        .collect();
+    while let Some((identity, expanded)) = pending.pop() {
+        if emissions.contains_key(&identity)
+            || already_admitted.is_some_and(|admitted| admitted.package(&identity).is_some())
+        {
+            continue;
+        }
+        let (package, linked) =
+            held.get(&identity)
+                .copied()
+                .ok_or_else(|| ImportViewRefusal::UnheldDependency {
+                    identity: identity.clone(),
+                })?;
+        if !expanded {
+            pending.push((identity, true));
+            for (dependency, _) in package.direct_dependency_selections().rev() {
+                if !emissions.contains_key(dependency)
+                    && !already_admitted
+                        .is_some_and(|admitted| admitted.package(dependency).is_some())
+                {
+                    pending.push((dependency.clone(), false));
+                }
+            }
+            continue;
+        }
+        let emission = match linked {
+            Some(emission) => emission.clone(),
+            None => emit(package, &EmitRequest::new(limits)).map_err(|refusal| {
+                ImportViewRefusal::Emission {
+                    package: identity.clone(),
+                    refusal: Some(Box::new(refusal)),
+                }
+            })?,
+        };
+        emissions.insert(identity, emission);
+    }
+    Ok(emissions)
+}
+
+/// Read an emitted package and its closure, producing any missing dependency
+/// emissions before entering the reader.
+#[implements("FR-640-AC-17")]
+pub fn read_import_view(
+    package: &CheckedPackage,
+    emission: &Emission,
+    identity: LibraryName,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
+    admitted: &mut AdmittedPackages,
+    limits: V2ReadLimits,
+    emit: EmitLimits,
+) -> Result<ImportView, ImportViewRefusal> {
+    let emissions = provide_closure_emissions(package, emit, Some(admitted))?;
+    crate::read::read_import_view_from_closure(
+        package,
+        emission,
+        identity,
+        domain_packages,
+        admitted,
+        limits,
+        &emissions,
+    )
+}
+
+/// Supply the reader evidence with the admitted package of every direct
+/// selection, producing any missing dependency emissions first.
+#[implements("FR-640-AC-17")]
+pub fn supply_closure(
+    package: &CheckedPackage,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: V2ReadLimits,
+    emit: EmitLimits,
+    evidence: &mut CheckedPackageEvidence,
+) -> Result<(), ImportViewRefusal> {
+    let emissions = provide_closure_emissions(package, emit, None)?;
+    crate::read::supply_closure(package, domain_packages, limits, &emissions, evidence)
+}
+
+/// Read an emission and its dependency closure, producing any missing
+/// dependency emissions before entering the byte reader.
+#[implements("FR-640-AC-17")]
+pub fn read_evaluation_emission<'package>(
+    package: &'package CheckedPackage,
+    emission: &Emission,
+    identity: LibraryName,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: V2ReadLimits,
+    emit: EmitLimits,
+    witnesses: impl EvaluationWitnessSupplier + 'package,
+) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
+    let emissions = provide_closure_emissions(package, emit, None)?;
+    crate::read::read_evaluation_emission(
+        package,
+        emission,
+        identity,
+        domain_packages,
+        limits,
+        &emissions,
+        witnesses,
+    )
+}
+
+/// Emit `package`, admit those bytes and its dependency closure through the
+/// I2 reader, and retain the successful read for evaluator use.
+pub fn read_evaluation_package<'package>(
+    package: &'package CheckedPackage,
+    identity: LibraryName,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: V2ReadLimits,
+    emit_limits: EmitLimits,
+) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
+    let emitted = if package.has_original_source_operation() {
+        let mut owner = UseEmissionBudget::new(emit_limits, &Cancel::new());
+        package
+            .source_emission_operation(&mut owner)
+            .and_then(|mut operation| operation.emit(&EmitRequest::new(emit_limits)))
+    } else {
+        emit(package, &EmitRequest::new(emit_limits))
+    };
+    let emission = emitted.map_err(|refusal| ImportViewRefusal::Emission {
+        package: identity.clone(),
+        refusal: Some(Box::new(refusal)),
+    })?;
+    read_evaluation_emission(
+        package,
+        &emission,
+        identity,
+        domain_packages,
+        limits,
+        emit_limits,
+        crate::read::SourceWitnessSupplier::new(&emission),
+    )
+}
 pub use source_operation::SourceEmissionOperation;
 mod use_locations;
 use use_budget::source_use_refusal;
-pub use use_budget::UseEmissionBudget;
 pub(crate) use use_locations::{
     heap_order as order_metadata, reserve_slot as reserve_metadata_slot, UseProducerBudget,
 };
@@ -14494,7 +14033,6 @@ use request::{emit_placed, purpose};
 mod reference_sets;
 mod time_source_nodes;
 mod timed_order;
-pub use timed_order::OrderFault as TimedOrderFault;
 
 /// The collection layer of a source operation parameter whose multiplicity is
 /// not exactly one value (FR-789 "Rendering"): the kind its ordering and

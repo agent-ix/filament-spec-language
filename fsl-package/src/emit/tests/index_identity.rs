@@ -49,7 +49,7 @@ fn source_key_equality_preserves_all_identity_fields_without_comparison_allocati
     let mut reader = ids.key_reader();
     let holder_key = reader.key(&holder).expect("the source identity");
     for (key, expected) in differing {
-        let id = fsl_semantics::check::wire_id::structural_id(&key);
+        let id = crate::wire_id::structural_id(&key);
         let id_key = reader
             .key(&id)
             .expect("the independently held source identity");

@@ -422,12 +422,7 @@ fn source_simulation<'a>(
     let abstract_subject = request.abstract_subject.as_ref()?;
     let (refinement, facts) = package
         .graph()
-        .refinements_with_facts()
-        .find(|(_, facts)| {
-            facts
-                .v2_emission()
-                .is_ok_and(|emission| emission.identity == *request.claim.claim().node())
-        })?;
+        .refinement_emitting(request.claim.claim().node())?;
     let refinement = fsl_replay::SourceRefinement::new(refinement, facts);
     Some(SourceSimulationInput {
         package,

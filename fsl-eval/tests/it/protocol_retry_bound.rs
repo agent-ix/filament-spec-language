@@ -1004,7 +1004,7 @@ fn compensation_attempt_bound_admits_n_and_refuses_attempt_n_plus_one() {
                 .compensations()
                 .get(&0)
                 .unwrap_or_else(|| panic!("compensation {name} has an emitted node"));
-            let compensation = fsl_semantics::check::wire_id::structural_id(compensation_key);
+            let compensation = fsl_package::wire_id::structural_id(compensation_key);
             assert_eq!(
                 fsl_package::protocol_view::attempts_maximum(read.admitted(), &compensation)
                     .expect("protocol view reads attempts maximum"),

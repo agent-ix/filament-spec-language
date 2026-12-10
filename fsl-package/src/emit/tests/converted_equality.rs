@@ -182,7 +182,7 @@ fn float_equality_schedule_roundtrips_as_float() {
          function float_not_equal using v(a: Float64[nearest-even], b: Float64[nearest-even]): Boolean pure { a != b }",
     );
     let read = read_back(&emission);
-    let crate::checked_v2::Read::Verified { admitted, .. } = &read else {
+    let crate::read::Read::Verified { admitted, .. } = &read else {
         panic!("the emitted Float equality package is admitted by the reader");
     };
     let mut admitted_wire = wire(&emission);

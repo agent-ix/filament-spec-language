@@ -57,7 +57,7 @@ pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, t
 pub use crate::check::{
     AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, ClauseStepReads, EnumBinding,
     ExpressionRecord, ModelTimeSource, Operator, PackageStateGraphForm, PredicateRole,
-    RefinementV2EncodingError, Scope, TerminalKeys, TimeUnitCause, VariantTypeDeclaration,
+    Scope, TerminalKeys, TimeUnitCause, VariantTypeDeclaration,
 };
 use filament_checked::CheckedNode;
 pub use filament_semantic_value::protocol::ProtocolNodeKind;

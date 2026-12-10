@@ -1060,7 +1060,7 @@ fn each_context_defect_refuses_with_its_own_cause() {
                 name: "validate".to_owned(),
             },
             self_object: Some(SelectedObject {
-                population: id("Q"),
+                population: fsl_semantics::model::key::PopulationKey::decode(id("Q")),
                 key: "p1".to_owned(),
             }),
         },
@@ -1336,7 +1336,7 @@ fn self_and_the_selection_must_agree_with_the_receiver() {
         ClauseSelectionInput::PreCall {
             snapshot: p1,
             self_object: Some(SelectedObject {
-                population: id("Q"),
+                population: fsl_semantics::model::key::PopulationKey::decode(id("Q")),
                 key: "p1".to_owned(),
             }),
             parameters: BTreeMap::new(),

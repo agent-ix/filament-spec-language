@@ -48,7 +48,7 @@ fn admitted_with_package(
             domain_document().to_vec(),
         )
         .expect("a fresh evidence key");
-    let checked = crate::checked_v2::read_checked_package_v2(
+    let checked = crate::read::read_checked_package_v2(
         emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -161,7 +161,7 @@ fn the_package_records_the_observe_boundary() {
         .all(|node| !argument_names(node).contains(&"boundary")));
     // FR-322: a node id holds graph indexes, so the two packages compare
     // their nodes by structural key.
-    use fsl_semantics::check::wire_id::WireGraph;
+    use crate::wire_id::WireGraph;
     let marked_graph = WireGraph::of_package_value(&marked).expect("the marked graph");
     let plain_graph = WireGraph::of_package_value(&plain).expect("the plain graph");
     let key_set = |graph: &WireGraph, wire: &Value| -> std::collections::BTreeSet<String> {

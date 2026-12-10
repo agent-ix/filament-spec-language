@@ -33,8 +33,11 @@ use ix_trace_rs::implements;
 
 mod model_read;
 mod native_owned;
+pub(crate) use crate::shared_wire::model_step::ModelStepRead;
+pub(crate) use crate::shared_wire::model_step::ModelTransitionRead;
+pub(crate) use crate::shared_wire::model_step::StepTag;
 use crate::shared_wire::StateLocus;
-pub use model_read::{ModelBindingRead, ModelStepRead, ModelTransitionRead, StepTag};
+pub use model_read::ModelBindingRead;
 pub(super) use native_owned::decode_native;
 
 /// The largest integer RFC 8785 serializes exactly (FSpec's `Count` bound).
@@ -241,7 +244,7 @@ enum StepWire {
 impl StepWire {
     #[ix_trace_rs::string_edge]
     fn of(document: &fsl_semantics::model::observation::DocumentRef) -> Self {
-        if document.authority == crate::spine::clause::SAMPLE_AUTHORITY {
+        if document.authority == crate::spine::SAMPLE_AUTHORITY {
             Self::Sample {
                 sample: document.identity.clone(),
             }
@@ -1740,9 +1743,7 @@ impl StepRead {
             Self::Document { document } => {
                 Some((document.authority.as_str(), document.identity.as_str()))
             }
-            Self::Sample { sample } => {
-                Some((crate::spine::clause::SAMPLE_AUTHORITY, sample.as_str()))
-            }
+            Self::Sample { sample } => Some((crate::spine::SAMPLE_AUTHORITY, sample.as_str())),
             Self::Model(_) => None,
         }
     }

@@ -577,9 +577,9 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
     );
 
     // The activation rows are the in-process rows, node for node.
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&fixture.wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&fixture.wire).unwrap();
     let structural = |id: &CheckedNodeId| {
-        fsl_semantics::check::wire_id::structural_id(
+        crate::wire_id::structural_id(
             &graph
                 .key_of_value(&serde_json::to_value(id).unwrap())
                 .unwrap(),
@@ -1526,7 +1526,7 @@ fn the_lock_views_return_the_selections_and_refuse_an_absent_one() {
     .expect("the root links");
     let emission = emit(&root);
     let mut evidence = read_evidence(&emission);
-    crate::checked_v2::supply_closure(
+    crate::supply_closure(
         &root,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         crate::V2ReadLimits::fixture(),

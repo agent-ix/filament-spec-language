@@ -13,16 +13,14 @@
 use crate::shared_wire::{StateLocus, TransitionIdentity, WireDefectKind};
 use filament_exact::NodeKey;
 use ix_trace_rs::implements;
-use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 
-use super::plugin::read_plugin_cause_kind;
-use super::plugin_refusal::{PluginResultRefusal, ValueFault};
+use super::plugin_refusal::{read_plugin_cause_kind, PluginResultRefusal, ValueFault};
 use super::{
-    AppliedReduction, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, ProofBasis,
-    Proviso,
+    child, first_undefined, AppliedReduction, InconclusiveCause, InstanceBound, MemoryBound,
+    MemoryBoundMember, ProofBasis, Proviso,
 };
 use crate::hybrid::{BoundDimension, SolverHorizon, SolverMethod};
 use crate::outcome::ItemLabel;
@@ -50,7 +48,7 @@ pub fn read_plugin_hybrid_counterexample_over(
     entry: &Value,
     graph: &fsl_semantics::CheckedGraph,
     claim: &fsl_semantics::check::CheckedHybridClaim,
-    wire: &fsl_semantics::check::wire_id::WireGraph,
+    wire: &fsl_package::wire_id::WireGraph,
 ) -> Result<crate::hybrid_replay::HybridCounterexample, PluginResultRefusal> {
     let model = graph
         .hybrid_models()
@@ -127,11 +125,6 @@ const UNSUPPORTED_CAUSE: &[&str] = &[
     "no-admitted-behaviour",
 ];
 
-/// A pointer to `name` under `base`, with `~` and `/` escaped (RFC 6901).
-pub(crate) fn child(base: &str, name: &str) -> String {
-    format!("{base}/{}", name.replace('~', "~0").replace('/', "~1"))
-}
-
 fn at_index(base: &str, index: usize) -> String {
     format!("{base}/{index}")
 }
@@ -152,24 +145,6 @@ fn missing(pointer: String) -> PluginResultRefusal {
 
 fn unknown_member(pointer: String) -> PluginResultRefusal {
     PluginResultRefusal::UnknownMember { pointer }
-}
-
-/// RFC 8785 member-name order: by UTF-16 code unit.
-pub(crate) fn name_order(left: &str, right: &str) -> Ordering {
-    left.encode_utf16().cmp(right.encode_utf16())
-}
-
-/// The member names of `members` that `allowed` does not list, first in
-/// member-name order.
-pub(crate) fn first_undefined<'a>(
-    members: &'a Map<String, Value>,
-    allowed: &[&str],
-) -> Option<&'a str> {
-    members
-        .keys()
-        .map(String::as_str)
-        .filter(|name| !allowed.contains(name))
-        .min_by(|left, right| name_order(left, right))
 }
 
 /// `name` of `members`, which the ordered checks before it found present.

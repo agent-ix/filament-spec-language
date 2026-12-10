@@ -221,7 +221,7 @@ fn role_slots_carry_their_selected_model_type_through_read_back() {
         "each role slot names its authored model type"
     );
     let ir = lowered.ir.as_ref().expect("IR admits fixture W");
-    let graph = crate::checked_v2::wire_graph(ir).expect("wire identities decode");
+    let graph = crate::read::wire_graph(ir).expect("wire identities decode");
     for (_, model) in &models {
         assert!(
             ir.resolved_graph()

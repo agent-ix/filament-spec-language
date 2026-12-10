@@ -86,7 +86,7 @@ relative to `fsl-replay/src` unless they name a crate.
 | Settling code | `settle.rs`, `settle/**`; `outcome/engine.rs`, `outcome/engine/**`; `model_check/settle.rs`, `model_check/graph_settle.rs`, `model_check/hyper_settle.rs`, `model_check/existential_settle.rs`, `model_check/refinement_settle.rs`, `model_check/step_settle.rs`, `model_check/step_safety.rs`, `hybrid.rs`, `proof_result.rs`, `proof_result/**` |
 | Trusted-base crates | the workspace crates `fsl-foundation`, `fsl-cst`, `fsl-source`, `fsl-forms`, `fsl-semantics`, `fsl-semantics-value`, `fsl-package`, `fsl-route` and `fsl-eval` (what checker code may name of `fsl-eval` is set by the Trusted base table) |
 | Out of scope | `statistical/**`, `protocol_analysis/**`, `plan_certificate_transport.rs` |
-| Producer code | the crates `fsl-analyze`, `fsl-engine-kernel`, `fsl-export`, `fsl-qualification`, `fsl-hybrid-reference`, `fsl-command`, `fsl-inspect`, `fsl-conformance`, `fsl-jit`, `tools/fsl-hybrid-test-provider`, the root crate `filament-spec-language`, and `fsl-model-intake`; and, in `fsl-replay/src`, the files `admitted.rs`, `application.rs`, `axes.rs`, `backends.rs`, `bounds.rs`, `build_inventory.rs`, `call_replay_context.rs`, `call_requirements.rs`, `call_site.rs`, `canonical_atom.rs`, `clause_evaluation.rs`, `compile.rs`, `composite.rs`, `exact_probabilistic.rs`, `execute/argument.rs`, `execute/composite_domain.rs`, `execute/composite_parity.rs`, `execute/composite_site.rs`, `execute/frame.rs`, `execute/object_environment.rs`, `execute/operator_parity.rs`, `execute/parity_identity.rs`, `execute/refusal.rs`, `execute.rs`, `execute/scalar_site/walk.rs`, `execute/scalar_site.rs`, `execute/state_clause.rs`, `execute/value_parity.rs`, `fault.rs`, `hybrid/locus.rs`, `hybrid/process_request.rs`, `hybrid/provider.rs`, `identity.rs`, `id_text.rs`, `id_text/funded.rs`, `instance_records.rs`, `lib.rs`, `limits.rs`, `limits/statistical_limits.rs`, `model_check/counterexample.rs`, `model_check/digital_state_graph.rs`, `model_check/existential_outcome.rs`, `model_check/hyper_counterexample.rs`, `model_check/hyper_outcome.rs`, `model_check/hyper_smt_outcome.rs`, `model_check/hyper_smt_query.rs`, `model_check/identity.rs`, `model_check/item.rs`, `model_check/limits.rs`, `model_check/outcome.rs`, `model_check.rs`, `model_check/smt_query.rs`, `model_check/state_graph.rs`, `model_check/subject_identity.rs`, `model_check/trace_engine/**`, `monitor_plan.rs`, `not_digitisable.rs`, `object_environment.rs`, `outcome/accounting.rs`, `outcome/attempt_outcome.rs`, `outcome/recording.rs`, `outcome/recording_header.rs`, `outcome/proof_basis_funding.rs`, `outcome/refinement_replay.rs`, `outcome/counterexample.rs`, `outcome/hint.rs`, `outcome.rs`, `outcome/schema.rs`, `outcome/unspelled.rs`, `outcome/engine/zone.rs`, `plan_certificate.rs`, `plan_certificate/**`, `planner/accounting.rs`, `planner/admitted_declaration.rs`, `planner/compose.rs`, `planner/composition_graph.rs`, `planner/declaration.rs`, `planner/entry.rs`, `planner/from_admitted.rs`, `planner/from_package.rs`, `planner/item.rs`, `planner/json.rs`, `planner/key_build.rs`, `planner/key.rs`, `planner/mismatch.rs`, `planner/request.rs`, `planner/result_pair.rs`, `planner.rs`, `planner/settle.rs`, `planner/step_for_step.rs`, `planner/transfer.rs`, `product_action.rs`, `protocol_analysis.rs`, `reference_budget.rs`, `reference_codec/json.rs`, `reference_codec/output.rs`, `reference_codec/refusal.rs`, `reference_codec.rs`, `reference_codec/values.rs`, `refinement_query/handoff.rs`, `refinement_query.rs`, `replay_model_input.rs`, `request/package.rs`, `request.rs`, `result.rs`, `result/cause_codec.rs`, `result/cause_codec/diagnostic.rs`, `result/wire/replay/arms.rs`, `result/wire/replay.rs`, `result/wire.rs`, `result/wire/value.rs`, `scalar.rs`, `scalar_smt.rs`, `scalar_smt/script.rs`, `scalar/operator.rs`, `shared_wire.rs`, `shared_wire/bound.rs`, `shared_wire/bound/verdict.rs`, `shared_wire/dbm.rs`, `shared_wire/diagnostic.rs`, `shared_wire/diagnostic_measure.rs`, `shared_wire/graph_evidence.rs`, `shared_wire/rational.rs`, `shared_wire/state.rs`, `shared_wire/transition.rs`, `solver_status.rs`, `source_inventory.rs`, `statistical.rs`, `spine/bind.rs`, `spine/call.rs`, `spine/clause/clause_state/progress.rs`, `spine/clause/clause_state/refusal.rs`, `spine/clause/clause_state.rs`, `spine/clause/clause_state/snapshot.rs`, `spine/clause/correction.rs`, `spine/clause/checked_admission.rs`, `spine/clause/late_data.rs`, `spine/clause/disposition_walk.rs`, `spine/clause/ledger_wire.rs`, `spine/clause/model_trace.rs`, `spine/clause/native_failure.rs`, `spine/clause/package_state.rs`, `spine/clause/package_authentication.rs`, `spine/clause/progress.rs`, `spine/clause.rs`, `spine/clause/temporal/package_selection.rs`, `spine/clause/temporal/package_window.rs`, `spine/clause/temporal.rs`, `spine/clause/temporal/source_render.rs`, `spine/clause/trace_refusal.rs`, `spine/clause/trace_subject.rs`, `spine/clocks.rs`, `spine_eval_api.rs`, `spine/identity_form.rs`, `spine/lifecycle.rs`, `spine/native_fences.rs`, `spine/native_result/protocol.rs`, `spine/native_result.rs`, `spine/native_result/label.rs`, `spine/native_result/wire.rs`, `spine/native_result/wire/extraction.rs`, `spine/native_result/wire/locus.rs`, `spine/native_result/temporal/model_read.rs`, `spine/native_result/temporal/native_owned.rs`, `spine/native_result/temporal.rs`, `spine/package_call.rs`, `spine/protocol_premises.rs`, `spine/protocol_proof.rs`, `spine/protocol_structure.rs`, `spine/query_proof.rs`, `spine/filament_fences.rs`, `spine/refinement.rs`, `spine/refusal_owned.rs`, `spine/relationships.rs`, `spine/request.rs`, `spine.rs`, `spine/run_value/canonical.rs`, `spine/run_value/references.rs`, `spine/run_value.rs`, `spine/subject.rs`, `supplied_limits.rs`, `target.rs`, `task_transition.rs`, `timed.rs`, `value_check.rs`, `value_check/domain_walk.rs`, `witness/derivation.rs`, `witness_entry_name.rs`, `witness/frame.rs`, `witness.rs`, `witness/state_clause.rs`, `witness/value.rs`, `witness/value_text.rs`, `written_operation.rs` |
+| Producer code | the crates `fsl-analyze`, `fsl-export`, `fsl-qualification`, `fsl-hybrid-reference`, `fsl-command`, `fsl-inspect`, `fsl-conformance`, `fsl-jit`, `fsl-eval-kernel`, `fsl-engine-kernel`, `tools/fsl-hybrid-test-provider`, the root crate `filament-spec-language`, and `fsl-model-intake`; and, in `fsl-replay/src`, the files `admitted.rs`, `application.rs`, `axes.rs`, `backends.rs`, `bounds.rs`, `build_inventory.rs`, `call_replay_context.rs`, `call_requirements.rs`, `call_site.rs`, `canonical_atom.rs`, `clause_evaluation.rs`, `compile.rs`, `composite.rs`, `exact_probabilistic.rs`, `execute/argument.rs`, `execute/composite_domain.rs`, `execute/composite_parity.rs`, `execute/composite_site.rs`, `execute/frame.rs`, `execute/object_environment.rs`, `execute/operator_parity.rs`, `execute/parity_identity.rs`, `execute/refusal.rs`, `execute.rs`, `execute/scalar_site/walk.rs`, `execute/scalar_site.rs`, `execute/state_clause.rs`, `execute/value_parity.rs`, `fault.rs`, `hybrid/locus.rs`, `hybrid/process_request.rs`, `hybrid/provider.rs`, `identity.rs`, `id_text.rs`, `id_text/funded.rs`, `instance_records.rs`, `lib.rs`, `limits.rs`, `limits/statistical_limits.rs`, `model_check/counterexample.rs`, `model_check/digital_state_graph.rs`, `model_check/existential_outcome.rs`, `model_check/hyper_counterexample.rs`, `model_check/hyper_outcome.rs`, `model_check/hyper_smt_outcome.rs`, `model_check/hyper_smt_query.rs`, `model_check/identity.rs`, `model_check/item.rs`, `model_check/limits.rs`, `model_check/outcome.rs`, `model_check.rs`, `model_check/smt_query.rs`, `model_check/state_graph.rs`, `model_check/subject_identity.rs`, `model_check/trace_engine/**`, `monitor_plan.rs`, `not_digitisable.rs`, `object_environment.rs`, `outcome/accounting.rs`, `outcome/attempt_outcome.rs`, `outcome/recording.rs`, `outcome/recording_header.rs`, `outcome/proof_basis_funding.rs`, `outcome/refinement_replay.rs`, `outcome/counterexample.rs`, `outcome/hint.rs`, `outcome.rs`, `outcome/schema.rs`, `outcome/unspelled.rs`, `outcome/engine/zone.rs`, `plan_certificate.rs`, `plan_certificate/**`, `planner/accounting.rs`, `planner/admitted_declaration.rs`, `planner/compose.rs`, `planner/composition_graph.rs`, `planner/declaration.rs`, `planner/entry.rs`, `planner/from_admitted.rs`, `planner/from_package.rs`, `planner/item.rs`, `planner/json.rs`, `planner/key_build.rs`, `planner/key.rs`, `planner/mismatch.rs`, `planner/request.rs`, `planner/result_pair.rs`, `planner.rs`, `planner/settle.rs`, `planner/step_for_step.rs`, `planner/transfer.rs`, `product_action.rs`, `protocol_analysis.rs`, `reference_budget.rs`, `reference_codec/json.rs`, `reference_codec/output.rs`, `reference_codec/refusal.rs`, `reference_codec.rs`, `reference_codec/values.rs`, `refinement_query/handoff.rs`, `refinement_query.rs`, `replay_model_input.rs`, `request/package.rs`, `request.rs`, `result.rs`, `result/cause_codec.rs`, `result/cause_codec/diagnostic.rs`, `result/wire/replay/arms.rs`, `result/wire/replay.rs`, `result/wire.rs`, `result/wire/value.rs`, `scalar.rs`, `scalar_smt.rs`, `scalar_smt/script.rs`, `scalar/operator.rs`, `shared_wire.rs`, `shared_wire/bound.rs`, `shared_wire/bound/verdict.rs`, `shared_wire/dbm.rs`, `shared_wire/diagnostic.rs`, `shared_wire/diagnostic_measure.rs`, `shared_wire/graph_evidence.rs`, `shared_wire/rational.rs`, `shared_wire/state.rs`, `shared_wire/transition.rs`, `solver_status.rs`, `source_inventory.rs`, `statistical.rs`, `spine/bind.rs`, `spine/call.rs`, `spine/clause/clause_state/progress.rs`, `spine/clause/clause_state/refusal.rs`, `spine/clause/clause_state.rs`, `spine/clause/clause_state/snapshot.rs`, `spine/clause/correction.rs`, `spine/clause/checked_admission.rs`, `spine/clause/late_data.rs`, `spine/clause/disposition_walk.rs`, `spine/clause/ledger_wire.rs`, `spine/clause/model_trace.rs`, `spine/clause/native_failure.rs`, `spine/clause/package_state.rs`, `spine/clause/package_authentication.rs`, `spine/clause/progress.rs`, `spine/clause.rs`, `spine/clause/temporal/package_selection.rs`, `spine/clause/temporal/package_window.rs`, `spine/clause/temporal.rs`, `spine/clause/temporal/source_render.rs`, `spine/clause/trace_refusal.rs`, `spine/clause/trace_subject.rs`, `spine/clocks.rs`, `spine_eval_api.rs`, `spine/identity_form.rs`, `spine/lifecycle.rs`, `spine/native_fences.rs`, `spine/native_result/protocol.rs`, `spine/native_result.rs`, `spine/native_result/label.rs`, `spine/native_result/wire.rs`, `spine/native_result/wire/extraction.rs`, `spine/native_result/wire/locus.rs`, `spine/native_result/temporal/model_read.rs`, `spine/native_result/temporal/native_owned.rs`, `spine/native_result/temporal.rs`, `spine/package_call.rs`, `spine/protocol_premises.rs`, `spine/protocol_proof.rs`, `spine/protocol_structure.rs`, `spine/query_proof.rs`, `spine/filament_fences.rs`, `spine/refinement.rs`, `spine/refusal_owned.rs`, `spine/relationships.rs`, `spine/request.rs`, `spine.rs`, `spine/run_value/canonical.rs`, `spine/run_value/references.rs`, `spine/run_value.rs`, `spine/subject.rs`, `supplied_limits.rs`, `target.rs`, `task_transition.rs`, `timed.rs`, `value_check.rs`, `value_check/domain_walk.rs`, `witness/derivation.rs`, `witness_entry_name.rs`, `witness/frame.rs`, `witness.rs`, `witness/state_clause.rs`, `witness/value.rs`, `witness/value_text.rs`, `written_operation.rs` |
 | Tools | `xtask`, `tools/arch-lint`, `fsl-string-edge`, `fsl-proptest-policy`, `fsl-bench`, `tests/fixtures/**`, `fuzz`, the mutation harness crate `fsl-certificate-mutation`, the definitional reference crate `fsl-definitional-reference` and the allocation-profile test crate `tools/qsl3300-drop-profile` |
 
 Classes are by file, except the items of checker code listed under Checker code inside the producer files `refinement_query.rs`, `hybrid/provider.rs`, `outcome/counterexample.rs` and `timed.rs`. The Trusted base table says what checker code may name; it does not class files, so a file of `fsl-replay` whose type items are trusted base (rows B-11, B-12) is still producer or out-of-scope code for its functions.
@@ -183,7 +183,7 @@ tests (AC-8).
 | B-2 | Data and support crates | `filament_eval`, `filament_walk`, `filament_observation`, `fsl_route`, `thiserror`, `ix_trace_rs`, `std` | whole crate |
 | B-3 | Canonical codec | `filament_canonical`, `serde`, `serde_json`, `serde_path_to_error`, `base64`, `sha2` | whole crate |
 | B-4 | Exact arithmetic | `filament_exact`, `num_bigint`, `num_integer`, `num_traits` | whole crate |
-| B-5 | Model stepping and model keys | `fsl_eval::simulation` (transition systems, state keys, expansion and limits) | module, except S-5 |
+| B-5 | Model stepping and model keys | `fsl_eval::simulation` (transition systems, expansion and limits; the re-exported kernel `StateKey` is listed exactly under B-14) | module, except S-5 |
 | B-6 | Model stepping, frames and model keys | `fsl_eval::simulation::model` (`ModelSystem`, `TimedSystem`, their steps, guards, invariants, urgency and frame judgement, predicate reading, model and reference key encoding) | module, except S-5 and S-8 |
 | B-7 | Protocol stepping | `fsl_eval::simulation::protocol` (protocol stepping, memory models, capacities and bounds) | module, except S-9 |
 | B-8 | Predicate reading | `fsl_eval::model_subject` | module |
@@ -192,6 +192,7 @@ tests (AC-8).
 | B-11 | Replay services | `request`, `bounds`, `limits`, `identity`, `execute`, `spine`, `application`, `model_check::identity`, `model_check::limits`, `outcome`, `spine_eval_api` | type items |
 | B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::graph_evidence`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items |
 | B-13 | Plan certificate evaluation | `fsl_eval::automaton::policy`, `fsl_eval::semantic_incomplete`, `fsl_eval::value::collections`, `fsl_eval::value::expression` | the items the check's data records |
+| B-14 | Moved model StateKey | `fsl_eval_kernel` | the items the check's data records |
 
 B-11's recorded `request::ReplayRequest::decode_model_subject` admits the
 same request members as the source/package request readers and checks only
@@ -222,27 +223,27 @@ for guard masks, local state addresses, bounded state variants and certificate
 key configurations. This permits their stored fields, not their derivation:
 
 - `fsl_eval::automaton::letter::Guard`
-- `fsl_eval::automaton::key::SubjectKind`
-- `fsl_eval::automaton::key::SafetyItem`
-- `fsl_eval::automaton::key::SafetyState`
-- `fsl_eval::automaton::key::KeyRefusal`
-- `fsl_eval::automaton::key::NotTranslated`
-- `fsl_eval::automaton::key::TranslationRefusal`
+- `fsl_eval_kernel::automaton::key::SubjectKind`
+- `fsl_eval_kernel::automaton::key::SafetyItem`
+- `fsl_eval_kernel::automaton::key::SafetyState`
+- `fsl_eval_kernel::automaton::key::KeyRefusal`
+- `fsl_eval_kernel::automaton::key::NotTranslated`
+- `fsl_eval_kernel::automaton::key::TranslationRefusal`
 - `fsl_eval::automaton::bounded::BoundedKind`
 - `fsl_eval::automaton::bounded::BoundedState`
 - `fsl_eval::automaton::key_buchi::BuchiPhase`
 - `fsl_eval::automaton::key_buchi::BuchiState`
-- `fsl_eval::automaton::key_state::Configuration`
-- `fsl_eval::automaton::key_state::DistanceBucket`
-- `fsl_eval::automaton::key_state::HistoryOperand`
-- `fsl_eval::automaton::key_state::Obligation`
-- `fsl_eval::automaton::key_state::Occurrence`
-- `fsl_eval::automaton::key_state::PastMemory`
-- `fsl_eval::automaton::key_state::PastOperator`
-- `fsl_eval::automaton::key_state::Polarity`
-- `fsl_eval::automaton::key_state::Window`
+- `fsl_eval_kernel::automaton::key_state::Configuration`
+- `fsl_eval_kernel::automaton::key_state::DistanceBucket`
+- `fsl_eval_kernel::automaton::key_state::HistoryOperand`
+- `fsl_eval_kernel::automaton::key_state::Obligation`
+- `fsl_eval_kernel::automaton::key_state::Occurrence`
+- `fsl_eval_kernel::automaton::key_state::PastMemory`
+- `fsl_eval_kernel::automaton::key_state::PastOperator`
+- `fsl_eval_kernel::automaton::key_state::Polarity`
+- `fsl_eval_kernel::automaton::key_state::Window`
 
-The immutable discriminator `fsl_eval::automaton::key::AUTOMATON_STATE_KEY_V1`
+The immutable discriminator `fsl_eval_kernel::automaton::key::AUTOMATON_STATE_KEY_V1`
 is literal format data. Existing `Atom::index` and `Letter::bits` read raw
 stored indices or bits; `Letter::from_bits` only wraps supplied bits. These
 exact operations compute no translation, judgement, context or state key.
@@ -256,9 +257,9 @@ B-12 additionally admits only these exact native type items, so query,
 fairness, bounded-measure and hybrid-certificate producers and checkers retain one
 interface data definition:
 
-- `fsl_eval::automaton::capture_vector::CaptureBound`
-- `fsl_eval::automaton::capture_vector::CaptureVector`
-- `fsl_eval::automaton::capture_vector::CapturedLane`
+- `fsl_eval_kernel::automaton::capture_vector::CaptureBound`
+- `fsl_eval_kernel::automaton::capture_vector::CaptureVector`
+- `fsl_eval_kernel::automaton::capture_vector::CapturedLane`
 - `fsl_replay::target::ModelSubjectTarget`
 - `fsl_replay::target::ReplayTarget`
 - `fsl_replay::hybrid_replay::certificate::wire::HybridCertificate`
@@ -417,6 +418,13 @@ outcomes. They do not read producer search state or process-global state:
 - `fsl_eval::value::collections::retain_accumulator` — retains the supplied exact value and charges the supplied meter for its value occurrences.
 - `fsl_eval::value::collections::sum_exact` — sums supplied values under the checked value type and supplied meter, returning the existing typed collection outcome.
 - `fsl_eval::value::expression::evaluate_plan_node` — evaluates the supplied checked package node, scope and frame under the supplied meter; it creates a fresh evaluator over checked package data and reads no producer search state or global state.
+
+#### Moved model StateKey type (B-14)
+
+The checker may name only the already-admitted model key moved from
+`fsl_eval::simulation` into the kernel crate:
+
+- `fsl_eval_kernel::StateKey`
 
 #### Plan certificate transport data (B-12)
 

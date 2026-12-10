@@ -23,9 +23,7 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
-use filament_exact::{
-    Cancel, LimitKind, Meter, NodeKey, Origin, Outcome, Role, ScalarLimits, Value, ValueType,
-};
+use filament_exact::{Cancel, LimitKind, Meter, NodeKey, Outcome, ScalarLimits, Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::CatalogCoded;
 use filament_semantic_value::catalog::InternalFault;
@@ -165,6 +163,8 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::mem::size_of;
 
+use crate::call_site::value_identity::{callable_parameter_keys, declaration_occurrence};
+use crate::limits::spine_limits::LimitAboveReader;
 mod argument;
 mod object_environment;
 pub use object_environment::{ObjectEnvironmentFailure, Unresolved};
@@ -179,8 +179,7 @@ mod parity_identity;
 mod refusal;
 pub(crate) use parity_identity::process_provider_obligation;
 pub use parity_identity::{
-    parity_obligation, value_parity_obligation, BoundEntries, Domain, IdentityEncodeError,
-    ParityArgument, ParityPreimage, ValueParityArgument, ValueParityPreimage,
+    parity_obligation, BoundEntries, Domain, ParityArgument, ParityPreimage,
 };
 pub use refusal::ReplayRefusal;
 pub(crate) mod scalar_site;
@@ -199,17 +198,6 @@ pub(crate) use state_clause::{
 pub use state_clause::{replay_state_clause, ClauseIdentityMismatch, StateClauseReplayResult};
 #[cfg(test)]
 pub(crate) use state_clause::{separate, settle_separation, stopped_reason, SeparationOutcome};
-
-/// The S1 limit a request names that is above this executor's reader
-/// limit (ADR-013 O-26: "a limit above the reader limit").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LimitAboveReader {
-    /// The request's `s1.input_bytes` entry.
-    pub requested: u64,
-    /// The reader limit: `replay.input_bytes`, the most bytes any admitted
-    /// request can carry.
-    pub reader: u64,
-}
 
 /// Why a `frame_operation` object is not the operation's declaring object
 /// (FR-116, FSpec FR-323).
@@ -1853,7 +1841,13 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
                     },
                 ));
             }
-            _ => {}
+            ReplaySource::Witness(_)
+            | ReplaySource::Input(_)
+            | ReplaySource::ObservedTemporal(_)
+            | ReplaySource::Hybrid(_)
+            | ReplaySource::ModelGraph(_)
+            | ReplaySource::ModelTrace
+            | ReplaySource::ProtocolAnalysis(_) => {}
         }
     }
     let function = match request.source() {
@@ -2477,7 +2471,7 @@ fn hybrid_counterexample_wire(
     let locus = match &counterexample.kind {
         HybridCounterexampleKind::Formula => None,
         HybridCounterexampleKind::UndefinedEvaluation { at, .. } => {
-            let wire = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
+            let wire = fsl_package::wire_id::WireGraph::read_package_bytes(
                 compiled.emitted.package().bytes(),
             )
             .map_err(|_| {
@@ -3630,13 +3624,6 @@ fn function_claim(
     Ok(FunctionClaim::Application(ApplicationClaim { site, roots }))
 }
 
-/// A function node's one `declaration` occurrence (ADR-013 O-07): the node,
-/// role `declaration`, ordinal 0. The one constructor `call_site`, the
-/// predicate claim and the value-parity claim share.
-pub(crate) fn declaration_occurrence(function: NodeKey) -> OccurrenceKey {
-    OccurrenceKey::new(function, Origin::new(Role::new("declaration"), 0))
-}
-
 /// The selected function: its S6a name, and its parameter nodes and
 /// declared types in declared order.
 struct Selected {
@@ -3648,64 +3635,6 @@ struct Selected {
     /// order, for FR-207 invocation-rooted value paths.
     parameter_names: Vec<String>,
     types: Vec<ValueType>,
-}
-
-/// `callable`'s own parameter node keys, checked against its own declared
-/// signature: the node lookup [`select`] and [`crate::call_site::call_site`]
-/// each need to turn a `CallableFunction` into the parameter node ids a
-/// `CanonicalAssignment` or a witness transcript names (ADR-013 O-25, C-11).
-/// Shared so the two entries cannot silently drift apart (SR-780 FND-002).
-pub(crate) fn callable_parameter_keys(
-    package: &CheckedPackage,
-    callable: &filament_checked::model::function::CallableFunction<'_>,
-) -> Result<Vec<NodeKey>, InternalFault> {
-    let parameters = package
-        .graph()
-        .semantic_graph()
-        .node(callable.identity().clone())
-        .and_then(|node| node.function_parameters())
-        .ok_or_else(|| InternalFault::new("replay", "callable-identity-is-a-function-node"))?;
-    if parameters.len() != callable.parameters().len() {
-        return Err(InternalFault::new(
-            "replay",
-            "function-node-parameters-match-signature",
-        ));
-    }
-    Ok(parameters)
-}
-
-/// FR-484: the preimage of the value-parity claim about the function node
-/// `function` with the parameter nodes `parameters`, read from the checked
-/// package alone: each argument names the parameter node and its declared
-/// type node (`semantic_type`). The one builder `call_site` mints from and
-/// `replay_value_parity` recomputes from, so the two cannot disagree.
-pub(crate) fn value_parity_preimage(
-    package: &CheckedPackage,
-    function: NodeKey,
-    parameters: &[NodeKey],
-) -> Result<ValueParityPreimage, InternalFault> {
-    let graph = package.graph().semantic_graph();
-    let arguments = parameters
-        .iter()
-        .enumerate()
-        .map(|(position, parameter)| {
-            let semantic_type = graph
-                .node(parameter.clone())
-                .and_then(|node| node.semantic_type())
-                .ok_or_else(|| {
-                    InternalFault::new("replay", "parameter-node-has-a-semantic-type")
-                })?;
-            Ok(ValueParityArgument {
-                parameter: parameter.clone(),
-                position,
-                semantic_type: semantic_type.clone(),
-            })
-        })
-        .collect::<Result<Vec<_>, InternalFault>>()?;
-    Ok(ValueParityPreimage {
-        node: function.clone(),
-        arguments,
-    })
 }
 
 /// The function `name` selects in the recompiled package, by name lookup in

@@ -23,7 +23,7 @@ use fsl_semantics::check::{protocol_site, ProtocolSite, RelatedSide};
 use ix_trace_rs::implements;
 
 use crate::bare::{BarePackage, IdentityWitnessRefusal};
-use crate::checked_v2::wire_graph;
+use crate::read::wire_graph;
 use crate::equality_file::EqualityWitnessRefusal;
 use crate::protocol_selection::{ProtocolSlotDescriptor, SlotSelectionFailure};
 use crate::protocol_view::{
@@ -1028,7 +1028,7 @@ impl<'p> BarePackage<'p> {
     fn select_protocol_node_using(
         &self,
         descriptor: &ProtocolSlotDescriptor,
-        graph: &fsl_semantics::check::wire_id::WireGraph,
+        graph: &crate::wire_id::WireGraph,
         admission: &preparation::SlotAdmission<'_>,
     ) -> Result<(&Node, ControlOperation), preparation::SlotFailure> {
         let package = self.package();
@@ -1088,7 +1088,7 @@ impl<'p> BarePackage<'p> {
         &self,
         descriptor: &ProtocolSlotDescriptor,
         walker: &BareWalker<'_>,
-        graph: &fsl_semantics::check::wire_id::WireGraph,
+        graph: &crate::wire_id::WireGraph,
         admission: &preparation::SlotAdmission<'_>,
         slot: (&Node, ControlOperation),
         checker: bool,

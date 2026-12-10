@@ -52,7 +52,6 @@ mod residual;
 mod reward_interval;
 pub(crate) mod route;
 mod rows;
-mod settle;
 pub(crate) mod store;
 mod tail;
 mod unbounded;
@@ -282,7 +281,6 @@ pub use fsl_replay::{ClassDelta, FreeDelay, FreeDelayRow};
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
 pub(crate) use route::{every_delay_free, every_delay_given};
 pub use rows::free_delays_choice;
-pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]
 pub use unbounded::polling_dense_elimination;
 pub(crate) use unbounded::same_action;

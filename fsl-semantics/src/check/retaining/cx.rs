@@ -5,32 +5,23 @@
 //! statements on them as locals, and puts back the ones a later stage reads.
 
 use super::super::*;
+use super::admission::Admitted;
+use super::environment::{Environment, ModelRoots, ModelTables, Spans};
+use super::{CheckRun, ProtocolRefusals};
 use crate::check::abstraction::ModelNames;
-use crate::check::check::{StagedTypes, UntypedMember};
-use crate::check::model_spelling::ModelSpellings;
 use crate::check::timed_model::TimedDrafts;
 use crate::library::extension::HeldExtensions;
 use crate::model::accounting::NormalizationMeter;
 use crate::model::domain_package::DomainPackage;
 use crate::model::intake::SelectedModel;
 use crate::model::normalize::EffectiveView;
-use crate::value::definition::AdmittedIeeeProfile;
 use crate::value::definition::DefinitionReference;
 use crate::value::layer::HeaderLayer;
-use crate::value::member::TypeArgumentAlias;
-use filament_checked::integer_division::AdmittedIntegerDivision;
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::dispatch::DispatchOperation;
 use filament_checked::model::dispatch::DispatchTable;
-use filament_checked::model::operation::OperationTable;
-use filament_contract_model::{CheckedExtensionDefinition, CheckedOperationEffectRow};
-use filament_contract_model::{
-    SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedTupleDeclarationRow,
-};
 use filament_exact::EffectiveId;
 use filament_exact::{Meter, NodeKey, ScalarLimits};
 use filament_semantic_value::declaration::PendingTypeEnvironment;
-use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::selection::DefinitionRef;
 use filament_semantic_value::unit::UnitGraph;
 use fsl_forms::{
@@ -90,8 +81,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) limits: Late<CheckingLimits>,
     pub(in crate::check) cancel: Late<Cancel>,
     pub(in crate::check) reward_evaluator: Late<&'a dyn RewardEvaluator>,
-    pub(in crate::check) independent_protocols: Late<bool>,
-    pub(in crate::check) continue_state_clause_refusals: Late<bool>,
+    pub(in crate::check) policy: Late<ProtocolRefusals>,
     pub(in crate::check) protocol_check_refusals: Late<&'a mut Vec<ProtocolCheckRefusal>>,
     pub(in crate::check) checked_task_sets: Late<super::super::task_set::TaskSetsDraft>,
     pub(in crate::check) contract_meter: Late<Meter>,
@@ -103,24 +93,13 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) scope: Late<Scope>,
     pub(in crate::check) self_abstractions: Late<Vec<AbstractionDeclarationForm>>,
     pub(in crate::check) self_alias_names: Late<BTreeMap<String, AliasKind>>,
-    pub(in crate::check) self_aliases: Late<Vec<(String, ValueType)>>,
-    pub(in crate::check) self_clause_declaration_spans:
-        Late<BTreeMap<usize, (Span, Option<RawSourceRef>)>>,
     pub(in crate::check) self_clock_reading: Late<Vec<ClockReadingDeclaration>>,
     pub(in crate::check) self_clock_units: Late<Vec<ClockUnitSelection>>,
     pub(in crate::check) self_compositions: Late<Vec<CompositionDeclarationForm>>,
-    pub(in crate::check) self_decimal_literal_limits: Late<DecimalLiteralLimits>,
-    pub(in crate::check) self_declared_site_spans: Late<BTreeMap<String, ExpressionSpans>>,
-    pub(in crate::check) self_declared_type_spans: Late<BTreeMap<String, Span>>,
     pub(in crate::check) self_dimension_equivalences: Late<Vec<DimensionEquivalence>>,
-    pub(in crate::check) self_dispatch_operations: Late<Vec<DispatchOperation>>,
-    pub(in crate::check) self_dispatch_tables: Late<Vec<DispatchTable>>,
-    pub(in crate::check) self_embedding: Late<Option<Arc<SourceMap>>>,
     pub(in crate::check) self_emit_unwritten_protocols: Late<bool>,
     pub(in crate::check) self_emit_unwritten_refinements: Late<bool>,
     pub(in crate::check) self_emit_unwritten_timed_members: Late<bool>,
-    pub(in crate::check) self_enums: Late<Vec<EnumBinding>>,
-    pub(in crate::check) self_execution_point_keys: Late<BTreeSet<String>>,
     pub(in crate::check) self_extension_forms: Late<Vec<ExtensionForm>>,
     pub(in crate::check) self_function_modes: Late<BTreeMap<String, CheckMode>>,
     pub(in crate::check) self_function_selections: Late<BTreeMap<usize, AuthoredProfileSelection>>,
@@ -128,62 +107,35 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) self_functions: Late<Vec<FunctionDeclaration>>,
     pub(in crate::check) self_guarantees: Late<Vec<GuaranteeDeclarationForm>>,
     pub(in crate::check) self_inductions: Late<Vec<fsl_forms::InductionDeclarationForm>>,
-    pub(in crate::check) self_header_layers: Late<Vec<HeaderLayer>>,
     pub(in crate::check) self_held_extensions: Late<HeldExtensions>,
     pub(in crate::check) self_hybrid_claims: Late<Vec<HybridClaimDeclaration>>,
     pub(in crate::check) self_hybrids: Late<Vec<HybridDeclaration>>,
     pub(in crate::check) self_hyper_clauses: Late<Vec<HyperDeclaration>>,
-    pub(in crate::check) self_ieee_profile: Late<Option<AdmittedIeeeProfile>>,
-    pub(in crate::check) self_imports: Late<BTreeMap<String, AdmittedImport>>,
-    pub(in crate::check) self_integer_division: Late<Option<AdmittedIntegerDivision>>,
-    pub(in crate::check) self_model_clauses: Late<BTreeMap<usize, ModelClause>>,
-    pub(in crate::check) self_model_inputs: Late<ModelInputs>,
-    pub(in crate::check) self_model_operations: Late<Vec<String>>,
-    pub(in crate::check) self_model_records: Late<ModelRecords>,
-    pub(in crate::check) self_model_spellings: Late<ModelSpellings>,
-    pub(in crate::check) self_model_type_aliases: Late<BTreeMap<String, TypeArgumentAlias>>,
-    pub(in crate::check) self_models: Late<Vec<AdmittedModel>>,
     pub(in crate::check) self_native_names: Late<BTreeSet<String>>,
     pub(in crate::check) self_nominal_spans: Late<BTreeMap<NodeKey, Span>>,
     pub(in crate::check) self_operation_clauses: Late<Vec<OperationClauseDeclaration>>,
-    pub(in crate::check) self_operations: Late<OperationTable>,
-    pub(in crate::check) self_package_name: Late<String>,
-    pub(in crate::check) self_pending_types: Late<Option<StagedTypes>>,
     pub(in crate::check) self_probabilistic: Late<Vec<ProbabilisticDeclaration>>,
     pub(in crate::check) self_profile_selections: Late<Vec<AuthoredProfileSelection>>,
     pub(in crate::check) self_protocol_attempts: Late<Vec<Vec<AttemptDeclaration>>>,
-    pub(in crate::check) self_protocol_profile: Late<Option<DefinitionReference>>,
     pub(in crate::check) self_protocols: Late<Vec<ProtocolDeclarationForm>>,
     pub(in crate::check) self_refinement_internals: Late<Option<serde_json::Value>>,
     pub(in crate::check) self_refinement_support: Late<RefinementSupport>,
     pub(in crate::check) self_refinements: Late<Vec<RefinementDeclaration>>,
-    pub(in crate::check) self_relationships: Late<Relationships>,
-    pub(in crate::check) self_resolved_signatures: Late<ResolvedSignatures>,
-    pub(in crate::check) self_selected_exact_identity_rows:
-        Late<(Vec<SelectedExactDeclarationRow>, Vec<SelectedExactFieldRow>)>,
-    pub(in crate::check) self_selected_tuple_declaration_rows:
-        Late<Vec<SelectedTupleDeclarationRow>>,
+    pub(in crate::check) self_selected_rows: Late<crate::model::intake::SelectedExactRows>,
     pub(in crate::check) self_selected_views: Late<BTreeMap<String, EffectiveView>>,
-    pub(in crate::check) self_source: Late<RawSourceRef>,
-    pub(in crate::check) self_source_object_identity_fields:
-        Late<BTreeMap<DeclarationKey, Vec<String>>>,
     pub(in crate::check) self_source_owners: Late<BTreeMap<String, RawSourceRef>>,
     pub(in crate::check) self_sources: Late<Vec<RawSourceRef>>,
     pub(in crate::check) self_state_clauses: Late<Vec<StateClauseDeclaration>>,
     pub(in crate::check) self_state_graph_claims: Late<Vec<StateGraphDeclaration>>,
     pub(in crate::check) self_synthesis_forms: Late<Vec<SynthesisForm>>,
-    pub(in crate::check) self_synthesized_spans: Late<BTreeMap<usize, Span>>,
     pub(in crate::check) self_task_set_forms: Late<Vec<TaskSetDeclaration>>,
     pub(in crate::check) self_temporal_clauses: Late<Vec<TemporalDeclaration>>,
     pub(in crate::check) self_temporal_selections: Late<Vec<TemporalSelection>>,
     pub(in crate::check) self_terminals: Late<Vec<TerminalClauseDeclaration>>,
     pub(in crate::check) self_time_sources: Late<Vec<ModelTimeSource>>,
     pub(in crate::check) self_type_invariants: Late<Vec<TypeInvariantDeclaration>>,
-    pub(in crate::check) self_types: Late<TypeEnvironment>,
     pub(in crate::check) self_unit_alias_names: Late<BTreeSet<String>>,
     pub(in crate::check) self_units: Late<UnitGraph>,
-    pub(in crate::check) self_untyped_members: Late<Vec<UntypedMember>>,
-    pub(in crate::check) self_variant_types: Late<Vec<VariantTypeDeclaration>>,
     pub(in crate::check) self_verification_plans: Late<Vec<VerificationPlanForm>>,
     pub(in crate::check) task_sets_admitted: Late<bool>,
     pub(in crate::check) timed_drafts: Late<TimedDrafts>,
@@ -201,7 +153,8 @@ pub(in crate::check) struct Cx<'a> {
         )>,
     >,
     pub(in crate::check) embedding: Late<Option<Arc<SourceMap>>>,
-    pub(in crate::check) extension_definitions: Late<Vec<CheckedExtensionDefinition>>,
+    pub(in crate::check) extension_definitions:
+        Late<crate::library::extension::SelectedDefinitions>,
     pub(in crate::check) extension_selections: Late<Vec<DefinitionRef>>,
     pub(in crate::check) form_spans: Late<Vec<Option<fsl_forms::DeclarationSpans>>>,
     pub(in crate::check) function_parameter_spans: Late<Vec<Option<Vec<Span>>>>,
@@ -222,7 +175,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) object_nodes: Late<BTreeMap<DeclarationKey, NodeKey>>,
     pub(in crate::check) object_types: Late<BTreeMap<DeclarationKey, EffectiveId>>,
     pub(in crate::check) operation_bodies: Late<Option<Vec<CheckedOperationBody>>>,
-    pub(in crate::check) operation_effects: Late<Option<Vec<CheckedOperationEffectRow>>>,
+    pub(in crate::check) operation_effects: Late<Option<Vec<OperationFrameFact>>>,
     pub(in crate::check) owner: Late<SourceOwner>,
     pub(in crate::check) owner_types: Late<BTreeMap<DeclarationKey, EffectiveId>>,
     pub(in crate::check) package_name: Late<String>,
@@ -375,40 +328,37 @@ pub(in crate::check) struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the one constructor of the carried state, called once with the check's own parameters"
-    )]
     pub(in crate::check) fn new(
-        parts: PackageDeclarations,
-        mode: CheckMode,
-        limits: CheckingLimits,
-        cancel: Cancel,
-        reward_evaluator: &'a dyn RewardEvaluator,
-        independent_protocols: bool,
-        continue_state_clause_refusals: bool,
+        admitted: Admitted,
+        run: CheckRun<'a>,
         protocol_check_refusals: &'a mut Vec<ProtocolCheckRefusal>,
     ) -> Self {
+        let meter_limits = run.meter_limits();
+        let CheckRun {
+            mode,
+            limits,
+            cancel,
+            reward_evaluator,
+            policy,
+        } = run;
+        let Admitted {
+            declarations,
+            meter,
+            timed_drafts,
+            regions,
+            checked_task_sets,
+            task_sets_admitted,
+        } = admitted;
         let PackageDeclarations {
             abstractions: self_abstractions,
             alias_names: self_alias_names,
-            aliases: self_aliases,
-            clause_declaration_spans: self_clause_declaration_spans,
             clock_reading: self_clock_reading,
             clock_units: self_clock_units,
             compositions: self_compositions,
-            decimal_literal_limits: self_decimal_literal_limits,
-            declared_site_spans: self_declared_site_spans,
-            declared_type_spans: self_declared_type_spans,
             dimension_equivalences: self_dimension_equivalences,
-            dispatch_operations: self_dispatch_operations,
-            dispatch_tables: self_dispatch_tables,
-            embedding: self_embedding,
             emit_unwritten_protocols: self_emit_unwritten_protocols,
             emit_unwritten_refinements: self_emit_unwritten_refinements,
             emit_unwritten_timed_members: self_emit_unwritten_timed_members,
-            enums: self_enums,
-            execution_point_keys: self_execution_point_keys,
             extension_forms: self_extension_forms,
             function_modes: self_function_modes,
             function_selections: self_function_selections,
@@ -416,89 +366,54 @@ impl<'a> Cx<'a> {
             functions: self_functions,
             guarantees: self_guarantees,
             inductions: self_inductions,
-            header_layers: self_header_layers,
             held_extensions: self_held_extensions,
             hybrid_claims: self_hybrid_claims,
             hybrids: self_hybrids,
             hyper_clauses: self_hyper_clauses,
-            ieee_profile: self_ieee_profile,
-            imports: self_imports,
-            integer_division: self_integer_division,
-            model_clauses: self_model_clauses,
-            model_inputs: self_model_inputs,
-            model_operations: self_model_operations,
-            model_records: self_model_records,
-            model_spellings: self_model_spellings,
-            model_type_aliases: self_model_type_aliases,
-            models: self_models,
             native_names: self_native_names,
             nominal_spans: self_nominal_spans,
             operation_clauses: self_operation_clauses,
-            operations: self_operations,
-            package_name: self_package_name,
-            pending_types: self_pending_types,
             probabilistic: self_probabilistic,
             profile_selections: self_profile_selections,
             protocol_attempts: self_protocol_attempts,
-            protocol_profile: self_protocol_profile,
             protocols: self_protocols,
             refinement_internals: self_refinement_internals,
             refinement_support: self_refinement_support,
             refinements: self_refinements,
-            relationships: self_relationships,
-            resolved_signatures: self_resolved_signatures,
-            selected_exact_identity_rows: self_selected_exact_identity_rows,
-            selected_tuple_declaration_rows: self_selected_tuple_declaration_rows,
+            selected_rows: self_selected_rows,
             selected_views: self_selected_views,
-            source: self_source,
-            source_object_identity_fields: self_source_object_identity_fields,
             source_owners: self_source_owners,
             sources: self_sources,
             state_clauses: self_state_clauses,
             state_graph_claims: self_state_graph_claims,
             synthesis_forms: self_synthesis_forms,
-            synthesized_spans: self_synthesized_spans,
             task_set_forms: self_task_set_forms,
             temporal_clauses: self_temporal_clauses,
             temporal_selections: self_temporal_selections,
             terminals: self_terminals,
             time_sources: self_time_sources,
             type_invariants: self_type_invariants,
-            types: self_types,
             unit_alias_names: self_unit_alias_names,
             units: self_units,
-            untyped_members: self_untyped_members,
-            variant_types: self_variant_types,
             verification_plans: self_verification_plans,
             ..
-        } = parts;
+        } = declarations;
         Self {
             mode: Late::new(mode),
             limits: Late::new(limits),
             cancel: Late::new(cancel),
             reward_evaluator: Late::new(reward_evaluator),
-            independent_protocols: Late::new(independent_protocols),
-            continue_state_clause_refusals: Late::new(continue_state_clause_refusals),
+            policy: Late::new(policy),
             protocol_check_refusals: Late::new(protocol_check_refusals),
             self_abstractions: Late::new(self_abstractions),
             self_alias_names: Late::new(self_alias_names),
-            self_aliases: Late::new(self_aliases),
-            self_clause_declaration_spans: Late::new(self_clause_declaration_spans),
             self_clock_reading: Late::new(self_clock_reading),
             self_clock_units: Late::new(self_clock_units),
             self_compositions: Late::new(self_compositions),
-            self_decimal_literal_limits: Late::new(self_decimal_literal_limits),
-            self_declared_site_spans: Late::new(self_declared_site_spans),
-            self_declared_type_spans: Late::new(self_declared_type_spans),
             self_dimension_equivalences: Late::new(self_dimension_equivalences),
-            self_dispatch_operations: Late::new(self_dispatch_operations),
-            self_dispatch_tables: Late::new(self_dispatch_tables),
-            self_embedding: Late::new(self_embedding),
             self_emit_unwritten_protocols: Late::new(self_emit_unwritten_protocols),
             self_emit_unwritten_refinements: Late::new(self_emit_unwritten_refinements),
             self_emit_unwritten_timed_members: Late::new(self_emit_unwritten_timed_members),
-            self_enums: Late::new(self_enums),
-            self_execution_point_keys: Late::new(self_execution_point_keys),
             self_extension_forms: Late::new(self_extension_forms),
             self_function_modes: Late::new(self_function_modes),
             self_function_selections: Late::new(self_function_selections),
@@ -506,61 +421,164 @@ impl<'a> Cx<'a> {
             self_functions: Late::new(self_functions),
             self_guarantees: Late::new(self_guarantees),
             self_inductions: Late::new(self_inductions),
-            self_header_layers: Late::new(self_header_layers),
             self_held_extensions: Late::new(self_held_extensions),
             self_hybrid_claims: Late::new(self_hybrid_claims),
             self_hybrids: Late::new(self_hybrids),
             self_hyper_clauses: Late::new(self_hyper_clauses),
-            self_ieee_profile: Late::new(self_ieee_profile),
-            self_imports: Late::new(self_imports),
-            self_integer_division: Late::new(self_integer_division),
-            self_model_clauses: Late::new(self_model_clauses),
-            self_model_inputs: Late::new(self_model_inputs),
-            self_model_operations: Late::new(self_model_operations),
-            self_model_records: Late::new(self_model_records),
-            self_model_spellings: Late::new(self_model_spellings),
-            self_model_type_aliases: Late::new(self_model_type_aliases),
-            self_models: Late::new(self_models),
             self_native_names: Late::new(self_native_names),
             self_nominal_spans: Late::new(self_nominal_spans),
             self_operation_clauses: Late::new(self_operation_clauses),
-            self_operations: Late::new(self_operations),
-            self_package_name: Late::new(self_package_name),
-            self_pending_types: Late::new(self_pending_types),
             self_probabilistic: Late::new(self_probabilistic),
             self_profile_selections: Late::new(self_profile_selections),
             self_protocol_attempts: Late::new(self_protocol_attempts),
-            self_protocol_profile: Late::new(self_protocol_profile),
             self_protocols: Late::new(self_protocols),
             self_refinement_internals: Late::new(self_refinement_internals),
             self_refinement_support: Late::new(self_refinement_support),
             self_refinements: Late::new(self_refinements),
-            self_relationships: Late::new(self_relationships),
-            self_resolved_signatures: Late::new(self_resolved_signatures),
-            self_selected_exact_identity_rows: Late::new(self_selected_exact_identity_rows),
-            self_selected_tuple_declaration_rows: Late::new(self_selected_tuple_declaration_rows),
+            self_selected_rows: Late::new(self_selected_rows),
             self_selected_views: Late::new(self_selected_views),
-            self_source: Late::new(self_source),
-            self_source_object_identity_fields: Late::new(self_source_object_identity_fields),
             self_source_owners: Late::new(self_source_owners),
             self_sources: Late::new(self_sources),
             self_state_clauses: Late::new(self_state_clauses),
             self_state_graph_claims: Late::new(self_state_graph_claims),
             self_synthesis_forms: Late::new(self_synthesis_forms),
-            self_synthesized_spans: Late::new(self_synthesized_spans),
             self_task_set_forms: Late::new(self_task_set_forms),
             self_temporal_clauses: Late::new(self_temporal_clauses),
             self_temporal_selections: Late::new(self_temporal_selections),
             self_terminals: Late::new(self_terminals),
             self_time_sources: Late::new(self_time_sources),
             self_type_invariants: Late::new(self_type_invariants),
-            self_types: Late::new(self_types),
             self_unit_alias_names: Late::new(self_unit_alias_names),
             self_units: Late::new(self_units),
-            self_untyped_members: Late::new(self_untyped_members),
-            self_variant_types: Late::new(self_variant_types),
             self_verification_plans: Late::new(self_verification_plans),
+            contract_meter: Late::new(meter),
+            contract_meter_limits: Late::new(meter_limits),
+            timed_drafts: Late::new(timed_drafts),
+            regions: Late::new(regions),
+            checked_task_sets: Late::new(checked_task_sets),
+            task_sets_admitted: Late::new(task_sets_admitted),
+            // Admission ends the check on any refusal, so both lists start
+            // empty.
+            refusals: Late::new(Vec::new()),
+            unit_refusals: Late::new(Vec::new()),
             ..Self::default()
         }
+    }
+
+    /// Move the Environment stage's output into the fields the later stages
+    /// read.
+    pub(in crate::check) fn take_environment(&mut self, environment: Environment, spans: Spans) {
+        let Environment {
+            scope,
+            signatures,
+            model_function_bodies,
+            package_unit_ids,
+            models,
+            model_clauses,
+            model_inputs,
+            model_versions,
+            dispatch_tables,
+            drafts,
+            pending_types,
+            checked_syntheses,
+            synthesis_nodes,
+            operation_bodies,
+            operation_effects,
+            population_targets,
+            result_population_targets,
+            predicate_names,
+            temporal_subject_aliases,
+            source,
+            owner,
+            source_owners,
+            source_packages,
+            source_object_identity_fields,
+            package_name,
+            embedding,
+            form_spans,
+            function_parameter_spans,
+            synthesized_spans,
+            clause_declaration_spans,
+            protocol_profile,
+            header_layers,
+            extension_selections,
+            extension_definitions,
+            model_tables,
+            model_roots: roots,
+        } = environment;
+        let ModelTables {
+            model_objects,
+            object_types,
+            model_owners,
+            owner_types,
+            model_non_owners,
+            model_names,
+            model_populations,
+            population_bounds,
+            population_keys,
+            protocol_population_types,
+            declaration_keys,
+            object_nodes,
+        } = model_tables;
+        let ModelRoots {
+            model_selections,
+            model_roots,
+            model_root_locations,
+        } = roots;
+        let Spans {
+            site_spans,
+            type_spans,
+        } = spans;
+        self.scope = Late::new(scope);
+        self.signatures = Late::new(signatures);
+        self.model_function_bodies = Late::new(model_function_bodies);
+        self.package_unit_ids = Late::new(package_unit_ids);
+        self.models = Late::new(models);
+        self.model_clauses = Late::new(model_clauses);
+        self.model_inputs = Late::new(model_inputs);
+        self.model_versions = Late::new(model_versions);
+        self.dispatch_tables = Late::new(dispatch_tables);
+        self.drafts = Late::new(drafts);
+        self.pending_types = Late::new(pending_types);
+        self.checked_syntheses = Late::new(checked_syntheses);
+        self.synthesis_nodes = Late::new(synthesis_nodes);
+        self.operation_bodies = Late::new(operation_bodies);
+        self.operation_effects = Late::new(operation_effects);
+        self.population_targets = Late::new(population_targets);
+        self.result_population_targets = Late::new(result_population_targets);
+        self.predicate_names = Late::new(predicate_names);
+        self.temporal_subject_aliases = Late::new(temporal_subject_aliases);
+        self.source = Late::new(source);
+        self.owner = Late::new(owner);
+        self.source_owners = Late::new(source_owners);
+        self.source_packages = Late::new(source_packages);
+        self.source_object_identity_fields = Late::new(source_object_identity_fields);
+        self.package_name = Late::new(package_name);
+        self.embedding = Late::new(embedding);
+        self.form_spans = Late::new(form_spans);
+        self.function_parameter_spans = Late::new(function_parameter_spans);
+        self.synthesized_spans = Late::new(synthesized_spans);
+        self.clause_declaration_spans = Late::new(clause_declaration_spans);
+        self.protocol_profile = Late::new(protocol_profile);
+        self.header_layers = Late::new(header_layers);
+        self.extension_selections = Late::new(extension_selections);
+        self.extension_definitions = Late::new(extension_definitions);
+        self.model_objects = Late::new(model_objects);
+        self.object_types = Late::new(object_types);
+        self.model_owners = Late::new(model_owners);
+        self.owner_types = Late::new(owner_types);
+        self.model_non_owners = Late::new(model_non_owners);
+        self.model_names = Late::new(model_names);
+        self.model_populations = Late::new(model_populations);
+        self.population_bounds = Late::new(population_bounds);
+        self.population_keys = Late::new(population_keys);
+        self.protocol_population_types = Late::new(protocol_population_types);
+        self.declaration_keys = Late::new(declaration_keys);
+        self.object_nodes = Late::new(object_nodes);
+        self.model_selections = Late::new(model_selections);
+        self.model_roots = Late::new(model_roots);
+        self.model_root_locations = Late::new(model_root_locations);
+        self.site_spans = Late::new(site_spans);
+        self.type_spans = Late::new(type_spans);
     }
 }

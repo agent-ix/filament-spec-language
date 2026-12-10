@@ -26,6 +26,7 @@
 pub use crate::proof_result::RecordingObservationStorage;
 pub mod accounting;
 pub mod engine;
+pub(crate) mod front_end_values;
 
 /// Why a value-validity evaluation stopped.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -43,6 +44,7 @@ pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
 mod recording;
 mod recording_header;
 mod schema;
+pub(crate) mod spine_stage;
 mod unspelled;
 pub(crate) use recording::{is_recording_result_entry, is_recording_result_member};
 pub use recording::{
@@ -79,7 +81,7 @@ pub use counterexample::{
     WitnessDeclarations,
 };
 
-use crate::hybrid::{BoundDimension, SolverHorizon};
+use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon};
 pub use crate::spine::{read_outcome_diagnostics, OutcomeDiagnosticRead};
 use filament_exact::{CancelCause, Integer, NodeKey};
 use filament_semantic_value::catalog::Category;
@@ -96,8 +98,9 @@ use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::certificate::{CertificateLocus, CertificateRule};
-use crate::model_check::settle::ResultLabel;
 use crate::model_check::state_graph::WitnessSource;
+use crate::outcome::spine_stage::SpineStage;
+use crate::proof_result::verdict_label::ResultLabel;
 use crate::proof_result::{
     Certification, CrossCheck, CrossCheckVerdict, DeclineCode, IncompleteCause, InconclusiveCause,
     InstanceBound, ProofBasis, ReportedInconclusiveCause, SettlementBasis, StaleIdentity,
@@ -105,14 +108,16 @@ use crate::proof_result::{
     PROOF_NOT_CERTIFIED_KIND,
 };
 use crate::result::{DisagreementCause, ReplayResult};
+use crate::shared_wire::bound::verdict::Decision;
 use crate::shared_wire::{LocatedReason, StateLocus, TransitionIdentity};
 use crate::spine::kernel_undefined_reason;
 use crate::spine::{
     classify_clause_run, item_record, CallIncomplete, CallOutcome, CallRefusal, CheckedUnit,
     ClauseDisposition, ClauseRunReport, CompileRefusal, EmittedUnit, FrontEndFailure,
-    ParsedUnitSource, ReasonWire, RunRefusal, SpineStage, TemporalUndefinedCause, TemporalVerdict,
+    ParsedUnitSource, ReasonWire, RunRefusal, TemporalUndefinedCause, TemporalVerdict,
 };
-use crate::statistical::{self, Decision, StatisticalVerdict};
+use crate::statistical::verdict::StatisticalVerdict;
+use crate::statistical::{self};
 use crate::ReplayRefusal;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::temporal::UndefinedCause;
@@ -300,7 +305,13 @@ pub enum ClauseRunNotAnItem {
     Category(Category),
     /// The run's clause-run record could not be written.
     #[error("the clause-run record could not be written: {0}")]
-    Record(#[from] crate::spine::NativeRunResultError),
+    Record(#[source] Box<crate::spine::NativeRunResultError>),
+}
+
+impl From<crate::spine::NativeRunResultError> for ClauseRunNotAnItem {
+    fn from(error: crate::spine::NativeRunResultError) -> Self {
+        Self::Record(Box::new(error))
+    }
 }
 
 /// Why an `analyze` or `prove` record is not an outcome item (FR-286).
@@ -1663,6 +1674,7 @@ pub struct RecordingDocumentDiagnosticStorage {
     cell: std::sync::Arc<std::sync::OnceLock<Vec<OutcomeDiagnostic>>>,
 }
 impl RecordingDocumentDiagnosticStorage {
+    /// Reserve bounded storage for a document diagnostic before native work begins.
     #[implements("FR-895-AC-58", "FR-990-AC-20")]
     pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -1761,6 +1773,8 @@ impl RecordingDocumentDiagnosticStorage {
             cell: std::sync::Arc::new(std::sync::OnceLock::new()),
         })
     }
+    /// Finalize the diagnostic against its document or selection path.
+    /// Returns `None` when the diagnostic lacks a usable pointer or exceeds the reserved capacity.
     #[implements("FR-990-AC-20")]
     pub fn finish(
         mut self,
@@ -2104,7 +2118,7 @@ impl<D> OutcomeItem<D> {
     /// nothing and supplies no diagnostic completion or provenance authority.
     ///
     /// # Errors
-    /// The converter returns the original diagnostic field and failure by move.
+    /// The converter returns the original diagnostic field and failure in a boxed tuple.
     #[implements("FR-226-AC-6", "FR-226-AC-16")]
     #[allow(
         clippy::result_large_err,
@@ -2112,7 +2126,7 @@ impl<D> OutcomeItem<D> {
     )]
     pub fn try_map_load_buffering_diagnostics<E, F>(
         self,
-        convert: impl FnOnce(Option<D>) -> Result<Option<E>, (Option<D>, F)>,
+        convert: impl FnOnce(Option<D>) -> Result<Option<E>, Box<(Option<D>, F)>>,
     ) -> Result<OutcomeItem<E>, (Self, F)> {
         let Self {
             request_index,
@@ -2179,41 +2193,44 @@ impl<D> OutcomeItem<D> {
                 shared_recording_output,
                 category,
             }),
-            Err((load_buffering_diagnostics, original)) => Err((
-                Self {
-                    request_index,
-                    record,
-                    result,
-                    label,
-                    cause,
-                    diagnostic,
-                    diagnostics,
-                    basis,
-                    certification,
-                    cross_check,
-                    accounting,
-                    load_buffering_diagnostics,
-                    measured,
-                    verdict,
-                    notes,
-                    limit_reached,
-                    position,
-                    counterexample,
-                    decisive,
-                    witness,
-                    evidence,
-                    certificate_document,
-                    instance,
-                    count,
-                    min_count,
-                    clause,
-                    axes,
-                    protocol_conformance,
-                    shared_recording_output,
-                    category,
-                },
-                original,
-            )),
+            Err(original) => {
+                let (load_buffering_diagnostics, original) = *original;
+                Err((
+                    Self {
+                        request_index,
+                        record,
+                        result,
+                        label,
+                        cause,
+                        diagnostic,
+                        diagnostics,
+                        basis,
+                        certification,
+                        cross_check,
+                        accounting,
+                        load_buffering_diagnostics,
+                        measured,
+                        verdict,
+                        notes,
+                        limit_reached,
+                        position,
+                        counterexample,
+                        decisive,
+                        witness,
+                        evidence,
+                        certificate_document,
+                        instance,
+                        count,
+                        min_count,
+                        clause,
+                        axes,
+                        protocol_conformance,
+                        shared_recording_output,
+                        category,
+                    },
+                    original,
+                ))
+            }
         }
     }
 
@@ -2290,6 +2307,7 @@ pub struct RecordingFailureStorage {
 }
 
 #[derive(Debug)]
+/// Pre-funded fields used to build one recording result header.
 pub struct RecordingHeaderStorage {
     backend: String,
     detail: RecordingHeaderDetail,
@@ -2358,6 +2376,7 @@ impl RecordingHeaderStorage {
         true
     }
 
+    /// Set a known header field to text that fits its reserved buffer.
     #[implements("FR-621-AC-42")]
     pub fn set_str(&mut self, field: &str, value: &str) -> bool {
         let Some(position) = Self::FIELDS.iter().position(|name| *name == field) else {
@@ -2409,6 +2428,7 @@ impl RecordingHeaderStorage {
         self.set_primitive(field, RecordingHeaderScalar::Static(value))
     }
 
+    /// Set a known header field to the decimal spelling of a `u128` value.
     #[implements("FR-621-AC-42")]
     pub fn set_u128(&mut self, field: &str, value: u128) -> bool {
         use std::fmt::Write;
@@ -2589,6 +2609,7 @@ impl RecordingHeaderStorage {
         Some(item)
     }
 
+    /// Set a known header field to an unsigned numeric value.
     #[implements("FR-621-AC-42")]
     pub fn set_numeric(&mut self, field: &str, value: u128) -> bool {
         self.set_primitive(field, RecordingHeaderScalar::Unsigned(value))
@@ -2946,6 +2967,7 @@ impl RecordingFailureStorage {
         true
     }
 
+    /// Borrow each pending item's header with its original request index.
     #[implements("FR-621-AC-42")]
     pub fn headers_mut(
         &mut self,
@@ -2982,6 +3004,8 @@ impl RecordingFailureStorage {
         Some(self.items)
     }
 
+    /// Retain a matching original partial terminal and its accounting result.
+    /// Returns `false` if the prepared item cannot accept the record.
     #[implements("FR-621-AC-42")]
     pub fn retain_original_partial_record(
         &mut self,
@@ -3067,6 +3091,7 @@ impl RecordingDiagnostic {
             .get()
             .expect("only finalized private diagnostic storage is published")
     }
+    /// Return the catalog code and cause stored in this diagnostic.
     pub fn catalog(&self) -> filament_semantic_value::catalog::CatalogCode {
         filament_semantic_value::catalog::CatalogCode::new(self.item().code, self.item().cause)
     }
@@ -3109,6 +3134,7 @@ pub struct RecordingDiagnosticStorage {
     cell: std::sync::Arc<std::sync::OnceLock<ItemDiagnostic>>,
 }
 impl RecordingDiagnosticStorage {
+    /// Reserve storage for one item's recording diagnostic before native work begins.
     #[implements("FR-895-AC-58", "FR-990-AC-20")]
     pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -3146,9 +3172,11 @@ impl RecordingDiagnosticStorage {
             cell: std::sync::Arc::new(std::sync::OnceLock::new()),
         })
     }
+    /// Borrow the pre-funded header fields before finalizing the diagnostic.
     pub fn header_mut(&mut self) -> &mut RecordingHeaderStorage {
         &mut self.header
     }
+    /// Take the backend identifier recorded in the header, if one was set.
     pub fn take_backend(&mut self) -> Option<fsl_foundation::BackendId> {
         if self.header.backend.is_empty() {
             return None;
@@ -3157,6 +3185,7 @@ impl RecordingDiagnosticStorage {
             &mut self.header.backend,
         )))
     }
+    /// Finalize the recording diagnostic with its catalog classification.
     #[implements("FR-990-AC-20")]
     pub fn finish(
         self,
@@ -3220,6 +3249,8 @@ pub struct SharedRecordingOutput {
     withheld: bool,
 }
 impl SharedRecordingOutput {
+    /// Create a shared view when `output` contains only raw recording rows.
+    /// Returns `None` when the recording rows are absent or supplemental output is already present.
     #[implements("FR-621-AC-42")]
     pub fn try_new(output: std::sync::Arc<ProtocolConformanceOutput>) -> Option<Self> {
         if output.recording.is_none()
@@ -3244,6 +3275,7 @@ impl SharedRecordingOutput {
     pub fn output(&self) -> &ProtocolConformanceOutput {
         &self.raw
     }
+    /// Borrow the shared handle to the unchanged raw conformance output.
     #[implements("FR-621-AC-42")]
     pub fn raw_handle(&self) -> &std::sync::Arc<ProtocolConformanceOutput> {
         &self.raw
@@ -3286,6 +3318,7 @@ impl SharedRecordingOutput {
             }
         })
     }
+    /// Return a view containing the raw output without supplemental metadata.
     #[implements("FR-621-AC-42")]
     pub fn raw_only(&self) -> Self {
         Self {
@@ -3296,22 +3329,27 @@ impl SharedRecordingOutput {
             withheld: false,
         }
     }
+    /// Mark this view as withholding proof claims.
     #[implements("FR-1052-AC-9")]
     pub fn withhold_proofs(&mut self) {
         self.withheld = true;
     }
+    /// Borrow the optional global conformance summary.
     #[implements("FR-990-AC-19")]
     pub fn global(&self) -> Option<&ConformanceGlobalOutput> {
         self.global.as_deref()
     }
+    /// Borrow the optional per-instance recovery summaries.
     #[implements("FR-990-AC-19")]
     pub fn summaries(&self) -> Option<&[ConformanceInstanceRecoveryOutput]> {
         self.summaries.as_deref().map(Vec::as_slice)
     }
+    /// Return whether proof claims are withheld from this view.
     #[implements("FR-1052-AC-9")]
     pub fn proofs_withheld(&self) -> bool {
         self.withheld
     }
+    /// Return the global label after applying the proof-withholding policy.
     #[implements("FR-1052-AC-9")]
     pub fn global_label(&self) -> Option<&str> {
         self.global.as_deref().map(|global| {
@@ -3322,6 +3360,7 @@ impl SharedRecordingOutput {
             }
         })
     }
+    /// Return the global basis, using `unsettled` when a proved result is withheld.
     #[implements("FR-1052-AC-9")]
     pub fn global_basis(&self) -> Option<&str> {
         self.global.as_deref().map(|global| {
@@ -3332,12 +3371,14 @@ impl SharedRecordingOutput {
             }
         })
     }
+    /// Return global completion status after applying the proof-withholding policy.
     #[implements("FR-1052-AC-9")]
     pub fn global_complete(&self) -> Option<bool> {
         self.global
             .as_deref()
             .map(|global| global.complete && !(self.withheld && global.label == "proved"))
     }
+    /// Return the global cause, substituting the withheld-proof cause when needed.
     #[implements("FR-1052-AC-9")]
     pub fn global_cause(&self) -> Option<&str> {
         self.global.as_deref().and_then(|global| {
@@ -4850,10 +4891,10 @@ impl OutcomeItem {
         match self.try_map_load_buffering_diagnostics(|_| {
             Ok::<
                 _,
-                (
+                Box<(
                     Option<crate::RecordedDiagnosticStream>,
                     core::convert::Infallible,
-                ),
+                )>,
             >(record.load_buffering_diagnostics())
         }) {
             Ok(item) => item,
@@ -4872,10 +4913,10 @@ impl OutcomeItem {
         let mut item = match borrowed.try_map_load_buffering_diagnostics(|_| {
             Ok::<
                 _,
-                (
+                Box<(
                     Option<&crate::RecordedDiagnosticStream>,
                     core::convert::Infallible,
-                ),
+                )>,
             >(None::<crate::RecordedDiagnosticStream>)
         }) {
             Ok(item) => item,
@@ -5298,14 +5339,18 @@ fn rational_wire(value: &filament_exact::Rational) -> serde_json::Value {
     crate::shared_wire::RationalObject::value(value)
 }
 
-fn statistical_method_wire(method: statistical::StatisticalMethod) -> serde_json::Value {
+fn statistical_method_wire(
+    method: crate::statistical::claim::StatisticalMethod,
+) -> serde_json::Value {
     match method {
-        statistical::StatisticalMethod::Okamoto => serde_json::json!({"type": "okamoto"}),
-        statistical::StatisticalMethod::Sprt => serde_json::json!({"type": "sprt"}),
-        statistical::StatisticalMethod::ClopperPearson => {
+        crate::statistical::claim::StatisticalMethod::Okamoto => {
+            serde_json::json!({"type": "okamoto"})
+        }
+        crate::statistical::claim::StatisticalMethod::Sprt => serde_json::json!({"type": "sprt"}),
+        crate::statistical::claim::StatisticalMethod::ClopperPearson => {
             serde_json::json!({"type": "clopper-pearson"})
         }
-        statistical::StatisticalMethod::Regenerative { min_cycles } => {
+        crate::statistical::claim::StatisticalMethod::Regenerative { min_cycles } => {
             serde_json::json!({"type": "regenerative", "min_cycles": min_cycles})
         }
     }
@@ -5334,35 +5379,37 @@ fn statistical_decision_wire(
 #[implements("FSpec-FR-410-AC-7")]
 fn statistical_estimate_wire(
     estimate: Option<&filament_exact::Rational>,
-    quantile: Option<&statistical::MeasureValue>,
+    quantile: Option<&crate::statistical::claim::MeasureValue>,
 ) -> Option<serde_json::Value> {
     let mut value = serde_json::Map::new();
     value.insert("value".to_owned(), rational_wire(estimate?));
     match quantile {
-        Some(statistical::MeasureValue::Value(quantile)) => {
+        Some(crate::statistical::claim::MeasureValue::Value(quantile)) => {
             value.insert(
                 "quantile".to_owned(),
                 serde_json::json!({"value": rational_wire(quantile)}),
             );
         }
-        Some(statistical::MeasureValue::Censored {
+        Some(crate::statistical::claim::MeasureValue::Censored {
             horizon: Some(horizon),
         }) => {
             let horizon = match horizon {
-                statistical::MeasureHorizon::Steps(value) => serde_json::json!({
+                crate::statistical::claim::MeasureHorizon::Steps(value) => serde_json::json!({
                     "value": {"numerator": value.to_string(), "denominator": "1"}
                 }),
-                statistical::MeasureHorizon::Time { value, unit } => serde_json::json!({
-                    "value": rational_wire(value),
-                    "unit": unit,
-                }),
+                crate::statistical::claim::MeasureHorizon::Time { value, unit } => {
+                    serde_json::json!({
+                        "value": rational_wire(value),
+                        "unit": unit,
+                    })
+                }
             };
             value.insert(
                 "quantile".to_owned(),
                 serde_json::json!({"type": "censored", "horizon": horizon}),
             );
         }
-        Some(statistical::MeasureValue::Censored { horizon: None }) | None => {}
+        Some(crate::statistical::claim::MeasureValue::Censored { horizon: None }) | None => {}
     }
     Some(serde_json::Value::Object(value))
 }
@@ -5423,7 +5470,12 @@ fn witnesses_beyond_limit(verdict: &StatisticalVerdict) -> Option<WitnessesBeyon
     let kept = verdict
         .witnesses
         .iter()
-        .filter(|witness| !matches!(&witness.value, statistical::WitnessValue::Undefined(_)))
+        .filter(|witness| {
+            !matches!(
+                &witness.value,
+                crate::statistical::verdict::WitnessValue::Undefined(_)
+            )
+        })
         .count();
     let kept = u64::try_from(kept).unwrap_or(u64::MAX);
     (verdict.witnesses_found > kept).then(|| WitnessesBeyondLimit {
@@ -5501,7 +5553,9 @@ pub fn statistical_verdict_wire(
             }
             None if test.undefined.is_some()
                 || test.decision
-                    == Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor) => {}
+                    == Decision::Undecided(
+                        crate::shared_wire::bound::verdict::UndecidedCause::UndecidedSuccessor,
+                    ) => {}
             None => return Err(CounterexampleWireError::Unspelled("test estimate")),
         }
         if let Some(interval) = statistical_interval_wire(test.interval.as_ref()) {
@@ -5583,7 +5637,9 @@ pub fn statistical_verdict_wire(
         Some(estimate) => value["estimate"] = estimate,
         None if rejection.is_some()
             || verdict.decision
-                == Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor) => {}
+                == Decision::Undecided(
+                    crate::shared_wire::bound::verdict::UndecidedCause::UndecidedSuccessor,
+                ) => {}
         None => return Err(CounterexampleWireError::Unspelled("verdict estimate")),
     }
     if let Some(interval) = statistical_interval_wire(verdict.interval.as_ref()) {
@@ -6600,8 +6656,8 @@ struct ParseUsage {
     used: String,
 }
 
-impl From<&crate::spine::ParseReport> for ParsedOutcome {
-    fn from(report: &crate::spine::ParseReport) -> Self {
+impl From<&crate::outcome::front_end_values::ParseReport> for ParsedOutcome {
+    fn from(report: &crate::outcome::front_end_values::ParseReport) -> Self {
         let count = |value: usize| value.to_string();
         Self {
             kind: "parsed",
@@ -6986,8 +7042,8 @@ impl OutcomeDocumentRead {
     #[implements("FR-621-AC-38")]
     pub fn validate_accounting_references(
         &self,
-        own: &fsl_semantics::check::wire_id::WireGraph,
-        dependencies: &BTreeMap<String, fsl_semantics::check::wire_id::WireGraph>,
+        own: &fsl_package::wire_id::WireGraph,
+        dependencies: &BTreeMap<String, fsl_package::wire_id::WireGraph>,
     ) -> Result<(), OutcomeReadError> {
         for (position, accounting) in self.accounting.iter().enumerate() {
             let Some(accounting) = accounting else {
@@ -7610,10 +7666,10 @@ impl OutcomeDocument {
     /// or an internal fault. It carries no items.
     #[cfg(feature = "filament-extraction")]
     pub fn from_native_fence_failure(
-        failure: &StageFailure<crate::spine::FenceCheckCause>,
+        failure: &StageFailure<crate::outcome::front_end_values::FenceCheckCause>,
     ) -> Self {
-        let refused = |cause: &crate::spine::FenceCheckCause| {
-            let crate::spine::FenceCheckCause::Extraction(diagnostic) = cause;
+        let refused = |cause: &crate::outcome::front_end_values::FenceCheckCause| {
+            let crate::outcome::front_end_values::FenceCheckCause::Extraction(diagnostic) = cause;
             Self::new(Operation::Check, None, cause.code().category()).with_diagnostics(vec![
                 OutcomeDiagnostic::new(None, cause.code().as_str(), None, diagnostic.to_string()),
             ])
@@ -7937,7 +7993,7 @@ impl OutcomeDocument {
     pub fn from_parse(result: &Result<Staged<ParsedUnitSource>, FrontEndFailure>) -> Self {
         match result {
             Ok(staged) => {
-                let parsed = crate::spine::ParseReport {
+                let parsed = crate::outcome::front_end_values::ParseReport {
                     source: staged.value().source().reference().clone(),
                     path: staged.value().source().path().to_owned(),
                     bytes: staged.value().source().text().len(),
@@ -8258,24 +8314,25 @@ impl OutcomeDocument {
                 .native_allocation_requested()
                 .map(|requested| native_allocation_details(requested, None)),
             ReplayRefusal::RefinementSubject(refusal) => match refusal.as_ref() {
-                crate::ProtocolSystemsRefusal::Package(
+                crate::ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
                     fsl_eval::simulation::model::PendingPackageForm::World(
                         fsl_package::BareSelectionFailure::NativeJoin(failure),
                     )
                     | fsl_eval::simulation::model::PendingPackageForm::Reward(
                         fsl_package::BareSelectionFailure::NativeJoin(failure),
-                    ),
-                ) => failure
-                    .limit()
-                    .and_then(|limit| limit.catalog_fields())
-                    .map(|fields| {
-                        fields
-                            .into_iter()
-                            .map(|(name, value)| {
-                                (name.to_owned(), serde_json::Value::String(value))
-                            })
-                            .collect()
-                    }),
+                    ) => failure
+                        .limit()
+                        .and_then(|limit| limit.catalog_fields())
+                        .map(|fields| {
+                            fields
+                                .into_iter()
+                                .map(|(name, value)| {
+                                    (name.to_owned(), serde_json::Value::String(value))
+                                })
+                                .collect()
+                        }),
+                    _ => None,
+                },
                 _ => None,
             },
             ReplayRefusal::Admission(
@@ -8757,7 +8814,7 @@ mod tests {
     #[trace("FR-621-AC-38")]
     fn accounting_references_resolve_in_the_named_dependency_graph() {
         use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
-        use fsl_semantics::check::wire_id::WireGraph;
+        use fsl_package::wire_id::WireGraph;
 
         let constraint = CheckedNodeId {
             package: "dep".into(),
@@ -12780,228 +12837,4 @@ pub fn native_allocation_details(
 }
 
 #[cfg(test)]
-mod shared_recording_publication_tests {
-    use super::*;
-    use ix_trace_rs::trace;
-    use serde_json::json;
-    use std::sync::Arc;
-
-    // These are existing wire-owner values for representation checks. They
-    // establish no native coverage, provenance or summary eligibility.
-    fn raw() -> Arc<ProtocolConformanceOutput> {
-        Arc::new(ProtocolConformanceOutput {
-            obligations: vec![ConformanceObligationOutput {
-                obligation: json!({"kind":"compensation","node":"Pay::Refund"}),
-                verdict: "satisfied".into(),
-                cause: None,
-                basis: "observed".into(),
-                witness: Some(json!([1, 4, 5])),
-                attempt_outcomes: Some(vec![ConformanceAttemptOutcomeOutput {
-                    observation: 4,
-                    outcome: "successful".into(),
-                }]),
-                violations: vec![],
-                awaiting: vec![],
-            }],
-            closure: ConformanceClosureOutput {
-                state: "open".into(),
-                premises: vec![],
-                producer: "recording".into(),
-            },
-            global: None,
-            instance_recovery: None,
-            max_messages: None,
-            projections: None,
-            recording: Some(ConformanceRecordingIdentity {
-                authority: "test".into(),
-                identity: "recording".into(),
-            }),
-            replay: None,
-            prefixes: None,
-        })
-    }
-
-    fn summaries() -> Arc<Vec<ConformanceInstanceRecoveryOutput>> {
-        Arc::new(vec![ConformanceInstanceRecoveryOutput {
-            instance: fsl_foundation::WorkflowInstanceKey::try_new(
-                "test/runtime".into(),
-                vec![0, 255, 128],
-            )
-            .unwrap(),
-            outcome: ConformanceRecoveryOutcome::Recovered,
-        }])
-    }
-
-    #[test]
-    #[trace("FR-990-AC-19", "FR-1052-AC-9")]
-    fn shared_prefix_publication_borrows_original_rows_and_matches_ordinary_proof_policy() {
-        let raw_output = raw();
-        let summaries = summaries();
-        let terminal = TerminalRecord::proved(
-            RequestIndex::new(0),
-            fsl_foundation::BackendId::new("test"),
-            1,
-        );
-        let prefix = SharedConformancePrefixOutput::from_terminal(
-            6,
-            Arc::clone(&raw_output),
-            &terminal,
-            None,
-            None,
-            Some(Arc::clone(&summaries)),
-        )
-        .unwrap();
-        assert!(Arc::ptr_eq(&prefix.raw, &raw_output));
-        assert!(Arc::ptr_eq(prefix.summaries.as_ref().unwrap(), &summaries));
-        let ordinary_prefix = ConformancePrefixOutput {
-            observations: 6,
-            label: "proved".into(),
-            obligations: raw_output.obligations.clone(),
-            cause: None,
-            diagnostic: None,
-            instance_recovery: Some(summaries.as_ref().clone()),
-        };
-        assert_eq!(
-            serde_json::to_value(&prefix).unwrap(),
-            serde_json::to_value(&ordinary_prefix).unwrap()
-        );
-        let global = ConformanceGlobalOutput {
-            label: "proved".into(),
-            basis: "closed-scope".into(),
-            complete: true,
-            cause: None,
-        };
-        let mut shared = SharedRecordingOutput::try_new(Arc::clone(&raw_output))
-            .unwrap()
-            .with_complete_metadata(Arc::new(global.clone()), Arc::clone(&summaries))
-            .with_prefixes(Arc::new(vec![prefix]));
-        assert!(std::ptr::eq(
-            shared.prefixes().unwrap()[0].output(),
-            raw_output.as_ref()
-        ));
-        let mut ordinary = Arc::try_unwrap(raw()).expect("the ordinary fixture owns its rows");
-        ordinary.global = Some(global);
-        ordinary.instance_recovery = Some(summaries.as_ref().clone());
-        ordinary.prefixes = Some(vec![ordinary_prefix]);
-        assert_eq!(
-            serde_json::to_value(&shared).unwrap(),
-            serde_json::to_value(&ordinary).unwrap()
-        );
-        shared.withhold_proofs();
-        ordinary.withhold_proofs();
-        assert_eq!(
-            serde_json::to_value(&shared).unwrap(),
-            serde_json::to_value(&ordinary).unwrap()
-        );
-        assert_eq!(shared.global_label(), Some("inconclusive"));
-        assert_eq!(shared.global_basis(), Some("unsettled"));
-        assert_eq!(shared.global_complete(), Some(false));
-        assert_eq!(shared.global_cause(), Some(PROOF_NOT_CERTIFIED_KIND));
-        assert_eq!(
-            serde_json::to_value(shared.raw_only()).unwrap(),
-            serde_json::to_value(raw_output.as_ref()).unwrap()
-        );
-    }
-
-    #[test]
-    #[trace("FR-990-AC-19")]
-    fn shared_prefix_uses_original_disposition_and_rejects_contradictory_summary_metadata() {
-        let raw = raw();
-        let catalog = filament_semantic_value::catalog::CatalogCode::new(
-            "invalid_runtime_input",
-            "invalid-value",
-        );
-        let detail = json!({"member":"recording.lifecycle"})
-            .as_object()
-            .unwrap()
-            .clone();
-        let terminal = TerminalRecord::disposition_invalid_request(
-            RequestIndex::new(0),
-            catalog,
-            detail.clone(),
-        );
-        let diagnostic = ItemDiagnostic {
-            code: catalog.code(),
-            cause: catalog.cause(),
-            detail: ItemDiagnosticDetail::Ordinary(detail),
-        };
-        let prefix = SharedConformancePrefixOutput::from_terminal(
-            3,
-            Arc::clone(&raw),
-            &terminal,
-            Some(Box::new(ItemCause::kind(
-                crate::proof_result::ProofRefusalCause::InvalidInput.as_str(),
-            ))),
-            Some(diagnostic.clone()),
-            None,
-        )
-        .unwrap();
-        let wire = serde_json::to_value(&prefix).unwrap();
-        assert!(wire.get("label").is_none());
-        assert!(wire.get("cause").is_none());
-        assert!(wire.get("instance_recovery").is_none());
-        assert_eq!(
-            wire["diagnostic"],
-            serde_json::to_value(&diagnostic).unwrap()
-        );
-        assert_eq!(
-            wire["obligations"],
-            serde_json::to_value(&raw.obligations).unwrap()
-        );
-        assert!(SharedConformancePrefixOutput::from_terminal(
-            3,
-            raw,
-            &terminal,
-            None,
-            Some(diagnostic),
-            Some(summaries())
-        )
-        .is_none());
-
-        let catalog = filament_semantic_value::catalog::CatalogCode::new(
-            "invalid_runtime_input",
-            "missing-member",
-        );
-        let terminal = TerminalRecord::declined_with(
-            RequestIndex::new(0),
-            fsl_foundation::BackendId::new("test"),
-            crate::proof_result::ProofRefusalCause::IncompleteInput,
-            crate::proof_result::DeclineCode::Fsl(Code::InvalidRuntimeInput),
-            catalog,
-        );
-        let cause = Box::new(ItemCause {
-            code: Some(Code::InvalidRuntimeInput.as_str().to_owned()),
-            ..ItemCause::kind(crate::proof_result::ProofRefusalCause::IncompleteInput.as_str())
-        });
-        let diagnostic = ItemDiagnostic {
-            code: catalog.code(),
-            cause: catalog.cause(),
-            detail: ItemDiagnosticDetail::Ordinary(serde_json::Map::new()),
-        };
-        let expected_cause = serde_json::to_value(&cause).unwrap();
-        let expected_diagnostic = serde_json::to_value(&diagnostic).unwrap();
-        let prefix = SharedConformancePrefixOutput::from_terminal(
-            2,
-            self::raw(),
-            &terminal,
-            Some(cause),
-            Some(diagnostic),
-            None,
-        )
-        .unwrap();
-        let wire = serde_json::to_value(prefix).unwrap();
-        assert_eq!(wire["label"], "declined");
-        assert_eq!(wire["cause"], expected_cause);
-        assert_eq!(wire["diagnostic"], expected_diagnostic);
-        assert!(wire.get("instance_recovery").is_none());
-        assert!(SharedConformancePrefixOutput::from_terminal(
-            2,
-            self::raw(),
-            &terminal,
-            None,
-            None,
-            Some(summaries()),
-        )
-        .is_none());
-    }
-}
+mod shared_recording_publication_tests;

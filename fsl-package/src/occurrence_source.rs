@@ -112,7 +112,7 @@ pub enum UseSourceRefusal {
     Native(#[from] NativeRowError),
     /// The existing structural-key owner refused materialization.
     #[error(transparent)]
-    Key(#[from] fsl_semantics::check::wire_id::StructuralKeyMaterializationError),
+    Key(#[from] crate::wire_id::StructuralKeyMaterializationError),
     /// Setup failed before IR exposed its successfully paid prefix.
     #[error("consuming-use reconstruction accounting is unavailable ({followup})")]
     SetupAccountingUnavailable {
@@ -125,7 +125,7 @@ impl UseSourceRefusal {
     /// Stable cause spelling without allocating a diagnostic envelope.
     #[implements("FR-531-AC-69")]
     pub fn catalog_cause(&self) -> &'static str {
-        use fsl_semantics::check::wire_id::StructuralKeyMaterializationError as Key;
+        use crate::wire_id::StructuralKeyMaterializationError as Key;
         match self {
             Self::Source(OccurrenceSourceRefusal::Use(
                 filament_contract_model::CheckedUseLocationReadError::NativeBudgetDenied {
@@ -156,8 +156,8 @@ impl UseSourceRefusal {
     /// The stable existing catalog family of the untouched owner refusal.
     #[implements("FR-531-AC-69")]
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+        use crate::wire_id::StructuralKeyMaterializationError as Key;
         use fsl_foundation::Code;
-        use fsl_semantics::check::wire_id::StructuralKeyMaterializationError as Key;
         let (code, cause) = match self {
             Self::Source(OccurrenceSourceRefusal::Use(
                 filament_contract_model::CheckedUseLocationReadError::NativeBudgetDenied {
@@ -256,7 +256,7 @@ pub(crate) fn admitted_use_rows<'p>(
 pub(crate) fn source_from_use_row(
     package: &CheckedPackageV2,
     row: &filament_contract_model::CheckedUseSemanticLocation,
-    keys: &mut fsl_semantics::check::wire_id::StructuralKeys,
+    keys: &mut crate::wire_id::StructuralKeys,
     budget: &mut NativeJoinBudget,
 ) -> Result<OccurrenceSource, UseSourceRefusal> {
     let locus = native_row::start(budget, "consuming_use_source")?;
@@ -268,7 +268,7 @@ pub(crate) fn source_from_use_row(
     native_row::text(budget, locus, role)?;
     native_row::text(budget, locus, &row.region.source.authority)?;
     native_row::text(budget, locus, &row.region.source.identity)?;
-    let region = crate::checked_v2::source_region(&row.region)
+    let region = crate::read::source_region(&row.region)
         .map_err(|_| OccurrenceSourceRefusal::MissingRegion)?;
     Ok(OccurrenceSource {
         occurrence: OccurrenceKey::new(node, Origin::new(Role::new(role), row.occurrence.ordinal)),
@@ -300,7 +300,7 @@ pub(crate) fn use_source(
     source_from_use_row(
         package,
         row,
-        &mut fsl_semantics::check::wire_id::StructuralKeys::default(),
+        &mut crate::wire_id::StructuralKeys::default(),
         budget,
     )
 }
@@ -502,7 +502,7 @@ fn source_for_key<W: SourceWork>(
         work.text(&region.source.authority)?;
         work.text(&region.source.identity)?;
         regions.push(
-            crate::checked_v2::source_region(region)
+            crate::read::source_region(region)
                 .map_err(|_| OccurrenceSourceRefusal::MissingRegion)?,
         );
     }
@@ -553,7 +553,7 @@ pub(crate) fn occurrence_key(
         .structural_key(application)
         .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
     Ok(OccurrenceKey::new(
-        fsl_semantics::check::wire_id::structural_key(structural)
+        crate::wire_id::structural_key(structural)
             .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?,
         Origin::new(Role::new(occurrence.role.as_wire()), occurrence.ordinal),
     ))
@@ -612,7 +612,7 @@ mod tests {
         .unwrap();
         let package = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,

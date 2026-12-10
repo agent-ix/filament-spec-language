@@ -28,6 +28,12 @@ use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use filament_semantic_value::temporal::StateClauseKind;
 
+/// Whether FSpec FR-402's slot decoder, which is contract-ir's, accepts
+/// `name` as a slot parameter.
+pub fn is_slot_parameter_name(name: &str) -> bool {
+    filament_contract_model::is_slot_parameter_name(name)
+}
+
 /// The accepted `ClauseBinding.execution_point` (FSpec FR-322-AC-131) as the
 /// IR's closed four-variant [`ExecutionPoint`], which the IR owns: this
 /// wrapper adds only the `Hash` the IR type lacks, over the variant and its
@@ -48,6 +54,49 @@ impl AcceptedPoint {
     pub fn point(&self) -> &ExecutionPoint {
         &self.0
     }
+
+    /// The point's variant and anchor name.
+    pub fn view(&self) -> PointView<'_> {
+        match &self.0 {
+            ExecutionPoint::Initialization { name } => PointView::Initialization(name.as_str()),
+            ExecutionPoint::Handler { name } => PointView::Handler(name.as_str()),
+            ExecutionPoint::Pre { operation } => PointView::Pre(operation.as_str()),
+            ExecutionPoint::Post { operation } => PointView::Post(operation.as_str()),
+        }
+    }
+
+    /// The accepted point `view` names, or `None` when its name is no anchor
+    /// name.
+    pub fn from_view(view: PointView<'_>) -> Option<Self> {
+        let name = |text: &str| {
+            filament_contract_model::AnchorName::new(text)
+                .ok()
+                .map(filament_contract_model::ExecutionPointName::from)
+        };
+        Some(Self(match view {
+            PointView::Initialization(text) => ExecutionPoint::Initialization { name: name(text)? },
+            PointView::Handler(text) => ExecutionPoint::Handler { name: name(text)? },
+            PointView::Pre(text) => ExecutionPoint::Pre {
+                operation: name(text)?,
+            },
+            PointView::Post(text) => ExecutionPoint::Post {
+                operation: name(text)?,
+            },
+        }))
+    }
+}
+
+/// An [`AcceptedPoint`] as a reader of its variant and anchor name sees it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PointView<'a> {
+    /// An initialization's name.
+    Initialization(&'a str),
+    /// A handler's name.
+    Handler(&'a str),
+    /// The operation a precondition point names.
+    Pre(&'a str),
+    /// The operation a postcondition point names.
+    Post(&'a str),
 }
 
 impl std::hash::Hash for AcceptedPoint {

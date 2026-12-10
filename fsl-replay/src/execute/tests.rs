@@ -1220,9 +1220,13 @@ fn tc_759_the_emitted_provision_recompiles_to_the_same_package() {
     )
     .expect("the unit checks")
     .into_value();
-    let emitted = crate::spine::package(&checked, crate::spine::PackageEmissionLimits::default(), &cancel)
-        .expect("the unit emits")
-        .into_value();
+    let emitted = crate::spine::package(
+        &checked,
+        crate::spine::PackageEmissionLimits::default(),
+        &cancel,
+    )
+    .expect("the unit emits")
+    .into_value();
 
     let provision: Vec<_> = emitted
         .sources()
@@ -2624,7 +2628,10 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
     let objects = ObjectEnvironment::default()
         .with_population(binding)
         .unwrap()
-        .with_population_completeness(std::collections::BTreeMap::from([(population.node, true)]));
+        .with_population_completeness(std::collections::BTreeMap::from([(
+            fsl_semantics::model::key::PopulationKey::decode(population.node),
+            true,
+        )]));
     let span = fsl_foundation::Span { start: 0, end: 0 };
     let source = Expression::size(
         Expression::all_instances(

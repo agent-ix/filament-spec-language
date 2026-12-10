@@ -67,7 +67,7 @@ fn wire(package: &CheckedPackage) -> Value {
     assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
     let mut wire: Value =
         serde_json::from_slice(emission.package().bytes()).expect("the emitted JSON parses");
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
+    fsl_package::wire_id::resolve_operand_slots(&mut wire)
         .expect("every operand slot names its emitted node");
     wire
 }
@@ -362,7 +362,7 @@ fn protocol_owner_edges_follow_object_types_reached_through_subjects() {
     let mut wrong_kind = emitted.clone();
     wrong_kind["semantic_graph"]["nodes"][clause_position]["owner_model"] = boolean;
     let wrong_owner = wrong_kind["semantic_graph"]["nodes"][clause_position]["owner_model"].clone();
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&wrong_kind)
+    let graph = fsl_package::wire_id::WireGraph::of_package_value(&wrong_kind)
         .expect("the mutated wire keeps its node identities");
     let mut dependencies = wrong_kind["semantic_graph"]["nodes"][clause_position]["dependencies"]
         .as_array_mut()
@@ -388,7 +388,7 @@ fn protocol_owner_edges_follow_object_types_reached_through_subjects() {
     );
 
     emitted["semantic_graph"]["nodes"][clause_position]["owner_model"] = other_model.clone();
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&emitted)
+    let graph = fsl_package::wire_id::WireGraph::of_package_value(&emitted)
         .expect("the retargeted wire keeps its node identities");
     let mut dependencies = emitted["semantic_graph"]["nodes"][clause_position]["dependencies"]
         .as_array()
@@ -579,7 +579,7 @@ fn repeating_the_second_related_clause_preserves_public_rows() {
         .expect("the fixture emits");
         assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
         let mut wire: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
-        fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
+        fsl_package::wire_id::resolve_operand_slots(&mut wire)
             .expect("every operand slot names its emitted node");
         (package, wire, emission.source_map().clone())
     };

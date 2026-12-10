@@ -466,7 +466,7 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
         );
     }
     let equality = fsl_package::ReadEqualityRows::read(&files["equality.json"], &package).unwrap();
-    let graph = fsl_semantics::check::wire_id::WireGraph::new(
+    let graph = fsl_package::wire_id::WireGraph::new(
         package
             .resolved_graph()
             .nodes
@@ -1606,8 +1606,8 @@ fn record_rows(
     let graph = read.source().graph();
     let rows = ReadIdentityRows::of_rows(
         read.admitted(),
-        graph.selected_exact_declaration_rows().to_vec(),
-        graph.selected_exact_field_rows().to_vec(),
+        graph.selected_rows().declarations().to_vec(),
+        graph.selected_rows().fields().to_vec(),
         Vec::new(),
         Vec::new(),
     );
@@ -1761,15 +1761,16 @@ fn witness_defects_stay_deferred_and_a_denial_is_not_an_unknown_witness() {
     // Unknown: the declaration rows written twice, which IR refuses as
     // competing claims on one declaration.
     let doubled: Vec<_> = graph
-        .selected_exact_declaration_rows()
+        .selected_rows()
+        .declarations()
         .iter()
-        .chain(graph.selected_exact_declaration_rows())
+        .chain(graph.selected_rows().declarations())
         .cloned()
         .collect();
     let unknown = ReadIdentityRows::of_rows(
         read.admitted(),
         doubled,
-        graph.selected_exact_field_rows().to_vec(),
+        graph.selected_rows().fields().to_vec(),
         Vec::new(),
         Vec::new(),
     );

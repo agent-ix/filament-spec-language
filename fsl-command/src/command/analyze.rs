@@ -639,7 +639,6 @@ fn run_package_with<R>(
                 ),
                 documents: &documents,
                 limits,
-                certification: certification_override,
                 effective_certification: certification_from_profile_selections(
                     certification_override,
                     &admitted.lock().profile_selections,
@@ -1009,7 +1008,7 @@ mod package_intake_tests {
         };
         assert_eq!(limit.configured_bound(), 0);
         assert_eq!(limit.actual(), 1);
-        let node = fsl_semantics::check::wire_id::structural_id(
+        let node = fsl_package::wire_id::structural_id(
             &filament_exact::NodeKey::new(
                 "test",
                 vec![filament_exact::PathSegment::Text("C".to_owned())],
@@ -1058,7 +1057,7 @@ mod package_intake_tests {
     fn a_denied_composition_charge_names_its_native_join_setting() {
         use filament_contract_model::{NativeJoinChargeKind, NativeJoinDeniedCharge};
         use fsl_replay::planner::PackageCompositionRefusal;
-        let node = fsl_semantics::check::wire_id::structural_id(
+        let node = fsl_package::wire_id::structural_id(
             &filament_exact::NodeKey::new(
                 "test",
                 vec![filament_exact::PathSegment::Text("Sys".to_owned())],
@@ -2204,20 +2203,18 @@ pub(super) fn settle_items<'u>(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     units: impl IntoIterator<Item = &'u FormalSource>,
     selections: &[fsl_package::TemporalClockSelection],
-    catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
     routed: &RoutedItems,
     settle: &Settle<'_>,
-    operation: fsl_replay::Operation,
 ) -> Result<SettledRun> {
     with_settled_items(
         package,
         packages,
         units,
         selections,
-        catalog,
+        None,
         routed,
         settle,
-        operation,
+        fsl_replay::Operation::Analyze,
         |admitted| admitted.execute().map(|(_, result)| result),
     )?
 }
@@ -2480,7 +2477,7 @@ fn selects_only_timed_claims(
                         graph
                             .timed_models()
                             .iter()
-                            .any(|timed| timed.dimension(&over.object()).is_some())
+                            .any(|timed| timed.dimension(over.object()).is_some())
                     })
                 })
                 && !graph
@@ -2877,7 +2874,7 @@ fn document_cause(error: AnalyzeDocumentError) -> RunCause {
         AnalyzeDocumentError::RecordingPreparation(failure) => {
             RunCause::RecordingResultRead(AnalyzeReadError::RecordingPreparation(failure))
         }
-        AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
+        AnalyzeDocumentError::Refused(refusal) => admission_cause(*refusal),
         other => analyze_document_cause(other),
     }
 }
@@ -3730,34 +3727,36 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
     use fsl_replay::spine::NativeRunResultError;
     use fsl_replay::{CauseCodecError, IncompleteProjectionNativeFailure};
     match error {
-        AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
+        AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(refusal),
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
-        AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(outcome),
+        AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(*outcome),
         AnalyzeDocumentError::NativeConstructionShared(outcome) => {
             native_construction_shared_cause(outcome)
         }
         AnalyzeDocumentError::Accounting(original) => RunCause::AnalyzeAccounting(original),
         AnalyzeDocumentError::CauseCodec(error) => {
-            RunCause::ClauseOutput(NativeRunResultError::Witness(error))
+            RunCause::clause_output(NativeRunResultError::Witness(error))
         }
-        AnalyzeDocumentError::OutputAdmission(failure) => RunCause::ClauseOutput(
+        AnalyzeDocumentError::OutputAdmission(failure) => RunCause::clause_output(
             NativeRunResultError::Witness(CauseCodecError::IncompleteProjectionAdmission(failure)),
         ),
         AnalyzeDocumentError::IncompleteProjection(state) => {
-            RunCause::ClauseOutput(NativeRunResultError::IncompleteProjection(state))
+            RunCause::clause_output(NativeRunResultError::IncompleteProjection(state))
         }
         AnalyzeDocumentError::IncompleteProjectionAllocation { requested } => {
-            RunCause::ClauseOutput(NativeRunResultError::Witness(
+            RunCause::clause_output(NativeRunResultError::Witness(
                 CauseCodecError::IncompleteProjectionNative(
                     IncompleteProjectionNativeFailure::Allocation { requested },
                 ),
             ))
         }
-        AnalyzeDocumentError::IncompleteProjectionCapacity { requested } => RunCause::ClauseOutput(
-            NativeRunResultError::Witness(CauseCodecError::IncompleteProjectionNative(
-                IncompleteProjectionNativeFailure::Capacity { requested },
-            )),
-        ),
+        AnalyzeDocumentError::IncompleteProjectionCapacity { requested } => {
+            RunCause::clause_output(NativeRunResultError::Witness(
+                CauseCodecError::IncompleteProjectionNative(
+                    IncompleteProjectionNativeFailure::Capacity { requested },
+                ),
+            ))
+        }
         AnalyzeDocumentError::Fault | AnalyzeDocumentError::TemporalSmtOutcome(_) => {
             RunCause::AnalyzeFault
         }

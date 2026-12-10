@@ -138,7 +138,7 @@ impl StateLocus {
             )));
         }
         decoded.truncate(written);
-        StateKey::from_canonical_bytes_with_budget(decoded, budget, cancel)
+        fsl_eval::simulation::model::from_canonical_bytes_with_budget(decoded, budget, cancel)
             .map(|key| Self { key })
             .map_err(E::from)
     }

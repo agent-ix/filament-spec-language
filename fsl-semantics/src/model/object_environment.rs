@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::model::key::PopulationKey;
 use crate::model::observation::{OutOfRange, RelationshipExtents};
 use crate::model::population::PopulationBinding;
 use filament_checked::key::DeclarationKey;
@@ -593,18 +594,18 @@ pub struct ObjectEnvironment {
     /// How many objects each population of the snapshot lists, by the
     /// population's declaration identity (FR-380); empty for an environment
     /// no snapshot admitted.
-    population_sizes: Arc<BTreeMap<String, u64>>,
+    population_sizes: Arc<BTreeMap<PopulationKey, u64>>,
     /// Every object the snapshot admitted, ascending; empty for an
     /// environment no snapshot admitted.
     references: Arc<Vec<ObjectReference>>,
     /// The objects each population of the snapshot lists, by the
     /// population's declaration identity, in ascending key order (FR-139);
     /// empty for an environment no snapshot admitted.
-    population_members: Arc<BTreeMap<String, Vec<ObjectReference>>>,
+    population_members: Arc<BTreeMap<PopulationKey, Vec<ObjectReference>>>,
     /// Whether the snapshot marks each population it lists `complete`, by
     /// the population's declaration identity (FR-106); empty for an
     /// environment no snapshot document admitted.
-    population_completeness: Arc<BTreeMap<String, bool>>,
+    population_completeness: Arc<BTreeMap<PopulationKey, bool>>,
     /// Exact declared population nodes and their normalized member types.
     population_provenance: Arc<BTreeMap<NodeKey, PopulationProvenance>>,
     field_origins: Option<Arc<FieldOriginIndex>>,
@@ -612,7 +613,7 @@ pub struct ObjectEnvironment {
     context_origins: Option<Arc<ContextOriginIndex>>,
     /// The FR-106 check-7 population closure rooted at each declared
     /// population, retaining the snapshot's exact reference provenance.
-    population_reference_closures: Arc<BTreeMap<String, Vec<String>>>,
+    population_reference_closures: Arc<BTreeMap<PopulationKey, Vec<PopulationKey>>>,
     /// The history fields a refinement keeps for these objects, by object
     /// and field name (FR-138); empty for every other environment.
     history: Arc<BTreeMap<(ObjectReference, String), Value>>,
@@ -734,10 +735,13 @@ impl ObjectEnvironment {
     #[implements("FR-226-AC-13")]
     pub fn with_population_sizes_with_budget(
         self,
-        value: BTreeMap<String, u64>,
+        value: BTreeMap<PopulationKey, u64>,
         budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
     ) -> Result<Self, filament_exact::ReservationDenied> {
-        admit_arc(std::alloc::Layout::new::<BTreeMap<String, u64>>(), budget)?;
+        admit_arc(
+            std::alloc::Layout::new::<BTreeMap<PopulationKey, u64>>(),
+            budget,
+        )?;
         Ok(self.with_population_sizes(value))
     }
 
@@ -748,11 +752,11 @@ impl ObjectEnvironment {
     #[implements("FR-226-AC-13")]
     pub fn with_population_members_with_budget(
         self,
-        value: BTreeMap<String, Vec<ObjectReference>>,
+        value: BTreeMap<PopulationKey, Vec<ObjectReference>>,
         budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
     ) -> Result<Self, filament_exact::ReservationDenied> {
         admit_arc(
-            std::alloc::Layout::new::<BTreeMap<String, Vec<ObjectReference>>>(),
+            std::alloc::Layout::new::<BTreeMap<PopulationKey, Vec<ObjectReference>>>(),
             budget,
         )?;
         Ok(self.with_population_members(value))
@@ -765,10 +769,13 @@ impl ObjectEnvironment {
     #[implements("FR-226-AC-13")]
     pub fn with_population_completeness_with_budget(
         self,
-        value: BTreeMap<String, bool>,
+        value: BTreeMap<PopulationKey, bool>,
         budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
     ) -> Result<Self, filament_exact::ReservationDenied> {
-        admit_arc(std::alloc::Layout::new::<BTreeMap<String, bool>>(), budget)?;
+        admit_arc(
+            std::alloc::Layout::new::<BTreeMap<PopulationKey, bool>>(),
+            budget,
+        )?;
         Ok(self.with_population_completeness(value))
     }
 
@@ -872,14 +879,14 @@ impl ObjectEnvironment {
     /// Records how many objects each population of the admitted snapshot
     /// lists, by the population's declaration identity (FR-380).
     #[must_use]
-    pub fn with_population_sizes(mut self, sizes: BTreeMap<String, u64>) -> Self {
+    pub fn with_population_sizes(mut self, sizes: BTreeMap<PopulationKey, u64>) -> Self {
         self.population_sizes = Arc::new(sizes);
         self
     }
 
     /// How many objects the snapshot lists for the population whose
     /// declaration identity is `population`, when it lists that population.
-    pub fn population_size(&self, population: &str) -> Option<u64> {
+    pub fn population_size(&self, population: &PopulationKey) -> Option<u64> {
         self.population_sizes.get(population).copied()
     }
 
@@ -890,7 +897,7 @@ impl ObjectEnvironment {
     #[must_use]
     pub fn with_population_members(
         mut self,
-        members: BTreeMap<String, Vec<ObjectReference>>,
+        members: BTreeMap<PopulationKey, Vec<ObjectReference>>,
     ) -> Self {
         self.population_members = Arc::new(members);
         self
@@ -899,14 +906,17 @@ impl ObjectEnvironment {
     /// The objects the snapshot lists for the population whose declaration
     /// identity is `population`, in ascending key order, when it lists that
     /// population.
-    pub fn population_members(&self, population: &str) -> Option<&[ObjectReference]> {
+    pub fn population_members(&self, population: &PopulationKey) -> Option<&[ObjectReference]> {
         self.population_members.get(population).map(Vec::as_slice)
     }
 
     /// Records whether the admitted snapshot marks each population it lists
     /// `complete`, by the population's declaration identity (FR-106).
     #[must_use]
-    pub fn with_population_completeness(mut self, completeness: BTreeMap<String, bool>) -> Self {
+    pub fn with_population_completeness(
+        mut self,
+        completeness: BTreeMap<PopulationKey, bool>,
+    ) -> Self {
         self.population_completeness = Arc::new(completeness);
         self
     }
@@ -914,7 +924,7 @@ impl ObjectEnvironment {
     /// Whether the snapshot lists the population whose declaration identity
     /// is `population` and marks it `complete`: what a clause naming it
     /// requires before it is read (FR-391 "Evaluation").
-    pub fn population_complete(&self, population: &str) -> bool {
+    pub fn population_complete(&self, population: &PopulationKey) -> bool {
         self.population_completeness
             .get(population)
             .copied()
@@ -923,7 +933,7 @@ impl ObjectEnvironment {
 
     /// Every population's admitted completeness flag, keyed by its exact
     /// declaration identity (`package/node` form).
-    pub fn population_completeness(&self) -> &BTreeMap<String, bool> {
+    pub fn population_completeness(&self) -> &BTreeMap<PopulationKey, bool> {
         &self.population_completeness
     }
 
@@ -1020,11 +1030,11 @@ impl ObjectEnvironment {
     }
 
     /// The node key of a population by its exact declaration identity.
-    pub fn population_node(&self, identity: &str) -> Option<&NodeKey> {
+    pub fn population_node(&self, identity: &PopulationKey) -> Option<&NodeKey> {
         self.population_provenance
             .iter()
             .find_map(|(node, provenance)| {
-                (provenance.declaration.node == identity).then_some(node)
+                (provenance.declaration.node == identity.as_str()).then_some(node)
             })
     }
 
@@ -1050,14 +1060,17 @@ impl ObjectEnvironment {
     #[must_use]
     pub fn with_population_reference_closures(
         mut self,
-        closures: BTreeMap<String, Vec<String>>,
+        closures: BTreeMap<PopulationKey, Vec<PopulationKey>>,
     ) -> Self {
         self.population_reference_closures = Arc::new(closures);
         self
     }
 
     /// The exact FR-106 check-7 closure rooted at `population`.
-    pub fn population_reference_closure(&self, population: &str) -> Option<&[String]> {
+    pub fn population_reference_closure(
+        &self,
+        population: &PopulationKey,
+    ) -> Option<&[PopulationKey]> {
         self.population_reference_closures
             .get(population)
             .map(Vec::as_slice)
@@ -1228,7 +1241,7 @@ impl ObjectEnvironment {
 
     /// The binding already admitted for an exact population declaration
     /// identity. This reads the recorded correspondence; it creates no id.
-    pub fn population_binding(&self, identity: &str) -> Option<&PopulationBinding> {
+    pub fn population_binding(&self, identity: &PopulationKey) -> Option<&PopulationBinding> {
         if let Some(provenance) = self
             .population_node(identity)
             .and_then(|node| self.population_provenance(node))
@@ -1243,7 +1256,7 @@ impl ObjectEnvironment {
         // binding by its declaration node.
         self.populations
             .values()
-            .find(|binding| binding.population_key().node == identity)
+            .find(|binding| binding.population_key().node == identity.as_str())
             .map(Arc::as_ref)
     }
 }

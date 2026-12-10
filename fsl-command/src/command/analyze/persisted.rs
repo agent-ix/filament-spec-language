@@ -50,7 +50,7 @@ pub enum AnalyzeReadError {
     },
     /// Original recording read work/storage denial, preserving its native owner.
     #[error("{0}")]
-    NativeJoin(#[from] fsl_package::NativeJoinFailure),
+    NativeJoin(#[source] std::pin::Pin<Box<fsl_package::NativeJoinFailure>>),
     /// The original resource-only native read owner, including precise first denial.
     #[error("{0}")]
     NativePrefix(#[from] fsl_replay::NativeProtocolPrefixRefusal),
@@ -71,10 +71,10 @@ pub enum AnalyzeReadError {
     Outcome(#[from] fsl_replay::OutcomeReadError),
     /// The authoritative record reader retained its original source.
     #[error(transparent)]
-    Record(#[from] ResultEntryRefusal),
+    Record(Box<ResultEntryRefusal>),
     /// The native outcome assembly retained its original typed refusal.
     #[error(transparent)]
-    Item(#[from] fsl_replay::OutcomeItemError),
+    Item(Box<fsl_replay::OutcomeItemError>),
     /// The authoritative assignments reader retained its original source.
     #[error(transparent)]
     Assignments(#[from] fsl_replay::PluginResultRefusal),
@@ -105,6 +105,24 @@ pub enum AnalyzeReadError {
     /// The original native evaluation invariant failure.
     #[error("native value replay failed: {0:?}")]
     Evaluation(filament_semantic_value::catalog::InternalFault),
+}
+
+impl From<ResultEntryRefusal> for AnalyzeReadError {
+    fn from(refusal: ResultEntryRefusal) -> Self {
+        Self::Record(Box::new(refusal))
+    }
+}
+
+impl From<fsl_package::NativeJoinFailure> for AnalyzeReadError {
+    fn from(failure: fsl_package::NativeJoinFailure) -> Self {
+        Self::NativeJoin(Box::pin(failure))
+    }
+}
+
+impl From<fsl_replay::OutcomeItemError> for AnalyzeReadError {
+    fn from(error: fsl_replay::OutcomeItemError) -> Self {
+        Self::Item(Box::new(error))
+    }
 }
 
 /// Typed observations retained for downstream policy; this type makes no storage decision.
@@ -164,12 +182,22 @@ impl AnalyzeSession {
     }
 }
 
+/// Funded storage per recording request, and room for the observed records.
+type PreparedObservations = (
+    Vec<(
+        fsl_foundation::RequestIndex,
+        fsl_replay::outcome::RecordingObservationStorage,
+    )>,
+    Vec<TerminalRecord>,
+);
+
 /// The original computation and funded item storage, private to command.
 #[derive(Debug)]
 pub(in crate::command) struct RetainedRecordingResult {
     // Accounting-publication errors retain their actual owner in RunCause;
     // successful-completion acquisition failures retain this original session.
-    session: Option<Rc<AnalyzeSession>>,
+    // Held for ownership only, so it is never read.
+    _session: Option<Rc<AnalyzeSession>>,
     items: std::sync::Arc<Vec<fsl_replay::OutcomeItem>>,
 }
 impl RetainedRecordingResult {
@@ -270,10 +298,6 @@ impl<'a> AnalyzeCompute<'a> {
         if owner.document.is_none() {
             return Ok((result, owner.into_observations()));
         }
-        let locus = filament_contract_model::NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::Package,
-            form: "recording_result_observation",
-        };
         // Duplicate only native recording terminals under their original
         // pre-execution-funded text/capacity. Ordinary records and origins move unchanged.
         for slot in &owner.recording_settlements {
@@ -403,7 +427,7 @@ impl<'a> AnalyzeCompute<'a> {
                         storage,
                     ) {
                         failure.recording_retained = Some(RetainedRecordingResult {
-                            session: None,
+                            _session: None,
                             items,
                         });
                     }
@@ -461,16 +485,7 @@ impl<'a> AnalyzeCompute<'a> {
     fn prepare_recording_observations(
         &self,
         locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<
-        (
-            Vec<(
-                fsl_foundation::RequestIndex,
-                fsl_replay::outcome::RecordingObservationStorage,
-            )>,
-            Vec<TerminalRecord>,
-        ),
-        AnalyzeReadError,
-    > {
+    ) -> Result<PreparedObservations, AnalyzeReadError> {
         use filament_contract_model::NativeJoinChargeKind as K;
         self.selection.admit_recording_read(
             K::Work,
@@ -743,7 +758,7 @@ fn retain_bound_recording_read_error(
         cause: RunCause::RecordingResultRead(error),
         sources: sources.clone(),
         recording_retained: items.map(|items| RetainedRecordingResult {
-            session: Some(session.clone()),
+            _session: Some(session.clone()),
             items,
         }),
     })
@@ -1058,39 +1073,6 @@ impl<'a> AnalyzeReadContext<'a> {
             .materialize_recording_read_json(bytes, limits.bytes, original.value(), locus)
             .map_err(recording_materialization_error)?;
         Ok(fsl_replay::outcome::read_outcome_document_owned(owned)?)
-    }
-
-    /// Bind only the original private compute result before observations escape.
-    #[implements("FR-621-AC-42")]
-    fn bind_recording_completion(
-        &self,
-        owner: OriginalAnalyzeCompletion,
-    ) -> Result<(), AnalyzeReadError> {
-        self.session
-            .completion
-            .set(owner)
-            .map_err(|_| AnalyzeReadError::Context("/recording-owner-reuse"))
-    }
-
-    /// Retain the same original session and pre-funded safe items on acquisition failure.
-    #[implements("FR-621-AC-42")]
-    fn recording_result_error_retaining(
-        &self,
-        error: AnalyzeReadError,
-        items: std::sync::Arc<Vec<fsl_replay::OutcomeItem>>,
-    ) -> Result<Box<RunError>, AnalyzeReadError> {
-        self.session
-            .completion
-            .get()
-            .ok_or(AnalyzeReadError::Context("/owner"))?;
-        Ok(Box::new(RunError {
-            cause: RunCause::RecordingResultRead(error),
-            sources: self.sources.clone(),
-            recording_retained: Some(RetainedRecordingResult {
-                session: Some(self.session.clone()),
-                items,
-            }),
-        }))
     }
 
     #[implements("FR-621-AC-35", "FR-621-AC-36")]
@@ -1483,7 +1465,7 @@ impl<'a> AnalyzeReadContext<'a> {
         &self,
         item: &ReadItem,
         expected: &Value,
-        graph: &fsl_semantics::check::wire_id::WireGraph,
+        graph: &fsl_package::wire_id::WireGraph,
         remaining: &mut u64,
     ) -> Result<fsl_analyze::value_check::ValueCounterexample, AnalyzeReadError> {
         let replay = item

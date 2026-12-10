@@ -87,7 +87,7 @@ fn set<'w>(wire: &'w Value, name: &str) -> Vec<&'w Value> {
 
 /// The structural keys of `nodes`, which must be strictly ascending.
 fn ascending(wire: &Value, nodes: &[&Value]) -> Vec<NodeKey> {
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(wire).unwrap();
     let keys: Vec<NodeKey> = nodes
         .iter()
         .map(|node| graph.key_of_value(&node["node_id"]).unwrap())
@@ -411,7 +411,7 @@ fn replicated_roles_emit_their_population_maximum_binder_and_lifetime() {
         reads(&lowered.wire, until, &binder["node_id"]),
         "the `until` term reads the role's binder"
     );
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&lowered.wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&lowered.wire).unwrap();
     let keys: BTreeSet<NodeKey> = roles
         .iter()
         .map(|role| graph.key_of_value(&role["node_id"]).unwrap())

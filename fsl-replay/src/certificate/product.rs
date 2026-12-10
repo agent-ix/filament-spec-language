@@ -329,10 +329,10 @@ pub enum ProductClosureRefusal {
     Stopped(IncompleteCause),
     /// Model settlement preserved a source refusal from funded replay output.
     #[error(transparent)]
-    Settlement(#[from] super::settlement::ModelCheckSettlementError),
+    Settlement(Box<super::settlement::ModelCheckSettlementError>),
     /// The product's clause evaluation produced a semantic incomplete result.
     #[error("hyper product clause evaluation is semantically incomplete")]
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The supplied subject or binding does not admit.
     #[error("hyper certificate input does not admit: {0}")]
     Input(&'static str),
@@ -372,6 +372,12 @@ impl ProductClosureRefusal {
 impl From<fsl_eval::simulation::ExpansionStop> for ProductClosureRefusal {
     fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
         Self::NativeConstruction(stop)
+    }
+}
+
+impl From<super::settlement::ModelCheckSettlementError> for ProductClosureRefusal {
+    fn from(error: super::settlement::ModelCheckSettlementError) -> Self {
+        Self::Settlement(Box::new(error))
     }
 }
 
@@ -574,7 +580,7 @@ pub fn check_product_closure(
             Ok(ProductClosureCheck::Stopped { cause, tuple: None })
         }
         Err(ProductClosureRefusal::FamilyIncomplete(cause)) => {
-            Ok(ProductClosureCheck::FamilyIncomplete(cause))
+            Ok(ProductClosureCheck::FamilyIncomplete(*cause))
         }
         other => other,
     }
@@ -596,9 +602,11 @@ fn checked_hyper(
         | Err(ProductClosureRefusal::Stopped(cause)) => {
             Ok(ProductClosureCheck::Stopped { cause, tuple: None })
         }
-        Ok(TemporalCertificateCheck::FamilyIncomplete(cause))
-        | Err(ProductClosureRefusal::FamilyIncomplete(cause)) => {
-            Ok(ProductClosureCheck::FamilyIncomplete(cause))
+        Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => {
+            Ok(ProductClosureCheck::FamilyIncomplete(*cause))
+        }
+        Err(ProductClosureRefusal::FamilyIncomplete(cause)) => {
+            Ok(ProductClosureCheck::FamilyIncomplete(*cause))
         }
         Ok(
             TemporalCertificateCheck::MemoryBoundReached { .. }
@@ -1104,7 +1112,7 @@ fn product_stop(
             }
             HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::FamilyIncomplete(cause))
             | HyperProductHalt::ConstraintFamilyIncomplete(cause) => {
-                ProductClosureRefusal::FamilyIncomplete(*cause)
+                ProductClosureRefusal::FamilyIncomplete(cause)
             }
             HyperProductHalt::AutomatonKey(_)
             | HyperProductHalt::Atom(_)

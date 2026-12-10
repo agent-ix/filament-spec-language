@@ -80,9 +80,8 @@ pub(super) fn observations_from(
                     name: "start".to_owned(),
                 },
                 self_object: Some(SelectedObject {
-                    population: crate::test_native_clock::node(
-                        crate::test_native_clock::CLOCKS,
-                        "calls",
+                    population: fsl_semantics::model::key::PopulationKey::decode(
+                        crate::test_native_clock::node(crate::test_native_clock::CLOCKS, "calls"),
                     ),
                     key: "c1".to_owned(),
                 }),

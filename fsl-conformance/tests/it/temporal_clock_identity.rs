@@ -196,7 +196,7 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
     let subject = fsl_package::checked_views::temporal_subject(read, &clause_id)
         .expect("the temporal formula reader resolves the clause");
     let mut resolved = wire.clone();
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut resolved)
+    fsl_package::wire_id::resolve_operand_slots(&mut resolved)
         .expect("every operand slot names its emitted node");
     let clause = wire_node(
         &resolved,

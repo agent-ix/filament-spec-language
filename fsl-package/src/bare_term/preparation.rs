@@ -3,11 +3,11 @@
 
 use ix_trace_rs::implements;
 
+use crate::wire_id::WireGraphPreparationError;
 use filament_contract_model::{
     CheckedNodeId, CheckedOccurrenceRole, CheckedPackageV2, CheckedSourceRef,
 };
 use filament_exact::IntegerDecimalBudget;
-use fsl_semantics::check::wire_id::WireGraphPreparationError;
 
 struct Admission<'a> {
     caller: Option<&'a mut dyn IntegerDecimalBudget>,
@@ -221,7 +221,7 @@ mod tests {
         // The published state-transition fixture has two state-clause claim
         // regions at source offsets 25 and 27; the transition's later claim
         // is a different form. Use the actual strict reader's native graph.
-        let (nodes, source_map) = crate::checked_v2::tests::admitted_fixture_graph(
+        let (nodes, source_map) = crate::read::tests::admitted_fixture_graph(
             "fixtures/positive-state-transition.json",
             None,
         );

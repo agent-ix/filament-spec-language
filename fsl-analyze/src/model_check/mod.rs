@@ -45,6 +45,8 @@ mod zero_progress;
 pub use ample::{Atoms, Por};
 #[cfg(feature = "engine-probe")]
 pub use check::check_model_with_probe_counters;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use check::check_protocol_finalizing;
 #[cfg(feature = "test-support")]
 pub use check::choose_protocol_ample_for_test;
 #[cfg(not(feature = "test-support"))]
@@ -54,8 +56,7 @@ pub use check::{
     ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
 };
 pub(crate) use check::{
-    check_model_retaining_system, check_model_with_stutter_closure, check_protocol_finalizing,
-    check_protocol_retaining,
+    check_model_retaining_system, check_model_with_stutter_closure, check_protocol_retaining,
 };
 pub(crate) use check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,

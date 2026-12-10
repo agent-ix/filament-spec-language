@@ -18,6 +18,10 @@
 #              the higher crate keeps its type and the lower one carries a
 #              lower-crate payload, or the type moves up with its variant.
 #
+# A `widened` row is not a class: it names a `#[doc(hidden)] pub` item of a
+# split crate by its full path (`fsl_replay_base::...`) and, in `widened`, the
+# higher split package that names it (ADR-039 criterion 3).
+#
 # `held_by` lists the open PRs whose files include a defining or referencing
 # file; the cut coordinates with them. `note` gives the boundary.
 
@@ -25,50 +29,26 @@
 
 [[item]]
 item = "call_site::CallSiteRefusal"
-class = "invert"
+class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "certificate::closed_form::outcome::ClosedFormAnalysis"
-class = "move-down"
-held_by = ["#4555", "#4939"]
+item = "certificate::CertificateLocus"
+class = "invert"
+held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "certificate::closed_form::outcome::ClosedFormOutcome"
-class = "invert"
-held_by = ["#4555", "#4939"]
+item = "certificate::CertificateRule"
+class = "move-down"
+held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
 item = "certificate::product::ProductClosureCertificate"
 class = "move-down"
 held_by = ["#4555"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::resources::CheckerResourceRefusal"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::scc::ordered_components"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
-item = "certificate::scc::ProofCertificate"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::state_graph::StateGraphCertificate"
-class = "move-down"
-held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
@@ -84,43 +64,13 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "certificate::task_product::key::TaskProductKeyRefusal"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::task_product::TaskProductReferenceError"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
 item = "certificate::task_product::TaskTransitionTemplate"
 class = "move-down"
 held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "certificate::task_product::wire::action_name"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
-item = "certificate::task_product::wire::ACTIONS"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
 item = "certificate::task_product::wire::TaskProductShapeRefusal"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::task_product::wire::TaskProductWireError"
 class = "move-down"
 held_by = []
 note = "envelopes -> certificate"
@@ -132,25 +82,7 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "certificate::zone_certificate::CertificateCheckLimits"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
 item = "certificate::zone_certificate::CertNode"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::zone_certificate::wire::ZoneCertificateReferenceError"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::zone_certificate::wire::ZoneCertificateWireError"
 class = "move-down"
 held_by = []
 note = "envelopes -> certificate"
@@ -162,88 +94,16 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "certificate::zone_certificate::ZoneCertificateReferenceError"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::zone_certificate::ZoneCertificateWireError"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::zone::Zone"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::zone::ZoneError"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "contract_check::ContractCheckUnsupported"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "contract_check::ContractForm"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
 item = "contract_check::ReproducedContractViolation"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "execute::callable_parameter_keys"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> engine; function or constant, body not checked"
-
-[[item]]
-item = "execute::declaration_occurrence"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> engine; function or constant, body not checked"
-
-[[item]]
-item = "execute::LimitAboveReader"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> engine"
-
-[[item]]
-item = "execute::parity_identity::value_parity_obligation"
-class = "move-down"
-held_by = []
-note = "spine -> engine; function or constant, body not checked"
-
-[[item]]
-item = "execute::parity_identity::ValueParityPreimage"
-class = "move-down"
-held_by = []
-note = "spine -> engine"
-
-[[item]]
 item = "execute::recompile"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
-item = "execute::Recompiled"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> engine"
 
 [[item]]
 item = "execute::ReplayRefusal"
@@ -264,67 +124,13 @@ held_by = ["#4555", "#4939"]
 note = "certificate -> engine, spine -> engine; function or constant, body not checked"
 
 [[item]]
-item = "execute::run_spine_with_temporal_selections_and_execution_points"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> engine; function or constant, body not checked"
-
-[[item]]
-item = "execute::SpineUnit"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> engine"
-
-[[item]]
-item = "execute::value_parity_preimage"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> engine; function or constant, body not checked"
-
-[[item]]
-item = "hybrid_replay::ExactRecord"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
 item = "hybrid_replay::HybridCounterexample"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
 
 [[item]]
-item = "hybrid_replay::ReplayRecord"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "hybrid_replay::StaticReplay"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
 item = "hybrid_replay::trace::HybridTrace"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "hybrid::BoundDimension"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "hybrid::SolverHorizon"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "hybrid::SolverMethod"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
@@ -403,13 +209,13 @@ note = "envelopes -> engine"
 
 [[item]]
 item = "model_check::refinement_replay::RefinementTraceSettlement"
-class = "invert"
+class = "move-down"
 held_by = ["#4555"]
 note = "certificate -> engine, envelopes -> engine"
 
 [[item]]
 item = "model_check::refinement_replay::RetainedRefinementReplayParity"
-class = "invert"
+class = "move-down"
 held_by = ["#4555"]
 note = "envelopes -> engine"
 
@@ -418,12 +224,6 @@ item = "model_check::replay::identity::emit_owned_for_analysis"
 class = "move-down"
 held_by = []
 note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
-item = "model_check::replay::ModelTraceSubject"
-class = "move-down"
-held_by = ["#4555", "#5054"]
-note = "certificate -> engine"
 
 [[item]]
 item = "model_check::replay::native_wire::clone_recording_read_json"
@@ -492,12 +292,6 @@ held_by = ["#4555"]
 note = "engine -> settle"
 
 [[item]]
-item = "model_check::smt_query::SmtEncodingLimits"
-class = "move-down"
-held_by = []
-note = "envelopes -> engine; function or constant, body not checked"
-
-[[item]]
 item = "outcome::accounting::AccountingCount"
 class = "move-down"
 held_by = ["#4555", "#5054"]
@@ -534,12 +328,6 @@ held_by = ["#4555"]
 note = "envelopes -> settle"
 
 [[item]]
-item = "probability_certificate::document::key::ModelKeyScope"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
 item = "probability_certificate::ExactProbabilityCertificate"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -552,39 +340,9 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
 
 [[item]]
-item = "probability_certificate::ExactProbabilityGraphError"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ModelKeyScope"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
 item = "probability_certificate::ProbabilisticCounterexample"
 class = "move-down"
 held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilisticSchedulerChoice"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilityBoundSide"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilityDocumentIoLimits"
-class = "move-down"
-held_by = ["#4555"]
 note = "envelopes -> certificate"
 
 [[item]]
@@ -595,24 +353,18 @@ note = "envelopes -> certificate"
 
 [[item]]
 item = "probability_certificate::ProbabilityUndefinedWitness"
-class = "invert"
+class = "move-down"
 held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
 item = "probability_certificate::ProbabilityWitnessError"
-class = "invert"
+class = "move-down"
 held_by = ["#4555"]
 note = "envelopes -> certificate"
 
 [[item]]
 item = "probability_certificate::ReproducedProbabilityWitness"
-class = "invert"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::SubsystemBoundKind"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
@@ -624,32 +376,8 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
 
 [[item]]
-item = "proof_result::cross_check::CrossCheck"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "proof_result::cross_check::CrossCheckRefusal"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
 item = "proof_result::cross_check::CrossCheckRefused"
 class = "invert"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "proof_result::cross_check::CrossCheckRun"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "proof_result::cross_check::CrossCheckVerdict"
-class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> settle"
 
@@ -666,82 +394,58 @@ held_by = ["#4555"]
 note = "envelopes -> settle"
 
 [[item]]
-item = "proof_result::cross_check::SmtCrossCheckTool"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "proof_result::plugin_read::child"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle, planner -> settle; function or constant, body not checked"
-
-[[item]]
-item = "proof_result::plugin_read::first_undefined"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle, planner -> settle; function or constant, body not checked"
-
-[[item]]
-item = "proof_result::plugin_read::name_order"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle, planner -> settle; function or constant, body not checked"
-
-[[item]]
 item = "proof_result::plugin_read::read_assignment_counterexample"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_first_party_solver_basis"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_plugin_assignments"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_plugin_basis"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "certificate -> settle, envelopes -> settle, planner -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_plugin_certification"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> settle, planner -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_plugin_hybrid_counterexample_over"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "certificate -> settle, envelopes -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_plugin_hybrid_counterexample"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_plugin_inconclusive_cause"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "certificate -> settle, envelopes -> settle, planner -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::trace::read_plugin_inconclusive_cause_over"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "certificate -> settle, envelopes -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_replay::PluginReplayContext"
@@ -756,12 +460,6 @@ held_by = ["#4555", "#4556", "#4939"]
 note = "envelopes -> settle"
 
 [[item]]
-item = "proof_result::plugin::read_plugin_cause_kind"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle; function or constant, body not checked"
-
-[[item]]
 item = "protocol_analysis::admit_native_protocol_charge"
 class = "move-down"
 held_by = ["#4555"]
@@ -772,18 +470,6 @@ item = "protocol_analysis::admit_recording_read_charge"
 class = "move-down"
 held_by = ["#4555"]
 note = "envelopes -> engine; function or constant, body not checked"
-
-[[item]]
-item = "protocol_analysis::InconclusiveCause"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "protocol_analysis::KeyReadError"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
 
 [[item]]
 item = "protocol_analysis::node_text"
@@ -816,12 +502,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "protocol_analysis::UnsupportedCause"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
 item = "refinement::EvalFailure"
 class = "move-down"
 held_by = []
@@ -840,40 +520,10 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "refinement::failure::RefinementFailure"
-class = "move-down"
-held_by = []
-note = "envelopes -> engine"
-
-[[item]]
-item = "refinement::failure::StepRejection"
-class = "move-down"
-held_by = []
-note = "certificate -> engine, envelopes -> engine"
-
-[[item]]
 item = "refinement::failure::Taken"
 class = "move-down"
 held_by = []
 note = "certificate -> engine"
-
-[[item]]
-item = "refinement::map::MappingRowRef"
-class = "move-down"
-held_by = []
-note = "envelopes -> engine"
-
-[[item]]
-item = "refinement::map::ObjectKey"
-class = "move-down"
-held_by = []
-note = "envelopes -> engine"
-
-[[item]]
-item = "refinement::MappingRowRef"
-class = "move-down"
-held_by = []
-note = "envelopes -> engine"
 
 [[item]]
 item = "refinement::OpenArgumentRows"
@@ -940,12 +590,6 @@ item = "refinement::step::RefinementPosition"
 class = "move-down"
 held_by = []
 note = "certificate -> engine"
-
-[[item]]
-item = "refinement::StepArgument"
-class = "move-down"
-held_by = []
-note = "envelopes -> engine"
 
 [[item]]
 item = "refinement::StepVerdict"
@@ -1050,22 +694,16 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> settle, spine -> settle; function or constant, body not checked"
 
 [[item]]
+item = "scalar::ScalarAgreement"
+class = "invert"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
 item = "spine::call::CallIncomplete"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
-
-[[item]]
-item = "spine::call::default_accounting"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
-item = "spine::call::DEFAULT_WORK_UNITS"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> spine; function or constant, body not checked"
 
 [[item]]
 item = "spine::call::kernel_undefined_reason"
@@ -1138,12 +776,6 @@ item = "spine::clause::clause_state::CLAUSE_STATE_FORMAT"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::clause_state::ClauseLimits"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::clause_state::CarriedClauseLimits"
@@ -1267,12 +899,6 @@ note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::ClauseRunSource"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::ClauseRunStage"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
@@ -1444,12 +1070,6 @@ item = "spine::clause::OperationContractViolation"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::OperationName"
-class = "move-down"
-held_by = ["#4555"]
-note = "engine -> clause, spine -> clause"
 
 [[item]]
 item = "spine::clause::package_authentication::authenticate_emission"
@@ -1716,12 +1336,6 @@ held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
-item = "spine::clause::temporal::DEFAULT_MODEL_MAX_CANDIDATES"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
 item = "spine::clause::temporal::disposition_report"
 class = "move-down"
 held_by = ["#4555"]
@@ -1794,12 +1408,6 @@ held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
-item = "spine::clause::temporal::package_window::PackageAtomAttributionFailure"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
 item = "spine::clause::temporal::PackageSampledRequest"
 class = "invert"
 held_by = ["#4555"]
@@ -1849,12 +1457,6 @@ note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::temporal::run_package_valuation"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::temporal::SAMPLE_AUTHORITY"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
@@ -2046,12 +1648,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "spine::FenceCheckCause"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
 item = "spine::filament_fences::FenceReport"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -2089,24 +1685,6 @@ note = "envelopes -> spine"
 
 [[item]]
 item = "spine::lifecycle::ParsedUnitSource"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::lifecycle::ParseReport"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::ModelTransitionRead"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::native_fences::FenceCheckCause"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
@@ -2196,18 +1774,6 @@ held_by = ["#4555"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "spine::native_result::temporal::model_read::ModelStepRead"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::native_result::temporal::model_read::ModelTransitionRead"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine"
-
-[[item]]
 item = "spine::protocol_proof::ProtocolProofCause"
 class = "move-down"
 held_by = ["#4555"]
@@ -2280,24 +1846,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "spine::SpineLimits"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::SpineStage"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::StepTag"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine"
-
-[[item]]
 item = "spine::TemporalUndefinedCause"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -2316,63 +1864,15 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
-item = "statistical::IdleTailUndecided"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "statistical::MeasureHorizon"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
 item = "statistical::MeasureValue"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "statistical::SampledWitness"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "statistical::settle::SubjectLimits"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "statistical::StatisticalMethod"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "statistical::StatisticalVerdict"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "statistical::UndecidedCause"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine; function or constant, body not checked"
-
-[[item]]
 item = "statistical::WitnessValue"
 class = "move-down"
 held_by = ["#4555"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "value_check::ClaimForm"
-class = "move-down"
-held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
@@ -2422,15 +1922,3 @@ item = "witness::derivation::Derived"
 class = "move-down"
 held_by = ["#4555"]
 note = "clause -> settle, envelopes -> settle"
-
-[[item]]
-item = "written_operation::OperationIdentities"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine"
-
-[[item]]
-item = "written_operation::WrittenOperation"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine"

@@ -11,8 +11,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::PackageSourceMap;
 
 use super::*;
+use crate::wire_id::WireGraph;
 use filament_contract_model::CheckedNodePathSegment;
-use fsl_semantics::check::wire_id::WireGraph;
 
 /// The key of the sum `x + x + ...` of `depth` additions: each key nests the
 /// previous, every nested node one shared `Arc`.
@@ -216,7 +216,7 @@ fn the_indexed_v2_read_debug_output_grows_linearly_with_depth() {
                         after.0 > before.0,
                         "the retained emission contributes to package Debug"
                     );
-                    let read = crate::checked_v2::read_checked_package_v2(
+                    let read = crate::read::read_checked_package_v2(
                         emission.package.bytes(),
                         library(),
                         V2ReadLimits::fixture(),

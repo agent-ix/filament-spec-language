@@ -899,7 +899,7 @@ fn build_cases(
     // FR-322 "Operand index segments": the cases are authored against the
     // resolved form, whose node ids name graph positions, and written back
     // with operand slots and rows.
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut value).map_err(|detail| {
+    fsl_package::wire_id::resolve_operand_slots(&mut value).map_err(|detail| {
         Error::ReadBackDiffers {
             detail: detail.to_string(),
         }
@@ -909,7 +909,7 @@ fn build_cases(
     for case in cases.into_iter().filter(|case| case.home == home) {
         let made = (case.make)(&value).ok_or_else(|| mismatch(case.identity))?;
         let mut slotted = made.value.clone();
-        fsl_semantics::check::wire_id::write_operand_rows(&mut slotted);
+        fsl_package::wire_id::write_operand_rows(&mut slotted);
         let bytes = serde_json::to_vec(&slotted).map_err(|source| Error::Encode {
             what: "mutations case",
             source,

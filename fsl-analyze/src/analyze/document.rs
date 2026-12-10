@@ -3061,11 +3061,7 @@ fn resolve_one_at_occurrence(
             .iter()
             .any(|site| &site.identity == claim.node() && &site.claim == claim.origin());
     let refinement_operation_contract = kind == Capability::OperationContract
-        && package.graph().refinement_facts().iter().any(|facts| {
-            facts
-                .v2_emission()
-                .is_ok_and(|emission| emission.identity == *claim.node())
-        });
+        && package.graph().refinement_emitting(claim.node()).is_some();
     let hybrid_limits = match selection.hybrid.as_ref().filter(|_| hybrid_claim) {
         Some(member) => match fsl_replay::SolverBudget::read_hybrid(member) {
             Ok(limits) => limits,
@@ -5065,7 +5061,7 @@ pub struct AnalyzeRun<'a> {
 #[derive(Debug)]
 pub struct RecordingPreparationFailure {
     request_index: RequestIndex,
-    source: RecordingPreparationSource,
+    source: Box<RecordingPreparationSource>,
     records: Vec<TerminalRecord>,
     recording_settlements: Vec<super::RecordingSettlement>,
 }
@@ -5078,7 +5074,7 @@ enum RecordingPreparationSource {
 }
 impl std::fmt::Display for RecordingPreparationFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.source {
+        match &*self.source {
             RecordingPreparationSource::Accounting => {
                 formatter.write_str("original recording accounting projection was refused")
             }
@@ -5098,7 +5094,7 @@ impl std::fmt::Display for RecordingPreparationFailure {
 }
 impl std::error::Error for RecordingPreparationFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match &self.source {
+        match &*self.source {
             RecordingPreparationSource::NativePrefix(source) => return Some(source),
             RecordingPreparationSource::Recording(source) => return Some(source),
             RecordingPreparationSource::RecordingOwner => {
@@ -5140,7 +5136,7 @@ impl RecordingPreparationFailure {
     /// Original owned read-preparation denial; accounting errors keep their
     /// independently retained original Err in the corresponding actual slot.
     pub fn native_prefix(&self) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
-        match &self.source {
+        match &*self.source {
             RecordingPreparationSource::NativePrefix(source) => Some(source),
             RecordingPreparationSource::Recording(source) => source.native_prefix(),
             RecordingPreparationSource::RecordingOwner => {
@@ -5159,14 +5155,14 @@ pub enum AnalyzeDocumentError {
     RecordingPreparation(#[from] RecordingPreparationFailure),
     /// Original native physical failure, retaining its available expression point.
     #[error("native construction failed: {0:?}")]
-    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
+    NativeConstruction(Box<fsl_eval::simulation::model::ClauseOutcome>),
     /// Original native physical failure retained by a shared simulation finding.
     #[error("native construction failed: {0:?}")]
     NativeConstructionShared(std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>),
     /// The shared subject or source provision was refused before any item
     /// ran (FR-624).
     #[error(transparent)]
-    Refused(#[from] super::AnalyzeRefusal),
+    Refused(Box<super::AnalyzeRefusal>),
     /// The actual runtime's reference catalog or output policy refused.
     #[error(transparent)]
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
@@ -5199,6 +5195,12 @@ pub enum AnalyzeDocumentError {
     TemporalSmtOutcome(#[from] TemporalSmtOutcomeRefusal),
 }
 
+impl From<super::AnalyzeRefusal> for AnalyzeDocumentError {
+    fn from(refusal: super::AnalyzeRefusal) -> Self {
+        Self::Refused(Box::new(refusal))
+    }
+}
+
 /// Retain the native error from the request-funded item projection boundary.
 #[implements("FR-286-AC-21")]
 #[implements("FR-621-AC-17")]
@@ -5211,7 +5213,7 @@ fn outcome_item_document_error(error: fsl_replay::OutcomeItemError) -> AnalyzeDo
             original => AnalyzeDocumentError::CauseCodec(original),
         },
         fsl_replay::OutcomeItemError::PathComparison(original) => {
-            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::ProtocolComparison(
+            AnalyzeDocumentError::from(super::AnalyzeRefusal::ProtocolComparison(
                 fsl_replay::ReplayRefusal::RuntimeValuePathComparison(original),
             ))
         }
@@ -5606,7 +5608,7 @@ fn with_settlement<'a, R>(
     limits
         .engines
         .admit_source_items(package, &binding, selections, &items)
-        .map_err(AnalyzeDocumentError::Refused)?;
+        .map_err(AnalyzeDocumentError::from)?;
     refuse_clock_claim_items(package, &items)?;
     let source_read = crate::provider::read_package_with_graph(
         package,
@@ -5617,12 +5619,12 @@ fn with_settlement<'a, R>(
     );
     let source_read = match source_read {
         (Err(crate::provider::NotAdmitted::Refused(refusal)), _) => {
-            return Err(AnalyzeDocumentError::Refused(
-                super::AnalyzeRefusal::Package(refusal),
-            ));
+            return Err(AnalyzeDocumentError::from(super::AnalyzeRefusal::Package(
+                refusal,
+            )));
         }
         (Err(crate::provider::NotAdmitted::HostAllocationFailed(failure)), _) => {
-            return Err(AnalyzeDocumentError::Refused(
+            return Err(AnalyzeDocumentError::from(
                 super::AnalyzeRefusal::HostAllocationFailed(failure),
             ));
         }
@@ -5643,9 +5645,7 @@ fn with_settlement<'a, R>(
     analysis
         .model
         .prepare_normalized_models(binding.packages, limits.normalization)
-        .map_err(|failure| {
-            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
-        })?;
+        .map_err(|failure| AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(failure)))?;
     let requires_function_invocation = items.iter().any(|item| match item {
         ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(
             &analysis.model,
@@ -5660,12 +5660,12 @@ fn with_settlement<'a, R>(
     if requires_function_invocation {
         match invocation.as_ref() {
             None => {
-                return Err(AnalyzeDocumentError::Refused(
+                return Err(AnalyzeDocumentError::from(
                     super::AnalyzeRefusal::InvocationRequired,
                 ));
             }
             Some(reference) if !reference.is_named() => {
-                return Err(AnalyzeDocumentError::Refused(
+                return Err(AnalyzeDocumentError::from(
                     super::AnalyzeRefusal::InvocationInvalid,
                 ));
             }
@@ -5673,12 +5673,12 @@ fn with_settlement<'a, R>(
         }
         match source_observation.as_ref() {
             None => {
-                return Err(AnalyzeDocumentError::Refused(
+                return Err(AnalyzeDocumentError::from(
                     super::AnalyzeRefusal::SourceObservationRequired,
                 ));
             }
             Some(reference) if reference.authority.is_empty() || reference.identity.is_empty() => {
-                return Err(AnalyzeDocumentError::Refused(
+                return Err(AnalyzeDocumentError::from(
                     super::AnalyzeRefusal::SourceObservationInvalid,
                 ));
             }
@@ -6110,7 +6110,7 @@ fn with_settlement<'a, R>(
                         Err(super::simulation_item::SimulationFault::NativeConstruction(
                             outcome,
                         )) => {
-                            return Err(AnalyzeDocumentError::NativeConstruction(outcome));
+                            return Err(AnalyzeDocumentError::NativeConstruction(Box::new(outcome)));
                         }
                         Err(super::simulation_item::SimulationFault::NativeConstructionShared(
                             outcome,
@@ -6118,7 +6118,7 @@ fn with_settlement<'a, R>(
                             return Err(AnalyzeDocumentError::NativeConstructionShared(outcome));
                         }
                         Err(super::simulation_item::SimulationFault::Binding(failure)) => {
-                            return Err(AnalyzeDocumentError::Refused(
+                            return Err(AnalyzeDocumentError::from(
                                 super::AnalyzeRefusal::Binding(failure),
                             ));
                         }
@@ -6195,7 +6195,7 @@ fn analysis_failure(
 ) -> AnalyzeDocumentError {
     match failure {
         fsl_foundation::diagnostic::StageFailure::Refused(refusal) => {
-            AnalyzeDocumentError::Refused(refusal)
+            AnalyzeDocumentError::from(refusal)
         }
         _ => AnalyzeDocumentError::Fault,
     }
@@ -6610,7 +6610,7 @@ fn negotiate_items(
         reads
             .engines
             .apply_to(&mut item)
-            .map_err(AnalyzeDocumentError::Refused)?;
+            .map_err(AnalyzeDocumentError::from)?;
         if let Err(refused) = admitted {
             let record = match refused {
                 super::reduction_item::ReductionIssue::UnknownConstraint(name) => {
@@ -6823,7 +6823,7 @@ fn write_run(
         return Err(AnalyzeDocumentError::RecordingPreparation(
             RecordingPreparationFailure {
                 request_index,
-                source: RecordingPreparationSource::Recording(source),
+                source: Box::new(RecordingPreparationSource::Recording(source)),
                 records,
                 recording_settlements: outcome.recording_settlements,
             },
@@ -6838,7 +6838,7 @@ fn write_run(
         return Err(AnalyzeDocumentError::RecordingPreparation(
             RecordingPreparationFailure {
                 request_index,
-                source: RecordingPreparationSource::RecordingOwner,
+                source: Box::new(RecordingPreparationSource::RecordingOwner),
                 records,
                 recording_settlements: outcome.recording_settlements,
             },
@@ -6854,7 +6854,7 @@ fn write_run(
         return Err(AnalyzeDocumentError::RecordingPreparation(
             RecordingPreparationFailure {
                 request_index,
-                source: RecordingPreparationSource::Accounting,
+                source: Box::new(RecordingPreparationSource::Accounting),
                 records,
                 recording_settlements: outcome.recording_settlements,
             },
@@ -6892,7 +6892,7 @@ fn write_run(
             return Err(AnalyzeDocumentError::RecordingPreparation(
                 RecordingPreparationFailure {
                     request_index,
-                    source: RecordingPreparationSource::NativePrefix(source),
+                    source: Box::new(RecordingPreparationSource::NativePrefix(source)),
                     records,
                     recording_settlements: outcome.recording_settlements,
                 },

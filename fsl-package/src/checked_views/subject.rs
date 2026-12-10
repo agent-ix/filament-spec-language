@@ -15,7 +15,7 @@ use ix_trace_rs::implements;
 
 use super::graph::Graph;
 use super::ViewRefusal;
-use crate::checked_v2::{resolve_clause_root_base as resolve_clause_root, wire_graph};
+use crate::read::{resolve_clause_root_base as resolve_clause_root, wire_graph};
 use crate::native_row::{self, NativeRowError};
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus};
 
@@ -917,9 +917,9 @@ pub(crate) enum ClauseBodyRefusal {
     Unpaid,
 }
 
-impl From<fsl_semantics::check::wire_id::WireGraphPreparationError> for ClauseBodyRefusal {
-    fn from(error: fsl_semantics::check::wire_id::WireGraphPreparationError) -> Self {
-        use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
+impl From<crate::wire_id::WireGraphPreparationError> for ClauseBodyRefusal {
+    fn from(error: crate::wire_id::WireGraphPreparationError) -> Self {
+        use crate::wire_id::WireGraphPreparationError as Error;
         match error {
             Error::Denied => Self::Unpaid,
             Error::Allocation(source) => Self::Allocation(source),

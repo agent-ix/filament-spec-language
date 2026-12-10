@@ -14,6 +14,7 @@ use fsl_package::EmitLimits;
 use fsl_replay::spine::{self, admit_parsed_unit_list, check_units, select_units, ParseRequest};
 use fsl_replay::{DependencyInput, SourceIdentity, SuppliedLibrary};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, DocumentRef, Observation,
@@ -379,11 +380,11 @@ fn run_d10(checked: &spine::CheckedUnit) -> (String, u64) {
         .expect("closed environment"),
     )
     .with_population_members(std::collections::BTreeMap::from([(
-        HISTORY.to_owned(),
+        PopulationKey::decode(HISTORY.to_owned()),
         Vec::new(),
     )]))
     .with_population_completeness(std::collections::BTreeMap::from([(
-        HISTORY.to_owned(),
+        PopulationKey::decode(HISTORY.to_owned()),
         true,
     )]));
     let observations = AdmittedObservations {
@@ -396,7 +397,10 @@ fn run_d10(checked: &spine::CheckedUnit) -> (String, u64) {
                 identity: "d10".into(),
             },
             environment,
-            populations: std::collections::BTreeMap::from([(HISTORY.to_owned(), true)]),
+            populations: std::collections::BTreeMap::from([(
+                PopulationKey::decode(HISTORY.to_owned()),
+                true,
+            )]),
             out_of_range: vec![],
         }),
         post: None,
@@ -497,7 +501,7 @@ fn split_d10_clauses_match_the_single_order_oracle_in_every_link_order() {
                 let mut first_wire: Value =
                     serde_json::from_slice(first_emission.package().bytes())
                         .expect("canonical package wire is JSON");
-                fsl_semantics::check::wire_id::resolve_operand_slots(&mut first_wire)
+                fsl_package::wire_id::resolve_operand_slots(&mut first_wire)
                     .expect("every operand slot names a row entry");
                 let second_wire: Value = serde_json::from_slice(second_emission.package().bytes())
                     .expect("opposite-order package wire is JSON");

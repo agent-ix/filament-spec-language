@@ -259,7 +259,7 @@ fn a_step_relation_emits_and_reads_back_its_execution_body() {
     evidence
         .insert_domain_package_document(package_identity(document()), document().to_vec())
         .expect("the fixture evidence is unique");
-    let admitted = crate::checked_v2::read_checked_package_v2(
+    let admitted = crate::read::read_checked_package_v2(
         emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -401,7 +401,7 @@ fn one_step_relation_claim_occurrence_is_admitted_by_ir() {
     evidence
         .insert_domain_package_document(package_identity(document()), document().to_vec())
         .expect("the fixture evidence is unique");
-    let admitted = crate::checked_v2::read_checked_package_v2(
+    let admitted = crate::read::read_checked_package_v2(
         emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -540,7 +540,7 @@ fn reference_targets(term: &serde_json::Value, targets: &mut Vec<serde_json::Val
 /// Replaces one edited node's dependencies with the distinct references its
 /// body now holds, in structural-key order.
 fn set_body_dependencies(wire: &mut serde_json::Value, position: usize) {
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+    let graph = crate::wire_id::WireGraph::of_package_value(wire)
         .expect("the edited wire has a structural graph");
     let node = &mut wire["semantic_graph"]["nodes"][position];
     let mut targets = Vec::new();
@@ -552,7 +552,7 @@ fn set_body_dependencies(wire: &mut serde_json::Value, position: usize) {
 
 /// Recomputes the direct target dependencies of an FR-451 abstraction body.
 fn set_abstraction_dependencies(wire: &mut serde_json::Value, position: usize) {
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+    let graph = crate::wire_id::WireGraph::of_package_value(wire)
         .expect("the edited wire has a structural graph");
     let body = &wire["semantic_graph"]["nodes"][position]["body"];
     let mut targets = Vec::new();
@@ -603,7 +603,7 @@ fn refuse_relation_mutation(
     evidence
         .insert_domain_package_document(package_identity(document()), document().to_vec())
         .expect("the fixture evidence is unique");
-    let read = crate::checked_v2::read_checked_package_v2(
+    let read = crate::read::read_checked_package_v2(
         &bytes,
         library(),
         V2ReadLimits::fixture(),
@@ -612,7 +612,7 @@ fn refuse_relation_mutation(
     let Err(fsl_foundation::diagnostic::StageFailure::Refused(refusal)) = read else {
         panic!("the I2 reader refuses the TC-962 mutation");
     };
-    let crate::checked_v2::V2ReadRefusal::Envelope { refusal, .. } = refusal else {
+    let crate::read::V2ReadRefusal::Envelope { refusal, .. } = refusal else {
         panic!("the IR reader refuses the TC-962 mutation: {refusal:?}");
     };
     *refusal

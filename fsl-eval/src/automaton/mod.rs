@@ -62,32 +62,40 @@ mod qualified_bounded;
 mod state;
 mod timed_claim;
 mod timed_window;
+
+#[cfg(feature = "test-support")]
+/// Differential test support for checked timed-claim formulas.
+pub use timed_claim::test_support as timed_claim_test_support;
+#[cfg(feature = "test-support")]
+/// Differential test support for checked timed-window formulas.
+pub use timed_window::test_support as timed_window_test_support;
 mod translate;
 
 pub use bounded::{
     bounded_shape, closure_shape, BoundedKind, BoundedState, BoundedTranslation, OnEachStep,
 };
-pub use capture_vector::{
-    capture_lanes_supported, capture_value_json, is_step_capture, CaptureBound, CaptureVector,
-    CapturedLane,
-};
+pub use capture_vector::{capture_value_json, is_step_capture};
 pub use counters::{
     AlwaysOffsets, CountedStep, DeadlineCounter, EventuallyWindows, Expired, ExtentCounter,
     PastAgeCounter, ShiftCounter, Violated,
 };
 pub use error::AutomatonError;
-pub use gba::{Gba, GbaBuilder, Transition};
-pub use key::{
+pub use fsl_eval_kernel::automaton::capture_vector::{
+    capture_lanes_supported, CaptureBound, CaptureVector, CapturedLane,
+};
+pub(crate) use fsl_eval_kernel::automaton::key::{canonical_key_value, canonical_state_key_value};
+pub use fsl_eval_kernel::automaton::key::{
     invariant_atom, is_safety_translated, is_safety_translated_from_source, AutomatonStateKey,
     ContextActivation, ContextBinding, ContextBindingValue, ContextRoot, KeyRefusal, NotTranslated,
     SafetyItem, SafetyState, SafetyStates, SafetyTranslation, StateContext, SubjectKind,
     TranslationRefusal, AUTOMATON_STATE_KEY_V1,
 };
-pub use key_buchi::{BuchiPhase, BuchiState, BuchiStates};
-pub use key_state::{
+pub use fsl_eval_kernel::automaton::key_state::{
     Configuration, DistanceBucket, HistoryOperand, Obligation, Occurrence, PastMemory,
     PastOperator, Polarity, Window,
 };
+pub use gba::{Gba, GbaBuilder, Transition};
+pub use key_buchi::{BuchiPhase, BuchiState, BuchiStates};
 pub use letter::{Atom, Guard, Letter, MAX_ATOMS};
 pub use monitor::{Monitor, SafetyAutomaton};
 pub use numbering::{Interned, Numbering};

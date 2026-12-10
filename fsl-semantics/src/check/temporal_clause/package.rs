@@ -16,6 +16,21 @@ pub(crate) fn package_formula(
     package_formula_with_provision(formula, &mut UnmeteredProperty)
 }
 
+/// The span of each `holds` and aggregate atom of a package formula, by
+/// arena index.
+pub(crate) fn package_atom_spans(formula: &[PackageFormulaNode]) -> BTreeMap<usize, Span> {
+    formula
+        .iter()
+        .enumerate()
+        .filter_map(|(position, node)| match node {
+            PackageFormulaNode::Holds { span } | PackageFormulaNode::Aggregate { span, .. } => {
+                Some((position, *span))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 #[implements("FR-531-AC-76")]
 pub(super) fn package_formula_with_provision<P: PropertyProvision>(
     formula: &[PackageFormulaNode],
@@ -157,15 +172,14 @@ pub fn package_model_time_clause(
                 .ok_or(PackageClauseRefusal::Shape)?;
             if first_punctual
                 .as_ref()
-                .is_none_or(|(ordinal, _)| source.source_ordinal < *ordinal)
+                .is_none_or(|(ordinal, _)| source.source_ordinal() < *ordinal)
             {
+                let (start, end) = source.region();
                 let span = Span {
-                    start: usize::try_from(source.region.start)
-                        .map_err(|_| PackageClauseRefusal::Shape)?,
-                    end: usize::try_from(source.region.end)
-                        .map_err(|_| PackageClauseRefusal::Shape)?,
+                    start: usize::try_from(start).map_err(|_| PackageClauseRefusal::Shape)?,
+                    end: usize::try_from(end).map_err(|_| PackageClauseRefusal::Shape)?,
                 };
-                first_punctual = Some((source.source_ordinal, span));
+                first_punctual = Some((source.source_ordinal(), span));
             }
         }
     }
@@ -227,17 +241,7 @@ fn package_clause_over(
     let bounded = form.profile.is_bounded();
     check_package_fairness(form.profile, &form.fairness)?;
     let (formula, operators) = package_formula(&form.formula)?;
-    let atom_spans = form
-        .formula
-        .iter()
-        .enumerate()
-        .filter_map(|(position, node)| match node {
-            PackageFormulaNode::Holds { span } | PackageFormulaNode::Aggregate { span, .. } => {
-                Some((position, *span))
-            }
-            _ => None,
-        })
-        .collect();
+    let atom_spans = package_atom_spans(&form.formula);
     let aggregates = form
         .formula
         .into_iter()

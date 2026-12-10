@@ -14,7 +14,6 @@
 use std::collections::BTreeMap;
 
 use filament_checked::node::StepIdentityField;
-use filament_contract_model::StepIdentityKind;
 use filament_exact::{NodeKey, PathSegment, ValueType};
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use ix_trace_rs::implements;
@@ -42,45 +41,39 @@ pub(crate) const fn field_wire(field: StepIdentityField) -> &'static str {
     }
 }
 
-/// The kind a reserved type name spells.
+/// The identity a reserved type name spells.
 #[ix_trace_rs::string_edge]
-pub(crate) fn identity_named(name: &str) -> Option<StepIdentityKind> {
+pub(crate) fn identity_named(name: &str) -> Option<StepIdentityField> {
     Some(match name.strip_prefix("filament::protocol::")? {
-        "Message" => StepIdentityKind::Message,
-        "Delivery" => StepIdentityKind::Delivery,
-        "EffectOccurrence" => StepIdentityKind::EffectOccurrence,
+        "Message" => StepIdentityField::Message,
+        "Delivery" => StepIdentityField::Delivery,
+        "EffectOccurrence" => StepIdentityField::Effect,
         _ => return None,
     })
 }
 
-/// The kind a read of `field` yields.
-pub(crate) const fn identity_of_field(field: StepIdentityField) -> StepIdentityKind {
-    match field {
-        StepIdentityField::Message => StepIdentityKind::Message,
-        StepIdentityField::Delivery => StepIdentityKind::Delivery,
-        StepIdentityField::Effect => StepIdentityKind::EffectOccurrence,
-    }
-}
-
-/// The field whose reads yield `kind`.
-pub(crate) const fn identity_field(kind: StepIdentityKind) -> StepIdentityField {
+/// The spelling of `kind` in its identity type node's path and declaration
+/// name, which names the identity (`effect-occurrence`), not the read
+/// intrinsic [`field_wire`] spells.
+#[implements("FSpec-FR-828-AC-1")]
+pub(crate) const fn identity_spelling(kind: StepIdentityField) -> &'static str {
     match kind {
-        StepIdentityKind::Message => StepIdentityField::Message,
-        StepIdentityKind::Delivery => StepIdentityField::Delivery,
-        StepIdentityKind::EffectOccurrence => StepIdentityField::Effect,
+        StepIdentityField::Message => "message",
+        StepIdentityField::Delivery => "delivery",
+        StepIdentityField::Effect => "effect-occurrence",
     }
 }
 
 /// The canonical identity type of `kind` in `package`, or `None` when the
 /// package cannot form an admitted node key.
 #[implements("FSpec-FR-828-AC-1")]
-pub fn identity_value_type(kind: StepIdentityKind, package: &str) -> Option<ValueType> {
+pub fn identity_value_type(kind: StepIdentityField, package: &str) -> Option<ValueType> {
     let key = NodeKey::new(
         package,
         vec![
             PathSegment::Text("protocol".to_owned()),
             PathSegment::Text("step_identity_type".to_owned()),
-            PathSegment::Text(kind.as_wire().to_owned()),
+            PathSegment::Text(identity_spelling(kind).to_owned()),
         ],
         0,
     )
@@ -89,7 +82,7 @@ pub fn identity_value_type(kind: StepIdentityKind, package: &str) -> Option<Valu
 }
 
 /// The kind `value_type` is the checker-local type of, if it is one.
-pub(crate) fn identity_of_type(value_type: &ValueType) -> Option<StepIdentityKind> {
+pub(crate) fn identity_of_type(value_type: &ValueType) -> Option<StepIdentityField> {
     let ValueType::Composite(key) = value_type else {
         return None;
     };
@@ -98,7 +91,7 @@ pub(crate) fn identity_of_type(value_type: &ValueType) -> Option<StepIdentityKin
 
 /// The kind whose identity type node `key` is.
 #[implements("FSpec-FR-828-AC-1")]
-pub fn identity_of_key(key: &NodeKey) -> Option<StepIdentityKind> {
+pub fn identity_of_key(key: &NodeKey) -> Option<StepIdentityField> {
     let path = key.path();
     let [PathSegment::Text(a), PathSegment::Text(b), PathSegment::Text(c)] = path.as_slice() else {
         return None;
@@ -106,7 +99,13 @@ pub fn identity_of_key(key: &NodeKey) -> Option<StepIdentityKind> {
     if a != "protocol" || b != "step_identity_type" {
         return None;
     }
-    StepIdentityKind::from_wire(c)
+    [
+        StepIdentityField::Message,
+        StepIdentityField::Delivery,
+        StepIdentityField::Effect,
+    ]
+    .into_iter()
+    .find(|kind| identity_spelling(*kind) == c)
 }
 
 /// The shared runtime declaration for an opaque identity: one slot holding
@@ -114,7 +113,7 @@ pub fn identity_of_key(key: &NodeKey) -> Option<StepIdentityKind> {
 /// retains the identity kind, including inside options and equality plans.
 #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
 pub fn identity_declaration(
-    kind: StepIdentityKind,
+    kind: StepIdentityField,
     package: &str,
 ) -> Option<filament_semantic_value::declaration::CompositeDeclaration> {
     use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape};
@@ -124,7 +123,7 @@ pub fn identity_declaration(
     };
     Some(CompositeDeclaration::new(
         key.clone(),
-        kind.as_wire(),
+        identity_spelling(kind),
         CompositeShape::Tuple(vec![ValueType::Bytes]),
     ))
 }

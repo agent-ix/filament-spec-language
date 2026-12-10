@@ -10,7 +10,8 @@ use filament_exact::NodeKey;
 use fsl_semantics::check::{SourceUseBudget, SourceUseLocus};
 use ix_trace_rs::implements;
 
-use super::{Candidate, EmitRefusal, UseEmissionBudget};
+use super::{Candidate, EmitRefusal};
+use crate::UseEmissionBudget;
 
 #[derive(Clone, Copy)]
 struct RootSeed<'a> {
@@ -139,8 +140,8 @@ impl<'a> OriginalRoots<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wire_id::{StructuralIds, StructuralKeys, WireIdError};
     use filament_exact::{Cancel, PathSegment};
-    use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys, WireIdError};
     use ix_trace_rs::trace;
 
     fn key(package: &str, alias: &str, ordinal: u64) -> NodeKey {

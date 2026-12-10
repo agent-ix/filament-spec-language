@@ -9,11 +9,13 @@
 # reached so far and may only fall; `items_upward` and `items_sideways` count
 # distinct crossing items, each classified in `replay-split-items.toml`.
 # Ranks, bottom to top (SR-002 of QSL-4182): envelopes (0); spine (1);
-# certificate checker (2); engine (3); clause runner, result settlement and
-# planner (4). The engine calls the checker (CE-7: the producer hands its run
+# certificate checker (2); engine (3); clause runner and result settlement (4);
+# planner (6), above the outcome document crate (5, ADR-039). The engine calls the checker (CE-7: the producer hands its run
 # to the checker; CF-3/CF-6), so the checker sits below it. Behaviour
 # submodules of the result types (`proof_result::plugin*`, `witness::derivation`,
-# `result::wire`, `outcome::accounting`) are owned by settle; `request` by the
+# `result::wire`, `outcome::accounting`) are owned by settle, except the plugin
+# member reader `proof_result::plugin_read`, which the hybrid provider calls and
+# the certificate checker owns; `request` by the
 # spine; the spine protocol modules by the engine. The result-side module
 # `refinement_query`, which only lib.rs re-exports, is owned by the engine.
 
@@ -25,18 +27,19 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 115
-sideways = 10
+upward = 84
+sideways = 5
 scc_modules = 34
-items_upward = 426
-items_sideways = 13
+items_upward = 326
+items_sideways = 7
 
 [[crates]]
 name = "envelopes"
+package = "fsl-replay-base"
 rank = 0
 paths = [
     "axes", "bounds", "canonical_atom", "fault", "heavy_test", "id_text", "identity",
-    "limits", "outcome", "proof_result", "reference_budget", "result",
+    "limits", "outcome", "proof_result", "reference_budget", "result", "written_operation",
     "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
     "witness", "witness_entry_name",
     "exact_probabilistic", "plan_certificate_transport", "product_action", "reference_codec",
@@ -46,25 +49,27 @@ paths = [
     "model_check::hyper_counterexample", "model_check::hyper_outcome",
     "model_check::hyper_smt_outcome", "model_check::identity", "model_check::item",
     "model_check::limits", "model_check::outcome", "model_check::state_graph",
-    "model_check::subject_identity", "statistical::claim",
+    "model_check::subject_identity", "statistical::claim", "statistical::verdict",
 ]
 
 [[crates]]
 name = "spine"
+package = "fsl-replay-spine"
 rank = 1
 paths = [
     "admitted", "application", "backends", "build_inventory", "call_replay_context",
     "call_requirements", "call_site", "compile", "execute::scalar_site::walk",
     "object_environment", "replay_model_input", "request", "scalar::operator",
-    "source_inventory", "spine", "spine_eval_api", "written_operation",
+    "source_inventory", "spine", "spine_eval_api",
 ]
 
 [[crates]]
 name = "engine"
+package = "fsl-replay-engine"
 rank = 3
 paths = [
     "refinement_query",
-    "composite", "contract_check", "execute", "instance_records", "outcome::engine::zone",
+    "compile_entry", "composite", "contract_check", "execute", "instance_records", "outcome::engine::zone",
     "model_check", "monitor_plan", "not_digitisable", "protocol_analysis",
     "refinement", "scalar", "scalar_smt", "statistical", "value_check",
     "spine::protocol_premises", "spine::protocol_proof", "spine::protocol_structure",
@@ -73,30 +78,35 @@ paths = [
 
 [[crates]]
 name = "certificate"
+package = "fsl-replay-certificate-check"
 rank = 2
 paths = [
     "certificate", "hybrid", "hybrid_replay", "probability_certificate",
     "probability_certificate_wire", "probability_certificate_tests", "smt",
+    "timed::explore", "proof_result::plugin_read",
 ]
 
 [[crates]]
 name = "clause"
+package = "fsl-replay-clause"
 rank = 4
 paths = ["clause_evaluation", "spine::clause"]
 
 [[crates]]
 name = "settle"
+package = "fsl-replay-settle"
 rank = 4
 paths = [
     "model_check::existential_settle", "model_check::graph_settle",
     "model_check::hyper_settle", "model_check::refinement_settle", "model_check::settle",
     "model_check::step_safety", "model_check::step_settle",
     "outcome::accounting", "proof_result::cross_check", "proof_result::plugin",
-    "proof_result::plugin_read", "proof_result::plugin_replay", "witness::derivation",
+    "proof_result::plugin_replay", "witness::derivation",
     "result::wire", "settle",
 ]
 
 [[crates]]
 name = "planner"
-rank = 4
+package = "fsl-replay-planner"
+rank = 6
 paths = ["planner", "plan_certificate"]
