@@ -706,10 +706,10 @@ pub fn probe() {
     assert!(outcome.errors.is_empty(), "{}", outcome.report());
     assert_eq!(outcome.findings, [
         "checker code names fsl_eval_kernel::fairness::constraint::Constraint::is_taken_by outside the trusted base: fsl-replay/src/certificate.rs:6",
-        "checker code names fsl_eval_kernel::fairness::scc::components outside the trusted base: fsl-replay/src/certificate.rs:7",
-        "checker code names fsl_eval_kernel::fairness::scc::is_live outside the trusted base: fsl-replay/src/certificate.rs:8",
-        "checker code names fsl_eval_kernel::fairness::lasso::check_loop outside the trusted base: fsl-replay/src/certificate.rs:9",
-        "checker code names fsl_eval_kernel::fairness::refine::analyze outside the trusted base: fsl-replay/src/certificate.rs:10",
+        "function fsl_eval_kernel::fairness::lasso::check_loop is shared outside the trusted base: checker code at fsl-replay/src/certificate.rs:9, producer code at fsl-eval-kernel/src/lib.rs:21",
+        "function fsl_eval_kernel::fairness::refine::analyze is shared outside the trusted base: checker code at fsl-replay/src/certificate.rs:10, producer code at fsl-eval-kernel/src/lib.rs:22",
+        "function fsl_eval_kernel::fairness::scc::components is shared outside the trusted base: checker code at fsl-replay/src/certificate.rs:7, producer code at fsl-eval-kernel/src/lib.rs:23",
+        "function fsl_eval_kernel::fairness::scc::is_live is shared outside the trusted base: checker code at fsl-replay/src/certificate.rs:8, producer code at fsl-eval-kernel/src/lib.rs:23",
     ]);
 }
 
