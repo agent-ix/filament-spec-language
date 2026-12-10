@@ -85,7 +85,7 @@ mod divergence;
 mod identity;
 mod wire;
 pub(crate) use crate::limits::CertificateCheckLimits;
-pub use wire::{ZoneCertificateReferenceError, ZoneCertificateWireError};
+pub(crate) use crate::reference_codec::{ZoneCertificateReferenceError, ZoneCertificateWireError};
 mod product;
 mod state_graph;
 pub use task_check::{

@@ -27,6 +27,24 @@ pub enum TaskTransitionAction {
     DeadlineMiss,
 }
 
+pub(crate) const ACTIONS: [(&str, TaskTransitionAction); 8] = [
+    ("activate", TaskTransitionAction::Activate),
+    ("release", TaskTransitionAction::Release),
+    ("dispatch", TaskTransitionAction::Dispatch),
+    ("preempt", TaskTransitionAction::Preempt),
+    ("resume", TaskTransitionAction::Resume),
+    ("complete", TaskTransitionAction::Complete),
+    ("budget-change", TaskTransitionAction::BudgetChange),
+    ("deadline-miss", TaskTransitionAction::DeadlineMiss),
+];
+
+pub(crate) fn action_name(action: TaskTransitionAction) -> &'static str {
+    ACTIONS
+        .iter()
+        .find(|(_, candidate)| *candidate == action)
+        .map_or("", |(name, _)| name)
+}
+
 /// Exact identity and provenance of one derived task-scheduler step
 /// (FSpec FR-181/FR-419).
 ///

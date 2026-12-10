@@ -281,6 +281,10 @@ pub(crate) fn test_invocation_ref() -> InvocationDocumentRef {
 pub use crate::proof_result::certificate_refusals::CheckerResourceRefusal;
 pub use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
 pub use crate::proof_result::certificate_refusals::TaskProductKeyRefusal;
+pub use crate::proof_result::certificate_refusals::TaskProductWireError;
+pub use crate::reference_codec::{
+    TaskProductReferenceError, ZoneCertificateReferenceError, ZoneCertificateWireError,
+};
 pub use crate::proof_result::claim_forms::ClosedFormAnalysis;
 pub use admitted::{
     compile_admitted, AdmittedComposite, AdmittedCompositeForm, AdmittedContext, AdmittedDimension,
@@ -359,8 +363,7 @@ pub use certificate::subject::{
 pub use certificate::task_product::{
     TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskJobPhase, TaskLiveJob,
-    TaskPendingBudgetChange, TaskProductCertificate, TaskProductReferenceError,
-    TaskProductShapeReason, TaskProductShapeRefusal, TaskProductWireError, TaskQueueBound,
+    TaskPendingBudgetChange, TaskProductCertificate, TaskProductShapeReason, TaskProductShapeRefusal, TaskQueueBound,
     TaskSchedulerControl, TaskSubtraction, TaskTimeProgress, TaskTransitionTemplate,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
@@ -371,9 +374,8 @@ pub use certificate::zone_certificate::{
     FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
     QuotientInitial, QuotientStop, QuotientVertex, RefinementIdentity, RefinementPart, SilentMove,
     StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphPart, TaskProductQuotient,
-    TaskReplayResourceRefusal, TaskReplayResources, ZoneCertificate, ZoneCertificateReferenceError,
-    ZoneCertificateRefusal, ZoneCertificateRequest, ZoneCertificateVerdict,
-    ZoneCertificateWireError, ZoneObligation, UNDEFINED_POSITION_STATE,
+    TaskReplayResourceRefusal, TaskReplayResources, ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateRequest, ZoneCertificateVerdict,
+    ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.

@@ -66,37 +66,13 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "certificate::task_product::TaskProductReferenceError"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
 item = "certificate::task_product::TaskTransitionTemplate"
 class = "move-down"
 held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "certificate::task_product::wire::action_name"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
-item = "certificate::task_product::wire::ACTIONS"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
 item = "certificate::task_product::wire::TaskProductShapeRefusal"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::task_product::wire::TaskProductWireError"
 class = "move-down"
 held_by = []
 note = "envelopes -> certificate"
@@ -114,32 +90,8 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "certificate::zone_certificate::wire::ZoneCertificateReferenceError"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::zone_certificate::wire::ZoneCertificateWireError"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
 item = "certificate::zone_certificate::ZoneCertificate"
 class = "invert"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::zone_certificate::ZoneCertificateReferenceError"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::zone_certificate::ZoneCertificateWireError"
-class = "move-down"
 held_by = []
 note = "envelopes -> certificate"
 

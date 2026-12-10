@@ -130,3 +130,8 @@ pub enum ExactProbabilityGraphError {
     /// the only form this bounded slice checks.
     UnsupportedClaimForm,
 }
+
+/// A value that has no wire spelling.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("the task-product value has no wire spelling")]
+pub struct TaskProductWireError;

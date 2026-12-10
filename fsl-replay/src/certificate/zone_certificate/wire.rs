@@ -26,6 +26,7 @@ use fsl_eval::simulation::model::{PlaceConstraint, TimedSystem};
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
+use crate::reference_codec::{ZoneCertificateReferenceError, ZoneCertificateWireError};
 use super::{CertEdge, CertNode, DivergenceWitness, DivergentTarget, ZoneCertificate};
 use crate::certificate::task_product::{
     child, member, refuse, source_transition, source_transition_wire, TaskProductCertificate,
@@ -33,49 +34,6 @@ use crate::certificate::task_product::{
 };
 use crate::certificate::zone::LuBounds;
 use crate::shared_wire::DbmBound;
-
-/// Why a certificate has no wire, or a wire no certificate.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum ZoneCertificateWireError {
-    /// The certificate carries a member the task-product wire does not.
-    #[error("the certificate carries a member outside the task-product form: {0}")]
-    Unsupported(&'static str),
-    /// A value has no wire spelling.
-    #[error("a value has no wire spelling")]
-    Unspelled,
-    /// A source/template arm requires the original reference context.
-    #[error(transparent)]
-    Transition(#[from] crate::TaskProductWireError),
-    /// The wire is not a task-product `ZoneCertificate`.
-    #[error("{}: {:?}", .0.pointer, .0.reason)]
-    Shape(TaskProductShapeRefusal),
-}
-
-impl From<TaskProductShapeRefusal> for ZoneCertificateWireError {
-    fn from(refusal: TaskProductShapeRefusal) -> Self {
-        Self::Shape(refusal)
-    }
-}
-
-/// A certificate refusal retaining the canonical codec's original typed cause.
-#[derive(Debug, thiserror::Error)]
-pub enum ZoneCertificateReferenceError {
-    /// A nested task-product member was refused without erasing its cause.
-    #[error(transparent)]
-    TaskProduct(#[from] crate::TaskProductReferenceError),
-    /// The certificate's shape or non-reference metadata was refused.
-    #[error(transparent)]
-    Wire(#[from] ZoneCertificateWireError),
-    /// Reference conversion stopped, including resource or cancellation denial.
-    #[error(transparent)]
-    Reference(#[from] crate::ReferenceCodecError),
-}
-
-impl From<TaskProductShapeRefusal> for ZoneCertificateReferenceError {
-    fn from(value: TaskProductShapeRefusal) -> Self {
-        Self::Wire(value.into())
-    }
-}
 
 fn native_edge_wire(edge: &CertEdge, source: bool) -> Result<Value, ZoneCertificateWireError> {
     match (&edge.transition, &edge.task_transition) {

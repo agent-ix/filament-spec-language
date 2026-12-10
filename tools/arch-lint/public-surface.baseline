@@ -35271,7 +35271,6 @@ origin	fsl-replay	enum	certificate::task_product::key::TaskJobPhase
 baseline	fsl-replay	enum	certificate::task_product::key::TaskJobPhase
 origin	fsl-replay	enum	certificate::task_product::key::TaskProductKeyRefusal
 origin	fsl-replay	enum	certificate::task_product::wire::TaskProductReferenceError
-baseline	fsl-replay	enum	certificate::task_product::wire::TaskProductReferenceError
 origin	fsl-replay	enum	certificate::task_product::wire::TaskProductShapeReason
 baseline	fsl-replay	enum	certificate::task_product::wire::TaskProductShapeReason
 origin	fsl-replay	enum	certificate::zone::Coverage
@@ -35289,9 +35288,7 @@ baseline	fsl-replay	enum	certificate::zone_certificate::task_check::QuotientIden
 origin	fsl-replay	enum	certificate::zone_certificate::task_check::QuotientStop
 baseline	fsl-replay	enum	certificate::zone_certificate::task_check::QuotientStop
 origin	fsl-replay	enum	certificate::zone_certificate::wire::ZoneCertificateReferenceError
-baseline	fsl-replay	enum	certificate::zone_certificate::wire::ZoneCertificateReferenceError
 origin	fsl-replay	enum	certificate::zone_certificate::wire::ZoneCertificateWireError
-baseline	fsl-replay	enum	certificate::zone_certificate::wire::ZoneCertificateWireError
 origin	fsl-replay	enum	clause_evaluation::ClauseEvaluation
 baseline	fsl-replay	enum	clause_evaluation::ClauseEvaluation
 origin	fsl-replay	enum	clause_evaluation::ClauseIncomplete
@@ -51246,13 +51243,11 @@ origin	fsl-replay	reexport	certificate::task_product::TaskPendingBudgetChange
 baseline	fsl-replay	reexport	certificate::task_product::TaskPendingBudgetChange
 origin	fsl-replay	reexport	certificate::task_product::TaskProductKeyRefusal
 origin	fsl-replay	reexport	certificate::task_product::TaskProductReferenceError
-baseline	fsl-replay	reexport	certificate::task_product::TaskProductReferenceError
 origin	fsl-replay	reexport	certificate::task_product::TaskProductShapeReason
 baseline	fsl-replay	reexport	certificate::task_product::TaskProductShapeReason
 origin	fsl-replay	reexport	certificate::task_product::TaskProductShapeRefusal
 baseline	fsl-replay	reexport	certificate::task_product::TaskProductShapeRefusal
 origin	fsl-replay	reexport	certificate::task_product::TaskProductWireError
-baseline	fsl-replay	reexport	certificate::task_product::TaskProductWireError
 origin	fsl-replay	reexport	certificate::task_product::TaskSchedulerControl
 baseline	fsl-replay	reexport	certificate::task_product::TaskSchedulerControl
 origin	fsl-replay	reexport	certificate::task_product::same_source_transition
@@ -51275,9 +51270,7 @@ baseline	fsl-replay	reexport	certificate::zone_certificate::TaskReplayResourceRe
 origin	fsl-replay	reexport	certificate::zone_certificate::TaskReplayResources
 baseline	fsl-replay	reexport	certificate::zone_certificate::TaskReplayResources
 origin	fsl-replay	reexport	certificate::zone_certificate::ZoneCertificateReferenceError
-baseline	fsl-replay	reexport	certificate::zone_certificate::ZoneCertificateReferenceError
 origin	fsl-replay	reexport	certificate::zone_certificate::ZoneCertificateWireError
-baseline	fsl-replay	reexport	certificate::zone_certificate::ZoneCertificateWireError
 origin	fsl-replay	reexport	certificate::zone_certificate::task_check::TaskReplayResourceRefusal
 baseline	fsl-replay	reexport	certificate::zone_certificate::task_check::TaskReplayResourceRefusal
 origin	fsl-replay	reexport	certificate::zone_certificate::task_check::TaskReplayResources
@@ -54022,7 +54015,6 @@ baseline	fsl-replay	struct	certificate::task_product::key::TaskSchedulerControl
 origin	fsl-replay	struct	certificate::task_product::wire::TaskProductShapeRefusal
 baseline	fsl-replay	struct	certificate::task_product::wire::TaskProductShapeRefusal
 origin	fsl-replay	struct	certificate::task_product::wire::TaskProductWireError
-baseline	fsl-replay	struct	certificate::task_product::wire::TaskProductWireError
 origin	fsl-replay	struct	certificate::zone::DiagonalPredicate
 baseline	fsl-replay	struct	certificate::zone::DiagonalPredicate
 origin	fsl-replay	struct	certificate::zone_certificate::RefinementIdentity
@@ -55846,11 +55838,8 @@ origin	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal:
 origin	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::Transition
 origin	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::UnknownTask
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Reference
-baseline	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Reference
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Shape
-baseline	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Shape
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Wire
-baseline	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Wire
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::Inconsistent
 baseline	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::Inconsistent
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::Missing
@@ -55952,19 +55941,12 @@ baseline	fsl-replay	variant	certificate::zone_certificate::task_check::QuotientS
 origin	fsl-replay	variant	certificate::zone_certificate::task_check::QuotientStop::Work
 baseline	fsl-replay	variant	certificate::zone_certificate::task_check::QuotientStop::Work
 origin	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::Reference
-baseline	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::Reference
 origin	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::TaskProduct
-baseline	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::TaskProduct
 origin	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::Wire
-baseline	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::Wire
 origin	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Shape
-baseline	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Shape
 origin	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Transition
-baseline	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Transition
 origin	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Unspelled
-baseline	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Unspelled
 origin	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Unsupported
-baseline	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Unsupported
 origin	fsl-replay	variant	clause_evaluation::ClauseEvaluation::Completed
 baseline	fsl-replay	variant	clause_evaluation::ClauseEvaluation::Completed
 origin	fsl-replay	variant	clause_evaluation::ClauseEvaluation::Incomplete
@@ -75290,3 +75272,24 @@ baseline	fsl-replay	variant	statistical::verdict::WitnessValue::Event	replaces	f
 baseline	fsl-replay	variant	statistical::verdict::WitnessValue::Fraction	replaces	fsl-replay	variant	proof_result::cross_check::SmtCrossCheckTool::Z3
 baseline	fsl-replay	variant	statistical::verdict::WitnessValue::Measure	replaces	fsl-replay	variant	refinement::failure::RefinementFailure::AbstractClockGuard
 baseline	fsl-replay	variant	statistical::verdict::WitnessValue::Undefined	replaces	fsl-replay	variant	refinement::failure::RefinementFailure::AbstractStepRejected
+baseline	fsl-replay	enum	reference_codec::output::TaskProductReferenceError	replaces	fsl-replay	enum	certificate::task_product::wire::TaskProductReferenceError
+baseline	fsl-replay	enum	reference_codec::output::ZoneCertificateReferenceError	replaces	fsl-replay	enum	certificate::zone_certificate::wire::ZoneCertificateReferenceError
+baseline	fsl-replay	enum	reference_codec::output::ZoneCertificateWireError	replaces	fsl-replay	enum	certificate::zone_certificate::wire::ZoneCertificateWireError
+baseline	fsl-replay	reexport	reference_codec::TaskProductReferenceError	replaces	fsl-replay	reexport	certificate::task_product::TaskProductReferenceError
+baseline	fsl-replay	reexport	reference_codec::ZoneCertificateReferenceError	replaces	fsl-replay	reexport	certificate::zone_certificate::ZoneCertificateReferenceError
+baseline	fsl-replay	reexport	reference_codec::ZoneCertificateWireError	replaces	fsl-replay	reexport	certificate::zone_certificate::ZoneCertificateWireError
+baseline	fsl-replay	struct	proof_result::certificate_refusals::TaskProductWireError	replaces	fsl-replay	struct	certificate::task_product::wire::TaskProductWireError
+baseline	fsl-replay	struct	statistical::verdict::StatisticalVerdict	replaces	fsl-replay	enum	probability_certificate::witness::ProbabilisticSchedulerChoice
+baseline	fsl-replay	struct	statistical::verdict::TestProvenance	replaces	fsl-replay	variant	probability_certificate::witness::ProbabilisticSchedulerChoice::Deterministic
+baseline	fsl-replay	struct	statistical::verdict::TestResult	replaces	fsl-replay	variant	probability_certificate::witness::ProbabilisticSchedulerChoice::Randomized
+baseline	fsl-replay	struct	statistical::verdict::TraceRange	replaces	fsl-replay	reexport	certificate::task_product::TaskProductWireError
+baseline	fsl-replay	variant	reference_codec::output::TaskProductReferenceError::Reference	replaces	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Reference
+baseline	fsl-replay	variant	reference_codec::output::TaskProductReferenceError::Shape	replaces	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Shape
+baseline	fsl-replay	variant	reference_codec::output::TaskProductReferenceError::Wire	replaces	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Wire
+baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateReferenceError::Reference	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::Reference
+baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateReferenceError::TaskProduct	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::TaskProduct
+baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateReferenceError::Wire	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::Wire
+baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateWireError::Shape	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Shape
+baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateWireError::Transition	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Transition
+baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateWireError::Unspelled	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Unspelled
+baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateWireError::Unsupported	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Unsupported
