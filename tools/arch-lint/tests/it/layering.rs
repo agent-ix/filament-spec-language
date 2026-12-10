@@ -102,16 +102,23 @@ fn special_scope_fixture() -> (tempfile::TempDir, Vec<tempfile::TempDir>) {
     (dir, external)
 }
 
-fn write_dependencies(root: &Path, package: &str, dependencies: &[(&str, &Path)]) {
+fn write_dependency_tables(root: &Path, package: &str, tables: &[(&str, &[(&str, &Path)])]) {
     let mut manifest =
         format!("[package]\nname = {package:?}\nversion = \"0.1.0\"\nedition = \"2021\"\n");
-    if !dependencies.is_empty() {
-        manifest.push_str("\n[dependencies]\n");
+    for (table, dependencies) in tables {
+        if dependencies.is_empty() {
+            continue;
+        }
+        manifest.push_str(&format!("\n[{table}]\n"));
         for (name, path) in dependencies {
             manifest.push_str(&format!("{name} = {{ path = {:?} }}\n", path));
         }
     }
     write(root, &format!("{package}/Cargo.toml"), &manifest);
+}
+
+fn write_dependencies(root: &Path, package: &str, dependencies: &[(&str, &Path)]) {
+    write_dependency_tables(root, package, &[("dependencies", dependencies)]);
 }
 
 fn module_fixture() -> tempfile::TempDir {
@@ -263,11 +270,42 @@ fn bottom_type_owner_is_global_but_outside_product_tooling_is_xtask_only() {
     let inspect = external[2].path();
     let lower = dir.path().join("lower");
 
+    // A normal dependency to the global bottom type owner passes without a
+    // per-package allow row, including the exact-normal package.
     write_dependencies(
         dir.path(),
         "upper",
         &[("lower", &lower), ("filament-checked", checked)],
     );
+    assert_result(run(dir.path()), 0, "PASS");
+
+    // The same owner is available for test-only consumers.
+    write_dependency_tables(
+        dir.path(),
+        "lower",
+        &[("dev-dependencies", &[("filament-checked", checked)])],
+    );
+    assert_result(run(dir.path()), 0, "PASS");
+
+    // The type-owner scope does not permit build dependencies.
+    write_dependency_tables(
+        dir.path(),
+        "upper",
+        &[
+            (
+                "dependencies",
+                &[("lower", &lower), ("filament-checked", checked)],
+            ),
+            ("build-dependencies", &[("filament-checked", checked)]),
+        ],
+    );
+    assert_result(
+        run(dir.path()),
+        1,
+        "upper -> filament-checked: forbidden build dependency",
+    );
+
+    // Only xtask receives the repository-tool inputs, and only as normal deps.
     write_dependencies(
         dir.path(),
         "xtask",
@@ -278,6 +316,29 @@ fn bottom_type_owner_is_global_but_outside_product_tooling_is_xtask_only() {
     );
     assert_result(run(dir.path()), 0, "PASS");
 
+    write_dependency_tables(
+        dir.path(),
+        "xtask",
+        &[("dev-dependencies", &[("filament-observation", observation)])],
+    );
+    assert_result(
+        run(dir.path()),
+        1,
+        "xtask -> filament-observation: forbidden dev dependency",
+    );
+
+    write_dependency_tables(
+        dir.path(),
+        "xtask",
+        &[("build-dependencies", &[("fsl-inspect", inspect)])],
+    );
+    assert_result(
+        run(dir.path()),
+        1,
+        "xtask -> fsl-inspect: forbidden build dependency",
+    );
+
+    // Product packages do not inherit the tooling class.
     write_dependencies(
         dir.path(),
         "upper",
