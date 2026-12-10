@@ -14,6 +14,27 @@ fn json_of(record: &fsl_analyze::tl_lowering_result::TlLoweringRecord) -> Value 
     serde_json::to_value(record).expect("a lowering record writes")
 }
 
+/// Exercise the checked TL adapter at the same boundary production uses.
+fn lower_record(
+    valuation: &fsl_replay::spine::TemporalValuation,
+    mapping: &fsl_analyze::tl_adapter::AtomMapping,
+) -> fsl_analyze::tl_adapter::TlRecord {
+    let form = match (&valuation.positions, &valuation.behaviours) {
+        (Some(positions), _) => match positions.trace {
+            fsl_eval::temporal::TemporalTrace::Lasso { .. } => {
+                fsl_analyze::tl_adapter::TraceForm::Lasso
+            }
+            fsl_eval::temporal::TemporalTrace::Finite { .. } => {
+                fsl_analyze::tl_adapter::TraceForm::Finite
+            }
+        },
+        (None, Some(_)) => fsl_analyze::tl_adapter::TraceForm::Initial,
+        (None, None) => fsl_analyze::tl_adapter::TraceForm::Absent,
+    };
+    fsl_analyze::tl_adapter::lower_valuation(valuation, None, mapping, form)
+        .expect("the clause lowers")
+}
+
 const PAST: &[&str] = &[
     "once[0,2] holds(c.level = 1)",
     "historically[1,2] holds(c.level = 0)",
@@ -207,20 +228,12 @@ fn a_mis_mapped_atom_is_a_correspondence_loss() {
     else {
         panic!("a valuation: {:?}", report.disposition);
     };
-    let faithful = fsl_analyze::tl_adapter::record(
-        valuation,
-        unit,
-        None,
-        &fsl_analyze::tl_adapter::AtomMapping::default(),
-    )
-    .expect("the clause lowers");
+    let faithful = lower_record(valuation, &fsl_analyze::tl_adapter::AtomMapping::default());
     assert_eq!(faithful.exit_code, 0, "{}", json_of(&faithful.record));
     assert_eq!(json_of(&faithful.record)["cross_evaluation"]["agree"], true);
 
-    let mut mapping = fsl_analyze::tl_adapter::AtomMapping::default();
-    mapping.negated.insert("p0".to_owned());
-    let mismapped = fsl_analyze::tl_adapter::record(valuation, unit, None, &mapping)
-        .expect("the clause lowers");
+    let mapping = fsl_analyze::tl_adapter::AtomMapping::default().with_negated_atom("p0");
+    let mismapped = lower_record(valuation, &mapping);
     assert_eq!(mismapped.exit_code, 30, "{}", json_of(&mismapped.record));
     let cross = &json_of(&mismapped.record)["cross_evaluation"];
     assert_eq!(cross["agree"], false);
@@ -334,22 +347,13 @@ fn a_wrong_lowered_profile_is_a_classification_loss() {
     };
     let native = json!({"correspondence": "mltl.closed-trace/v1", "fragment": "bounded-future"});
 
-    let faithful = fsl_analyze::tl_adapter::record(
-        valuation,
-        unit,
-        None,
-        &fsl_analyze::tl_adapter::AtomMapping::default(),
-    )
-    .expect("the clause lowers");
+    let faithful = lower_record(valuation, &fsl_analyze::tl_adapter::AtomMapping::default());
     assert_eq!(faithful.exit_code, 0, "{}", json_of(&faithful.record));
     assert_eq!(json_of(&faithful.record)["classification"], native);
 
-    let mapping = fsl_analyze::tl_adapter::AtomMapping {
-        lowered_correspondence: Some("mltl.origin-complete-history/v1".to_owned()),
-        ..fsl_analyze::tl_adapter::AtomMapping::default()
-    };
-    let lost = fsl_analyze::tl_adapter::record(valuation, unit, None, &mapping)
-        .expect("the clause lowers");
+    let mapping = fsl_analyze::tl_adapter::AtomMapping::default()
+        .with_lowered_correspondence("mltl.origin-complete-history/v1");
+    let lost = lower_record(valuation, &mapping);
     assert_eq!(lost.exit_code, 30, "{}", json_of(&lost.record));
     assert_eq!(
         json_of(&lost.record)["classification"],
@@ -696,13 +700,7 @@ fn a_mis_mapped_atom_over_a_lasso_is_a_correspondence_loss() {
     else {
         panic!("a valuation: {:?}", report.disposition);
     };
-    let faithful = fsl_analyze::tl_adapter::record(
-        valuation,
-        &unit,
-        None,
-        &fsl_analyze::tl_adapter::AtomMapping::default(),
-    )
-    .expect("the clause lowers");
+    let faithful = lower_record(valuation, &fsl_analyze::tl_adapter::AtomMapping::default());
     assert_eq!(faithful.exit_code, 0, "{}", json_of(&faithful.record));
     assert_eq!(
         json_of(&faithful.record)["correspondence"],
@@ -710,10 +708,8 @@ fn a_mis_mapped_atom_over_a_lasso_is_a_correspondence_loss() {
     );
     assert_eq!(json_of(&faithful.record)["cross_evaluation"]["agree"], true);
 
-    let mut mapping = fsl_analyze::tl_adapter::AtomMapping::default();
-    mapping.negated.insert("p0".to_owned());
-    let mismapped = fsl_analyze::tl_adapter::record(valuation, &unit, None, &mapping)
-        .expect("the clause lowers");
+    let mapping = fsl_analyze::tl_adapter::AtomMapping::default().with_negated_atom("p0");
+    let mismapped = lower_record(valuation, &mapping);
     assert_eq!(mismapped.exit_code, 30, "{}", json_of(&mismapped.record));
     let cross = &json_of(&mismapped.record)["cross_evaluation"];
     assert_eq!(cross["agree"], false);

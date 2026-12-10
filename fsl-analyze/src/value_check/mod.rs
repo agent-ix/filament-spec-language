@@ -45,6 +45,30 @@ use fsl_route::Mode;
 use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
 
+/// What the arm found, before settlement.
+#[derive(Debug)]
+pub enum ValueOutcome {
+    /// The goal holds throughout enumeration; `cases` counts charged
+    /// assignments and function-body evaluations.
+    Proved {
+        /// The assignments evaluated.
+        cases: u64,
+    },
+    /// A violation the native replay reproduced.
+    Refuted(Box<ReproducedViolation>),
+    /// A candidate violation the native replay did not reproduce.
+    ReplayParity,
+    /// No assignment satisfies the premises or reaches the selected
+    /// scalar-operation occurrence.
+    Vacuous,
+    /// The arm neither established the goal nor found a violation.
+    Undecided,
+    /// The case budget was reached before the domain was exhausted.
+    MaxCases(u64),
+    /// The evaluation was stopped.
+    Stopped(BudgetStop),
+}
+
 /// Why the arm settles without a check.
 #[derive(Debug)]
 pub enum ValueRefusal {

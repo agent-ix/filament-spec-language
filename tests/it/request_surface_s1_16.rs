@@ -3304,11 +3304,11 @@ fn a_work_budget_stop_during_enumeration_exits_incomplete() {
         else {
             panic!("a valuation: {:?}", report.disposition);
         };
-        fsl_analyze::tl_adapter::record(
+        fsl_analyze::tl_adapter::lower_valuation(
             valuation,
-            &unit,
             None,
             &fsl_analyze::tl_adapter::AtomMapping::default(),
+            fsl_analyze::tl_adapter::TraceForm::Initial,
         )
         .expect("the clause lowers")
     };

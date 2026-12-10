@@ -69,12 +69,12 @@ impl TraceForm {
 #[derive(Clone, Debug, Default)]
 pub struct AtomMapping {
     /// The TL atom names (`p0`, ...) read as the negation of their leaf.
-    negated: BTreeSet<String>,
+    pub negated: BTreeSet<String>,
     /// A correspondence identity to stamp on the lowered formula in place of
     /// the one the lowering chose, so that FR-931-AC-8 can show that a
     /// lowered formula whose classification differs from the clause's is a
     /// classification loss.
-    lowered_correspondence: Option<String>,
+    pub lowered_correspondence: Option<String>,
 }
 
 impl AtomMapping {
@@ -97,17 +97,10 @@ impl AtomMapping {
 #[derive(Clone, Debug)]
 pub struct TlRecord {
     /// The `tl_lowering` record of the run result document.
-    record: TlLoweringRecord,
+    pub record: TlLoweringRecord,
     /// 0 for a supported lowering with no fault, 21 for an unsupported one,
     /// 30 for a correspondence loss.
-    exit_code: u8,
-}
-
-impl TlRecord {
-    /// Consume the lowering result into its record and exit code.
-    pub fn into_parts(self) -> (TlLoweringRecord, u8) {
-        (self.record, self.exit_code)
-    }
+    pub exit_code: u8,
 }
 
 /// The four pieces FR-931 "The lowering input" says a lowering reads, and the

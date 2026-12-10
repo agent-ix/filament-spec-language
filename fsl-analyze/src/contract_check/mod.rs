@@ -56,6 +56,42 @@ use ix_trace_rs::implements;
 use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
 
+/// A reproduced counterexample's FR-286 spelling, written where the item's
+/// system is at hand.
+pub type ContractWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
+
+/// What the arm found, before settlement.
+#[derive(Debug)]
+pub enum ContractOutcome {
+    /// The goal holds at every check of all `cases`.
+    Proved {
+        /// The cases evaluated.
+        cases: u64,
+    },
+    /// A violation the native replay reproduced.
+    Refuted(Box<ReproducedContractViolation>, Box<ContractWire>),
+    /// A candidate violation the native replay did not reproduce.
+    ReplayParity,
+    /// No case satisfied the premises: zero checks.
+    Vacuous,
+    /// A premise or the goal decided no Boolean, and no violation was found.
+    Undecided,
+    /// The case budget was reached before the cases were exhausted.
+    MaxCases(u64),
+    /// The caller cancelled, or its deadline ended the run.
+    Cancelled(CancelCause),
+    /// A budget of the evaluation stopped it: the stop, and the meter and
+    /// candidate bound it ran under.
+    Stopped {
+        /// The stop.
+        stop: ExpansionStop,
+        /// The evaluation meter's limits.
+        meter: ScalarLimits,
+        /// The per-expansion candidate bound.
+        max_candidates: u64,
+    },
+}
+
 /// The abstract side of a simulation item: the package that holds the
 /// abstract model and the abstract subject's initial snapshots.
 pub struct AbstractSubject<'a> {
