@@ -51,9 +51,8 @@ use fsl_eval::model_subject::{
     CapacityBinding, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
 };
 use fsl_eval::simulation::model::{
-    ClaimInstances, ClauseLetters, DecisiveObservation, ExpansionLimits, ModelSimState,
-    ModelSimulationRequest, ModelSystem, NoClaimInstances, PopulationUniverse, ReferenceBudget,
-    TerminalClass,
+    ClaimInstances, ClauseLetters, DecisiveObservation, ModelSimState, ModelSimulationRequest,
+    ModelSystem, NoClaimInstances, ReferenceBudget, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
     live_instance_bound, CarriedComponent, MemoryModel, ProtocolFairness, ProtocolFairnessError,
@@ -72,7 +71,6 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::{TerminalKeys, TerminalMismatch};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 #[cfg(test)]
