@@ -2534,13 +2534,24 @@ impl PackageDeclarations {
             reward_evaluator,
             policy,
         };
-        let mut admitted = retaining::admission::admit(self, &run)?;
-        let (environment, spans) = retaining::environment::build(&mut admitted, &run)?;
-        let mut cx = Cx::new(admitted, run, protocol_check_refusals);
+        let admitted = retaining::admission::admit(self, &run)?;
+        let (mut environment, mut spans, function_inputs, clause_inputs, remaining) =
+            retaining::environment::build(admitted, &run)?;
+        let (functions, mut budget) =
+            retaining::functions::check(function_inputs, &remaining, &mut environment, &run)?;
+        let (clauses, refusals) = retaining::clauses::check(
+            clause_inputs,
+            &remaining,
+            &environment,
+            &functions,
+            &mut spans,
+            &mut budget,
+            &run,
+        )?;
+        let mut cx = Cx::new(remaining, run, protocol_check_refusals);
         cx.take_environment(environment, spans);
-        retaining::stage_function_drafts(&mut cx)?;
-        retaining::stage_state_clauses_and_contracts(&mut cx)?;
-        retaining::stage_timed_models(&mut cx)?;
+        cx.take_functions(functions, budget);
+        cx.take_clauses(clauses, refusals);
         retaining::stage_refinements_and_protocols(&mut cx)?;
         retaining::stage_temporal_and_claims(&mut cx)?;
         retaining::stage_lowering_inputs(&mut cx)?;

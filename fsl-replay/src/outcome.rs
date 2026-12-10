@@ -2118,7 +2118,7 @@ impl<D> OutcomeItem<D> {
     /// nothing and supplies no diagnostic completion or provenance authority.
     ///
     /// # Errors
-    /// The converter returns the original diagnostic field and failure by move.
+    /// The converter returns the original diagnostic field and failure in a boxed tuple.
     #[implements("FR-226-AC-6", "FR-226-AC-16")]
     #[allow(
         clippy::result_large_err,
@@ -2126,7 +2126,7 @@ impl<D> OutcomeItem<D> {
     )]
     pub fn try_map_load_buffering_diagnostics<E, F>(
         self,
-        convert: impl FnOnce(Option<D>) -> Result<Option<E>, (Option<D>, F)>,
+        convert: impl FnOnce(Option<D>) -> Result<Option<E>, Box<(Option<D>, F)>>,
     ) -> Result<OutcomeItem<E>, (Self, F)> {
         let Self {
             request_index,
@@ -2193,41 +2193,44 @@ impl<D> OutcomeItem<D> {
                 shared_recording_output,
                 category,
             }),
-            Err((load_buffering_diagnostics, original)) => Err((
-                Self {
-                    request_index,
-                    record,
-                    result,
-                    label,
-                    cause,
-                    diagnostic,
-                    diagnostics,
-                    basis,
-                    certification,
-                    cross_check,
-                    accounting,
-                    load_buffering_diagnostics,
-                    measured,
-                    verdict,
-                    notes,
-                    limit_reached,
-                    position,
-                    counterexample,
-                    decisive,
-                    witness,
-                    evidence,
-                    certificate_document,
-                    instance,
-                    count,
-                    min_count,
-                    clause,
-                    axes,
-                    protocol_conformance,
-                    shared_recording_output,
-                    category,
-                },
-                original,
-            )),
+            Err(original) => {
+                let (load_buffering_diagnostics, original) = *original;
+                Err((
+                    Self {
+                        request_index,
+                        record,
+                        result,
+                        label,
+                        cause,
+                        diagnostic,
+                        diagnostics,
+                        basis,
+                        certification,
+                        cross_check,
+                        accounting,
+                        load_buffering_diagnostics,
+                        measured,
+                        verdict,
+                        notes,
+                        limit_reached,
+                        position,
+                        counterexample,
+                        decisive,
+                        witness,
+                        evidence,
+                        certificate_document,
+                        instance,
+                        count,
+                        min_count,
+                        clause,
+                        axes,
+                        protocol_conformance,
+                        shared_recording_output,
+                        category,
+                    },
+                    original,
+                ))
+            }
         }
     }
 
@@ -4888,10 +4891,10 @@ impl OutcomeItem {
         match self.try_map_load_buffering_diagnostics(|_| {
             Ok::<
                 _,
-                (
+                Box<(
                     Option<crate::RecordedDiagnosticStream>,
                     core::convert::Infallible,
-                ),
+                )>,
             >(record.load_buffering_diagnostics())
         }) {
             Ok(item) => item,
@@ -4910,10 +4913,10 @@ impl OutcomeItem {
         let mut item = match borrowed.try_map_load_buffering_diagnostics(|_| {
             Ok::<
                 _,
-                (
+                Box<(
                     Option<&crate::RecordedDiagnosticStream>,
                     core::convert::Infallible,
-                ),
+                )>,
             >(None::<crate::RecordedDiagnosticStream>)
         }) {
             Ok(item) => item,
@@ -5985,7 +5988,7 @@ pub enum OutcomeLocus {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DocumentObjectLocus {
     /// The model population.
-    pub population: String,
+    pub population: fsl_semantics::model::key::PopulationKey,
     /// The snapshot object key.
     pub key: String,
 }
@@ -6030,7 +6033,7 @@ pub(crate) fn snapshot_admission_locus(
         .get("object")
         .zip(record.fields.get("population"))
         .map(|(key, population)| DocumentObjectLocus {
-            population: population.clone(),
+            population: fsl_semantics::model::key::PopulationKey::decode(population.clone()),
             key: key.clone(),
         });
     Some(OutcomeLocus::Document {
@@ -6846,7 +6849,7 @@ pub enum GenerateItemRecord {
     /// FSL or the driver settled the item with a typed diagnostic.
     Disposition {
         /// The typed diagnostic that settled this request item.
-        diagnostic: OutcomeDiagnostic,
+        diagnostic: Box<OutcomeDiagnostic>,
     },
 }
 
@@ -8945,7 +8948,7 @@ mod tests {
             true,
             GenerateItemResult::Unsupported,
             GenerateItemRecord::Disposition {
-                diagnostic: diagnostic.clone(),
+                diagnostic: Box::new(diagnostic.clone()),
             },
             vec![diagnostic.clone()],
             Vec::new(),

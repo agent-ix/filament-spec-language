@@ -422,7 +422,7 @@ mod zone_document_tests {
         });
         let original = crate::analyze::copy_replay_documents([b"x".as_slice()], &mut owner)
             .expect_err("the request owner denies the first replay document visit");
-        let error = crate::analyze::AnalyzeRefusal::ReplayMaterialization(original);
+        let error = crate::analyze::AnalyzeRefusal::ReplayMaterialization(Box::new(original));
         let document = serde_json::to_value(error.document_for(fsl_replay::Operation::Analyze))
             .expect("the replay denial serializes through the canonical analyzer writer");
         assert_eq!(document["last_stage"], "S6c");

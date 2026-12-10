@@ -216,7 +216,9 @@ fn world() -> World {
 
 fn over(key: &str) -> OverObject {
     OverObject {
-        population: "ix://test/counter/counters".to_owned(),
+        population: fsl_semantics::model::key::PopulationKey::decode(
+            "ix://test/counter/counters".to_owned(),
+        ),
         key: key.to_owned(),
     }
 }

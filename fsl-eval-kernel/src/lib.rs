@@ -4,6 +4,7 @@
 pub mod automaton;
 mod encoding;
 mod key;
+pub mod probabilistic;
 pub mod timed;
 
 pub use encoding::{

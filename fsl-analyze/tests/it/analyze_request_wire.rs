@@ -597,7 +597,9 @@ fn only_an_explicit_universe_refuses_an_incomplete_population() {
     assert_eq!(
         document["diagnostics"][0]["message"],
         UniverseRefusal::Incomplete {
-            population: "ix://test/counter/counters".to_owned()
+            population: fsl_semantics::model::key::PopulationKey::decode(
+                "ix://test/counter/counters".to_owned(),
+            )
         }
         .to_string(),
         "{document}"

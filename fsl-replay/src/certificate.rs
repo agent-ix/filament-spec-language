@@ -445,6 +445,7 @@ pub(crate) mod automaton;
 mod check;
 pub(crate) mod closed_form;
 pub(crate) mod closure;
+pub(crate) mod hyper_match;
 pub(crate) mod product;
 mod recording;
 pub(crate) mod scc;

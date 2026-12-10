@@ -392,9 +392,9 @@ enum Item<'a> {
         /// instance order.
         bindings: Vec<ModelInstance>,
         letters: &'a dyn ModelLetters,
-        fairness: Vec<FairnessConstraint>,
+        fairness: Box<[FairnessConstraint]>,
         /// Authored targets over protocol identities.
-        protocol_fairness: Vec<filament_checked::model::protocol::CheckedProtocolFairness>,
+        protocol_fairness: Box<[filament_checked::model::protocol::CheckedProtocolFairness]>,
         /// The `holds` atom each letter atom reads: atom `i` is `atoms[i]`.
         atoms: Vec<FormulaNodeId>,
         /// Anchor reads derived from each checked atom; `None` when an atom
@@ -629,7 +629,7 @@ pub(super) const EN1_STATE_OVERHEAD_BYTES: u64 = 256;
 enum Finish {
     Violated(Box<Violation>),
     Undecided(UndecidedCause),
-    Stopped(IncompleteCause, Option<ReachedLimit>),
+    Stopped(Box<IncompleteCause>, Option<ReachedLimit>),
     Memory(MemoryCause),
 }
 
@@ -647,10 +647,11 @@ impl Finish {
     /// (ADR-023 HV-8).
     #[implements("FR-126-AC-27", "FR-126-AC-28")]
     fn yields_to_refutation(&self) -> bool {
-        !matches!(
-            self,
-            Self::Violated(_) | Self::Stopped(IncompleteCause::Cancelled { .. }, _)
-        )
+        match self {
+            Self::Violated(_) => false,
+            Self::Stopped(cause, _) => !matches!(**cause, IncompleteCause::Cancelled { .. }),
+            Self::Undecided(_) | Self::Memory(_) => true,
+        }
     }
 
     fn violated(kind: CounterexampleKind, at: usize, binding: Option<ModelInstance>) -> Self {
@@ -2987,7 +2988,7 @@ fn check_reduced<'a>(
                         }),
                         Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
                             Ok(ModelCheckOutcome::Stopped {
-                                cause,
+                                cause: *cause,
                                 limit,
                                 stats: total,
                             })
@@ -3016,7 +3017,7 @@ fn check_reduced<'a>(
                 }
                 Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
                     return Ok(ModelCheckOutcome::Stopped {
-                        cause,
+                        cause: *cause,
                         limit,
                         stats: total,
                     });
@@ -3038,7 +3039,7 @@ fn check_reduced<'a>(
                         }),
                         Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
                             Ok(ModelCheckOutcome::Stopped {
-                                cause,
+                                cause: *cause,
                                 limit,
                                 stats: total,
                             })
@@ -3872,8 +3873,8 @@ fn prepare(
     let prepared = Item::Clause {
         bindings: Vec::new(),
         letters,
-        fairness: clause.fairness().to_vec(),
-        protocol_fairness: evaluator_clause.protocol_fairness().to_vec(),
+        fairness: clause.fairness().into(),
+        protocol_fairness: evaluator_clause.protocol_fairness().into(),
         atoms,
         anchor_reads,
         when: automaton.when(),
@@ -4639,7 +4640,10 @@ where
     fn poll(&self) -> Result<(), Finish> {
         if self.cancel.poll() {
             if let Some(source) = self.cancel.cause() {
-                return Err(Finish::Stopped(IncompleteCause::Cancelled { source }, None));
+                return Err(Finish::Stopped(
+                    Box::new(IncompleteCause::Cancelled { source }),
+                    None,
+                ));
             }
         }
         Ok(())
@@ -4647,7 +4651,7 @@ where
 
     fn stopped(limit: ModelCheckLimit, value: u64) -> Finish {
         Finish::Stopped(
-            IncompleteCause::ResourceExhausted,
+            Box::new(IncompleteCause::ResourceExhausted),
             Some(ReachedLimit { limit, value }),
         )
     }
@@ -4679,7 +4683,7 @@ where
             )
             .into()),
             Err(AtomReadingCacheStop::Budget(BudgetStop::Cancelled(source))) => {
-                Err(Finish::Stopped(IncompleteCause::Cancelled { source }, None).into())
+                Err(Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into())
             }
             Err(AtomReadingCacheStop::Budget(BudgetStop::Accounting(_))) => {
                 Err(fault("a-byte-charge-is-no-kernel-charge").into())
@@ -4703,7 +4707,7 @@ where
             )
             .into(),
             AutomatonError::Cancelled(source) => {
-                Finish::Stopped(IncompleteCause::Cancelled { source }, None).into()
+                Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into()
             }
             AutomatonError::AtomOutOfRange { .. }
             | AutomatonError::UnknownState { .. }
@@ -4810,7 +4814,7 @@ where
                         Err(Halt::Refusal(refusal)) => return Err(refusal),
                         Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
                             return Ok(ModelCheckOutcome::Stopped {
-                                cause,
+                                cause: *cause,
                                 limit,
                                 stats: self.stats(),
                             });
@@ -4937,7 +4941,7 @@ where
                 stats: self.stats(),
             }),
             Err(Halt::Finish(Finish::Stopped(cause, limit))) => Ok(ModelCheckOutcome::Stopped {
-                cause,
+                cause: *cause,
                 limit,
                 stats: self.stats(),
             }),
@@ -4952,7 +4956,7 @@ where
                     Err(Halt::Refusal(refusal)) => return Err(refusal),
                     Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
                         return Ok(ModelCheckOutcome::Stopped {
-                            cause,
+                            cause: *cause,
                             limit,
                             stats: self.stats(),
                         });
@@ -4980,7 +4984,7 @@ where
             Err(Halt::Refusal(refusal)) => return Err(refusal),
             Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
                 return Ok(ModelCheckOutcome::Stopped {
-                    cause,
+                    cause: *cause,
                     limit,
                     stats: self.stats(),
                 });
@@ -5135,9 +5139,9 @@ where
                         }
                         Failure::FamilyIncomplete(cause) => {
                             return Err(Finish::Stopped(
-                                IncompleteCause::SharedFamilySemanticIncomplete(
+                                Box::new(IncompleteCause::SharedFamilySemanticIncomplete(
                                     std::sync::Arc::clone(cause),
-                                ),
+                                )),
                                 None,
                             )
                             .into());
@@ -5475,7 +5479,7 @@ where
             }),
             Err(Halt::Refusal(refusal)) => return Err(refusal),
             Err(Halt::Finish(Finish::Stopped(cause, limit))) => Some(ModelCheckOutcome::Stopped {
-                cause,
+                cause: *cause,
                 limit,
                 stats: self.stats(),
             }),
@@ -5596,7 +5600,9 @@ where
             ZeroProgressError::Encoding(refusal) => refusal.into(),
             ZeroProgressError::Fairness(error) => ModelCheckRefusal::from(error).into(),
             ZeroProgressError::Cancelled => match self.cancel.cause() {
-                Some(source) => Finish::Stopped(IncompleteCause::Cancelled { source }, None).into(),
+                Some(source) => {
+                    Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into()
+                }
                 None => fault("a-cancelled-run-has-a-cause").into(),
             },
             ZeroProgressError::Graph => fault("the-zero-progress-graph-is-built-from-nodes").into(),
@@ -5854,7 +5860,7 @@ where
                     }
                     Ok(ConstraintValue::FamilyIncomplete(cause)) => {
                         return Err(Finish::Stopped(
-                            IncompleteCause::FamilySemanticIncomplete(cause),
+                            Box::new(IncompleteCause::FamilySemanticIncomplete(cause)),
                             None,
                         )
                         .into());
@@ -6002,7 +6008,7 @@ where
             )
             .into()),
             Err(BudgetStop::Cancelled(source)) => {
-                Err(Finish::Stopped(IncompleteCause::Cancelled { source }, None).into())
+                Err(Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into())
             }
             Err(BudgetStop::Accounting(_)) => {
                 Err(fault("a-byte-charge-is-no-kernel-charge").into())
@@ -6489,7 +6495,7 @@ where
             }
             Ok(ConstraintValue::FamilyIncomplete(cause)) => {
                 return Err(Finish::Stopped(
-                    IncompleteCause::FamilySemanticIncomplete(cause),
+                    Box::new(IncompleteCause::FamilySemanticIncomplete(cause)),
                     None,
                 )
                 .into());
@@ -6580,7 +6586,7 @@ where
         #[cfg(test)]
         WORKER_TEST_MERGE.with(|merge| WORKER_TEST_STOP_MERGE.set(merge.get()));
         match expansion_stopped(stop, &self.meter, self.max_candidates) {
-            Ok(Some((cause, limit))) => Finish::Stopped(cause, limit).into(),
+            Ok(Some((cause, limit))) => Finish::Stopped(Box::new(cause), limit).into(),
             Ok(None) => fault("model-expansion-invariant").into(),
             Err(refusal) => refusal.into(),
         }

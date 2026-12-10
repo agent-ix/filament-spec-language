@@ -404,12 +404,16 @@ fn composition_original_allowance_continues_after_binding_and_admission() {
                         panic!("original stage wrapper")
                     };
                     let fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(
-                        fsl_replay::planner::RequestRefusal::Native {
-                            locus: Some(locus),
-                            attempted_total,
-                            ..
-                        },
+                        request,
                     ) = refusal.as_ref()
+                    else {
+                        panic!("original first unpaid native charge: {refusal:?}")
+                    };
+                    let fsl_replay::planner::RequestRefusal::Native {
+                        locus: Some(locus),
+                        attempted_total,
+                        ..
+                    } = request.as_ref()
                     else {
                         panic!("original first unpaid native charge: {refusal:?}")
                     };

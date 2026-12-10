@@ -693,7 +693,9 @@ fn the_canonical_false_guard_capture_example_is_inactive() {
             repeat: vec![label],
         },
         Some(&fsl_replay::spine::OverObject {
-            population: over["population"].as_str().unwrap().to_owned(),
+            population: fsl_semantics::model::key::PopulationKey::decode(
+                over["population"].as_str().unwrap().to_owned(),
+            ),
             key: over["key"].as_str().unwrap().to_owned(),
         }),
         "StopForEachFastStart",

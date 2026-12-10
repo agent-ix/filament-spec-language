@@ -24,8 +24,8 @@ use fsl_foundation::QualifiedName;
 use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_replay::spine::{
     check, package, parse, run, select, AdmittedModels, Call, CallArgument, CheckedUnit,
-    DependencyInput, FrontEndFailure, OverObject, PackageEmissionLimits, ParseRequest, ParsedUnitSource,
-    SpineLimits,
+    DependencyInput, FrontEndFailure, OverObject, PackageEmissionLimits, ParseRequest,
+    ParsedUnitSource, SpineLimits,
 };
 use fsl_replay::{
     IncompleteCause, ObjectEnvironment, Operation, OutcomeDocument, OutcomeItem, OutcomeItemError,
@@ -375,7 +375,9 @@ fn front_end(
         }
     };
     let limits = match input.limit {
-        FrontEndLimit::OutputBytes(bytes) => PackageEmissionLimits::default().with_output_bytes(bytes),
+        FrontEndLimit::OutputBytes(bytes) => {
+            PackageEmissionLimits::default().with_output_bytes(bytes)
+        }
         FrontEndLimit::OutputBytesOneBelowEmitted => one_below_emitted(&checked),
         FrontEndLimit::Default | FrontEndLimit::S3Nodes(_) => PackageEmissionLimits::default(),
     };
@@ -828,7 +830,9 @@ fn run_monitor(
             .map(|name| MonitorClause {
                 name: (*name).to_owned(),
                 over: Some(OverObject {
-                    population: input.population.to_owned(),
+                    population: fsl_semantics::model::key::PopulationKey::decode(
+                        input.population.to_owned(),
+                    ),
                     key: input.key.to_owned(),
                 }),
             })

@@ -290,8 +290,9 @@ fn refusals_and_exhausted_limits_have_their_own_variants() {
     let exhausted = evaluate("ParentOrder", current(&rows, "child"), 0);
     assert!(
         matches!(
-            exhausted,
-            ClauseEvaluation::Incomplete(ClauseIncomplete::Accounting(_))
+            &exhausted,
+            ClauseEvaluation::Incomplete(incomplete)
+                if matches!(incomplete.as_ref(), ClauseIncomplete::Accounting(_))
         ),
         "{exhausted:?}"
     );
@@ -336,12 +337,13 @@ fn a_snapshot_over_the_observation_byte_limit_is_incomplete() {
         accounting: accounting(1_000_000),
     };
     match evaluate_clause(request(size - 1)) {
-        ClauseEvaluation::Incomplete(ClauseIncomplete::Observation { code, cause }) => {
-            assert_eq!(
-                (code, cause),
+        ClauseEvaluation::Incomplete(incomplete) => match incomplete.as_ref() {
+            ClauseIncomplete::Observation { code, cause } => assert_eq!(
+                (*code, *cause),
                 ("resource_exhausted", "observation-input-bytes")
-            );
-        }
+            ),
+            other => panic!("{other:?}"),
+        },
         other => panic!("{other:?}"),
     }
     assert!(matches!(

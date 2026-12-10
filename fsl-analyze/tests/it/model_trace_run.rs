@@ -60,7 +60,9 @@ fn selection(trace: TraceInput) -> ClauseRunSelection {
         name: "C".to_owned(),
         trace,
         over: OverObject {
-            population: format!("ix://{PACKAGE}/counters"),
+            population: fsl_semantics::model::key::PopulationKey::decode(format!(
+                "ix://{PACKAGE}/counters"
+            )),
             key: "c".to_owned(),
         },
         ledger: None,

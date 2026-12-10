@@ -5,11 +5,11 @@
 //! statements on them as locals, and puts back the ones a later stage reads.
 
 use super::super::*;
-use super::admission::Admitted;
-use super::environment::{Environment, ModelRoots, ModelTables, Spans};
-use super::{CheckRun, ProtocolRefusals};
+use super::clauses::Clauses;
+use super::environment::{Declarations, Environment, ModelRoots, ModelTables, Remaining, Spans};
+use super::functions::Functions;
+use super::{Budget, CheckRun, ProtocolRefusals};
 use crate::check::abstraction::ModelNames;
-use crate::check::timed_model::TimedDrafts;
 use crate::library::extension::HeldExtensions;
 use crate::model::accounting::NormalizationMeter;
 use crate::model::domain_package::DomainPackage;
@@ -20,7 +20,7 @@ use crate::value::layer::HeaderLayer;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_exact::EffectiveId;
-use filament_exact::{Meter, NodeKey, ScalarLimits};
+use filament_exact::{Meter, NodeKey};
 use filament_semantic_value::declaration::PendingTypeEnvironment;
 use filament_semantic_value::selection::DefinitionRef;
 use filament_semantic_value::unit::UnitGraph;
@@ -77,7 +77,6 @@ type LoweredTerminal = (usize, (String, String), NodeKey);
 
 #[derive(Default)]
 pub(in crate::check) struct Cx<'a> {
-    pub(in crate::check) mode: Late<CheckMode>,
     pub(in crate::check) limits: Late<CheckingLimits>,
     pub(in crate::check) cancel: Late<Cancel>,
     pub(in crate::check) reward_evaluator: Late<&'a dyn RewardEvaluator>,
@@ -85,8 +84,6 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) protocol_check_refusals: Late<&'a mut Vec<ProtocolCheckRefusal>>,
     pub(in crate::check) checked_task_sets: Late<super::super::task_set::TaskSetsDraft>,
     pub(in crate::check) contract_meter: Late<Meter>,
-    pub(in crate::check) contract_meter_limits: Late<ScalarLimits>,
-    pub(in crate::check) model_function_bodies: Late<Vec<bool>>,
     pub(in crate::check) package_unit_ids: Late<Vec<filament_exact::UnitId>>,
     pub(in crate::check) refusals: Late<Vec<SemanticCheckRefusal>>,
     pub(in crate::check) regions: Late<DeclarationRegions>,
@@ -101,10 +98,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) self_emit_unwritten_refinements: Late<bool>,
     pub(in crate::check) self_emit_unwritten_timed_members: Late<bool>,
     pub(in crate::check) self_extension_forms: Late<Vec<ExtensionForm>>,
-    pub(in crate::check) self_function_modes: Late<BTreeMap<String, CheckMode>>,
-    pub(in crate::check) self_function_selections: Late<BTreeMap<usize, AuthoredProfileSelection>>,
     pub(in crate::check) self_function_sources: Late<BTreeMap<usize, Option<RawSourceRef>>>,
-    pub(in crate::check) self_functions: Late<Vec<FunctionDeclaration>>,
     pub(in crate::check) self_guarantees: Late<Vec<GuaranteeDeclarationForm>>,
     pub(in crate::check) self_inductions: Late<Vec<fsl_forms::InductionDeclarationForm>>,
     pub(in crate::check) self_held_extensions: Late<HeldExtensions>,
@@ -113,7 +107,6 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) self_hyper_clauses: Late<Vec<HyperDeclaration>>,
     pub(in crate::check) self_native_names: Late<BTreeSet<String>>,
     pub(in crate::check) self_nominal_spans: Late<BTreeMap<NodeKey, Span>>,
-    pub(in crate::check) self_operation_clauses: Late<Vec<OperationClauseDeclaration>>,
     pub(in crate::check) self_probabilistic: Late<Vec<ProbabilisticDeclaration>>,
     pub(in crate::check) self_profile_selections: Late<Vec<AuthoredProfileSelection>>,
     pub(in crate::check) self_protocol_attempts: Late<Vec<Vec<AttemptDeclaration>>>,
@@ -125,7 +118,6 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) self_selected_views: Late<BTreeMap<String, EffectiveView>>,
     pub(in crate::check) self_source_owners: Late<BTreeMap<String, RawSourceRef>>,
     pub(in crate::check) self_sources: Late<Vec<RawSourceRef>>,
-    pub(in crate::check) self_state_clauses: Late<Vec<StateClauseDeclaration>>,
     pub(in crate::check) self_state_graph_claims: Late<Vec<StateGraphDeclaration>>,
     pub(in crate::check) self_synthesis_forms: Late<Vec<SynthesisForm>>,
     pub(in crate::check) self_task_set_forms: Late<Vec<TaskSetDeclaration>>,
@@ -133,12 +125,10 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) self_temporal_selections: Late<Vec<TemporalSelection>>,
     pub(in crate::check) self_terminals: Late<Vec<TerminalClauseDeclaration>>,
     pub(in crate::check) self_time_sources: Late<Vec<ModelTimeSource>>,
-    pub(in crate::check) self_type_invariants: Late<Vec<TypeInvariantDeclaration>>,
     pub(in crate::check) self_unit_alias_names: Late<BTreeSet<String>>,
     pub(in crate::check) self_units: Late<UnitGraph>,
     pub(in crate::check) self_verification_plans: Late<Vec<VerificationPlanForm>>,
     pub(in crate::check) task_sets_admitted: Late<bool>,
-    pub(in crate::check) timed_drafts: Late<TimedDrafts>,
     pub(in crate::check) unit_refusals: Late<Vec<SemanticCheckRefusal>>,
     pub(in crate::check) checked_syntheses: Late<Vec<CheckedSynthesis>>,
     pub(in crate::check) clause_declaration_spans:
@@ -195,7 +185,6 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) source_object_identity_fields: Late<BTreeMap<DeclarationKey, Vec<String>>>,
     pub(in crate::check) source_owners: Late<BTreeMap<String, SourceOwner>>,
     pub(in crate::check) source_packages: Late<Vec<DomainPackage>>,
-    pub(in crate::check) synthesis_nodes: Late<u64>,
     pub(in crate::check) synthesized_spans: Late<BTreeMap<usize, Span>>,
     pub(in crate::check) temporal_subject_aliases: Late<BTreeMap<String, String>>,
     pub(in crate::check) type_spans: Late<BTreeMap<String, Span>>,
@@ -329,27 +318,24 @@ pub(in crate::check) struct Cx<'a> {
 
 impl<'a> Cx<'a> {
     pub(in crate::check) fn new(
-        admitted: Admitted,
+        remaining: Remaining,
         run: CheckRun<'a>,
         protocol_check_refusals: &'a mut Vec<ProtocolCheckRefusal>,
     ) -> Self {
-        let meter_limits = run.meter_limits();
         let CheckRun {
-            mode,
+            mode: _,
             limits,
             cancel,
             reward_evaluator,
             policy,
         } = run;
-        let Admitted {
+        let Remaining {
             declarations,
-            meter,
-            timed_drafts,
             regions,
             checked_task_sets,
             task_sets_admitted,
-        } = admitted;
-        let PackageDeclarations {
+        } = remaining;
+        let Declarations {
             abstractions: self_abstractions,
             alias_names: self_alias_names,
             clock_reading: self_clock_reading,
@@ -360,10 +346,7 @@ impl<'a> Cx<'a> {
             emit_unwritten_refinements: self_emit_unwritten_refinements,
             emit_unwritten_timed_members: self_emit_unwritten_timed_members,
             extension_forms: self_extension_forms,
-            function_modes: self_function_modes,
-            function_selections: self_function_selections,
             function_sources: self_function_sources,
-            functions: self_functions,
             guarantees: self_guarantees,
             inductions: self_inductions,
             held_extensions: self_held_extensions,
@@ -372,7 +355,6 @@ impl<'a> Cx<'a> {
             hyper_clauses: self_hyper_clauses,
             native_names: self_native_names,
             nominal_spans: self_nominal_spans,
-            operation_clauses: self_operation_clauses,
             probabilistic: self_probabilistic,
             profile_selections: self_profile_selections,
             protocol_attempts: self_protocol_attempts,
@@ -384,7 +366,6 @@ impl<'a> Cx<'a> {
             selected_views: self_selected_views,
             source_owners: self_source_owners,
             sources: self_sources,
-            state_clauses: self_state_clauses,
             state_graph_claims: self_state_graph_claims,
             synthesis_forms: self_synthesis_forms,
             task_set_forms: self_task_set_forms,
@@ -392,14 +373,11 @@ impl<'a> Cx<'a> {
             temporal_selections: self_temporal_selections,
             terminals: self_terminals,
             time_sources: self_time_sources,
-            type_invariants: self_type_invariants,
             unit_alias_names: self_unit_alias_names,
             units: self_units,
             verification_plans: self_verification_plans,
-            ..
         } = declarations;
         Self {
-            mode: Late::new(mode),
             limits: Late::new(limits),
             cancel: Late::new(cancel),
             reward_evaluator: Late::new(reward_evaluator),
@@ -415,10 +393,7 @@ impl<'a> Cx<'a> {
             self_emit_unwritten_refinements: Late::new(self_emit_unwritten_refinements),
             self_emit_unwritten_timed_members: Late::new(self_emit_unwritten_timed_members),
             self_extension_forms: Late::new(self_extension_forms),
-            self_function_modes: Late::new(self_function_modes),
-            self_function_selections: Late::new(self_function_selections),
             self_function_sources: Late::new(self_function_sources),
-            self_functions: Late::new(self_functions),
             self_guarantees: Late::new(self_guarantees),
             self_inductions: Late::new(self_inductions),
             self_held_extensions: Late::new(self_held_extensions),
@@ -427,7 +402,6 @@ impl<'a> Cx<'a> {
             self_hyper_clauses: Late::new(self_hyper_clauses),
             self_native_names: Late::new(self_native_names),
             self_nominal_spans: Late::new(self_nominal_spans),
-            self_operation_clauses: Late::new(self_operation_clauses),
             self_probabilistic: Late::new(self_probabilistic),
             self_profile_selections: Late::new(self_profile_selections),
             self_protocol_attempts: Late::new(self_protocol_attempts),
@@ -439,7 +413,6 @@ impl<'a> Cx<'a> {
             self_selected_views: Late::new(self_selected_views),
             self_source_owners: Late::new(self_source_owners),
             self_sources: Late::new(self_sources),
-            self_state_clauses: Late::new(self_state_clauses),
             self_state_graph_claims: Late::new(self_state_graph_claims),
             self_synthesis_forms: Late::new(self_synthesis_forms),
             self_task_set_forms: Late::new(self_task_set_forms),
@@ -447,19 +420,14 @@ impl<'a> Cx<'a> {
             self_temporal_selections: Late::new(self_temporal_selections),
             self_terminals: Late::new(self_terminals),
             self_time_sources: Late::new(self_time_sources),
-            self_type_invariants: Late::new(self_type_invariants),
             self_unit_alias_names: Late::new(self_unit_alias_names),
             self_units: Late::new(self_units),
             self_verification_plans: Late::new(self_verification_plans),
-            contract_meter: Late::new(meter),
-            contract_meter_limits: Late::new(meter_limits),
-            timed_drafts: Late::new(timed_drafts),
             regions: Late::new(regions),
             checked_task_sets: Late::new(checked_task_sets),
             task_sets_admitted: Late::new(task_sets_admitted),
-            // Admission ends the check on any refusal, so both lists start
+            // Admission ends the check on any refusal, so the list starts
             // empty.
-            refusals: Late::new(Vec::new()),
             unit_refusals: Late::new(Vec::new()),
             ..Self::default()
         }
@@ -471,17 +439,16 @@ impl<'a> Cx<'a> {
         let Environment {
             scope,
             signatures,
-            model_function_bodies,
+            model_function_bodies: _,
             package_unit_ids,
             models,
             model_clauses,
             model_inputs,
             model_versions,
             dispatch_tables,
-            drafts,
             pending_types,
             checked_syntheses,
-            synthesis_nodes,
+            synthesis_nodes: _,
             operation_bodies,
             operation_effects,
             population_targets,
@@ -531,17 +498,14 @@ impl<'a> Cx<'a> {
         } = spans;
         self.scope = Late::new(scope);
         self.signatures = Late::new(signatures);
-        self.model_function_bodies = Late::new(model_function_bodies);
         self.package_unit_ids = Late::new(package_unit_ids);
         self.models = Late::new(models);
         self.model_clauses = Late::new(model_clauses);
         self.model_inputs = Late::new(model_inputs);
         self.model_versions = Late::new(model_versions);
         self.dispatch_tables = Late::new(dispatch_tables);
-        self.drafts = Late::new(drafts);
         self.pending_types = Late::new(pending_types);
         self.checked_syntheses = Late::new(checked_syntheses);
-        self.synthesis_nodes = Late::new(synthesis_nodes);
         self.operation_bodies = Late::new(operation_bodies);
         self.operation_effects = Late::new(operation_effects);
         self.population_targets = Late::new(population_targets);
@@ -580,5 +544,66 @@ impl<'a> Cx<'a> {
         self.model_root_locations = Late::new(model_root_locations);
         self.site_spans = Late::new(site_spans);
         self.type_spans = Late::new(type_spans);
+    }
+
+    /// Move the Functions stage's output and the budget it opened into the
+    /// fields the later stages read.
+    pub(in crate::check) fn take_functions(&mut self, functions: Functions, budget: Budget) {
+        let Functions {
+            drafts,
+            function_kinds,
+            function_check_modes,
+            hybrid_bodies,
+            type_nodes,
+            claims,
+        } = functions;
+        let Budget {
+            contract_meter,
+            contract_limits,
+            contract_diagnostics,
+            contract_scopes,
+            nodes_used,
+        } = budget;
+        self.drafts = Late::new(drafts);
+        self.function_kinds = Late::new(function_kinds);
+        self.function_check_modes = Late::new(function_check_modes);
+        self.hybrid_bodies = Late::new(hybrid_bodies);
+        self.type_nodes = Late::new(type_nodes);
+        self.claims = Late::new(claims);
+        self.contract_meter = Late::new(contract_meter);
+        self.contract_limits = Late::new(contract_limits);
+        self.contract_diagnostics = Late::new(contract_diagnostics);
+        self.contract_scopes = Late::new(contract_scopes);
+        self.nodes_used = Late::new(nodes_used);
+    }
+
+    /// Move the Clauses stage's output into the fields the later stages read,
+    /// with the refusals the check goes on with.
+    pub(in crate::check) fn take_clauses(
+        &mut self,
+        clauses: Clauses,
+        refusals: Vec<SemanticCheckRefusal>,
+    ) {
+        let Clauses {
+            typed_clauses,
+            state_clause_forms,
+            state_clause_names,
+            operation_clauses,
+            type_invariants,
+            type_invariant_carried,
+            terminals,
+            precondition_reads,
+            timed_models,
+        } = clauses;
+        self.typed_clauses = Late::new(typed_clauses);
+        self.state_clause_forms = Late::new(state_clause_forms);
+        self.state_clause_names = Late::new(state_clause_names);
+        self.operation_clauses = Late::new(operation_clauses);
+        self.type_invariants = Late::new(type_invariants);
+        self.type_invariant_carried = Late::new(type_invariant_carried);
+        self.terminals = Late::new(terminals);
+        self.precondition_reads = Late::new(precondition_reads);
+        self.timed_models = Late::new(timed_models);
+        self.refusals = Late::new(refusals);
     }
 }

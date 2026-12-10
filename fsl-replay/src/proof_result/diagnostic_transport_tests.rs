@@ -213,10 +213,10 @@ fn funded_outcome_moves_original_diagnostics_only_after_admission() {
             assert!(std::ptr::eq(stream.as_ref().unwrap().native(), original));
             Ok::<
                 _,
-                (
+                Box<(
                     Option<crate::RecordedDiagnosticStream>,
                     core::convert::Infallible,
-                ),
+                )>,
             >(stream)
         })
         .expect("infallible inspection retains the original stream");
