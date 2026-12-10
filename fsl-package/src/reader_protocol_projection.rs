@@ -1447,7 +1447,9 @@ pub(crate) fn admit_equality_decisions(
 ) -> Result<EqualityDecisions, crate::NativeJoinFailure> {
     let mut decisions = BTreeMap::new();
     let rows = match &source {
-        ProjectionSource::Source { emission } => Some(emission.equality_rows(budget)?),
+        ProjectionSource::Source { emission } => Some(crate::emit::equality_reader::equality_rows(
+            emission, budget,
+        )?),
         _ => None,
     };
     let Some(data) = admitted.checked_term_data() else {
@@ -1456,7 +1458,8 @@ pub(crate) fn admit_equality_decisions(
     for decision in &data.equality_decisions {
         let result = match &source {
             ProjectionSource::Source { emission } => {
-                let result = emission.admitted_equality_from(
+                let result = crate::emit::equality_reader::admitted_equality_from(
+                    emission,
                     rows.as_ref().expect("source rows were retained"),
                     admitted,
                     &decision.application,

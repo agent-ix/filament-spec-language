@@ -420,7 +420,7 @@ impl purpose::Run for Package<'_> {
         if regions.is_none()
             && !request.overrides_writes()
             && request.temporal_selections.is_none()
-            && emission.omitted.is_empty()
+            && emission.omitted().is_empty()
         {
             operation.package.remember_emission(&emission);
         }
@@ -450,7 +450,7 @@ impl purpose::Run for Dependency {
         operation: &mut SourceEmissionOperation<'p>,
     ) -> Self::Output<'p> {
         let emission = operation.pass(request, None)?;
-        if emission.omitted.is_empty() {
+        if emission.omitted().is_empty() {
             operation.package.remember_emission(&emission);
         }
         Ok(emission)

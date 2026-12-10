@@ -385,7 +385,7 @@ pub fn emit_monitor_plan_over(
     for feature in &base.lock().required_features {
         evidence.support_feature(feature.clone());
     }
-    fsl_package_base::internal::set_emission_evidence(emission, evidence);
+    fsl_package_base::internal::set_emission_evidence(&mut emission, evidence);
     Ok(emission)
 }
 
@@ -1191,7 +1191,9 @@ pub(super) fn carry_rows(
         rekey.fact(fact);
     }
     let mut temporal = retained.temporal_binding_rows().clone();
-    for (_, row) in &mut temporal.rows {
+    let (temporal_rows, temporal_declarations) =
+        fsl_package_base::internal::temporal_binding_rows_parts_mut(&mut temporal);
+    for (_, row) in temporal_rows {
         let m::TemporalBinding {
             declaration,
             occurrence: _,
@@ -1206,19 +1208,21 @@ pub(super) fn carry_rows(
     // writer performs or may perform. Today's renames name record value
     // nodes and the entry functions, never a clause declaration, so this is
     // an invariant of the carry and not a path the current writer reaches.
-    for (_, _, declaration) in &mut temporal.declarations {
-        rekey.id(declaration);
+    for declaration in temporal_declarations {
+        rekey.id(&mut declaration.2);
     }
     let mut temporal_rows = retained.temporal_rows().clone();
+    let (clauses, bindings) =
+        fsl_package_base::internal::temporal_rows_parts_mut(&mut temporal_rows);
     for super::TemporalClauseRef {
         declaration,
         occurrence: _,
         clause: _,
-    } in &mut temporal_rows.clauses
+    } in clauses
     {
         rekey.id(declaration);
     }
-    for row in &mut temporal_rows.bindings {
+    for row in bindings {
         let m::TemporalBinding {
             declaration,
             occurrence: _,
@@ -1569,8 +1573,11 @@ pub(super) fn refresh_equality_membership(
     nodes: &[CheckedSemanticNodeV2],
 ) {
     for row in rows {
-        row.selected_for_emission = row.checked_application.package == row.structural_node.package
-            && nodes.iter().any(|node| node.node_id == row.structural_node);
+        let selected = row.checked_application().package == row.structural_node().package
+            && nodes
+                .iter()
+                .any(|node| node.node_id == *row.structural_node());
+        fsl_package_base::internal::set_equality_fact_selected_for_emission(row, selected);
     }
 }
 

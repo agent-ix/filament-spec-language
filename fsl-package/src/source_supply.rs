@@ -39,9 +39,8 @@ fn rows(
     package: &CheckedPackageV2,
     budget: &mut NativeJoinBudget,
 ) -> Result<(ReadIdentityRows, ReadEqualityRows), SourceSupplyRefusal> {
-    let identities = emission
-        .identity_rows(package, budget)
-        .map_err(|refusal| match refusal {
+    let identities = crate::emit::identity_rows::identity_rows(emission, package, budget).map_err(
+        |refusal| match refusal {
             IdentityFileRefusal::Native(native) => {
                 SourceSupplyRefusal::Native(NativeJoinFailure::from(*native).with_budget(budget))
             }
@@ -49,10 +48,12 @@ fn rows(
                 SourceSupplyRefusal::Native(NativeJoinFailure::Rows(rows).with_budget(budget))
             }
             _ => SourceSupplyRefusal::Incomplete("the emission's identity rows join its package"),
+        },
+    )?;
+    let equality = crate::emit::equality_reader::equality_witness(emission, package, budget)
+        .map_err(|rows| {
+            SourceSupplyRefusal::Native(NativeJoinFailure::Rows(rows).with_budget(budget))
         })?;
-    let equality = emission.equality_witness(package, budget).map_err(|rows| {
-        SourceSupplyRefusal::Native(NativeJoinFailure::Rows(rows).with_budget(budget))
-    })?;
     Ok((identities, equality))
 }
 

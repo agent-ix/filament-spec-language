@@ -716,26 +716,6 @@ impl ProtocolEmission<'_> {
 
 /// One equality's FSL producer identities joined to its emitted checked node
 
-impl Emission {
-    /// The required identity handoff facts from this final emission. This
-    /// preserves original opaque source keys separately from graph references.
-    ///
-    /// # Errors
-    ///
-    /// The native typed stage-row refusal when declaration or field claims do
-    /// not join the admitted package, or an inline
-    /// [`crate::IdentityFileRefusal::Rows`] denial before an unpaid producer copy.
-    /// The same caller budget pays the producer inputs, one native join and
-    /// the returned owned rows without restoring prior consumption.
-    pub fn identity_rows(
-        &self,
-        package: &CheckedPackageV2,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<crate::ReadIdentityRows, crate::IdentityFileRefusal> {
-        self.materialize_identity_rows(package, budget)
-    }
-}
-
 /// IR's closed node family for `tag`. Exhaustive: a new FSL node tag does
 /// not compile until it has a v2 arm (ADR-013 C-03).
 fn ir_tag(tag: NodeTag) -> CheckedNodeTag {
@@ -3049,7 +3029,7 @@ fn equality_fact_witness_rows(
                 | filament_semantic_value::declaration::EqualitySchedule::Plan
         ) {
             for (position, (ordinal, key)) in row
-                .producer_identity
+                .producer_identity()
                 .text_plan_type_nodes()
                 .iter()
                 .enumerate()
@@ -3118,7 +3098,7 @@ fn equality_fact_witness_rows(
             == filament_semantic_value::declaration::EqualitySchedule::Enum
         {
             let enum_types = row
-                .producer_data
+                .producer_data()
                 .operand_type_facts()
                 .iter()
                 .filter(|fact| matches!(fact.value_type, filament_exact::ValueType::Enum(_)))
@@ -13082,7 +13062,7 @@ mod induction;
 mod model_correspondence;
 mod model_relation_requirements;
 mod probabilistic;
-mod selected_rows;
+pub(crate) mod selected_rows;
 mod type_invariants;
 mod value_validity_requirements;
 
@@ -13106,7 +13086,7 @@ pub(crate) use crate::base::{EmitRefusal, OmissionCause, OmittedNode};
 pub use clock_selection::{clock_kind, is_model_binding_name, profile_clock_kind};
 pub(crate) mod body_locations;
 mod id_map;
-mod identity_rows;
+pub(crate) mod identity_rows;
 mod location_paths;
 mod original_roots;
 mod source_operation;

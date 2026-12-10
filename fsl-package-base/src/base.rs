@@ -1625,6 +1625,11 @@ impl EqualityProducerEmissionRow {
 }
 
 impl EqualityFactWitnessRow {
+    /// Whether this original equality fact belongs to the final emitted node set.
+    pub fn selected_for_emission(&self) -> bool {
+        self.selected_for_emission
+    }
+
     /// The exact checked application key retained during lowering.
     pub fn application(&self) -> &NodeKey {
         &self.application

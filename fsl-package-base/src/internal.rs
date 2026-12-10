@@ -105,6 +105,34 @@ pub fn set_emission_evidence(
     emission.evidence = evidence;
 }
 
+/// Mutably access temporal binding rows for the package writer's rekey pass.
+pub fn temporal_binding_rows_parts_mut(
+    rows: &mut crate::TemporalBindingRows,
+) -> (
+    &mut Vec<(NodeKey, filament_contract_model::TemporalBinding)>,
+    &mut Vec<(NodeKey, u64, filament_contract_model::CheckedNodeId)>,
+) {
+    (&mut rows.rows, &mut rows.declarations)
+}
+
+/// Mutably access wire temporal rows for the package writer's rekey pass.
+pub fn temporal_rows_parts_mut(
+    rows: &mut crate::TemporalRows,
+) -> (
+    &mut Vec<crate::TemporalClauseRef>,
+    &mut Vec<filament_contract_model::TemporalBinding>,
+) {
+    (&mut rows.clauses, &mut rows.bindings)
+}
+
+/// Update the selected-emission marker while the writer carries equality rows.
+pub fn set_equality_fact_selected_for_emission(
+    row: &mut crate::EqualityFactWitnessRow,
+    selected: bool,
+) {
+    row.selected_for_emission = selected;
+}
+
 /// Construct the writer-owned package bytes without exposing a facade method.
 pub fn emission_identity(
     kind: crate::EmissionIdentityKind,

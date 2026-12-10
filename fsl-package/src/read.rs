@@ -832,14 +832,12 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
                 WitnessSupplyFailure::Fault
             }
         };
-        let rows =
-            self.emission
-                .identity_rows(admitted, budget)
-                .map_err(|refusal| match refusal {
-                    crate::IdentityFileRefusal::Native(native) => exhausted(*native),
-                    crate::IdentityFileRefusal::Rows(rows) => WitnessSupplyFailure::Rows(rows),
-                    _ => WitnessSupplyFailure::Fault,
-                })?;
+        let rows = crate::emit::identity_rows::identity_rows(self.emission, admitted, budget)
+            .map_err(|refusal| match refusal {
+                crate::IdentityFileRefusal::Native(native) => exhausted(*native),
+                crate::IdentityFileRefusal::Rows(rows) => WitnessSupplyFailure::Rows(rows),
+                _ => WitnessSupplyFailure::Fault,
+            })?;
         let identities = rows
             .selected(admitted, budget)
             .map_err(|refusal| match refusal {
@@ -1088,7 +1086,7 @@ impl AdmittedPackageRead<'_> {
         let witness = |refusal: crate::bare::IdentityWitnessRefusal| {
             ViewFailure::Unsupported(Box::new(
                 crate::reader_protocol_projection::UnsupportedView::witness(
-                    self.emission.package.name(),
+                    self.emission.package().name(),
                     refusal.into(),
                 ),
             ))
@@ -1143,7 +1141,7 @@ impl AdmittedPackageRead<'_> {
         let slots = project_package(
             &self.read.admitted,
             &self.emission,
-            self.emission.package.name(),
+            self.emission.package().name(),
             self.slot_requests(),
             identities,
             &dependencies,
@@ -1316,7 +1314,7 @@ impl ClosureReader<'_> {
                 refusal: None,
             });
         }
-        let mut evidence = emission.evidence.clone();
+        let mut evidence = emission.evidence().clone();
         for (selected, document) in self.domain_packages.iter() {
             evidence
                 .insert_domain_package_document(selected.as_str(), document.to_json_bytes())
@@ -1327,7 +1325,7 @@ impl ClosureReader<'_> {
         }
         self.supply(package, &mut evidence)?;
         read_checked_package_v2_at(
-            emission.package.bytes(),
+            emission.package().bytes(),
             identity.clone(),
             package.graph().source().clone(),
             self.limits,
