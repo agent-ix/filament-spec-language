@@ -42,6 +42,10 @@ pub(in crate::check) type CheckedTemporal = (
 pub(in crate::check) struct ClaimScope(Scope);
 
 impl ClaimScope {
+    pub(in crate::check) fn scope(&self) -> &Scope {
+        &self.0
+    }
+
     pub(in crate::check) fn into_scope(self) -> Scope {
         self.0
     }
