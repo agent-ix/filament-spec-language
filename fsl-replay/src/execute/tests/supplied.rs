@@ -547,20 +547,21 @@ fn supplied_stop(result: Result<ReplayResult, ReplayRefusal>) -> SuppliedStop {
 }
 
 /// FR-277-AC-5 (TC-906, TC-830): the original handle reaches the first
-/// conversion helper: a handle cancelled before the replay stops it with its
-/// original cause, as a cancellation and not as a limit, in each cause.
+/// conversion helper: a handle that cancels at that helper's poll stops it
+/// with its original cause, as a cancellation and not as a limit, in each
+/// cause.
 #[trace("TC-906", "FR-098-AC-12", "FR-277-AC-5", "FR-486-AC-7")]
 #[test]
-fn a_handle_cancelled_before_conversion_stops_it_with_its_original_cause() {
+fn a_handle_cancelled_at_the_first_conversion_poll_stops_it_with_its_original_cause() {
     let unit = unit();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancel = Cancel::new();
-        cancel.cancel(cause);
+        let (cancel, polls) = cancelling_at(1, cause);
         let stop = supplied_stop(replay_with_cancel(
             unit.request("seq", vec![booleans(2)]),
             ReplayLimits::default(),
             &cancel,
         ));
+        assert_eq!(polls.load(Ordering::Relaxed), 1);
         assert_eq!(stop.cause, SuppliedCause::Cancelled(cause));
         assert!(stop.limit().is_none());
         assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
