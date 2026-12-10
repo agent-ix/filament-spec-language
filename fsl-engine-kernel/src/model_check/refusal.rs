@@ -252,6 +252,6 @@ impl From<ProtocolFairnessError> for ModelCheckRefusal {
 }
 
 /// A broken invariant of EN-1 or of the kernel code it shares.
-pub(crate) fn fault(invariant: &'static str) -> ModelCheckRefusal {
+pub fn fault(invariant: &'static str) -> ModelCheckRefusal {
     ModelCheckRefusal::Fault(InternalFault::new("model-check", invariant))
 }

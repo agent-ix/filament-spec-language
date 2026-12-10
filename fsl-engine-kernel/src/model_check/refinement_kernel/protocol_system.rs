@@ -27,7 +27,7 @@ pub(super) use fsl_replay::{
 };
 
 /// Producer-owned protocol execution over the one native storage type.
-pub(crate) struct AbstractProtocolSystem<'a>(pub AbstractProtocolSystemData<'a>);
+pub struct AbstractProtocolSystem<'a>(pub AbstractProtocolSystemData<'a>);
 
 /// At most one caller value, for `analysis.retained_bytes`: every other row,
 /// and that one when unset, takes its published default.

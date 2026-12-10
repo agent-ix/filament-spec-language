@@ -157,7 +157,7 @@ pub fn unoffered(reductions: &Reductions, system: &impl TransitionSystem) -> Opt
 /// FR-159 (c): the first selected reduction the offered capability set does
 /// not contain, in symmetry, partial-order, constraint order.
 #[implements("FR-159-AC-3", "FR-162-AC-1")]
-pub(super) fn unoffered_for(
+pub fn unoffered_for(
     reductions: &Reductions,
     offered: OfferedReductions,
 ) -> Option<ReductionKind> {
@@ -293,7 +293,7 @@ pub fn closure(
 }
 
 /// Check closure over the concrete starts a state-graph run already admitted.
-pub(super) fn closure_of_initial(
+pub fn closure_of_initial(
     system: &ModelSystem<'_>,
     group: &SymmetryGroup,
     initial: &[ModelSimState],
@@ -302,7 +302,7 @@ pub(super) fn closure_of_initial(
 }
 
 /// Check closure without first generating an over-budget initial set.
-pub(crate) fn closure_under_limit(
+pub fn closure_under_limit(
     system: &ModelSystem<'_>,
     group: &SymmetryGroup,
     max_states: usize,

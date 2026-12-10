@@ -89,7 +89,7 @@ pub(super) fn candidate_stutter_target_ordinal(
 /// compatible with the concrete edge at that position. The resulting graph
 /// preserves candidate continuity; it never unions taken/enabled facts across
 /// incompatible candidates.
-pub(crate) fn candidate_lasso_has_fair_run(
+pub fn candidate_lasso_has_fair_run(
     positions: &[Vec<CandidateFairState>],
     steps: &[Vec<CandidateFairStep>],
     constraints: &[Constraint],
@@ -100,7 +100,7 @@ pub(crate) fn candidate_lasso_has_fair_run(
 
 /// Check a fair candidate run that also traverses at least one marked edge
 /// infinitely often.
-pub(crate) fn candidate_lasso_has_fair_run_with_recurring_edge(
+pub fn candidate_lasso_has_fair_run_with_recurring_edge(
     positions: &[Vec<CandidateFairState>],
     steps: &[Vec<CandidateFairStep>],
     recurring: &[Vec<bool>],
@@ -229,7 +229,7 @@ fn candidate_lasso_has_fair_run_inner(
 
 /// Producer-owned fairness reading over the original native class data.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct AbstractClass(pub fsl_replay::refinement_data::AbstractClassData);
+pub struct AbstractClass(pub fsl_replay::refinement_data::AbstractClassData);
 
 impl AbstractClass {
     /// The index of the class's constraint in `F_A`.
@@ -304,7 +304,7 @@ impl AbstractClass {
 /// [`InternalFault`] when a constraint names an operation the abstract
 /// subject does not declare, which the checked refinement rules out.
 #[implements("FR-143-AC-3")]
-pub(crate) fn abstract_classes(
+pub fn abstract_classes(
     system: &ModelSystem<'_>,
     fairness: &[FairnessConstraint],
     identities: &[ModelTransition],

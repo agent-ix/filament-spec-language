@@ -13,7 +13,7 @@ use fsl_eval::automaton::{AutomatonError, Letter, Monitor, SafetyAutomaton, Stat
 /// # Errors
 ///
 /// The automaton's refusal when a step exceeds its state limit.
-pub(crate) fn false_extension_rejects<A: SafetyAutomaton>(
+pub fn false_extension_rejects<A: SafetyAutomaton>(
     monitor: &mut Monitor<A>,
     from: StateId,
 ) -> Result<bool, AutomatonError> {

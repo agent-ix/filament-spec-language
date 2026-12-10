@@ -43,7 +43,7 @@ pub(super) use fsl_replay::{
 #[implements("FR-578-AC-2")]
 #[implements("FR-578-AC-4")]
 #[implements("FR-578-AC-7")]
-pub(crate) fn step_view_over(
+pub fn step_view_over(
     mut unstepped: Vec<UnsteppedConstruct>,
     names: &ArenaNames,
     subject: &ProtocolSubject<'_>,

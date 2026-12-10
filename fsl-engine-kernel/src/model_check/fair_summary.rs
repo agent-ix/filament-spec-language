@@ -16,25 +16,25 @@ use fsl_eval::fairness::{Constraint, Strength};
 /// One transition-label summary component: taken on some edge, enabled at
 /// some source, and enabled at every source.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct FairMark {
+pub struct FairMark {
     pub(crate) taken: bool,
     pub(crate) enabled_somewhere: bool,
     pub(crate) enabled_everywhere: bool,
 }
 
-pub(crate) type FairLabel = Vec<FairMark>;
+pub type FairLabel = Vec<FairMark>;
 pub(crate) type CandidateIdentity = (usize, Vec<u8>);
 pub(crate) type CandidatePair = (CandidateIdentity, CandidateIdentity);
-pub(crate) type CandidateRelation = BTreeMap<CandidatePair, Vec<FairLabel>>;
+pub type CandidateRelation = BTreeMap<CandidatePair, Vec<FairLabel>>;
 
 /// The concrete and candidate-path summaries of one retained walk.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct WalkSummary {
+pub struct WalkSummary {
     pub(crate) concrete: FairLabel,
     pub(crate) candidates: CandidateRelation,
 }
 
-pub(crate) fn neutral_label(constraints: usize) -> FairLabel {
+pub fn neutral_label(constraints: usize) -> FairLabel {
     vec![
         FairMark {
             taken: false,
@@ -45,7 +45,7 @@ pub(crate) fn neutral_label(constraints: usize) -> FairLabel {
     ]
 }
 
-pub(crate) fn compose_fair_labels(left: &[FairMark], right: &[FairMark]) -> FairLabel {
+pub fn compose_fair_labels(left: &[FairMark], right: &[FairMark]) -> FairLabel {
     left.iter()
         .zip(right)
         .map(|(left, right)| FairMark {
@@ -64,7 +64,7 @@ pub(crate) fn at_least_as_fair(left: &[FairMark], right: &[FairMark]) -> bool {
     })
 }
 
-pub(crate) fn insert_relation_label(
+pub fn insert_relation_label(
     relation: &mut CandidateRelation,
     pair: CandidatePair,
     label: FairLabel,
@@ -81,7 +81,7 @@ pub(crate) fn insert_relation_label(
     labels.sort();
 }
 
-pub(crate) fn compose_candidate_relations(
+pub fn compose_candidate_relations(
     left: &CandidateRelation,
     right: &CandidateRelation,
 ) -> (CandidateRelation, usize) {
@@ -124,7 +124,7 @@ pub(crate) fn walk_summary_subsumes(left: &WalkSummary, right: &WalkSummary) -> 
         && relation_subsumes(&left.candidates, &right.candidates)
 }
 
-pub(crate) fn insert_walk_summary(summaries: &mut Vec<WalkSummary>, summary: WalkSummary) -> bool {
+pub fn insert_walk_summary(summaries: &mut Vec<WalkSummary>, summary: WalkSummary) -> bool {
     if summaries
         .iter()
         .any(|existing| walk_summary_subsumes(existing, &summary))
@@ -136,7 +136,7 @@ pub(crate) fn insert_walk_summary(summaries: &mut Vec<WalkSummary>, summary: Wal
     true
 }
 
-pub(crate) fn concrete_label_is_fair(label: &[FairMark], constraints: &[Constraint]) -> bool {
+pub fn concrete_label_is_fair(label: &[FairMark], constraints: &[Constraint]) -> bool {
     label
         .iter()
         .zip(constraints)
@@ -149,7 +149,7 @@ pub(crate) fn concrete_label_is_fair(label: &[FairMark], constraints: &[Constrai
 /// The abstract constraints a candidate run must satisfy: the first
 /// `through + 1` of them jointly, or one alone.
 #[derive(Clone, Copy)]
-pub(crate) enum FairScope {
+pub enum FairScope {
     Through(usize),
     Only(usize),
 }
@@ -184,7 +184,7 @@ pub(crate) fn candidate_label_is_fair(
     })
 }
 
-pub(crate) fn idempotent_has_fair_candidate(
+pub fn idempotent_has_fair_candidate(
     relation: &CandidateRelation,
     classes: &[AbstractClass],
     fairness: &[FairnessConstraint],
@@ -197,7 +197,7 @@ pub(crate) fn idempotent_has_fair_candidate(
     )
 }
 
-pub(crate) fn idempotent_has_fair_candidate_in(
+pub fn idempotent_has_fair_candidate_in(
     relation: &CandidateRelation,
     classes: &[AbstractClass],
     fairness: &[FairnessConstraint],
@@ -215,7 +215,7 @@ pub(crate) fn idempotent_has_fair_candidate_in(
 }
 
 /// A hidden candidate's state key and the abstract transitions it enables.
-pub(crate) type CandidateEnables<'a> = (usize, &'a [u8], &'a [ModelTransition]);
+pub type CandidateEnables<'a> = (usize, &'a [u8], &'a [ModelTransition]);
 
 fn candidate_label(
     enabled: &[ModelTransition],
@@ -248,7 +248,7 @@ pub(crate) type CandidateRow<'a> = (
 /// A candidate step whose source or target no candidate block retains.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{}", self.invariant())]
-pub(crate) enum CandidateInvariant {
+pub enum CandidateInvariant {
     /// Candidate-step-target-is-retained.
     TargetNotRetained,
     /// Candidate-step-source-is-retained.
@@ -269,7 +269,7 @@ impl CandidateInvariant {
 /// The relation one edge's candidate step rows induce between its source
 /// and target candidates, each pair with the fair label of its row. The
 /// error names the invariant a row broke.
-pub(crate) fn candidate_steps_relation<'a>(
+pub fn candidate_steps_relation<'a>(
     rows: impl IntoIterator<Item = CandidateRow<'a>>,
     source: &[CandidateEnables<'_>],
     target: &[CandidateEnables<'_>],
@@ -301,7 +301,7 @@ pub(crate) fn candidate_steps_relation<'a>(
 
 /// The relation a stutter, or a delay that takes no step, induces: each
 /// source candidate that the target retains stays, taking no class.
-pub(crate) fn candidate_stutter_relation(
+pub fn candidate_stutter_relation(
     source: &[CandidateEnables<'_>],
     target: &[CandidateEnables<'_>],
     classes: &[AbstractClass],

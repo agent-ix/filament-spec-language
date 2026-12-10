@@ -7,7 +7,7 @@ use ix_trace_rs::implements;
 
 /// What a stop ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum End {
+pub enum End {
     /// The whole run: no later instance is decided. `cancel` is set for a
     /// cancellation, which overrides an earlier instance's outcome.
     Run {
@@ -24,7 +24,7 @@ pub(crate) enum End {
 /// for every instance, so it ends the run too. Every other stop, including an
 /// expansion stop that names no limit, ends its instance only (Q3).
 #[implements("FR-126-AC-30", "FR-126-AC-31")]
-pub(crate) fn instance_end(cause: &IncompleteCause, limit: Option<&ReachedLimit>) -> End {
+pub fn instance_end(cause: &IncompleteCause, limit: Option<&ReachedLimit>) -> End {
     if matches!(cause, IncompleteCause::Cancelled { .. }) {
         return End::Run { cancel: true };
     }

@@ -57,7 +57,7 @@ pub trait Ample<S: TransitionSystem> {
 
 /// A state handle in one retained graph, assigned in discovery order.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct ProductStateId(pub(super) usize);
+pub struct ProductStateId(pub usize);
 
 impl ProductStateId {
     /// Construct a handle for a state's zero-based discovery index.
@@ -74,7 +74,7 @@ impl ProductStateId {
 /// The result of checking whether an identified candidate fits the retained
 /// state budget. A new candidate enters the route's retained representation
 /// only after `New`.
-pub(super) enum CandidateAdmission<T = ()> {
+pub enum CandidateAdmission<T = ()> {
     /// The candidate coalesces with an already retained state.
     Existing(usize),
     /// The candidate is distinct and has a state slot reserved for it.
@@ -89,7 +89,7 @@ pub(super) enum CandidateAdmission<T = ()> {
 /// frontier item (or ordered batch), admits its candidates, and returns
 /// `false` when its frontier is empty or the run has stopped.
 #[implements("FR-126-AC-26")]
-pub(super) fn drive_fifo<E>(mut step: impl FnMut() -> Result<bool, E>) -> Result<(), E> {
+pub fn drive_fifo<E>(mut step: impl FnMut() -> Result<bool, E>) -> Result<(), E> {
     while step()? {}
     Ok(())
 }
@@ -99,7 +99,7 @@ pub(super) fn drive_fifo<E>(mut step: impl FnMut() -> Result<bool, E>) -> Result
 /// preserve state coalescing; a new candidate past `max_states` is refused
 /// before its route node or payload is built or stored.
 #[implements("FR-126-AC-26")]
-pub(super) fn admit_candidate<T>(
+pub fn admit_candidate<T>(
     known: &mut SeenSet,
     identity: &[u8],
     state_count: usize,
@@ -568,7 +568,7 @@ pub enum StateRebuildError {
 }
 
 #[implements("FR-259-AC-7")]
-pub(super) fn model_restore_error(
+pub fn model_restore_error(
     error: fsl_eval::simulation::model::ModelRestoreError,
 ) -> StateRebuildError {
     use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreError};
@@ -655,7 +655,7 @@ impl RetainError {
     }
 }
 
-pub(super) struct RetainConfig {
+pub struct RetainConfig {
     pub(super) limits: ExplorationLimits,
     pub(super) identity: IdentityLimits,
     pub(super) max_depth: Option<usize>,
@@ -663,7 +663,7 @@ pub(super) struct RetainConfig {
     pub(super) spill_memory_ceiling_bytes: Option<u64>,
 }
 
-pub(super) struct RetainHooks<S, Prefetch, Poll, Key, Admit>
+pub struct RetainHooks<S, Prefetch, Poll, Key, Admit>
 where
     S: TransitionSystem,
 {
@@ -734,7 +734,7 @@ where
 
 /// [`retain`] with the request's selected state identity mode.
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
-pub(super) fn retain_with_fingerprint<S: RetainedTransitionSystem>(
+pub fn retain_with_fingerprint<S: RetainedTransitionSystem>(
     system: &S,
     limits: ExplorationLimits,
     identity: IdentityLimits,
@@ -847,7 +847,7 @@ where
 
 /// Retain an admitted graph while preserving actual fingerprint and spill events.
 #[implements("FR-621-AC-37")]
-pub(super) fn retain_reduced_admitting_with_accounting<S: RetainedTransitionSystem>(
+pub fn retain_reduced_admitting_with_accounting<S: RetainedTransitionSystem>(
     system: &S,
     group: &SymmetryGroup,
     ample: Option<&dyn Ample<S>>,
@@ -899,7 +899,7 @@ where
 
 /// Retain a product while preserving its actual fingerprint input events across errors.
 #[implements("FR-621-AC-37")]
-pub(super) fn retain_reduced_with_key_with_accounting<S, Prefetch, Poll, Key, Admit>(
+pub fn retain_reduced_with_key_with_accounting<S, Prefetch, Poll, Key, Admit>(
     system: &S,
     group: &SymmetryGroup,
     ample: Option<&dyn Ample<S>>,

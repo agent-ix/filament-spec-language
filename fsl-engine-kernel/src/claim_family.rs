@@ -103,7 +103,7 @@ pub fn claim_family(
 /// from its `item_kind`, whatever node it is anchored on, so no package is
 /// read for it (the package route's derived items, FR-940); `None` for a
 /// `formula` item, which takes the family of its claim's node.
-pub(crate) fn kind_family(item_kind: ItemKind) -> Option<DeclarationFamily> {
+pub fn kind_family(item_kind: ItemKind) -> Option<DeclarationFamily> {
     match item_kind {
         ItemKind::DeadlockFreedom
         | ItemKind::TimeLockFreedom
@@ -164,7 +164,7 @@ fn node_family(graph: &CheckedGraph, claim: &OccurrenceKey) -> Option<Declaratio
 /// The semantic graph exposes the scalar type form as a wire word; this
 /// comparison recognizes its canonical Boolean spelling at that boundary.
 #[ix_trace_rs::string_edge]
-pub(crate) fn boolean_expression(graph: &CheckedGraph, claim: &OccurrenceKey) -> bool {
+pub fn boolean_expression(graph: &CheckedGraph, claim: &OccurrenceKey) -> bool {
     let Some(expression) = graph.semantic_graph().node(claim.node().clone()) else {
         return false;
     };

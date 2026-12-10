@@ -52,7 +52,7 @@ fn constraint_sites_of<'m>(
 
 /// The model's clock constraints with their sites, in the order of
 /// [`model_constraints`].
-pub(crate) fn model_constraint_sites<'m>(
+pub fn model_constraint_sites<'m>(
     model: &'m filament_checked::model::timed::CheckedTimedModel,
     facts: &'m fsl_semantics::source::TimedModelFacts,
 ) -> Vec<(
@@ -72,7 +72,7 @@ pub(crate) fn model_constraint_sites<'m>(
 }
 
 /// The model's clock constraints in guard-then-invariant declaration order.
-pub(crate) fn model_constraints<'m>(
+pub fn model_constraints<'m>(
     timed: &'m TimedSystem<'_, '_>,
 ) -> Vec<&'m filament_checked::model::timed::CheckedClockConstraint> {
     let mut found = Vec::new();

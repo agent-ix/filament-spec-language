@@ -13,7 +13,7 @@ use filament_checked::model::refinement::CheckedStepTarget;
 use ix_trace_rs::implements;
 
 #[implements("FR-630-AC-1")]
-pub(crate) fn step_simulation_occurrences(
+pub fn step_simulation_occurrences(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = (&str, u64)> + '_> {
     match refinement.member_view() {
@@ -40,7 +40,7 @@ pub(crate) fn refinement_history(refinement: &dyn RefinementRead) -> &[CheckedHi
 }
 
 #[implements("FR-630-AC-13")]
-pub(crate) fn abstract_side(refinement: &dyn RefinementRead) -> &AbstractSide {
+pub fn abstract_side(refinement: &dyn RefinementRead) -> &AbstractSide {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => owner.facts().abstract_side(),
         RefinementMemberView::Package(owner) => &owner.abstract_side,
@@ -48,7 +48,7 @@ pub(crate) fn abstract_side(refinement: &dyn RefinementRead) -> &AbstractSide {
 }
 
 #[implements("FR-630-AC-13")]
-pub(crate) fn abstract_internal_names(
+pub fn abstract_internal_names(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &str> + '_> {
     match refinement.member_view() {
@@ -93,7 +93,7 @@ pub(crate) fn population_mappings(
     }
 }
 
-pub(crate) fn object_mappings(
+pub fn object_mappings(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &dyn ObjectMapping> + '_> {
     match refinement.member_view() {
@@ -106,7 +106,7 @@ pub(crate) fn object_mappings(
     }
 }
 
-pub(crate) fn step_mappings(
+pub fn step_mappings(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &dyn StepMapping> + '_> {
     match refinement.member_view() {
@@ -119,7 +119,7 @@ pub(crate) fn step_mappings(
     }
 }
 
-pub(crate) fn concrete_operation_fairness(
+pub fn concrete_operation_fairness(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {
     match refinement.member_view() {
@@ -137,7 +137,7 @@ pub(crate) fn concrete_operation_fairness(
     }
 }
 
-pub(crate) fn abstract_operation_fairness(
+pub fn abstract_operation_fairness(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {
     match refinement.member_view() {

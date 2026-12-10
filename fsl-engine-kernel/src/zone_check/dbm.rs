@@ -213,7 +213,7 @@ pub struct Dbm {
 }
 
 /// The effect of intersecting a closed matrix with one constraint.
-pub(super) enum ConstraintEffect {
+pub enum ConstraintEffect {
     Implied,
     Empty,
     Tightens,

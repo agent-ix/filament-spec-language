@@ -27,7 +27,7 @@ use super::history::initial_history;
 use super::map::{map_state, subject_models};
 
 pub(super) use fsl_replay::{AbstractInitial, ProtocolSystemsRefusal, SubjectRefusal};
-pub(crate) type RefinementSystems<'a> = fsl_replay::refinement_data::RefinementSystemsData<
+pub type RefinementSystems<'a> = fsl_replay::refinement_data::RefinementSystemsData<
     'a,
     super::protocol_system::AbstractProtocolSystem<'a>,
 >;
@@ -36,7 +36,7 @@ pub(crate) type RefinementSystems<'a> = fsl_replay::refinement_data::RefinementS
 /// refinement and visit that world without using the certificate reader's
 /// package-derived selection.
 #[implements("FR-630-AC-13")]
-pub(crate) fn with_source_abstract_world<R>(
+pub fn with_source_abstract_world<R>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'_>,
     root: &dyn RefinementWorld,
@@ -69,7 +69,7 @@ pub(crate) fn with_source_abstract_world<R>(
 ///
 /// [`SubjectRefusal`] when a system does not admit, a universe cannot be
 /// derived or the concrete subject is a protocol.
-pub(crate) fn open_systems<'a>(
+pub fn open_systems<'a>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'a>,
     abstract_package: &'a dyn RefinementWorld,
@@ -91,7 +91,7 @@ pub(crate) fn open_systems<'a>(
 /// # Errors
 ///
 /// As [`open_systems`], plus an initial state limit or encoding refusal.
-pub(crate) fn open_systems_with_initial_limit<'a>(
+pub fn open_systems_with_initial_limit<'a>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'a>,
     abstract_package: &'a dyn RefinementWorld,
@@ -237,7 +237,7 @@ pub(super) fn open_protocol_systems_with_initial_limit<'a>(
 
 /// Keep the admitted protocol subject alive throughout checking, replay or output.
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
-pub(crate) fn with_protocol_systems_with_initial_limit<R>(
+pub fn with_protocol_systems_with_initial_limit<R>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'_>,
     abstract_package: &dyn RefinementWorld,

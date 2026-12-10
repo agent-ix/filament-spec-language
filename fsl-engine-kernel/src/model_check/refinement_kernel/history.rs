@@ -60,7 +60,7 @@ pub(super) fn history_environment(
 /// The history values `state` starts with: every object of a type with a
 /// history row holds the row's initial literal.
 #[implements("FR-138-AC-3")]
-pub(crate) fn initial_history(
+pub fn initial_history(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     state: &ModelState,

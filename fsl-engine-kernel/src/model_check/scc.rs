@@ -10,7 +10,7 @@ use ix_trace_rs::implements;
 /// visited flags are `bool`, the first-pass frames `(usize, usize)`, the
 /// finish order and second-pass stacks `usize`, and the reverse table
 /// `Vec<usize>`.
-pub(crate) trait Walk {
+pub trait Walk {
     /// The refusal that ends the walk.
     type Error;
 
@@ -59,7 +59,7 @@ pub(crate) trait Walk {
 ///
 /// Every refusal of `hooks` ends the walk and is returned.
 #[implements("FR-203-AC-41")]
-pub(crate) fn walk_components<W: Walk>(
+pub fn walk_components<W: Walk>(
     count: usize,
     roots: impl Iterator<Item = usize> + Clone,
     successor: impl Fn(usize, usize) -> Option<usize>,
@@ -168,7 +168,7 @@ impl<E, W: FnMut() -> Result<(), E>> Walk for Grouping<'_, W> {
 /// The components of a finite successor relation over `0..count`, in
 /// reverse finish order of the first depth-first pass (a topological order of
 /// the condensation), each with its members in ascending order.
-pub(crate) fn component_groups(
+pub fn component_groups(
     count: usize,
     successor: impl Fn(usize, usize) -> Option<usize>,
 ) -> Vec<Vec<usize>> {
@@ -196,7 +196,7 @@ pub(crate) fn component_groups(
 ///
 /// The first error `work` returns.
 #[implements("FR-203-AC-41")]
-pub(crate) fn try_component_groups<E>(
+pub fn try_component_groups<E>(
     count: usize,
     successor: impl Fn(usize, usize) -> Option<usize>,
     work: &mut impl FnMut() -> Result<(), E>,
@@ -247,7 +247,7 @@ impl Walk for Visits {
 /// The components of [`component_groups`], each with its members in the order
 /// the second depth-first pass takes them. A `unique path` certificate records
 /// a position per member in this order.
-pub(crate) fn component_visits(
+pub fn component_visits(
     count: usize,
     successor: impl Fn(usize, usize) -> Option<usize>,
 ) -> Vec<Vec<usize>> {

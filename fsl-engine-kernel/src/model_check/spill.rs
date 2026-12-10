@@ -39,7 +39,7 @@ pub struct SpillStorageError {
 
 /// A private directory whose lifetime belongs to one model-check run.
 #[derive(Debug)]
-pub(crate) struct Scratch {
+pub struct Scratch {
     path: PathBuf,
     store: &'static str,
     removed: bool,
@@ -47,7 +47,7 @@ pub(crate) struct Scratch {
 
 /// Exact model keys retained by spill-mode nodes through stable file offsets.
 #[derive(Debug)]
-pub(crate) struct StateKeyStore {
+pub struct StateKeyStore {
     file: Arc<File>,
 }
 
@@ -56,7 +56,7 @@ const STATE_KEY_SEGMENT: u64 = u64::MAX;
 /// A breadth-first FIFO that moves its pending node handles to disk when its
 /// explicit resident-memory ceiling is crossed.
 #[derive(Debug)]
-pub(crate) struct Frontier {
+pub struct Frontier {
     memory: VecDeque<usize>,
     segment: Option<File>,
     read_offset: u64,
@@ -68,7 +68,7 @@ pub(crate) struct Frontier {
 /// An exact or fingerprint identity index that moves its keys to disk when
 /// its resident-memory ceiling is crossed.
 #[derive(Debug)]
-pub(crate) struct SeenSet {
+pub struct SeenSet {
     memory: HashMap<Vec<u8>, usize>,
     key_segment: Option<File>,
     index_segment: Option<File>,

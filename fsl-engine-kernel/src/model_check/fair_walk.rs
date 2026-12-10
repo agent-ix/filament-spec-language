@@ -23,13 +23,13 @@ use crate::model_check::refusal::{fault, ModelCheckRefusal};
 
 /// One step of a loop: the source state and the position of the edge among
 /// its outgoing edges.
-pub(crate) type LoopEdge = (ProductStateId, usize);
+pub type LoopEdge = (ProductStateId, usize);
 
 /// The kernels' constraints for `fairness` over `transitions`, the
 /// transition identities the graph holds, numbered by `identity`: a `whole`
 /// constraint covers every transition of its operation, an `each` constraint
 /// is one constraint per such transition (ADR-018 FA-1).
-pub(crate) fn fairness_constraints(
+pub fn fairness_constraints(
     system: &ModelSystem<'_>,
     fairness: &[FairnessConstraint],
     transitions: &[ModelTransition],
@@ -66,7 +66,7 @@ pub(crate) fn fairness_constraints(
 
 /// The breadth-first tree path to `at`: the initial state it starts from and
 /// the edges that first discovered each state on the way.
-pub(super) fn tree_path<S, T, F, R>(
+pub fn tree_path<S, T, F, R>(
     graph: &RetainedGraph<S, T, F, R>,
     at: ProductStateId,
 ) -> (ProductStateId, Vec<&RetainedEdge<T>>) {
@@ -90,7 +90,7 @@ pub(super) fn tree_path<S, T, F, R>(
 /// One graph as the fairness kernels read it: vertices and edges of the
 /// retained states, the model states' enabled identities, the automaton's
 /// acceptance sets and the clause's constraints.
-pub(crate) struct FairModel<G = Graph> {
+pub struct FairModel<G = Graph> {
     pub(crate) graph: G,
     pub(crate) constraints: Vec<Constraint>,
 }
@@ -98,7 +98,7 @@ pub(crate) struct FairModel<G = Graph> {
 /// A fairness view over a retained product graph. Edge labels and per-state
 /// enabled identities are indexed separately; adjacency remains in the
 /// product graph instead of being copied into a second graph.
-pub(crate) struct RetainedFairGraph<'a, S, T, F, R> {
+pub struct RetainedFairGraph<'a, S, T, F, R> {
     graph: &'a RetainedGraph<S, T, F, R>,
     labels: Vec<EdgeLabel>,
     enabled: Vec<BTreeSet<Identity>>,
@@ -122,7 +122,7 @@ impl<'a, S, T, F, R> RetainedFairGraph<'a, S, T, F, R> {
 }
 
 #[doc(hidden)]
-pub(crate) struct RetainedFairEdges<'a, T> {
+pub struct RetainedFairEdges<'a, T> {
     edges: &'a [RetainedEdge<T>],
     indices: std::slice::Iter<'a, usize>,
     labels: &'a [EdgeLabel],

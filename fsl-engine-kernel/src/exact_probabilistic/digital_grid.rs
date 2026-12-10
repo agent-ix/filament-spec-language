@@ -12,7 +12,7 @@ use num_traits::One;
 /// `before_lcm` lets an admitted exact-probability caller charge the same
 /// per-step work it charged before the grid arithmetic was shared.
 #[implements("FR-204-AC-1", "FR-243-AC-4")]
-pub(crate) fn common_scale<E>(
+pub fn common_scale<E>(
     denominators: impl IntoIterator<Item = BigInt>,
     mut before_lcm: impl FnMut(&BigInt, &BigInt) -> Result<(), E>,
 ) -> Result<BigInt, E> {
@@ -26,36 +26,36 @@ pub(crate) fn common_scale<E>(
 
 /// One unit past a rational clock's largest compared constant.
 #[implements("FR-204-AC-1", "FR-243-AC-4")]
-pub(crate) fn rational_cap(largest: &Rational, unit: &Rational) -> Rational {
+pub fn rational_cap(largest: &Rational, unit: &Rational) -> Rational {
     largest.add(unit)
 }
 
 /// Saturate one rational clock reading at its grid cap.
 #[implements("FR-243-AC-4")]
-pub(crate) fn cap_rational(value: &Rational, cap: &Rational) -> Rational {
+pub fn cap_rational(value: &Rational, cap: &Rational) -> Rational {
     value.clone().min(cap.clone())
 }
 
 /// One unit past the largest scaled integer clock constant.
 #[implements("FR-204-AC-1")]
-pub(crate) fn integer_cap(largest: u64) -> Option<u64> {
+pub fn integer_cap(largest: u64) -> Option<u64> {
     largest.checked_add(1)
 }
 
 /// Advance an integer-grid clock by one tick, saturating at its cap.
 #[implements("FR-204-AC-1", "FR-243-AC-4")]
-pub(crate) fn tick(value: u64, cap: u64) -> u64 {
+pub fn tick(value: u64, cap: u64) -> u64 {
     advance(value, 1, cap)
 }
 
 /// Advance an integer-grid clock by a number of ticks, saturating at its cap.
 #[implements("FR-204-AC-1")]
-pub(crate) fn advance(value: u64, ticks: u64, cap: u64) -> u64 {
+pub fn advance(value: u64, ticks: u64, cap: u64) -> u64 {
     value.saturating_add(ticks).min(cap)
 }
 
 /// Build the unit rational represented by a positive common scale.
-pub(crate) fn unit(scale: BigInt) -> Result<Rational, ()> {
+pub fn unit(scale: BigInt) -> Result<Rational, ()> {
     Rational::new(Integer::one(), Integer::from_big(scale)).map_err(|_| ())
 }
 

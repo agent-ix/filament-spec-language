@@ -103,7 +103,7 @@ impl Outcomes {
     reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
 )]
 #[implements("FR-140-AC-1")]
-pub(crate) fn map_state(
+pub fn map_state(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,
