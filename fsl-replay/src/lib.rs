@@ -359,8 +359,8 @@ pub use certificate::smt::{
 };
 pub use certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
 pub use certificate::subject::{
-    CheckedProductSubject, CheckedSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage,
-    SubjectRunLimits,
+    CheckedProductSubject, CheckedSubject, ModelTraceSubject, ProtocolCheckSubject, SubjectBinding,
+    SubjectPackage, SubjectRunLimits, TimedReplay,
 };
 pub use certificate::task_product::{
     TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
@@ -543,7 +543,7 @@ pub use model_check::outcome::{
 pub use model_check::refinement_replay::{
     replay_free_delay_refinement_trace, replay_protocol_assumption_witness,
     replay_refinement_trace, replay_refinement_trace_accounted, replay_timed_refinement_trace,
-    ProtocolAssumptionReplaySettlement, RefinementTraceSettlement, RetainedRefinementReplayParity,
+    ProtocolAssumptionReplaySettlement, RetainedRefinementReplayParity,
 };
 pub use model_check::refinement_settle::{
     settle_refinement, settle_refinement_refusal, settle_refinement_safety,
@@ -567,9 +567,9 @@ pub use model_check::replay::{
     replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
     BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
     HandoffSupply, ModelTraceEnd, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
-    ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember,
-    NativeProtocolPrefixRefusal, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
-    ProtocolTraceSubject, StrongFairnessHint, TimedReplay,
+    ModelTraceSettlement, ModelTraceValue, NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
+    NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
+    StrongFairnessHint,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
@@ -623,8 +623,8 @@ pub use refinement_query::{
 };
 
 pub use proof_result::refinement_values::{
-    MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure, StepArgument,
-    StepRejection, TerminalSuccessDirection,
+    MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
+    RefinementTraceSettlement, StepArgument, StepRejection, TerminalSuccessDirection,
 };
 pub use refinement::{
     AbstractClass, AbstractInitial, AbstractProtocolBinding, AbstractProtocolSystem,

@@ -236,10 +236,10 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
             assert!(previous.is_none());
             Ok::<
                 _,
-                (
+                Box<(
                     Option<crate::RecordedDiagnosticStream>,
                     core::convert::Infallible,
-                ),
+                )>,
             >(native.take())
         })
         .expect("the same OutcomeItem owns a native diagnostic field");
@@ -256,7 +256,7 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
     let item = item
         .try_map_load_buffering_diagnostics(|original| {
             native = original;
-            Ok::<_, (Option<OriginalStream>, core::convert::Infallible)>(
+            Ok::<_, Box<(Option<OriginalStream>, core::convert::Infallible)>>(
                 None::<crate::RecordedDiagnosticStream>,
             )
         })
@@ -360,10 +360,10 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
             assert!(previous.is_none());
             Ok::<
                 _,
-                (
+                Box<(
                     Option<crate::RecordedDiagnosticStream>,
                     core::convert::Infallible,
-                ),
+                )>,
             >(Some(previous_stream()))
         })
         .expect("outcome's previous diagnostic is prepared before production");
@@ -421,7 +421,7 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
     assert_eq!(warnings.as_ptr(), original_storage, "same prefix backing");
     let item = match item.try_map_load_buffering_diagnostics(|original| {
         assert_original_denial(original.as_ref().unwrap());
-        Ok::<_, (Option<OriginalStream>, core::convert::Infallible)>(
+        Ok::<_, Box<(Option<OriginalStream>, core::convert::Infallible)>>(
             None::<crate::RecordedDiagnosticStream>,
         )
     }) {

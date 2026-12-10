@@ -442,6 +442,51 @@ pub fn derive() { Configuration::derive_state(); }
     ]);
 }
 
+#[trace("FR-1051-AC-9")]
+#[test]
+fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
+    let b9 = data::FSL
+        .base
+        .iter()
+        .find(|row| row.id == "B-9")
+        .expect("B-9 automaton row is present");
+    assert_eq!(b9.recorded.len(), 27);
+    assert_eq!(b9.type_items.len(), 20);
+    assert!(b9
+        .recorded
+        .contains(&"fsl_eval_kernel::automaton::key::AutomatonStateKey"));
+    assert!(b9
+        .recorded
+        .contains(&"fsl_eval_kernel::automaton::key::StateContext::canonical_bytes"));
+    assert!(b9
+        .type_items
+        .contains(&"fsl_eval_kernel::automaton::key_state::Configuration"));
+    assert!(!b9
+        .recorded
+        .iter()
+        .chain(b9.type_items.iter())
+        .any(|item| item.starts_with("fsl_eval::automaton::key::")
+            || item.starts_with("fsl_eval::automaton::key_state::")));
+
+    let b12 = data::FSL
+        .base
+        .iter()
+        .find(|row| row.id == "B-12")
+        .expect("B-12 native interface row is present");
+    assert_eq!(b12.type_items.len(), 140);
+    for item in [
+        "fsl_eval_kernel::automaton::capture_vector::CaptureBound",
+        "fsl_eval_kernel::automaton::capture_vector::CaptureVector",
+        "fsl_eval_kernel::automaton::capture_vector::CapturedLane",
+    ] {
+        assert!(b12.type_items.contains(&item), "missing {item}");
+    }
+    assert!(!b12
+        .type_items
+        .iter()
+        .any(|item| item.starts_with("fsl_eval::automaton::capture_vector::")));
+}
+
 #[trace("FR-1051-AC-1", "FR-1051-AC-8")]
 #[test]
 fn native_measure_data_does_not_admit_transition_validation_or_encode() {

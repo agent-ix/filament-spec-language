@@ -35,7 +35,7 @@ note = "envelopes -> spine"
 
 [[item]]
 item = "certificate::CertificateLocus"
-class = "invert"
+class = "move-down"
 held_by = []
 note = "envelopes -> certificate"
 
@@ -166,18 +166,6 @@ held_by = ["#4555", "#4939"]
 note = "engine -> settle, envelopes -> settle"
 
 [[item]]
-item = "model_check::hyper_replay::matcher::has_existential_match"
-class = "move-down"
-held_by = ["#4555"]
-note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
-item = "model_check::hyper_replay::matcher::has_universal_match"
-class = "move-down"
-held_by = ["#4555"]
-note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
 item = "model_check::hyper_replay::subject::hyper_clause"
 class = "move-down"
 held_by = ["#4555"]
@@ -208,12 +196,6 @@ held_by = []
 note = "envelopes -> engine"
 
 [[item]]
-item = "model_check::refinement_replay::RefinementTraceSettlement"
-class = "move-down"
-held_by = ["#4555"]
-note = "certificate -> engine, envelopes -> engine"
-
-[[item]]
 item = "model_check::refinement_replay::RetainedRefinementReplayParity"
 class = "move-down"
 held_by = ["#4555"]
@@ -224,12 +206,6 @@ item = "model_check::replay::identity::emit_owned_for_analysis"
 class = "move-down"
 held_by = []
 note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
-item = "model_check::replay::ModelTraceSubject"
-class = "move-down"
-held_by = ["#4555", "#5054"]
-note = "certificate -> engine"
 
 [[item]]
 item = "model_check::replay::native_wire::clone_recording_read_json"
@@ -508,115 +484,13 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "refinement::EvalFailure"
-class = "move-down"
-held_by = []
-note = "certificate -> engine"
-
-[[item]]
-item = "refinement::failure::CandidateStep"
-class = "move-down"
-held_by = []
-note = "certificate -> engine"
-
-[[item]]
 item = "refinement::failure::ProtocolAssumptionWitness"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "refinement::failure::Taken"
-class = "move-down"
-held_by = []
-note = "certificate -> engine"
-
-[[item]]
-item = "refinement::OpenArgumentRows"
-class = "move-down"
-held_by = []
-note = "certificate -> engine"
-
-[[item]]
-item = "refinement::PackageRefinement"
-class = "move-down"
-held_by = []
-note = "certificate -> engine"
-
-[[item]]
-item = "refinement::ProtocolClassKey"
-class = "move-down"
-held_by = ["#5058"]
-note = "certificate -> engine"
-
-[[item]]
-item = "refinement::read::RefinementRead"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
-item = "refinement::read::RefinementWorld"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
-item = "refinement::RefinementFailure"
-class = "move-down"
-held_by = []
-note = "certificate -> engine, envelopes -> engine"
-
-[[item]]
-item = "refinement::step::check_initial"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
-item = "refinement::step::check_step_for_model"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
-item = "refinement::step::check_step"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
-item = "refinement::step::ConcreteStep"
-class = "move-down"
-held_by = []
-note = "certificate -> engine"
-
-[[item]]
-item = "refinement::step::RefinementPosition"
-class = "move-down"
-held_by = []
-note = "certificate -> engine"
+note = "envelopes -> certificate"
 
 [[item]]
 item = "refinement::StepVerdict"
-class = "invert"
-held_by = []
-note = "certificate -> engine"
-
-[[item]]
-item = "refinement::subject::AbstractInitial"
-class = "move-down"
-held_by = []
-note = "certificate -> engine"
-
-[[item]]
-item = "refinement::subject::open_systems"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
-item = "refinement::subject::RefinementSystems"
 class = "move-down"
 held_by = []
 note = "certificate -> engine"
@@ -629,12 +503,6 @@ note = "certificate -> engine"
 
 [[item]]
 item = "refinement::Taken"
-class = "move-down"
-held_by = []
-note = "certificate -> engine"
-
-[[item]]
-item = "refinement::Undetermined"
 class = "move-down"
 held_by = []
 note = "certificate -> engine"
