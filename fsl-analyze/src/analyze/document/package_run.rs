@@ -27,7 +27,9 @@
 //! bounded extent, and a default `pre` or `post` item (a request with no
 //! `items`) routed to the check over a bounded extent.
 
-use fsl_semantics::check::{capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES};
+use fsl_semantics::check::{
+    capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES,
+};
 use std::collections::BTreeMap;
 
 use filament_checked::model::capability::Capability;
@@ -63,10 +65,10 @@ mod operation_contract;
 mod recording_activation;
 use recording_activation::recording_activation;
 mod resolution_helpers;
-use resolution_helpers::{declaration_pending_family, protocol_parallel_name};
 #[cfg(feature = "test-support")]
 pub use operation_contract::simulation_extents;
 pub use operation_contract::OperationContractFact;
+use resolution_helpers::{declaration_pending_family, protocol_parallel_name};
 mod probability;
 mod schedule;
 
@@ -3884,7 +3886,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 self.registry.restrict_to_state_graph_form(
                     self.registry.restrict_to_timing(
                         fsl_route::request::requirement_candidates(
-                            &fsl_semantics::source::state_graph_requirements(subject.claim().claim(), key.clone()),
+                            &fsl_semantics::source::state_graph_requirements(
+                                subject.claim().claim(),
+                                key.clone(),
+                            ),
                             self.registry,
                             named.as_ref(),
                         ),
@@ -4381,7 +4386,9 @@ fn reads_no_clocks(selection: &ItemSelection) -> bool {
 /// are population domains, which have a finite bound kind, and a package
 /// form is under the infinite-trace profile, whose formula domain makes the
 /// extent unbounded already, so they do not change it.
-fn clause_extent(clause: &filament_checked::model::temporal::CheckedTemporalClause) -> ExtentClassification {
+fn clause_extent(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+) -> ExtentClassification {
     let kinds = fsl_semantics::source::claim_domain_kinds(clause.claim());
     if kinds.is_empty() {
         return ExtentClassification::Bounded;
@@ -4964,8 +4971,7 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
     fn component_graph(
         &self,
         identity: &str,
-    ) -> Result<fsl_package::wire_id::WireGraph, super::composition_item::Unavailable>
-    {
+    ) -> Result<fsl_package::wire_id::WireGraph, super::composition_item::Unavailable> {
         let artifact = self
             .dependencies
             .iter()

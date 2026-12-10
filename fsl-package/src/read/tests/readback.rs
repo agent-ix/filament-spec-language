@@ -2132,4 +2132,3 @@ pub(super) fn locus_pointer(
         .and_then(|location| location.path.as_ref())
         .map(|path| path.as_str().to_owned())
 }
-
