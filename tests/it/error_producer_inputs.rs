@@ -1460,7 +1460,9 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
         .expect("structurally valid snapshot admits");
         let node = observation
             .environment
-            .population_node(&population.key.node)
+            .population_node(&fsl_semantics::model::key::PopulationKey::decode(
+                population.key.node.clone(),
+            ))
             .expect("admitted provenance");
         let seed = |object| {
             (
@@ -1571,7 +1573,9 @@ fn selected_model_protocol_seeds_require_complete_present_targets() {
         .expect("well-formed state admits independently of seed reachability");
         let node = observation
             .environment
-            .population_node(&population_fixture::ident("others"))
+            .population_node(&fsl_semantics::model::key::PopulationKey::decode(
+                population_fixture::ident("others"),
+            ))
             .expect("admitted population provenance");
         for object in ["parcel-present", "parcel-missing"] {
             let reference = filament_exact::ObjectReference::new(
@@ -1855,7 +1859,9 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
                 name: "Start".into(),
             },
             self_object: Some(SelectedObject {
-                population: population_fixture::ident("others"),
+                population: fsl_semantics::model::key::PopulationKey::decode(
+                    population_fixture::ident("others"),
+                ),
                 key: "parcel-present".into(),
             }),
         },
