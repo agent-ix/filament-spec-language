@@ -480,10 +480,38 @@ exact_normal = [
 no_build = true
 
 [[packages]]
+name = "fsl-eval-kernel"
+layer = "5-kernel"
+core = true
+normal = [
+    "filament-checked",
+    "filament-canonical",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-foundation",
+]
+dev = []
+build = []
+exact_normal = [
+    "filament-checked",
+    "filament-canonical",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-foundation",
+    "ix-trace-rs",
+    "serde",
+    "serde_json",
+    "thiserror",
+]
+
+[[packages]]
 name = "fsl-eval"
 layer = "5"
 core = true
 normal = [
+    "fsl-eval-kernel",
     "filament-eval",
     "filament-exact",
     "filament-observation",

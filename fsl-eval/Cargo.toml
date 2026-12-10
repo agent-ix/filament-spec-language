@@ -26,6 +26,7 @@ serde_json = "1.0.151"
 # reads, not a semantic dependency).
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 fsl-foundation = { path = "../fsl-foundation" }
+fsl-eval-kernel = { path = "../fsl-eval-kernel" }
 fsl-package = { path = "../fsl-package" }
 fsl-semantics = { path = "../fsl-semantics" }
 filament-exact = { workspace = true }
