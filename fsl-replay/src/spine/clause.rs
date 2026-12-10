@@ -581,7 +581,7 @@ impl TemporalValuation {
             };
             if !matches!(
                 clause.formula().nodes().get(index),
-                Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
+                Some(filament_checked::model::temporal::FormulaNode::Holds)
             ) {
                 continue;
             }
@@ -2611,9 +2611,9 @@ pub enum ProgramBatchItemResult {
     /// A clause-family result.
     Clause(Box<ClauseRunReport>),
     /// A value-call result or its per-item refusal.
-    Call(Result<ProgramBatchCallOutcome, Box<RunRefusal>>),
+    Call(Result<Box<ProgramBatchCallOutcome>, Box<RunRefusal>>),
     /// A value-invariant result or its per-item refusal.
-    ValueInvariants(Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure>),
+    ValueInvariants(Result<ValueInvariantsBatchOutcome, Box<ValueInvariantsBatchFailure>>),
 }
 
 /// One call result and, when requested, its requirement items from the same
@@ -2940,12 +2940,12 @@ fn run_program_batch_with_compile(
                         requirements,
                     })
                 });
-                ProgramBatchItemResult::Call(result)
+                ProgramBatchItemResult::Call(result.map(Box::new))
             }
             ProgramBatchSelection::ValueInvariants(request) => {
-                ProgramBatchItemResult::ValueInvariants(run_compiled_value_invariants(
-                    &compiled, *request,
-                ))
+                ProgramBatchItemResult::ValueInvariants(
+                    run_compiled_value_invariants(&compiled, *request).map_err(Box::new),
+                )
             }
         })
         .collect();

@@ -468,12 +468,10 @@ baseline	function	fsl-analyze/src/exact_probabilistic/digital/class_race.rs	clas
 baseline	function	fsl-analyze/src/exact_probabilistic/reset_long_run.rs	source#1	316
 baseline	function	fsl-analyze/src/model_check/check.rs	check_reduced#1	322
 baseline	function	fsl-analyze/src/model_check/check.rs	explore#1	318
-baseline	function	fsl-analyze/src/model_check/graph.rs	retain_reduced_with_key_with_accounting#1	363
 baseline	function	fsl-analyze/src/model_check/hyper/single.rs	decide_closed#1	323
 baseline	function	fsl-analyze/src/model_check/refine.rs	candidate_graph#1	418
 baseline	function	fsl-analyze/src/model_check/refine.rs	expand#1	341
 baseline	function	fsl-analyze/src/model_check/refine.rs	protocol_assumption_strengthening#1	534
-baseline	function	fsl-analyze/src/model_check/refinement_kernel/step.rs	decide_step#1	359
 baseline	function	fsl-analyze/src/model_check/relation.rs	check_model_relation_input_with_accounting#1	371
 baseline	function	fsl-analyze/src/model_check/state_graph.rs	check_state_graph_with_accounting#1	343
 baseline	function	fsl-analyze/src/monitor_entries.rs	entries#1	354

@@ -55,9 +55,7 @@ use fsl_replay::{
 use filament_checked::model::probabilistic::Bound as CheckedBound;
 use filament_checked::model::probabilistic::BoundedMeasure;
 use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::CheckedTemporalFormula;
-use filament_checked::model::probabilistic::ClaimActivation;
 use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::FractionMeasure;
 use filament_checked::model::probabilistic::ProbForm;
@@ -72,7 +70,7 @@ use super::{
 };
 use crate::engine_kernel::formula_monitor::{read_letter, PlanFault};
 use fsl_eval::probabilistic::{FormulaState, MonitorVerdict};
-use crate::model_check::admit;
+use fsl_engine_kernel::model_check::reduce::admit;
 use crate::model_check::false_extension::false_extension_rejects;
 use fsl_route::reductions::SymmetryDeclaration;
 

@@ -1049,7 +1049,7 @@ fn timed_formula<'a>(
         }) if atom == operand
             && matches!(
                 formula.formula().nodes().get(operand.index()),
-                Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
+                Some(filament_checked::model::temporal::FormulaNode::Holds)
             ) =>
         {
             let predicate = formula
@@ -1070,11 +1070,11 @@ fn timed_formula<'a>(
         }) if (atom == left || atom == right)
             && matches!(
                 formula.formula().nodes().get(left.index()),
-                Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
+                Some(filament_checked::model::temporal::FormulaNode::Holds)
             )
             && matches!(
                 formula.formula().nodes().get(right.index()),
-                Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
+                Some(filament_checked::model::temporal::FormulaNode::Holds)
             ) =>
         {
             let from = formula

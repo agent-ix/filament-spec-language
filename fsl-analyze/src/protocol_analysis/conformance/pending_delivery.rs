@@ -166,8 +166,10 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
         expanded += 1;
         let result = system.successors_bounded(&state);
         #[cfg(test)]
-        let result =
-            crate::model_check::scripted::apply(system.atom_state(&state).as_ref(), result);
+        let result = crate::model_check::scripted::apply_for_test(
+            system.atom_state(&state).as_ref(),
+            result,
+        );
         let (expansion, _) = result.map_err(PendingFinishError::Expansion)?;
         if system.has_pending_exactly_once_delivery(&state)
             && expansion

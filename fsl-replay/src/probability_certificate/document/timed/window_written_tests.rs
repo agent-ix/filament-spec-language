@@ -36,7 +36,7 @@ fn prior_window_written<'a>(
     >| { prior_window_written(formula, at.index(), base, predicates).map(Box::new) };
     Some(match formula.formula().nodes().get(index)? {
         FormulaNode::Constant(value) => Written::Truth(*value),
-        FormulaNode::Holds { .. } => {
+        FormulaNode::Holds => {
             predicates.push(formula.condition(index)?);
             Written::Predicate {
                 index: predicates.len() - 1,

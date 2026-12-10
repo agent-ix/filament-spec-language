@@ -13,7 +13,6 @@ use filament_checked::model::probabilistic::Bound;
 use filament_checked::model::probabilistic::BoundedMeasure;
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::probabilistic::CheckedTemporalFormula;
-use filament_checked::model::probabilistic::ClaimActivation;
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::FractionMeasure;

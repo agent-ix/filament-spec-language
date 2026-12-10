@@ -135,7 +135,7 @@ fn named_populations(
         }
     };
     for (index, node) in clause.formula().nodes().iter().enumerate() {
-        if matches!(node, FormulaNode::Holds { .. }) {
+        if matches!(node, FormulaNode::Holds) {
             let term = context.project_holds(index)?;
             collect(term.projection());
         }
@@ -782,7 +782,7 @@ pub(super) fn decisive_over(
     use filament_exact::{Outcome, Value};
     if !matches!(
         context.clause.formula().nodes().get(atom.atom.index()),
-        Some(FormulaNode::Holds { .. })
+        Some(FormulaNode::Holds)
     ) {
         return Ok(None);
     }
