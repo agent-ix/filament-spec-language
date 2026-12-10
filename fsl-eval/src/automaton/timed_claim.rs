@@ -2314,9 +2314,11 @@ impl PositionAutomaton {
     }
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(any(test, feature = "test-support"))]
+/// Test-support access to checked-formula lowering differential assertions.
+pub mod test_support {
     use super::*;
+    use filament_checked::construct::checked_formula;
     use ix_trace_rs::trace;
 
     const DEPTH: usize = 100_000;
@@ -2766,9 +2768,57 @@ mod tests {
         )
     }
 
-    /// The lowering walks build the same nodes, node ids, trackers and
-    /// shapes in the same order, and raise the same refusal, as the
-    /// recursive bodies on random formulas over every operator and
+    /// Run the checked-formula differential corpus against the original
+    /// recursive oracle, retaining the private-lowering assertions.
+    pub fn lowering_walks_match_the_recursive_bodies() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let (mut lowered, mut refused) = (0, 0);
+        for _ in 0..4000 {
+            let mut nodes = Vec::new();
+            let depth = 1 + rng.below(6);
+            let root = random_formula(&mut rng, &mut nodes, depth);
+            let formula = checked_formula(nodes, root);
+            let (positive, many, deep) = (rng.flip(), rng.flip(), rng.flip());
+
+            let mut walk = lowering(&formula);
+            let mut oracle = lowering(&formula);
+            let got = walk.lower(
+                root,
+                if positive {
+                    Polarity::Positive
+                } else {
+                    Polarity::Negative
+                },
+                if many {
+                    OccurrenceCount::Many
+                } else {
+                    OccurrenceCount::One
+                },
+                if deep {
+                    NestingDepth::Deep
+                } else {
+                    NestingDepth::Shallow
+                },
+            );
+            let expected = oracle.lower_recursive(root, positive, many, deep);
+            assert_eq!(got, expected);
+            assert_eq!(built(&walk), built(&oracle));
+            lowered += usize::from(expected.is_ok());
+            refused += usize::from(expected.is_err());
+
+            let mut walk = lowering(&formula);
+            let mut oracle = lowering(&formula);
+            let got = walk.past(root, deep);
+            let expected = oracle.past_recursive(root, deep);
+            assert_eq!(format!("{got:?}"), format!("{expected:?}"));
+            assert_eq!(built(&walk), built(&oracle));
+        }
+        assert!(
+            lowered > 500 && refused > 500,
+            "{lowered} lowered, {refused} refused"
+        );
+    }
+
     /// A random past expression and its derived-`Debug` mirror.
     fn random_past(rng: &mut Rng, depth: usize) -> (PastExpr, Mirror) {
         let choice = if depth == 0 {
@@ -2821,7 +2871,7 @@ mod tests {
     /// refusal there is not raised. The hand `Debug` writes the derived
     /// form.
     #[trace("FR-356-AC-11", "TC-902")]
-    #[test]
+    #[cfg_attr(test, test)]
     fn past_value_and_debug_match_the_recursive_and_derived_forms() {
         let mut rng = Rng(0xD1B5_4A32_D192_ED03);
         let (mut valued, mut refused) = (0, 0);
@@ -2847,7 +2897,7 @@ mod tests {
     /// A 1,000,000-deep past expression, through every connective, drops on
     /// a 512 KiB stack.
     #[trace("FR-356-AC-8", "TC-902")]
-    #[test]
+    #[cfg_attr(test, test)]
     fn a_deep_past_expression_drops_on_a_small_stack() {
         on_small_stack(|| {
             let mut expr = PastExpr::Lit(0);
@@ -2866,7 +2916,7 @@ mod tests {
     /// stack; every `and` level reads its right operand, every `or` level
     /// skips it.
     #[trace("FR-356-AC-11", "TC-902")]
-    #[test]
+    #[cfg_attr(test, test)]
     fn a_deep_past_expression_is_valued_and_written_on_a_small_stack() {
         on_small_stack(|| {
             let mut expr = PastExpr::Lit(0);

@@ -984,9 +984,11 @@ fn zero() -> Rational {
     Rational::from_integer(Integer::zero())
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(any(test, feature = "test-support"))]
+/// Test-support access to checked-formula walk differential assertions.
+pub mod test_support {
     use super::*;
+    use filament_checked::construct::checked_formula;
     use ix_trace_rs::trace;
 
     const DEPTH: usize = 100_000;
@@ -1280,13 +1282,80 @@ mod tests {
         id(nodes.len() - 1)
     }
 
-    /// `top` and `state` build the same expressions and obligations, in the
-    /// same order, and raise the same refusal, as the recursive bodies; and
-    /// `read` and `read_root` value each built expression as the recursive
+    /// Run the checked-formula differential corpus against the original
+    /// recursive oracle, retaining the private-expression assertions.
+    pub fn window_walks_match_the_recursive_bodies() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let (mut built, mut refused) = (0, 0);
+        for _ in 0..4000 {
+            let mut nodes = Vec::new();
+            let depth = 1 + rng.below(6);
+            let root = random_formula(&mut rng, &mut nodes, depth, true);
+            let formula = checked_formula(nodes, root);
+
+            let got = state(&formula, root);
+            let expected = state_recursive(&formula, root);
+            assert_eq!(format!("{got:?}"), format!("{expected:?}"));
+
+            let mut walked = Vec::new();
+            let mut oracle = Vec::new();
+            let got = top(&formula, root, &mut walked);
+            let expected = top_recursive(&formula, root, &mut oracle);
+            assert_eq!(format!("{got:?}"), format!("{expected:?}"));
+            assert_eq!(format!("{walked:?}"), format!("{oracle:?}"));
+            let Ok(root) = expected else {
+                refused += 1;
+                continue;
+            };
+            built += 1;
+
+            let mut values = BTreeMap::new();
+            for atom in (0..formula.nodes().len()).filter_map(|index| formula.node_id(index)) {
+                if rng.below(4) != 0 {
+                    values.insert(atom, rng.tri());
+                }
+            }
+            let statuses: Vec<Status> = (0..oracle.len() + 1)
+                .map(|_| {
+                    if rng.flip() {
+                        Status::Done(rng.tri())
+                    } else {
+                        Status::Open {
+                            acc: rng.tri(),
+                            held: rng.tri(),
+                        }
+                    }
+                })
+                .collect();
+            assert_eq!(
+                read_root(&root, &statuses),
+                read_root_recursive(&root, &statuses)
+            );
+            assert_eq!(read(&root, &values), read_recursive(&root, &values));
+            for obligation in &oracle {
+                let exprs = match obligation {
+                    Obligation::Until { left, right, .. } => vec![left, right],
+                    Obligation::Origin(expr) => vec![expr],
+                };
+                for expr in exprs {
+                    assert_eq!(read(expr, &values), read_recursive(expr, &values));
+                    assert_eq!(
+                        read_root(expr, &statuses),
+                        read_root_recursive(expr, &statuses)
+                    );
+                }
+            }
+        }
+        assert!(
+            built > 500 && refused > 500,
+            "{built} built, {refused} refused"
+        );
+    }
+
     /// A 1,000,000-deep expression, through every connective, drops on a
     /// 512 KiB stack.
     #[trace("FR-356-AC-8", "TC-902")]
-    #[test]
+    #[cfg_attr(test, test)]
     fn a_deep_expression_drops_on_a_small_stack() {
         on_small_stack(|| {
             let mut expr = Expr::Obligation(0);
@@ -1304,7 +1373,7 @@ mod tests {
     /// A 100,000-deep expression is read, read at the root and written on a
     /// 512 KiB stack.
     #[trace("FR-356-AC-11", "TC-902")]
-    #[test]
+    #[cfg_attr(test, test)]
     fn a_deep_expression_is_read_and_written_on_a_small_stack() {
         on_small_stack(|| {
             let atom = FormulaNodeId::from_arena_index(0);
@@ -1390,7 +1459,7 @@ mod tests {
     /// The hand `Debug` writes the derived text in the plain, alternate and
     /// hexadecimal forms on random expressions.
     #[trace("FR-356-AC-11", "TC-902")]
-    #[test]
+    #[cfg_attr(test, test)]
     fn debug_writes_the_derived_form_in_every_form() {
         let mut rng = Rng(0x2545_F491_4F6C_DD1D);
         for _ in 0..500 {

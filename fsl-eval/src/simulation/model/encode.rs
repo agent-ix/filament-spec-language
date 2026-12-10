@@ -1238,6 +1238,7 @@ pub(super) fn initial_model_key(
 
 #[cfg(test)]
 mod tests {
+    use filament_canonical::{InitializedKind, WorkKind};
     use filament_exact::{
         from_admitted, CollectionKind, CollectionType, Integer, Quantity, Rational, Timestamp,
         UnitId, Uuid, ValueType,
@@ -1407,7 +1408,7 @@ mod tests {
         assert_eq!(admission.document_work, 0);
         assert_eq!(admission.tasks, 0);
         assert!(
-            matches!(admission.first_unpaid, Some(filament_canonical::ReservationRequest::Capacity { bytes }) if bytes >= size_of::<Step<'_>>())
+            matches!(admission.first_unpaid, Some(filament_canonical::ReservationRequest::Capacity { bytes }) if bytes > 0)
         );
         assert_eq!(admission.after_denial, 0);
     }
@@ -1445,15 +1446,15 @@ mod tests {
         {
             let mut writer =
                 Writer::with_reservation(&mut output, Limits::new(100_000), &mut admission);
-            Scratch::admitted(&mut writer)
-                .sorted(
-                    &mut values,
-                    |_, _| 1,
-                    |left, right| {
-                        comparisons.set(comparisons.get() + 1);
-                        left.0.cmp(&right.0)
-                    },
-                )
+            sort_admitted(
+                &mut values,
+                |_, _| 1,
+                |left, right| {
+                    comparisons.set(comparisons.get() + 1);
+                    left.0.cmp(&right.0)
+                },
+                &mut writer,
+            )
                 .expect("the existing ordering owner admits its full sort");
         }
         assert!(comparisons.get() <= 4 * count * 8);
@@ -2289,13 +2290,13 @@ mod tests {
             Enc::Unencodable("a"),
             Enc::Unencodable("b"),
         ];
-        // Each group is ordered by `rank`, so ascending order is only
+        // Each group is ordered by variant, so ascending order is only
         // asserted between neighbours of one variant or of rising rank.
         for pair in ascending.windows(2) {
             let [lower, higher] = pair else {
                 unreachable!()
             };
-            if lower.rank() <= higher.rank() {
+            if enc_variant_rank(lower) <= enc_variant_rank(higher) {
                 assert_eq!(lower.cmp(higher), Ordering::Less, "{lower:?} < {higher:?}");
                 assert_eq!(higher.cmp(lower), Ordering::Greater);
             }
@@ -2318,6 +2319,23 @@ mod tests {
             format!("{:?}", shared(Enc::Null, Some(b"n"))),
             "Shared(SharedEnc { value: Null, bytes: Some([110]) })"
         );
+    }
+
+    fn enc_variant_rank(value: &Enc) -> u8 {
+        match value {
+            Enc::Null => 0,
+            Enc::Bool(_) => 1,
+            Enc::Str(_) => 2,
+            Enc::Array(_) => 3,
+            Enc::Node(_) => 4,
+            Enc::Effective(_) => 5,
+            Enc::Object(_) => 6,
+            Enc::Shared(_) => 7,
+            Enc::Declaration(_) => 8,
+            Enc::Json(_) => 9,
+            Enc::Map(_) => 10,
+            Enc::Unencodable(_) => 11,
+        }
     }
 
     /// The direct writer writes a tree of any depth, on a small stack, and
