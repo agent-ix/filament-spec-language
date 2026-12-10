@@ -640,11 +640,11 @@ mod population_key_tests {
         let b = PopulationKey::decode("b".to_owned());
         assert!(a < b);
         assert_eq!(a.to_string(), "a");
-        assert_eq!(serde_json::to_vec(&a).unwrap(), br#""a""#);
+        assert!(serde_json::to_vec(&a).is_ok_and(|bytes| bytes.as_slice() == br#""a""#));
 
         let mut map = BTreeMap::new();
         map.insert(b, 2_u8);
         map.insert(a, 1_u8);
-        assert_eq!(serde_json::to_vec(&map).unwrap(), br#"{"a":1,"b":2}"#);
+        assert!(serde_json::to_vec(&map).is_ok_and(|bytes| bytes.as_slice() == br#"{"a":1,"b":2}"#));
     }
 }
