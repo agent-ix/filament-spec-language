@@ -1059,7 +1059,9 @@ fn map_outcome(outcome: TemporalOutcome, undefined_atom: Option<usize>) -> super
             TemporalVerdict::MissingFairnessPremise { constraint }
         }
         TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
-        TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(*cause),
+        TemporalOutcome::FamilyIncomplete(cause) => {
+            TemporalVerdict::FamilyIncomplete(Box::new(*cause))
+        }
         TemporalOutcome::FamilyIncompleteShared(cause) => {
             TemporalVerdict::SharedFamilyIncomplete(cause)
         }

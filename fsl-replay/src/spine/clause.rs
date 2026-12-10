@@ -1224,7 +1224,7 @@ pub enum TemporalVerdict {
     /// The work budget ran out; no truth value (ADR-014 TR-5).
     Incomplete(filament_exact::Incomplete),
     /// A family semantic-incomplete cause, distinct from meter exhaustion.
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original semantic cause retained by a carried stream.
     SharedFamilyIncomplete(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The replay-owned view of the semantic incomplete cause retained by a

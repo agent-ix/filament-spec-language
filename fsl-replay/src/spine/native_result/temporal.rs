@@ -1280,7 +1280,7 @@ impl TemporalRecord {
                 if fields.is_some() || value_path.is_some() {
                     return None;
                 }
-                TemporalVerdict::FamilyIncomplete(
+                TemporalVerdict::FamilyIncomplete(Box::new(
                     fsl_foundation::semantic_incomplete::SemanticIncomplete {
                         code: code.clone(),
                         cause: cause.clone(),
@@ -1291,7 +1291,7 @@ impl TemporalRecord {
                         value_path: None,
                         source: None,
                     },
-                )
+                ))
             }
             Self::ActivationIncomplete { position, guard } => {
                 TemporalVerdict::ActivationIncomplete {
@@ -2413,7 +2413,7 @@ mod family_incomplete_reader_tests {
             value_path: None,
             source: None,
         };
-        let verdict = crate::spine::TemporalVerdict::FamilyIncomplete(cause);
+        let verdict = crate::spine::TemporalVerdict::FamilyIncomplete(Box::new(cause));
         let (wire, outcome) = super::verdict_wire(&verdict, None, None)
             .expect("the temporal writer emits the family-incomplete row");
         assert!(outcome.is_none(), "family incomplete has no meter outcome");
@@ -2545,7 +2545,7 @@ mod shared_family_projection_tests {
             .project_fields(&mut |request| owned_owner.admit_value_funding(request))
             .unwrap();
         let (owned_wire, _) = verdict_wire(
-            &TemporalVerdict::FamilyIncomplete(owned),
+            &TemporalVerdict::FamilyIncomplete(Box::new(owned)),
             None,
             Some(&mut owned_owner),
         )
