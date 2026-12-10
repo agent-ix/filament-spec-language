@@ -42,7 +42,7 @@ use fsl_semantics::model::observation::{
 use ix_trace_rs::{implements, trace};
 use serde_json::{json, Value};
 
-use crate::fspec_standard::{self, Settled};
+use fsl_qualification::test_support::fspec_standard::{self, Settled};
 
 const RUNNER: &str = "state-core";
 const ROOT: &str = "proposals/state-core/fixtures/";

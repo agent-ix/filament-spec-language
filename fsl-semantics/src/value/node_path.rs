@@ -12,8 +12,6 @@
 use filament_exact::{InvalidNodeKey, NodeKey, PathSegment};
 use ix_trace_rs::implements;
 
-use super::node_key::NodeTag;
-
 /// The segments of a node path.
 pub type NodePath = Vec<PathSegment>;
 
@@ -137,13 +135,13 @@ pub fn owner_clause_path<'a>(
 ///
 /// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
 pub fn derived_path(
-    node_tag: NodeTag,
+    node_tag: &str,
     semantic_form: &str,
     operands: Vec<PathSegment>,
 ) -> Result<NodePath, InvalidNodeKey> {
     let mut path = path_of(
         [
-            PathSegment::Text(node_tag.as_str().to_owned()),
+            PathSegment::Text(node_tag.to_owned()),
             PathSegment::Text(semantic_form.to_owned()),
         ]
         .into_iter(),
@@ -365,6 +363,3 @@ pub fn probabilistic_path(
 pub fn plan_path(segments: &[&str]) -> Result<NodePath, InvalidNodeKey> {
     declared_path(segments.iter().map(|segment| (*segment).to_owned()))
 }
-
-#[cfg(test)]
-mod tests;

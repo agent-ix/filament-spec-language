@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
-use crate::check::node_path;
+use crate::value::node_path;
 use filament_exact::{Integer, InvalidNodeKey, NodeKey};
 use filament_semantic_value::semantic_node::{InvalidSemanticGraph, SemanticGraphCause};
 use fsl_foundation::diagnostic::LimitExceeded;

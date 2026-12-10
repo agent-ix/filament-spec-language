@@ -20,7 +20,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{independent, Footprint, Location, TransitionSystem};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::footprint::{
+use fsl_semantics::model::footprint::{
     derive_atom_reads, derive_footprint, FootprintObject, SymbolicFootprint, SymbolicLocation,
 };
 use fsl_semantics::check::PackageDeclarations;

@@ -25,7 +25,7 @@ use super::CheckedTemporalClause;
 use crate::check::check::{bind_parameters, Scope, StateContext, Typer};
 use crate::check::facts::Definedness;
 use crate::check::lowering::{temporal_location, AggregatePart, TemporalSite};
-use crate::check::observation::observations_of;
+use crate::model::footprint::observations_of;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::state_clause::ClauseDeclarations;
 use crate::family::CheckContext;

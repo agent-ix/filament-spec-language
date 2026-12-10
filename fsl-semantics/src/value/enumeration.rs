@@ -19,7 +19,7 @@ use serde::Deserialize;
 use super::semantic_node::{
     is_qualified_name, refuse, NodeIdDocument, NodeOwner, NominalRefusal, OwnerSelection,
 };
-use crate::check::node_path;
+use crate::value::node_path;
 use filament_exact::is_identifier;
 use filament_exact::{EmptyVariantName, InvalidNodeKey, NodeKey, VariantId};
 use filament_semantic_value::enumeration::{is_member_list, EnumDeclaration, EnumValue};

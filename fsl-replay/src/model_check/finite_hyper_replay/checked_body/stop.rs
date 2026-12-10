@@ -7,11 +7,11 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::stop::Stop;
 use fsl_foundation::diagnostic::FaultEnvelope;
-impl From<fsl_semantics::value::model_query::ModelQueryHalt> for Halt {
-    fn from(halt: fsl_semantics::value::model_query::ModelQueryHalt) -> Self {
+impl From<fsl_semantics::model::model_query::ModelQueryHalt> for Halt {
+    fn from(halt: fsl_semantics::model::model_query::ModelQueryHalt) -> Self {
         use filament_eval::StateModelUndefined;
         use filament_semantic_value::catalog::render_identity;
-        use fsl_semantics::value::model_query::ModelQueryHalt;
+        use fsl_semantics::model::model_query::ModelQueryHalt;
         match halt {
             ModelQueryHalt::Fault(fault) => Self::Fault(fault.into()),
             ModelQueryHalt::Stop(stop) => Self::Stop(stop),

@@ -3,8 +3,8 @@
 
 /// What a letters seam reports for an atom's footprint.
 pub(crate) type Reads = Result<
-    std::collections::BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
-    fsl_semantics::check::footprint::FootprintRefusal,
+    std::collections::BTreeSet<fsl_semantics::model::footprint::SymbolicLocation>,
+    fsl_semantics::model::footprint::FootprintRefusal,
 >;
 
 /// The footprint a letters seam reports when its run selects no

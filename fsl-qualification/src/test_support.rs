@@ -22,3 +22,11 @@ pub(crate) fn published_files_dir(prefix: &str) -> TempDir {
     }
     directory
 }
+
+/// Published FSpec corpus checking helpers used by the acceptance suite.
+#[cfg(any(test, feature = "test-support"))]
+pub mod fspec_standard;
+
+/// Registry entries for known published FSpec fixture gaps.
+#[cfg(any(test, feature = "test-support"))]
+pub mod fspec_pending;

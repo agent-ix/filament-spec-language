@@ -255,7 +255,7 @@ pub enum ProtocolRefusal {
         /// The node, by its static declaration path.
         node: String,
         /// Why its reads have no footprint.
-        refusal: fsl_semantics::source::footprint::FootprintRefusal,
+        refusal: fsl_semantics::model::footprint::FootprintRefusal,
     },
     /// Building over an initial state stopped: settling it, or EN-1's
     /// classification of its attempts, ran out of a budget (FR-120

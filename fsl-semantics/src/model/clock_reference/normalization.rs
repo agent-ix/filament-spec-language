@@ -6,16 +6,15 @@
 use filament_checked::model::timed::ClockPlaceStep;
 use std::collections::BTreeMap;
 
-use crate::fault::clock_declaration as fault;
+use crate::model::fault::clock_declaration as fault;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::implements;
 
-use crate::check::SourceOwner;
+use crate::value::identity::{ModelOwner, Owner, SourceOwner};
 use crate::model::clock_reference::identity::DeclarationScope;
 use crate::model::clock_reference::identity::PlaceTemplate;
-use crate::CheckedGraph as SourceCheckedGraph;
 
 mod admission;
 
@@ -217,79 +216,6 @@ pub struct SourceDeclarations {
 }
 
 impl SourceDeclarations {
-    /// Read only the SourceOwner and original declaration facts retained by
-    /// checking. No short-name search or caller-created numeric id is authority.
-    pub fn from_graph(graph: &SourceCheckedGraph) -> Result<Self, InternalFault> {
-        Self::from_graph_with_composites(graph, graph.scope().types().composites())
-    }
-
-    /// Include composite declarations retained in isolated checked scopes,
-    /// using their actual semantic declaration nodes for the same provenance join.
-    pub fn from_graph_with_composites<'a>(
-        graph: &SourceCheckedGraph,
-        composites: impl IntoIterator<
-            Item = &'a filament_semantic_value::declaration::CompositeDeclaration,
-        >,
-    ) -> Result<Self, InternalFault> {
-        let composites: Vec<_> = composites.into_iter().collect();
-        let mut facts = Vec::new();
-        for node in graph.semantic_graph().nodes() {
-            let Some(crate::check::Owner::Source(owner)) = node.owner() else {
-                continue;
-            };
-            let Some(name) = node.declaration() else {
-                continue;
-            };
-            facts.push(SourceDeclarationFact {
-                owner: owner.clone(),
-                node: node.key(),
-                name: name.to_vec(),
-                original: graph.resolve_declaration(node.key()).cloned(),
-            });
-        }
-        for declaration in &composites {
-            let Some(key) = graph.semantic_graph().composite_node(&declaration.key()) else {
-                continue;
-            };
-            let Some(node) = graph.semantic_graph().node(key.clone()) else {
-                return Err(fault("checked-composite-has-a-declaration-node"));
-            };
-            let (Some(crate::check::Owner::Source(owner)), Some(name)) =
-                (node.owner(), node.declaration())
-            else {
-                continue;
-            };
-            facts.push(SourceDeclarationFact {
-                owner: owner.clone(),
-                node: key.clone(),
-                name: name.to_vec(),
-                original: None,
-            });
-        }
-        let mut result = Self::from_facts(facts)?;
-        result =
-            result.with_model_declarations(graph.semantic_graph().nodes().filter_map(|node| {
-                let Some(crate::check::Owner::Model(owner)) = node.owner() else {
-                    return None;
-                };
-                Some((
-                    node.key(),
-                    DeclarationKey {
-                        package: owner.identity().to_owned(),
-                        node: owner.node().to_owned(),
-                    },
-                ))
-            }));
-        for declaration in &composites {
-            if let Some(node) = graph.semantic_graph().composite_node(&declaration.key()) {
-                if result.node_scope(node).is_some() {
-                    result.retain_node_alias(node, declaration.key())?;
-                }
-            }
-        }
-        Ok(result)
-    }
-
     /// Retain original model declarations from their actual checked nodes.
     /// A retained SourceOwner remains authoritative for a source-owned node.
     pub fn with_model_declarations(
@@ -533,23 +459,12 @@ impl SourceDeclarations {
         }
     }
 
-    /// Normalize an actual checked clock field using this graph's retained
-    /// declaration context. Inherited fields select their original first
-    /// declaring row, not their effective receiver type.
-    pub fn clock_template(
-        &self,
-        clock: &filament_checked::model::timed::CheckedClockField,
-        facts: &crate::check::source_facts::ClockFieldFacts,
-    ) -> Result<super::identity::PlaceTemplate, ClockDeclarationResolutionError> {
-        self.clock_template_rows(clock.path(), facts.resolved_path())
-    }
-
     /// Normalize the actual checked rows supplied by either route through
     /// the same original-declaration resolver and path normalizer.
     pub fn clock_template_rows(
         &self,
         steps: &[filament_checked::model::timed::ClockPlaceStep],
-        rows: &[crate::check::PlaceRow],
+        rows: &[crate::model::clock_reference::PlaceRow],
     ) -> Result<PlaceTemplate, ClockDeclarationResolutionError> {
         let first = rows
             .first()
@@ -567,24 +482,13 @@ impl SourceDeclarations {
         )
     }
 
-    /// Recover the original named-member chain through the complete checked
-    /// declaring-type handles in the resolved path. Inline source fields
-    /// belong to their declaring type's actual source owner and name.
-    pub fn clock_origin(
-        &self,
-        clock: &filament_checked::model::timed::CheckedClockField,
-        facts: &crate::check::source_facts::ClockFieldFacts,
-    ) -> Result<ClockDeclarationOrigin, ClockDeclarationResolutionError> {
-        self.clock_origin_rows(clock.path(), facts.resolved_path())
-    }
-
     /// Recover the same original inline member chain from either route's
     /// checked steps and resolution rows, without a second provenance join.
     #[ix_trace_rs::string_edge]
     pub fn clock_origin_rows(
         &self,
         steps: &[filament_checked::model::timed::ClockPlaceStep],
-        rows: &[crate::check::PlaceRow],
+        rows: &[crate::model::clock_reference::PlaceRow],
     ) -> Result<ClockDeclarationOrigin, ClockDeclarationResolutionError> {
         if steps.len() != rows.len() {
             return Err(fault("clock-path-and-resolution-rows-correspond").into());
@@ -856,10 +760,11 @@ mod tests {
     use super::*;
     use crate::check::{test_support::ZeroRewardEvaluator, PackageDeclarations};
     use crate::model::intake::SelectedModels;
+    use crate::CheckedGraph;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use ix_trace_rs::trace;
 
-    fn source_graph() -> SourceCheckedGraph {
+    fn source_graph() -> CheckedGraph {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let text = "language \"ix:native\" edition \"1-draft\";
             profile t = \"filament.temporal.complete/v1\";
@@ -1144,7 +1049,7 @@ mod tests {
     #[trace("FR-1040-AC-9", "FR-226-AC-9", "FR-226-AC-13")]
     #[test]
     fn checked_type_scope_query_preserves_original_policy_without_declared_key_copies() {
-        use crate::check::footprint::FootprintBudget;
+        use crate::model::footprint::FootprintBudget;
         use crate::model::clock_reference::{
             is_declared_owner_scope,
             membership::{error, Check},
@@ -1308,7 +1213,7 @@ mod tests {
             assert_eq!(owner.usage().retained_bytes, 0);
             assert!(caller.first.is_none());
         }
-        let declared = DeclaredClockPlaces::with_declaration_table(graph.timed_models(), table);
+        let declared = DeclaredClockPlaces::with_declaration_table(table);
         let owner = DiagnosticBudget::new(0, limits, &request);
         let mut caller = Owner {
             owner: &owner,

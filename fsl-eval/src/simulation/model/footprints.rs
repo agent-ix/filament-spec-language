@@ -4,7 +4,7 @@
 //! nothing outside it.
 //!
 //! The symbolic footprint of an operation is derived once, from its checked
-//! clauses and frame, by `fsl_semantics::source::footprint`. Instantiating it
+//! clauses and frame, by `fsl_semantics::model::footprint`. Instantiating it
 //! replaces the receiver and each reference parameter with the object the
 //! transition binds. Enforcement runs a step's clauses with a read log
 //! attached to their observations and compares the log with the footprint.
@@ -21,7 +21,7 @@ use filament_checked::model::observation::Observation;
 use fsl_semantics::model::object_environment::{ObservedRead, ReadLog};
 use fsl_semantics::model::observation::AdmittedObservations;
 use fsl_semantics::model::state::StateModel;
-use fsl_semantics::source::footprint::{
+use fsl_semantics::model::footprint::{
     derive_attempt_footprint_fallback_with_reference_literals,
     derive_selected_footprint_with_reference_literals, reference_literals_of, FootprintObject,
     FootprintRefusal, SymbolicFootprint, SymbolicLocation,
@@ -98,7 +98,7 @@ impl ModelSystem<'_> {
         construct: &super::walk::DiagnosticValueConstructor<'_>,
         compare: &dyn Fn(&Location, &Location) -> bool,
     ) -> Result<bool, DiagnosticFootprintError> {
-        use fsl_semantics::source::footprint::FootprintDerivationError;
+        use fsl_semantics::model::footprint::FootprintDerivationError;
         let mut refusal = None;
         let found = super::walk::prepare_diagnostic_metadata(self, construct, &mut |values| {
             match left.admit_comparisons(right, 1, values.budget) {
@@ -478,7 +478,7 @@ fn lower_using<C, E>(
 #[derive(Debug)]
 pub(crate) enum FootprintBuildError {
     Footprint(FootprintError),
-    Derivation(fsl_semantics::source::footprint::FootprintDerivationError),
+    Derivation(fsl_semantics::model::footprint::FootprintDerivationError),
     Key(super::ModelKeyExpansionError),
     Fault(filament_semantic_value::catalog::InternalFault),
 }
@@ -497,8 +497,8 @@ impl From<super::ModelKeyError> for FootprintBuildError {
         Self::Key(error.into())
     }
 }
-impl From<fsl_semantics::source::footprint::FootprintDerivationError> for FootprintBuildError {
-    fn from(error: fsl_semantics::source::footprint::FootprintDerivationError) -> Self {
+impl From<fsl_semantics::model::footprint::FootprintDerivationError> for FootprintBuildError {
+    fn from(error: fsl_semantics::model::footprint::FootprintDerivationError) -> Self {
         Self::Derivation(error)
     }
 }

@@ -5128,7 +5128,10 @@ fn emission_composites(
 fn source_declaration_key_rewrites(
     graph: &CheckedGraph,
 ) -> Result<SourceDeclarationKeys, EmitRefusal> {
-    SourceDeclarationKeys::from_graph_with_composites(graph, emission_composites(graph))
+    fsl_semantics::check::source_declarations_from_graph_with_composites(
+        graph,
+        emission_composites(graph),
+    )
         .map_err(|_| EmitRefusal::SourceMapInvariant)
 }
 
@@ -8063,14 +8066,14 @@ fn timed_model_node_id(
     let ordinal =
         fsl_semantics::check::timed_node_ordinal(node.semantic_form.as_ref(), node.node_id.ordinal);
     let key = if let Some(declaration) = &node.declaration {
-        fsl_semantics::check::node_path::declared_path(
+        fsl_semantics::value::node_path::declared_path(
             declaration
                 .qualified_name
                 .iter()
                 .map(|part| part.to_string())
                 .collect::<Vec<_>>(),
         )
-        .and_then(|path| fsl_semantics::check::node_path::node_key(package, path, ordinal))
+        .and_then(|path| fsl_semantics::value::node_path::node_key(package, path, ordinal))
     } else {
         let mut operands = Vec::new();
         timed_body_operands(keys, &node.body, &mut operands)?;

@@ -117,7 +117,7 @@ impl IntegerDecimalBudget for CopyAdmission<'_> {
         )
     }
 }
-impl fsl_semantics::source::footprint::FootprintBudget for CopyAdmission<'_> {
+impl fsl_semantics::model::footprint::FootprintBudget for CopyAdmission<'_> {
     fn admit_node_comparisons(
         &mut self,
         _: &NodeKey,

@@ -26,19 +26,22 @@ use super::{
 };
 use crate::check::assemble::DimensionEquivalence;
 use crate::check::family::OccurrenceRole;
-use crate::check::node_path;
 use crate::check::refusal::internal::semantic_key as fault;
+use crate::value::node_path;
 
 use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm, ModelOwner,
     NodeRef, NodeTag, Owner,
 };
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
-use crate::check::VariantTypeDeclaration;
+use crate::model::variant_declaration::VariantTypeDeclaration;
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, PopulationRecord, ValueTypeRef,
 };
+use crate::model::key::{model_declaration_key, record_form, record_node_key};
 use crate::model::normalize::EffectiveView;
+use crate::model::state::ModelDeclarationTable;
+use crate::model::clock_reference::PlaceRow;
 use crate::value::nominal_payload::{
     DimensionEquivalencePayload, DimensionPayload, NominalPayload, UnitPayload,
 };
@@ -142,30 +145,6 @@ pub(crate) struct SourceClockPlace {
     /// Resolved member rows corresponding to the steps.
     pub members: Vec<(String, Option<String>)>,
     pub slots: BTreeMap<usize, String>,
-}
-
-/// One row of a clock place's `resolved_path` (FSpec FR-322 "Timed-model
-/// nodes"): for one path step, its declaring type, the member it resolves
-/// to and that member's declared type, and for a step a slot follows, the
-/// collection's kind and bounds.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PlaceRow {
-    /// The declaring object, record, variant or collection type.
-    pub declaring_type: String,
-    /// The member identity: a field's declaration key, `<type>/union/<case>`
-    /// (`<type>/<case>` of a source timed model)
-    /// or `<collection>[slot]`.
-    pub member_identity: String,
-    /// The member's declared type, rendered.
-    pub member_type: String,
-    /// `sequence`, `set`, `bag`, `ordered_set` when a slot step follows,
-    /// else `none`.
-    pub collection_kind: String,
-    /// The collection's minimum when a slot step follows, else empty.
-    pub minimum: String,
-    /// The collection's maximum (`unbounded` with none) when a slot step
-    /// follows, else empty.
-    pub maximum: String,
 }
 
 /// The wire name of a collection of `shape` (FSpec FR-322 `slot` step).
@@ -457,12 +436,10 @@ pub struct AdmittedModel {
     /// The name of the checked package this source model belongs to, which its
     /// object types' node keys are minted under.
     source_package: Option<String>,
-    selection: DomainPackageRef,
-    records: BTreeMap<DeclarationKey, DomainPackageRecord>,
+    declarations: ModelDeclarationTable,
     /// FCD dimensions and units retained for FR-230's owner-qualified graph.
     pub(crate) dimensions: Vec<crate::model::domain_package::PackageDimensionRecord>,
     pub(crate) units: Vec<crate::model::domain_package::PackageUnitRecord>,
-    types: BTreeMap<EffectiveId, DeclarationKey>,
     index: std::sync::Arc<crate::model::index::ModelIndex>,
     /// The systems kind mapping, computed once under the same limits as the
     /// effective view when the model is assembled. Protocol relationship
@@ -667,10 +644,11 @@ pub struct ForeignView {
 impl AdmittedModel {
     /// The package's records where it declares a unit bound.
     pub(crate) fn records_with_unit_bounds(&self) -> Option<Vec<DomainPackageRecord>> {
-        self.records
+        self.declarations
+            .records
             .values()
             .any(|record| matches!(record, DomainPackageRecord::ValueBound(_)))
-            .then(|| self.records.values().cloned().collect())
+            .then(|| self.declarations.records.values().cloned().collect())
     }
 
     /// The selected model's Port roles, each keyed by its package identity
@@ -679,19 +657,23 @@ impl AdmittedModel {
     pub(crate) fn port_roles(
         &self,
     ) -> impl Iterator<Item = ((String, String), (DeclarationKey, EffectiveId))> + '_ {
-        self.records.values().filter_map(|record| {
+        self.declarations.records.values().filter_map(|record| {
             let DomainPackageRecord::Endpoint(port) = record else {
                 return None;
             };
             let artifact =
                 crate::model::intake::type_identity_segment(&port.key.package, &port.key.node)?;
-            let DomainPackageRecord::Component(part) = self.records.get(&port.owning_component)?
+            let DomainPackageRecord::Component(part) =
+                self.declarations.records.get(&port.owning_component)?
             else {
                 return None;
             };
             let owner = self.object_type_id(&part.owning_type)?;
             Some((
-                (self.selection.identity.clone(), artifact.to_owned()),
+                (
+                    self.declarations.selection.identity.clone(),
+                    artifact.to_owned(),
+                ),
                 (port.key.clone(), owner),
             ))
         })
@@ -719,14 +701,17 @@ impl AdmittedModel {
         if self.systems.as_ref()?.actual_kind(key) != crate::model::systems::Kind::Connection {
             return None;
         }
-        let DomainPackageRecord::Relationship(relationship) = self.records.get(key)? else {
+        let DomainPackageRecord::Relationship(relationship) = self.declarations.records.get(key)?
+        else {
             return None;
         };
         let endpoint_owner = |endpoint: &DeclarationKey| {
-            let DomainPackageRecord::Endpoint(port) = self.records.get(endpoint)? else {
+            let DomainPackageRecord::Endpoint(port) = self.declarations.records.get(endpoint)?
+            else {
                 return None;
             };
-            let DomainPackageRecord::Component(part) = self.records.get(&port.owning_component)?
+            let DomainPackageRecord::Component(part) =
+                self.declarations.records.get(&port.owning_component)?
             else {
                 return None;
             };
@@ -751,11 +736,11 @@ impl AdmittedModel {
             &crate::model::domain_package::OperationMemberRecord,
         ),
     > {
-        self.records.values().filter_map(|record| {
+        self.declarations.records.values().filter_map(|record| {
             let DomainPackageRecord::OperationMember(operation) = record else {
                 return None;
             };
-            let owner = self.records.get(&operation.owner)?;
+            let owner = self.declarations.records.get(&operation.owner)?;
             let included = matches!(
                 owner,
                 DomainPackageRecord::ObjectType(object) if object.interface_features.is_none()
@@ -777,7 +762,7 @@ impl AdmittedModel {
             .flat_map(move |(_, operation)| {
                 let effect = &operation.effect;
                 let written = effect.written_fields().filter_map(move |member| {
-                    match self.records.get(member)? {
+                    match self.declarations.records.get(member)? {
                         DomainPackageRecord::FieldMember(field) => Some(&field.owner),
                         DomainPackageRecord::Relationship(_) => Some(member),
                         _ => None,
@@ -793,22 +778,26 @@ impl AdmittedModel {
 
     /// The declared member name carried by the selected source identity.
     pub(crate) fn original_member_name<'a>(&self, key: &'a DeclarationKey) -> Option<&'a str> {
-        let owner = self.records.get(key).and_then(|record| match record {
-            DomainPackageRecord::OperationMember(operation) => Some(&operation.owner),
-            DomainPackageRecord::FieldMember(field) => Some(&field.owner),
-            _ => None,
-        })?;
+        let owner = self
+            .declarations
+            .records
+            .get(key)
+            .and_then(|record| match record {
+                DomainPackageRecord::OperationMember(operation) => Some(&operation.owner),
+                DomainPackageRecord::FieldMember(field) => Some(&field.owner),
+                _ => None,
+            })?;
         crate::model::intake::member_identity_name(&owner.node, &key.node)
     }
 
     /// The selected document identity for this admitted model.
     pub(crate) fn selected_document(&self) -> &str {
-        self.selection.identity.as_str()
+        self.declarations.selection.identity.as_str()
     }
 
     /// A selected declaration record by its original key.
     pub(crate) fn declaration_record(&self, key: &DeclarationKey) -> Option<&DomainPackageRecord> {
-        self.records.get(key)
+        self.declarations.records.get(key)
     }
 
     /// The original FCD identity of `case` under the selected enum record.
@@ -818,18 +807,21 @@ impl AdmittedModel {
         case: &str,
     ) -> Option<&str> {
         matches!(
-            self.records.get(declaration),
+            self.declarations.records.get(declaration),
             Some(DomainPackageRecord::Enum(_))
         )
         .then_some(())?;
-        self.records.values().find_map(|record| match record {
-            DomainPackageRecord::Variant(variant)
-                if &variant.owner == declaration && variant.case == case =>
-            {
-                Some(variant.key.node.as_str())
-            }
-            _ => None,
-        })
+        self.declarations
+            .records
+            .values()
+            .find_map(|record| match record {
+                DomainPackageRecord::Variant(variant)
+                    if &variant.owner == declaration && variant.case == case =>
+                {
+                    Some(variant.key.node.as_str())
+                }
+                _ => None,
+            })
     }
 
     pub(crate) fn selected_operation_member(
@@ -837,11 +829,13 @@ impl AdmittedModel {
         operation: &filament_checked::model::operation::ClauseOperation,
     ) -> Option<SelectedOperationMember> {
         let operation_key = self.operation_key(operation)?;
-        let DomainPackageRecord::OperationMember(_) = self.records.get(operation_key)? else {
+        let DomainPackageRecord::OperationMember(_) =
+            self.declarations.records.get(operation_key)?
+        else {
             return None;
         };
-        let declaring_key = self.types.get(&operation.declaring())?;
-        let declaring_form = match self.records.get(declaring_key)? {
+        let declaring_key = self.declarations.types.get(&operation.declaring())?;
+        let declaring_form = match self.declarations.records.get(declaring_key)? {
             DomainPackageRecord::ObjectType(object) if object.interface_features.is_some() => {
                 ModelForm::SystemsInterface
             }
@@ -851,7 +845,7 @@ impl AdmittedModel {
             _ => return None,
         };
         Some(SelectedOperationMember {
-            selected_document: self.selection.identity.as_str().into(),
+            selected_document: self.declarations.selection.identity.as_str().into(),
             declaring_form,
             original_model_identity: declaring_key.node.as_str().into(),
             original_operation_identity: operation_key.node.as_str().into(),
@@ -867,20 +861,18 @@ impl AdmittedModel {
     }
 
     pub(crate) fn declaration_key(&self, identity: EffectiveId) -> Option<&DeclarationKey> {
-        self.types.get(&identity)
+        self.declarations.types.get(&identity)
     }
 
     /// Whether the object type `identity` is a systems interface, whose
     /// model node is a `model`/`systems_interface` node (FR-094).
     pub(crate) fn is_systems_interface(&self, identity: EffectiveId) -> bool {
-        self.types
+        self.declarations
+            .types
             .get(&identity)
-            .and_then(|key| self.records.get(key))
+            .and_then(|key| self.declarations.records.get(key))
             .is_some_and(|record| {
-                matches!(
-                    record_form(record),
-                    Some((NodeTag::Model, "systems_interface"))
-                )
+                matches!(record_form(record), Some(("model", "systems_interface")))
             })
     }
 
@@ -888,10 +880,14 @@ impl AdmittedModel {
         &self,
         key: &DeclarationKey,
     ) -> Option<filament_semantic_value::declaration::FieldRef> {
-        let DomainPackageRecord::FieldMember(field) = self.records.get(key)? else {
+        let DomainPackageRecord::FieldMember(field) = self.declarations.records.get(key)? else {
             return None;
         };
-        let (owner, _) = self.types.iter().find(|(_, key)| *key == &field.owner)?;
+        let (owner, _) = self
+            .declarations
+            .types
+            .iter()
+            .find(|(_, key)| *key == &field.owner)?;
         let name = crate::model::intake::member_identity_name(&field.owner.node, &field.key.node)?;
         Some(filament_semantic_value::declaration::FieldRef::new(
             owner.clone(),
@@ -914,21 +910,25 @@ impl AdmittedModel {
                         if name == field_name && shape.is_map()
                 )
         })?;
-        let DomainPackageRecord::FieldMember(field) = self.records.get(&place.field)? else {
+        let DomainPackageRecord::FieldMember(field) =
+            self.declarations.records.get(&place.field)?
+        else {
             return None;
         };
         let ValueTypeRef::Package(map_key) = &field.value_type else {
             return None;
         };
-        let DomainPackageRecord::MapType(map) = self.records.get(map_key)? else {
+        let DomainPackageRecord::MapType(map) = self.declarations.records.get(map_key)? else {
             return None;
         };
         let mut key = &map.keys;
-        for _ in 0..=self.records.len() {
+        for _ in 0..=self.declarations.records.len() {
             let ValueTypeRef::Package(alias_key) = key else {
                 break;
             };
-            let Some(DomainPackageRecord::AliasType(alias)) = self.records.get(alias_key) else {
+            let Some(DomainPackageRecord::AliasType(alias)) =
+                self.declarations.records.get(alias_key)
+            else {
                 break;
             };
             key = &alias.target;
@@ -948,7 +948,8 @@ impl AdmittedModel {
 
     /// The effective identity of the object type declared under `key`.
     pub(crate) fn effective_id(&self, key: &DeclarationKey) -> Option<EffectiveId> {
-        self.types
+        self.declarations
+            .types
             .iter()
             .find_map(|(identity, declared)| (declared == key).then_some(identity.clone()))
     }
@@ -958,26 +959,29 @@ impl AdmittedModel {
         &self,
         field: &filament_semantic_value::declaration::FieldRef,
     ) -> Option<&DeclarationKey> {
-        let owner = self.types.get(&field.owner)?;
-        self.records.values().find_map(|record| match record {
-            DomainPackageRecord::FieldMember(member)
-                if &member.owner == owner
-                    && crate::model::intake::member_identity_name(
-                        &owner.node,
-                        &member.key.node,
-                    ) == Some(field.name.as_str()) =>
-            {
-                Some(&member.key)
-            }
-            _ => None,
-        })
+        let owner = self.declarations.types.get(&field.owner)?;
+        self.declarations
+            .records
+            .values()
+            .find_map(|record| match record {
+                DomainPackageRecord::FieldMember(member)
+                    if &member.owner == owner
+                        && crate::model::intake::member_identity_name(
+                            &owner.node,
+                            &member.key.node,
+                        ) == Some(field.name.as_str()) =>
+                {
+                    Some(&member.key)
+                }
+                _ => None,
+            })
     }
 
     pub(crate) fn operation_key(
         &self,
         operation: &filament_checked::model::operation::ClauseOperation,
     ) -> Option<&DeclarationKey> {
-        let owner = self.types.get(&operation.declaring())?;
+        let owner = self.declarations.types.get(&operation.declaring())?;
         self.index
             .operations()
             .find(|record| {
@@ -1107,26 +1111,30 @@ impl AdmittedModel {
         use filament_semantic_value::declaration::FieldRef;
 
         let (Some(context_key), Some(operation_owner)) = (
-            self.types.get(&context),
-            self.types.get(&operation.declaring()),
+            self.declarations.types.get(&context),
+            self.declarations.types.get(&operation.declaring()),
         ) else {
             return Ok(BTreeMap::new());
         };
-        let writer = self.records.values().find_map(|record| match record {
-            DomainPackageRecord::OperationMember(writer)
-                if &writer.owner == operation_owner
-                    && member_identity_name(&writer.owner.node, &writer.key.node)
-                        == Some(operation.declaration().name()) =>
-            {
-                Some(writer)
-            }
-            _ => None,
-        });
+        let writer = self
+            .declarations
+            .records
+            .values()
+            .find_map(|record| match record {
+                DomainPackageRecord::OperationMember(writer)
+                    if &writer.owner == operation_owner
+                        && member_identity_name(&writer.owner.node, &writer.key.node)
+                            == Some(operation.declaration().name()) =>
+                {
+                    Some(writer)
+                }
+                _ => None,
+            });
         let Some(writer) = writer else {
             return Ok(BTreeMap::new());
         };
         let mut projections = BTreeMap::new();
-        for record in self.records.values() {
+        for record in self.declarations.records.values() {
             let DomainPackageRecord::FieldMember(field) = record else {
                 continue;
             };
@@ -1219,19 +1227,20 @@ impl AdmittedModel {
             source_field_spans: BTreeMap::new(),
             field_positions: BTreeMap::new(),
             references: Vec::new(),
-            selection: domain_package.model_selection.clone(),
-            records: domain_package
-                .records
-                .iter()
-                .map(|record| (record.key().clone(), record.clone()))
-                .collect(),
+            declarations: ModelDeclarationTable::new(
+                domain_package.model_selection.clone(),
+                domain_package
+                    .records
+                    .iter()
+                    .map(|record| (record.key().clone(), record.clone()))
+                    .collect(),
+                view.type_identities()
+                    .iter()
+                    .map(|(key, identity)| (identity.clone(), key.clone()))
+                    .collect(),
+            ),
             dimensions: domain_package.dimensions.clone(),
             units: domain_package.units.clone(),
-            types: view
-                .type_identities()
-                .iter()
-                .map(|(key, id)| (id.clone(), key.clone()))
-                .collect(),
         }
         .with_places()
     }
@@ -1274,15 +1283,17 @@ impl AdmittedModel {
             source_field_spans: BTreeMap::new(),
             field_positions: BTreeMap::new(),
             references: Vec::new(),
-            selection: domain_package.model_selection.clone(),
-            records: domain_package
-                .records
-                .iter()
-                .map(|record| (record.key().clone(), record.clone()))
-                .collect(),
+            declarations: ModelDeclarationTable::new(
+                domain_package.model_selection.clone(),
+                domain_package
+                    .records
+                    .iter()
+                    .map(|record| (record.key().clone(), record.clone()))
+                    .collect(),
+                types.into_iter().collect(),
+            ),
             dimensions: domain_package.dimensions.clone(),
             units: domain_package.units.clone(),
-            types: types.into_iter().collect(),
         }
         .with_places()
     }
@@ -1303,7 +1314,7 @@ impl AdmittedModel {
         field_spans: BTreeMap<DeclarationKey, fsl_foundation::Span>,
     ) {
         self.index = view.shared_model_index().clone();
-        self.records = view
+        self.declarations.records = view
             .domain_package()
             .records
             .iter()
@@ -1321,7 +1332,7 @@ impl AdmittedModel {
         if self.alias() != Some("") {
             return None;
         }
-        self.records.values().find_map(|record| {
+        self.declarations.records.values().find_map(|record| {
             let DomainPackageRecord::ObjectType(object) = record else {
                 return None;
             };
@@ -1357,7 +1368,7 @@ impl AdmittedModel {
         if needed.is_empty() {
             return layouts;
         }
-        for (key, record) in &self.records {
+        for (key, record) in &self.declarations.records {
             if !matches!(
                 record,
                 DomainPackageRecord::RecordValueType(_)
@@ -1489,7 +1500,8 @@ impl AdmittedModel {
 
     /// Each field record's declared position, by `(owner, field name)`.
     fn find_field_positions(&self) -> BTreeMap<(DeclarationKey, String), usize> {
-        self.records
+        self.declarations
+            .records
             .values()
             .filter_map(|record| match record {
                 DomainPackageRecord::FieldMember(field) => Some((
@@ -1507,7 +1519,7 @@ impl AdmittedModel {
     /// The effective identity of `key` when it declares an object type.
     pub(crate) fn object_type_id(&self, key: &DeclarationKey) -> Option<EffectiveId> {
         matches!(
-            self.records.get(key),
+            self.declarations.records.get(key),
             Some(DomainPackageRecord::ObjectType(_))
         )
         .then(|| self.effective_id(key))
@@ -1519,7 +1531,7 @@ impl AdmittedModel {
     /// `ix://<package>/relationship/<artifact>`, named by `M::<artifact>`.
     #[ix_trace_rs::string_edge]
     pub(crate) fn export(&self, artifact: &str) -> Option<&DomainPackageRecord> {
-        self.records.iter().find_map(|(key, record)| {
+        self.declarations.records.iter().find_map(|(key, record)| {
             let name = crate::model::intake::type_identity_segment(&key.package, &key.node)
                 .or_else(|| match record {
                     DomainPackageRecord::Relationship(_) => key
@@ -1534,7 +1546,7 @@ impl AdmittedModel {
 
     /// The declaration key of the type `id`, when this package declares it.
     pub(crate) fn type_key(&self, id: EffectiveId) -> Option<&DeclarationKey> {
-        self.types.get(&id)
+        self.declarations.types.get(&id)
     }
 
     /// The synthetic package of a unit's `object` declarations, for the
@@ -1611,7 +1623,15 @@ impl AdmittedModel {
 
     /// The domain package's model selection.
     pub fn selection(&self) -> &DomainPackageRef {
-        &self.selection
+        &self.declarations.selection
+    }
+
+    pub(crate) fn declaration_table(&self) -> &ModelDeclarationTable {
+        &self.declarations
+    }
+
+    pub(crate) fn authored_population_bounds(&self) -> &BTreeMap<DeclarationKey, AuthoredBound> {
+        &self.population_bounds
     }
 
     /// Source type names retained for diagnostics, independent of this model's identities.
@@ -1622,10 +1642,10 @@ impl AdmittedModel {
     /// Whether `other` admits the same package content, whatever alias
     /// selects it.
     pub(crate) fn same_package(&self, other: &Self) -> bool {
-        self.records == other.records
+        self.declarations.records == other.declarations.records
             && self.dimensions == other.dimensions
             && self.units == other.units
-            && self.types == other.types
+            && self.declarations.types == other.declarations.types
     }
 
     /// Direct operations in the admitted domain document's declaration order.
@@ -1679,15 +1699,7 @@ impl AdmittedModel {
     /// Every object type of this package: its declaration key and its
     /// effective identity.
     pub(crate) fn object_types(&self) -> impl Iterator<Item = (&DeclarationKey, EffectiveId)> {
-        self.types
-            .iter()
-            .filter(|(_, key)| {
-                matches!(
-                    self.records.get(*key),
-                    Some(DomainPackageRecord::ObjectType(_))
-                )
-            })
-            .map(|(id, key)| (key, id.clone()))
+        self.declarations.object_types()
     }
 
     /// Every state-machine declaration of this package and its effective
@@ -1696,13 +1708,13 @@ impl AdmittedModel {
     pub(crate) fn state_machine_types(
         &self,
     ) -> impl Iterator<Item = (&DeclarationKey, EffectiveId)> {
-        self.types
+        self.declarations.types
             .iter()
             .filter(|(_, key)| {
-                matches!(self.records.get(*key), Some(DomainPackageRecord::StateMachine(_)))
+                matches!(self.declarations.records.get(*key), Some(DomainPackageRecord::StateMachine(_)))
                     // A refinement object row maps a state-machine *field
                     // set*. A machine with no fields has no such set to map.
-                    && self.records.values().any(|record| {
+                    && self.declarations.records.values().any(|record| {
                         matches!(record, DomainPackageRecord::FieldMember(field) if &field.owner == *key)
                     })
             })
@@ -1713,9 +1725,8 @@ impl AdmittedModel {
     /// declaration-key order. FR-230 resolves a time-source alias only when
     /// this package names exactly one such node.
     pub(crate) fn object_type_model_node_keys(&self) -> Vec<NodeKey> {
-        self.object_types()
-            .filter_map(|(declaration, _)| self.model_node_key(declaration))
-            .collect()
+        self.declarations
+            .object_type_model_node_keys(self.alias.as_deref(), self.source_package.as_deref())
     }
 
     /// The key of `declaration`'s model node, minted by the same recipe
@@ -1723,23 +1734,11 @@ impl AdmittedModel {
     /// `None` when this package does not declare `declaration`, or declares
     /// it as a record kind no checked node names.
     pub(crate) fn model_node_key(&self, declaration: &DeclarationKey) -> Option<NodeKey> {
-        if self.selection.identity != declaration.package {
-            return None;
-        }
-        if self.alias() == Some("")
-            && matches!(
-                self.records.get(declaration),
-                Some(DomainPackageRecord::ObjectType(_))
-            )
-        {
-            return crate::model::key::source_object_node_key(
-                declaration,
-                self.source_package.as_deref()?,
-            );
-        }
-        record_node_key(self.records.get(declaration)?)
-            .ok()
-            .flatten()
+        self.declarations.model_node_key(
+            declaration,
+            self.alias.as_deref(),
+            self.source_package.as_deref(),
+        )
     }
 
     /// The object type a `terminal` declaration's model node names (FR-411):
@@ -1766,7 +1765,9 @@ impl AdmittedModel {
         &self,
         key: &DeclarationKey,
     ) -> Option<(EffectiveId, String)> {
-        let Some(DomainPackageRecord::OperationMember(operation)) = self.records.get(key) else {
+        let Some(DomainPackageRecord::OperationMember(operation)) =
+            self.declarations.records.get(key)
+        else {
             return None;
         };
         let declaring = self.effective_id(&operation.owner)?;
@@ -1778,11 +1779,12 @@ impl AdmittedModel {
     /// object type, a process or a state machine (FR-104, FR-115, FR-121),
     /// with its declaration key and effective identity.
     pub(crate) fn operation_owners(&self) -> impl Iterator<Item = (&DeclarationKey, EffectiveId)> {
-        self.types
+        self.declarations
+            .types
             .iter()
             .filter(|(_, key)| {
                 matches!(
-                    self.records.get(*key),
+                    self.declarations.records.get(*key),
                     Some(
                         DomainPackageRecord::ObjectType(_)
                             | DomainPackageRecord::Process(_)
@@ -1797,7 +1799,8 @@ impl AdmittedModel {
     /// that is not an operation owner (a value type, an enum, a record, ...):
     /// the nodes that cannot declare operations a frame names.
     pub(crate) fn non_owner_declarations(&self) -> impl Iterator<Item = &DeclarationKey> {
-        self.records
+        self.declarations
+            .records
             .iter()
             .filter(|(_, record)| {
                 !matches!(
@@ -1814,14 +1817,17 @@ impl AdmittedModel {
     /// nodes are model-owned graph roots even when no checked expression has
     /// a relationship-typed operand to name them.
     pub(crate) fn relationship_declarations(&self) -> impl Iterator<Item = &DeclarationKey> {
-        self.records.iter().filter_map(|(key, record)| {
-            matches!(record, DomainPackageRecord::Relationship(_)).then_some(key)
-        })
+        self.declarations
+            .records
+            .iter()
+            .filter_map(|(key, record)| {
+                matches!(record, DomainPackageRecord::Relationship(_)).then_some(key)
+            })
     }
 
     /// The record `key` names in this package.
     pub(super) fn record(&self, key: &DeclarationKey) -> Option<&DomainPackageRecord> {
-        self.records.get(key)
+        self.declarations.records.get(key)
     }
 
     /// FR-104: every population declaration of this package that covers the
@@ -1848,22 +1854,8 @@ impl AdmittedModel {
         target: EffectiveId,
         conforms: impl Fn(EffectiveId, EffectiveId) -> bool,
     ) -> Vec<(usize, &DeclarationKey, EffectiveId, Option<&AuthoredBound>)> {
-        let covers = |member: &DeclarationKey| {
-            self.types.iter().any(|(id, declared)| {
-                declared == member && (*id == target || conforms(target.clone(), id.clone()))
-            })
-        };
-        self.population_domains()
-            .filter(|(_, population, _)| population.member_types.iter().any(covers))
-            .map(|(ordinal, population, canonical)| {
-                (
-                    ordinal,
-                    &population.key,
-                    canonical,
-                    self.population_bounds.get(&population.key),
-                )
-            })
-            .collect()
+        self.declarations
+            .populations_of(&target, &self.population_bounds, conforms)
     }
 
     /// FR-336: every population whose member type overlaps `target` by
@@ -1875,25 +1867,8 @@ impl AdmittedModel {
         target: EffectiveId,
         conforms: impl Fn(EffectiveId, EffectiveId) -> bool,
     ) -> Vec<(usize, &DeclarationKey, EffectiveId, Option<&AuthoredBound>)> {
-        let overlaps = |member: &DeclarationKey| {
-            self.types.iter().any(|(id, declared)| {
-                declared == member
-                    && (*id == target
-                        || conforms(target.clone(), id.clone())
-                        || conforms(id.clone(), target.clone()))
-            })
-        };
-        self.population_domains()
-            .filter(|(_, population, _)| population.member_types.iter().any(overlaps))
-            .map(|(ordinal, population, canonical)| {
-                (
-                    ordinal,
-                    &population.key,
-                    canonical,
-                    self.population_bounds.get(&population.key),
-                )
-            })
-            .collect()
+        self.declarations
+            .populations_overlapping(&target, &self.population_bounds, conforms)
     }
 
     /// FR-391: every population of this package as a population position
@@ -1912,7 +1887,8 @@ impl AdmittedModel {
                     .member_types
                     .iter()
                     .filter_map(|member| {
-                        self.types
+                        self.declarations
+                            .types
                             .iter()
                             .find_map(|(id, declared)| (declared == member).then_some(id.clone()))
                     })
@@ -1947,7 +1923,7 @@ impl AdmittedModel {
                 // also a supertype of a member type: a `Reference<Super>`
                 // may hold an object of the population.
                 let covers = |member: &DeclarationKey| {
-                    self.types.iter().any(|(id, declared)| {
+                    self.declarations.types.iter().any(|(id, declared)| {
                         declared == member
                             && (*id == target
                                 || conforms(target.clone(), id.clone())
@@ -1994,7 +1970,7 @@ impl AdmittedModel {
     /// The clock places [`Self::clock_places`] lists, found from `records`.
     fn find_places(&self) -> Vec<PackagePlace> {
         let mut places = Vec::new();
-        for record in self.records.values() {
+        for record in self.declarations.records.values() {
             let DomainPackageRecord::FieldMember(field) = record else {
                 continue;
             };
@@ -2049,12 +2025,14 @@ impl AdmittedModel {
                 }
                 ValueTypeRef::Unit(name) => break Some(name.clone()),
                 ValueTypeRef::Resolved(value_type) => break self.resolved_identity(value_type),
-                ValueTypeRef::Package(key) => match self.records.get(key) {
-                    Some(DomainPackageRecord::AliasType(alias)) if steps <= self.records.len() => {
+                ValueTypeRef::Package(key) => match self.declarations.records.get(key) {
+                    Some(DomainPackageRecord::AliasType(alias))
+                        if steps <= self.declarations.records.len() =>
+                    {
                         named = &alias.target;
                     }
                     Some(DomainPackageRecord::SequenceType(sequence))
-                        if steps <= self.records.len() && sequence.items != *named =>
+                        if steps <= self.declarations.records.len() && sequence.items != *named =>
                     {
                         wrappers += 1;
                         named = &sequence.items;
@@ -2076,7 +2054,7 @@ impl AdmittedModel {
         let mut text = String::with_capacity(base.len() + 8 * maps.len());
         for keys in &maps {
             text.push_str("Map<");
-            text.push_str(&rendered_map_key_name(&self.records, keys)?);
+            text.push_str(&rendered_map_key_name(&self.declarations.records, keys)?);
             text.push_str(", ");
         }
         text.push_str(&base);
@@ -2216,7 +2194,9 @@ impl AdmittedModel {
         // items (FSpec FR-154), a chain of them one slot each, and a package
         // alias the type it aliases.
         let Some((value_type, sequences)) =
-            crate::model::domain_package::unaliased(value_ref, |key| self.records.get(key))
+            crate::model::domain_package::unaliased(value_ref, |key| {
+                self.declarations.records.get(key)
+            })
         else {
             return Entered::Done(());
         };
@@ -2225,10 +2205,10 @@ impl AdmittedModel {
         let mut steps = 0_usize;
         while let ValueTypeRef::Package(key) = named {
             steps += 1;
-            if steps > self.records.len() {
+            if steps > self.declarations.records.len() {
                 break;
             }
-            named = match self.records.get(key) {
+            named = match self.declarations.records.get(key) {
                 Some(DomainPackageRecord::AliasType(alias)) => {
                     at.aliases.push(key.clone());
                     &alias.target
@@ -2259,10 +2239,11 @@ impl AdmittedModel {
             }
             ValueTypeRef::Native(_) | ValueTypeRef::Unit(_) => return Entered::Done(()),
         };
-        match self.records.get(key) {
+        match self.declarations.records.get(key) {
             Some(DomainPackageRecord::TupleValueType(_)) if !visiting.contains(&key) => {
                 visiting.push(key);
                 let mut positions: Vec<_> = self
+                    .declarations
                     .records
                     .values()
                     .filter_map(|record| match record {
@@ -2297,14 +2278,14 @@ impl AdmittedModel {
             // A variant type: each case whose payload is `Clock` is a place
             // guarded by the case.
             Some(DomainPackageRecord::Enum(variant_type)) => {
-                for record in self.records.values() {
+                for record in self.declarations.records.values() {
                     let DomainPackageRecord::Variant(case) = record else {
                         continue;
                     };
                     let clock = case.owner == variant_type.key
                         && case.payload_type.as_ref().is_some_and(|payload| {
                             crate::model::domain_package::unaliased(payload, |key| {
-                                self.records.get(key)
+                                self.declarations.records.get(key)
                             }) == Some((&ValueTypeRef::Clock, 0))
                         });
                     if clock {
@@ -2323,7 +2304,7 @@ impl AdmittedModel {
             }
             Some(DomainPackageRecord::RecordValueType(_)) if !visiting.contains(&key) => {
                 visiting.push(key);
-                for record in self.records.values() {
+                for record in self.declarations.records.values() {
                     let DomainPackageRecord::FieldMember(inner) = record else {
                         continue;
                     };
@@ -2470,7 +2451,10 @@ impl AdmittedModel {
     /// Whether an object of type `object` has the fields of `owner`: the
     /// two are one type or `owner` is an ancestor of `object`.
     pub(crate) fn conforms(&self, object: EffectiveId, owner: EffectiveId) -> bool {
-        match (self.types.get(&object), self.types.get(&owner)) {
+        match (
+            self.declarations.types.get(&object),
+            self.declarations.types.get(&owner),
+        ) {
             (Some(specific), Some(general)) => self.reaches_owner(specific, general),
             _ => false,
         }
@@ -2497,6 +2481,7 @@ impl AdmittedModel {
             _ => return None,
         };
         let mut found = self
+            .declarations
             .records
             .iter()
             .filter(|(key, record)| {
@@ -2522,7 +2507,8 @@ impl AdmittedModel {
         let Some(alias) = self.alias() else {
             return Vec::new();
         };
-        self.records
+        self.declarations
+            .records
             .iter()
             .filter(|(key, record)| {
                 matches!(record, DomainPackageRecord::RecordValueType(_))
@@ -2538,16 +2524,20 @@ impl AdmittedModel {
         owner: &'m DeclarationKey,
     ) -> impl Iterator<Item = (&'m str, &'m crate::model::domain_package::FieldMemberRecord)> + 'm
     {
-        self.records.values().filter_map(move |record| {
-            let DomainPackageRecord::FieldMember(field) = record else {
-                return None;
-            };
-            if &field.owner != owner {
-                return None;
-            }
-            let name = crate::model::intake::member_identity_name(&owner.node, &field.key.node)?;
-            Some((name, field))
-        })
+        self.declarations
+            .records
+            .values()
+            .filter_map(move |record| {
+                let DomainPackageRecord::FieldMember(field) = record else {
+                    return None;
+                };
+                if &field.owner != owner {
+                    return None;
+                }
+                let name =
+                    crate::model::intake::member_identity_name(&owner.node, &field.key.node)?;
+                Some((name, field))
+            })
     }
 
     /// The clock places of a value of the package record type `key`, each by
@@ -2563,7 +2553,7 @@ impl AdmittedModel {
                 let mut path = prefix.clone();
                 path.push(ClockPlaceStep::Field(name.to_owned()));
                 let named = crate::model::domain_package::unaliased(&field.value_type, |key| {
-                    self.records.get(key)
+                    self.declarations.records.get(key)
                 });
                 let value_type = match named {
                     Some((resolved, 0)) => resolved,
@@ -2573,7 +2563,7 @@ impl AdmittedModel {
                     ValueTypeRef::Clock => paths.push(path),
                     ValueTypeRef::Package(inner)
                         if matches!(
-                            self.records.get(inner),
+                            self.declarations.records.get(inner),
                             Some(DomainPackageRecord::RecordValueType(_))
                         ) && !visiting.contains(&inner) =>
                     {
@@ -2604,7 +2594,8 @@ impl AdmittedModel {
     /// referring to one: `(owner, field name, target)`.
     fn find_references(&self) -> Vec<(EffectiveId, String, EffectiveId)> {
         use crate::model::domain_package::ValueTypeRef;
-        self.records
+        self.declarations
+            .records
             .values()
             .filter_map(|record| {
                 let DomainPackageRecord::FieldMember(field) = record else {
@@ -2659,7 +2650,7 @@ impl AdmittedModel {
         let (ClockPlaceStep::Field(first), rest) = path.split_first()? else {
             return None;
         };
-        let mut held = self.records.values().find_map(|record| {
+        let mut held = self.declarations.records.values().find_map(|record| {
             let DomainPackageRecord::FieldMember(field) = record else {
                 return None;
             };
@@ -2684,7 +2675,7 @@ impl AdmittedModel {
         match held {
             ValueTypeRef::Package(key)
                 if matches!(
-                    self.records.get(key),
+                    self.declarations.records.get(key),
                     Some(DomainPackageRecord::RecordValueType(_))
                 ) =>
             {
@@ -2715,14 +2706,17 @@ impl AdmittedModel {
     pub(crate) fn clock_bounds(
         &self,
     ) -> impl Iterator<Item = &crate::model::domain_package::ValueBoundRecord> {
-        self.records.values().filter_map(|record| match record {
-            DomainPackageRecord::ValueBound(bound)
-                if bound.target == crate::model::domain_package::ValueTypeRef::Clock =>
-            {
-                Some(bound)
-            }
-            _ => None,
-        })
+        self.declarations
+            .records
+            .values()
+            .filter_map(|record| match record {
+                DomainPackageRecord::ValueBound(bound)
+                    if bound.target == crate::model::domain_package::ValueTypeRef::Clock =>
+                {
+                    Some(bound)
+                }
+                _ => None,
+            })
     }
 
     /// The object type a type name `T` or `M::T` denotes, when exactly one
@@ -2746,7 +2740,7 @@ impl AdmittedModel {
     /// not known reads a clock.
     pub(crate) fn names_only_clocks(&self, name: &str) -> bool {
         let mut clock = false;
-        for record in self.records.values() {
+        for record in self.declarations.records.values() {
             let DomainPackageRecord::FieldMember(field) = record else {
                 continue;
             };
@@ -2757,6 +2751,7 @@ impl AdmittedModel {
             }
             if !matches!(
                 crate::model::domain_package::unaliased(&field.value_type, |key| self
+                    .declarations
                     .records
                     .get(key)),
                 Some((crate::model::domain_package::ValueTypeRef::Clock, 0))
@@ -2777,12 +2772,12 @@ impl AdmittedModel {
 
     /// Whether this package declares the record `key`.
     pub(crate) fn declares(&self, key: &DeclarationKey) -> bool {
-        self.records.contains_key(key)
+        self.declarations.records.contains_key(key)
     }
 
     /// The key of every declaration record of the package, of any kind.
     pub(crate) fn record_keys(&self) -> impl Iterator<Item = &DeclarationKey> {
-        self.records.keys()
+        self.declarations.records.keys()
     }
 
     /// Every population declaration of this package, in ascending
@@ -2796,25 +2791,7 @@ impl AdmittedModel {
     pub(crate) fn population_domains(
         &self,
     ) -> impl Iterator<Item = (usize, &PopulationRecord, EffectiveId)> {
-        // `records` is a `BTreeMap` keyed by `DeclarationKey`, so its
-        // population records iterate in ascending key order.
-        self.records
-            .values()
-            .filter_map(|record| match record {
-                DomainPackageRecord::Population(population) => Some(population),
-                _ => None,
-            })
-            .enumerate()
-            .filter_map(|(ordinal, population)| {
-                // The canonical member: the least declared member type, by
-                // `DeclarationKey`, regardless of which one covers a target.
-                let canonical = population.member_types.iter().min()?;
-                let node = self
-                    .types
-                    .iter()
-                    .find_map(|(id, declared)| (declared == canonical).then_some(id.clone()))?;
-                Some((ordinal, population, node))
-            })
+        self.declarations.population_domains()
     }
 }
 
@@ -2866,34 +2843,6 @@ pub(crate) fn model_node_content(
     }
 }
 
-/// The text of the two node tags a model declaration node carries.
-fn model_tag_text(tag: NodeTag) -> &'static str {
-    match tag {
-        NodeTag::Relation => "relation",
-        _ => "model",
-    }
-}
-
-/// The structural key of a model declaration node: the declaring package's
-/// identity, the path `[tag, form, node]` (the IR node string is one opaque
-/// segment, never split or hashed) and ordinal 0.
-///
-/// # Errors
-///
-/// A refusal when the identity is empty or the key cannot be formed.
-pub(crate) fn model_declaration_key(
-    identity: &str,
-    tag: NodeTag,
-    form: &str,
-    node: &str,
-) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    node_path::node_key(
-        identity,
-        node_path::model_declaration_path(model_tag_text(tag), form, node)?,
-        0,
-    )
-}
-
 /// FSpec FR-322 `model_root`: the key of the root node of the selected
 /// model package `selection`: package `selection.identity`, path
 /// `["model", "model_root"]`, ordinal 0. It is separate from the least root
@@ -2914,68 +2863,6 @@ pub fn model_root_key(
 /// abstraction relation's population target both key.
 pub(crate) fn population_node_content(owner: ModelOwner) -> NodeContent {
     model_node_content(owner, NodeTag::Relation, "population")
-}
-
-/// The key of the model declaration node of `record`, or `None` for a record
-/// kind no checked node names: `[tag, form, node]` under the declaring
-/// package's identity (FR-322 "Model-owned members" step 2), so it is also
-/// the declaration key under which a model record value type or event type
-/// is declared in the type environment (FR-359 item 9).
-///
-/// # Errors
-///
-/// A refusal when the package identity is empty or the key cannot be formed.
-pub(crate) fn record_node_key(
-    record: &DomainPackageRecord,
-) -> Result<Option<NodeKey>, filament_exact::InvalidNodeKey> {
-    let Some((node_tag, form)) = record_form(record) else {
-        return Ok(None);
-    };
-    let key = record.key();
-    model_declaration_key(&key.package, node_tag, form, &key.node).map(Some)
-}
-
-/// A domain package record's model node tag and form, or `None` for a
-/// record kind no checked node names (FR-094 "Model declaration nodes";
-/// one arm per record kind, FR-094-CON-1).
-fn record_form(record: &DomainPackageRecord) -> Option<(NodeTag, &'static str)> {
-    match record {
-        DomainPackageRecord::ObjectType(object) => Some(match object.interface_features {
-            None => (NodeTag::Model, "object_type"),
-            Some(_) => (NodeTag::Model, "systems_interface"),
-        }),
-        DomainPackageRecord::StateMachine(_) => Some((NodeTag::Model, "state_machine")),
-        DomainPackageRecord::Process(_) => Some((NodeTag::Model, "process")),
-        DomainPackageRecord::PersistenceInterface(_) => {
-            Some((NodeTag::Model, "persistence_interface"))
-        }
-        DomainPackageRecord::Relationship(_) => Some((NodeTag::Relation, "relationship")),
-        // FR-359 item 3: a record value type and an event type are model
-        // declaration nodes with their `ModelOwner`, never a `composite_type`
-        // with a source owner.
-        DomainPackageRecord::RecordValueType(_) => Some((NodeTag::Model, "record_value_type")),
-        DomainPackageRecord::TupleValueType(_) => Some((NodeTag::Model, "tuple_value_type")),
-        DomainPackageRecord::EventType(_) => Some((NodeTag::Model, "event_type")),
-        // FR-360 item 12: a variant type is a model declaration node with
-        // its `ModelOwner`, never a unit-owned `scalar_type`/`enum`.
-        DomainPackageRecord::Enum(_) => Some((NodeTag::Model, "variant_type")),
-        DomainPackageRecord::Variant(_)
-        | DomainPackageRecord::TuplePosition(_)
-        | DomainPackageRecord::FieldMember(_)
-        | DomainPackageRecord::Clause(_)
-        | DomainPackageRecord::Namespace(_)
-        | DomainPackageRecord::ScalarType(_)
-        | DomainPackageRecord::SequenceType(_)
-        | DomainPackageRecord::OptionType(_)
-        | DomainPackageRecord::MapType(_)
-        | DomainPackageRecord::AliasType(_)
-        | DomainPackageRecord::ValueBound(_)
-        | DomainPackageRecord::OperationMember(_)
-        | DomainPackageRecord::Component(_)
-        | DomainPackageRecord::Endpoint(_)
-        | DomainPackageRecord::Allocation(_)
-        | DomainPackageRecord::Population(_) => None,
-    }
 }
 
 impl<'a> Lowering<'a> {
@@ -3021,10 +2908,13 @@ impl<'a> Lowering<'a> {
         let models: &'a [AdmittedModel] = self.models;
         let model = models
             .iter()
-            .find(|model| model.selection.identity == declaration.package)
+            .find(|model| model.declarations.selection.identity == declaration.package)
             .ok_or_else(|| fault(location, KeyFault::UnadmittedPackage(declaration.clone())))?;
-        let owner = ModelOwner::new(model.selection.identity.clone(), declaration.node.clone())
-            .map_err(|_| fault(location, KeyFault::EmptyNode(declaration.clone())))?;
+        let owner = ModelOwner::new(
+            model.declarations.selection.identity.clone(),
+            declaration.node.clone(),
+        )
+        .map_err(|_| fault(location, KeyFault::EmptyNode(declaration.clone())))?;
         Ok((owner, model))
     }
 
@@ -3037,7 +2927,7 @@ impl<'a> Lowering<'a> {
         location: &Location,
     ) -> Result<Option<DeclarationKey>, SemanticCheckRefusal> {
         for model in self.models {
-            for (declaration, record) in &model.records {
+            for (declaration, record) in &model.declarations.records {
                 let Some((tag, form)) = record_form(record) else {
                     continue;
                 };
@@ -3077,12 +2967,12 @@ impl<'a> Lowering<'a> {
         let models: &'a [AdmittedModel] = self.models;
         let Some(model) = models
             .iter()
-            .find(|model| model.selection.identity == declaration.package)
+            .find(|model| model.declarations.selection.identity == declaration.package)
         else {
             return Ok(());
         };
         if !matches!(
-            model.records.get(declaration),
+            model.declarations.records.get(declaration),
             Some(DomainPackageRecord::Enum(_))
         ) {
             return Ok(());
@@ -3104,7 +2994,7 @@ impl<'a> Lowering<'a> {
         // case then reads its authored record without rescanning the model.
         let mut variants: BTreeMap<&str, &crate::model::domain_package::VariantRecord> =
             BTreeMap::new();
-        for record in model.records.values() {
+        for record in model.declarations.records.values() {
             if let DomainPackageRecord::Variant(variant) = record {
                 if &variant.owner == declaration {
                     variants.insert(variant.case.as_str(), variant);
@@ -3120,7 +3010,7 @@ impl<'a> Lowering<'a> {
             let payload = match union_payload_form(
                 record.payload_type.as_ref(),
                 member.positions(),
-                &model.records,
+                &model.declarations.records,
             ) {
                 Some(UnionPayloadForm::None) => SelectedModelUnionPayload::None,
                 Some(UnionPayloadForm::Clock) => SelectedModelUnionPayload::Clock,
@@ -3145,7 +3035,7 @@ impl<'a> Lowering<'a> {
         self.graph.select_model_union(
             node.clone(),
             SelectedModelUnion {
-                selected_document: model.selection.identity.as_str().into(),
+                selected_document: model.declarations.selection.identity.as_str().into(),
                 cases,
             },
         );
@@ -3181,12 +3071,22 @@ impl<'a> Lowering<'a> {
         location: &Location,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
         let (owner, model) = self.model_owner(declaration, location)?;
-        let record = model
-            .records
-            .get(declaration)
-            .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
-        let (node_tag, form) = record_form(record)
+        let record =
+            model.declarations.records.get(declaration).ok_or_else(|| {
+                fault(location, KeyFault::UnknownDeclaration(declaration.clone()))
+            })?;
+        let (tag, form) = record_form(record)
             .ok_or_else(|| fault(location, KeyFault::UnnamedRecordKind(declaration.clone())))?;
+        let node_tag = match tag {
+            "model" => NodeTag::Model,
+            "relation" => NodeTag::Relation,
+            _ => {
+                return Err(fault(
+                    location,
+                    KeyFault::UnnamedRecordKind(declaration.clone()),
+                ));
+            }
+        };
         let key = if model.alias() == Some("")
             && matches!(record, DomainPackageRecord::ObjectType(_))
         {
@@ -3198,8 +3098,13 @@ impl<'a> Lowering<'a> {
             node_path::source_object_node_key(&self.package_name, name)
                 .ok_or_else(|| fault(location, KeyFault::EmptyNode(declaration.clone())))?
         } else {
-            model_declaration_key(&model.selection.identity, node_tag, form, &declaration.node)
-                .map_err(|_| fault(location, KeyFault::EmptyNode(declaration.clone())))?
+            model_declaration_key(
+                &model.declarations.selection.identity,
+                tag,
+                form,
+                &declaration.node,
+            )
+            .map_err(|_| fault(location, KeyFault::EmptyNode(declaration.clone())))?
         };
         if model.alias() == Some("") && matches!(record, DomainPackageRecord::ObjectType(_)) {
             return self.source_object_node(declaration, &key, model, location);
@@ -3267,7 +3172,7 @@ impl<'a> Lowering<'a> {
             .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
         // The scope lists an object's own fields before its supertypes'; the
         // body binds the view order of FR-569 (inherited first).
-        let object_records = |key: &DeclarationKey| match model.records.get(key) {
+        let object_records = |key: &DeclarationKey| match model.declarations.records.get(key) {
             Some(DomainPackageRecord::ObjectType(object)) => Some(object.supertypes.as_slice()),
             _ => None,
         };
@@ -3374,8 +3279,8 @@ impl<'a> Lowering<'a> {
             return Ok(key);
         }
         let key = model_declaration_key(
-            &model.selection.identity,
-            NodeTag::Relation,
+            &model.declarations.selection.identity,
+            "relation",
             "population",
             &declaration.node,
         )
@@ -3396,14 +3301,14 @@ impl<'a> Lowering<'a> {
         let model = self
             .models
             .iter()
-            .find(|model| model.selection.identity == variant.declaration().package)
+            .find(|model| model.declarations.selection.identity == variant.declaration().package)
             .ok_or_else(|| {
                 fault(
                     location,
                     KeyFault::UnadmittedPackage(variant.declaration().clone()),
                 )
             })?;
-        let selected_document: Box<str> = model.selection.identity.as_str().into();
+        let selected_document: Box<str> = model.declarations.selection.identity.as_str().into();
         let enum_original_identity: Box<str> = variant.declaration().node.as_str().into();
         let member_original_identities: Vec<Box<str>> = variant
             .members()
@@ -3512,7 +3417,7 @@ impl<'a> Lowering<'a> {
                 continue;
             };
             for variant in self.scope.variant_types() {
-                if variant.declaration().package == model.selection.identity
+                if variant.declaration().package == model.declarations.selection.identity
                     && rooted.insert(variant.declaration().clone())
                 {
                     declarations.push((variant.clone(), location.clone()));
@@ -3539,7 +3444,7 @@ impl<'a> Lowering<'a> {
             };
             for (declaration, _) in model.object_types() {
                 let ordinary = matches!(
-                    model.records.get(declaration),
+                    model.declarations.records.get(declaration),
                     Some(DomainPackageRecord::ObjectType(object))
                         if object.interface_features.is_none()
                 );
@@ -3582,7 +3487,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<DeclarationKey, SemanticCheckRefusal> {
         self.models
             .iter()
-            .find_map(|model| model.types.get(&target))
+            .find_map(|model| model.declarations.types.get(&target))
             .cloned()
             .ok_or_else(|| fault(location, KeyFault::UnknownEffectiveId(target)))
     }
@@ -3614,7 +3519,7 @@ impl<'a> Lowering<'a> {
         target: EffectiveId,
         location: &Location,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
-        if target == crate::check::clock_reference_target() {
+        if target == crate::model::clock_reference::clock_reference_target() {
             return self.scalar("clock_reference", location);
         }
         let object = self.object_node(target, location)?;
@@ -3743,9 +3648,13 @@ impl<'a> Lowering<'a> {
             // or else a unit the package's own document declares
             // (FR-505-AC-7, AC-9).
             let units = crate::check::check::package_unit_ids(declared, model);
-            let location =
-                type_declaration(model.alias.as_deref().unwrap_or(&model.selection.identity));
-            for (key, record) in &model.records {
+            let location = type_declaration(
+                model
+                    .alias
+                    .as_deref()
+                    .unwrap_or(&model.declarations.selection.identity),
+            );
+            for (key, record) in &model.declarations.records {
                 let mut references = Vec::new();
                 let scalar_unit = match record {
                     DomainPackageRecord::FieldMember(field) => {
@@ -4059,7 +3968,8 @@ impl<'a> Lowering<'a> {
                         (&unit_key == key).then(|| unit.key.node.clone())
                     })
                 })?;
-            let owner = ModelOwner::new(model.selection.identity.clone(), node).ok()?;
+            let owner =
+                ModelOwner::new(model.declarations.selection.identity.clone(), node).ok()?;
             Some((owner, model.alias()?.to_owned()))
         })
     }
@@ -4326,7 +4236,7 @@ impl<'m> Fold for ClockWalk<'_, 'm> {
     ) -> Result<Entered<bool, bool>, Self::Err> {
         use crate::model::domain_package::ValueTypeRef;
         let model = self.model;
-        Ok(match model.records.get(key) {
+        Ok(match model.declarations.records.get(key) {
             Some(
                 DomainPackageRecord::RecordValueType(_)
                 | DomainPackageRecord::TupleValueType(_)
@@ -4336,7 +4246,7 @@ impl<'m> Fold for ClockWalk<'_, 'm> {
                 // The members in record order, up to the first that holds a
                 // clock; each member type the walk must still ask is a child.
                 let mut bears = false;
-                for record in model.records.values() {
+                for record in model.declarations.records.values() {
                     let (owner, value_type) = match record {
                         DomainPackageRecord::FieldMember(field) => {
                             (&field.owner, &field.value_type)
@@ -4387,7 +4297,9 @@ impl<'m> Fold for ClockWalk<'_, 'm> {
                 };
                 self.visiting.push(key);
                 let mut bears = false;
-                match crate::model::domain_package::unaliased(named, |key| model.records.get(key)) {
+                match crate::model::domain_package::unaliased(named, |key| {
+                    model.declarations.records.get(key)
+                }) {
                     Some((ValueTypeRef::Clock, _)) => bears = true,
                     Some((ValueTypeRef::Package(inner), _)) => kids.push(inner),
                     _ => {}
@@ -4448,21 +4360,26 @@ mod stack_safe {
                     }
                     ValueTypeRef::Unit(name) => break Some(name.clone()),
                     ValueTypeRef::Resolved(value_type) => break self.resolved_identity(value_type),
-                    ValueTypeRef::Package(key) => match self.records.get(key) {
+                    ValueTypeRef::Package(key) => match self.declarations.records.get(key) {
                         Some(DomainPackageRecord::AliasType(alias))
-                            if steps <= self.records.len() =>
+                            if steps <= self.declarations.records.len() =>
                         {
                             named = &alias.target;
                         }
                         Some(DomainPackageRecord::SequenceType(sequence))
-                            if steps <= self.records.len() && sequence.items != *named =>
+                            if steps <= self.declarations.records.len()
+                                && sequence.items != *named =>
                         {
                             wrappers += 1;
                             named = &sequence.items;
                         }
                         Some(DomainPackageRecord::MapType(map)) => {
                             let values = self.rendered_recursive(&map.values)?;
-                            return rendered_map_type(&self.records, &map.keys, &values);
+                            return rendered_map_type(
+                                &self.declarations.records,
+                                &map.keys,
+                                &values,
+                            );
                         }
                         _ => break Some(key.node.clone()),
                     },
@@ -4549,7 +4466,9 @@ mod stack_safe {
             // items (FSpec FR-154), a chain of them one slot each, and a package
             // alias the type it aliases.
             let Some((value_type, sequences)) =
-                crate::model::domain_package::unaliased(value_ref, |key| self.records.get(key))
+                crate::model::domain_package::unaliased(value_ref, |key| {
+                    self.declarations.records.get(key)
+                })
             else {
                 return;
             };
@@ -4558,10 +4477,10 @@ mod stack_safe {
             let mut steps = 0_usize;
             while let ValueTypeRef::Package(key) = named {
                 steps += 1;
-                if steps > self.records.len() {
+                if steps > self.declarations.records.len() {
                     break;
                 }
-                named = match self.records.get(key) {
+                named = match self.declarations.records.get(key) {
                     Some(DomainPackageRecord::AliasType(alias)) => {
                         at.aliases.push(key.clone());
                         &alias.target
@@ -4596,10 +4515,11 @@ mod stack_safe {
                 }
                 ValueTypeRef::Native(_) | ValueTypeRef::Unit(_) => return,
             };
-            match self.records.get(key) {
+            match self.declarations.records.get(key) {
                 Some(DomainPackageRecord::TupleValueType(_)) if !visiting.contains(&key) => {
                     visiting.push(key);
                     let mut positions: Vec<_> = self
+                        .declarations
                         .records
                         .values()
                         .filter_map(|record| match record {
@@ -4638,14 +4558,14 @@ mod stack_safe {
                 // A variant type: each case whose payload is `Clock` is a place
                 // guarded by the case.
                 Some(DomainPackageRecord::Enum(variant_type)) => {
-                    for record in self.records.values() {
+                    for record in self.declarations.records.values() {
                         let DomainPackageRecord::Variant(case) = record else {
                             continue;
                         };
                         let clock = case.owner == variant_type.key
                             && case.payload_type.as_ref().is_some_and(|payload| {
                                 crate::model::domain_package::unaliased(payload, |key| {
-                                    self.records.get(key)
+                                    self.declarations.records.get(key)
                                 }) == Some((&ValueTypeRef::Clock, 0))
                             });
                         if clock {
@@ -4663,7 +4583,7 @@ mod stack_safe {
                 }
                 Some(DomainPackageRecord::RecordValueType(_)) if !visiting.contains(&key) => {
                     visiting.push(key);
-                    for record in self.records.values() {
+                    for record in self.declarations.records.values() {
                         let DomainPackageRecord::FieldMember(inner) = record else {
                             continue;
                         };
@@ -4717,14 +4637,14 @@ mod stack_safe {
             visiting: &mut Vec<&'m DeclarationKey>,
         ) -> bool {
             use crate::model::domain_package::ValueTypeRef;
-            match self.records.get(key) {
+            match self.declarations.records.get(key) {
                 Some(
                     DomainPackageRecord::RecordValueType(_)
                     | DomainPackageRecord::TupleValueType(_)
                     | DomainPackageRecord::Enum(_),
                 ) if !visiting.contains(&key) => {
                     visiting.push(key);
-                    let bears = self.records.values().any(|record| {
+                    let bears = self.declarations.records.values().any(|record| {
                         let (owner, value_type) = match record {
                             DomainPackageRecord::FieldMember(field) => {
                                 (&field.owner, &field.value_type)
@@ -4770,7 +4690,7 @@ mod stack_safe {
                         _ => return false,
                     };
                     let bears = match crate::model::domain_package::unaliased(named, |key| {
-                        self.records.get(key)
+                        self.declarations.records.get(key)
                     }) {
                         Some((ValueTypeRef::Clock, _)) => true,
                         Some((ValueTypeRef::Package(inner), _)) => {
@@ -4787,7 +4707,7 @@ mod stack_safe {
 
         fn find_places_recursive(&self) -> Vec<PackagePlace> {
             let mut places = Vec::new();
-            for record in self.records.values() {
+            for record in self.declarations.records.values() {
                 let DomainPackageRecord::FieldMember(field) = record else {
                     continue;
                 };

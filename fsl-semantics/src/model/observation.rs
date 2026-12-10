@@ -2155,7 +2155,6 @@ impl ModelView {
 pub struct ModelSelections<'a> {
     selections: &'a [DomainPackageRef],
     sources: &'a [DomainPackage],
-    clock_models: &'a [filament_checked::model::timed::CheckedTimedModel],
     clock_declarations: Option<&'a super::clock_reference::normalization::ClockDeclarationTable>,
 }
 
@@ -2167,7 +2166,6 @@ impl<'a> ModelSelections<'a> {
         Self {
             selections,
             sources,
-            clock_models: &[],
             clock_declarations: None,
         }
     }
@@ -2176,14 +2174,6 @@ impl<'a> ModelSelections<'a> {
     #[must_use]
     pub fn selections(&self) -> &'a [DomainPackageRef] {
         self.selections
-    }
-
-    /// Supply the checked graph's run-local clock-place templates for
-    /// observing internally generated typed Clock-reference data.
-    #[must_use]
-    pub fn with_clock_places(mut self, models: &'a [filament_checked::model::timed::CheckedTimedModel]) -> Self {
-        self.clock_models = models;
-        self
     }
 
     /// Retain the checked graph's atomic original-declaration table.
@@ -2339,11 +2329,8 @@ fn model_views_retaining<'a>(
         views.push(view);
     }
     let clock_places = std::sync::Arc::new(match model_selections.clock_declarations {
-        Some(table) => super::clock_reference::DeclaredClockPlaces::with_declaration_table(
-            model_selections.clock_models,
-            table,
-        ),
-        None => super::clock_reference::DeclaredClockPlaces::new(model_selections.clock_models),
+        Some(table) => super::clock_reference::DeclaredClockPlaces::with_declaration_table(table),
+        None => super::clock_reference::DeclaredClockPlaces::new(),
     });
     for view in &mut views {
         view.clock_places = clock_places.clone();
@@ -3632,7 +3619,7 @@ pub(crate) fn observation_facts_with_budget<B>(
 ) -> Result<ModelFacts, ObservationPreparationError>
 where
     B: fsl_foundation::budget::DiagnosticPreparationBudget
-        + crate::source::footprint::FootprintBudget
+        + crate::model::footprint::FootprintBudget
         + ?Sized,
 {
     relationships::model_facts_with_budget(owner, views, types, budget)

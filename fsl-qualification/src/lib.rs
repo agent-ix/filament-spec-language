@@ -27,7 +27,7 @@ pub mod qualification;
 pub mod qualify;
 pub mod refinement;
 #[cfg(any(test, feature = "test-support"))]
-mod test_support;
+pub mod test_support;
 
 pub use cases::{lifecycle_matrix, task_set_case};
 #[cfg(feature = "test-support")]
