@@ -18,6 +18,7 @@ use filament_exact::ScalarLimits;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, SourceRefWire};
+pub(crate) use crate::limits::spine_limits::StageLimits;
 use crate::object_environment::ObjectEnvironmentRef;
 use crate::target::{
     ModelSubjectTarget, ReplayOverBinding, ReplayTarget, ReplayTargetConversionRefusal,
@@ -29,7 +30,7 @@ use filament_semantic_value::value_path::InvocationDocumentRef;
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::BackendId;
 use fsl_foundation::Code;
-use fsl_foundation::{AccountingSetting, Setting, SettingName};
+use fsl_foundation::SettingName;
 use fsl_package::ObligationIdentity;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
@@ -56,61 +57,6 @@ impl StateEnvironment {
     pub fn entries(&self) -> &[(String, String)] {
         &self.0
     }
-}
-
-/// Whether a replay request's stage-limits wire can carry this setting
-/// (FR-255 lifecycle caller-limit coverage).
-#[implements("FR-255-AC-24", "FR-255-AC-60", "FR-263-AC-3", "FR-399-AC-5")]
-pub(crate) const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
-    !matches!(
-        setting,
-        Setting::ReplayInputBytes
-            | Setting::FormatOutputBytes
-            | Setting::RenderOutputBytes
-            | Setting::ExportOutputBytes
-            | Setting::ExportNodes
-            | Setting::ExportWorkUnits
-            | Setting::ExportEvidenceMaxWallTime
-            | Setting::ExportEvidenceMaxMemory
-            | Setting::ExportEvidenceMaxOutput
-            | Setting::ExportEvidenceMaxArtifact
-            | Setting::ExploreStates
-            | Setting::ExploreTransitions
-            | Setting::InspectMaxViewEntries
-            | Setting::PrepareCompileWorkUnits
-            | Setting::PrepareCodeBytes
-            | Setting::ProgressCoveredPositions
-            | Setting::SimulationMaxSteps
-            | Setting::ExpansionMaxCandidates
-            | Setting::ModelCheckWitnessSamples
-            | Setting::ModelCheckMaxWalkSteps
-            | Setting::ModelCheckMaxWitnessSet
-            | Setting::ModelCheckMaxRelationTuples
-            | Setting::ModelCheckMaxLiveInstances
-            | Setting::ModelCheckMaxStoreBuffer
-            | Setting::ModelCheckMaxMessages
-            | Setting::TemporalEvidenceFormulaNodes
-            | Setting::TemporalEvidenceInstances
-            | Setting::TemporalEvidencePositions
-            | Setting::TemporalEvidenceValuations
-            | Setting::TemporalEvidenceCaptures
-            | Setting::TemporalEvidenceSupport
-            | Setting::TemporalEvidenceHistorySpan
-            | Setting::TemporalEvidenceEvaluationSteps
-            | Setting::TemporalEvidenceLineage
-            | Setting::TemporalEvidenceVisited
-            | Setting::TemporalEvidenceRequestBytes
-            | Setting::TemporalEvidenceResultBytes
-            | Setting::TemporalEvidenceMemberBytes
-            | Setting::MonitorMaxWindowValues
-            | Setting::MonitorRetainedPositions
-            | Setting::MonitorRetainedIdentities
-            | Setting::MonitorMaxActivations
-            | Setting::MonitorPreparationWorkUnits
-            | Setting::MonitorPreparationStorage
-            | Setting::GenerateOutputBytes
-            | Setting::GenerateWorkUnits
-    ) && !setting.is_item_engine_setting()
 }
 
 /// Test oracle for the settings the replay wire omits, independent of the
@@ -207,141 +153,6 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "plan_search.max_check_work",
     "plan_search.max_state_key_bytes",
 ];
-
-/// The proving run's stage limits (ADR-013 O-26, FR-263): a map from setting
-/// name (FR-255) to the bound the proving run configured, so a request never
-/// silently substitutes FSL's own compiled-in defaults for the proving run's
-/// actual limits (TC-185). A setting with no entry runs at its published
-/// default. Decode admits only settings replay can consume. An entry named for
-/// an accounting counter replaces the request's accounting limit for that
-/// counter (FR-255 Behavior 10).
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct StageLimits {
-    stages: BTreeMap<Setting, u64>,
-    accounting: BTreeMap<AccountingSetting, u64>,
-}
-
-impl StageLimits {
-    /// The stage entries as `(setting, bound)`, in setting order.
-    pub fn iter(&self) -> impl Iterator<Item = (Setting, u64)> + '_ {
-        self.stages
-            .iter()
-            .map(|(setting, bound)| (*setting, *bound))
-    }
-
-    /// The accounting-counter entries as `(setting, bound)`, in table order.
-    pub fn accounting_entries(&self) -> impl Iterator<Item = (AccountingSetting, u64)> + '_ {
-        self.accounting
-            .iter()
-            .map(|(setting, bound)| (*setting, *bound))
-    }
-
-    /// The bound the request gives the stage `setting`, if it carries an
-    /// entry.
-    pub fn bound(&self, setting: Setting) -> Option<u64> {
-        self.stages.get(&setting).copied()
-    }
-
-    /// These limits with the stage or accounting limit named `name` (FR-255's
-    /// dotted name, such as `s1.input_bytes`) set to `bound`, replacing an
-    /// earlier entry of that name (FR-399). Refuses, returning no limits, a
-    /// name that is no setting of FR-255's tables, and a setting a request
-    /// does not carry: `replay.input_bytes`, which the reader takes as
-    /// [`ReplayLimits`], and every setting replay does not consume (FR-255
-    /// "Lifecycle caller-limit coverage"), such as `format.output_bytes`,
-    /// the `monitor.*` settings and the analysis engines' settings.
-    ///
-    /// To compile a large source through `compile_admitted`, raise more than
-    /// `s1.input_bytes`. An `s1.input_bytes` above `ReplayLimits.input_bytes`
-    /// refuses as `AdmittedResource::AboveReader`, so raise
-    /// `ReplayLimits::with_input_bytes` with it. A source of real
-    /// declarations reaches the `s1.tokens` (100000) and `s1.nodes` (50000)
-    /// defaults at a few hundred kilobytes, far below 1 MiB, so raise those
-    /// two by name as well. A source whose package is longer than the
-    /// `emit.output_bytes` default (16 MiB) raises that limit by name too.
-    pub fn with_named(mut self, name: &str, bound: u64) -> Result<Self, StageLimitNameRefusal> {
-        match SettingName::from_name(name) {
-            Some(SettingName::Stage(setting)) if is_replay_wire_stage_setting(setting) => {
-                self.stages.insert(setting, bound);
-            }
-            Some(SettingName::Accounting(setting)) => {
-                self.accounting.insert(setting, bound);
-            }
-            _ => {
-                return Err(StageLimitNameRefusal {
-                    name: name.to_owned(),
-                })
-            }
-        }
-        Ok(self)
-    }
-
-    /// Reads wire entries, admitting the zone-certificate checker settings
-    /// only for a ModelGraph request with a zone certificate.
-    #[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]
-    fn decode(
-        entries: BTreeMap<String, u64>,
-        model_graph_certificate: bool,
-    ) -> Result<Self, ReplayRequestRefusal> {
-        entries
-            .into_iter()
-            .try_fold(Self::default(), |limits, (name, bound)| {
-                if model_graph_certificate
-                    && matches!(
-                        SettingName::from_name(&name),
-                        Some(SettingName::Stage(
-                            Setting::CertificateCheckMaxCertificateEdges
-                                | Setting::CertificateCheckMaxCertificateBytes
-                                | Setting::ZoneCheckMaxCheckWork
-                        ))
-                    )
-                {
-                    let setting = match SettingName::from_name(&name) {
-                        Some(SettingName::Stage(setting)) => setting,
-                        _ => return Err(ReplayRequestRefusal::StageLimitEntry { name }),
-                    };
-                    let mut limits = limits;
-                    limits.stages.insert(setting, bound);
-                    Ok(limits)
-                } else {
-                    limits.with_named(&name, bound).map_err(|refusal| {
-                        ReplayRequestRefusal::StageLimitEntry { name: refusal.name }
-                    })
-                }
-            })
-    }
-
-    /// The entries as wire `name -> bound`.
-    fn to_wire(&self) -> BTreeMap<String, u64> {
-        let stages = self
-            .stages
-            .iter()
-            .map(|(setting, bound)| (setting.name().to_owned(), *bound));
-        let accounting = self
-            .accounting
-            .iter()
-            .map(|(setting, bound)| (setting.name().to_owned(), *bound));
-        stages.chain(accounting).collect()
-    }
-}
-
-/// FR-399: the name given to [`StageLimits::with_named`] is no limit a stage
-/// takes.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("invalid_runtime_input/unknown-member: `{name}` is not a stage limit a request carries")]
-pub struct StageLimitNameRefusal {
-    /// The name as the caller wrote it.
-    pub name: String,
-}
-
-impl FromIterator<(Setting, u64)> for StageLimits {
-    fn from_iter<T: IntoIterator<Item = (Setting, u64)>>(entries: T) -> Self {
-        Self {
-            stages: entries.into_iter().collect(),
-            accounting: BTreeMap::new(),
-        }
-    }
-}
 
 /// The request's byte provision: every recompilation input the package
 /// reference names, keyed by the source's authority and identity. This type
@@ -1439,7 +1250,8 @@ impl ReplayRequest {
             ReplaySource::ModelGraph(envelope) => envelope.zone_certificate().is_some(),
             _ => false,
         };
-        let stage_limits = StageLimits::decode(wire.stage_limits, model_graph_certificate)?;
+        let stage_limits = StageLimits::decode(wire.stage_limits, model_graph_certificate)
+            .map_err(|refusal| ReplayRequestRefusal::StageLimitEntry { name: refusal.name })?;
         let supplied_limits = wire.supplied_limits.unwrap_or_default();
 
         // Only past this point does decoding touch the package reference or
@@ -1620,10 +1432,11 @@ pub(crate) fn raw_package_descriptor(name: &str, sources: &[SourceRefWire]) -> R
 mod tests {
     use super::*;
     use crate::bounds::DEFAULT_INPUT_BYTES;
+    use crate::limits::spine_limits::is_replay_wire_stage_setting;
     use crate::target::ReplayTargetMembers;
     use filament_exact::Identifier;
     use filament_semantic_value::provenance::OccurrenceKey as OccurrenceKeyForTest;
-    use fsl_foundation::QualifiedName;
+    use fsl_foundation::{QualifiedName, Setting};
     use ix_trace_rs::trace;
 
     fn scalar_limits(seed: u64) -> ScalarLimits {

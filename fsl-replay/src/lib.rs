@@ -127,7 +127,6 @@ mod build_inventory;
 mod call_replay_context;
 mod call_requirements;
 mod call_site;
-mod call_site_value;
 /// Canonical checked-expression atom labels shared by lowering and reporting.
 pub mod canonical_atom;
 mod certificate;
@@ -148,7 +147,6 @@ mod instance_records;
 mod limits;
 mod model_check;
 mod replay_model_input;
-mod replay_refusal_value;
 pub use replay_model_input::{PackageEvaluator, PackageModelCheckInput, PackageWindowEvaluation};
 mod scalar_smt;
 mod solver_status;
@@ -386,6 +384,7 @@ pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, Quer
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_package::wire_id::{structural_key, WireGraph, WireIdError};
+pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
 pub use limits::CertificateCheckLimits;
 pub use model_check::limits::ProbabilityDocumentIoLimits;
 // FR-491: the state-clause evaluation entry and its typed result, at the root
@@ -867,7 +866,7 @@ pub use object_environment::{
 pub use request::{
     ByteProvision, DependencyEntry, DependencyEntryWire, InvocationIdentityCause,
     PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequest,
-    ReplayRequestRefusal, ReplayRequestWire, StageLimitNameRefusal, StageLimits, StateEnvironment,
+    ReplayRequestRefusal, ReplayRequestWire, StateEnvironment,
 };
 pub use result::{
     incomplete_fields_json, projected_fields_json, read_bounded, runtime_value_path_json,
