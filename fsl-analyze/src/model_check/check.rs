@@ -4152,13 +4152,17 @@ where
             .map(|((position, state), result)| {
                 #[cfg(test)]
                 let result = match result {
-                    Ok(value) => {
-                        super::scripted::apply(system.atom_state(&state).as_ref(), Ok(value))
-                            .map_err(Into::into)
-                    }
+                    Ok(value) => super::scripted::apply_for_test(
+                        system.atom_state(&state).as_ref(),
+                        Ok(value),
+                    )
+                    .map_err(Into::into),
                     Err(ModelKeyExpansionError::Expansion(stop)) => {
-                        super::scripted::apply(system.atom_state(&state).as_ref(), Err(stop))
-                            .map_err(Into::into)
+                        super::scripted::apply_for_test(
+                            system.atom_state(&state).as_ref(),
+                            Err(stop),
+                        )
+                        .map_err(Into::into)
                     }
                     Err(error) => Err(error),
                 };

@@ -61,11 +61,20 @@ pub(crate) fn apply<T, S>(
     }
 }
 
+/// Apply a scripted expansion rule for cross-crate analyzer tests.
+#[cfg(feature = "test-support")]
+pub fn apply_for_test<T, S>(
+    state: &ModelSimState,
+    result: Result<(Expansion<T, S, ModelFinding>, Cut), ExpansionStop>,
+) -> Result<(Expansion<T, S, ModelFinding>, Cut), ExpansionStop> {
+    apply(state, result)
+}
+
 /// `steps`, the guarded expansion of `state`, with the finding the script
 /// names for it: an undefined conjunction is the expansion's `undefined`, a
 /// refused one its `refused` (a stop cannot be scripted past the steps).
 #[cfg(feature = "test-support")]
-pub fn apply_guarded(
+pub fn apply_guarded_for_test(
     state: &ModelSimState,
     mut steps: fsl_eval::simulation::model::GuardedSteps,
 ) -> fsl_eval::simulation::model::GuardedSteps {

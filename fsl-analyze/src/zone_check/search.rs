@@ -2068,7 +2068,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         }
         let steps = self.timed(self.timed.guarded_expansion(state))?;
         #[cfg(test)]
-        let steps = crate::model_check::scripted::apply_guarded(state, steps);
+        let steps = crate::model_check::scripted::apply_guarded_for_test(state, steps);
         let mut steps = steps;
         if matches!(self.judged, Judged::StateGraph) {
             // The state-graph route retains the undefined guard and
