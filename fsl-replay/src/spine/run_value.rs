@@ -1079,7 +1079,7 @@ impl<'a> Forms<'a> {
             let population = string_member(payload, "population", path)?;
             let key = string_member(payload, "key", path)?;
             let population_key =
-                fsl_semantics::model::key::PopulationKey::decode(population.clone());
+                fsl_semantics::model::key::PopulationKey::decode(population.to_owned());
             if world.objects.population_members(&population_key).is_none() {
                 return Err(defect(
                     Code::InvalidRuntimeInput,
@@ -1146,7 +1146,7 @@ impl<'a> Forms<'a> {
         world
             .objects
             .population_binding(&fsl_semantics::model::key::PopulationKey::decode(
-                population.clone(),
+                population.to_owned(),
             ))
             .map(|binding| Value::Population(binding.population_id()))
             .ok_or_else(|| defect(Code::InvalidRuntimeInput, "wrong-role-mapping", path))
