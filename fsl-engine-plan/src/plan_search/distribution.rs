@@ -485,7 +485,7 @@ mod tests {
     use filament_exact::{Integer, Rational};
     use ix_trace_rs::trace;
 
-    use super::{merge_equal_probability, weighted_successors, AdvanceError};
+    use super::{merge_equal_probability, weighted_successors};
 
     #[test]
     #[trace("FR-090-AC-27")]

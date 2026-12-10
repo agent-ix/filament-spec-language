@@ -17,6 +17,8 @@ description = "ADR-011 §6.1 layer A: in-process analysis engines, including ret
 # and its arithmetic is its own, so the checker recomputes it independently.
 [dependencies]
 fsl-eval = { path = "../fsl-eval" }
+# ADR-040 D-2/D-10: FR-650 engine implementation; this crate keeps facade modules.
+fsl-engine-plan = { path = "../fsl-engine-plan" }
 fsl-cst = { path = "../fsl-cst" }
 # ADR-011 §6.1 layer H: the reference hybrid provider (FR-1019) this crate
 # registers as `Engine::hybrid_reference`.

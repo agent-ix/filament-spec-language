@@ -512,6 +512,7 @@ core = false
 # ADR-011 layer A row (QSL-4180): `filament-contract-model` for the v2 wire read
 # result, `fsl-cst` for the caller-owned `ParserContext`; `fsl-forms` is dev only.
 normal = [
+    "fsl-engine-plan",
     "fsl-model-intake",
     "filament-contract-model",
     "filament-eval",
@@ -539,6 +540,41 @@ dev = [
     "fsl-proptest-policy",
 ]
 build = []
+
+[[packages]]
+name = "fsl-engine-plan"
+layer = "A"
+core = false
+normal = [
+    "filament-checked",
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-package",
+    "fsl-replay",
+    "fsl-semantics",
+]
+dev = [
+    "filament-canonical",
+    "filament-specification-qualification",
+    "fsl-cst",
+    "fsl-forms",
+    "fsl-model-intake",
+]
+build = []
+exact_normal = [
+    "filament-checked",
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-package",
+    "fsl-replay",
+    "fsl-semantics",
+    "ix-trace-rs",
+    "thiserror",
+]
 
 [[packages]]
 name = "fsl-hybrid-reference"
