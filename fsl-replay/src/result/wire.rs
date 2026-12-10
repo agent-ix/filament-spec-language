@@ -16,7 +16,6 @@ use filament_canonical::{Document, Encode, Limits, Node, NodeRef, Sink, Writer};
 #[cfg(test)]
 use filament_exact::Origin;
 use filament_exact::Value;
-use filament_semantic_value::location::ExpressionLocation as Location;
 #[cfg(test)]
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::value_path::{
