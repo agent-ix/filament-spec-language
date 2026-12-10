@@ -31,7 +31,7 @@ use filament_checked::CheckedBody;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
-use super::{checked_occurrence, EmitRefusal};
+use super::{checked_occurrence, occurrence_has_role, EmitRefusal};
 
 /// The largest integer a JSON number carries exactly.
 pub(super) const MAX_SAFE: u64 = 9_007_199_254_740_991;
@@ -405,8 +405,10 @@ pub(super) fn applications_at<'g>(
 ) -> HashMap<&'g Location, Vec<(NodeKey, filament_exact::Origin)>> {
     let mut at: HashMap<&'g Location, Vec<(NodeKey, filament_exact::Origin)>> = HashMap::new();
     for (key, origin, location) in graph.occurrences() {
-        if !crate::wire_form::is_expression_role(origin.role().as_str())
-            || !origins.contains(&location.origin)
+        if !occurrence_has_role(
+            &origin,
+            filament_contract_model::CheckedOccurrenceRole::Expression,
+        ) || !origins.contains(&location.origin)
         {
             continue;
         }

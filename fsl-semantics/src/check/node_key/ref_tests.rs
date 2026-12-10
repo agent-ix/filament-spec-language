@@ -10,7 +10,7 @@ fn key(name: &str) -> NodeKey {
 }
 
 fn pending() -> NodeRef {
-    NodeRef::Pending(PlaceholderId(7))
+    NodeRef::Pending(PlaceholderId::new(7))
 }
 
 /// A dependency reference holding a pending handle is visited and mapped.

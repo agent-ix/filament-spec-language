@@ -577,9 +577,9 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
     );
 
     // The activation rows are the in-process rows, node for node.
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&fixture.wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&fixture.wire).unwrap();
     let structural = |id: &CheckedNodeId| {
-        fsl_semantics::check::wire_id::structural_id(
+        crate::wire_id::structural_id(
             &graph
                 .key_of_value(&serde_json::to_value(id).unwrap())
                 .unwrap(),
@@ -834,7 +834,7 @@ fn a_control_held_twice_is_refused_not_listed_twice() {
         }
     }
     assert_eq!(
-        relation_over(&nodes, &clause_id).unwrap_err(),
+        relation_over(package, &nodes, &clause_id).unwrap_err(),
         ViewRefusal::MalformedMember {
             node: clause_id,
             member: "run"
@@ -1848,13 +1848,16 @@ fn a_compensation_without_a_maximum_refuses_missing_member() {
     let id = by_name(package, "Refund").node_id.clone();
     let nodes = nodes_with_maximum(package, &id, None);
     assert_eq!(
-        attempts_over(&nodes, &id),
+        attempts_over(package, &nodes, &id),
         Err(ViewRefusal::MissingMember {
             node: id.clone(),
             member: "attempts.maximum"
         })
     );
-    assert_eq!(attempts_over(&package.resolved_graph().nodes, &id), Ok(2));
+    assert_eq!(
+        attempts_over(package, &package.resolved_graph().nodes, &id),
+        Ok(2)
+    );
 }
 
 /// FR-519-AC-16 (TC-1314 row 16): an absent id, a role and a control refuse
@@ -1914,7 +1917,7 @@ fn a_zero_or_non_integer_maximum_refuses_malformed_member() {
     for change in malformed {
         let nodes = nodes_with_maximum(package, &id, Some(change));
         assert_eq!(
-            attempts_over(&nodes, &id),
+            attempts_over(package, &nodes, &id),
             Err(ViewRefusal::MalformedMember {
                 node: id.clone(),
                 member: "attempts.maximum"
@@ -1922,7 +1925,7 @@ fn a_zero_or_non_integer_maximum_refuses_malformed_member() {
         );
     }
     let nodes = nodes_with_maximum(package, &id, Some(&set(integer, "7")));
-    assert_eq!(attempts_over(&nodes, &id), Ok(7));
+    assert_eq!(attempts_over(package, &nodes, &id), Ok(7));
 }
 
 /// A copy of `node` with the argument `name` removed from its body.

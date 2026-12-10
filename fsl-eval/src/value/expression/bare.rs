@@ -3960,10 +3960,9 @@ mod tests {
             emit_limits,
         )
         .expect("source package emits and is admitted");
-        let mut wire = fsl_semantics::check::wire_id::resolved_package_value(
-            original.emission().package().bytes(),
-        )
-        .expect("emitted package resolves to its node ids");
+        let mut wire =
+            fsl_package::wire_id::resolved_package_value(original.emission().package().bytes())
+                .expect("emitted package resolves to its node ids");
         let nodes = wire["semantic_graph"]["nodes"]
             .as_array_mut()
             .expect("semantic graph has nodes");
@@ -3986,7 +3985,7 @@ mod tests {
             .as_object_mut()
             .expect("semantic graph is an object")
             .remove("operand_rows");
-        fsl_semantics::check::wire_id::write_operand_rows(&mut wire);
+        fsl_package::wire_id::write_operand_rows(&mut wire);
         let nested_population_bytes = serde_json::to_vec(&wire).expect("mutated package encodes");
         let emission = original
             .emission()

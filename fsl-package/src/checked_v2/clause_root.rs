@@ -22,10 +22,10 @@ use filament_contract_model::{
     CheckedSemanticNodeV2, CheckedTerm, TemporalForm,
 };
 
+use crate::wire_id::WireGraph;
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::wire_id::WireGraph;
 
 /// One declaration of an admitted temporal clause: its identity triple and
 /// its `over` node (FR-337 "Outputs").
@@ -156,7 +156,7 @@ fn root(
         occurrence: OccurrenceKey::new(
             node,
             Origin::new(
-                Role::new(super::role_spelling(&CheckedOccurrenceRole::Claim)),
+                Role::new(CheckedOccurrenceRole::Claim.as_wire()),
                 occurrence.ordinal,
             ),
         ),
@@ -216,7 +216,8 @@ pub(crate) fn resolve_clause_root_base(
     if super::hyper_root::wrappers(package).contains(&node.node_id) {
         return Err(unresolved());
     }
-    if super::occurrence_role(triple.origin().role().as_str()) != Some(CheckedOccurrenceRole::Claim)
+    if CheckedOccurrenceRole::from_wire(triple.origin().role().as_str())
+        != Some(CheckedOccurrenceRole::Claim)
     {
         return Err(unresolved());
     }

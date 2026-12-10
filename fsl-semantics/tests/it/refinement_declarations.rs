@@ -11,15 +11,14 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::refinement::{CheckedRefinement, CheckedStepClass, CheckedStepTarget};
 use filament_checked::node::NodeKind;
-use filament_contract_model::{CheckedTerm, RefinementGranularity};
-use filament_exact::{PathSegment, ValueType};
+use filament_exact::{NodeKey, PathSegment, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::Code;
 use fsl_semantics::check::{
-    AssemblyRefusal, BindingValue, BodyTerm, CheckCause, LeafTerm, LiteralValue, MemberTerm,
-    PackageDeclarations, RefinementCause, RefinementV2Emission, RowClass, SemanticCheckRefusal,
+    AssemblyRefusal, BindingValue, BodyTerm, CheckCause, KeyedRefinementRows, LeafTerm,
+    LiteralValue, MemberTerm, PackageDeclarations, RefinementCause, RowClass, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput};
@@ -733,10 +732,9 @@ impl<'g> Refinement<'g> {
         self.facts.v2_emittable()
     }
 
-    pub(crate) fn v2_emission(
-        &self,
-    ) -> Result<&'g RefinementV2Emission, &'g fsl_semantics::check::RefinementV2EncodingError> {
-        self.facts.v2_emission()
+    /// The refinement's rows lowered to node keys, which its V2 body writes.
+    pub(crate) fn row_keys(&self) -> &'g KeyedRefinementRows {
+        self.facts.row_keys().expect("the rows are keyed")
     }
 
     pub(crate) fn requirement_occurrence(
@@ -850,32 +848,30 @@ pub(crate) fn only_refinement(graph: &CheckedGraph) -> Refinement<'_> {
     refinement
 }
 
-/// The V2 node of `refinement`, after asserting its key: the package the unit
+/// The V2 node key of `refinement`, after asserting it: the package the unit
 /// is checked under, the path `["relation", "refinement", name]` (FSpec
 /// FR-375) and ordinal 0. The
 /// refinement's requirement occurrence names the same key.
-pub(crate) fn keyed_refinement_node<'g>(
-    refinement: Refinement<'g>,
-    name: &str,
-) -> &'g RefinementV2Emission {
-    let node = refinement
-        .v2_emission()
+pub(crate) fn keyed_refinement_node<'g>(refinement: Refinement<'g>, name: &str) -> &'g NodeKey {
+    let identity = refinement
+        .record
+        .identity()
         .expect("the checked refinement has a V2 node");
-    assert_eq!(node.identity.package(), "fsl-semantics-integration-tests");
+    assert_eq!(identity.package(), "fsl-semantics-integration-tests");
     assert_eq!(
-        node.identity.path(),
+        identity.path(),
         [
             PathSegment::Text("relation".to_owned()),
             PathSegment::Text("refinement".to_owned()),
             PathSegment::Text(name.to_owned()),
         ]
     );
-    assert_eq!(node.identity.ordinal(), 0);
+    assert_eq!(identity.ordinal(), 0);
     let occurrence = refinement
         .requirement_occurrence()
         .expect("the checked refinement has a requirement occurrence");
-    assert_eq!(occurrence.node(), &node.identity);
-    node
+    assert_eq!(occurrence.node(), identity);
+    identity
 }
 
 fn spec_key(node_name: &str) -> DeclarationKey {
@@ -1887,7 +1883,7 @@ fn a_field_row_changes_the_refinement_node_body_and_not_its_key() {
     assert!(object.fields().is_empty());
     assert_eq!(object.hidden(), [spec_key("Counter/value")]);
 
-    let checked_with = |written: &str, read: &str| -> CheckedTerm {
+    let checked_with = |written: &str, read: &str| -> KeyedRefinementRows {
         let graph = checked_counter(&mutated(&base, row, written));
         assert_eq!(graph.package_name(), "fsl-semantics-integration-tests");
         let refinement = only_refinement(&graph);
@@ -1914,26 +1910,22 @@ fn a_field_row_changes_the_refinement_node_body_and_not_its_key() {
             NodeKind::Local(0)
         ));
         assert_eq!(attribute.name, read);
-        keyed_refinement_node(refinement, "CasRefinesCounter")
-            .body
-            .clone()
+        keyed_refinement_node(refinement, "CasRefinesCounter");
+        refinement.row_keys().clone()
     };
     let first = checked_with("value = self.value;", "value");
     let second = checked_with("value = self.tmpA;", "tmpA");
     assert_ne!(first, second);
 
-    let value_row = |body: &CheckedTerm| {
-        let CheckedTerm::Refinement { objects, .. } = body else {
-            panic!("a refinement body: {body:?}");
+    let value_row = |rows: &KeyedRefinementRows| {
+        let [object] = &rows.objects[..] else {
+            panic!("one object entry: {:?}", rows.objects);
         };
-        let [object] = &objects[..] else {
-            panic!("one object entry: {objects:?}");
-        };
-        let [field] = &object.fields[..] else {
+        let [(name, expression)] = &object.fields[..] else {
             panic!("one field entry: {:?}", object.fields);
         };
-        assert_eq!(&*field.name, "value");
-        field.expression.clone()
+        assert_eq!(name, "value");
+        expression.clone()
     };
     assert_ne!(value_row(&first), value_row(&second));
 }
@@ -2252,19 +2244,15 @@ fn the_fairness_rows_form_the_two_sets_in_source_order() {
         .abstract_operation_fairness()
         .all(|row| !concrete_types.contains(&row.operation().declaring_type())));
     let ensured = |refinement: Refinement<'_>| {
-        let body = keyed_refinement_node(refinement, "CasRefinesCounter")
-            .body
-            .clone();
-        let CheckedTerm::Refinement { ensure, .. } = &body else {
-            panic!("a refinement body: {body:?}");
+        keyed_refinement_node(refinement, "CasRefinesCounter");
+        let rows = refinement.row_keys();
+        let [entry] = &rows.ensure[..] else {
+            panic!("one ensure entry: {:?}", rows.ensure);
         };
-        let [entry] = &ensure[..] else {
-            panic!("one ensure entry: {ensure:?}");
-        };
-        (entry.granularity, body.clone())
+        (entry.granularity, rows.clone())
     };
     let (granularity, each_body) = ensured(refinement);
-    assert_eq!(granularity, RefinementGranularity::Each);
+    assert_eq!(granularity, FairnessGranularity::Each);
 
     let ensure = "ensure fair weak each Spec::Counter::inc;";
     let graph = checked_counter(&mutated(
@@ -2277,7 +2265,7 @@ fn the_fairness_rows_form_the_two_sets_in_source_order() {
         ["Weak Whole inc"]
     );
     let (granularity, whole_body) = ensured(only_refinement(&graph));
-    assert_eq!(granularity, RefinementGranularity::Whole);
+    assert_eq!(granularity, FairnessGranularity::Whole);
     assert_ne!(each_body, whole_body);
     let graph = checked_counter(&mutated(&base, ensure, ""));
     assert!(only_refinement(&graph).abstract_fairness().is_empty());

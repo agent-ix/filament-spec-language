@@ -1,25 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The `Value` family's closed definition roles, per-package selection admission,
-//! integer-division profile admission and IEEE profile admission.
-//!
-//! [`divide`] and [`modulo`] evaluate integer division under an admitted law.
-//! They call `filament_exact::divide`/`modulo` and carry the kernel
-//! [`Outcome`](filament_exact::Outcome) straight through.
+//! and IEEE profile admission. The check layer consumes these roles to build
+//! checked integer-division terms; this module reads them during evaluation.
 //!
 //! `AdmittedIntegerDivision` is a checked term of `filament-checked` (FR-400,
-//! ADR-011 X-13); this module constructs it through `filament-checked`'s
-//! `construct` module and does not re-export it. Its old paths no longer
-//! resolve:
+//! ADR-011 X-13); its construction and use belong to the check layer. Its old
+//! paths through this module do not resolve:
 //!
 //! ```compile_fail,E0432
-//! use fsl_semantics::value::AdmittedIntegerDivision;
+//! use fsl_semantics_value::value::AdmittedIntegerDivision;
 //! ```
 //!
 //! ```compile_fail,E0432
-//! use fsl_semantics::value::definition::AdmittedIntegerDivision;
+//! use fsl_semantics_value::value::definition::AdmittedIntegerDivision;
 //! ```
 //!
-//! Its new owner does:
+//! The type remains owned by `filament-checked`:
 //!
 //! ```no_run
 //! use filament_checked::integer_division::AdmittedIntegerDivision;
@@ -577,120 +573,6 @@ pub fn admit_selection(
         roles: selected,
         division,
     })
-}
-
-/// Admit a checked package's integer-division definition closure.
-///
-/// `div_rem` lists every DefinitionRef the package retains for `div`/`rem`;
-/// `modulo` is the definition an explicit `mod` binding claims, if any.
-#[ix_trace_rs::string_edge]
-#[implements("FR-226-AC-13")]
-pub fn admit_integer_division(
-    div_rem: &[DefinitionReference],
-    modulo: Option<&DefinitionReference>,
-) -> Result<filament_checked::integer_division::AdmittedIntegerDivision, PackageRefusal> {
-    match admit_integer_division_with(
-        div_rem
-            .iter()
-            .map(|row| (row.authority.as_str(), row.identity.as_str())),
-        modulo.map(|row| (row.authority.as_str(), row.identity.as_str())),
-        &mut |_| Ok::<(), core::convert::Infallible>(()),
-    ) {
-        Ok(result) => result,
-        Err(never) => match never {},
-    }
-}
-
-/// Admit the original integer-division law rows without copying their text or
-/// retaining a temporary profile vector. The role catalog and refusal order
-/// are the same as the ordinary entrypoint. The caller is invoked before each
-/// row advance, role visit and actual text comparison.
-///
-/// The iterator must borrow already held rows; constructing it creates no
-/// allowance or admission authority. This is the original policy's primitive
-/// work callback, not a caller-reported byte count or a new counter.
-///
-/// # Errors
-/// The outer result preserves the original callback error. The inner result
-/// preserves the original semantic package refusal, including an invalid row
-/// that precedes the final duplicate-law refusal.
-#[ix_trace_rs::string_edge]
-#[implements("FR-226-AC-13")]
-pub fn admit_integer_division_with<'a, E>(
-    div_rem: impl IntoIterator<Item = (&'a str, &'a str)>,
-    modulo: Option<(&str, &str)>,
-    before: &mut impl FnMut(usize) -> Result<(), E>,
-) -> Result<Result<filament_checked::integer_division::AdmittedIntegerDivision, PackageRefusal>, E>
-{
-    let mut rows = div_rem.into_iter();
-    let mut selected = None;
-    let mut multiple = false;
-    loop {
-        before(1)?;
-        let Some(reference) = rows.next() else {
-            break;
-        };
-        let profile = match resolve_division_with(reference, before)? {
-            Ok(profile) => profile,
-            Err(original) => return Ok(Err(original)),
-        };
-        if selected.is_some() {
-            multiple = true;
-        } else {
-            selected = Some(profile);
-        }
-    }
-    let Some(profile) = selected else {
-        return Ok(Err(PackageRefusal::invalid_package(
-            PackageCause::MissingMember,
-        )));
-    };
-    if multiple {
-        return Ok(Err(PackageRefusal::invalid_package(
-            PackageCause::ConflictingDefinition,
-        )));
-    }
-    if let Some(reference) = modulo {
-        let selected = match resolve_division_with(reference, before)? {
-            Ok(profile) => profile,
-            Err(original) => return Ok(Err(original)),
-        };
-        if selected != DivisionProfile::Euclidean {
-            return Ok(Err(PackageRefusal::invalid_package(
-                PackageCause::IncompatibleDefinition,
-            )));
-        }
-    }
-    Ok(Ok(filament_checked::construct::admitted_integer_division(
-        profile,
-    )))
-}
-
-#[implements("FR-226-AC-13")]
-fn resolve_division_with<E>(
-    reference: (&str, &str),
-    before: &mut impl FnMut(usize) -> Result<(), E>,
-) -> Result<Result<DivisionProfile, PackageRefusal>, E> {
-    for role in DefinitionRole::ALL {
-        before(1)?;
-        let Some(profile) = role.division_profile() else {
-            continue;
-        };
-        let (authority, identity) = role.reference_parts();
-        before(reference.0.len())?;
-        before(authority.len())?;
-        if reference.0 != authority {
-            continue;
-        }
-        before(reference.1.len())?;
-        before(identity.len())?;
-        if reference.1 == identity {
-            return Ok(Ok(profile));
-        }
-    }
-    Ok(Err(PackageRefusal::invalid_package(
-        PackageCause::IncompatibleDefinition,
-    )))
 }
 
 fn trigger_set(codes: &[&str]) -> Result<BTreeSet<Trigger>, SelectionRefusalCode> {

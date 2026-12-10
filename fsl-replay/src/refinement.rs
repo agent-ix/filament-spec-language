@@ -25,12 +25,16 @@ mod subject;
 pub(crate) use clock_enabled::ClockReadError;
 pub use clock_enabled::{loop_segments, Segment};
 pub use clock_rows::{row_clock_step, InvariantReading, RowClockStep};
+// The values the base crate owns keep their `refinement` paths through the root.
+pub use crate::{
+    MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure, StepArgument,
+    StepRejection, TerminalSuccessDirection,
+};
 pub use failure::{
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
-    AssumptionTarget, CandidateStep, ObservationField, ObservationLabel, PairedAssumptionPath,
-    PairedAssumptionStep, ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolClassKey,
-    ProtocolPathNode, ProtocolPathRef, ProtocolTrace, RefinementFailure, StepRejection, StepResult,
-    StepVerdict, Taken, TerminalSuccessDirection, Undetermined,
+    AssumptionTarget, CandidateStep, PairedAssumptionPath, PairedAssumptionStep,
+    ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolClassKey, ProtocolPathNode,
+    ProtocolPathRef, ProtocolTrace, StepResult, StepVerdict, Taken, Undetermined,
 };
 pub use history::{initial_history, step_history, HistoryValues};
 pub use liveness::{
@@ -39,8 +43,7 @@ pub use liveness::{
     AbstractClass, CandidateFairHop, CandidateFairState, CandidateFairStep, CandidateLivenessError,
 };
 pub use map::{
-    map_state, EvalFailure, HiddenSlot, MappedState, MappingFailure, MappingRowRef,
-    MappingUndetermined, ObjectKey, StepArgument,
+    map_state, EvalFailure, HiddenSlot, MappedState, MappingFailure, MappingUndetermined,
 };
 pub use outcome::{LivenessHalf, RefinementOutcome, SafetyOutcome, SafetyUndecided};
 pub use package::{OpenArgumentRows, PackageRefinement, PackageRefinementRefusal};
@@ -65,8 +68,8 @@ pub fn protocol_transition_class(
 ) -> Option<String> {
     step::protocol_class(system, transition)
 }
-pub use protocol_witness::{RefinementWitness, RefinementWitnessError};
 pub use fsl_semantics::source::{ClaimRef, SourceRefinement};
+pub use protocol_witness::{RefinementWitness, RefinementWitnessError};
 pub use read::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
     RefinementRead, RefinementWorld, StepMapping,

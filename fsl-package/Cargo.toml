@@ -28,6 +28,9 @@ std = [
 # `no_shipped_dependency_enables_test_support` refuses a normal or build
 # dependency that enables it.
 test-support = []
+# Unit-test modules with the 100,000-depth stress cases run under this
+# feature; the default variant excludes those modules.
+test-heavy = []
 
 # ADR-011 §6.1 layer 4 depends on "3, F, C, SV, K; `filament-contract-model` for the
 # v2 wire contract" (X-7). The root crate's

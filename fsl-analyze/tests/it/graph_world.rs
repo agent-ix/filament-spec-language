@@ -33,12 +33,13 @@ use fsl_replay::{
     RequestTargetWire, StateEnvironment, WitnessPath, WitnessSource,
 };
 
+use fsl_semantics::check::admit_integer_division;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{
     declared_type_universe_for, DocumentRef, ObservationLimits,
 };
-use fsl_semantics::value::{admit_integer_division, DefinitionRole};
+use fsl_semantics::value::DefinitionRole;
 use serde_json::{json, Value as Json};
 
 use crate::counter::UNLIMITED;

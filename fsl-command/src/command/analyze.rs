@@ -1009,7 +1009,7 @@ mod package_intake_tests {
         };
         assert_eq!(limit.configured_bound(), 0);
         assert_eq!(limit.actual(), 1);
-        let node = fsl_semantics::check::wire_id::structural_id(
+        let node = fsl_package::wire_id::structural_id(
             &filament_exact::NodeKey::new(
                 "test",
                 vec![filament_exact::PathSegment::Text("C".to_owned())],
@@ -1058,7 +1058,7 @@ mod package_intake_tests {
     fn a_denied_composition_charge_names_its_native_join_setting() {
         use filament_contract_model::{NativeJoinChargeKind, NativeJoinDeniedCharge};
         use fsl_replay::planner::PackageCompositionRefusal;
-        let node = fsl_semantics::check::wire_id::structural_id(
+        let node = fsl_package::wire_id::structural_id(
             &filament_exact::NodeKey::new(
                 "test",
                 vec![filament_exact::PathSegment::Text("Sys".to_owned())],
@@ -3738,26 +3738,28 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
         }
         AnalyzeDocumentError::Accounting(original) => RunCause::AnalyzeAccounting(original),
         AnalyzeDocumentError::CauseCodec(error) => {
-            RunCause::ClauseOutput(NativeRunResultError::Witness(error))
+            RunCause::clause_output(NativeRunResultError::Witness(error))
         }
-        AnalyzeDocumentError::OutputAdmission(failure) => RunCause::ClauseOutput(
+        AnalyzeDocumentError::OutputAdmission(failure) => RunCause::clause_output(
             NativeRunResultError::Witness(CauseCodecError::IncompleteProjectionAdmission(failure)),
         ),
         AnalyzeDocumentError::IncompleteProjection(state) => {
-            RunCause::ClauseOutput(NativeRunResultError::IncompleteProjection(state))
+            RunCause::clause_output(NativeRunResultError::IncompleteProjection(state))
         }
         AnalyzeDocumentError::IncompleteProjectionAllocation { requested } => {
-            RunCause::ClauseOutput(NativeRunResultError::Witness(
+            RunCause::clause_output(NativeRunResultError::Witness(
                 CauseCodecError::IncompleteProjectionNative(
                     IncompleteProjectionNativeFailure::Allocation { requested },
                 ),
             ))
         }
-        AnalyzeDocumentError::IncompleteProjectionCapacity { requested } => RunCause::ClauseOutput(
-            NativeRunResultError::Witness(CauseCodecError::IncompleteProjectionNative(
-                IncompleteProjectionNativeFailure::Capacity { requested },
-            )),
-        ),
+        AnalyzeDocumentError::IncompleteProjectionCapacity { requested } => {
+            RunCause::clause_output(NativeRunResultError::Witness(
+                CauseCodecError::IncompleteProjectionNative(
+                    IncompleteProjectionNativeFailure::Capacity { requested },
+                ),
+            ))
+        }
         AnalyzeDocumentError::Fault | AnalyzeDocumentError::TemporalSmtOutcome(_) => {
             RunCause::AnalyzeFault
         }

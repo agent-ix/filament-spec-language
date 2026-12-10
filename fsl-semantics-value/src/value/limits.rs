@@ -2,7 +2,7 @@
 //! Shared scalar limits for callers that do not impose a scalar bound.
 
 /// One `u64::MAX`-in-every-field scalar limit for an unbounded caller.
-pub(crate) const SCALAR_LIMITS_UNLIMITED: filament_exact::ScalarLimits =
+pub const SCALAR_LIMITS_UNLIMITED: filament_exact::ScalarLimits =
     filament_exact::ScalarLimits {
         integer_bits: u64::MAX,
         decimal_digits: u64::MAX,

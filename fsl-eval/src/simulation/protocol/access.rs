@@ -38,7 +38,7 @@ use super::program::Program;
 use super::ProtocolRefusal;
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::footprint::Location;
-use crate::simulation::model::encode::{reference_enc, value_enc, Enc};
+use crate::simulation::model::encode::{reference_enc, value_enc, Enc, EncOwnership};
 use crate::simulation::model::FootprintError;
 use crate::simulation::model::{Cell, ModelSimState, ModelSystem, OperationRef};
 

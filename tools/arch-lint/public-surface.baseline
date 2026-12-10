@@ -2845,7 +2845,6 @@ baseline	fsl-analyze	function	exact_probabilistic::reward_interval::decide_expec
 origin	fsl-analyze	function	exact_probabilistic::rows::free_delays_choice
 baseline	fsl-analyze	function	exact_probabilistic::rows::free_delays_choice
 origin	fsl-analyze	function	exact_probabilistic::settle::settle_product_refusal
-baseline	fsl-analyze	function	exact_probabilistic::settle::settle_product_refusal
 origin	fsl-analyze	function	exact_probabilistic::unbounded::avoiding_policy
 baseline	fsl-analyze	function	exact_probabilistic::unbounded::avoiding_policy
 origin	fsl-analyze	function	exact_probabilistic::unbounded::decide_always
@@ -4175,7 +4174,6 @@ baseline	fsl-analyze	reexport	exact_probabilistic::policy_action
 origin	fsl-analyze	reexport	exact_probabilistic::produce_witness
 baseline	fsl-analyze	reexport	exact_probabilistic::produce_witness
 origin	fsl-analyze	reexport	exact_probabilistic::settle_product_refusal
-baseline	fsl-analyze	reexport	exact_probabilistic::settle_product_refusal
 origin	fsl-analyze	reexport	exact_probabilistic::witness_scheduler
 baseline	fsl-analyze	reexport	exact_probabilistic::witness_scheduler
 origin	fsl-analyze	reexport	model_check::AbstractProtocolBinding
@@ -30251,7 +30249,6 @@ baseline	fsl-package	reexport	CheckedGuardPart
 origin	fsl-package	reexport	CheckedGuardQuantifier
 baseline	fsl-package	reexport	CheckedGuardQuantifier
 origin	fsl-package	reexport	CheckedNodeKind
-baseline	fsl-package	reexport	CheckedNodeKind
 origin	fsl-package	reexport	CheckedPackage::abstraction
 baseline	fsl-package	reexport	CheckedPackage::abstraction
 origin	fsl-package	reexport	CheckedPackage::bind_abstraction
@@ -31921,7 +31918,6 @@ baseline	fsl-package	reexport	clause_roots
 origin	fsl-package	reexport	consume_semantic_reference
 baseline	fsl-package	reexport	consume_semantic_reference
 origin	fsl-package	reexport	contract_model
-baseline	fsl-package	reexport	contract_model
 origin	fsl-package	reexport	declaration_less_function_id
 baseline	fsl-package	reexport	declaration_less_function_id
 origin	fsl-package	reexport	emit::Analysis
@@ -34971,7 +34967,6 @@ baseline	fsl-replay	const	planner::result_pair::PAIR_FORMAT
 origin	fsl-replay	const	spine::call::DEFAULT_LIVE_OCCURRENCES
 baseline	fsl-replay	const	spine::call::DEFAULT_LIVE_OCCURRENCES
 origin	fsl-replay	const	spine::call::DEFAULT_WORK_UNITS
-baseline	fsl-replay	const	spine::call::DEFAULT_WORK_UNITS
 origin	fsl-replay	const	spine::clause::clause_state::CLAUSE_STATE_FORMAT
 baseline	fsl-replay	const	spine::clause::clause_state::CLAUSE_STATE_FORMAT
 origin	fsl-replay	const	spine::clause::correction::EVIDENCE_LEDGER_FORMAT
@@ -35031,7 +35026,6 @@ baseline	fsl-replay	enum	certificate::plan::checker::PlanCertificateRule
 origin	fsl-replay	enum	certificate::product::ProductClosureCheck
 baseline	fsl-replay	enum	certificate::product::ProductClosureCheck
 origin	fsl-replay	enum	certificate::resources::CheckerResourceRefusal
-baseline	fsl-replay	enum	certificate::resources::CheckerResourceRefusal
 origin	fsl-replay	enum	certificate::simulation::EvaluationOutcome
 baseline	fsl-replay	enum	certificate::simulation::EvaluationOutcome
 origin	fsl-replay	enum	certificate::simulation::FailedStep
@@ -35053,9 +35047,7 @@ baseline	fsl-replay	enum	certificate::task_product::key::TaskArrivalPhase
 origin	fsl-replay	enum	certificate::task_product::key::TaskJobPhase
 baseline	fsl-replay	enum	certificate::task_product::key::TaskJobPhase
 origin	fsl-replay	enum	certificate::task_product::key::TaskProductKeyRefusal
-baseline	fsl-replay	enum	certificate::task_product::key::TaskProductKeyRefusal
 origin	fsl-replay	enum	certificate::task_product::wire::TaskProductReferenceError
-baseline	fsl-replay	enum	certificate::task_product::wire::TaskProductReferenceError
 origin	fsl-replay	enum	certificate::task_product::wire::TaskProductShapeReason
 baseline	fsl-replay	enum	certificate::task_product::wire::TaskProductShapeReason
 origin	fsl-replay	enum	certificate::zone::Coverage
@@ -35075,9 +35067,7 @@ baseline	fsl-replay	enum	certificate::zone_certificate::task_check::QuotientIden
 origin	fsl-replay	enum	certificate::zone_certificate::task_check::QuotientStop
 baseline	fsl-replay	enum	certificate::zone_certificate::task_check::QuotientStop
 origin	fsl-replay	enum	certificate::zone_certificate::wire::ZoneCertificateReferenceError
-baseline	fsl-replay	enum	certificate::zone_certificate::wire::ZoneCertificateReferenceError
 origin	fsl-replay	enum	certificate::zone_certificate::wire::ZoneCertificateWireError
-baseline	fsl-replay	enum	certificate::zone_certificate::wire::ZoneCertificateWireError
 origin	fsl-replay	enum	clause_evaluation::ClauseEvaluation
 baseline	fsl-replay	enum	clause_evaluation::ClauseEvaluation
 origin	fsl-replay	enum	clause_evaluation::ClauseIncomplete
@@ -35131,7 +35121,6 @@ baseline	fsl-replay	enum	execute::state_clause::ClauseIdentityMismatch
 origin	fsl-replay	enum	execute::value_parity::ValueParityResult
 baseline	fsl-replay	enum	execute::value_parity::ValueParityResult
 origin	fsl-replay	enum	hybrid::ClaimHorizon
-baseline	fsl-replay	enum	hybrid::ClaimHorizon
 origin	fsl-replay	enum	hybrid::process_request::HybridProcessRequestRefusal
 baseline	fsl-replay	enum	hybrid::process_request::HybridProcessRequestRefusal
 origin	fsl-replay	enum	hybrid::provider::HybridEntryRefusal
@@ -35141,11 +35130,8 @@ baseline	fsl-replay	enum	hybrid::provider::HybridPlanVerdict
 origin	fsl-replay	enum	hybrid::provider::HybridVerdict
 baseline	fsl-replay	enum	hybrid::provider::HybridVerdict
 origin	fsl-replay	enum	hybrid_replay::ExactRecord
-baseline	fsl-replay	enum	hybrid_replay::ExactRecord
 origin	fsl-replay	enum	hybrid_replay::StaticCheck
-baseline	fsl-replay	enum	hybrid_replay::StaticCheck
 origin	fsl-replay	enum	hybrid_replay::StaticReplay
-baseline	fsl-replay	enum	hybrid_replay::StaticReplay
 origin	fsl-replay	enum	hybrid_replay::certificate::Acceptance
 baseline	fsl-replay	enum	hybrid_replay::certificate::Acceptance
 origin	fsl-replay	enum	hybrid_replay::certificate::CertificateOutcome
@@ -35240,6 +35226,7 @@ origin	fsl-replay	enum	outcome::counterexample::TemporalCounterexampleReadRefusa
 baseline	fsl-replay	enum	outcome::counterexample::TemporalCounterexampleReadRefusal
 origin	fsl-replay	enum	outcome::counterexample::TraceAlphabet
 baseline	fsl-replay	enum	outcome::counterexample::TraceAlphabet
+baseline	fsl-replay	enum	outcome::front_end_values::FenceCheckCause	replaces	fsl-replay	enum	spine::native_fences::FenceCheckCause
 origin	fsl-replay	enum	outcome::recording::ConformanceRecoveryOutcome
 baseline	fsl-replay	enum	outcome::recording::ConformanceRecoveryOutcome
 origin	fsl-replay	enum	outcome::recording::RecordingResultCause
@@ -35371,7 +35358,6 @@ baseline	fsl-replay	enum	probability_certificate::document::mdp::ProofProfile
 origin	fsl-replay	enum	probability_certificate::document::measure::MeasurePayoffKind
 baseline	fsl-replay	enum	probability_certificate::document::measure::MeasurePayoffKind
 origin	fsl-replay	enum	probability_certificate::document::refutation::SubsystemBoundKind
-baseline	fsl-replay	enum	probability_certificate::document::refutation::SubsystemBoundKind
 origin	fsl-replay	enum	probability_certificate::document::reset_long_run::ResetLongRunControl
 baseline	fsl-replay	enum	probability_certificate::document::reset_long_run::ResetLongRunControl
 origin	fsl-replay	enum	probability_certificate::document::reset_long_run::ResetLongRunProjection
@@ -35393,7 +35379,6 @@ baseline	fsl-replay	enum	probability_certificate::source::ProbabilitySourceError
 origin	fsl-replay	enum	probability_certificate::timed_chain::ChainRefusal
 baseline	fsl-replay	enum	probability_certificate::timed_chain::ChainRefusal
 origin	fsl-replay	enum	probability_certificate::witness::ProbabilisticSchedulerChoice
-baseline	fsl-replay	enum	probability_certificate::witness::ProbabilisticSchedulerChoice
 origin	fsl-replay	enum	probability_certificate::witness::ProbabilityWitnessError
 baseline	fsl-replay	enum	probability_certificate::witness::ProbabilityWitnessError
 origin	fsl-replay	enum	probability_certificate::witness::ProbabilityWitnessReplay
@@ -35420,16 +35405,16 @@ origin	fsl-replay	enum	proof_result::StatisticalRequestRefusal
 baseline	fsl-replay	enum	proof_result::StatisticalRequestRefusal
 origin	fsl-replay	enum	proof_result::TransferReason
 baseline	fsl-replay	enum	proof_result::TransferReason
+baseline	fsl-replay	enum	proof_result::certificate_refusals::CheckerResourceRefusal	replaces	fsl-replay	enum	certificate::resources::CheckerResourceRefusal
 origin	fsl-replay	enum	proof_result::cross_check::CrossCheckRefusal
-baseline	fsl-replay	enum	proof_result::cross_check::CrossCheckRefusal
 origin	fsl-replay	enum	proof_result::cross_check::CrossCheckRun
-baseline	fsl-replay	enum	proof_result::cross_check::CrossCheckRun
 origin	fsl-replay	enum	proof_result::cross_check::CrossCheckVerdict
-baseline	fsl-replay	enum	proof_result::cross_check::CrossCheckVerdict
 origin	fsl-replay	enum	proof_result::cross_check::RecordedWarningView
 baseline	fsl-replay	enum	proof_result::cross_check::RecordedWarningView
 origin	fsl-replay	enum	proof_result::cross_check::SmtCrossCheckTool
-baseline	fsl-replay	enum	proof_result::cross_check::SmtCrossCheckTool
+baseline	fsl-replay	enum	proof_result::hybrid_record::ExactRecord	replaces	fsl-replay	enum	hybrid_replay::ExactRecord
+baseline	fsl-replay	enum	proof_result::hybrid_record::StaticCheck	replaces	fsl-replay	enum	hybrid_replay::StaticCheck
+baseline	fsl-replay	enum	proof_result::hybrid_record::StaticReplay	replaces	fsl-replay	enum	hybrid_replay::StaticReplay
 origin	fsl-replay	enum	proof_result::plugin_refusal::FslOnlyCause
 baseline	fsl-replay	enum	proof_result::plugin_refusal::FslOnlyCause
 origin	fsl-replay	enum	proof_result::plugin_refusal::PluginResultRefusal
@@ -35438,6 +35423,7 @@ origin	fsl-replay	enum	proof_result::plugin_refusal::ValueFault
 baseline	fsl-replay	enum	proof_result::plugin_refusal::ValueFault
 origin	fsl-replay	enum	proof_result::plugin_replay::PluginReplayRefusal
 baseline	fsl-replay	enum	proof_result::plugin_replay::PluginReplayRefusal
+baseline	fsl-replay	enum	proof_result::solver_basis::ClaimHorizon	replaces	fsl-replay	enum	hybrid::ClaimHorizon
 origin	fsl-replay	enum	proof_result::tool_failure::ToolFailure
 baseline	fsl-replay	enum	proof_result::tool_failure::ToolFailure
 origin	fsl-replay	enum	protocol_analysis::CapacityPremise
@@ -35492,6 +35478,9 @@ origin	fsl-replay	enum	reference_codec::output::ReferenceOutputError
 baseline	fsl-replay	enum	reference_codec::output::ReferenceOutputError
 origin	fsl-replay	enum	reference_codec::output::ReferenceOutputKind
 baseline	fsl-replay	enum	reference_codec::output::ReferenceOutputKind
+baseline	fsl-replay	enum	reference_codec::output::TaskProductReferenceError	replaces	fsl-replay	enum	certificate::task_product::wire::TaskProductReferenceError
+baseline	fsl-replay	enum	reference_codec::output::ZoneCertificateReferenceError	replaces	fsl-replay	enum	certificate::zone_certificate::wire::ZoneCertificateReferenceError
+baseline	fsl-replay	enum	reference_codec::output::ZoneCertificateWireError	replaces	fsl-replay	enum	certificate::zone_certificate::wire::ZoneCertificateWireError
 origin	fsl-replay	enum	refinement::clock_rows::InvariantReading
 baseline	fsl-replay	enum	refinement::clock_rows::InvariantReading
 origin	fsl-replay	enum	refinement::clock_rows::RowClockError
@@ -35511,15 +35500,12 @@ baseline	fsl-replay	enum	refinement::failure::ProtocolAssumptionReason
 origin	fsl-replay	enum	refinement::failure::ProtocolClassKey
 baseline	fsl-replay	enum	refinement::failure::ProtocolClassKey
 origin	fsl-replay	enum	refinement::failure::RefinementFailure
-baseline	fsl-replay	enum	refinement::failure::RefinementFailure
 origin	fsl-replay	enum	refinement::failure::StepRejection
-baseline	fsl-replay	enum	refinement::failure::StepRejection
 origin	fsl-replay	enum	refinement::failure::StepVerdict
 baseline	fsl-replay	enum	refinement::failure::StepVerdict
 origin	fsl-replay	enum	refinement::failure::Taken
 baseline	fsl-replay	enum	refinement::failure::Taken
 origin	fsl-replay	enum	refinement::failure::TerminalSuccessDirection
-baseline	fsl-replay	enum	refinement::failure::TerminalSuccessDirection
 origin	fsl-replay	enum	refinement::failure::Undetermined
 baseline	fsl-replay	enum	refinement::failure::Undetermined
 origin	fsl-replay	enum	refinement::liveness::CandidateLivenessError
@@ -35531,9 +35517,7 @@ baseline	fsl-replay	enum	refinement::map::Lifting
 origin	fsl-replay	enum	refinement::map::MappingFailure
 baseline	fsl-replay	enum	refinement::map::MappingFailure
 origin	fsl-replay	enum	refinement::map::MappingRowRef
-baseline	fsl-replay	enum	refinement::map::MappingRowRef
 origin	fsl-replay	enum	refinement::map::StepArgument
-baseline	fsl-replay	enum	refinement::map::StepArgument
 origin	fsl-replay	enum	refinement::outcome::LivenessHalf
 baseline	fsl-replay	enum	refinement::outcome::LivenessHalf
 origin	fsl-replay	enum	refinement::outcome::SafetyOutcome
@@ -35650,6 +35634,8 @@ origin	fsl-replay	enum	shared_wire::graph_evidence::PredicateLetter
 baseline	fsl-replay	enum	shared_wire::graph_evidence::PredicateLetter
 origin	fsl-replay	enum	shared_wire::graph_evidence::UndefinedEvaluationTag
 baseline	fsl-replay	enum	shared_wire::graph_evidence::UndefinedEvaluationTag
+baseline	fsl-replay	enum	shared_wire::model_step::ModelTransitionRead	replaces	fsl-replay	enum	spine::native_result::temporal::model_read::ModelTransitionRead
+baseline	fsl-replay	enum	shared_wire::model_step::StepTag	replaces	fsl-replay	enum	spine::native_result::temporal::model_read::StepTag
 origin	fsl-replay	enum	spine::ImportRefusal
 baseline	fsl-replay	enum	spine::ImportRefusal
 origin	fsl-replay	enum	spine::ProfileUseKind
@@ -35761,7 +35747,6 @@ baseline	fsl-replay	enum	spine::lifecycle::ObligationState
 origin	fsl-replay	enum	spine::lifecycle::ProfileCheckFailure
 baseline	fsl-replay	enum	spine::lifecycle::ProfileCheckFailure
 origin	fsl-replay	enum	spine::native_fences::FenceCheckCause
-baseline	fsl-replay	enum	spine::native_fences::FenceCheckCause
 origin	fsl-replay	enum	spine::native_result::ItemRunOutcome
 baseline	fsl-replay	enum	spine::native_result::ItemRunOutcome
 origin	fsl-replay	enum	spine::native_result::NativeRunOutcome
@@ -35805,9 +35790,7 @@ baseline	fsl-replay	enum	spine::native_result::temporal::TemporalRecord
 origin	fsl-replay	enum	spine::native_result::temporal::UndefinedLocusRead
 baseline	fsl-replay	enum	spine::native_result::temporal::UndefinedLocusRead
 origin	fsl-replay	enum	spine::native_result::temporal::model_read::ModelTransitionRead
-baseline	fsl-replay	enum	spine::native_result::temporal::model_read::ModelTransitionRead
 origin	fsl-replay	enum	spine::native_result::temporal::model_read::StepTag
-baseline	fsl-replay	enum	spine::native_result::temporal::model_read::StepTag
 origin	fsl-replay	enum	spine::native_result::wire::CallOrigin
 baseline	fsl-replay	enum	spine::native_result::wire::CallOrigin
 origin	fsl-replay	enum	spine::native_result::wire::FieldValue
@@ -35871,7 +35854,6 @@ baseline	fsl-replay	enum	spine::subject::RoleKind
 origin	fsl-replay	enum	spine::subject::SubjectUnavailable
 baseline	fsl-replay	enum	spine::subject::SubjectUnavailable
 origin	fsl-replay	enum	statistical::ConfidenceRefusal
-baseline	fsl-replay	enum	statistical::ConfidenceRefusal
 origin	fsl-replay	enum	statistical::claim::ClaimForm
 baseline	fsl-replay	enum	statistical::claim::ClaimForm
 origin	fsl-replay	enum	statistical::result_reader::SchemaDefinitionError
@@ -35882,6 +35864,7 @@ origin	fsl-replay	enum	statistical::result_reader::StatisticalVerdictReadError
 baseline	fsl-replay	enum	statistical::result_reader::StatisticalVerdictReadError
 origin	fsl-replay	enum	statistical::settle::UnsettledRefusal
 baseline	fsl-replay	enum	statistical::settle::UnsettledRefusal
+baseline	fsl-replay	enum	statistical::verdict::ConfidenceRefusal	replaces	fsl-replay	enum	statistical::ConfidenceRefusal
 origin	fsl-replay	enum	statistical::witness::RecordedReading
 baseline	fsl-replay	enum	statistical::witness::RecordedReading
 origin	fsl-replay	enum	statistical::witness::SampledParity
@@ -36475,7 +36458,6 @@ baseline	fsl-replay	field	certificate::zone_certificate::CertNode::state_key
 origin	fsl-replay	field	certificate::zone_certificate::CertNode::zone
 baseline	fsl-replay	field	certificate::zone_certificate::CertNode::zone
 origin	fsl-replay	field	certificate::zone_certificate::CertificateCheckLimits::max_automaton_states
-baseline	fsl-replay	field	certificate::zone_certificate::CertificateCheckLimits::max_automaton_states
 origin	fsl-replay	field	certificate::zone_certificate::Components::numbering
 baseline	fsl-replay	field	certificate::zone_certificate::Components::numbering
 origin	fsl-replay	field	certificate::zone_certificate::Components::reasons
@@ -36905,9 +36887,7 @@ baseline	fsl-replay	field	hybrid_replay::HybridReplayMeter::consumed
 origin	fsl-replay	field	hybrid_replay::HybridReplayMeter::work_units
 baseline	fsl-replay	field	hybrid_replay::HybridReplayMeter::work_units
 origin	fsl-replay	field	hybrid_replay::ReplayRecord::exact
-baseline	fsl-replay	field	hybrid_replay::ReplayRecord::exact
 origin	fsl-replay	field	hybrid_replay::ReplayRecord::static_outcome
-baseline	fsl-replay	field	hybrid_replay::ReplayRecord::static_outcome
 origin	fsl-replay	field	hybrid_replay::UndefinedInstant::locus
 baseline	fsl-replay	field	hybrid_replay::UndefinedInstant::locus
 origin	fsl-replay	field	hybrid_replay::UndefinedInstant::state
@@ -37038,6 +37018,7 @@ origin	fsl-replay	field	limits::CallerLimits::temporal_evidence
 baseline	fsl-replay	field	limits::CallerLimits::temporal_evidence
 origin	fsl-replay	field	limits::CallerLimits::workers
 baseline	fsl-replay	field	limits::CallerLimits::workers
+baseline	fsl-replay	field	limits::CertificateCheckLimits::max_automaton_states	replaces	fsl-replay	field	certificate::zone_certificate::CertificateCheckLimits::max_automaton_states
 origin	fsl-replay	field	limits::EngineLimits::analysis_retained_bytes
 baseline	fsl-replay	field	limits::EngineLimits::analysis_retained_bytes
 origin	fsl-replay	field	limits::EngineLimits::certificate
@@ -37084,6 +37065,19 @@ origin	fsl-replay	field	limits::WorkerCounts::model_check
 baseline	fsl-replay	field	limits::WorkerCounts::model_check
 origin	fsl-replay	field	limits::WorkerCounts::statistical
 baseline	fsl-replay	field	limits::WorkerCounts::statistical
+baseline	fsl-replay	field	limits::spine_limits::DependencyLimits::import_edges	replaces	fsl-replay	field	spine::DependencyLimits::import_edges
+baseline	fsl-replay	field	limits::spine_limits::DependencyLimits::libraries	replaces	fsl-replay	field	spine::DependencyLimits::libraries
+baseline	fsl-replay	field	limits::spine_limits::DependencyLimits::source_bytes	replaces	fsl-replay	field	spine::DependencyLimits::source_bytes
+baseline	fsl-replay	field	limits::spine_limits::ExportLimits::nodes	replaces	fsl-replay	field	spine::ExportLimits::nodes
+baseline	fsl-replay	field	limits::spine_limits::ExportLimits::output_bytes	replaces	fsl-replay	field	spine::ExportLimits::output_bytes
+baseline	fsl-replay	field	limits::spine_limits::ExportLimits::work_units	replaces	fsl-replay	field	spine::ExportLimits::work_units
+baseline	fsl-replay	field	limits::spine_limits::PackageEmissionLimits::use_location_storage	replaces	fsl-replay	field	spine::lifecycle::PackageEmissionLimits::use_location_storage
+baseline	fsl-replay	field	limits::spine_limits::PackageEmissionLimits::use_location_work_units	replaces	fsl-replay	field	spine::lifecycle::PackageEmissionLimits::use_location_work_units
+baseline	fsl-replay	field	limits::spine_limits::ProgressLimits::covered_positions	replaces	fsl-replay	field	spine::ProgressLimits::covered_positions
+baseline	fsl-replay	field	limits::spine_limits::SpineLimits::assembly	replaces	fsl-replay	field	spine::SpineLimits::assembly
+baseline	fsl-replay	field	limits::spine_limits::SpineLimits::dependencies	replaces	fsl-replay	field	spine::SpineLimits::dependencies
+baseline	fsl-replay	field	limits::spine_limits::SpineLimits::evidence	replaces	fsl-replay	field	spine::SpineLimits::evidence
+baseline	fsl-replay	field	limits::spine_limits::SpineLimits::export	replaces	fsl-replay	field	spine::SpineLimits::export
 origin	fsl-replay	field	model_check::counterexample::ClosureStutter::delay
 baseline	fsl-replay	field	model_check::counterexample::ClosureStutter::delay
 origin	fsl-replay	field	model_check::counterexample::ClosureStutter::post_state
@@ -37782,6 +37776,13 @@ origin	fsl-replay	field	outcome::engine::zone::TimedRefinementOutcome::liveness
 baseline	fsl-replay	field	outcome::engine::zone::TimedRefinementOutcome::liveness
 origin	fsl-replay	field	outcome::engine::zone::TimedRefinementOutcome::safety
 baseline	fsl-replay	field	outcome::engine::zone::TimedRefinementOutcome::safety
+baseline	fsl-replay	field	outcome::front_end_values::ParseReport::bytes	replaces	fsl-replay	field	spine::lifecycle::ParseReport::bytes
+baseline	fsl-replay	field	outcome::front_end_values::ParseReport::limits	replaces	fsl-replay	field	spine::lifecycle::ParseReport::limits
+baseline	fsl-replay	field	outcome::front_end_values::ParseReport::nodes	replaces	fsl-replay	field	spine::lifecycle::ParseReport::nodes
+baseline	fsl-replay	field	outcome::front_end_values::ParseReport::path	replaces	fsl-replay	field	spine::lifecycle::ParseReport::path
+baseline	fsl-replay	field	outcome::front_end_values::ParseReport::source	replaces	fsl-replay	field	spine::lifecycle::ParseReport::source
+baseline	fsl-replay	field	outcome::front_end_values::ParseReport::tokens	replaces	fsl-replay	field	spine::lifecycle::ParseReport::tokens
+baseline	fsl-replay	field	outcome::front_end_values::ParseReport::work_units	replaces	fsl-replay	field	spine::lifecycle::ParseReport::work_units
 origin	fsl-replay	field	outcome::hint::HintRow::cause
 baseline	fsl-replay	field	outcome::hint::HintRow::cause
 origin	fsl-replay	field	outcome::hint::HintRow::code
@@ -38289,9 +38290,7 @@ baseline	fsl-replay	field	probability_certificate::document::ProbabilityCertific
 origin	fsl-replay	field	probability_certificate::document::ProbabilityCertificateDocument::values
 baseline	fsl-replay	field	probability_certificate::document::ProbabilityCertificateDocument::values
 origin	fsl-replay	field	probability_certificate::document::ProbabilityDocumentIoLimits::bytes
-baseline	fsl-replay	field	probability_certificate::document::ProbabilityDocumentIoLimits::bytes
 origin	fsl-replay	field	probability_certificate::document::ProbabilityDocumentIoLimits::storage_bytes
-baseline	fsl-replay	field	probability_certificate::document::ProbabilityDocumentIoLimits::storage_bytes
 origin	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::accounting
 baseline	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::accounting
 origin	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::bytes
@@ -38707,17 +38706,28 @@ baseline	fsl-replay	field	proof_result::WeakAccessFailure::site
 origin	fsl-replay	field	proof_result::WeakAccessFailure::transition
 baseline	fsl-replay	field	proof_result::WeakAccessFailure::transition
 origin	fsl-replay	field	proof_result::cross_check::CrossCheck::tool
-baseline	fsl-replay	field	proof_result::cross_check::CrossCheck::tool
 origin	fsl-replay	field	proof_result::cross_check::CrossCheck::verdict
-baseline	fsl-replay	field	proof_result::cross_check::CrossCheck::verdict
 origin	fsl-replay	field	proof_result::cross_check::CrossCheckRefused::record
 baseline	fsl-replay	field	proof_result::cross_check::CrossCheckRefused::record
 origin	fsl-replay	field	proof_result::cross_check::CrossCheckRefused::refusal
 baseline	fsl-replay	field	proof_result::cross_check::CrossCheckRefused::refusal
+baseline	fsl-replay	field	proof_result::cross_check_vocabulary::CrossCheck::tool	replaces	fsl-replay	field	proof_result::cross_check::CrossCheck::tool
+baseline	fsl-replay	field	proof_result::cross_check_vocabulary::CrossCheck::verdict	replaces	fsl-replay	field	proof_result::cross_check::CrossCheck::verdict
+baseline	fsl-replay	field	proof_result::hybrid_record::ReplayRecord::exact	replaces	fsl-replay	field	hybrid_replay::ReplayRecord::exact
+baseline	fsl-replay	field	proof_result::hybrid_record::ReplayRecord::static_outcome	replaces	fsl-replay	field	hybrid_replay::ReplayRecord::static_outcome
 origin	fsl-replay	field	proof_result::plugin_refusal::PluginInconclusiveRefused::original
 baseline	fsl-replay	field	proof_result::plugin_refusal::PluginInconclusiveRefused::original
 origin	fsl-replay	field	proof_result::plugin_refusal::PluginInconclusiveRefused::refusal
 baseline	fsl-replay	field	proof_result::plugin_refusal::PluginInconclusiveRefused::refusal
+baseline	fsl-replay	field	proof_result::protocol_causes::UnsupportedCause::detail	replaces	fsl-replay	field	protocol_analysis::UnsupportedCause::detail
+baseline	fsl-replay	field	proof_result::protocol_causes::UnsupportedCause::node	replaces	fsl-replay	field	protocol_analysis::UnsupportedCause::node
+baseline	fsl-replay	field	proof_result::protocol_causes::UnsupportedCause::slug	replaces	fsl-replay	field	protocol_analysis::UnsupportedCause::slug
+baseline	fsl-replay	field	proof_result::refinement_values::ObjectKey::key	replaces	fsl-replay	field	refinement::map::ObjectKey::key
+baseline	fsl-replay	field	proof_result::refinement_values::ObjectKey::population	replaces	fsl-replay	field	refinement::map::ObjectKey::population
+baseline	fsl-replay	field	proof_result::refinement_values::ObservationField::field	replaces	fsl-replay	field	refinement::failure::ObservationField::field
+baseline	fsl-replay	field	proof_result::refinement_values::ObservationField::value	replaces	fsl-replay	field	refinement::failure::ObservationField::value
+baseline	fsl-replay	field	proof_result::refinement_values::ObservationLabel::binder	replaces	fsl-replay	field	refinement::failure::ObservationLabel::binder
+baseline	fsl-replay	field	proof_result::refinement_values::ObservationLabel::step	replaces	fsl-replay	field	refinement::failure::ObservationLabel::step
 origin	fsl-replay	field	protocol_analysis::AnalyzerIdentity::identity
 baseline	fsl-replay	field	protocol_analysis::AnalyzerIdentity::identity
 origin	fsl-replay	field	protocol_analysis::AnalyzerIdentity::version
@@ -38823,11 +38833,8 @@ baseline	fsl-replay	field	protocol_analysis::RunLimit::limit
 origin	fsl-replay	field	protocol_analysis::RunLimit::value
 baseline	fsl-replay	field	protocol_analysis::RunLimit::value
 origin	fsl-replay	field	protocol_analysis::UnsupportedCause::detail
-baseline	fsl-replay	field	protocol_analysis::UnsupportedCause::detail
 origin	fsl-replay	field	protocol_analysis::UnsupportedCause::node
-baseline	fsl-replay	field	protocol_analysis::UnsupportedCause::node
 origin	fsl-replay	field	protocol_analysis::UnsupportedCause::slug
-baseline	fsl-replay	field	protocol_analysis::UnsupportedCause::slug
 origin	fsl-replay	field	protocol_analysis::arena::Arena::system
 baseline	fsl-replay	field	protocol_analysis::arena::Arena::system
 origin	fsl-replay	field	protocol_analysis::arena::RoleStep::action
@@ -39001,13 +39008,9 @@ baseline	fsl-replay	field	refinement::failure::CandidateStep::pre_state
 origin	fsl-replay	field	refinement::failure::CandidateStep::transition
 baseline	fsl-replay	field	refinement::failure::CandidateStep::transition
 origin	fsl-replay	field	refinement::failure::ObservationField::field
-baseline	fsl-replay	field	refinement::failure::ObservationField::field
 origin	fsl-replay	field	refinement::failure::ObservationField::value
-baseline	fsl-replay	field	refinement::failure::ObservationField::value
 origin	fsl-replay	field	refinement::failure::ObservationLabel::binder
-baseline	fsl-replay	field	refinement::failure::ObservationLabel::binder
 origin	fsl-replay	field	refinement::failure::ObservationLabel::step
-baseline	fsl-replay	field	refinement::failure::ObservationLabel::step
 origin	fsl-replay	field	refinement::failure::PairedAssumptionPath::concrete_initial
 baseline	fsl-replay	field	refinement::failure::PairedAssumptionPath::concrete_initial
 origin	fsl-replay	field	refinement::failure::PairedAssumptionPath::loop_entry
@@ -39103,9 +39106,7 @@ baseline	fsl-replay	field	refinement::map::MappingUndetermined::object
 origin	fsl-replay	field	refinement::map::MappingUndetermined::row
 baseline	fsl-replay	field	refinement::map::MappingUndetermined::row
 origin	fsl-replay	field	refinement::map::ObjectKey::key
-baseline	fsl-replay	field	refinement::map::ObjectKey::key
 origin	fsl-replay	field	refinement::map::ObjectKey::population
-baseline	fsl-replay	field	refinement::map::ObjectKey::population
 origin	fsl-replay	field	refinement::outcome::RefinementOutcome::liveness
 baseline	fsl-replay	field	refinement::outcome::RefinementOutcome::liveness
 origin	fsl-replay	field	refinement::outcome::RefinementOutcome::safety
@@ -39510,18 +39511,16 @@ origin	fsl-replay	field	shared_wire::located_reason::LocatedReason::at
 baseline	fsl-replay	field	shared_wire::located_reason::LocatedReason::at
 origin	fsl-replay	field	shared_wire::located_reason::LocatedReason::reason
 baseline	fsl-replay	field	shared_wire::located_reason::LocatedReason::reason
+baseline	fsl-replay	field	shared_wire::model_step::ModelStepRead::delay	replaces	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::delay
+baseline	fsl-replay	field	shared_wire::model_step::ModelStepRead::kind	replaces	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::kind
+baseline	fsl-replay	field	shared_wire::model_step::ModelStepRead::post_state	replaces	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::post_state
+baseline	fsl-replay	field	shared_wire::model_step::ModelStepRead::transition	replaces	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::transition
 origin	fsl-replay	field	spine::DependencyLimits::import_edges
-baseline	fsl-replay	field	spine::DependencyLimits::import_edges
 origin	fsl-replay	field	spine::DependencyLimits::libraries
-baseline	fsl-replay	field	spine::DependencyLimits::libraries
 origin	fsl-replay	field	spine::DependencyLimits::source_bytes
-baseline	fsl-replay	field	spine::DependencyLimits::source_bytes
 origin	fsl-replay	field	spine::ExportLimits::nodes
-baseline	fsl-replay	field	spine::ExportLimits::nodes
 origin	fsl-replay	field	spine::ExportLimits::output_bytes
-baseline	fsl-replay	field	spine::ExportLimits::output_bytes
 origin	fsl-replay	field	spine::ExportLimits::work_units
-baseline	fsl-replay	field	spine::ExportLimits::work_units
 origin	fsl-replay	field	spine::LocatedCheckRefusal::refusal
 baseline	fsl-replay	field	spine::LocatedCheckRefusal::refusal
 origin	fsl-replay	field	spine::LocatedCheckRefusal::region
@@ -39543,15 +39542,10 @@ baseline	fsl-replay	field	spine::ProfileUseResult::selected
 origin	fsl-replay	field	spine::ProfileUseResult::source
 baseline	fsl-replay	field	spine::ProfileUseResult::source
 origin	fsl-replay	field	spine::ProgressLimits::covered_positions
-baseline	fsl-replay	field	spine::ProgressLimits::covered_positions
 origin	fsl-replay	field	spine::SpineLimits::assembly
-baseline	fsl-replay	field	spine::SpineLimits::assembly
 origin	fsl-replay	field	spine::SpineLimits::dependencies
-baseline	fsl-replay	field	spine::SpineLimits::dependencies
 origin	fsl-replay	field	spine::SpineLimits::evidence
-baseline	fsl-replay	field	spine::SpineLimits::evidence
 origin	fsl-replay	field	spine::SpineLimits::export
-baseline	fsl-replay	field	spine::SpineLimits::export
 origin	fsl-replay	field	spine::SuppliedLibrary::bytes
 baseline	fsl-replay	field	spine::SuppliedLibrary::bytes
 origin	fsl-replay	field	spine::SuppliedLibrary::identity
@@ -40319,25 +40313,15 @@ baseline	fsl-replay	field	spine::lifecycle::FrontEndFailurePayload::parsed
 origin	fsl-replay	field	spine::lifecycle::FrontEndFailurePayload::protocol_results
 baseline	fsl-replay	field	spine::lifecycle::FrontEndFailurePayload::protocol_results
 origin	fsl-replay	field	spine::lifecycle::PackageEmissionLimits::output_bytes
-baseline	fsl-replay	field	spine::lifecycle::PackageEmissionLimits::output_bytes
 origin	fsl-replay	field	spine::lifecycle::PackageEmissionLimits::use_location_storage
-baseline	fsl-replay	field	spine::lifecycle::PackageEmissionLimits::use_location_storage
 origin	fsl-replay	field	spine::lifecycle::PackageEmissionLimits::use_location_work_units
-baseline	fsl-replay	field	spine::lifecycle::PackageEmissionLimits::use_location_work_units
 origin	fsl-replay	field	spine::lifecycle::ParseReport::bytes
-baseline	fsl-replay	field	spine::lifecycle::ParseReport::bytes
 origin	fsl-replay	field	spine::lifecycle::ParseReport::limits
-baseline	fsl-replay	field	spine::lifecycle::ParseReport::limits
 origin	fsl-replay	field	spine::lifecycle::ParseReport::nodes
-baseline	fsl-replay	field	spine::lifecycle::ParseReport::nodes
 origin	fsl-replay	field	spine::lifecycle::ParseReport::path
-baseline	fsl-replay	field	spine::lifecycle::ParseReport::path
 origin	fsl-replay	field	spine::lifecycle::ParseReport::source
-baseline	fsl-replay	field	spine::lifecycle::ParseReport::source
 origin	fsl-replay	field	spine::lifecycle::ParseReport::tokens
-baseline	fsl-replay	field	spine::lifecycle::ParseReport::tokens
 origin	fsl-replay	field	spine::lifecycle::ParseReport::work_units
-baseline	fsl-replay	field	spine::lifecycle::ParseReport::work_units
 origin	fsl-replay	field	spine::lifecycle::ParseRequest::bytes
 baseline	fsl-replay	field	spine::lifecycle::ParseRequest::bytes
 origin	fsl-replay	field	spine::lifecycle::ParseRequest::path
@@ -40435,13 +40419,9 @@ baseline	fsl-replay	field	spine::native_result::temporal::FairnessRead::kind
 origin	fsl-replay	field	spine::native_result::temporal::FairnessRead::operation
 baseline	fsl-replay	field	spine::native_result::temporal::FairnessRead::operation
 origin	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::delay
-baseline	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::delay
 origin	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::kind
-baseline	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::kind
 origin	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::post_state
-baseline	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::post_state
 origin	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::transition
-baseline	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::transition
 origin	fsl-replay	field	spine::native_result::wire::CallLocation::origin
 baseline	fsl-replay	field	spine::native_result::wire::CallLocation::origin
 origin	fsl-replay	field	spine::native_result::wire::CallLocation::path
@@ -40901,111 +40881,60 @@ baseline	fsl-replay	field	spine_eval_api::SpineEvalObservedValuation::readings
 origin	fsl-replay	field	spine_eval_api::SpineEvalObservedValuation::trace
 baseline	fsl-replay	field	spine_eval_api::SpineEvalObservedValuation::trace
 origin	fsl-replay	field	statistical::IdleTailUndecided::reason
-baseline	fsl-replay	field	statistical::IdleTailUndecided::reason
 origin	fsl-replay	field	statistical::IdleTailUndecided::state
-baseline	fsl-replay	field	statistical::IdleTailUndecided::state
 origin	fsl-replay	field	statistical::SampledWitness::end
-baseline	fsl-replay	field	statistical::SampledWitness::end
 origin	fsl-replay	field	statistical::SampledWitness::path_probability
-baseline	fsl-replay	field	statistical::SampledWitness::path_probability
 origin	fsl-replay	field	statistical::SampledWitness::steps
-baseline	fsl-replay	field	statistical::SampledWitness::steps
 origin	fsl-replay	field	statistical::SampledWitness::test
-baseline	fsl-replay	field	statistical::SampledWitness::test
 origin	fsl-replay	field	statistical::SampledWitness::value
-baseline	fsl-replay	field	statistical::SampledWitness::value
 origin	fsl-replay	field	statistical::SampledWitness::wire
-baseline	fsl-replay	field	statistical::SampledWitness::wire
 origin	fsl-replay	field	statistical::StatisticalBasis::alpha_per_test
-baseline	fsl-replay	field	statistical::StatisticalBasis::alpha_per_test
 origin	fsl-replay	field	statistical::StatisticalBasis::beta_per_test
-baseline	fsl-replay	field	statistical::StatisticalBasis::beta_per_test
 origin	fsl-replay	field	statistical::StatisticalBasis::confidence
-baseline	fsl-replay	field	statistical::StatisticalBasis::confidence
 origin	fsl-replay	field	statistical::StatisticalBasis::coverage
-baseline	fsl-replay	field	statistical::StatisticalBasis::coverage
 origin	fsl-replay	field	statistical::StatisticalBasis::delay_grid_bits
-baseline	fsl-replay	field	statistical::StatisticalBasis::delay_grid_bits
 origin	fsl-replay	field	statistical::StatisticalBasis::draws
-baseline	fsl-replay	field	statistical::StatisticalBasis::draws
 origin	fsl-replay	field	statistical::StatisticalBasis::method
-baseline	fsl-replay	field	statistical::StatisticalBasis::method
 origin	fsl-replay	field	statistical::StatisticalBasis::samples
-baseline	fsl-replay	field	statistical::StatisticalBasis::samples
 origin	fsl-replay	field	statistical::StatisticalBasis::tests
-baseline	fsl-replay	field	statistical::StatisticalBasis::tests
 origin	fsl-replay	field	statistical::StatisticalProvenance::delay_grid_bits
-baseline	fsl-replay	field	statistical::StatisticalProvenance::delay_grid_bits
 origin	fsl-replay	field	statistical::StatisticalProvenance::max_sample_steps
-baseline	fsl-replay	field	statistical::StatisticalProvenance::max_sample_steps
 origin	fsl-replay	field	statistical::StatisticalProvenance::sampler
-baseline	fsl-replay	field	statistical::StatisticalProvenance::sampler
 origin	fsl-replay	field	statistical::StatisticalProvenance::seed
-baseline	fsl-replay	field	statistical::StatisticalProvenance::seed
 origin	fsl-replay	field	statistical::StatisticalProvenance::tests
-baseline	fsl-replay	field	statistical::StatisticalProvenance::tests
 origin	fsl-replay	field	statistical::StatisticalProvenance::timed_horizon
-baseline	fsl-replay	field	statistical::StatisticalProvenance::timed_horizon
 origin	fsl-replay	field	statistical::StatisticalVerdict::basis
-baseline	fsl-replay	field	statistical::StatisticalVerdict::basis
 origin	fsl-replay	field	statistical::StatisticalVerdict::bound
-baseline	fsl-replay	field	statistical::StatisticalVerdict::bound
 origin	fsl-replay	field	statistical::StatisticalVerdict::decision
-baseline	fsl-replay	field	statistical::StatisticalVerdict::decision
 origin	fsl-replay	field	statistical::StatisticalVerdict::estimate
-baseline	fsl-replay	field	statistical::StatisticalVerdict::estimate
 origin	fsl-replay	field	statistical::StatisticalVerdict::interval
-baseline	fsl-replay	field	statistical::StatisticalVerdict::interval
 origin	fsl-replay	field	statistical::StatisticalVerdict::provenance
-baseline	fsl-replay	field	statistical::StatisticalVerdict::provenance
 origin	fsl-replay	field	statistical::StatisticalVerdict::quantile
-baseline	fsl-replay	field	statistical::StatisticalVerdict::quantile
 origin	fsl-replay	field	statistical::StatisticalVerdict::tests
-baseline	fsl-replay	field	statistical::StatisticalVerdict::tests
 origin	fsl-replay	field	statistical::StatisticalVerdict::witnesses
-baseline	fsl-replay	field	statistical::StatisticalVerdict::witnesses
 origin	fsl-replay	field	statistical::StatisticalVerdict::witnesses_found
-baseline	fsl-replay	field	statistical::StatisticalVerdict::witnesses_found
 origin	fsl-replay	field	statistical::TestProvenance::binding
-baseline	fsl-replay	field	statistical::TestProvenance::binding
 origin	fsl-replay	field	statistical::TestProvenance::binding_wire
-baseline	fsl-replay	field	statistical::TestProvenance::binding_wire
 origin	fsl-replay	field	statistical::TestProvenance::index
-baseline	fsl-replay	field	statistical::TestProvenance::index
 origin	fsl-replay	field	statistical::TestProvenance::initial
-baseline	fsl-replay	field	statistical::TestProvenance::initial
 origin	fsl-replay	field	statistical::TestProvenance::reference
-baseline	fsl-replay	field	statistical::TestProvenance::reference
 origin	fsl-replay	field	statistical::TestProvenance::traces
-baseline	fsl-replay	field	statistical::TestProvenance::traces
 origin	fsl-replay	field	statistical::TestResult::binding
-baseline	fsl-replay	field	statistical::TestResult::binding
 origin	fsl-replay	field	statistical::TestResult::decision
-baseline	fsl-replay	field	statistical::TestResult::decision
 origin	fsl-replay	field	statistical::TestResult::draws
-baseline	fsl-replay	field	statistical::TestResult::draws
 origin	fsl-replay	field	statistical::TestResult::estimate
-baseline	fsl-replay	field	statistical::TestResult::estimate
 origin	fsl-replay	field	statistical::TestResult::index
-baseline	fsl-replay	field	statistical::TestResult::index
 origin	fsl-replay	field	statistical::TestResult::initial
-baseline	fsl-replay	field	statistical::TestResult::initial
 origin	fsl-replay	field	statistical::TestResult::interval
-baseline	fsl-replay	field	statistical::TestResult::interval
 origin	fsl-replay	field	statistical::TestResult::quantile
-baseline	fsl-replay	field	statistical::TestResult::quantile
 origin	fsl-replay	field	statistical::TestResult::reference
-baseline	fsl-replay	field	statistical::TestResult::reference
 origin	fsl-replay	field	statistical::TestResult::samples
-baseline	fsl-replay	field	statistical::TestResult::samples
 origin	fsl-replay	field	statistical::TestResult::undefined
-baseline	fsl-replay	field	statistical::TestResult::undefined
 origin	fsl-replay	field	statistical::TraceRange::count
-baseline	fsl-replay	field	statistical::TraceRange::count
 origin	fsl-replay	field	statistical::TraceRange::first
-baseline	fsl-replay	field	statistical::TraceRange::first
 origin	fsl-replay	field	statistical::TraceRange::step
-baseline	fsl-replay	field	statistical::TraceRange::step
+baseline	fsl-replay	field	statistical::claim::IdleTailUndecided::reason	replaces	fsl-replay	field	statistical::IdleTailUndecided::reason
+baseline	fsl-replay	field	statistical::claim::IdleTailUndecided::state	replaces	fsl-replay	field	statistical::IdleTailUndecided::state
 origin	fsl-replay	field	statistical::claim::TimedSampling::max_sample_steps
 baseline	fsl-replay	field	statistical::claim::TimedSampling::max_sample_steps
 origin	fsl-replay	field	statistical::claim::TimedSampling::q
@@ -41030,6 +40959,57 @@ origin	fsl-replay	field	statistical::settle::SubjectLimits::expansion
 baseline	fsl-replay	field	statistical::settle::SubjectLimits::expansion
 origin	fsl-replay	field	statistical::settle::SubjectLimits::meter
 baseline	fsl-replay	field	statistical::settle::SubjectLimits::meter
+baseline	fsl-replay	field	statistical::verdict::SampledWitness::end	replaces	fsl-replay	field	statistical::SampledWitness::end
+baseline	fsl-replay	field	statistical::verdict::SampledWitness::path_probability	replaces	fsl-replay	field	statistical::SampledWitness::path_probability
+baseline	fsl-replay	field	statistical::verdict::SampledWitness::steps	replaces	fsl-replay	field	statistical::SampledWitness::steps
+baseline	fsl-replay	field	statistical::verdict::SampledWitness::test	replaces	fsl-replay	field	statistical::SampledWitness::test
+baseline	fsl-replay	field	statistical::verdict::SampledWitness::value	replaces	fsl-replay	field	statistical::SampledWitness::value
+baseline	fsl-replay	field	statistical::verdict::SampledWitness::wire	replaces	fsl-replay	field	statistical::SampledWitness::wire
+baseline	fsl-replay	field	statistical::verdict::StatisticalBasis::alpha_per_test	replaces	fsl-replay	field	statistical::StatisticalBasis::alpha_per_test
+baseline	fsl-replay	field	statistical::verdict::StatisticalBasis::beta_per_test	replaces	fsl-replay	field	statistical::StatisticalBasis::beta_per_test
+baseline	fsl-replay	field	statistical::verdict::StatisticalBasis::confidence	replaces	fsl-replay	field	statistical::StatisticalBasis::confidence
+baseline	fsl-replay	field	statistical::verdict::StatisticalBasis::coverage	replaces	fsl-replay	field	statistical::StatisticalBasis::coverage
+baseline	fsl-replay	field	statistical::verdict::StatisticalBasis::delay_grid_bits	replaces	fsl-replay	field	statistical::StatisticalBasis::delay_grid_bits
+baseline	fsl-replay	field	statistical::verdict::StatisticalBasis::draws	replaces	fsl-replay	field	statistical::StatisticalBasis::draws
+baseline	fsl-replay	field	statistical::verdict::StatisticalBasis::method	replaces	fsl-replay	field	statistical::StatisticalBasis::method
+baseline	fsl-replay	field	statistical::verdict::StatisticalBasis::samples	replaces	fsl-replay	field	statistical::StatisticalBasis::samples
+baseline	fsl-replay	field	statistical::verdict::StatisticalBasis::tests	replaces	fsl-replay	field	statistical::StatisticalBasis::tests
+baseline	fsl-replay	field	statistical::verdict::StatisticalProvenance::delay_grid_bits	replaces	fsl-replay	field	statistical::StatisticalProvenance::delay_grid_bits
+baseline	fsl-replay	field	statistical::verdict::StatisticalProvenance::max_sample_steps	replaces	fsl-replay	field	statistical::StatisticalProvenance::max_sample_steps
+baseline	fsl-replay	field	statistical::verdict::StatisticalProvenance::sampler	replaces	fsl-replay	field	statistical::StatisticalProvenance::sampler
+baseline	fsl-replay	field	statistical::verdict::StatisticalProvenance::seed	replaces	fsl-replay	field	statistical::StatisticalProvenance::seed
+baseline	fsl-replay	field	statistical::verdict::StatisticalProvenance::tests	replaces	fsl-replay	field	statistical::StatisticalProvenance::tests
+baseline	fsl-replay	field	statistical::verdict::StatisticalProvenance::timed_horizon	replaces	fsl-replay	field	statistical::StatisticalProvenance::timed_horizon
+baseline	fsl-replay	field	statistical::verdict::StatisticalVerdict::basis	replaces	fsl-replay	field	statistical::StatisticalVerdict::basis
+baseline	fsl-replay	field	statistical::verdict::StatisticalVerdict::bound	replaces	fsl-replay	field	statistical::StatisticalVerdict::bound
+baseline	fsl-replay	field	statistical::verdict::StatisticalVerdict::decision	replaces	fsl-replay	field	statistical::StatisticalVerdict::decision
+baseline	fsl-replay	field	statistical::verdict::StatisticalVerdict::estimate	replaces	fsl-replay	field	statistical::StatisticalVerdict::estimate
+baseline	fsl-replay	field	statistical::verdict::StatisticalVerdict::interval	replaces	fsl-replay	field	statistical::StatisticalVerdict::interval
+baseline	fsl-replay	field	statistical::verdict::StatisticalVerdict::provenance	replaces	fsl-replay	field	statistical::StatisticalVerdict::provenance
+baseline	fsl-replay	field	statistical::verdict::StatisticalVerdict::quantile	replaces	fsl-replay	field	statistical::StatisticalVerdict::quantile
+baseline	fsl-replay	field	statistical::verdict::StatisticalVerdict::tests	replaces	fsl-replay	field	statistical::StatisticalVerdict::tests
+baseline	fsl-replay	field	statistical::verdict::StatisticalVerdict::witnesses	replaces	fsl-replay	field	statistical::StatisticalVerdict::witnesses
+baseline	fsl-replay	field	statistical::verdict::StatisticalVerdict::witnesses_found	replaces	fsl-replay	field	statistical::StatisticalVerdict::witnesses_found
+baseline	fsl-replay	field	statistical::verdict::TestProvenance::binding	replaces	fsl-replay	field	statistical::TestProvenance::binding
+baseline	fsl-replay	field	statistical::verdict::TestProvenance::binding_wire	replaces	fsl-replay	field	statistical::TestProvenance::binding_wire
+baseline	fsl-replay	field	statistical::verdict::TestProvenance::index	replaces	fsl-replay	field	statistical::TestProvenance::index
+baseline	fsl-replay	field	statistical::verdict::TestProvenance::initial	replaces	fsl-replay	field	statistical::TestProvenance::initial
+baseline	fsl-replay	field	statistical::verdict::TestProvenance::reference	replaces	fsl-replay	field	statistical::TestProvenance::reference
+baseline	fsl-replay	field	statistical::verdict::TestProvenance::traces	replaces	fsl-replay	field	statistical::TestProvenance::traces
+baseline	fsl-replay	field	statistical::verdict::TestResult::binding	replaces	fsl-replay	field	statistical::TestResult::binding
+baseline	fsl-replay	field	statistical::verdict::TestResult::decision	replaces	fsl-replay	field	statistical::TestResult::decision
+baseline	fsl-replay	field	statistical::verdict::TestResult::draws	replaces	fsl-replay	field	statistical::TestResult::draws
+baseline	fsl-replay	field	statistical::verdict::TestResult::estimate	replaces	fsl-replay	field	statistical::TestResult::estimate
+baseline	fsl-replay	field	statistical::verdict::TestResult::index	replaces	fsl-replay	field	statistical::TestResult::index
+baseline	fsl-replay	field	statistical::verdict::TestResult::initial	replaces	fsl-replay	field	statistical::TestResult::initial
+baseline	fsl-replay	field	statistical::verdict::TestResult::interval	replaces	fsl-replay	field	statistical::TestResult::interval
+baseline	fsl-replay	field	statistical::verdict::TestResult::quantile	replaces	fsl-replay	field	statistical::TestResult::quantile
+baseline	fsl-replay	field	statistical::verdict::TestResult::reference	replaces	fsl-replay	field	statistical::TestResult::reference
+baseline	fsl-replay	field	statistical::verdict::TestResult::samples	replaces	fsl-replay	field	statistical::TestResult::samples
+baseline	fsl-replay	field	statistical::verdict::TestResult::undefined	replaces	fsl-replay	field	statistical::TestResult::undefined
+baseline	fsl-replay	field	statistical::verdict::TraceRange::count	replaces	fsl-replay	field	statistical::TraceRange::count
+baseline	fsl-replay	field	statistical::verdict::TraceRange::first	replaces	fsl-replay	field	statistical::TraceRange::first
+baseline	fsl-replay	field	statistical::verdict::TraceRange::step	replaces	fsl-replay	field	statistical::TraceRange::step
 origin	fsl-replay	field	statistical::witness::WitnessReading::end
 baseline	fsl-replay	field	statistical::witness::WitnessReading::end
 origin	fsl-replay	field	statistical::witness::WitnessReading::steps
@@ -41579,7 +41559,6 @@ baseline	fsl-replay	function	spine::bind::admission_evidence
 origin	fsl-replay	function	spine::bind::bind_scalar_operands
 baseline	fsl-replay	function	spine::bind::bind_scalar_operands
 origin	fsl-replay	function	spine::call::default_accounting
-baseline	fsl-replay	function	spine::call::default_accounting
 origin	fsl-replay	function	spine::call::relationship_call_outcome
 baseline	fsl-replay	function	spine::call::relationship_call_outcome
 origin	fsl-replay	function	spine::call::run
@@ -42201,7 +42180,6 @@ baseline	fsl-replay	method	composite::VerifiedShadowReport::terminal_value
 origin	fsl-replay	method	composite::VerifiedShadowResult::terminal_value
 baseline	fsl-replay	method	composite::VerifiedShadowResult::terminal_value
 origin	fsl-replay	method	contract_check::ContractCheckUnsupported::as_str
-baseline	fsl-replay	method	contract_check::ContractCheckUnsupported::as_str
 origin	fsl-replay	method	contract_check::ContractClaim::bound
 baseline	fsl-replay	method	contract_check::ContractClaim::bound
 origin	fsl-replay	method	contract_check::ContractClaim::claim
@@ -42211,7 +42189,6 @@ baseline	fsl-replay	method	contract_check::ContractClaim::refusal
 origin	fsl-replay	method	contract_check::ContractClaim::subject
 baseline	fsl-replay	method	contract_check::ContractClaim::subject
 origin	fsl-replay	method	contract_check::ContractForm::as_str
-baseline	fsl-replay	method	contract_check::ContractForm::as_str
 origin	fsl-replay	method	contract_check::ContractObligation::as_str
 baseline	fsl-replay	method	contract_check::ContractObligation::as_str
 origin	fsl-replay	method	contract_check::ReadDocument::inconclusive_cause
@@ -42307,7 +42284,6 @@ baseline	fsl-replay	method	execute::value_parity::ValueParityReport::terminal_va
 origin	fsl-replay	method	execute::value_parity::ValueParityResult::terminal_value
 baseline	fsl-replay	method	execute::value_parity::ValueParityResult::terminal_value
 origin	fsl-replay	method	hybrid::ClaimHorizon::of
-baseline	fsl-replay	method	hybrid::ClaimHorizon::of
 origin	fsl-replay	method	hybrid::HybridSettlement::from_provider_counterexample
 baseline	fsl-replay	method	hybrid::HybridSettlement::from_provider_counterexample
 origin	fsl-replay	method	hybrid::SolverBudget::from_request
@@ -42325,15 +42301,10 @@ baseline	fsl-replay	method	hybrid::SolverBudget::steps
 origin	fsl-replay	method	hybrid::SolverBudget::time_seconds
 baseline	fsl-replay	method	hybrid::SolverBudget::time_seconds
 origin	fsl-replay	method	hybrid::SolverCoverage::covers
-baseline	fsl-replay	method	hybrid::SolverCoverage::covers
 origin	fsl-replay	method	hybrid::SolverHorizon::seconds
-baseline	fsl-replay	method	hybrid::SolverHorizon::seconds
 origin	fsl-replay	method	hybrid::SolverMethod::as_str
-baseline	fsl-replay	method	hybrid::SolverMethod::as_str
 origin	fsl-replay	method	hybrid::SolverMethod::is_sound_for
-baseline	fsl-replay	method	hybrid::SolverMethod::is_sound_for
 origin	fsl-replay	method	hybrid::SolverOutcome::trace
-baseline	fsl-replay	method	hybrid::SolverOutcome::trace
 origin	fsl-replay	method	hybrid::SolverResult::settle
 baseline	fsl-replay	method	hybrid::SolverResult::settle
 origin	fsl-replay	method	hybrid::SolverResult::settle_certified
@@ -42395,7 +42366,6 @@ baseline	fsl-replay	method	hybrid::provider::HybridPlanSchedule::elapsed
 origin	fsl-replay	method	hybrid::provider::HybridPlanSchedule::to_wire
 baseline	fsl-replay	method	hybrid::provider::HybridPlanSchedule::to_wire
 origin	fsl-replay	method	hybrid_replay::ExactCheck::number
-baseline	fsl-replay	method	hybrid_replay::ExactCheck::number
 origin	fsl-replay	method	hybrid_replay::HybridCounterexample::from_wire
 baseline	fsl-replay	method	hybrid_replay::HybridCounterexample::from_wire
 origin	fsl-replay	method	hybrid_replay::HybridCounterexample::from_wire_with
@@ -42405,7 +42375,6 @@ baseline	fsl-replay	method	hybrid_replay::HybridCounterexample::to_wire
 origin	fsl-replay	method	hybrid_replay::HybridReplayMeter::consumed
 baseline	fsl-replay	method	hybrid_replay::HybridReplayMeter::consumed
 origin	fsl-replay	method	hybrid_replay::StaticCheck::number
-baseline	fsl-replay	method	hybrid_replay::StaticCheck::number
 origin	fsl-replay	method	hybrid_replay::UndefinedCause::spelling
 baseline	fsl-replay	method	hybrid_replay::UndefinedCause::spelling
 origin	fsl-replay	method	hybrid_replay::certificate::Rule::is_proof_rule
@@ -42693,7 +42662,6 @@ baseline	fsl-replay	method	model_check::replay::native_wire::NativeProtocolPrefi
 origin	fsl-replay	method	model_check::replay::native_wire::NativeProtocolPrefixView::wire_value_matches
 baseline	fsl-replay	method	model_check::replay::native_wire::NativeProtocolPrefixView::wire_value_matches
 origin	fsl-replay	method	model_check::settle::CertificateChecker::as_str
-baseline	fsl-replay	method	model_check::settle::CertificateChecker::as_str
 origin	fsl-replay	method	model_check::settle::ModelCheckRecord::into_cancelled_terminal
 baseline	fsl-replay	method	model_check::settle::ModelCheckRecord::into_cancelled_terminal
 origin	fsl-replay	method	model_check::settle::ModelCheckRecord::into_terminal_retaining
@@ -42707,9 +42675,7 @@ baseline	fsl-replay	method	model_check::settle::ModelCheckRecord::try_map_load_b
 origin	fsl-replay	method	model_check::settle::ModelCheckRecord::verdict_cancellation
 baseline	fsl-replay	method	model_check::settle::ModelCheckRecord::verdict_cancellation
 origin	fsl-replay	method	model_check::settle::ResultLabel::as_str
-baseline	fsl-replay	method	model_check::settle::ResultLabel::as_str
 origin	fsl-replay	method	model_check::settle::ResultLabel::category
-baseline	fsl-replay	method	model_check::settle::ResultLabel::category
 origin	fsl-replay	method	model_check::settle::SmtProofSettlement::checker
 baseline	fsl-replay	method	model_check::settle::SmtProofSettlement::checker
 origin	fsl-replay	method	model_check::settle::SmtProofSettlement::cross_check
@@ -43292,6 +43258,7 @@ origin	fsl-replay	method	outcome::counterexample::ProtocolWireStep::transition
 baseline	fsl-replay	method	outcome::counterexample::ProtocolWireStep::transition
 origin	fsl-replay	method	outcome::counterexample::SampledSpelling::new
 baseline	fsl-replay	method	outcome::counterexample::SampledSpelling::new
+baseline	fsl-replay	method	outcome::front_end_values::FenceCheckCause::code	replaces	fsl-replay	method	spine::native_fences::FenceCheckCause::code
 origin	fsl-replay	method	outcome::hint::MissingSelection::as_str
 baseline	fsl-replay	method	outcome::hint::MissingSelection::as_str
 origin	fsl-replay	method	outcome::hint::MissingSelection::of_assembly_cause
@@ -43308,6 +43275,7 @@ origin	fsl-replay	method	outcome::refinement_replay::RefinementReplayOutput::fro
 baseline	fsl-replay	method	outcome::refinement_replay::RefinementReplayOutput::from_settlement
 origin	fsl-replay	method	outcome::refinement_replay::RefinementReplayOutput::validate_shape
 baseline	fsl-replay	method	outcome::refinement_replay::RefinementReplayOutput::validate_shape
+baseline	fsl-replay	method	outcome::spine_stage::SpineStage::as_str	replaces	fsl-replay	method	spine::SpineStage::as_str
 origin	fsl-replay	method	plan_certificate::reader::CheckedPlanReader::fault
 baseline	fsl-replay	method	plan_certificate::reader::CheckedPlanReader::fault
 origin	fsl-replay	method	plan_certificate::reader::CheckedPlanReader::new
@@ -43868,6 +43836,9 @@ origin	fsl-replay	method	proof_result::UnavailabilityCause::from_temporal_outcom
 baseline	fsl-replay	method	proof_result::UnavailabilityCause::from_temporal_outcome
 origin	fsl-replay	method	proof_result::ValueCheckUnsupported::as_str
 baseline	fsl-replay	method	proof_result::ValueCheckUnsupported::as_str
+baseline	fsl-replay	method	proof_result::claim_forms::ClaimForm::as_str	replaces	fsl-replay	method	value_check::ClaimForm::as_str
+baseline	fsl-replay	method	proof_result::claim_forms::ContractCheckUnsupported::as_str	replaces	fsl-replay	method	contract_check::ContractCheckUnsupported::as_str
+baseline	fsl-replay	method	proof_result::claim_forms::ContractForm::as_str	replaces	fsl-replay	method	contract_check::ContractForm::as_str
 origin	fsl-replay	method	proof_result::cross_check::InconclusiveCause::read_cross_check_disagreement
 baseline	fsl-replay	method	proof_result::cross_check::InconclusiveCause::read_cross_check_disagreement
 origin	fsl-replay	method	proof_result::cross_check::RecordedWarningView::equal_using
@@ -43875,9 +43846,7 @@ baseline	fsl-replay	method	proof_result::cross_check::RecordedWarningView::equal
 origin	fsl-replay	method	proof_result::cross_check::RecordedWarningView::is_load_buffering
 baseline	fsl-replay	method	proof_result::cross_check::RecordedWarningView::is_load_buffering
 origin	fsl-replay	method	proof_result::cross_check::SmtCrossCheckTool::from_name
-baseline	fsl-replay	method	proof_result::cross_check::SmtCrossCheckTool::from_name
 origin	fsl-replay	method	proof_result::cross_check::SmtCrossCheckTool::name
-baseline	fsl-replay	method	proof_result::cross_check::SmtCrossCheckTool::name
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check
 baseline	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check_warning
@@ -43886,6 +43855,9 @@ origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::from_smt_set
 baseline	fsl-replay	method	proof_result::cross_check::TerminalRecord::from_smt_settlement
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::with_cross_check
 baseline	fsl-replay	method	proof_result::cross_check::TerminalRecord::with_cross_check
+baseline	fsl-replay	method	proof_result::cross_check_vocabulary::SmtCrossCheckTool::name	replaces	fsl-replay	method	proof_result::cross_check::SmtCrossCheckTool::name
+baseline	fsl-replay	method	proof_result::hybrid_record::ExactCheck::number	replaces	fsl-replay	method	hybrid_replay::ExactCheck::number
+baseline	fsl-replay	method	proof_result::hybrid_record::StaticCheck::number	replaces	fsl-replay	method	hybrid_replay::StaticCheck::number
 origin	fsl-replay	method	proof_result::plugin::TerminalRecord::from_hybrid_plugin_proof
 baseline	fsl-replay	method	proof_result::plugin::TerminalRecord::from_hybrid_plugin_proof
 origin	fsl-replay	method	proof_result::plugin::TerminalRecord::from_plugin_counterexample
@@ -43912,6 +43884,9 @@ origin	fsl-replay	method	proof_result::plugin_replay::PluginReplayRefusal::diagn
 baseline	fsl-replay	method	proof_result::plugin_replay::PluginReplayRefusal::diagnostic
 origin	fsl-replay	method	proof_result::plugin_replay::PluginReplayRefusal::record
 baseline	fsl-replay	method	proof_result::plugin_replay::PluginReplayRefusal::record
+baseline	fsl-replay	method	proof_result::protocol_causes::InconclusiveCause::as_str	replaces	fsl-replay	method	protocol_analysis::InconclusiveCause::as_str
+baseline	fsl-replay	method	proof_result::protocol_causes::UnsupportedSlug::as_str	replaces	fsl-replay	method	protocol_analysis::UnsupportedSlug::as_str
+baseline	fsl-replay	method	proof_result::protocol_causes::UnsupportedSlug::code	replaces	fsl-replay	method	protocol_analysis::UnsupportedSlug::code
 origin	fsl-replay	method	proof_result::read_proof_cap::RetainedProofView::basis
 baseline	fsl-replay	method	proof_result::read_proof_cap::RetainedProofView::basis
 origin	fsl-replay	method	proof_result::read_proof_cap::RetainedProofView::certification
@@ -43924,22 +43899,29 @@ origin	fsl-replay	method	proof_result::read_proof_cap::TerminalValue::cap_certif
 baseline	fsl-replay	method	proof_result::read_proof_cap::TerminalValue::cap_certification_from_bytes
 origin	fsl-replay	method	proof_result::read_proof_cap::TerminalValue::proof_view
 baseline	fsl-replay	method	proof_result::read_proof_cap::TerminalValue::proof_view
+baseline	fsl-replay	method	proof_result::refinement_values::RefinementFailure::position	replaces	fsl-replay	method	refinement::failure::RefinementFailure::position
 origin	fsl-replay	method	proof_result::retention::RetainedUncertifiedProof::basis
 baseline	fsl-replay	method	proof_result::retention::RetainedUncertifiedProof::basis
 origin	fsl-replay	method	proof_result::retention::RetainedUncertifiedProof::certification
 baseline	fsl-replay	method	proof_result::retention::RetainedUncertifiedProof::certification
 origin	fsl-replay	method	proof_result::retention::TerminalValue::try_split_for_retention
 baseline	fsl-replay	method	proof_result::retention::TerminalValue::try_split_for_retention
+baseline	fsl-replay	method	proof_result::solver_basis::ClaimHorizon::of	replaces	fsl-replay	method	hybrid::ClaimHorizon::of
+baseline	fsl-replay	method	proof_result::solver_basis::SolverHorizon::seconds	replaces	fsl-replay	method	hybrid::SolverHorizon::seconds
+baseline	fsl-replay	method	proof_result::solver_basis::SolverMethod::as_str	replaces	fsl-replay	method	hybrid::SolverMethod::as_str
+baseline	fsl-replay	method	proof_result::solver_basis::SolverOutcome::trace	replaces	fsl-replay	method	hybrid::SolverOutcome::trace
 origin	fsl-replay	method	proof_result::tool_failure::ToolFailure::byte_counts
 baseline	fsl-replay	method	proof_result::tool_failure::ToolFailure::byte_counts
 origin	fsl-replay	method	proof_result::tool_failure::ToolFailure::defect
 baseline	fsl-replay	method	proof_result::tool_failure::ToolFailure::defect
 origin	fsl-replay	method	proof_result::tool_failure::ToolFailure::read_cause
 baseline	fsl-replay	method	proof_result::tool_failure::ToolFailure::read_cause
+baseline	fsl-replay	method	proof_result::verdict_label::CertificateChecker::as_str	replaces	fsl-replay	method	model_check::settle::CertificateChecker::as_str
+baseline	fsl-replay	method	proof_result::verdict_label::ResultLabel::as_str	replaces	fsl-replay	method	model_check::settle::ResultLabel::as_str
+baseline	fsl-replay	method	proof_result::verdict_label::ResultLabel::category	replaces	fsl-replay	method	model_check::settle::ResultLabel::category
 origin	fsl-replay	method	proof_result::warning_retention::RecordWarnings::try_split_with_value
 baseline	fsl-replay	method	proof_result::warning_retention::RecordWarnings::try_split_with_value
 origin	fsl-replay	method	protocol_analysis::InconclusiveCause::as_str
-baseline	fsl-replay	method	protocol_analysis::InconclusiveCause::as_str
 origin	fsl-replay	method	protocol_analysis::KeyReadError::cause
 baseline	fsl-replay	method	protocol_analysis::KeyReadError::cause
 origin	fsl-replay	method	protocol_analysis::KeyReadError::code
@@ -43957,9 +43939,7 @@ baseline	fsl-replay	method	protocol_analysis::ProtocolPremises::capacity_not_sta
 origin	fsl-replay	method	protocol_analysis::ProtocolPremises::state_capacities
 baseline	fsl-replay	method	protocol_analysis::ProtocolPremises::state_capacities
 origin	fsl-replay	method	protocol_analysis::UnsupportedSlug::as_str
-baseline	fsl-replay	method	protocol_analysis::UnsupportedSlug::as_str
 origin	fsl-replay	method	protocol_analysis::UnsupportedSlug::code
-baseline	fsl-replay	method	protocol_analysis::UnsupportedSlug::code
 origin	fsl-replay	method	protocol_analysis::arena::Arena::bind
 baseline	fsl-replay	method	protocol_analysis::arena::Arena::bind
 origin	fsl-replay	method	protocol_analysis::arena::Arena::classify
@@ -44163,7 +44143,6 @@ baseline	fsl-replay	method	refinement::failure::ProtocolPathRef::first_transitio
 origin	fsl-replay	method	refinement::failure::ProtocolPathRef::to_trace
 baseline	fsl-replay	method	refinement::failure::ProtocolPathRef::to_trace
 origin	fsl-replay	method	refinement::failure::RefinementFailure::position
-baseline	fsl-replay	method	refinement::failure::RefinementFailure::position
 origin	fsl-replay	method	refinement::failure::Undetermined::cause
 baseline	fsl-replay	method	refinement::failure::Undetermined::cause
 origin	fsl-replay	method	refinement::history::HistoryValues::get
@@ -44667,7 +44646,6 @@ baseline	fsl-replay	method	spine::ImportRefusal::code
 origin	fsl-replay	method	spine::NestedRefusal::into_boxed
 baseline	fsl-replay	method	spine::NestedRefusal::into_boxed
 origin	fsl-replay	method	spine::SpineStage::as_str
-baseline	fsl-replay	method	spine::SpineStage::as_str
 origin	fsl-replay	method	spine::UnitListRefusal::cause
 baseline	fsl-replay	method	spine::UnitListRefusal::cause
 origin	fsl-replay	method	spine::UnitListRefusal::code
@@ -44953,9 +44931,7 @@ baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::static_subject
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::temporal_binding_rows
 baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::temporal_binding_rows
 origin	fsl-replay	method	spine::lifecycle::PackageEmissionLimits::emit
-baseline	fsl-replay	method	spine::lifecycle::PackageEmissionLimits::emit
 origin	fsl-replay	method	spine::lifecycle::PackageEmissionLimits::with_output_bytes
-baseline	fsl-replay	method	spine::lifecycle::PackageEmissionLimits::with_output_bytes
 origin	fsl-replay	method	spine::lifecycle::ParsedUnitSource::protocol_results
 baseline	fsl-replay	method	spine::lifecycle::ParsedUnitSource::protocol_results
 origin	fsl-replay	method	spine::lifecycle::ParsedUnitSource::source
@@ -44995,7 +44971,6 @@ baseline	fsl-replay	method	spine::lifecycle::TypeRequirement::span
 origin	fsl-replay	method	spine::lifecycle::UnitCheckOptions::new
 baseline	fsl-replay	method	spine::lifecycle::UnitCheckOptions::new
 origin	fsl-replay	method	spine::native_fences::FenceCheckCause::code
-baseline	fsl-replay	method	spine::native_fences::FenceCheckCause::code
 origin	fsl-replay	method	spine::native_result::ClauseRunRecord::admission_usage
 baseline	fsl-replay	method	spine::native_result::ClauseRunRecord::admission_usage
 origin	fsl-replay	method	spine::native_result::ClauseRunRecord::axes
@@ -45207,15 +45182,13 @@ baseline	fsl-replay	method	spine::subject::StaticSubject::sources
 origin	fsl-replay	method	statistical::ClaimForm::admits
 baseline	fsl-replay	method	statistical::ClaimForm::admits
 origin	fsl-replay	method	statistical::IdleTailReason::as_str
-baseline	fsl-replay	method	statistical::IdleTailReason::as_str
 origin	fsl-replay	method	statistical::StatisticalConfidence::alpha
-baseline	fsl-replay	method	statistical::StatisticalConfidence::alpha
 origin	fsl-replay	method	statistical::StatisticalConfidence::beta
-baseline	fsl-replay	method	statistical::StatisticalConfidence::beta
 origin	fsl-replay	method	statistical::StatisticalMethod::coverage
-baseline	fsl-replay	method	statistical::StatisticalMethod::coverage
 origin	fsl-replay	method	statistical::claim::ClaimForm::bound_type
 baseline	fsl-replay	method	statistical::claim::ClaimForm::bound_type
+baseline	fsl-replay	method	statistical::claim::IdleTailReason::as_str	replaces	fsl-replay	method	statistical::IdleTailReason::as_str
+baseline	fsl-replay	method	statistical::claim::StatisticalMethod::coverage	replaces	fsl-replay	method	statistical::StatisticalMethod::coverage
 origin	fsl-replay	method	statistical::result_reader::StatisticalVerdictRead::bound
 baseline	fsl-replay	method	statistical::result_reader::StatisticalVerdictRead::bound
 origin	fsl-replay	method	statistical::result_reader::StatisticalVerdictRead::decision
@@ -45232,6 +45205,8 @@ origin	fsl-replay	method	statistical::settle::StatisticalRecord::measured
 baseline	fsl-replay	method	statistical::settle::StatisticalRecord::measured
 origin	fsl-replay	method	statistical::settle::UnsettledRefusal::allocation
 baseline	fsl-replay	method	statistical::settle::UnsettledRefusal::allocation
+baseline	fsl-replay	method	statistical::verdict::StatisticalConfidence::alpha	replaces	fsl-replay	method	statistical::StatisticalConfidence::alpha
+baseline	fsl-replay	method	statistical::verdict::StatisticalConfidence::beta	replaces	fsl-replay	method	statistical::StatisticalConfidence::beta
 origin	fsl-replay	method	statistical::witness::SampledWitness::counterexample
 baseline	fsl-replay	method	statistical::witness::SampledWitness::counterexample
 origin	fsl-replay	method	statistical::witness::SampledWitnessRefusal::catalog_code
@@ -45279,7 +45254,6 @@ baseline	fsl-replay	method	target::TargetMember::name
 origin	fsl-replay	method	target::TargetMember::pointer
 baseline	fsl-replay	method	target::TargetMember::pointer
 origin	fsl-replay	method	value_check::ClaimForm::as_str
-baseline	fsl-replay	method	value_check::ClaimForm::as_str
 origin	fsl-replay	method	value_check::ReproducedViolation::assignment
 baseline	fsl-replay	method	value_check::ReproducedViolation::assignment
 origin	fsl-replay	method	value_check::ReproducedViolation::package_wire
@@ -50047,7 +50021,6 @@ baseline	fsl-replay	reexport	SolverBudget::steps
 origin	fsl-replay	reexport	SolverBudget::time_seconds
 baseline	fsl-replay	reexport	SolverBudget::time_seconds
 origin	fsl-replay	reexport	SolverCoverage::covers
-baseline	fsl-replay	reexport	SolverCoverage::covers
 origin	fsl-replay	reexport	SolverHorizon::seconds
 baseline	fsl-replay	reexport	SolverHorizon::seconds
 origin	fsl-replay	reexport	SolverMethod::DeltaComplete
@@ -50057,7 +50030,6 @@ baseline	fsl-replay	reexport	SolverMethod::FlowpipeUnrounded
 origin	fsl-replay	reexport	SolverMethod::as_str
 baseline	fsl-replay	reexport	SolverMethod::as_str
 origin	fsl-replay	reexport	SolverMethod::is_sound_for
-baseline	fsl-replay	reexport	SolverMethod::is_sound_for
 origin	fsl-replay	reexport	SolverOutcome::DeltaSat
 baseline	fsl-replay	reexport	SolverOutcome::DeltaSat
 origin	fsl-replay	reexport	SolverOutcome::EnclosureMeetsUnsafe
@@ -50099,25 +50071,15 @@ baseline	fsl-replay	reexport	SpillStorageFailure::store
 origin	fsl-replay	reexport	SpineLimits
 baseline	fsl-replay	reexport	SpineLimits
 origin	fsl-replay	reexport	SpineLimits::assembly
-baseline	fsl-replay	reexport	SpineLimits::assembly
 origin	fsl-replay	reexport	SpineLimits::checking
-baseline	fsl-replay	reexport	SpineLimits::checking
 origin	fsl-replay	reexport	SpineLimits::dependencies
-baseline	fsl-replay	reexport	SpineLimits::dependencies
 origin	fsl-replay	reexport	SpineLimits::evidence
-baseline	fsl-replay	reexport	SpineLimits::evidence
 origin	fsl-replay	reexport	SpineLimits::export
-baseline	fsl-replay	reexport	SpineLimits::export
 origin	fsl-replay	reexport	SpineLimits::imports
-baseline	fsl-replay	reexport	SpineLimits::imports
 origin	fsl-replay	reexport	SpineLimits::model
-baseline	fsl-replay	reexport	SpineLimits::model
 origin	fsl-replay	reexport	SpineLimits::package
-baseline	fsl-replay	reexport	SpineLimits::package
 origin	fsl-replay	reexport	SpineLimits::progress
-baseline	fsl-replay	reexport	SpineLimits::progress
 origin	fsl-replay	reexport	SpineLimits::source
-baseline	fsl-replay	reexport	SpineLimits::source
 origin	fsl-replay	reexport	StageLimitNameRefusal
 baseline	fsl-replay	reexport	StageLimitNameRefusal
 origin	fsl-replay	reexport	StageLimitNameRefusal::name
@@ -51353,15 +51315,12 @@ baseline	fsl-replay	reexport	certificate::task_product::TaskLiveJob
 origin	fsl-replay	reexport	certificate::task_product::TaskPendingBudgetChange
 baseline	fsl-replay	reexport	certificate::task_product::TaskPendingBudgetChange
 origin	fsl-replay	reexport	certificate::task_product::TaskProductKeyRefusal
-baseline	fsl-replay	reexport	certificate::task_product::TaskProductKeyRefusal
 origin	fsl-replay	reexport	certificate::task_product::TaskProductReferenceError
-baseline	fsl-replay	reexport	certificate::task_product::TaskProductReferenceError
 origin	fsl-replay	reexport	certificate::task_product::TaskProductShapeReason
 baseline	fsl-replay	reexport	certificate::task_product::TaskProductShapeReason
 origin	fsl-replay	reexport	certificate::task_product::TaskProductShapeRefusal
 baseline	fsl-replay	reexport	certificate::task_product::TaskProductShapeRefusal
 origin	fsl-replay	reexport	certificate::task_product::TaskProductWireError
-baseline	fsl-replay	reexport	certificate::task_product::TaskProductWireError
 origin	fsl-replay	reexport	certificate::task_product::TaskSchedulerControl
 baseline	fsl-replay	reexport	certificate::task_product::TaskSchedulerControl
 origin	fsl-replay	reexport	certificate::zone_certificate::EdgeEffect
@@ -51383,9 +51342,7 @@ baseline	fsl-replay	reexport	certificate::zone_certificate::TaskReplayResourceRe
 origin	fsl-replay	reexport	certificate::zone_certificate::TaskReplayResources
 baseline	fsl-replay	reexport	certificate::zone_certificate::TaskReplayResources
 origin	fsl-replay	reexport	certificate::zone_certificate::ZoneCertificateReferenceError
-baseline	fsl-replay	reexport	certificate::zone_certificate::ZoneCertificateReferenceError
 origin	fsl-replay	reexport	certificate::zone_certificate::ZoneCertificateWireError
-baseline	fsl-replay	reexport	certificate::zone_certificate::ZoneCertificateWireError
 origin	fsl-replay	reexport	certificate::zone_certificate::task_check::TaskReplayResourceRefusal
 baseline	fsl-replay	reexport	certificate::zone_certificate::task_check::TaskReplayResourceRefusal
 origin	fsl-replay	reexport	certificate::zone_certificate::task_check::TaskReplayResources
@@ -52237,7 +52194,6 @@ baseline	fsl-replay	reexport	probability_certificate::document::ResetLongRunScop
 origin	fsl-replay	reexport	probability_certificate::document::ResetLongRunSide
 baseline	fsl-replay	reexport	probability_certificate::document::ResetLongRunSide
 origin	fsl-replay	reexport	probability_certificate::document::SubsystemBoundKind
-baseline	fsl-replay	reexport	probability_certificate::document::SubsystemBoundKind
 origin	fsl-replay	reexport	probability_certificate::document::ValueBoundsMeasureCertificate
 baseline	fsl-replay	reexport	probability_certificate::document::ValueBoundsMeasureCertificate
 origin	fsl-replay	reexport	probability_certificate::document::ValueBoundsPolicyHint
@@ -52465,15 +52421,11 @@ baseline	fsl-replay	reexport	probability_certificate::witness::ProbabilityUndefi
 origin	fsl-replay	reexport	project_native_protocol_node_text
 baseline	fsl-replay	reexport	project_native_protocol_node_text
 origin	fsl-replay	reexport	proof_result::CrossCheck
-baseline	fsl-replay	reexport	proof_result::CrossCheck
 origin	fsl-replay	reexport	proof_result::CrossCheckRefusal
-baseline	fsl-replay	reexport	proof_result::CrossCheckRefusal
 origin	fsl-replay	reexport	proof_result::CrossCheckRefused
 baseline	fsl-replay	reexport	proof_result::CrossCheckRefused
 origin	fsl-replay	reexport	proof_result::CrossCheckRun
-baseline	fsl-replay	reexport	proof_result::CrossCheckRun
 origin	fsl-replay	reexport	proof_result::CrossCheckVerdict
-baseline	fsl-replay	reexport	proof_result::CrossCheckVerdict
 origin	fsl-replay	reexport	proof_result::FslOnlyCause
 baseline	fsl-replay	reexport	proof_result::FslOnlyCause
 origin	fsl-replay	reexport	proof_result::PluginInconclusiveRefused
@@ -52497,7 +52449,6 @@ baseline	fsl-replay	reexport	proof_result::RetainedUncertifiedProof
 origin	fsl-replay	reexport	proof_result::RetainedWarningSource
 baseline	fsl-replay	reexport	proof_result::RetainedWarningSource
 origin	fsl-replay	reexport	proof_result::SmtCrossCheckTool
-baseline	fsl-replay	reexport	proof_result::SmtCrossCheckTool
 origin	fsl-replay	reexport	proof_result::ToolFailure
 baseline	fsl-replay	reexport	proof_result::ToolFailure
 origin	fsl-replay	reexport	proof_result::ValueFault
@@ -52608,6 +52559,9 @@ origin	fsl-replay	reexport	reference_codec::ReferenceOutputError
 baseline	fsl-replay	reexport	reference_codec::ReferenceOutputError
 origin	fsl-replay	reexport	reference_codec::ReferenceOutputKind
 baseline	fsl-replay	reexport	reference_codec::ReferenceOutputKind
+baseline	fsl-replay	reexport	reference_codec::TaskProductReferenceError	replaces	fsl-replay	reexport	certificate::task_product::TaskProductReferenceError
+baseline	fsl-replay	reexport	reference_codec::ZoneCertificateReferenceError	replaces	fsl-replay	reexport	certificate::zone_certificate::ZoneCertificateReferenceError
+baseline	fsl-replay	reexport	reference_codec::ZoneCertificateWireError	replaces	fsl-replay	reexport	certificate::zone_certificate::ZoneCertificateWireError
 origin	fsl-replay	reexport	reference_codec::with_model_output_context
 baseline	fsl-replay	reexport	reference_codec::with_model_output_context
 origin	fsl-replay	reexport	refinement::AbstractClass
@@ -53382,6 +53336,10 @@ origin	fsl-replay	reexport	spine::SourceLocus
 baseline	fsl-replay	reexport	spine::SourceLocus
 origin	fsl-replay	reexport	spine::SourceRef
 baseline	fsl-replay	reexport	spine::SourceRef
+baseline	fsl-replay	reexport	spine::SpineLimits::assembly	replaces	fsl-replay	reexport	SpineLimits::assembly
+baseline	fsl-replay	reexport	spine::SpineLimits::dependencies	replaces	fsl-replay	reexport	SpineLimits::dependencies
+baseline	fsl-replay	reexport	spine::SpineLimits::evidence	replaces	fsl-replay	reexport	SpineLimits::evidence
+baseline	fsl-replay	reexport	spine::SpineLimits::export	replaces	fsl-replay	reexport	SpineLimits::export
 origin	fsl-replay	reexport	spine::StampInterval
 baseline	fsl-replay	reexport	spine::StampInterval
 origin	fsl-replay	reexport	spine::StaticSubject
@@ -53721,9 +53679,7 @@ baseline	fsl-replay	reexport	spine::native_result::Located
 origin	fsl-replay	reexport	spine::native_result::ModelBindingRead
 baseline	fsl-replay	reexport	spine::native_result::ModelBindingRead
 origin	fsl-replay	reexport	spine::native_result::ModelStepRead
-baseline	fsl-replay	reexport	spine::native_result::ModelStepRead
 origin	fsl-replay	reexport	spine::native_result::ModelTransitionRead
-baseline	fsl-replay	reexport	spine::native_result::ModelTransitionRead
 origin	fsl-replay	reexport	spine::native_result::OperationClause
 baseline	fsl-replay	reexport	spine::native_result::OperationClause
 origin	fsl-replay	reexport	spine::native_result::ProgressValueRead
@@ -53753,7 +53709,6 @@ baseline	fsl-replay	reexport	spine::native_result::RunSpan
 origin	fsl-replay	reexport	spine::native_result::SourceRef
 baseline	fsl-replay	reexport	spine::native_result::SourceRef
 origin	fsl-replay	reexport	spine::native_result::StepTag
-baseline	fsl-replay	reexport	spine::native_result::StepTag
 origin	fsl-replay	reexport	spine::native_result::TemporalRecord
 baseline	fsl-replay	reexport	spine::native_result::TemporalRecord
 origin	fsl-replay	reexport	spine::native_result::UndefinedLocusRead
@@ -53767,11 +53722,8 @@ baseline	fsl-replay	reexport	spine::native_result::read_route_result
 origin	fsl-replay	reexport	spine::native_result::temporal::ModelBindingRead
 baseline	fsl-replay	reexport	spine::native_result::temporal::ModelBindingRead
 origin	fsl-replay	reexport	spine::native_result::temporal::ModelStepRead
-baseline	fsl-replay	reexport	spine::native_result::temporal::ModelStepRead
 origin	fsl-replay	reexport	spine::native_result::temporal::ModelTransitionRead
-baseline	fsl-replay	reexport	spine::native_result::temporal::ModelTransitionRead
 origin	fsl-replay	reexport	spine::native_result::temporal::StepTag
-baseline	fsl-replay	reexport	spine::native_result::temporal::StepTag
 origin	fsl-replay	reexport	spine::native_result::wire::DocumentObject
 baseline	fsl-replay	reexport	spine::native_result::wire::DocumentObject
 origin	fsl-replay	reexport	spine::native_result::wire::ExtractionBinding
@@ -54041,7 +53993,6 @@ baseline	fsl-replay	struct	certificate::task_product::key::TaskSchedulerControl
 origin	fsl-replay	struct	certificate::task_product::wire::TaskProductShapeRefusal
 baseline	fsl-replay	struct	certificate::task_product::wire::TaskProductShapeRefusal
 origin	fsl-replay	struct	certificate::task_product::wire::TaskProductWireError
-baseline	fsl-replay	struct	certificate::task_product::wire::TaskProductWireError
 origin	fsl-replay	struct	certificate::zone::DiagonalPredicate
 baseline	fsl-replay	struct	certificate::zone::DiagonalPredicate
 origin	fsl-replay	struct	certificate::zone_certificate::RefinementIdentity
@@ -54095,7 +54046,6 @@ baseline	fsl-replay	struct	execute::state_clause::StateClauseReplayResult
 origin	fsl-replay	struct	execute::value_parity::ValueParityReport
 baseline	fsl-replay	struct	execute::value_parity::ValueParityReport
 origin	fsl-replay	struct	hybrid::NegativeHorizon
-baseline	fsl-replay	struct	hybrid::NegativeHorizon
 origin	fsl-replay	struct	hybrid::process_request::AdmittedHybridProcessItem
 baseline	fsl-replay	struct	hybrid::process_request::AdmittedHybridProcessItem
 origin	fsl-replay	struct	hybrid::process_request::AdmittedHybridProcessRequest
@@ -54129,7 +54079,6 @@ baseline	fsl-replay	struct	hybrid::provider::OptionRefusal
 origin	fsl-replay	struct	hybrid::provider::UnsupportedConstruct
 baseline	fsl-replay	struct	hybrid::provider::UnsupportedConstruct
 origin	fsl-replay	struct	hybrid_replay::ReplayRecord
-baseline	fsl-replay	struct	hybrid_replay::ReplayRecord
 origin	fsl-replay	struct	hybrid_replay::UndefinedInstant
 baseline	fsl-replay	struct	hybrid_replay::UndefinedInstant
 origin	fsl-replay	struct	hybrid_replay::UndefinedPackage
@@ -54180,6 +54129,8 @@ origin	fsl-replay	struct	limits::EngineLimits
 baseline	fsl-replay	struct	limits::EngineLimits
 origin	fsl-replay	struct	limits::WorkerCounts
 baseline	fsl-replay	struct	limits::WorkerCounts
+baseline	fsl-replay	struct	limits::spine_limits::DependencyLimits	replaces	fsl-replay	struct	spine::DependencyLimits
+baseline	fsl-replay	struct	limits::spine_limits::ProgressLimits	replaces	fsl-replay	struct	spine::ProgressLimits
 origin	fsl-replay	struct	model_check::counterexample::ModelClauseCounterexample
 baseline	fsl-replay	struct	model_check::counterexample::ModelClauseCounterexample
 origin	fsl-replay	struct	model_check::counterexample::ObservedTemporalCounterexample
@@ -54308,6 +54259,7 @@ origin	fsl-replay	struct	outcome::counterexample::SampledSpelling
 baseline	fsl-replay	struct	outcome::counterexample::SampledSpelling
 origin	fsl-replay	struct	outcome::counterexample::TaskProductCounterexampleDocument
 baseline	fsl-replay	struct	outcome::counterexample::TaskProductCounterexampleDocument
+baseline	fsl-replay	struct	outcome::front_end_values::ParseReport	replaces	fsl-replay	struct	spine::lifecycle::ParseReport
 origin	fsl-replay	struct	outcome::recording::ConformanceInstanceRecoveryOutput
 baseline	fsl-replay	struct	outcome::recording::ConformanceInstanceRecoveryOutput
 origin	fsl-replay	struct	outcome::refinement_replay::RefinementReplayTarget
@@ -54447,7 +54399,6 @@ baseline	fsl-replay	struct	probability_certificate::ProbabilityValueFreeAcceptan
 origin	fsl-replay	struct	probability_certificate::document::ProbabilityCertificateDocument
 baseline	fsl-replay	struct	probability_certificate::document::ProbabilityCertificateDocument
 origin	fsl-replay	struct	probability_certificate::document::ProbabilityDocumentIoLimits
-baseline	fsl-replay	struct	probability_certificate::document::ProbabilityDocumentIoLimits
 origin	fsl-replay	struct	probability_certificate::document::ProbabilityDocumentLimits
 baseline	fsl-replay	struct	probability_certificate::document::ProbabilityDocumentLimits
 origin	fsl-replay	struct	probability_certificate::document::ProbabilityDocumentWireLocus
@@ -54564,10 +54515,11 @@ origin	fsl-replay	struct	proof_result::TerminalRecordParts
 baseline	fsl-replay	struct	proof_result::TerminalRecordParts
 origin	fsl-replay	struct	proof_result::WeakAccessFailure
 baseline	fsl-replay	struct	proof_result::WeakAccessFailure
+baseline	fsl-replay	struct	proof_result::certificate_refusals::TaskProductWireError	replaces	fsl-replay	struct	certificate::task_product::wire::TaskProductWireError
 origin	fsl-replay	struct	proof_result::cross_check::CrossCheck
-baseline	fsl-replay	struct	proof_result::cross_check::CrossCheck
 origin	fsl-replay	struct	proof_result::cross_check::CrossCheckRefused
 baseline	fsl-replay	struct	proof_result::cross_check::CrossCheckRefused
+baseline	fsl-replay	struct	proof_result::hybrid_record::ReplayRecord	replaces	fsl-replay	struct	hybrid_replay::ReplayRecord
 origin	fsl-replay	struct	proof_result::plugin_refusal::PluginInconclusiveRefused
 baseline	fsl-replay	struct	proof_result::plugin_refusal::PluginInconclusiveRefused
 origin	fsl-replay	struct	proof_result::plugin_replay::PluginReplayContext
@@ -54576,6 +54528,7 @@ origin	fsl-replay	struct	proof_result::read_proof_cap::RetainedProofView
 baseline	fsl-replay	struct	proof_result::read_proof_cap::RetainedProofView
 origin	fsl-replay	struct	proof_result::retention::RetainedUncertifiedProof
 baseline	fsl-replay	struct	proof_result::retention::RetainedUncertifiedProof
+baseline	fsl-replay	struct	proof_result::solver_basis::NegativeHorizon	replaces	fsl-replay	struct	hybrid::NegativeHorizon
 origin	fsl-replay	struct	proof_result::warning_retention::RecordWarnings
 baseline	fsl-replay	struct	proof_result::warning_retention::RecordWarnings
 origin	fsl-replay	struct	proof_result::warning_retention::RetainedLoadBufferingWarning
@@ -54663,9 +54616,7 @@ baseline	fsl-replay	struct	refinement::failure::AssumptionIdentity
 origin	fsl-replay	struct	refinement::failure::CandidateStep
 baseline	fsl-replay	struct	refinement::failure::CandidateStep
 origin	fsl-replay	struct	refinement::failure::ObservationField
-baseline	fsl-replay	struct	refinement::failure::ObservationField
 origin	fsl-replay	struct	refinement::failure::ObservationLabel
-baseline	fsl-replay	struct	refinement::failure::ObservationLabel
 origin	fsl-replay	struct	refinement::failure::PairedAssumptionPath
 baseline	fsl-replay	struct	refinement::failure::PairedAssumptionPath
 origin	fsl-replay	struct	refinement::failure::PairedAssumptionStep
@@ -54697,7 +54648,6 @@ baseline	fsl-replay	struct	refinement::map::MappedState
 origin	fsl-replay	struct	refinement::map::MappingUndetermined
 baseline	fsl-replay	struct	refinement::map::MappingUndetermined
 origin	fsl-replay	struct	refinement::map::ObjectKey
-baseline	fsl-replay	struct	refinement::map::ObjectKey
 origin	fsl-replay	struct	refinement::outcome::RefinementOutcome
 baseline	fsl-replay	struct	refinement::outcome::RefinementOutcome
 origin	fsl-replay	struct	refinement::package::Expression
@@ -54818,6 +54768,7 @@ origin	fsl-replay	struct	shared_wire::graph_evidence::ModelPathDocument
 baseline	fsl-replay	struct	shared_wire::graph_evidence::ModelPathDocument
 origin	fsl-replay	struct	shared_wire::located_reason::LocatedReason
 baseline	fsl-replay	struct	shared_wire::located_reason::LocatedReason
+baseline	fsl-replay	struct	shared_wire::model_step::ModelStepRead	replaces	fsl-replay	struct	spine::native_result::temporal::model_read::ModelStepRead
 origin	fsl-replay	struct	shared_wire::rational::RationalObject
 baseline	fsl-replay	struct	shared_wire::rational::RationalObject
 origin	fsl-replay	struct	shared_wire::state::StateLocus
@@ -54827,11 +54778,9 @@ baseline	fsl-replay	struct	shared_wire::transition::TransitionIdentity
 origin	fsl-replay	struct	spine::CheckRefusals
 baseline	fsl-replay	struct	spine::CheckRefusals
 origin	fsl-replay	struct	spine::DependencyLimits
-baseline	fsl-replay	struct	spine::DependencyLimits
 origin	fsl-replay	struct	spine::LocatedCheckRefusal
 baseline	fsl-replay	struct	spine::LocatedCheckRefusal
 origin	fsl-replay	struct	spine::ProgressLimits
-baseline	fsl-replay	struct	spine::ProgressLimits
 origin	fsl-replay	struct	spine::bind::BoundOperand
 baseline	fsl-replay	struct	spine::bind::BoundOperand
 origin	fsl-replay	struct	spine::bind::BoundScalarOperands
@@ -55011,9 +54960,7 @@ baseline	fsl-replay	struct	spine::lifecycle::EmittedUnit
 origin	fsl-replay	struct	spine::lifecycle::FrontEndFailurePayload
 baseline	fsl-replay	struct	spine::lifecycle::FrontEndFailurePayload
 origin	fsl-replay	struct	spine::lifecycle::PackageEmissionLimits
-baseline	fsl-replay	struct	spine::lifecycle::PackageEmissionLimits
 origin	fsl-replay	struct	spine::lifecycle::ParseReport
-baseline	fsl-replay	struct	spine::lifecycle::ParseReport
 origin	fsl-replay	struct	spine::lifecycle::ParseRequest
 baseline	fsl-replay	struct	spine::lifecycle::ParseRequest
 origin	fsl-replay	struct	spine::lifecycle::ParsedUnitSource
@@ -55069,7 +55016,6 @@ baseline	fsl-replay	struct	spine::native_result::temporal::FairnessRead
 origin	fsl-replay	struct	spine::native_result::temporal::model_read::ModelBindingRead
 baseline	fsl-replay	struct	spine::native_result::temporal::model_read::ModelBindingRead
 origin	fsl-replay	struct	spine::native_result::temporal::model_read::ModelStepRead
-baseline	fsl-replay	struct	spine::native_result::temporal::model_read::ModelStepRead
 origin	fsl-replay	struct	spine::native_result::wire::CallLocation
 baseline	fsl-replay	struct	spine::native_result::wire::CallLocation
 origin	fsl-replay	struct	spine::native_result::wire::CallLocusRecord
@@ -55897,19 +55843,12 @@ baseline	fsl-replay	variant	certificate::product::ProductClosureRefusal::FamilyI
 origin	fsl-replay	variant	certificate::product::ProductClosureRefusal::Stopped
 baseline	fsl-replay	variant	certificate::product::ProductClosureRefusal::Stopped
 origin	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Accounting
-baseline	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Accounting
 origin	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Allocation
-baseline	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Allocation
 origin	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::CancellationHandle
-baseline	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::CancellationHandle
 origin	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Cancelled
-baseline	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Cancelled
 origin	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Fault
-baseline	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Fault
 origin	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Identity
-baseline	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Identity
 origin	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::SizeOverflow
-baseline	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::SizeOverflow
 origin	fsl-replay	variant	certificate::simulation::EvaluationOutcome::Incomplete
 baseline	fsl-replay	variant	certificate::simulation::EvaluationOutcome::Incomplete
 origin	fsl-replay	variant	certificate::simulation::EvaluationOutcome::Refused
@@ -55967,27 +55906,16 @@ baseline	fsl-replay	variant	certificate::task_product::key::TaskJobPhase::Ready
 origin	fsl-replay	variant	certificate::task_product::key::TaskJobPhase::Running
 baseline	fsl-replay	variant	certificate::task_product::key::TaskJobPhase::Running
 origin	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::DanglingChange
-baseline	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::DanglingChange
 origin	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::DuplicateChange
-baseline	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::DuplicateChange
 origin	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::MultipleRunning
-baseline	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::MultipleRunning
 origin	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::QueueMismatch
-baseline	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::QueueMismatch
 origin	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::RankNotDense
-baseline	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::RankNotDense
 origin	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::SlotShared
-baseline	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::SlotShared
 origin	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::Transition
-baseline	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::Transition
 origin	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::UnknownTask
-baseline	fsl-replay	variant	certificate::task_product::key::TaskProductKeyRefusal::UnknownTask
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Reference
-baseline	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Reference
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Shape
-baseline	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Shape
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Wire
-baseline	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Wire
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::Inconsistent
 baseline	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::Inconsistent
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::Missing
@@ -56117,19 +56045,12 @@ baseline	fsl-replay	variant	certificate::zone_certificate::task_check::QuotientS
 origin	fsl-replay	variant	certificate::zone_certificate::task_check::QuotientStop::Work
 baseline	fsl-replay	variant	certificate::zone_certificate::task_check::QuotientStop::Work
 origin	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::Reference
-baseline	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::Reference
 origin	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::TaskProduct
-baseline	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::TaskProduct
 origin	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::Wire
-baseline	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::Wire
 origin	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Shape
-baseline	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Shape
 origin	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Transition
-baseline	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Transition
 origin	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Unspelled
-baseline	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Unspelled
 origin	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Unsupported
-baseline	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Unsupported
 origin	fsl-replay	variant	clause_evaluation::ClauseEvaluation::Completed
 baseline	fsl-replay	variant	clause_evaluation::ClauseEvaluation::Completed
 origin	fsl-replay	variant	clause_evaluation::ClauseEvaluation::Incomplete
@@ -56529,19 +56450,12 @@ baseline	fsl-replay	variant	hybrid::BudgetRefusal::OutOfDomain
 origin	fsl-replay	variant	hybrid::BudgetRefusal::UnknownMember
 baseline	fsl-replay	variant	hybrid::BudgetRefusal::UnknownMember
 origin	fsl-replay	variant	hybrid::ClaimHorizon::ModelSteps
-baseline	fsl-replay	variant	hybrid::ClaimHorizon::ModelSteps
 origin	fsl-replay	variant	hybrid::ClaimHorizon::ModelTime
-baseline	fsl-replay	variant	hybrid::ClaimHorizon::ModelTime
 origin	fsl-replay	variant	hybrid::SolverMethod::DeltaComplete
-baseline	fsl-replay	variant	hybrid::SolverMethod::DeltaComplete
 origin	fsl-replay	variant	hybrid::SolverMethod::FlowpipeUnrounded
-baseline	fsl-replay	variant	hybrid::SolverMethod::FlowpipeUnrounded
 origin	fsl-replay	variant	hybrid::SolverOutcome::DeltaSat
-baseline	fsl-replay	variant	hybrid::SolverOutcome::DeltaSat
 origin	fsl-replay	variant	hybrid::SolverOutcome::EnclosureMeetsUnsafe
-baseline	fsl-replay	variant	hybrid::SolverOutcome::EnclosureMeetsUnsafe
 origin	fsl-replay	variant	hybrid::SolverOutcome::Unsat
-baseline	fsl-replay	variant	hybrid::SolverOutcome::Unsat
 origin	fsl-replay	variant	hybrid::process_request::HybridProcessRequestRefusal::Budget
 baseline	fsl-replay	variant	hybrid::process_request::HybridProcessRequestRefusal::Budget
 origin	fsl-replay	variant	hybrid::process_request::HybridProcessRequestRefusal::ClaimMismatch
@@ -56581,19 +56495,13 @@ baseline	fsl-replay	variant	hybrid::provider::HybridVerdict::Solved
 origin	fsl-replay	variant	hybrid::provider::HybridVerdict::Unsupported
 baseline	fsl-replay	variant	hybrid::provider::HybridVerdict::Unsupported
 origin	fsl-replay	variant	hybrid_replay::ExactCheck::Dwell
-baseline	fsl-replay	variant	hybrid_replay::ExactCheck::Dwell
 origin	fsl-replay	variant	hybrid_replay::ExactCheck::Initial
-baseline	fsl-replay	variant	hybrid_replay::ExactCheck::Initial
 origin	fsl-replay	variant	hybrid_replay::ExactCheck::Jump
-baseline	fsl-replay	variant	hybrid_replay::ExactCheck::Jump
 origin	fsl-replay	variant	hybrid_replay::ExactCheck::Loop
-baseline	fsl-replay	variant	hybrid_replay::ExactCheck::Loop
 origin	fsl-replay	variant	hybrid_replay::ExactGap::RecursiveCall
 baseline	fsl-replay	variant	hybrid_replay::ExactGap::RecursiveCall
 origin	fsl-replay	variant	hybrid_replay::ExactRecord::NotExact
-baseline	fsl-replay	variant	hybrid_replay::ExactRecord::NotExact
 origin	fsl-replay	variant	hybrid_replay::ExactRecord::NotReproduced
-baseline	fsl-replay	variant	hybrid_replay::ExactRecord::NotReproduced
 origin	fsl-replay	variant	hybrid_replay::ExactReplay::NotExact
 baseline	fsl-replay	variant	hybrid_replay::ExactReplay::NotExact
 origin	fsl-replay	variant	hybrid_replay::ExpressionSite::Activation
@@ -56603,21 +56511,13 @@ baseline	fsl-replay	variant	hybrid_replay::ExpressionSite::Capture
 origin	fsl-replay	variant	hybrid_replay::ExpressionSite::ClaimAtom
 baseline	fsl-replay	variant	hybrid_replay::ExpressionSite::ClaimAtom
 origin	fsl-replay	variant	hybrid_replay::StaticCheck::End
-baseline	fsl-replay	variant	hybrid_replay::StaticCheck::End
 origin	fsl-replay	variant	hybrid_replay::StaticCheck::Initial
-baseline	fsl-replay	variant	hybrid_replay::StaticCheck::Initial
 origin	fsl-replay	variant	hybrid_replay::StaticCheck::Invariant
-baseline	fsl-replay	variant	hybrid_replay::StaticCheck::Invariant
 origin	fsl-replay	variant	hybrid_replay::StaticCheck::Jump
-baseline	fsl-replay	variant	hybrid_replay::StaticCheck::Jump
 origin	fsl-replay	variant	hybrid_replay::StaticCheck::Loop
-baseline	fsl-replay	variant	hybrid_replay::StaticCheck::Loop
 origin	fsl-replay	variant	hybrid_replay::StaticCheck::Time
-baseline	fsl-replay	variant	hybrid_replay::StaticCheck::Time
 origin	fsl-replay	variant	hybrid_replay::StaticReplay::Consistent
-baseline	fsl-replay	variant	hybrid_replay::StaticReplay::Consistent
 origin	fsl-replay	variant	hybrid_replay::StaticReplay::Inconsistent
-baseline	fsl-replay	variant	hybrid_replay::StaticReplay::Inconsistent
 origin	fsl-replay	variant	hybrid_replay::certificate::Acceptance::Proof
 baseline	fsl-replay	variant	hybrid_replay::certificate::Acceptance::Proof
 origin	fsl-replay	variant	hybrid_replay::certificate::Acceptance::Witness
@@ -57073,19 +56973,12 @@ baseline	fsl-replay	variant	model_check::replay::native_wire::NativeProtocolPref
 origin	fsl-replay	variant	model_check::replay::native_wire::NativeProtocolPrefixRefusal::StepWire
 baseline	fsl-replay	variant	model_check::replay::native_wire::NativeProtocolPrefixRefusal::StepWire
 origin	fsl-replay	variant	model_check::settle::CertificateChecker::Closure
-baseline	fsl-replay	variant	model_check::settle::CertificateChecker::Closure
 origin	fsl-replay	variant	model_check::settle::CertificateChecker::Component
-baseline	fsl-replay	variant	model_check::settle::CertificateChecker::Component
 origin	fsl-replay	variant	model_check::settle::Execution::Failed
-baseline	fsl-replay	variant	model_check::settle::Execution::Failed
 origin	fsl-replay	variant	model_check::settle::Execution::ResourceIncomplete
-baseline	fsl-replay	variant	model_check::settle::Execution::ResourceIncomplete
 origin	fsl-replay	variant	model_check::settle::Execution::Unsupported
-baseline	fsl-replay	variant	model_check::settle::Execution::Unsupported
 origin	fsl-replay	variant	model_check::settle::ResultLabel::Failed
-baseline	fsl-replay	variant	model_check::settle::ResultLabel::Failed
 origin	fsl-replay	variant	model_check::settle::ResultLabel::Unsupported
-baseline	fsl-replay	variant	model_check::settle::ResultLabel::Unsupported
 origin	fsl-replay	variant	model_check::settle::Truth::Unavailable
 baseline	fsl-replay	variant	model_check::settle::Truth::Unavailable
 origin	fsl-replay	variant	model_check::state_graph::TrapClosure::Product
@@ -57368,6 +57261,7 @@ origin	fsl-replay	variant	outcome::engine::zone::ZoneUndecided::NoInitialState
 baseline	fsl-replay	variant	outcome::engine::zone::ZoneUndecided::NoInitialState
 origin	fsl-replay	variant	outcome::engine::zone::ZoneUndecided::NoInstance
 baseline	fsl-replay	variant	outcome::engine::zone::ZoneUndecided::NoInstance
+baseline	fsl-replay	variant	outcome::front_end_values::FenceCheckCause::Extraction	replaces	fsl-replay	variant	spine::native_fences::FenceCheckCause::Extraction
 origin	fsl-replay	variant	outcome::hint::HintCatalogError::DuplicatePair
 baseline	fsl-replay	variant	outcome::hint::HintCatalogError::DuplicatePair
 origin	fsl-replay	variant	outcome::hint::HintCatalogError::MalformedText
@@ -57412,6 +57306,9 @@ origin	fsl-replay	variant	outcome::refinement_replay::RefinementReplayOutput::Re
 baseline	fsl-replay	variant	outcome::refinement_replay::RefinementReplayOutput::ReproducedWithEvaluatedWitness
 origin	fsl-replay	variant	outcome::refinement_replay::RefinementReplayOutput::Stopped
 baseline	fsl-replay	variant	outcome::refinement_replay::RefinementReplayOutput::Stopped
+baseline	fsl-replay	variant	outcome::spine_stage::SpineStage::Assembly	replaces	fsl-replay	variant	spine::SpineStage::Assembly
+baseline	fsl-replay	variant	outcome::spine_stage::SpineStage::Check	replaces	fsl-replay	variant	spine::SpineStage::Check
+baseline	fsl-replay	variant	outcome::spine_stage::SpineStage::Compile	replaces	fsl-replay	variant	spine::SpineStage::Compile
 origin	fsl-replay	variant	plan_certificate::reader::ArgumentKey::Boolean
 baseline	fsl-replay	variant	plan_certificate::reader::ArgumentKey::Boolean
 origin	fsl-replay	variant	plan_certificate::reader::ArgumentKey::Enum
@@ -57791,9 +57688,7 @@ baseline	fsl-replay	variant	planner::transfer::TransferPremiseValue::Other
 origin	fsl-replay	variant	planner::transfer::TransferPremiseValue::Proved
 baseline	fsl-replay	variant	planner::transfer::TransferPremiseValue::Proved
 origin	fsl-replay	variant	probability_certificate::ProbabilityBoundSide::AtLeast
-baseline	fsl-replay	variant	probability_certificate::ProbabilityBoundSide::AtLeast
 origin	fsl-replay	variant	probability_certificate::ProbabilityBoundSide::AtMost
-baseline	fsl-replay	variant	probability_certificate::ProbabilityBoundSide::AtMost
 origin	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Denominator
 baseline	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Denominator
 origin	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Numerator
@@ -58001,9 +57896,7 @@ baseline	fsl-replay	variant	probability_certificate::document::measure::MeasureP
 origin	fsl-replay	variant	probability_certificate::document::measure::MeasurePayoffKind::Shifted
 baseline	fsl-replay	variant	probability_certificate::document::measure::MeasurePayoffKind::Shifted
 origin	fsl-replay	variant	probability_certificate::document::refutation::SubsystemBoundKind::Lower
-baseline	fsl-replay	variant	probability_certificate::document::refutation::SubsystemBoundKind::Lower
 origin	fsl-replay	variant	probability_certificate::document::refutation::SubsystemBoundKind::Upper
-baseline	fsl-replay	variant	probability_certificate::document::refutation::SubsystemBoundKind::Upper
 origin	fsl-replay	variant	probability_certificate::document::reset_long_run::ResetLongRunControl::Endpoint
 baseline	fsl-replay	variant	probability_certificate::document::reset_long_run::ResetLongRunControl::Endpoint
 origin	fsl-replay	variant	probability_certificate::document::reset_long_run::ResetLongRunControl::Reset
@@ -58111,9 +58004,7 @@ baseline	fsl-replay	variant	probability_certificate::timed_chain::ChainRefusal::
 origin	fsl-replay	variant	probability_certificate::timed_chain::ChainRefusal::ValueDiffers
 baseline	fsl-replay	variant	probability_certificate::timed_chain::ChainRefusal::ValueDiffers
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilisticSchedulerChoice::Deterministic
-baseline	fsl-replay	variant	probability_certificate::witness::ProbabilisticSchedulerChoice::Deterministic
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilisticSchedulerChoice::Randomized
-baseline	fsl-replay	variant	probability_certificate::witness::ProbabilisticSchedulerChoice::Randomized
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Build
 baseline	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Build
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::CertificateRejected
@@ -58334,22 +58225,23 @@ origin	fsl-replay	variant	proof_result::UnavailabilityCause::UnsupportedSmtFragm
 baseline	fsl-replay	variant	proof_result::UnavailabilityCause::UnsupportedSmtFragment
 origin	fsl-replay	variant	proof_result::UnavailabilityCause::WeakAccessShape
 baseline	fsl-replay	variant	proof_result::UnavailabilityCause::WeakAccessShape
+baseline	fsl-replay	variant	proof_result::certificate_refusals::CheckerResourceRefusal::Accounting	replaces	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Accounting
+baseline	fsl-replay	variant	proof_result::certificate_refusals::CheckerResourceRefusal::Allocation	replaces	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Allocation
+baseline	fsl-replay	variant	proof_result::certificate_refusals::CheckerResourceRefusal::CancellationHandle	replaces	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::CancellationHandle
+baseline	fsl-replay	variant	proof_result::certificate_refusals::CheckerResourceRefusal::Cancelled	replaces	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Cancelled
+baseline	fsl-replay	variant	proof_result::certificate_refusals::CheckerResourceRefusal::Fault	replaces	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Fault
+baseline	fsl-replay	variant	proof_result::certificate_refusals::CheckerResourceRefusal::Identity	replaces	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Identity
+baseline	fsl-replay	variant	proof_result::certificate_refusals::CheckerResourceRefusal::SizeOverflow	replaces	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::SizeOverflow
+baseline	fsl-replay	variant	proof_result::claim_forms::ProbabilityBoundSide::AtLeast	replaces	fsl-replay	variant	probability_certificate::ProbabilityBoundSide::AtLeast
+baseline	fsl-replay	variant	proof_result::claim_forms::ProbabilityBoundSide::AtMost	replaces	fsl-replay	variant	probability_certificate::ProbabilityBoundSide::AtMost
 origin	fsl-replay	variant	proof_result::cross_check::CrossCheckRefusal::EmptyTool
-baseline	fsl-replay	variant	proof_result::cross_check::CrossCheckRefusal::EmptyTool
 origin	fsl-replay	variant	proof_result::cross_check::CrossCheckRefusal::NoTableRow
-baseline	fsl-replay	variant	proof_result::cross_check::CrossCheckRefusal::NoTableRow
 origin	fsl-replay	variant	proof_result::cross_check::CrossCheckRefusal::NotAnSmtProof
-baseline	fsl-replay	variant	proof_result::cross_check::CrossCheckRefusal::NotAnSmtProof
 origin	fsl-replay	variant	proof_result::cross_check::CrossCheckRun::Absent
-baseline	fsl-replay	variant	proof_result::cross_check::CrossCheckRun::Absent
 origin	fsl-replay	variant	proof_result::cross_check::CrossCheckRun::Ran
-baseline	fsl-replay	variant	proof_result::cross_check::CrossCheckRun::Ran
 origin	fsl-replay	variant	proof_result::cross_check::CrossCheckVerdict::Inconclusive
-baseline	fsl-replay	variant	proof_result::cross_check::CrossCheckVerdict::Inconclusive
 origin	fsl-replay	variant	proof_result::cross_check::CrossCheckVerdict::Proved
-baseline	fsl-replay	variant	proof_result::cross_check::CrossCheckVerdict::Proved
 origin	fsl-replay	variant	proof_result::cross_check::CrossCheckVerdict::Refuted
-baseline	fsl-replay	variant	proof_result::cross_check::CrossCheckVerdict::Refuted
 origin	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::CrossCheckAbsent
 baseline	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::CrossCheckAbsent
 origin	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::LoadBufferingShape
@@ -58359,7 +58251,23 @@ baseline	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::Reta
 origin	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::StrongFairnessWouldExclude
 baseline	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::StrongFairnessWouldExclude
 origin	fsl-replay	variant	proof_result::cross_check::SmtCrossCheckTool::Z3
-baseline	fsl-replay	variant	proof_result::cross_check::SmtCrossCheckTool::Z3
+baseline	fsl-replay	variant	proof_result::cross_check_vocabulary::CrossCheckRefusal::EmptyTool	replaces	fsl-replay	variant	proof_result::cross_check::CrossCheckRefusal::EmptyTool
+baseline	fsl-replay	variant	proof_result::cross_check_vocabulary::CrossCheckRefusal::NoTableRow	replaces	fsl-replay	variant	proof_result::cross_check::CrossCheckRefusal::NoTableRow
+baseline	fsl-replay	variant	proof_result::cross_check_vocabulary::CrossCheckRefusal::NotAnSmtProof	replaces	fsl-replay	variant	proof_result::cross_check::CrossCheckRefusal::NotAnSmtProof
+baseline	fsl-replay	variant	proof_result::hybrid_record::ExactCheck::Dwell	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Dwell
+baseline	fsl-replay	variant	proof_result::hybrid_record::ExactCheck::Initial	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Initial
+baseline	fsl-replay	variant	proof_result::hybrid_record::ExactCheck::Jump	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Jump
+baseline	fsl-replay	variant	proof_result::hybrid_record::ExactCheck::Loop	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Loop
+baseline	fsl-replay	variant	proof_result::hybrid_record::ExactRecord::NotExact	replaces	fsl-replay	variant	hybrid_replay::ExactRecord::NotExact
+baseline	fsl-replay	variant	proof_result::hybrid_record::ExactRecord::NotReproduced	replaces	fsl-replay	variant	hybrid_replay::ExactRecord::NotReproduced
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::End	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::End
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Initial	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Initial
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Invariant	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Invariant
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Jump	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Jump
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Loop	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Loop
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Time	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Time
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticReplay::Consistent	replaces	fsl-replay	variant	hybrid_replay::StaticReplay::Consistent
+baseline	fsl-replay	variant	proof_result::hybrid_record::StaticReplay::Inconsistent	replaces	fsl-replay	variant	hybrid_replay::StaticReplay::Inconsistent
 origin	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::KaniVacuousProof
 baseline	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::KaniVacuousProof
 origin	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::PremiseUnproved
@@ -58414,6 +58322,17 @@ origin	fsl-replay	variant	proof_result::plugin_replay::PluginReplayRefusal::Unkn
 baseline	fsl-replay	variant	proof_result::plugin_replay::PluginReplayRefusal::UnknownOccurrence
 origin	fsl-replay	variant	proof_result::plugin_replay::PluginReplayRefusal::UnresolvedDependency
 baseline	fsl-replay	variant	proof_result::plugin_replay::PluginReplayRefusal::UnresolvedDependency
+baseline	fsl-replay	variant	proof_result::refinement_values::MappingRowRef::Argument	replaces	fsl-replay	variant	refinement::map::MappingRowRef::Argument
+baseline	fsl-replay	variant	proof_result::refinement_values::MappingRowRef::History	replaces	fsl-replay	variant	refinement::map::MappingRowRef::History
+baseline	fsl-replay	variant	proof_result::refinement_values::StepArgument::Parameter	replaces	fsl-replay	variant	refinement::map::StepArgument::Parameter
+baseline	fsl-replay	variant	proof_result::refinement_values::StepArgument::Receiver	replaces	fsl-replay	variant	refinement::map::StepArgument::Receiver
+baseline	fsl-replay	variant	proof_result::solver_basis::ClaimHorizon::ModelSteps	replaces	fsl-replay	variant	hybrid::ClaimHorizon::ModelSteps
+baseline	fsl-replay	variant	proof_result::solver_basis::ClaimHorizon::ModelTime	replaces	fsl-replay	variant	hybrid::ClaimHorizon::ModelTime
+baseline	fsl-replay	variant	proof_result::solver_basis::SolverMethod::DeltaComplete	replaces	fsl-replay	variant	hybrid::SolverMethod::DeltaComplete
+baseline	fsl-replay	variant	proof_result::solver_basis::SolverMethod::FlowpipeUnrounded	replaces	fsl-replay	variant	hybrid::SolverMethod::FlowpipeUnrounded
+baseline	fsl-replay	variant	proof_result::solver_basis::SolverOutcome::DeltaSat	replaces	fsl-replay	variant	hybrid::SolverOutcome::DeltaSat
+baseline	fsl-replay	variant	proof_result::solver_basis::SolverOutcome::EnclosureMeetsUnsafe	replaces	fsl-replay	variant	hybrid::SolverOutcome::EnclosureMeetsUnsafe
+baseline	fsl-replay	variant	proof_result::solver_basis::SolverOutcome::Unsat	replaces	fsl-replay	variant	hybrid::SolverOutcome::Unsat
 origin	fsl-replay	variant	proof_result::tool_failure::ToolFailure::Crash
 baseline	fsl-replay	variant	proof_result::tool_failure::ToolFailure::Crash
 origin	fsl-replay	variant	proof_result::tool_failure::ToolFailure::EnvelopeMember
@@ -58442,6 +58361,13 @@ origin	fsl-replay	variant	proof_result::tool_failure::ToolFailure::UnknownReques
 baseline	fsl-replay	variant	proof_result::tool_failure::ToolFailure::UnknownRequestId
 origin	fsl-replay	variant	proof_result::tool_failure::ToolFailure::UnroutedItem
 baseline	fsl-replay	variant	proof_result::tool_failure::ToolFailure::UnroutedItem
+baseline	fsl-replay	variant	proof_result::verdict_label::CertificateChecker::Closure	replaces	fsl-replay	variant	model_check::settle::CertificateChecker::Closure
+baseline	fsl-replay	variant	proof_result::verdict_label::CertificateChecker::Component	replaces	fsl-replay	variant	model_check::settle::CertificateChecker::Component
+baseline	fsl-replay	variant	proof_result::verdict_label::Execution::Failed	replaces	fsl-replay	variant	model_check::settle::Execution::Failed
+baseline	fsl-replay	variant	proof_result::verdict_label::Execution::ResourceIncomplete	replaces	fsl-replay	variant	model_check::settle::Execution::ResourceIncomplete
+baseline	fsl-replay	variant	proof_result::verdict_label::Execution::Unsupported	replaces	fsl-replay	variant	model_check::settle::Execution::Unsupported
+baseline	fsl-replay	variant	proof_result::verdict_label::ResultLabel::Failed	replaces	fsl-replay	variant	model_check::settle::ResultLabel::Failed
+baseline	fsl-replay	variant	proof_result::verdict_label::ResultLabel::Unsupported	replaces	fsl-replay	variant	model_check::settle::ResultLabel::Unsupported
 origin	fsl-replay	variant	protocol_analysis::CapacityPremise::Literal
 baseline	fsl-replay	variant	protocol_analysis::CapacityPremise::Literal
 origin	fsl-replay	variant	protocol_analysis::CapacityPremise::Symbolic
@@ -58728,6 +58654,16 @@ origin	fsl-replay	variant	reference_codec::output::ReferenceOutputKind::Transiti
 baseline	fsl-replay	variant	reference_codec::output::ReferenceOutputKind::Transition
 origin	fsl-replay	variant	reference_codec::output::ReferenceOutputKind::Undefined
 baseline	fsl-replay	variant	reference_codec::output::ReferenceOutputKind::Undefined
+baseline	fsl-replay	variant	reference_codec::output::TaskProductReferenceError::Reference	replaces	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Reference
+baseline	fsl-replay	variant	reference_codec::output::TaskProductReferenceError::Shape	replaces	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Shape
+baseline	fsl-replay	variant	reference_codec::output::TaskProductReferenceError::Wire	replaces	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Wire
+baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateReferenceError::Reference	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::Reference
+baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateReferenceError::TaskProduct	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::TaskProduct
+baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateReferenceError::Wire	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateReferenceError::Wire
+baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateWireError::Shape	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Shape
+baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateWireError::Transition	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Transition
+baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateWireError::Unspelled	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Unspelled
+baseline	fsl-replay	variant	reference_codec::output::ZoneCertificateWireError::Unsupported	replaces	fsl-replay	variant	certificate::zone_certificate::wire::ZoneCertificateWireError::Unsupported
 origin	fsl-replay	variant	refinement::clock_rows::InvariantReading::Fails
 baseline	fsl-replay	variant	refinement::clock_rows::InvariantReading::Fails
 origin	fsl-replay	variant	refinement::clock_rows::InvariantReading::Holds
@@ -58775,37 +58711,21 @@ baseline	fsl-replay	variant	refinement::failure::ProtocolClassKey::Thread
 origin	fsl-replay	variant	refinement::failure::ProtocolClassKey::Whole
 baseline	fsl-replay	variant	refinement::failure::ProtocolClassKey::Whole
 origin	fsl-replay	variant	refinement::failure::RefinementFailure::AbstractClockGuard
-baseline	fsl-replay	variant	refinement::failure::RefinementFailure::AbstractClockGuard
 origin	fsl-replay	variant	refinement::failure::RefinementFailure::AbstractStepRejected
-baseline	fsl-replay	variant	refinement::failure::RefinementFailure::AbstractStepRejected
 origin	fsl-replay	variant	refinement::failure::RefinementFailure::AbstractTimeInvariant
-baseline	fsl-replay	variant	refinement::failure::RefinementFailure::AbstractTimeInvariant
 origin	fsl-replay	variant	refinement::failure::RefinementFailure::AbstractUnfair
-baseline	fsl-replay	variant	refinement::failure::RefinementFailure::AbstractUnfair
 origin	fsl-replay	variant	refinement::failure::RefinementFailure::Divergence
-baseline	fsl-replay	variant	refinement::failure::RefinementFailure::Divergence
 origin	fsl-replay	variant	refinement::failure::RefinementFailure::HiddenUnfair
-baseline	fsl-replay	variant	refinement::failure::RefinementFailure::HiddenUnfair
 origin	fsl-replay	variant	refinement::failure::RefinementFailure::InitialNotAbstract
-baseline	fsl-replay	variant	refinement::failure::RefinementFailure::InitialNotAbstract
 origin	fsl-replay	variant	refinement::failure::RefinementFailure::NoAbstractMatch
-baseline	fsl-replay	variant	refinement::failure::RefinementFailure::NoAbstractMatch
 origin	fsl-replay	variant	refinement::failure::RefinementFailure::RefusalNotPermitted
-baseline	fsl-replay	variant	refinement::failure::RefinementFailure::RefusalNotPermitted
 origin	fsl-replay	variant	refinement::failure::RefinementFailure::StutterChanged
-baseline	fsl-replay	variant	refinement::failure::RefinementFailure::StutterChanged
 origin	fsl-replay	variant	refinement::failure::RefinementFailure::TerminalSuccessMismatch
-baseline	fsl-replay	variant	refinement::failure::RefinementFailure::TerminalSuccessMismatch
 origin	fsl-replay	variant	refinement::failure::RefinementFailure::Undefined
-baseline	fsl-replay	variant	refinement::failure::RefinementFailure::Undefined
 origin	fsl-replay	variant	refinement::failure::RefinementFailure::UndefinedContract
-baseline	fsl-replay	variant	refinement::failure::RefinementFailure::UndefinedContract
 origin	fsl-replay	variant	refinement::failure::StepRejection::Frame
-baseline	fsl-replay	variant	refinement::failure::StepRejection::Frame
 origin	fsl-replay	variant	refinement::failure::StepRejection::Postcondition
-baseline	fsl-replay	variant	refinement::failure::StepRejection::Postcondition
 origin	fsl-replay	variant	refinement::failure::StepRejection::Precondition
-baseline	fsl-replay	variant	refinement::failure::StepRejection::Precondition
 origin	fsl-replay	variant	refinement::failure::StepVerdict::Fails
 baseline	fsl-replay	variant	refinement::failure::StepVerdict::Fails
 origin	fsl-replay	variant	refinement::failure::StepVerdict::Fault
@@ -58837,9 +58757,7 @@ baseline	fsl-replay	variant	refinement::failure::Taken::ProtocolTraces
 origin	fsl-replay	variant	refinement::failure::Taken::Stutter
 baseline	fsl-replay	variant	refinement::failure::Taken::Stutter
 origin	fsl-replay	variant	refinement::failure::TerminalSuccessDirection::AbstractOnly
-baseline	fsl-replay	variant	refinement::failure::TerminalSuccessDirection::AbstractOnly
 origin	fsl-replay	variant	refinement::failure::TerminalSuccessDirection::ConcreteOnly
-baseline	fsl-replay	variant	refinement::failure::TerminalSuccessDirection::ConcreteOnly
 origin	fsl-replay	variant	refinement::failure::Undetermined::Mapping
 baseline	fsl-replay	variant	refinement::failure::Undetermined::Mapping
 origin	fsl-replay	variant	refinement::failure::Undetermined::ProtocolAssumptionNotEstablished
@@ -58869,17 +58787,11 @@ baseline	fsl-replay	variant	refinement::map::MappingFailure::Undetermined
 origin	fsl-replay	variant	refinement::map::MappingFailure::WrongSystem
 baseline	fsl-replay	variant	refinement::map::MappingFailure::WrongSystem
 origin	fsl-replay	variant	refinement::map::MappingRowRef::Argument
-baseline	fsl-replay	variant	refinement::map::MappingRowRef::Argument
 origin	fsl-replay	variant	refinement::map::MappingRowRef::Field
-baseline	fsl-replay	variant	refinement::map::MappingRowRef::Field
 origin	fsl-replay	variant	refinement::map::MappingRowRef::History
-baseline	fsl-replay	variant	refinement::map::MappingRowRef::History
 origin	fsl-replay	variant	refinement::map::MappingRowRef::Object
-baseline	fsl-replay	variant	refinement::map::MappingRowRef::Object
 origin	fsl-replay	variant	refinement::map::StepArgument::Parameter
-baseline	fsl-replay	variant	refinement::map::StepArgument::Parameter
 origin	fsl-replay	variant	refinement::map::StepArgument::Receiver
-baseline	fsl-replay	variant	refinement::map::StepArgument::Receiver
 origin	fsl-replay	variant	refinement::outcome::LivenessHalf::Checked
 baseline	fsl-replay	variant	refinement::outcome::LivenessHalf::Checked
 origin	fsl-replay	variant	refinement::outcome::LivenessHalf::Unsupported
@@ -59378,6 +59290,10 @@ origin	fsl-replay	variant	shared_wire::graph_evidence::PredicateLetter::Y
 baseline	fsl-replay	variant	shared_wire::graph_evidence::PredicateLetter::Y
 origin	fsl-replay	variant	shared_wire::graph_evidence::UndefinedEvaluationTag::UndefinedEvaluation
 baseline	fsl-replay	variant	shared_wire::graph_evidence::UndefinedEvaluationTag::UndefinedEvaluation
+baseline	fsl-replay	variant	shared_wire::model_step::ModelTransitionRead::Task	replaces	fsl-replay	variant	spine::native_result::temporal::model_read::ModelTransitionRead::Task
+baseline	fsl-replay	variant	shared_wire::model_step::ModelTransitionRead::TerminalStutter	replaces	fsl-replay	variant	spine::native_result::temporal::model_read::ModelTransitionRead::TerminalStutter
+baseline	fsl-replay	variant	shared_wire::model_step::ModelTransitionRead::Transition	replaces	fsl-replay	variant	spine::native_result::temporal::model_read::ModelTransitionRead::Transition
+baseline	fsl-replay	variant	shared_wire::model_step::StepTag::Step	replaces	fsl-replay	variant	spine::native_result::temporal::model_read::StepTag::Step
 origin	fsl-replay	variant	source_inventory::InventoryRefusal::MissingParsedUnit
 baseline	fsl-replay	variant	source_inventory::InventoryRefusal::MissingParsedUnit
 origin	fsl-replay	variant	source_inventory::InventoryRefusal::NoInventory
@@ -59459,11 +59375,8 @@ baseline	fsl-replay	variant	spine::SourceHolder::Library
 origin	fsl-replay	variant	spine::SourceHolder::Unit
 baseline	fsl-replay	variant	spine::SourceHolder::Unit
 origin	fsl-replay	variant	spine::SpineStage::Assembly
-baseline	fsl-replay	variant	spine::SpineStage::Assembly
 origin	fsl-replay	variant	spine::SpineStage::Check
-baseline	fsl-replay	variant	spine::SpineStage::Check
 origin	fsl-replay	variant	spine::SpineStage::Compile
-baseline	fsl-replay	variant	spine::SpineStage::Compile
 origin	fsl-replay	variant	spine::UnitListRefusal::DuplicateName
 baseline	fsl-replay	variant	spine::UnitListRefusal::DuplicateName
 origin	fsl-replay	variant	spine::UnitListRefusal::DuplicateOwner
@@ -59965,7 +59878,6 @@ baseline	fsl-replay	variant	spine::lifecycle::ProfileCheckFailure::Check
 origin	fsl-replay	variant	spine::lifecycle::ProfileCheckFailure::Closure
 baseline	fsl-replay	variant	spine::lifecycle::ProfileCheckFailure::Closure
 origin	fsl-replay	variant	spine::native_fences::FenceCheckCause::Extraction
-baseline	fsl-replay	variant	spine::native_fences::FenceCheckCause::Extraction
 origin	fsl-replay	variant	spine::native_result::ItemRunOutcome::InternalFault
 baseline	fsl-replay	variant	spine::native_result::ItemRunOutcome::InternalFault
 origin	fsl-replay	variant	spine::native_result::ItemRunOutcome::Settled
@@ -60177,13 +60089,9 @@ baseline	fsl-replay	variant	spine::native_result::temporal::UndefinedLocusRead::
 origin	fsl-replay	variant	spine::native_result::temporal::UndefinedLocusRead::Guard
 baseline	fsl-replay	variant	spine::native_result::temporal::UndefinedLocusRead::Guard
 origin	fsl-replay	variant	spine::native_result::temporal::model_read::ModelTransitionRead::Task
-baseline	fsl-replay	variant	spine::native_result::temporal::model_read::ModelTransitionRead::Task
 origin	fsl-replay	variant	spine::native_result::temporal::model_read::ModelTransitionRead::TerminalStutter
-baseline	fsl-replay	variant	spine::native_result::temporal::model_read::ModelTransitionRead::TerminalStutter
 origin	fsl-replay	variant	spine::native_result::temporal::model_read::ModelTransitionRead::Transition
-baseline	fsl-replay	variant	spine::native_result::temporal::model_read::ModelTransitionRead::Transition
 origin	fsl-replay	variant	spine::native_result::temporal::model_read::StepTag::Step
-baseline	fsl-replay	variant	spine::native_result::temporal::model_read::StepTag::Step
 origin	fsl-replay	variant	spine::native_result::wire::CallOrigin::Body
 baseline	fsl-replay	variant	spine::native_result::wire::CallOrigin::Body
 origin	fsl-replay	variant	spine::native_result::wire::CallOrigin::Expression
@@ -60389,15 +60297,10 @@ baseline	fsl-replay	variant	spine::subject::SubjectUnavailable::UnmatchedModelAl
 origin	fsl-replay	variant	spine::subject::SubjectUnavailable::UnmatchedProfileAlias
 baseline	fsl-replay	variant	spine::subject::SubjectUnavailable::UnmatchedProfileAlias
 origin	fsl-replay	variant	statistical::ConfidenceRefusal::Alpha
-baseline	fsl-replay	variant	statistical::ConfidenceRefusal::Alpha
 origin	fsl-replay	variant	statistical::ConfidenceRefusal::Beta
-baseline	fsl-replay	variant	statistical::ConfidenceRefusal::Beta
 origin	fsl-replay	variant	statistical::ConfidenceRefusal::Indifference
-baseline	fsl-replay	variant	statistical::ConfidenceRefusal::Indifference
 origin	fsl-replay	variant	statistical::Coverage::Asymptotic
-baseline	fsl-replay	variant	statistical::Coverage::Asymptotic
 origin	fsl-replay	variant	statistical::Coverage::FiniteSample
-baseline	fsl-replay	variant	statistical::Coverage::FiniteSample
 origin	fsl-replay	variant	statistical::claim::ClaimForm::LongRunFraction
 baseline	fsl-replay	variant	statistical::claim::ClaimForm::LongRunFraction
 origin	fsl-replay	variant	statistical::claim::ClaimForm::MeanOfFraction
@@ -60406,6 +60309,8 @@ origin	fsl-replay	variant	statistical::claim::ClaimForm::Probability
 baseline	fsl-replay	variant	statistical::claim::ClaimForm::Probability
 origin	fsl-replay	variant	statistical::claim::ClaimForm::Quantile
 baseline	fsl-replay	variant	statistical::claim::ClaimForm::Quantile
+baseline	fsl-replay	variant	statistical::claim::Coverage::Asymptotic	replaces	fsl-replay	variant	statistical::Coverage::Asymptotic
+baseline	fsl-replay	variant	statistical::claim::Coverage::FiniteSample	replaces	fsl-replay	variant	statistical::Coverage::FiniteSample
 origin	fsl-replay	variant	statistical::result_reader::SchemaDefinitionError::BackendProviderJson
 baseline	fsl-replay	variant	statistical::result_reader::SchemaDefinitionError::BackendProviderJson
 origin	fsl-replay	variant	statistical::result_reader::SchemaDefinitionError::BackendProviderUnpublished
@@ -60446,6 +60351,9 @@ origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::Symmetry
 baseline	fsl-replay	variant	statistical::settle::UnsettledRefusal::Symmetry
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::Workers
 baseline	fsl-replay	variant	statistical::settle::UnsettledRefusal::Workers
+baseline	fsl-replay	variant	statistical::verdict::ConfidenceRefusal::Alpha	replaces	fsl-replay	variant	statistical::ConfidenceRefusal::Alpha
+baseline	fsl-replay	variant	statistical::verdict::ConfidenceRefusal::Beta	replaces	fsl-replay	variant	statistical::ConfidenceRefusal::Beta
+baseline	fsl-replay	variant	statistical::verdict::ConfidenceRefusal::Indifference	replaces	fsl-replay	variant	statistical::ConfidenceRefusal::Indifference
 origin	fsl-replay	variant	statistical::witness::RecordedReading::Disagrees
 baseline	fsl-replay	variant	statistical::witness::RecordedReading::Disagrees
 origin	fsl-replay	variant	statistical::witness::RecordedReading::Reproduced
@@ -61571,7 +61479,6 @@ baseline	fsl-semantics	enum	check::refinement::RefinementFairnessOrigin
 origin	fsl-semantics	enum	check::refinement::RefinementThreadTarget
 baseline	fsl-semantics	enum	check::refinement::RefinementThreadTarget
 origin	fsl-semantics	enum	check::refinement::RefinementV2EncodingError
-baseline	fsl-semantics	enum	check::refinement::RefinementV2EncodingError
 origin	fsl-semantics	enum	check::refinement::RowClass
 baseline	fsl-semantics	enum	check::refinement::RowClass
 origin	fsl-semantics	enum	check::refinement::UnsupportedFeature
@@ -61707,11 +61614,8 @@ baseline	fsl-semantics	enum	check::type_form::IntegerSite
 origin	fsl-semantics	enum	check::type_form::TypeFormFault
 baseline	fsl-semantics	enum	check::type_form::TypeFormFault
 origin	fsl-semantics	enum	check::wire_id::AssumptionsRefusal
-baseline	fsl-semantics	enum	check::wire_id::AssumptionsRefusal
 origin	fsl-semantics	enum	check::wire_id::OperandIndexError
-baseline	fsl-semantics	enum	check::wire_id::OperandIndexError
 origin	fsl-semantics	enum	check::wire_id::preparation::WireGraphPreparationError
-baseline	fsl-semantics	enum	check::wire_id::preparation::WireGraphPreparationError
 origin	fsl-semantics	enum	family::requirements::ClaimEvidence
 baseline	fsl-semantics	enum	family::requirements::ClaimEvidence
 origin	fsl-semantics	enum	family::requirements::ClaimExtent
@@ -61851,13 +61755,9 @@ baseline	fsl-semantics	field	check::CheckedDependencyReference::source
 origin	fsl-semantics	field	check::CheckedDependencyReference::target
 baseline	fsl-semantics	field	check::CheckedDependencyReference::target
 origin	fsl-semantics	field	check::CheckedOperationBody::body
-baseline	fsl-semantics	field	check::CheckedOperationBody::body
 origin	fsl-semantics	field	check::CheckedOperationBody::declaring
-baseline	fsl-semantics	field	check::CheckedOperationBody::declaring
 origin	fsl-semantics	field	check::CheckedOperationBody::document
-baseline	fsl-semantics	field	check::CheckedOperationBody::document
 origin	fsl-semantics	field	check::CheckedOperationBody::operation
-baseline	fsl-semantics	field	check::CheckedOperationBody::operation
 origin	fsl-semantics	field	check::ClauseSite::claim
 baseline	fsl-semantics	field	check::ClauseSite::claim
 origin	fsl-semantics	field	check::ClauseSite::identity
@@ -62065,9 +61965,7 @@ baseline	fsl-semantics	field	check::check::PackageDeclarations::relationships
 origin	fsl-semantics	field	check::check::PackageDeclarations::resolved_signatures
 baseline	fsl-semantics	field	check::check::PackageDeclarations::resolved_signatures
 origin	fsl-semantics	field	check::check::PackageDeclarations::selected_exact_identity_rows
-baseline	fsl-semantics	field	check::check::PackageDeclarations::selected_exact_identity_rows
 origin	fsl-semantics	field	check::check::PackageDeclarations::selected_tuple_declaration_rows
-baseline	fsl-semantics	field	check::check::PackageDeclarations::selected_tuple_declaration_rows
 origin	fsl-semantics	field	check::check::PackageDeclarations::selected_views
 baseline	fsl-semantics	field	check::check::PackageDeclarations::selected_views
 origin	fsl-semantics	field	check::check::PackageDeclarations::source
@@ -62707,7 +62605,6 @@ baseline	fsl-semantics	field	check::lowering::model::SelectedOperationMember::or
 origin	fsl-semantics	field	check::lowering::model::SelectedOperationMember::selected_document
 baseline	fsl-semantics	field	check::lowering::model::SelectedOperationMember::selected_document
 origin	fsl-semantics	field	check::lowering::model::SelectedOperationMember::selected_operation_identity
-baseline	fsl-semantics	field	check::lowering::model::SelectedOperationMember::selected_operation_identity
 origin	fsl-semantics	field	check::lowering::model::SourceClockEntry::collections
 baseline	fsl-semantics	field	check::lowering::model::SourceClockEntry::collections
 origin	fsl-semantics	field	check::lowering::model::SourceClockEntry::member_type
@@ -63037,15 +62934,10 @@ baseline	fsl-semantics	field	check::refinement::RefinementSupport::protocol_abst
 origin	fsl-semantics	field	check::refinement::RefinementSupport::refinement_internal_list
 baseline	fsl-semantics	field	check::refinement::RefinementSupport::refinement_internal_list
 origin	fsl-semantics	field	check::refinement::RefinementV2Emission::body
-baseline	fsl-semantics	field	check::refinement::RefinementV2Emission::body
 origin	fsl-semantics	field	check::refinement::RefinementV2Emission::dependencies
-baseline	fsl-semantics	field	check::refinement::RefinementV2Emission::dependencies
 origin	fsl-semantics	field	check::refinement::RefinementV2Emission::identity
-baseline	fsl-semantics	field	check::refinement::RefinementV2Emission::identity
 origin	fsl-semantics	field	check::refinement::RefinementV2Emission::proof_eligible
-baseline	fsl-semantics	field	check::refinement::RefinementV2Emission::proof_eligible
 origin	fsl-semantics	field	check::refinement::RefinementV2Emission::step_sources
-baseline	fsl-semantics	field	check::refinement::RefinementV2Emission::step_sources
 origin	fsl-semantics	field	check::refinement::internal_list::ListDefect::first
 baseline	fsl-semantics	field	check::refinement::internal_list::ListDefect::first
 origin	fsl-semantics	field	check::refinement::internal_list::ListDefect::kind
@@ -64739,17 +64631,11 @@ baseline	fsl-semantics	function	check::timed_model::package::package_resets
 origin	fsl-semantics	function	check::timed_model::timed_by
 baseline	fsl-semantics	function	check::timed_model::timed_by
 origin	fsl-semantics	function	check::wire_id::declared_id
-baseline	fsl-semantics	function	check::wire_id::declared_id
 origin	fsl-semantics	function	check::wire_id::number_index_segments
-baseline	fsl-semantics	function	check::wire_id::number_index_segments
 origin	fsl-semantics	function	check::wire_id::preparation::admit_node_key_comparisons_with
-baseline	fsl-semantics	function	check::wire_id::preparation::admit_node_key_comparisons_with
 origin	fsl-semantics	function	check::wire_id::preparation::compare_node_ids_with
-baseline	fsl-semantics	function	check::wire_id::preparation::compare_node_ids_with
 origin	fsl-semantics	function	check::wire_id::preparation::try_clone_node_id_with
-baseline	fsl-semantics	function	check::wire_id::preparation::try_clone_node_id_with
 origin	fsl-semantics	function	check::wire_id::preparation::visit_node_references_with
-baseline	fsl-semantics	function	check::wire_id::preparation::visit_node_references_with
 origin	fsl-semantics	function	family::requirements::classify_domains
 baseline	fsl-semantics	function	family::requirements::classify_domains
 origin	fsl-semantics	function	family::requirements::classify_extent_at
@@ -65119,15 +65005,11 @@ baseline	fsl-semantics	method	check::SourceCheckedGraph::retained_unit_refusals
 origin	fsl-semantics	method	check::SourceCheckedGraph::scope
 baseline	fsl-semantics	method	check::SourceCheckedGraph::scope
 origin	fsl-semantics	method	check::SourceCheckedGraph::selected_exact_declaration_rows
-baseline	fsl-semantics	method	check::SourceCheckedGraph::selected_exact_declaration_rows
 origin	fsl-semantics	method	check::SourceCheckedGraph::selected_exact_field_rows
-baseline	fsl-semantics	method	check::SourceCheckedGraph::selected_exact_field_rows
 origin	fsl-semantics	method	check::SourceCheckedGraph::selected_exact_identities
-baseline	fsl-semantics	method	check::SourceCheckedGraph::selected_exact_identities
 origin	fsl-semantics	method	check::SourceCheckedGraph::selected_model_views
 baseline	fsl-semantics	method	check::SourceCheckedGraph::selected_model_views
 origin	fsl-semantics	method	check::SourceCheckedGraph::selected_tuple_declaration_rows
-baseline	fsl-semantics	method	check::SourceCheckedGraph::selected_tuple_declaration_rows
 origin	fsl-semantics	method	check::SourceCheckedGraph::semantic_graph
 baseline	fsl-semantics	method	check::SourceCheckedGraph::semantic_graph
 origin	fsl-semantics	method	check::SourceCheckedGraph::source
@@ -66395,7 +66277,6 @@ baseline	fsl-semantics	method	check::source_facts::refinement::RefinementFacts::
 origin	fsl-semantics	method	check::source_facts::refinement::RefinementFacts::step_sources
 baseline	fsl-semantics	method	check::source_facts::refinement::RefinementFacts::step_sources
 origin	fsl-semantics	method	check::source_facts::refinement::RefinementFacts::v2_emission
-baseline	fsl-semantics	method	check::source_facts::refinement::RefinementFacts::v2_emission
 origin	fsl-semantics	method	check::source_facts::refinement::RefinementFacts::v2_emittable
 baseline	fsl-semantics	method	check::source_facts::refinement::RefinementFacts::v2_emittable
 origin	fsl-semantics	method	check::source_facts::refinement::RowFacts::site
@@ -66667,35 +66548,20 @@ baseline	fsl-semantics	method	check::type_invariant::SemanticCheckRefusal::type_
 origin	fsl-semantics	method	check::type_invariant::TypeInvariantRefusal::member
 baseline	fsl-semantics	method	check::type_invariant::TypeInvariantRefusal::member
 origin	fsl-semantics	method	check::wire_id::StructuralIds::key_reader
-baseline	fsl-semantics	method	check::wire_id::StructuralIds::key_reader
 origin	fsl-semantics	method	check::wire_id::WireGraph::document_value
-baseline	fsl-semantics	method	check::wire_id::WireGraph::document_value
 origin	fsl-semantics	method	check::wire_id::WireGraph::document_value_accounted
-baseline	fsl-semantics	method	check::wire_id::WireGraph::document_value_accounted
 origin	fsl-semantics	method	check::wire_id::WireGraph::document_value_in_row
-baseline	fsl-semantics	method	check::wire_id::WireGraph::document_value_in_row
 origin	fsl-semantics	method	check::wire_id::WireGraph::index_of
-baseline	fsl-semantics	method	check::wire_id::WireGraph::index_of
 origin	fsl-semantics	method	check::wire_id::WireGraph::key_in_row
-baseline	fsl-semantics	method	check::wire_id::WireGraph::key_in_row
 origin	fsl-semantics	method	check::wire_id::WireGraph::key_of_value
-baseline	fsl-semantics	method	check::wire_id::WireGraph::key_of_value
 origin	fsl-semantics	method	check::wire_id::WireGraph::structural_value
-baseline	fsl-semantics	method	check::wire_id::WireGraph::structural_value
 origin	fsl-semantics	method	check::wire_id::WireGraph::structural_value_accounted
-baseline	fsl-semantics	method	check::wire_id::WireGraph::structural_value_accounted
 origin	fsl-semantics	method	check::wire_id::WireGraph::structural_value_in_row
-baseline	fsl-semantics	method	check::wire_id::WireGraph::structural_value_in_row
 origin	fsl-semantics	method	check::wire_id::WireGraph::wire_id
-baseline	fsl-semantics	method	check::wire_id::WireGraph::wire_id
 origin	fsl-semantics	method	check::wire_id::WireGraph::wire_value
-baseline	fsl-semantics	method	check::wire_id::WireGraph::wire_value
 origin	fsl-semantics	method	check::wire_id::preparation::WireGraph::try_key_with
-baseline	fsl-semantics	method	check::wire_id::preparation::WireGraph::try_key_with
 origin	fsl-semantics	method	check::wire_id::preparation::WireGraph::try_new_with
-baseline	fsl-semantics	method	check::wire_id::preparation::WireGraph::try_new_with
 origin	fsl-semantics	method	check::wire_id::preparation::WireGraph::try_with_operand_rows
-baseline	fsl-semantics	method	check::wire_id::preparation::WireGraph::try_with_operand_rows
 origin	fsl-semantics	method	family::FamilyKind::catalog_code_prefix
 baseline	fsl-semantics	method	family::FamilyKind::catalog_code_prefix
 origin	fsl-semantics	method	family::requirements::ClaimExtent::from_domains
@@ -68105,15 +67971,11 @@ baseline	fsl-semantics	reexport	CheckedGraph::retained_unit_refusals
 origin	fsl-semantics	reexport	CheckedGraph::scope
 baseline	fsl-semantics	reexport	CheckedGraph::scope
 origin	fsl-semantics	reexport	CheckedGraph::selected_exact_declaration_rows
-baseline	fsl-semantics	reexport	CheckedGraph::selected_exact_declaration_rows
 origin	fsl-semantics	reexport	CheckedGraph::selected_exact_field_rows
-baseline	fsl-semantics	reexport	CheckedGraph::selected_exact_field_rows
 origin	fsl-semantics	reexport	CheckedGraph::selected_exact_identities
-baseline	fsl-semantics	reexport	CheckedGraph::selected_exact_identities
 origin	fsl-semantics	reexport	CheckedGraph::selected_model_views
 baseline	fsl-semantics	reexport	CheckedGraph::selected_model_views
 origin	fsl-semantics	reexport	CheckedGraph::selected_tuple_declaration_rows
-baseline	fsl-semantics	reexport	CheckedGraph::selected_tuple_declaration_rows
 origin	fsl-semantics	reexport	CheckedGraph::semantic_graph
 baseline	fsl-semantics	reexport	CheckedGraph::semantic_graph
 origin	fsl-semantics	reexport	CheckedGraph::source
@@ -68273,7 +68135,6 @@ baseline	fsl-semantics	reexport	check::ClaimSite
 origin	fsl-semantics	reexport	check::ClauseCheck
 baseline	fsl-semantics	reexport	check::ClauseCheck
 origin	fsl-semantics	reexport	check::ClockConfiguration
-baseline	fsl-semantics	reexport	check::ClockConfiguration
 origin	fsl-semantics	reexport	check::ClockConstraintDraft
 baseline	fsl-semantics	reexport	check::ClockConstraintDraft
 origin	fsl-semantics	reexport	check::ClockFieldDraft
@@ -68433,11 +68294,8 @@ baseline	fsl-semantics	reexport	check::ItemKind
 origin	fsl-semantics	reexport	check::JoinFault
 baseline	fsl-semantics	reexport	check::JoinFault
 origin	fsl-semantics	reexport	check::KeyedCatalogClass
-baseline	fsl-semantics	reexport	check::KeyedCatalogClass
 origin	fsl-semantics	reexport	check::KeyedClassCatalog
-baseline	fsl-semantics	reexport	check::KeyedClassCatalog
 origin	fsl-semantics	reexport	check::KeyedMemoryClass
-baseline	fsl-semantics	reexport	check::KeyedMemoryClass
 origin	fsl-semantics	reexport	check::LabelStep
 baseline	fsl-semantics	reexport	check::LabelStep
 origin	fsl-semantics	reexport	check::ListDefect
@@ -68583,7 +68441,6 @@ baseline	fsl-semantics	reexport	check::RefinementSupport
 origin	fsl-semantics	reexport	check::RefinementThreadTarget
 baseline	fsl-semantics	reexport	check::RefinementThreadTarget
 origin	fsl-semantics	reexport	check::RefinementV2Emission
-baseline	fsl-semantics	reexport	check::RefinementV2Emission
 origin	fsl-semantics	reexport	check::RelatedEnd
 baseline	fsl-semantics	reexport	check::RelatedEnd
 origin	fsl-semantics	reexport	check::RelationshipDeclaration
@@ -69811,7 +69668,6 @@ baseline	fsl-semantics	reexport	source::timed_interval_key
 origin	fsl-semantics	reexport	source::written_of_pre_state
 baseline	fsl-semantics	reexport	source::written_of_pre_state
 origin	fsl-semantics	reexport	value::AcceptedPoint
-baseline	fsl-semantics	reexport	value::AcceptedPoint
 origin	fsl-semantics	reexport	value::AdmittedIeeeProfile
 baseline	fsl-semantics	reexport	value::AdmittedIeeeProfile
 origin	fsl-semantics	reexport	value::AdmittedSelection
@@ -69835,7 +69691,6 @@ baseline	fsl-semantics	reexport	value::admit_selection
 origin	fsl-semantics	struct	check::CheckedDependencyReference
 baseline	fsl-semantics	struct	check::CheckedDependencyReference
 origin	fsl-semantics	struct	check::CheckedOperationBody
-baseline	fsl-semantics	struct	check::CheckedOperationBody
 origin	fsl-semantics	struct	check::ClauseSite
 baseline	fsl-semantics	struct	check::ClauseSite
 origin	fsl-semantics	struct	check::abstraction::AbstractionNodes
@@ -70237,7 +70092,6 @@ baseline	fsl-semantics	struct	check::refinement::RefinementStepSource
 origin	fsl-semantics	struct	check::refinement::RefinementSupport
 baseline	fsl-semantics	struct	check::refinement::RefinementSupport
 origin	fsl-semantics	struct	check::refinement::RefinementV2Emission
-baseline	fsl-semantics	struct	check::refinement::RefinementV2Emission
 origin	fsl-semantics	struct	check::refinement::catalog::KeyedClassCatalog
 baseline	fsl-semantics	struct	check::refinement::catalog::KeyedClassCatalog
 origin	fsl-semantics	struct	check::refinement::catalog::RefinementCatalogClass
@@ -72317,17 +72171,11 @@ baseline	fsl-semantics	variant	check::refinement::RefinementThreadTarget::Compen
 origin	fsl-semantics	variant	check::refinement::RefinementThreadTarget::Root
 baseline	fsl-semantics	variant	check::refinement::RefinementThreadTarget::Root
 origin	fsl-semantics	variant	check::refinement::RefinementV2EncodingError::Body
-baseline	fsl-semantics	variant	check::refinement::RefinementV2EncodingError::Body
 origin	fsl-semantics	variant	check::refinement::RefinementV2EncodingError::Identity
-baseline	fsl-semantics	variant	check::refinement::RefinementV2EncodingError::Identity
 origin	fsl-semantics	variant	check::refinement::RefinementV2EncodingError::Literal
-baseline	fsl-semantics	variant	check::refinement::RefinementV2EncodingError::Literal
 origin	fsl-semantics	variant	check::refinement::RefinementV2EncodingError::MissingRows
-baseline	fsl-semantics	variant	check::refinement::RefinementV2EncodingError::MissingRows
 origin	fsl-semantics	variant	check::refinement::RefinementV2EncodingError::MissingSubject
-baseline	fsl-semantics	variant	check::refinement::RefinementV2EncodingError::MissingSubject
 origin	fsl-semantics	variant	check::refinement::RefinementV2EncodingError::Term
-baseline	fsl-semantics	variant	check::refinement::RefinementV2EncodingError::Term
 origin	fsl-semantics	variant	check::refinement::RowClass::Channel
 baseline	fsl-semantics	variant	check::refinement::RowClass::Channel
 origin	fsl-semantics	variant	check::refinement::RowClass::Memory
@@ -73395,87 +73243,46 @@ baseline	fsl-semantics	variant	check::type_form::TypeFormFault::UnitIdentity
 origin	fsl-semantics	variant	check::type_form::TypeFormFault::UnresolvedUnitName
 baseline	fsl-semantics	variant	check::type_form::TypeFormFault::UnresolvedUnitName
 origin	fsl-semantics	variant	check::wire_id::AssumptionsRefusal::Differ
-baseline	fsl-semantics	variant	check::wire_id::AssumptionsRefusal::Differ
 origin	fsl-semantics	variant	check::wire_id::AssumptionsRefusal::Missing
-baseline	fsl-semantics	variant	check::wire_id::AssumptionsRefusal::Missing
 origin	fsl-semantics	variant	check::wire_id::AssumptionsRefusal::NotSlotIndices
-baseline	fsl-semantics	variant	check::wire_id::AssumptionsRefusal::NotSlotIndices
 origin	fsl-semantics	variant	check::wire_id::ComponentKeyRefusal::Package
-baseline	fsl-semantics	variant	check::wire_id::ComponentKeyRefusal::Package
 origin	fsl-semantics	variant	check::wire_id::ComponentKeyRefusal::Unresolved
-baseline	fsl-semantics	variant	check::wire_id::ComponentKeyRefusal::Unresolved
 origin	fsl-semantics	variant	check::wire_id::OperandIndexError::DependencyPackage
-baseline	fsl-semantics	variant	check::wire_id::OperandIndexError::DependencyPackage
 origin	fsl-semantics	variant	check::wire_id::OperandIndexError::IndexNotNumber
-baseline	fsl-semantics	variant	check::wire_id::OperandIndexError::IndexNotNumber
 origin	fsl-semantics	variant	check::wire_id::OperandIndexError::IndexNotU64
-baseline	fsl-semantics	variant	check::wire_id::OperandIndexError::IndexNotU64
 origin	fsl-semantics	variant	check::wire_id::OperandIndexError::Unreadable
-baseline	fsl-semantics	variant	check::wire_id::OperandIndexError::Unreadable
 origin	fsl-semantics	variant	check::wire_id::WireGraphError::Assumptions
-baseline	fsl-semantics	variant	check::wire_id::WireGraphError::Assumptions
 origin	fsl-semantics	variant	check::wire_id::WireGraphError::Canonical
-baseline	fsl-semantics	variant	check::wire_id::WireGraphError::Canonical
 origin	fsl-semantics	variant	check::wire_id::WireGraphError::ComponentPackage
-baseline	fsl-semantics	variant	check::wire_id::WireGraphError::ComponentPackage
 origin	fsl-semantics	variant	check::wire_id::WireGraphError::Document
-baseline	fsl-semantics	variant	check::wire_id::WireGraphError::Document
 origin	fsl-semantics	variant	check::wire_id::WireGraphError::Id
-baseline	fsl-semantics	variant	check::wire_id::WireGraphError::Id
 origin	fsl-semantics	variant	check::wire_id::WireGraphError::IdWrite
-baseline	fsl-semantics	variant	check::wire_id::WireGraphError::IdWrite
 origin	fsl-semantics	variant	check::wire_id::WireGraphError::NoNodes
-baseline	fsl-semantics	variant	check::wire_id::WireGraphError::NoNodes
 origin	fsl-semantics	variant	check::wire_id::WireGraphError::NodeIdRead
-baseline	fsl-semantics	variant	check::wire_id::WireGraphError::NodeIdRead
 origin	fsl-semantics	variant	check::wire_id::WireGraphError::NodeWire
-baseline	fsl-semantics	variant	check::wire_id::WireGraphError::NodeWire
 origin	fsl-semantics	variant	check::wire_id::WireGraphError::NodeWithoutId
-baseline	fsl-semantics	variant	check::wire_id::WireGraphError::NodeWithoutId
 origin	fsl-semantics	variant	check::wire_id::WireGraphError::OperandRows
-baseline	fsl-semantics	variant	check::wire_id::WireGraphError::OperandRows
 origin	fsl-semantics	variant	check::wire_id::WireGraphError::Preparation
-baseline	fsl-semantics	variant	check::wire_id::WireGraphError::Preparation
 origin	fsl-semantics	variant	check::wire_id::WireIdError::Cycle
-baseline	fsl-semantics	variant	check::wire_id::WireIdError::Cycle
 origin	fsl-semantics	variant	check::wire_id::WireIdError::IndexOutOfRange
-baseline	fsl-semantics	variant	check::wire_id::WireIdError::IndexOutOfRange
 origin	fsl-semantics	variant	check::wire_id::WireIdError::Key
-baseline	fsl-semantics	variant	check::wire_id::WireIdError::Key
 origin	fsl-semantics	variant	check::wire_id::WireIdError::NotDeclared
-baseline	fsl-semantics	variant	check::wire_id::WireIdError::NotDeclared
 origin	fsl-semantics	variant	check::wire_id::WireIdError::NotHeldHere
-baseline	fsl-semantics	variant	check::wire_id::WireIdError::NotHeldHere
 origin	fsl-semantics	variant	check::wire_id::WireIdError::OperandNotInGraph
-baseline	fsl-semantics	variant	check::wire_id::WireIdError::OperandNotInGraph
 origin	fsl-semantics	variant	check::wire_id::WireIdError::OperandRowCount
-baseline	fsl-semantics	variant	check::wire_id::WireIdError::OperandRowCount
 origin	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::Allocation
-baseline	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::Allocation
 origin	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::Body
-baseline	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::Body
 origin	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::Denied
-baseline	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::Denied
 origin	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::Fields
-baseline	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::Fields
 origin	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::IdentityCopy
-baseline	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::IdentityCopy
 origin	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::Integer
-baseline	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::Integer
 origin	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::Literal
-baseline	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::Literal
 origin	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::NativeAllocation
-baseline	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::NativeAllocation
 origin	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::References
-baseline	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::References
 origin	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::SizeOverflow
-baseline	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::SizeOverflow
 origin	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::TextPayload
-baseline	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::TextPayload
 origin	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::TextStorage
-baseline	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::TextStorage
 origin	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::Wire
-baseline	fsl-semantics	variant	check::wire_id::preparation::WireGraphPreparationError::Wire
 origin	fsl-semantics	variant	family::FamilyKind::Relation
 baseline	fsl-semantics	variant	family::FamilyKind::Relation
 origin	fsl-semantics	variant	family::FamilyKind::SumCase
@@ -74733,4 +74540,4 @@ baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 origin	fsl-string-edge	variant	error::Error::RulesRead
 baseline	fsl-string-edge	variant	error::Error::RulesRead
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x20161099d3d2a786
+# active fingerprint: 0x8cd2c8bce120e461

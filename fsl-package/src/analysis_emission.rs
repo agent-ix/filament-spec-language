@@ -5,13 +5,13 @@
 use std::collections::BTreeMap;
 
 use crate::emit::{order_metadata, reserve_metadata_slot, UseProducerBudget};
+use crate::wire_id::WireGraph;
 use filament_contract_model::{
     CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, CheckedSemanticNodeV2, ClaimForm,
     NativeJoinChargeKind,
 };
 use filament_exact::{Cancel, NodeKey, Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::SourceUseLocus;
 use ix_trace_rs::implements;
 
@@ -173,11 +173,7 @@ impl EmissionGraph {
                     continue;
                 }
                 reserve_metadata_slot(&mut identities, budget, locus)?;
-                let role = copy_role(
-                    crate::checked_v2::role_spelling(&occurrence.role),
-                    budget,
-                    locus,
-                )?;
+                let role = copy_role(occurrence.role.as_wire(), budget, locus)?;
                 let occurrence = OccurrenceKey::new(
                     key.clone(),
                     Origin::new(Role::new(role), occurrence.ordinal),

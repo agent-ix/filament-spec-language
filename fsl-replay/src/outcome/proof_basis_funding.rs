@@ -20,9 +20,9 @@ pub(super) enum FundedBasis {
     Native(ProofBasis),
     BoundedSolver {
         method: crate::SolverMethod,
-        horizon: crate::SolverHorizon,
+        horizon: crate::proof_result::solver_basis::SolverHorizon,
         jumps: u64,
-        exhaustive: Vec<crate::BoundDimension>,
+        exhaustive: Vec<crate::proof_result::solver_basis::BoundDimension>,
     },
 }
 
@@ -291,9 +291,11 @@ pub(super) fn project(
             exhaustive,
         } => {
             work(owner, exhaustive.len())?;
-            let bytes = std::alloc::Layout::array::<crate::BoundDimension>(exhaustive.len())
-                .map_err(|_| crate::CauseCodecError::PathAdmissionSizeOverflow)?
-                .size();
+            let bytes = std::alloc::Layout::array::<
+                crate::proof_result::solver_basis::BoundDimension,
+            >(exhaustive.len())
+            .map_err(|_| crate::CauseCodecError::PathAdmissionSizeOverflow)?
+            .size();
             storage(owner, bytes)?;
             let mut dimensions = Vec::new();
             dimensions
@@ -302,8 +304,11 @@ pub(super) fn project(
             dimensions.extend(exhaustive.iter().copied());
             FundedBasis::BoundedSolver {
                 method: *method,
-                horizon: crate::SolverHorizon::new(rational(horizon.seconds(), owner)?)
-                    .expect("the original horizon was nonnegative"),
+                horizon: crate::proof_result::solver_basis::SolverHorizon::new(rational(
+                    horizon.seconds(),
+                    owner,
+                )?)
+                .expect("the original horizon was nonnegative"),
                 jumps: *jumps,
                 exhaustive: dimensions,
             }

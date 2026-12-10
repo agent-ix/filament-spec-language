@@ -16,7 +16,7 @@
 //! An SMT temporal proof settles through [`settle_smt_proof`], which invokes
 //! FR-314's [`check_smt_proof`] only when the outcome carries a certificate.
 
-use filament_semantic_value::catalog::Category;
+pub(crate) use crate::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel};
 use fsl_foundation::{
     budget::{OutputAdmission, OutputAdmissionFailure},
     BackendId, RequestIndex,
@@ -65,67 +65,6 @@ pub const EXPLICIT_STATE: &str = "explicit-state";
 
 /// The settlement method of an EN-3 induction record (FR-182).
 pub const K_INDUCTION: &str = "k-induction";
-
-/// FSpec FR-360's result label.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ResultLabel {
-    /// `proved`.
-    Proved,
-    /// `refuted`.
-    Refuted,
-    /// `inconclusive`.
-    Inconclusive,
-    /// `unsupported`.
-    Unsupported,
-    /// `failed`.
-    Failed,
-}
-
-impl ResultLabel {
-    /// The result's FSpec FR-360 spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Proved => "proved",
-            Self::Refuted => "refuted",
-            Self::Inconclusive => "inconclusive",
-            Self::Unsupported => "unsupported",
-            Self::Failed => "failed",
-        }
-    }
-
-    /// The ADR-013 O-16 category a backend's result settles in (FR-332,
-    /// ADR-014 A-5): `proved` is success, `refuted` violation, `inconclusive`
-    /// inconclusive, `unsupported` unsupported, `failed` with execution
-    /// `resource-incomplete` incomplete, and every other `failed` an
-    /// internal failure.
-    pub fn category(self, execution: Execution) -> Category {
-        match (self, execution) {
-            (Self::Proved, _) => Category::Success,
-            (Self::Refuted, _) => Category::Violation,
-            (Self::Inconclusive, _) => Category::Inconclusive,
-            (Self::Unsupported, _) => Category::Unsupported,
-            (Self::Failed, Execution::ResourceIncomplete) => Category::Incomplete,
-            (Self::Failed, Execution::Completed | Execution::Failed | Execution::Unsupported) => {
-                Category::InternalFailure
-            }
-        }
-    }
-}
-
-/// The record's execution status.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Execution {
-    /// The method completed.
-    Completed,
-    /// A limit or a cancellation stopped it: `resource-incomplete`.
-    ResourceIncomplete,
-    /// The tool failed.
-    Failed,
-    /// The provider does not decide the item: `unsupported` (FSpec FR-241).
-    Unsupported,
-}
 
 /// The record's truth.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -490,37 +429,6 @@ pub enum ModelCheckTerminalRetentionError<T: SubjectTransition> {
         /// The original typed output-admission failure.
         failure: OutputAdmissionFailure,
     },
-}
-
-/// A qualified-core certificate checker of an EN-1 proof (FR-282).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CertificateChecker {
-    /// The independent hyper product-closure and component checker.
-    ProductClosure,
-    /// The EN-1 closure checker of a safety claim (ADR-018 PC-3).
-    Closure,
-    /// The SCC and ranking checker of a liveness claim (ADR-018 PC-4).
-    Component,
-    /// The EN-6 FR-245 zone-certificate checker.
-    Zone,
-    /// The EN-5 probability-certificate checker (FR-201).
-    ProbabilityCertificate,
-    /// The FR-314 Alethe checker of an SMT temporal proof.
-    SmtProof,
-}
-
-impl CertificateChecker {
-    /// The checker's FR-621 `certificate.checker` spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ProductClosure => "product-closure",
-            Self::Closure => "en-1-closure",
-            Self::Component => "scc-ranking",
-            Self::Zone => "zone-certificate",
-            Self::ProbabilityCertificate => "probability-certificate",
-            Self::SmtProof => "smt-proof",
-        }
-    }
 }
 
 impl<T: SubjectTransition> ModelCheckRecord<T> {
@@ -1847,7 +1755,7 @@ impl Row {
                     | ReplayRefusal::ReplayMaterializationReservationSizeOverflow
             )
         {
-            return Err(ModelCheckSettlementError::ReplayMaterialization(refusal));
+            return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(refusal)));
         }
         if let Some(requested) = refusal.native_allocation_requested() {
             return Err(ModelCheckSettlementError::NativeConstruction(
@@ -2132,10 +2040,12 @@ mod replay_materialization_settlement_tests {
             consumed: 8,
             requested: 5,
         };
-        let Err(ModelCheckSettlementError::ReplayMaterialization(ReplayRefusal::OutputAdmission(
-            actual,
-        ))) = Row::refused(ReplayRefusal::OutputAdmission(failure))
+        let Err(ModelCheckSettlementError::ReplayMaterialization(refusal)) =
+            Row::refused(ReplayRefusal::OutputAdmission(failure))
         else {
+            panic!("output admission must retain the original replay refusal")
+        };
+        let ReplayRefusal::OutputAdmission(actual) = *refusal else {
             panic!("output admission must retain the original replay refusal")
         };
         assert_eq!(actual, failure);
@@ -2144,15 +2054,18 @@ mod replay_materialization_settlement_tests {
             Row::refused(ReplayRefusal::ReplayMaterializationHostAllocationFailed {
                 requested: 4096,
             }),
-            Err(ModelCheckSettlementError::ReplayMaterialization(
+            Err(ModelCheckSettlementError::ReplayMaterialization(refusal)) if matches!(
+                refusal.as_ref(),
                 ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 4096 }
-            ))
+            )
         ));
         assert!(matches!(
             Row::refused(ReplayRefusal::ReplayMaterializationReservationSizeOverflow),
-            Err(ModelCheckSettlementError::ReplayMaterialization(
-                ReplayRefusal::ReplayMaterializationReservationSizeOverflow
-            ))
+            Err(ModelCheckSettlementError::ReplayMaterialization(refusal))
+                if matches!(
+                    refusal.as_ref(),
+                    ReplayRefusal::ReplayMaterializationReservationSizeOverflow
+                )
         ));
     }
 }

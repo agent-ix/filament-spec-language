@@ -732,7 +732,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             .settle_bound(budget, self.selection.certification)
             .map_err(|error| match error {
                 fsl_replay::planner::SettleRefusal::Contextual(error) => {
-                    self.context_refusal(error)
+                    self.context_refusal(*error)
                 }
                 other => other.into(),
             })
@@ -837,7 +837,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             .settle_bound(budget, self.selection.certification)
             .map_err(|error| match error {
                 fsl_replay::planner::SettleRefusal::Contextual(error) => {
-                    self.context_refusal(error)
+                    self.context_refusal(*error)
                 }
                 other => other.into(),
             })

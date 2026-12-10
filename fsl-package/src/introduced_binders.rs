@@ -185,11 +185,8 @@ enum BinderProvision<'budget> {
 
 impl BinderProvision<'_> {
     #[implements("FR-226-AC-13")]
-    fn work(
-        &mut self,
-        amount: usize,
-    ) -> Result<(), fsl_semantics::check::wire_id::WireGraphPreparationError> {
-        use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
+    fn work(&mut self, amount: usize) -> Result<(), crate::wire_id::WireGraphPreparationError> {
+        use crate::wire_id::WireGraphPreparationError as Error;
         if let Self::Caller(budget) = self {
             budget
                 .work(u64::try_from(amount).map_err(|_| Error::SizeOverflow)?)
@@ -205,11 +202,11 @@ impl BinderProvision<'_> {
         &mut self,
         bytes: usize,
         logical: usize,
-    ) -> Result<(), fsl_semantics::check::wire_id::WireGraphPreparationError> {
+    ) -> Result<(), crate::wire_id::WireGraphPreparationError> {
         if let Self::Caller(budget) = self {
             budget
                 .reserve(bytes)
-                .map_err(|_| fsl_semantics::check::wire_id::WireGraphPreparationError::Denied)?;
+                .map_err(|_| crate::wire_id::WireGraphPreparationError::Denied)?;
         }
         if let Self::Native { budget, locus } = self {
             budget
@@ -218,7 +215,7 @@ impl BinderProvision<'_> {
                     logical as u128,
                     *locus,
                 )
-                .map_err(|_| fsl_semantics::check::wire_id::WireGraphPreparationError::Denied)?;
+                .map_err(|_| crate::wire_id::WireGraphPreparationError::Denied)?;
         }
         Ok(())
     }
@@ -226,7 +223,7 @@ impl BinderProvision<'_> {
     fn room<T>(
         &mut self,
         values: &mut Vec<T>,
-    ) -> Result<(), fsl_semantics::check::wire_id::WireGraphPreparationError> {
+    ) -> Result<(), crate::wire_id::WireGraphPreparationError> {
         if matches!(self, Self::Existing) {
             values.reserve(1);
             return Ok(());
@@ -234,7 +231,7 @@ impl BinderProvision<'_> {
         self.work(1)?;
         match self {
             Self::Native { budget, locus } => crate::native_row::items(budget, *locus, 1)
-                .map_err(|_| fsl_semantics::check::wire_id::WireGraphPreparationError::Denied)?,
+                .map_err(|_| crate::wire_id::WireGraphPreparationError::Denied)?,
             Self::Caller(_) | Self::Existing => self.storage(std::mem::size_of::<T>(), 1)?,
         }
         values.try_reserve_exact(1)?;
@@ -244,15 +241,12 @@ impl BinderProvision<'_> {
     fn id<'w>(
         &mut self,
         id: &'w CheckedNodeId,
-    ) -> Result<&'w CheckedNodeId, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+    ) -> Result<&'w CheckedNodeId, crate::wire_id::WireGraphPreparationError> {
         self.work(1)?;
         Ok(id)
     }
     #[implements("FR-226-AC-13")]
-    fn text(
-        &mut self,
-        text: &str,
-    ) -> Result<String, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+    fn text(&mut self, text: &str) -> Result<String, crate::wire_id::WireGraphPreparationError> {
         if matches!(self, Self::Existing) {
             return Ok(text.to_owned());
         }
@@ -267,7 +261,7 @@ impl BinderProvision<'_> {
     fn reference<'w>(
         &mut self,
         shadow: &Rc<Shadow<'w>>,
-    ) -> Result<Rc<Shadow<'w>>, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+    ) -> Result<Rc<Shadow<'w>>, crate::wire_id::WireGraphPreparationError> {
         self.storage(8, 1)?;
         Ok(Rc::clone(shadow))
     }
@@ -275,7 +269,7 @@ impl BinderProvision<'_> {
     fn shadow<'w>(
         &mut self,
         shadow: Shadow<'w>,
-    ) -> Result<Rc<Shadow<'w>>, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+    ) -> Result<Rc<Shadow<'w>>, crate::wire_id::WireGraphPreparationError> {
         self.storage(256, 1)?;
         self.storage(8, 1)?;
         Ok(Rc::new(shadow))
@@ -284,7 +278,7 @@ impl BinderProvision<'_> {
     fn copy_shadow<'w>(
         &mut self,
         shadow: &Shadow<'w>,
-    ) -> Result<Shadow<'w>, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+    ) -> Result<Shadow<'w>, crate::wire_id::WireGraphPreparationError> {
         if matches!(self, Self::Existing) {
             return Ok(shadow.clone());
         }
@@ -310,7 +304,7 @@ impl BinderProvision<'_> {
         &mut self,
         name: &str,
         entries: usize,
-    ) -> Result<(), fsl_semantics::check::wire_id::WireGraphPreparationError> {
+    ) -> Result<(), crate::wire_id::WireGraphPreparationError> {
         if matches!(self, Self::Existing) {
             return Ok(());
         }
@@ -368,12 +362,10 @@ impl BinderProvision<'_> {
                     filament_contract_model::CheckedNodeComparisonError::Allocation {
                         requested,
                         source,
-                    } => {
-                        fsl_semantics::check::wire_id::WireGraphPreparationError::NativeAllocation {
-                            requested,
-                            source,
-                        }
-                    }
+                    } => crate::wire_id::WireGraphPreparationError::NativeAllocation {
+                        requested,
+                        source,
+                    },
                 })
             }
         }
@@ -485,7 +477,7 @@ impl BinderProvision<'_> {
         }
     }
 }
-type WalkResult<T> = Result<T, fsl_semantics::check::wire_id::WireGraphPreparationError>;
+type WalkResult<T> = Result<T, crate::wire_id::WireGraphPreparationError>;
 
 #[implements("FR-226-AC-13")]
 pub(crate) fn compare_ids_native(
@@ -498,7 +490,7 @@ pub(crate) fn compare_ids_native(
 }
 
 impl filament_contract_model::CheckedTraversalBudget for BinderProvision<'_> {
-    type Error = fsl_semantics::check::wire_id::WireGraphPreparationError;
+    type Error = crate::wire_id::WireGraphPreparationError;
 
     #[implements("FR-226-AC-13")]
     fn charge(
@@ -546,7 +538,7 @@ pub(crate) fn reach_term_native<'w, E>(
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<(), E>
 where
-    E: From<fsl_semantics::check::wire_id::WireGraphPreparationError>,
+    E: From<crate::wire_id::WireGraphPreparationError>,
 {
     let mut provision = BinderProvision::Native { budget, locus };
     let mut lookup = |id: &CheckedNodeId, provision: &mut BinderProvision<'_>| {
@@ -622,7 +614,7 @@ pub(crate) fn reach_term_with<'w, E>(
     budget: &mut dyn filament_exact::IntegerDecimalBudget,
 ) -> Result<(), E>
 where
-    E: From<fsl_semantics::check::wire_id::WireGraphPreparationError>,
+    E: From<crate::wire_id::WireGraphPreparationError>,
 {
     let mut provision = BinderProvision::Caller(budget);
     let mut lookup = |id: &CheckedNodeId, provision: &mut BinderProvision<'_>| {
@@ -649,7 +641,7 @@ fn reach_term_using<'a, 'w: 'a, 'budget, E>(
     provision: &'a mut BinderProvision<'budget>,
 ) -> Result<(), E>
 where
-    E: From<fsl_semantics::check::wire_id::WireGraphPreparationError>,
+    E: From<crate::wire_id::WireGraphPreparationError>,
 {
     let root = provision.shadow(Shadow {
         names: BTreeSet::new(),
@@ -681,7 +673,7 @@ enum Reading<'a> {
 
 impl<'a, 'w: 'a, E> Walk<'a, 'w, '_, E>
 where
-    E: From<fsl_semantics::check::wire_id::WireGraphPreparationError>,
+    E: From<crate::wire_id::WireGraphPreparationError>,
 {
     #[implements("FR-226-AC-13")]
     fn reading(
@@ -841,8 +833,11 @@ where
         let Some(node) = (self.lookup)(id, self.provision)? else {
             return Ok(());
         };
-        match (&*node.node_tag, &*node.semantic_form) {
-            ("value", "parameter") => {
+        let tag = filament_contract_model::CheckedNodeTag::from_wire(&node.node_tag);
+        let value_form = filament_contract_model::ValueForm::from_wire(&node.semantic_form);
+        use filament_contract_model::{CheckedNodeTag, ValueForm};
+        match (tag, value_form) {
+            (Some(CheckedNodeTag::Value), Some(ValueForm::Parameter)) => {
                 self.provision.work(1)?;
                 let hides_node = self.provision.contains_id(&shadow.nodes, &node.node_id)?;
                 let hides_name = if !hides_node {
@@ -861,7 +856,7 @@ where
                     (self.on_parameter)(node, self.provision)?;
                 }
             }
-            ("expression", _) | ("value", _) => {
+            (Some(CheckedNodeTag::Expression | CheckedNodeTag::Value), _) => {
                 let id = self.provision.id(id)?;
                 let context = self.provision.copy_shadow(shadow)?;
                 if !self.provision.insert_seen(&mut self.seen, id, context)? {
@@ -1178,7 +1173,7 @@ mod tests {
     #[trace("FR-390-AC-68", "FR-226-AC-13")]
     #[test]
     fn funded_original_scope_walk_keeps_native_shadowing_and_exact_storage_bounds() {
-        use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
+        use crate::wire_id::WireGraphPreparationError as Error;
         // The real scope walk and its lookup both use the same original
         // native comparison owner; no unadmitted tree lookup is performed.
         let nodes: BTreeMap<CheckedNodeId, CheckedSemanticNodeV2> = ordering_nodes("let")
@@ -1289,10 +1284,10 @@ mod tests {
     #[test]
     #[trace("FR-337-AC-12", "FR-226-AC-13")]
     fn native_capture_scope_walk_retains_original_logical_storage_denial() {
+        use crate::wire_id::WireGraphPreparationError as Error;
         use filament_contract_model::{
             NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
         };
-        use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
         let nodes: Vec<CheckedSemanticNodeV2> = ordering_nodes("let")
             .into_iter()
             .map(|value| serde_json::from_value(value).expect("native fixture node"))
@@ -1360,10 +1355,10 @@ mod tests {
     #[trace("FR-390-AC-68", "FR-226-AC-13")]
     #[test]
     fn nested_native_scope_id_comparison_admits_its_continuations_and_exact_bounds() {
+        use crate::wire_id::WireGraphPreparationError as Error;
         use filament_contract_model::CheckedNodePathSegment as Segment;
         use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
         use fsl_foundation::Setting;
-        use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
         use std::{cmp::Ordering, sync::Arc};
 
         // Independent native roots with a distinguishing original leaf,

@@ -808,7 +808,7 @@ impl<'a> ReplaySubject<'a, '_> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         required.sort_by_cached_key(|node| {
-            fsl_semantics::check::wire_id::structural_id(&node.identity())
+            fsl_package::wire_id::structural_id(&node.identity())
         });
         Ok(required)
     }

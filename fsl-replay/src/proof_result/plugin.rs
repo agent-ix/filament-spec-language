@@ -160,7 +160,7 @@ impl TerminalRecord {
                 jumps: *jumps,
                 exhaustive: exhaustive.clone(),
             };
-            if !coverage.covers(&claim) {
+            if !crate::hybrid::covers(&coverage, &claim) {
                 // The core derives this cause from coverage; the plugin did not claim it.
                 return Ok(Self::with_backend(
                     request_index,

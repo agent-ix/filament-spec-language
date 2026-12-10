@@ -12,12 +12,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use filament_contract_model::{
-    read_checked_package, CheckedOccurrenceRole, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageIncomplete, CheckedPackageLimit,
-    CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageRefusalCode, CheckedPackageV2,
-    CheckedSourceMapEntry, CheckedSourceRef, CheckedSourceRegion, CHECKED_PACKAGE_V2,
+    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadLimits, CheckedPackageRefusal,
+    CheckedPackageRefusalCode, CheckedPackageV2, CheckedSourceMapEntry, CheckedSourceRef,
+    CheckedSourceRegion, CHECKED_PACKAGE_V2,
 };
 
+use crate::wire_id::{WireGraph, WireIdError};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -28,7 +29,6 @@ use fsl_foundation::source::provenance::{
     InvalidProvenance, PackageSourceMap, RawSourceRef, SourceRegion,
 };
 use fsl_foundation::{Setting, SettingLimits, DEFAULT_I2_READ_STORAGE_BYTES};
-use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage, LibraryRefusal};
 use fsl_semantics::model::intake::ModelPackageInput;
 
@@ -472,36 +472,6 @@ pub enum SourceMapDefect {
     Provenance(#[from] InvalidProvenance),
 }
 
-/// ADR-013 O-07: an occurrence role's FR-322 wire spelling, which the
-/// kernel `Role` carries.
-pub(crate) fn role_spelling(role: &CheckedOccurrenceRole) -> &'static str {
-    match role {
-        CheckedOccurrenceRole::Declaration => "declaration",
-        CheckedOccurrenceRole::Type => "type",
-        CheckedOccurrenceRole::Expression => "expression",
-        CheckedOccurrenceRole::Anchor => "anchor",
-        CheckedOccurrenceRole::Claim => "claim",
-        CheckedOccurrenceRole::Generated => "generated",
-    }
-}
-
-/// Every FR-322 occurrence role.
-const OCCURRENCE_ROLES: [CheckedOccurrenceRole; 6] = [
-    CheckedOccurrenceRole::Declaration,
-    CheckedOccurrenceRole::Type,
-    CheckedOccurrenceRole::Expression,
-    CheckedOccurrenceRole::Anchor,
-    CheckedOccurrenceRole::Claim,
-    CheckedOccurrenceRole::Generated,
-];
-
-/// The occurrence role `spelling` names, the inverse of `role_spelling`.
-pub fn occurrence_role(spelling: &str) -> Option<CheckedOccurrenceRole> {
-    OCCURRENCE_ROLES
-        .into_iter()
-        .find(|role| role_spelling(role) == spelling)
-}
-
 pub(crate) fn raw_source_ref(source: &CheckedSourceRef) -> Result<RawSourceRef, SourceMapDefect> {
     Ok(RawSourceRef::new(&*source.authority, &*source.identity)?)
 }
@@ -521,7 +491,7 @@ fn occurrence(
     let node = graph
         .key(&entry.node_id)
         .map_err(|_| SourceMapDefect::NodeId)?;
-    let origin = Origin::new(Role::new(role_spelling(&entry.role)), entry.ordinal);
+    let origin = Origin::new(Role::new(entry.role.as_wire()), entry.ordinal);
     let regions = entry
         .regions
         .iter()
@@ -551,7 +521,7 @@ pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireId
 pub(crate) fn wire_graph_with(
     package: &CheckedPackageV2,
     budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
-) -> Result<WireGraph, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+) -> Result<WireGraph, crate::wire_id::WireGraphPreparationError> {
     #[cfg(test)]
     WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(count.get() + 1));
     let graph = package.resolved_graph();
@@ -619,11 +589,11 @@ pub(crate) fn compound_unit_using(
         if same {
             work(node.node_tag.len())?;
             work(node.semantic_form.len())?;
-            if crate::wire_form::has_form(
-                node,
-                crate::wire_form::WireTag::ScalarType,
-                crate::wire_form::WireForm::CompoundUnit,
-            ) {
+            if package.node_kind(&node.node_id)
+                == Some(filament_contract_model::CheckedNodeKind::ScalarType(
+                    filament_contract_model::ScalarTypeForm::CompoundUnit,
+                ))
+            {
                 found = Some(node);
                 break;
             }

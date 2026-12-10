@@ -14,13 +14,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::marker::PhantomData;
 
+use crate::wire_id::WireIdError;
 use filament_contract_model::{
     CheckedNodeKind, CheckedNodeTag, CheckedPackageV2, CheckedTerm, LiteralKind, ProtocolForm,
 };
 use filament_exact::{Integer, NodeKey};
 use fsl_foundation::ident::PopulationName;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
-use fsl_semantics::check::wire_id::WireIdError;
 use fsl_semantics::check::{
     BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag,
     TupleMember,

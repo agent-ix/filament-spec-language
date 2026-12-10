@@ -74,7 +74,9 @@ use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::footprint::Location;
 use crate::simulation::key::{self, EncodingRefusal};
-use crate::simulation::model::encode::{self, map_enc, value_enc, Canonicalizer, Enc};
+use crate::simulation::model::encode::{
+    self, map_enc, value_enc, Canonicalizer, Enc, EncOwnership,
+};
 use crate::simulation::model::{
     verdict, BoundedDomain, ClauseEvaluationVerdict, ClauseOutcome, ModelEvaluator, ModelFinding,
     ModelSimState, ModelSystem, Observed, TerminalClass, BROKEN,

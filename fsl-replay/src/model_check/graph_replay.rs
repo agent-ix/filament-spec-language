@@ -1130,7 +1130,7 @@ fn replay_claim_undefined(
                     | Ok(fsl_eval::simulation::ConstraintValue::Boundary) => return Ok(false),
                     Ok(fsl_eval::simulation::ConstraintValue::Holds) => {}
                     Ok(fsl_eval::simulation::ConstraintValue::FamilyIncomplete(cause)) => {
-                        return Err(ReplayRefusal::FamilyIncomplete(*cause));
+                        return Err(ReplayRefusal::FamilyIncomplete(cause));
                     }
                     Err(_) => return Err(fault("state-graph-undefined-constraint")),
                 }

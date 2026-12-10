@@ -5,7 +5,7 @@
 use crate::simulation::expansion::ExpansionStop;
 use std::collections::BTreeMap;
 
-use filament_canonical::{Encode, Error, Limits, Sink, Writer};
+use filament_canonical::{Error, Limits, Sink, Writer};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::timed::ClockPlaceStep;
 use filament_exact::{
@@ -403,7 +403,7 @@ impl Drop for Retained<'_, '_, '_> {
             }
         }
         while let Some(mut value) = self.cleanup.pop() {
-            super::take_children(&mut value, &mut self.cleanup);
+            fsl_eval_kernel::take_children(&mut value, &mut self.cleanup);
         }
     }
 }
@@ -964,7 +964,7 @@ impl<S: Sink + ?Sized> StructuralSink for ReferenceWriter<'_, '_, S> {
     }
 
     fn node(&mut self, source: &NodeKey) -> Result<(), Self::Error> {
-        super::BorrowedIdentity::Node(source).encode_into(self.writer)
+        fsl_eval_kernel::encode_node_identity(source, self.writer)
     }
 
     fn effective(&mut self, source: &EffectiveId) -> Result<(), Self::Error> {

@@ -16,18 +16,19 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::wire_id::StructuralIds;
 use filament_contract_model::{
     CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedSemanticNodeV2,
     CheckedSourceMapEntry,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionOwner;
-use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{frames, EmitRefusal, Omitted};
 use crate::emit::location_paths::Paths;
+use crate::emit::occurrence_has_role;
 
 /// What the checker located a use in: the declaration index of the function
 /// whose body or measure holds it, or somewhere no walk reaches.
@@ -148,7 +149,10 @@ fn multiply_used(graph: &CheckedGraph) -> HashSet<NodeKey> {
     let mut first = HashMap::<NodeKey, Use>::new();
     let mut multiple = HashSet::new();
     for (key, origin, location) in graph.occurrences() {
-        if !crate::wire_form::is_expression_role(origin.role().as_str()) {
+        if !occurrence_has_role(
+            &origin,
+            filament_contract_model::CheckedOccurrenceRole::Expression,
+        ) {
             continue;
         }
         let used = use_of(&location.origin);
@@ -243,7 +247,10 @@ pub(in crate::emit) fn renumber(
     let mut paths = Paths::default();
     let mut located = HashMap::<&NodeKey, HashMap<Use, Vec<(usize, u64)>>>::new();
     for (key, origin, location) in graph.occurrences() {
-        if !crate::wire_form::is_expression_role(origin.role().as_str()) {
+        if !occurrence_has_role(
+            &origin,
+            filament_contract_model::CheckedOccurrenceRole::Expression,
+        ) {
             continue;
         }
         let Some(&key) = by_key.get(&key) else {

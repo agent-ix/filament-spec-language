@@ -17,9 +17,7 @@ use ix_trace_rs::implements;
 use super::{node, Typer};
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::source_facts::NodeDraft;
-use crate::check::step_read::{
-    identity_of_field, identity_value_type, ResolvedStep, TargetRefusal,
-};
+use crate::check::step_read::{identity_value_type, ResolvedStep, TargetRefusal};
 use filament_checked::model::protocol::ProtocolNodeId;
 
 impl Typer<'_> {
@@ -61,8 +59,8 @@ impl Typer<'_> {
                 cause: Box::new(CheckCause::MissingName(name.name.clone())),
             });
         };
-        let identity = identity_value_type(identity_of_field(field), targets.package())
-            .ok_or_else(|| ineligible(location))?;
+        let identity =
+            identity_value_type(field, targets.package()).ok_or_else(|| ineligible(location))?;
         let step = match targets.resolve(field, &name.segments) {
             Ok(step) => step,
             Err(TargetRefusal::Missing(spelled)) => {

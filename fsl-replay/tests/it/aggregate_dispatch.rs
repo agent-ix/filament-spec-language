@@ -501,7 +501,7 @@ fn split_d10_clauses_match_the_single_order_oracle_in_every_link_order() {
                 let mut first_wire: Value =
                     serde_json::from_slice(first_emission.package().bytes())
                         .expect("canonical package wire is JSON");
-                fsl_semantics::check::wire_id::resolve_operand_slots(&mut first_wire)
+                fsl_package::wire_id::resolve_operand_slots(&mut first_wire)
                     .expect("every operand slot names a row entry");
                 let second_wire: Value = serde_json::from_slice(second_emission.package().bytes())
                     .expect("opposite-order package wire is JSON");

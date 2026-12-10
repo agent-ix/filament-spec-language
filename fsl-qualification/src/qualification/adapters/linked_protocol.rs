@@ -164,7 +164,7 @@ fn execute_inner(
         .map(|node| node.node_id.clone())
         .collect();
     let graph =
-        fsl_semantics::check::wire_id::WireGraph::with_operand_rows(&ids, &checked.operand_rows)
+        fsl_package::wire_id::WireGraph::with_operand_rows(&ids, &checked.operand_rows)
             .map_err(|error| Failure::decode("/package", error.to_string()))?;
     let mut roles = Vec::new();
     for occurrence in occurrences {

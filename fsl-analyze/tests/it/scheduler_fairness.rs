@@ -934,7 +934,7 @@ fn interleaved_operation_and_protocol_fairness_preserves_source_order() {
     .expect("mixed fairness emits with its selected TCB-01 clock");
     // The resolved form: a node's ids name graph positions, not operand slots.
     let wire: Value =
-        fsl_semantics::check::wire_id::resolved_package_value(emitted.package().bytes())
+        fsl_package::wire_id::resolved_package_value(emitted.package().bytes())
             .expect("wire JSON");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
@@ -1435,7 +1435,7 @@ fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
     )
     .expect("the root fairness target emits through the package route");
     let wire: Value =
-        fsl_semantics::check::wire_id::resolved_package_value(emitted.package().bytes())
+        fsl_package::wire_id::resolved_package_value(emitted.package().bytes())
             .expect("wire JSON");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()

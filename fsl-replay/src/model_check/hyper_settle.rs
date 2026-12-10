@@ -177,7 +177,7 @@ pub fn settle_hyper_form(form: &HyperForm) -> Option<TerminalValue> {
 pub enum HyperSettleRefusal {
     /// The original shared settlement failure, including native replay refusal.
     #[error(transparent)]
-    Settlement(#[from] ModelCheckSettlementError),
+    Settlement(Box<ModelCheckSettlementError>),
     /// The original native initial domain failed physically.
     #[error("{0:?}")]
     NativeConstruction(fsl_eval::simulation::ExpansionStop),
@@ -186,12 +186,12 @@ pub enum HyperSettleRefusal {
     CertificateRequestMissing,
     /// The core could not reconstruct the original proof request.
     #[error(transparent)]
-    Certificate(#[from] crate::ProductClosureRefusal),
+    Certificate(Box<crate::ProductClosureRefusal>),
     /// Sharing the original rejection locus exceeded the request's admission.
     #[error("certificate rejection retention stopped: {failure:?}")]
     CertificateRetention {
         /// The complete original rejection, returned without copying its locus.
-        rejection: crate::CertificateRejection,
+        rejection: Box<crate::CertificateRejection>,
         /// The original cumulative request-owner denial.
         failure: OutputAdmissionFailure,
     },
@@ -216,7 +216,7 @@ pub enum HyperSettleRefusal {
     /// The item's own identity was refused (FR-315 "Refusals and their
     /// order").
     #[error("the item has no product identity: {0}")]
-    ItemIdentity(SmtEncodingRefusal),
+    ItemIdentity(Box<SmtEncodingRefusal>),
     /// An SMT solver was stopped by a limit that does not bound its query.
     #[error("the limit {} does not bound an SMT query", .limit.as_str())]
     LimitNotApplicable {
@@ -231,6 +231,18 @@ pub enum HyperSettleRefusal {
     },
 }
 
+impl From<ModelCheckSettlementError> for HyperSettleRefusal {
+    fn from(error: ModelCheckSettlementError) -> Self {
+        Self::Settlement(Box::new(error))
+    }
+}
+
+impl From<crate::ProductClosureRefusal> for HyperSettleRefusal {
+    fn from(refusal: crate::ProductClosureRefusal) -> Self {
+        Self::Certificate(Box::new(refusal))
+    }
+}
+
 impl HyperSettleRefusal {
     /// The original physical request retained before hyper verdict reduction.
     #[implements("FSpec-FR-331-AC-87")]
@@ -239,12 +251,14 @@ impl HyperSettleRefusal {
             Self::Settlement(error) => error.native_allocation_requested(),
             Self::NativeConstruction(stop) => stop.allocation_requested,
             Self::Certificate(refusal) => refusal.allocation_requested(),
-            Self::ItemIdentity(SmtEncodingRefusal::Allocation { requested }) => Some(*requested),
+            Self::ItemIdentity(refusal) => match refusal.as_ref() {
+                SmtEncodingRefusal::Allocation { requested } => Some(*requested),
+                SmtEncodingRefusal::Refused(_) | SmtEncodingRefusal::Fault(_) => None,
+            },
             Self::CertificateRequestMissing
             | Self::CertificateRetention { .. }
             | Self::ReductionFormNotRepresentable
             | Self::ProductMismatch { .. }
-            | Self::ItemIdentity(_)
             | Self::LimitNotApplicable { .. }
             | Self::QueryKind { .. } => None,
         }
@@ -446,7 +460,7 @@ fn certificate_rejection_cause(
     match SharedCertificateLocus::try_new(at, output) {
         Ok(at) => Ok(InconclusiveCause::CertificateRejected { rule, at }),
         Err((at, failure)) => Err(HyperSettleRefusal::CertificateRetention {
-            rejection: crate::CertificateRejection { rule, at },
+            rejection: Box::new(crate::CertificateRejection { rule, at }),
             failure,
         }),
     }
@@ -801,7 +815,7 @@ pub fn settle_hyper_smt(
     };
     let row = match HyperProductIdentity::of(item) {
         Err(SmtEncodingRefusal::Fault(_)) => Row::failed(),
-        Err(refusal) => return Err(HyperSettleRefusal::ItemIdentity(refusal)),
+        Err(refusal) => return Err(HyperSettleRefusal::ItemIdentity(Box::new(refusal))),
         Ok(identity) => {
             let Ok(named) = &outcome.product else {
                 return Err(HyperSettleRefusal::ProductMismatch {
@@ -948,7 +962,7 @@ fn inductive_row(
 fn encoding_refusal(refusal: &SmtEncodingRefusal) -> Result<Row, HyperSettleRefusal> {
     match refusal {
         SmtEncodingRefusal::Allocation { .. } => {
-            Err(HyperSettleRefusal::ItemIdentity(refusal.clone()))
+            Err(HyperSettleRefusal::ItemIdentity(Box::new(refusal.clone())))
         }
         SmtEncodingRefusal::Fault(_) => Ok(Row::failed()),
         SmtEncodingRefusal::Refused(SmtRefusal::MatchConjunct { .. }) => {
@@ -985,7 +999,9 @@ fn encoding_refusal(refusal: &SmtEncodingRefusal) -> Result<Row, HyperSettleRefu
         SmtEncodingRefusal::Refused(SmtRefusal::QueryKind { kind, .. }) => {
             Err(HyperSettleRefusal::QueryKind { kind })
         }
-        SmtEncodingRefusal::Refused(_) => Err(HyperSettleRefusal::ItemIdentity(refusal.clone())),
+        SmtEncodingRefusal::Refused(_) => Err(HyperSettleRefusal::ItemIdentity(Box::new(
+            refusal.clone(),
+        ))),
     }
 }
 
@@ -1492,8 +1508,9 @@ mod rejection_retention_tests {
         let HyperSettleRefusal::CertificateRetention { rejection, failure } = refusal else {
             panic!("the owner denial must retain the original rejection")
         };
-        assert_eq!(rejection.rule, crate::CertificateRule::ShapeMismatch);
-        let crate::CertificateLocus::CertificatePointer(point) = rejection.at else {
+        let crate::CertificateRejection { rule, at } = *rejection;
+        assert_eq!(rule, crate::CertificateRule::ShapeMismatch);
+        let crate::CertificateLocus::CertificatePointer(point) = at else {
             panic!("denial must preserve the original native locus")
         };
         assert_eq!(point, "/proof/second");

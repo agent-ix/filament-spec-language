@@ -32,6 +32,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::RequestIndex;
+use fsl_package::wire_id::WireGraph;
 use fsl_package::{BarePackage, CheckedPackage, CompositionMemberValue, CompositionView};
 use fsl_replay::planner::{
     composition_premises, DerivedSlot, ItemKey, PackageComposition, PackageCompositionRefusal,
@@ -40,7 +41,6 @@ use fsl_replay::planner::{
 use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalRecord};
 use fsl_route::request::ExtentClassification;
 use fsl_route::Registry;
-use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::{CheckedComposition, ComponentPackages};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
@@ -1038,7 +1038,7 @@ fn restate<F: CompositionFront>(
     index: RequestIndex,
     caller: &Value,
 ) -> Result<Value, Box<ResolvedItem>> {
-    use fsl_semantics::check::wire_id::{
+    use fsl_package::wire_id::{
         check_component_key_package, component_key_structural, key_holds_index_segment,
         ComponentKeyRefusal,
     };

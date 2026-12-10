@@ -397,14 +397,12 @@ impl CheckedClosureHandle {
     /// [`RefinementKeyRefusal`] for a name the closure does not declare, a
     /// name declared as another kind, or a refinement with no emitted node.
     pub fn refinement_node_key(&self, name: &str) -> Result<NodeKey, RefinementKeyRefusal> {
-        use fsl_semantics::check::RefinementV2EncodingError;
+        use filament_checked::model::refinement::RefinementEmissionFailure;
         let graph = self.checked_package().graph();
-        let Some(facts) = graph
+        let Some(refinement) = graph
             .refinements()
             .iter()
-            .zip(graph.refinement_facts())
-            .find(|(refinement, _)| refinement.name() == name)
-            .map(|(_, facts)| facts)
+            .find(|refinement| refinement.name() == name)
         else {
             return Err(if graph.state_clause(name).is_some() {
                 RefinementKeyRefusal::NotARefinement {
@@ -416,15 +414,15 @@ impl CheckedClosureHandle {
                 }
             });
         };
-        facts
-            .v2_emission()
-            .map(|emission| emission.identity.clone())
+        refinement
+            .emission()
+            .map(|emission| emission.identity().clone())
             .map_err(|error| RefinementKeyRefusal::NotEmitted {
                 invariant: match error {
-                    RefinementV2EncodingError::MissingSubject => {
+                    RefinementEmissionFailure::MissingSubject => {
                         "the refinement selects its model subjects"
                     }
-                    RefinementV2EncodingError::MissingRows => {
+                    RefinementEmissionFailure::MissingRows => {
                         "the refinement rows are lowered to node keys"
                     }
                     _ => "the refinement emits its V2 body",

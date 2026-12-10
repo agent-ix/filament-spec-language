@@ -1255,10 +1255,9 @@ fn with_package_settlement<R>(
                     })
                 };
                 let Some(owner) = owner else { return Ok(None) };
-                let role = fsl_package::occurrence_role(item.claim.origin().role().as_str());
                 let row = owner.package().requirement_items().iter().find(|row| {
                     owner.node_key(&row.claim).as_ref() == Some(item.claim.node())
-                        && Some(&row.occurrence.role) == role.as_ref()
+                        && row.occurrence.role.as_wire() == item.claim.origin().role().as_str()
                         && row.occurrence.ordinal == item.claim.origin().ordinal()
                         && serde_json::to_value(row.kind).ok().as_ref()
                             == Some(&json!(capability_wire(item.kind)))
@@ -1603,7 +1602,9 @@ fn is_state_graph(view: &dyn AnalysisView, node: &CheckedNodeId) -> bool {
         .iter()
         .find(|candidate| candidate.node_id == *node)
         .is_some_and(|candidate| {
-            &*candidate.node_tag == "claim" && candidate.semantic_form.as_ref() == "state_graph"
+            &*candidate.node_tag == filament_contract_model::CheckedNodeTag::Claim.as_wire()
+                && candidate.semantic_form.as_ref()
+                    == filament_contract_model::ClaimForm::StateGraph.as_wire()
         })
 }
 
@@ -2000,7 +2001,8 @@ fn resolve_names<'s>(
                 }
                 if view.package().resolved_graph().nodes.iter().any(|node| {
                     node.node_id == found.declaration
-                        && node.semantic_form.as_ref() == "probabilistic_claim"
+                        && node.semantic_form.as_ref()
+                            == filament_contract_model::ClaimForm::ProbabilisticClaim.as_wire()
                 }) {
                     if composition_kind {
                         return Ok(inapplicable(DeclarationFamily::Probabilistic));
@@ -2029,8 +2031,10 @@ fn resolve_names<'s>(
                 }
                 if view.package().resolved_graph().nodes.iter().any(|node| {
                     node.node_id == found.declaration
-                        && &*node.node_tag == "claim"
-                        && node.semantic_form.as_ref() == "hyperproperty"
+                        && &*node.node_tag
+                            == filament_contract_model::CheckedNodeTag::Claim.as_wire()
+                        && node.semantic_form.as_ref()
+                            == filament_contract_model::ClaimForm::Hyperproperty.as_wire()
                 }) {
                     if composition_kind {
                         return Ok(inapplicable(DeclarationFamily::TemporalTrace));
@@ -2335,7 +2339,10 @@ fn is_state_clause(view: &dyn AnalysisView, node: &CheckedNodeId) -> bool {
         .nodes
         .iter()
         .find(|candidate| candidate.node_id == *node)
-        .is_some_and(|candidate| candidate.semantic_form.as_ref() == "state_clause")
+        .is_some_and(|candidate| {
+            candidate.semantic_form.as_ref()
+                == filament_contract_model::StateForm::StateClause.as_wire()
+        })
 }
 
 /// FR-850: a derived item whose `claim` names no claim row and no model
@@ -2398,7 +2405,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         {
             return Err(fault());
         }
-        let role = fsl_package::occurrence_role(occurrence.origin().role().as_str());
+        let role = [
+            filament_contract_model::CheckedOccurrenceRole::Declaration,
+            filament_contract_model::CheckedOccurrenceRole::Generated,
+        ]
+        .into_iter()
+        .find(|role| role.as_wire() == occurrence.origin().role().as_str());
         let input = match role {
             Some(filament_contract_model::CheckedOccurrenceRole::Declaration)
                 if occurrence.origin().ordinal() == 0 =>
@@ -2727,7 +2739,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 )))
             }
             ClauseItemRefusal::Build(refusal) => PackageRunError::ClauseBuild {
-                node: fsl_semantics::check::wire_id::structural_id(claim.node()),
+                node: fsl_package::wire_id::structural_id(claim.node()),
                 refusal,
             },
             ClauseItemRefusal::Pending { fact, node } => {
@@ -4992,7 +5004,7 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
     fn component_graph(
         &self,
         identity: &str,
-    ) -> Result<fsl_semantics::check::wire_id::WireGraph, super::composition_item::Unavailable>
+    ) -> Result<fsl_package::wire_id::WireGraph, super::composition_item::Unavailable>
     {
         let artifact = self
             .dependencies
@@ -5086,7 +5098,8 @@ fn is_component_composition(view: &dyn AnalysisView, node: &CheckedNodeId) -> bo
         .iter()
         .find(|candidate| candidate.node_id == *node)
         .is_some_and(|candidate| {
-            crate::claim_family::is_component_composition(&candidate.semantic_form)
+            candidate.semantic_form.as_ref()
+                == filament_contract_model::CorrespondenceForm::ComponentComposition.as_wire()
         })
 }
 
@@ -5417,7 +5430,9 @@ fn is_schedulability(view: &dyn AnalysisView, node: &CheckedNodeId) -> bool {
         .iter()
         .find(|candidate| candidate.node_id == *node)
         .is_some_and(|candidate| {
-            &*candidate.node_tag == "claim" && candidate.semantic_form.as_ref() == "schedulability"
+            &*candidate.node_tag == filament_contract_model::CheckedNodeTag::Claim.as_wire()
+                && candidate.semantic_form.as_ref()
+                    == filament_contract_model::ClaimForm::Schedulability.as_wire()
         })
 }
 

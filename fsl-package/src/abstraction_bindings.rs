@@ -76,7 +76,7 @@ impl PackageAbstractionBindings {
 /// body is another term is refused (FR-064's string edge).
 #[ix_trace_rs::string_edge]
 fn is_abstraction_relation_form(semantic_form: &str) -> bool {
-    semantic_form == "abstraction_relation"
+    semantic_form == filament_contract_model::CorrespondenceForm::AbstractionRelation.as_wire()
 }
 
 /// An admitted abstraction-relation node did not expose its typed term.
