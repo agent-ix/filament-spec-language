@@ -336,9 +336,12 @@ pub(super) fn run(
             )
         })?,
     };
+    let model_alias = checked
+        .grammar_model()
+        .ok_or_else(|| method_failure("the checked plan grammar has no model alias"))?;
     let (system, checker_binding) = plan_model_and_checker_binding(
         package,
-        checked,
+        model_alias,
         &binding,
         effective,
         limits,
@@ -533,18 +536,15 @@ pub(super) fn run(
 }
 
 #[implements("FR-755-AC-2", "FR-755-AC-4", "FR-262-AC-14", "FR-1037-AC-4")]
-fn plan_model_and_checker_binding(
-    package: &CheckedPackage,
-    checked: &CheckedSynthesis,
-    binding: &fsl_replay::SubjectBinding<'_>,
+fn plan_model_and_checker_binding<'a>(
+    package: &'a CheckedPackage,
+    model_alias: &str,
+    binding: &fsl_replay::SubjectBinding<'a>,
     effective: fsl_replay::CallerLimits,
     limits: fsl_replay::ScalarLimits,
     emit_output_bytes: u64,
     initial: &str,
-) -> super::Result<(ModelSystem, fsl_replay::PlanCertificateBinding<'_>)> {
-    let model_alias = checked
-        .grammar_model()
-        .ok_or_else(|| method_failure("the checked plan grammar has no model alias"))?;
+) -> super::Result<(ModelSystem<'a>, fsl_replay::PlanCertificateBinding<'a>)> {
     let model_identity = package
         .graph()
         .model_package_identity(model_alias)
