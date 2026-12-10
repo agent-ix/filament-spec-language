@@ -222,13 +222,17 @@ fn visit_slots(
         visit_program_rows::<_, _, SetupStop>(
             owner,
             || program.choices.values(),
-            &mut |choices: &Vec<(fsl_semantics::source::ProtocolNodeId, ProtocolSlot)>| {
+            &mut |choices: &Vec<(
+                filament_checked::model::protocol::ProtocolNodeId,
+                ProtocolSlot,
+            )>| {
                 visit_program_rows::<_, _, SetupStop>(
                     owner,
                     || choices.iter(),
-                    &mut |row: &(fsl_semantics::source::ProtocolNodeId, ProtocolSlot)| {
-                        visit(&row.1)
-                    },
+                    &mut |row: &(
+                        filament_checked::model::protocol::ProtocolNodeId,
+                        ProtocolSlot,
+                    )| { visit(&row.1) },
                 )
             },
         )?;

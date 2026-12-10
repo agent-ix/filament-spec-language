@@ -79,29 +79,29 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
     let function = graph
         .function_state(0)
         .expect("the compound producer exists");
-    let NodeKind::Equality(_, _, _, right) = function.body.kind() else {
+    let NodeKind::Equality(_, _, _, right) = function.body().kind() else {
         panic!("the producer's root is its equality");
     };
-    let compound_node = function.body.at(*right);
+    let compound_node = function.body().at(*right);
     let ValueType::Quantity(compound_unit) = compound_node.value_type() else {
         panic!("the compound node has a quantity result");
     };
     let callable = graph
         .callable("form_compound")
         .expect("the producer is callable");
-    let ValueType::Quantity(n_m) = &callable.parameters[0].1 else {
+    let ValueType::Quantity(n_m) = &callable.parameters()[0].1 else {
         panic!("the producer receives N_m");
     };
-    let ValueType::Quantity(metre) = &callable.parameters[1].1 else {
+    let ValueType::Quantity(metre) = &callable.parameters()[1].1 else {
         panic!("the producer also receives metres");
     };
-    let ValueType::Quantity(kilogram) = &callable.parameters[2].1 else {
+    let ValueType::Quantity(kilogram) = &callable.parameters()[2].1 else {
         panic!("the producer also receives kilograms");
     };
-    let ValueType::Quantity(second) = &callable.parameters[3].1 else {
+    let ValueType::Quantity(second) = &callable.parameters()[3].1 else {
         panic!("the producer also receives seconds");
     };
-    let ValueType::Quantity(joule) = &callable.parameters[4].1 else {
+    let ValueType::Quantity(joule) = &callable.parameters()[4].1 else {
         panic!("the producer also receives joules");
     };
     let UnitId::Compound(compound_terms) = compound_unit else {
@@ -177,9 +177,9 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
         evaluate_closed_with_frame(
             &package,
             compound_node,
-            function.slots,
+            function.slots(),
             arguments(),
-            function.formed_units,
+            function.formed_units(),
             &mut literal_meter,
         )
         .expect("the checked compound quantity literal evaluates in the genuine function frame"),
@@ -195,7 +195,7 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
 
     let first_conversion = graph
         .check_quantity_conversion(
-            callable.parameters.to_vec(),
+            callable.parameters().to_vec(),
             &Expression::name("n".to_owned()),
             compound_unit.clone(),
             ClauseKind::Body,
@@ -223,10 +223,10 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
     let first_result = evaluated(
         evaluate_closed_with_frame(
             &package,
-            first_conversion.root(),
-            first_conversion.slots(),
+            first_conversion.term().body().root(),
+            first_conversion.term().slots(),
             arguments(),
-            first_conversion.formed_units(),
+            first_conversion.term().formed_units(),
             &mut first_meter,
         )
         .expect("N_m converts to the checked compound pivot in the bound frame"),
@@ -267,10 +267,10 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
     let second_result = evaluated(
         evaluate_closed_with_frame(
             &package,
-            second_conversion.root(),
-            second_conversion.slots(),
+            second_conversion.term().body().root(),
+            second_conversion.term().slots(),
             vec![Value::Quantity(compound_value)],
-            second_conversion.formed_units(),
+            second_conversion.term().formed_units(),
             &mut second_meter,
         )
         .expect("the compound pivot converts to J in its bound frame"),
@@ -278,7 +278,7 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
     let Outcome::Completed(Value::Quantity(joule)) = second_result else {
         panic!("the second conversion returns J: {second_result:?}");
     };
-    let ValueType::Quantity(joule_unit) = second_conversion.value_type() else {
+    let ValueType::Quantity(joule_unit) = second_conversion.term().body().root().value_type() else {
         panic!("the checked second conversion targets a quantity");
     };
     assert_eq!(joule.unit(), joule_unit);
@@ -291,7 +291,7 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
     )]);
     let unknown = graph
         .check_quantity_conversion(
-            callable.parameters.to_vec(),
+            callable.parameters().to_vec(),
             &Expression::name("n".to_owned()),
             unknown_compound,
             ClauseKind::Body,
@@ -303,7 +303,7 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
 
     let mismatch = graph
         .check_quantity_conversion(
-            callable.parameters.to_vec(),
+            callable.parameters().to_vec(),
             &Expression::name("n".to_owned()),
             metre.clone(),
             ClauseKind::Body,

@@ -1564,7 +1564,7 @@ fn a_post_test_repeat_reads_the_latest_body_binder() {
         .evaluator
         .protocol("P")
         .expect("the protocol");
-    assert!(protocol.slots.repeats[0].post_test);
+    assert!(protocol.slots().repeats()[0].post_test());
     let system = sc_system(&subject);
     let reached = reachable(&system);
     let expected: BTreeSet<Vec<String>> = [

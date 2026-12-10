@@ -19,6 +19,7 @@ use fsl_route::{
     descriptor_from_manifest, Candidate, CandidateOutcome, FairnessKindsMember, FairnessLabel,
     ManifestMembers, ProviderOrigin, Registry,
 };
+use fsl_semantics::check::capability_wire;
 use fsl_semantics::check::{CheckedImplementationGuarantee, SlotBacking as SemBacking};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -418,7 +419,7 @@ fn an_unregistered_backend_settles_the_item_unsupported_naming_the_capability() 
             json!({"result": "unsupported", "diagnostic": {
                 "code": "unsupported_projection",
                 "cause": "unsupported-requested-capability",
-                "detail": {"kind": frame.kind().to_wire()},
+                "detail": {"kind": capability_wire(frame.kind())},
             }}),
         ),
     );
@@ -559,7 +560,7 @@ fn registry_for(graph: &fsl_semantics::CheckedGraph) -> Registry {
     let mut kinds: Vec<&'static str> = graph
         .requirements()
         .values()
-        .map(|record| record.requirements().kind().to_wire())
+        .map(|record| capability_wire(record.requirements().kind()))
         .collect();
     kinds.sort_unstable();
     kinds.dedup();

@@ -1013,7 +1013,7 @@ fn physical(value: u64, scale: u64) -> Result<Rational, ProbabilityDocumentError
 #[implements("FR-921-AC-24")]
 #[implements("FR-921-AC-24", "FR-921-AC-31")]
 fn source_scale(
-    model: &fsl_semantics::check::TimedModel,
+    model: &filament_checked::model::timed::CheckedTimedModel,
     cx: &mut Context<'_>,
 ) -> Result<u64, ProbabilityDocumentError> {
     source_scale_with_budget(model, cx.limits, cx.cancel, &mut cx.meter, &mut cx.storage)
@@ -1040,7 +1040,7 @@ impl ScaleAdmission<'_> {
 /// checker projections. General adds its original claim and Given constants.
 #[implements("FR-921-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-19")]
 pub(super) fn source_scale_with_budget(
-    model: &fsl_semantics::check::TimedModel,
+    model: &filament_checked::model::timed::CheckedTimedModel,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
@@ -1076,26 +1076,24 @@ pub(super) fn source_scale_with_budget(
 /// constructors as well as direct guards, invariants and resets.
 #[implements("FR-921-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-19")]
 pub(super) fn source_clock_constants_with_budget<'m>(
-    model: &'m fsl_semantics::check::TimedModel,
+    model: &'m filament_checked::model::timed::CheckedTimedModel,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
-) -> Result<Vec<(fsl_semantics::check::ClockId, &'m Rational)>, ProbabilityDocumentError> {
+) -> Result<Vec<(filament_checked::model::timed::ClockId, &'m Rational)>, ProbabilityDocumentError>
+{
     let mut cx = ScaleAdmission {
         limits,
         cancel,
         meter,
         storage,
     };
-    let mut parts: Vec<&fsl_semantics::check::ConvexPart> = Vec::new();
+    let mut parts: Vec<&filament_checked::model::timed::CheckedClockGuardPart> = Vec::new();
     for guard in model.guards() {
-        cx.reserve(
-            guard
-                .parts()
-                .len()
-                .saturating_mul(std::mem::size_of::<&fsl_semantics::check::ConvexPart>()),
-        )?;
+        cx.reserve(guard.parts().len().saturating_mul(std::mem::size_of::<
+            &filament_checked::model::timed::CheckedClockGuardPart,
+        >()))?;
         parts.extend(guard.parts());
     }
     let mut next = 0;
@@ -1104,7 +1102,7 @@ pub(super) fn source_clock_constants_with_budget<'m>(
         cx.work(1)?;
         next += 1;
         cx.reserve(part.clocks().len().saturating_mul(std::mem::size_of::<(
-            fsl_semantics::check::ClockId,
+            filament_checked::model::timed::ClockId,
             &Rational,
         )>()))?;
         values.extend(
@@ -1113,12 +1111,9 @@ pub(super) fn source_clock_constants_with_budget<'m>(
                 .map(|clock| (clock.clock(), clock.bound())),
         );
         for family in part.families() {
-            cx.reserve(
-                family
-                    .parts()
-                    .len()
-                    .saturating_mul(std::mem::size_of::<&fsl_semantics::check::ConvexPart>()),
-            )?;
+            cx.reserve(family.parts().len().saturating_mul(std::mem::size_of::<
+                &filament_checked::model::timed::CheckedClockGuardPart,
+            >()))?;
             parts.extend(family.parts());
         }
     }
@@ -1128,7 +1123,7 @@ pub(super) fn source_clock_constants_with_budget<'m>(
                 .bounds()
                 .len()
                 .saturating_mul(std::mem::size_of::<(
-                    fsl_semantics::check::ClockId,
+                    filament_checked::model::timed::ClockId,
                     &Rational,
                 )>()),
         )?;
@@ -1143,7 +1138,7 @@ pub(super) fn source_clock_constants_with_budget<'m>(
     for resets in model.resets() {
         cx.work(1)?;
         cx.reserve(resets.resets().len().saturating_mul(std::mem::size_of::<(
-            fsl_semantics::check::ClockId,
+            filament_checked::model::timed::ClockId,
             &Rational,
         )>()))?;
         values.extend(
@@ -1152,47 +1147,46 @@ pub(super) fn source_clock_constants_with_budget<'m>(
                 .iter()
                 .map(|reset| (reset.clock(), reset.value())),
         );
-        cx.reserve(
-            resets
-                .writes()
-                .len()
-                .saturating_mul(std::mem::size_of::<&fsl_semantics::source::Written>()),
-        )?;
+        cx.reserve(resets.writes().len().saturating_mul(std::mem::size_of::<
+            &filament_checked::model::timed::CheckedClockWritten,
+        >()))?;
         writes.extend(resets.writes().iter().map(|write| write.written()));
     }
     // Independently read all static provenance, including unreachable and
     // currently absent fresh slots. Do not use a selected runtime expansion.
     let mut next_write = 0;
     while let Some(written) = writes.get(next_write).copied() {
-        use fsl_semantics::source::Written;
+        use filament_checked::model::timed::CheckedClockWritten;
         cx.work(1)?;
         next_write += 1;
         match written {
-            Written::Fresh(constants) => {
+            CheckedClockWritten::Fresh(constants) => {
                 cx.reserve(constants.len().saturating_mul(std::mem::size_of::<(
-                    fsl_semantics::check::ClockId,
+                    filament_checked::model::timed::ClockId,
                     &Rational,
                 )>()))?;
                 values.extend(constants.iter().map(|(clock, value)| (*clock, value)));
             }
-            Written::Literal { occurrences, .. } => {
+            CheckedClockWritten::Literal { occurrences, .. } => {
                 cx.reserve(
                     occurrences
                         .len()
-                        .saturating_mul(std::mem::size_of::<&Written>()),
+                        .saturating_mul(std::mem::size_of::<&CheckedClockWritten>()),
                 )?;
                 writes.extend(occurrences);
             }
-            Written::Map { source, body } => {
-                cx.reserve(2_usize.saturating_mul(std::mem::size_of::<&Written>()))?;
+            CheckedClockWritten::Map { source, body } => {
+                cx.reserve(2_usize.saturating_mul(std::mem::size_of::<&CheckedClockWritten>()))?;
                 writes.push(source.as_ref());
                 writes.push(body.as_ref());
             }
-            Written::Filter(source) | Written::Flatten(source) | Written::Convert(source) => {
-                cx.reserve(std::mem::size_of::<&Written>())?;
+            CheckedClockWritten::Filter(source)
+            | CheckedClockWritten::Flatten(source)
+            | CheckedClockWritten::Convert(source) => {
+                cx.reserve(std::mem::size_of::<&CheckedClockWritten>())?;
                 writes.push(source.as_ref());
             }
-            Written::Field { .. } | Written::Element(_) => {}
+            CheckedClockWritten::Field { .. } | CheckedClockWritten::Element(_) => {}
         }
     }
     Ok(values)
@@ -1286,7 +1280,7 @@ impl Context<'_> {
 #[implements("FR-921-AC-25")]
 fn read_held(
     system: &ModelSystem<'_>,
-    predicate: &fsl_semantics::check::CheckedPredicate,
+    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     state: &ModelSimState,
     binding: Option<&ObjectReference>,
     cx: &mut Context<'_>,
@@ -1459,7 +1453,8 @@ pub(super) fn source_constraints_with_budget<'m>(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
-) -> Result<Vec<&'m fsl_semantics::check::ClockConstraint>, ProbabilityDocumentError> {
+) -> Result<Vec<&'m filament_checked::model::timed::CheckedClockConstraint>, ProbabilityDocumentError>
+{
     let mut cx = ScaleAdmission {
         limits,
         cancel,
@@ -1488,7 +1483,7 @@ pub(super) fn source_clock_facts_with_budget(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     scale: u64,
-    compared: &[&fsl_semantics::check::ClockConstraint],
+    compared: &[&filament_checked::model::timed::CheckedClockConstraint],
     cx: &mut ScaleAdmission<'_>,
 ) -> Result<SourceClockFacts, ProbabilityDocumentError> {
     let count = timed.model().clocks().len();
@@ -1527,8 +1522,8 @@ pub(super) fn source_clock_facts_with_budget(
             cx.work(1)?;
             if let Some(selection) = timed.model().clock_parameters().iter().find(|selection| {
                 selection.position() == *position
-                    && selection.operation().declaring == owner
-                    && selection.operation().declaration.name() == name
+                    && selection.operation().declaring() == &owner
+                    && selection.operation().declaration().name() == name
             }) {
                 for clock in selection.range() {
                     cx.work(1)?;
@@ -1699,7 +1694,7 @@ fn law_at(
     action: &fsl_eval::simulation::model::Action,
     scheduled: &ModelTransition,
     binding: Option<&ObjectReference>,
-    predicate: &fsl_semantics::check::CheckedPredicate,
+    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     sample: &Rational,
     scale: u64,
     caps: &[u64],
@@ -1839,7 +1834,7 @@ fn source_graph(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
-    predicate: &fsl_semantics::check::CheckedPredicate,
+    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     scale: u64,
     projection: ResetLongRunProjection,
     cx: &mut Context<'_>,
@@ -1875,22 +1870,25 @@ fn source_graph(
             // required general route until those bindings are proved.
             if timed.model().clocks().iter().any(|clock| {
                 clock.presence_bit()
-                    || !matches!(clock.path(), [fsl_semantics::source::PlaceStep::Field(_)])
+                    || !matches!(
+                        clock.path(),
+                        [filament_checked::model::timed::ClockPlaceStep::Field(_)]
+                    )
             }) {
                 return Err(general_route());
             }
             facts.observed
         }
     };
-    let bindings = match &claim.over {
+    let bindings = match &claim.over() {
         None => vec![None],
         Some(over) => {
-            let filament_exact::ValueType::Reference(object) = &over.value_type else {
+            let filament_exact::ValueType::Reference(object) = over.1 else {
                 return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
             };
             let instances =
                 system
-                    .claim_instances(&over.value_type)
+                    .claim_instances(over.1)
                     .map_err(|error| match error {
                         fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
                             instance_graph_error(error)
@@ -2016,7 +2014,7 @@ fn source_graph(
             cx.work(1)?;
             if system.input().probabilistic.delays().iter().any(|delay| {
                 claim
-                    .subject
+                    .subject()
                     .owns_operation(delay.operation().model(), delay.operation().key())
                     && system.operation_text(
                         delay.operation().declaring().clone(),
@@ -2313,31 +2311,31 @@ pub(super) fn fairness_premises_hold(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let ProbForm::MeanTime { until, .. } = &claim.form else {
+    let ProbForm::MeanTime { until, .. } = &claim.form() else {
         return Ok(false);
     };
-    if !matches!(
-        claim.activation,
-        fsl_semantics::check::ClaimActivation::Origin
-    ) || !matches!(claim.scheduler, ProbScheduler::Every)
+    if claim.activation().is_each() || !matches!(claim.scheduler(), ProbScheduler::Every)
         || until.clock_parts().is_some()
     {
         return Ok(false);
     }
     let mut cx = Context::new(limits, cancel, work);
     let input = system.input();
-    let Some(model) = input.timed_model_in(&claim.subject.alias, &claim.subject.package.identity)
+    let Some(model) = input.timed_model_in(&claim.subject().alias, &claim.subject().package.identity)
     else {
         return Ok(false);
     };
     let Some(source) = input
         .time_sources
         .iter()
-        .find(|source| model.is_timed_by(source))
+        .find(|source| fsl_semantics::source::timed_by(model, source))
     else {
         return Ok(false);
     };
-    if !matches!(source.source, fsl_semantics::check::TimeSourceKind::Dense) {
+    if !matches!(
+        source.source,
+        filament_checked::model::temporal::TimeSourceKind::Dense
+    ) {
         return Ok(false);
     }
     let outside = |error: ProbabilityDocumentError| match error {
@@ -2360,7 +2358,7 @@ pub(super) fn fairness_premises_hold(
     let worker = system
         .scoped_probability_worker(cx.scope.clone(), cx.cancel)
         .map_err(|failure| worker_failure(failure, cx.cancel))?;
-    let Ok(timed) = TimedSystem::for_subject(&worker, &claim.subject) else {
+    let Ok(timed) = TimedSystem::for_subject(&worker, &claim.subject()) else {
         return Ok(false);
     };
     let graph = match source_graph(
@@ -3158,37 +3156,37 @@ fn checked_subject(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cx.cancel)?;
-    if !matches!(
-        claim.activation,
-        fsl_semantics::check::ClaimActivation::Origin
-    ) {
+    let claim = bind_claim(claims, claim_facts(system), item, cx.cancel)?;
+    if claim.activation().is_each() {
         return Err(general_route());
     }
     let ProbForm::LongRunFraction {
         bound,
         predicate,
-        weight: Some(fsl_semantics::check::Weighting::Delay),
-    } = &claim.form
+        weight: Some(filament_checked::model::probabilistic::Weighting::Delay),
+    } = &claim.form()
     else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
-    if !matches!(claim.scheduler, ProbScheduler::Every)
-        || !claim.fairness.is_empty()
+    if !matches!(claim.scheduler(), ProbScheduler::Every)
+        || !claim.fairness().is_empty()
         || predicate.clock_parts().is_some()
     {
         return Err(general_route());
     }
     let input = system.input();
     let model = input
-        .timed_model_in(&claim.subject.alias, &claim.subject.package.identity)
+        .timed_model_in(&claim.subject().alias, &claim.subject().package.identity)
         .ok_or_else(general_route)?;
     let source = input
         .time_sources
         .iter()
-        .find(|source| model.is_timed_by(source))
+        .find(|source| fsl_semantics::source::timed_by(model, source))
         .ok_or_else(general_route)?;
-    if !matches!(source.source, fsl_semantics::check::TimeSourceKind::Dense) {
+    if !matches!(
+        source.source,
+        filament_checked::model::temporal::TimeSourceKind::Dense
+    ) {
         return Err(general_route());
     }
     let scale = source_scale(model, cx)?;
@@ -3215,7 +3213,7 @@ fn checked_subject(
     let worker = system
         .scoped_probability_worker(cx.scope.clone(), cx.cancel)
         .map_err(|failure| worker_failure(failure, cx.cancel))?;
-    let timed = TimedSystem::for_subject(&worker, &claim.subject).map_err(|_| general_route())?;
+    let timed = TimedSystem::for_subject(&worker, &claim.subject()).map_err(|_| general_route())?;
     let graph = source_graph(
         &worker,
         &timed,

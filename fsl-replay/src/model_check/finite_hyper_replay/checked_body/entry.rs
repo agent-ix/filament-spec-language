@@ -4,6 +4,7 @@
 use ix_trace_rs::implements;
 
 use super::{admission, driver::Driver};
+use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::NodeKind;
 use filament_eval::{
     CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure, CheckedClosure,
@@ -16,7 +17,7 @@ use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::{CheckedExpression, CheckedGraph};
+use fsl_semantics::CheckedGraph;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[implements(
@@ -29,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 )]
 pub(in super::super) fn evaluate(
     package: &CheckedPackage,
-    expression: &CheckedExpression,
+    expression: &fsl_semantics::check::ExpressionRecord,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
     meter: &mut Meter,
@@ -54,7 +55,8 @@ pub(in super::super) fn evaluate(
             }),
         )));
     }
-    let mut pending = vec![expression.root()];
+    let expression = expression.term();
+    let mut pending = vec![expression.body().root()];
     while let Some(node) = pending.pop() {
         if matches!(node.kind(), NodeKind::Pre(_)) {
             return Err(CallFailure::Fault(InternalFault::new(
@@ -173,7 +175,7 @@ impl<'a> CheckedClosure for Closure<'a> {
             .function_by_identity(identity.clone())
             .ok_or_else(|| InputRefusal::UnknownFunction(identity.to_string()))?;
         admission::admit_arguments(
-            function.parameters,
+            function.parameters(),
             arguments,
             environment,
             graph.evaluator_scope().types(),
@@ -191,12 +193,12 @@ impl<'a> CheckedClosure for Closure<'a> {
         let function = graph
             .function_by_identity(identity.clone())
             .ok_or(RequestRefusal::NotAdmitted)?;
-        if function.parameters.len() != arguments.len() {
+        if function.parameters().len() != arguments.len() {
             return Err(RequestRefusal::NotAdmitted);
         }
         let types = graph.evaluator_scope().types();
         for (parameter, ((_, ty), argument)) in
-            function.parameters.iter().zip(arguments).enumerate()
+            function.parameters().iter().zip(arguments).enumerate()
         {
             let member = match (ty, argument) {
                 (ValueType::Population(maximum), Value::Population(id)) => environment

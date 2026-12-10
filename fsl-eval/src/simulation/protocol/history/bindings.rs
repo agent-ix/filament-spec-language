@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_exact::{Charge, ChargePoint, Integer};
 use fsl_foundation::budget::DiagnosticBudget;
-use fsl_semantics::source::ProtocolNodeId;
 
 use super::admission::ProjectionStop;
 use crate::simulation::model::ModelKeyError;

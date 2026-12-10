@@ -213,7 +213,7 @@ impl Graph {
             .graph()
             .callable(function)
             .expect("declared");
-        let ValueType::Reference(object_type) = &callable.parameters[0].1 else {
+        let ValueType::Reference(object_type) = &callable.parameters()[0].1 else {
             panic!("{function} takes a reference");
         };
         object_type.clone()

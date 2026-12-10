@@ -82,10 +82,18 @@ impl TableForm {
                 return Some(Self::ReachableInvariant)
             }
         };
-        let interval = clause
-            .operators()
-            .iter()
-            .any(|operator| operator.interval.is_some());
+        let interval = clause.formula().nodes().iter().any(|node| {
+            matches!(
+                node,
+                filament_checked::model::temporal::FormulaNode::Unary {
+                    interval: Some(_),
+                    ..
+                } | filament_checked::model::temporal::FormulaNode::Binary {
+                    interval: Some(_),
+                    ..
+                }
+            )
+        });
         Some(match clause.property_form()? {
             PropertyForm::ReachableInvariant => Self::ReachableInvariant,
             PropertyForm::BoundedMltl => Self::BoundedMltl,

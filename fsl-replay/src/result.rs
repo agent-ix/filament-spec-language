@@ -1272,7 +1272,7 @@ pub enum ObservedTemporalSettlement {
 pub struct ObservedTemporalParity {
     expected: ObservedTemporalKind,
     expected_position: TemporalPosition,
-    actual_locus: Option<fsl_semantics::check::FormulaNodeId>,
+    actual_locus: Option<filament_checked::model::temporal::FormulaNodeId>,
 }
 
 impl ObservedTemporalParity {
@@ -1287,7 +1287,7 @@ impl ObservedTemporalParity {
     }
 
     /// The first atom actually observed as undefined, if any.
-    pub fn actual_locus(&self) -> Option<fsl_semantics::check::FormulaNodeId> {
+    pub fn actual_locus(&self) -> Option<filament_checked::model::temporal::FormulaNodeId> {
         self.actual_locus
     }
 }
@@ -1300,7 +1300,7 @@ pub struct ObservedTemporalResult {
     settlement: ObservedTemporalSettlement,
     position: TemporalPosition,
     outcome: TemporalOutcome,
-    undefined_locus: Option<fsl_semantics::check::FormulaNodeId>,
+    undefined_locus: Option<filament_checked::model::temporal::FormulaNodeId>,
     parity: Option<ObservedTemporalParity>,
     charges: ScalarLimits,
     limit: Option<Incomplete>,
@@ -1312,7 +1312,7 @@ impl ObservedTemporalResult {
         expected: ObservedTemporalKind,
         expected_position: TemporalPosition,
         outcome: TemporalOutcome,
-        actual_locus: Option<fsl_semantics::check::FormulaNodeId>,
+        actual_locus: Option<filament_checked::model::temporal::FormulaNodeId>,
         charges: ScalarLimits,
     ) -> Self {
         let reproduced = match (&expected, &outcome, actual_locus) {
@@ -1370,7 +1370,7 @@ impl ObservedTemporalResult {
     }
 
     /// The first atom actually observed as undefined, if any.
-    pub fn undefined_locus(&self) -> Option<fsl_semantics::check::FormulaNodeId> {
+    pub fn undefined_locus(&self) -> Option<filament_checked::model::temporal::FormulaNodeId> {
         self.undefined_locus
     }
 

@@ -699,8 +699,8 @@ fn native_prefix_getters_keep_original_template_record_and_finished_instance() {
         .graph()
         .protocol("R")
         .expect("original declaration")
-        .obligations
-        .compensations[0];
+        .obligations()
+        .compensations()[0];
     let mut registered = false;
     let mut finished = false;
     let mut attempted = false;
@@ -730,7 +730,7 @@ fn native_prefix_getters_keep_original_template_record_and_finished_instance() {
                 StepKind::CAttempt => {
                     assert_eq!(
                         system.recording_record_type(transition),
-                        Some(&declared.attempt_type)
+                        Some(declared.attempt_type())
                     );
                     assert!(
                         transition.binder_record().is_none(),
@@ -741,7 +741,7 @@ fn native_prefix_getters_keep_original_template_record_and_finished_instance() {
                 StepKind::CEnd => {
                     assert_eq!(
                         system.recording_record_type(transition),
-                        Some(&declared.recover.binder.value_type)
+                        Some(declared.recover().binder().value_type())
                     );
                     if transition.binder_record().is_none() {
                         unread_recovery = true;
@@ -945,7 +945,7 @@ fn native_prefix_codec_original_records_registration_and_reference_collection() 
         let numeric_index = (0..prefix.len()).find(|&i| prefix.transition(i).is_some_and(|t| t.node() == Some("Main/Numeric"))).expect("matched numeric index");
         assert_eq!(prefix.bound_record_matches(numeric_index, &serde_json::json!({"type":"integer","value":"2"})).expect("actual borrowed Value owner"), Some(true));
         let control = system.recording_control_node(numeric).expect("actual control slot");
-        let key = &world.package.graph().protocol_node_keys("R").expect("checked original keys").nodes[&control];
+        let key = &world.package.graph().protocol_node_keys("R").expect("checked original keys").nodes()[&control];
         let projected = prefix.node_key_json(key).expect("same-scope shared node projection");
         assert!(projected.is_object());
         assert!(prefix.wire_value_matches(key, &projected).expect("actual shared NodeKey codec"));
@@ -1007,7 +1007,7 @@ fn native_prefix_codec_original_records_registration_and_reference_collection() 
                         .graph()
                         .protocol("R")
                         .expect("R")
-                        .finish
+                        .finish()
                         .as_ref()
                         .map(|(node, _)| *node)
                 );
@@ -1303,7 +1303,7 @@ fn native_prefix_reader_node_text_and_plain_output_share_original_controls() {
         .protocol_node_keys("R")
         .expect("actual checked keys");
     let expected = keys
-        .nodes
+        .nodes()
         .values()
         .next()
         .expect("actual original control key");
@@ -1676,7 +1676,7 @@ fn native_prefix_supplied_value_bridge_keeps_original_work_storage_and_cancel() 
                             .graph()
                             .protocol_node_keys("R")
                             .expect("original keys")
-                            .nodes
+                            .nodes()
                             .values()
                             .next()
                             .expect("held original node");
@@ -1874,7 +1874,7 @@ fn native_prefix_node_text_source_package_roundtrip_and_original_first_denial() 
                     .graph()
                     .protocol_node_keys("R")
                     .expect("original checked control keys")
-                    .nodes
+                    .nodes()
                     .values()
                     .find(|key| *key == package_key)
                     .expect("genuine emitted package control retains its original source key");
@@ -1956,7 +1956,7 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                 .protocol_node_keys("R")
                 .expect("original checked control keys");
             let source_key = checked_keys
-                .nodes
+                .nodes()
                 .values()
                 .find(|candidate| *candidate == key)
                 .expect("actual package key belongs to the checked protocol");

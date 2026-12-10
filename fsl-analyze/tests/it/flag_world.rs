@@ -24,6 +24,7 @@
 //! read by the test's letters as "every object's flag is true", as the ACs
 //! state the run supplies it.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
@@ -42,7 +43,7 @@ use fsl_replay::{
     TemporalCounterexample,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::CheckedTemporalClause;
+
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::ObservationLimits;
@@ -510,7 +511,7 @@ struct AllTrue {
 
 impl AllTrue {
     fn new(subject: Subject, clause: &CheckedTemporalClause) -> Self {
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let atoms = translate(
             &evaluator_clause,
             1 << 20,

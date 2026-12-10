@@ -103,6 +103,14 @@ fn requirements(
     declarations: &str,
     name: &str,
 ) -> Result<Vec<CheckedRequirement>, Vec<SemanticCheckRefusal>> {
+    requirements_spanned(declarations, name).map(|(checked, _)| checked)
+}
+
+/// [`requirements`] with the span of each requirement.
+fn requirements_spanned(
+    declarations: &str,
+    name: &str,
+) -> Result<(Vec<CheckedRequirement>, Vec<fsl_foundation::Span>), Vec<SemanticCheckRefusal>> {
     let (_, assembled) = assemble(declarations);
     let index = assembled
         .protocols
@@ -172,12 +180,12 @@ fn a_requirement_binds_its_temporal_clause_by_position() {
             "requires temporal Due;\nrequires temporal Other;\nrequires temporal Due;"
         ),
     );
-    let checked = requirements(&unit, "Fill").expect("the requirements check");
+    let (checked, spans) = requirements_spanned(&unit, "Fill").expect("the requirements check");
     let [due, other] = checked.as_slice() else {
         panic!("two requirements, got {checked:?}");
     };
-    assert_eq!((due.temporal, other.temporal), (1, 0));
-    assert!(due.span.start < other.span.start);
+    assert_eq!((due.temporal(), other.temporal()), (1, 0));
+    assert!(spans[0].start < spans[1].start);
     let (_, found) = protocol_refusals(&unit);
     assert!(found.is_empty(), "{found:?}");
 
@@ -237,7 +245,7 @@ fn a_requirement_binds_a_clause_with_an_activation_and_a_capture() {
     let [due] = checked.as_slice() else {
         panic!("one requirement, got {checked:?}");
     };
-    assert_eq!(due.temporal, 1);
+    assert_eq!(due.temporal(), 1);
     // A temporal clause reads the unit's one selected temporal profile, so
     // the unit selects `t` alone: the fixture header's timed profile `e` is
     // left out.
@@ -358,7 +366,7 @@ fn requires_temporal_is_reachable() {
     );
     let checked = requirements(&unit, "Fill").expect("the emitted requirement resolves");
     assert_eq!(checked.len(), 1);
-    assert_eq!(checked[0].temporal, 0);
+    assert_eq!(checked[0].temporal(), 0);
     let (_, refusals) = protocol_refusals(&unit);
     assert!(refusals.is_empty(), "{refusals:?}");
 }
@@ -419,12 +427,12 @@ fn one_package_checks_three_families_and_binds_the_requirement() {
     };
     assert_eq!(earlier.clause().name(), "Earlier");
     assert_eq!(clause.clause().name(), "Due");
-    assert_eq!(clause.captures.len(), 1);
+    assert_eq!(clause.captures().len(), 1);
     let flow = graph.protocol("Flow").expect("the protocol checks");
-    let [due] = flow.requirements.as_slice() else {
-        panic!("one requirement, got {:?}", flow.requirements);
+    let [due] = flow.requirements() else {
+        panic!("one requirement, got {:?}", flow.requirements());
     };
-    assert_eq!(due.temporal, 1, "Due follows Earlier");
+    assert_eq!(due.temporal(), 1, "Due follows Earlier");
 }
 
 /// QSL-1679 (the spine successor of the composed report's `exports()`
@@ -462,7 +470,11 @@ fn a_model_type_in_a_clause_binder_resolves_to_the_models_own_type() {
         panic!("one temporal clause");
     };
     let clause = node.clause();
-    let captures: Vec<_> = clause.captures().collect();
+    let captures: Vec<_> = clause
+        .captures()
+        .iter()
+        .map(|(name, ty)| (name.as_str(), ty))
+        .collect();
     assert_eq!(
         captures,
         vec![("saved", &interval(0, 1000)), ("level", &interval(0, 3))]
@@ -582,10 +594,10 @@ fn three_units_bind_a_predicate_a_clause_and_a_protocol_across_units() {
         assert_eq!(node.clause().name(), "Due");
         assert_eq!(node.clause().captures().len(), 1);
         let flow = graph.protocol("Flow").expect("the protocol checks");
-        let [due] = flow.requirements.as_slice() else {
-            panic!("{order:?}: one requirement, got {:?}", flow.requirements);
+        let [due] = flow.requirements() else {
+            panic!("{order:?}: one requirement, got {:?}", flow.requirements());
         };
-        assert_eq!(due.temporal, 1, "{order:?}: Due follows Earlier");
+        assert_eq!(due.temporal(), 1, "{order:?}: Due follows Earlier");
     }
 
     let refusals = assemble(&[("a", &predicate), ("a1", &earlier), ("c", &protocol)])

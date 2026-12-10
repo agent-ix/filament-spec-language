@@ -730,7 +730,7 @@ fn a_supertype_cycle_is_one_definition_cycle_naming_both_edges() {
 
 /// Every checked node type under `node`, with the package identity written
 /// `P`, so that the source and model routes compare equal.
-fn type_names(node: fsl_semantics::check::CheckedNode<'_>, out: &mut Vec<String>) {
+fn type_names(node: filament_checked::CheckedNode<'_>, out: &mut Vec<String>) {
     out.push(
         format!("{:?}", node.value_type())
             .replace("source/fsl-semantics-integration-tests", "P")
@@ -745,7 +745,7 @@ fn type_names(node: fsl_semantics::check::CheckedNode<'_>, out: &mut Vec<String>
 fn clause_types(graph: &CheckedGraph, name: &str) -> Vec<String> {
     let mut out = Vec::new();
     type_names(
-        graph.state_clause(name).expect("the clause").body(),
+        graph.state_clause(name).expect("the clause").body().root(),
         &mut out,
     );
     out
@@ -756,15 +756,15 @@ fn function_types(graph: &CheckedGraph, name: &str) -> Vec<String> {
     let mut out = Vec::new();
     let body = (0..)
         .map_while(|index| graph.function_state(index))
-        .find(|function| function.name == name)
+        .find(|function| function.name() == name)
         .expect("the function")
-        .body;
+        .body();
     type_names(body, &mut out);
     out
 }
 
 /// A checked expression's node kinds, package identities written `P`.
-fn shape_of(node: fsl_semantics::check::CheckedNode<'_>, out: &mut String) {
+fn shape_of(node: filament_checked::CheckedNode<'_>, out: &mut String) {
     out.push_str(
         &format!("{:?};", node.kind())
             .replace("source/fsl-semantics-integration-tests", "P")
@@ -790,11 +790,11 @@ fn declared(graph: &CheckedGraph, index: usize) -> Declared {
     // S spells a function under its unit's source identity (`assemble`'s
     // `tc-1408`), D under the domain package's.
     let name = function
-        .name
+        .name()
         .replace("ix://tc-1408/", "ix://P/")
         .replace("ix://test/orders/", "ix://P/");
     let mut shape = String::new();
-    shape_of(function.body, &mut shape);
+    shape_of(function.body(), &mut shape);
     (name, shape)
 }
 
@@ -819,15 +819,15 @@ fn tables(graph: &CheckedGraph) -> Vec<Vec<CandidateShape<Declared>>> {
                         .trim_end_matches("\" }])")
                         .to_owned();
                     let mut clauses: Vec<_> = candidate
-                        .precondition_clauses
+                        .precondition_clauses()
                         .iter()
                         .map(|&index| declared(graph, index))
                         .collect();
                     clauses.sort();
                     (
                         name,
-                        declared(graph, candidate.body),
-                        candidate.precondition.map(|index| declared(graph, index)),
+                        declared(graph, candidate.body()),
+                        candidate.precondition().map(|index| declared(graph, index)),
                         clauses,
                     )
                 })
@@ -1106,18 +1106,18 @@ fn a_protocol_roles_and_over_resolve_to_the_source_or_the_model_by_spelling() {
     };
     let role = |name: &str| {
         protocol
-            .roles
+            .roles()
             .iter()
-            .find(|role| role.name == name)
+            .find(|role| role.name() == name)
             .unwrap_or_else(|| panic!("role {name}"))
     };
     // `w` is on the whole model `M`: it names the model's package and no
     // object type. `Seller` is on the source `Order`: an object type of the
     // source package.
-    assert_eq!(role("w").model_selection.as_deref(), Some("test/orders"));
-    assert_eq!(role("w").context, None);
-    assert!(role("Seller").context.is_some());
-    assert_eq!(role("Seller").model_selection, None);
+    assert_eq!(role("w").model_selection(), Some("test/orders"));
+    assert_eq!(role("w").context(), None);
+    assert!(role("Seller").context().is_some());
+    assert_eq!(role("Seller").model_selection(), None);
 
     // The same protocol over the model's `Order` cannot read `extra`.
     let refusals = finish(
@@ -1565,16 +1565,22 @@ fn clauses_on_a_source_operation_share_the_declaring_type() {
     let (q, r, qsub) = (operation("Q"), operation("R"), operation("Qsub"));
     for (name, clause) in [("Q", q), ("R", r), ("Qsub", qsub)] {
         assert_eq!(
-            clause.declaring, order,
+            clause.declaring(),
+            order,
             "{name}'s operation is declared by the source-declared Order"
         );
     }
-    assert_eq!(q.declaration, r.declaration, "Q and R share one operation");
     assert_eq!(
-        q.declaration, qsub.declaration,
+        q.declaration(),
+        r.declaration(),
+        "Q and R share one operation"
+    );
+    assert_eq!(
+        q.declaration(),
+        qsub.declaration(),
         "a clause on Sub::bump resolves to Order's bump"
     );
-    assert_eq!(q.declaration.name(), "bump");
+    assert_eq!(q.declaration().name(), "bump");
 }
 
 /// FR-569 "Declaration checks": a member may have any type a record field may

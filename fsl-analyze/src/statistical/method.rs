@@ -11,7 +11,7 @@ use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive, Zero};
 
 use super::bounds::{ceil, int, ln, quotient, Bounds};
-use super::claim::{Bound, Comparison};
+use super::claim::{ClaimBound, Comparison};
 
 const BINOMIAL_SCALE: InternalFault = InternalFault::new("statistical-binomial", "positive-scale");
 const BINOMIAL_DENOMINATOR: InternalFault =
@@ -27,7 +27,7 @@ const BINOMIAL_METER: InternalFault =
 /// strictly below `θ` and rejects as `<= θ` does. Anything else is
 /// undecided.
 pub(crate) fn interval_decision(
-    bound: &Bound,
+    bound: &ClaimBound,
     estimate: &Rational,
     half_width: &Rational,
 ) -> (Decision, (Rational, Rational)) {
@@ -261,7 +261,7 @@ impl BinaryInterval {
 /// outward upper tail bounds participate in the decision (ADR-024 ST-9,
 /// ST-11).
 pub(crate) fn clopper_pearson_decision(
-    bound: &Bound,
+    bound: &ClaimBound,
     held: u64,
     samples: u64,
     alpha: &Rational,
@@ -368,7 +368,7 @@ impl Sprt {
     /// `ln(p1 / p0)`, a failing one `ln((1 − p1) / (1 − p0))`, `p1` the
     /// hypothesis whose acceptance rejects the bound.
     pub(crate) fn new(
-        bound: &Bound,
+        bound: &ClaimBound,
         iota: &Rational,
         alpha: &Rational,
         beta: &Rational,
@@ -456,7 +456,7 @@ mod tests {
     #[trace("TC-624", "FR-189-AC-16")]
     #[test]
     fn clopper_pearson_decisions_match_the_fixed_sample_vector() {
-        let bound = Bound {
+        let bound = ClaimBound {
             comparison: Comparison::AtLeast,
             threshold: ratio(9, 10),
         };
@@ -484,7 +484,7 @@ mod tests {
     /// ADR-024 ST-11: both true tails leave the result undecided.
     #[test]
     fn clopper_pearson_both_tails_true_is_undecided() {
-        let bound = Bound {
+        let bound = ClaimBound {
             comparison: Comparison::AtLeast,
             threshold: ratio(1, 2),
         };
@@ -505,7 +505,7 @@ mod tests {
         let alpha = ratio(1, 100);
         let beta = ratio(1, 100);
         let mut meter = meter(30_160);
-        let bound = Bound {
+        let bound = ClaimBound {
             comparison: Comparison::AtLeast,
             threshold: ratio(9, 10),
         };
@@ -579,7 +579,7 @@ mod tests {
     fn the_interval_rule_follows_each_comparison() {
         let half = ratio(1, 2);
         let tenth = ratio(1, 10);
-        let bound = |comparison| Bound {
+        let bound = |comparison| ClaimBound {
             comparison,
             threshold: half.clone(),
         };
@@ -615,7 +615,7 @@ mod tests {
 
     #[test]
     fn sprt_decides_by_the_two_sums() {
-        let bound = Bound {
+        let bound = ClaimBound {
             comparison: Comparison::AtLeast,
             threshold: ratio(95, 100),
         };
@@ -644,7 +644,7 @@ mod tests {
     /// the outward sums do not, and the test decides only at the fifth.
     #[test]
     fn a_sum_on_the_threshold_within_rounding_is_undecided() {
-        let bound = Bound {
+        let bound = ClaimBound {
             comparison: Comparison::AtLeast,
             threshold: ratio(3, 10),
         };

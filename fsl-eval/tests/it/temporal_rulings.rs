@@ -1310,7 +1310,8 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
     let selections = graph
         .temporal_clauses()
         .iter()
-        .map(|clause| {
+        .zip(graph.temporal_clause_facts())
+        .map(|(clause, facts)| {
             let timestamp_unit = match clause.clause().name() {
                 "First" => "ms",
                 "Second" => "us",
@@ -1318,7 +1319,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
             };
             TemporalClockSelection::new(
                 graph.source().clone(),
-                clause.clause().span(),
+                facts.span(),
                 ClockConfiguration::TimestampedEvent {
                     timestamp_unit: timestamp_unit.into(),
                 },
@@ -1803,6 +1804,7 @@ fn a_clause_with_no_tick_reach_is_refused_before_anything_is_charged() {
             text: String::new(),
             clause: fixture.clause,
             source_clause: fixture.source_clause,
+            facts: fixture.facts,
         },
         "filament.temporal.timestamped-event.finite-window/v1",
         json!({"kind": "timestamped_event", "timestamp_unit": "ms"}),

@@ -9,54 +9,22 @@
 //! operation may release several tasks, each at most once: a second
 //! declaration of one task on one operation is refused
 //! `conflicting_declaration`/`duplicate-declaration`. A checked declaration is
-//! recorded as a [`Release`] on the unit's [`CheckedTaskSets`], the record
+//! recorded as a `CheckedRelease` on the unit's task sets, the record
 //! FSL FR-249's lowering reads. This stage lowers nothing and settles no
 //! `StopwatchRequired`.
 
-use fsl_foundation::Span;
-
-use super::{CheckedTaskSets, TaskSetDeclaration};
-use crate::check::probabilistic::{ProbabilisticInput, ProbabilisticOperation, Unresolved};
+use super::{TaskSetDeclaration, TaskSetsDraft};
+use crate::check::probabilistic::{ProbabilisticInput, Unresolved};
 use crate::check::refusal::TemporalCause;
-
-/// A checked `release S.t on M::o;`: each step of the operation releases one
-/// job of the task (FSL FR-249).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Release {
-    task_set: String,
-    task: String,
-    operation: ProbabilisticOperation,
-    span: Span,
-}
-
-impl Release {
-    /// The task set the released task belongs to.
-    pub fn task_set(&self) -> &str {
-        &self.task_set
-    }
-
-    /// The released task.
-    pub fn task(&self) -> &str {
-        &self.task
-    }
-
-    /// The operation whose every step releases the task.
-    pub fn operation(&self) -> &ProbabilisticOperation {
-        &self.operation
-    }
-
-    /// The span of the declaration.
-    pub fn span(&self) -> Span {
-        self.span
-    }
-}
+use filament_checked::construct;
+use filament_checked::model::task::ProbabilisticOperation;
 
 /// Check the unit's `release` declarations against its task sets and the
 /// operations `input` resolves, recording each valid one in `model`.
 pub(in crate::check) fn check_releases(
     declarations: &[TaskSetDeclaration],
     input: &ProbabilisticInput<'_>,
-    model: &mut CheckedTaskSets,
+    model: &mut TaskSetsDraft,
 ) -> Vec<TemporalCause> {
     let mut causes = Vec::new();
     for (position, declaration) in declarations.iter().enumerate() {
@@ -114,27 +82,29 @@ pub(in crate::check) fn check_releases(
         if !resolved {
             continue;
         }
-        let first = model.releases.iter().find(|earlier| {
-            earlier.operation.key() == operation.key()
-                && earlier.task_set == form.task_set.name
-                && earlier.task == form.task.name
+        let first = model.releases.iter().find(|(earlier, _)| {
+            earlier.operation().key() == operation.key()
+                && earlier.task_set() == form.task_set.name
+                && earlier.task() == form.task.name
         });
-        if let Some(first) = first {
+        if let Some((_, first)) = first {
             causes.push(TemporalCause::DuplicateRelease {
                 task_set: form.task_set.name.clone(),
                 task: form.task.name.clone(),
                 operation: form.operation.name.clone(),
-                first: first.span,
+                first: *first,
                 span: form.span,
             });
             continue;
         }
-        model.releases.push(Release {
-            task_set: form.task_set.name.clone(),
-            task: form.task.name.clone(),
-            operation,
-            span: form.span,
-        });
+        model.releases.push((
+            construct::checked_release(
+                form.task_set.name.clone(),
+                form.task.name.clone(),
+                operation.clone(),
+            ),
+            form.span,
+        ));
     }
     causes
 }

@@ -52,8 +52,7 @@ fn with_package(
                     .graph()
                     .protocol_node_keys("Frames")
                     .expect("actual checked protocol identities")
-                    .clause
-                    .as_ref()
+                    .clause()
                     .expect("actual clause node")
                     .clone(),
                 "captures".to_owned(),
@@ -571,8 +570,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     .graph()
                     .protocol_node_keys("Frames")
                     .expect("native protocol")
-                    .clause
-                    .as_ref()
+                    .clause()
                     .expect("actual source clause")
                     .clone(),
                 "captures".to_owned(),
@@ -677,8 +675,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                         .graph()
                         .protocol_node_keys("Frames")
                         .expect("native checked protocol")
-                        .clause
-                        .as_ref()
+                        .clause()
                         .expect("native original clause")
                         .clone(),
                     "captures".to_owned(),
@@ -854,8 +851,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                         .graph()
                         .protocol_node_keys("Frames")
                         .expect("native checked protocol")
-                        .clause
-                        .as_ref()
+                        .clause()
                         .expect("actual source clause")
                         .clone(),
                     "captures".to_owned(),
@@ -1016,8 +1012,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                         .graph()
                         .protocol_node_keys("Frames")
                         .expect("original protocol identities")
-                        .clause
-                        .as_ref()
+                        .clause()
                         .expect("original clause key")
                         .clone(),
                     "captures",

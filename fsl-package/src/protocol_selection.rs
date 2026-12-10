@@ -3,13 +3,14 @@
 use crate::wire_form::{is_expression_role, WireForm};
 use crate::CheckedPackage;
 use alloc::{borrow::ToOwned, string::String, vec, vec::Vec};
+use filament_checked::model::protocol::{
+    CaptureOwner, CheckedActivation, CheckedLifetime, CheckedOrdering, CheckedProtocol,
+    CheckedRetry, CheckedSlots, CheckedTerminalMember, ProtocolNodeId,
+};
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::check::{
-    protocol_site, CaptureOwner, CheckedActivation, CheckedLifetime, CheckedOrdering,
-    CheckedProtocol, CheckedRetry, CheckedSlots, ProtocolNodeId, ProtocolSite, RelatedSide,
-};
-use fsl_semantics::CheckedBody;
+use fsl_semantics::check::{protocol_site, ProtocolSite, RelatedSide};
+use filament_checked::CheckedBody;
 
 /// Plain-data request for one protocol expression member.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -112,17 +113,17 @@ fn identify<'a>(
         return Err(malformed_node(key));
     }
     for protocol in graph.protocols() {
-        let Some(keys) = graph.protocol_node_keys(&protocol.name) else {
+        let Some(keys) = graph.protocol_node_keys(protocol.name()) else {
             continue;
         };
-        if keys.clause == Some(key.clone()) {
+        if keys.clause() == Some(&key) {
             return Ok((protocol, Node::Clause));
         }
-        if let Some((name, _)) = keys.roles.iter().find(|(_, candidate)| **candidate == key) {
+        if let Some((name, _)) = keys.roles().iter().find(|(_, candidate)| **candidate == key) {
             return Ok((protocol, Node::Role(name)));
         }
         if let Some((name, _)) = keys
-            .channels
+            .channels()
             .iter()
             .find(|(_, candidate)| **candidate == key)
         {
@@ -131,16 +132,16 @@ fn identify<'a>(
         // The keys map is keyed by the checked template's own index, so the
         // node's template is read from its identity, not from a position.
         if let Some((index, _)) = keys
-            .compensations
+            .compensations()
             .iter()
             .find(|(_, candidate)| **candidate == key)
         {
             return Ok((protocol, Node::Compensation(*index)));
         }
-        if keys.terminal == Some(key.clone()) {
+        if keys.terminal() == Some(&key) {
             return Ok((protocol, Node::Terminal));
         }
-        if let Some((node, _)) = keys.nodes.iter().find(|(_, candidate)| **candidate == key) {
+        if let Some((node, _)) = keys.nodes().iter().find(|(_, candidate)| **candidate == key) {
             return Ok((protocol, Node::Run(*node)));
         }
     }
@@ -151,13 +152,14 @@ fn identify<'a>(
 
 fn checked_slots(slots: &CheckedSlots) -> Vec<FrameSlot> {
     slots
-        .binders
+        .scopes()
+        .binders()
         .iter()
         .enumerate()
         .map(|(level, binder)| FrameSlot {
-            name: binder.name.clone(),
+            name: binder.name().to_owned(),
             level,
-            value_type: binder.value_type.clone(),
+            value_type: binder.value_type().clone(),
             node: None,
         })
         .collect()
@@ -166,11 +168,11 @@ fn checked_slots(slots: &CheckedSlots) -> Vec<FrameSlot> {
 fn capture_entries(protocol: &CheckedProtocol, indexes: &[usize]) -> Vec<FrameSlot> {
     indexes
         .iter()
-        .filter_map(|index| protocol.obligations.captures.get(*index))
+        .filter_map(|index| protocol.obligations().captures().get(*index))
         .map(|capture| FrameSlot {
-            name: capture.name.clone(),
+            name: capture.name().to_owned(),
             level: 0, // The enclosing protocol's checked parameter key supplies the canonical level.
-            value_type: capture.declared_type.clone(),
+            value_type: capture.declared_type().clone(),
             node: None,
         })
         .collect()
@@ -178,14 +180,14 @@ fn capture_entries(protocol: &CheckedProtocol, indexes: &[usize]) -> Vec<FrameSl
 
 fn protocol_captures(protocol: &CheckedProtocol) -> Vec<FrameSlot> {
     protocol
-        .obligations
-        .captures
+        .obligations()
+        .captures()
         .iter()
-        .filter(|capture| capture.owner == CaptureOwner::Protocol)
+        .filter(|capture| capture.owner() == CaptureOwner::Protocol)
         .map(|capture| FrameSlot {
-            name: capture.name.clone(),
+            name: capture.name().to_owned(),
             level: 0,
-            value_type: capture.declared_type.clone(),
+            value_type: capture.declared_type().clone(),
             node: None,
         })
         .collect()
@@ -193,14 +195,15 @@ fn protocol_captures(protocol: &CheckedProtocol) -> Vec<FrameSlot> {
 
 fn protocol_input(protocol: &CheckedProtocol) -> Vec<FrameSlot> {
     protocol
-        .slots
-        .binders
+        .slots()
+        .scopes()
+        .binders()
         .first()
         .map(|binder| {
             vec![FrameSlot {
-                name: binder.name.clone(),
+                name: binder.name().to_owned(),
                 level: 0,
-                value_type: binder.value_type.clone(),
+                value_type: binder.value_type().clone(),
                 node: None,
             }]
         })
@@ -208,7 +211,7 @@ fn protocol_input(protocol: &CheckedProtocol) -> Vec<FrameSlot> {
 }
 
 fn activation_binder(protocol: &CheckedProtocol) -> Vec<FrameSlot> {
-    match &protocol.obligations.activation {
+    match protocol.obligations().activation() {
         CheckedActivation::Origin => Vec::new(),
         CheckedActivation::OnEach {
             binder,
@@ -243,12 +246,12 @@ fn compensation_frame(
 fn compensation_retry(compensation: &CheckedRetry) -> Vec<(String, ValueType)> {
     vec![
         (
-            compensation.earlier.name.clone(),
-            compensation.earlier.value_type.clone(),
+            compensation.earlier().name().to_owned(),
+            compensation.earlier().value_type().clone(),
         ),
         (
-            compensation.later.name.clone(),
-            compensation.later.value_type.clone(),
+            compensation.later().name().to_owned(),
+            compensation.later().value_type().clone(),
         ),
     ]
 }
@@ -263,43 +266,42 @@ fn run_body<'a>(
     member: &str,
     index: Option<usize>,
 ) -> Option<(&'a CheckedBody, Vec<FrameSlot>)> {
-    let slots = checked_slots(&protocol.slots);
+    let slots = checked_slots(protocol.slots());
     if protocol
-        .finish
-        .as_ref()
-        .is_some_and(|(finish, _)| *finish == node)
+        .finish()
+        .is_some_and(|(finish, _)| finish == node)
     {
         if member != "constraint" {
             return None;
         }
         return Some((
-            &protocol
-                .slots
-                .bodies
+            protocol
+                .slots()
+                .bodies()
                 .iter()
-                .find(|body| body.node == node)?
-                .body,
+                .find(|body| body.node() == node)?
+                .body(),
             slots,
         ));
     }
-    let kind = protocol.controls.control(node)?.kind.label();
+    let kind = protocol.controls().control(node)?.kind().label();
     match (kind, member) {
         ("choice" | "repeat", "visible") => {
             let index = index?;
             let body = match kind {
                 "choice" => protocol
-                    .slots
-                    .choices
+                    .slots()
+                    .choices()
                     .iter()
-                    .find(|choice| choice.node == node)?
-                    .visible
+                    .find(|choice| choice.node() == node)?
+                    .visible()
                     .get(index)?,
                 "repeat" => protocol
-                    .slots
-                    .repeats
+                    .slots()
+                    .repeats()
                     .iter()
-                    .find(|repeat| repeat.node == node)?
-                    .visible
+                    .find(|repeat| repeat.node() == node)?
+                    .visible()
                     .get(index)?,
                 _ => return None,
             };
@@ -307,42 +309,42 @@ fn run_body<'a>(
         }
         ("choice", "cases.guard") => {
             let mut cases = protocol
-                .slots
-                .choices
+                .slots()
+                .choices()
                 .iter()
-                .find(|choice| choice.node == node)?
-                .cases
+                .find(|choice| choice.node() == node)?
+                .cases()
                 .iter()
                 .collect::<Vec<_>>();
-            cases.sort_by(|left, right| left.name.as_bytes().cmp(right.name.as_bytes()));
+            cases.sort_by(|left, right| left.name().as_bytes().cmp(right.name().as_bytes()));
             let case = *cases.get(index?)?;
-            Some((&case.guard, slots))
+            Some((case.guard(), slots))
         }
         ("repeat", "guard") => Some((
-            &protocol
-                .slots
-                .repeats
+            protocol
+                .slots()
+                .repeats()
                 .iter()
-                .find(|repeat| repeat.node == node)?
-                .guard,
+                .find(|repeat| repeat.node() == node)?
+                .guard(),
             slots,
         )),
         ("check", "condition") => Some((
-            &protocol
-                .slots
-                .bodies
+            protocol
+                .slots()
+                .bodies()
                 .iter()
-                .find(|body| body.node == node)?
-                .body,
+                .find(|body| body.node() == node)?
+                .body(),
             slots,
         )),
         ("send" | "receive" | "attempt" | "effect" | "event" | "commit", "constraint") => Some((
-            &protocol
-                .slots
-                .bodies
+            protocol
+                .slots()
+                .bodies()
                 .iter()
-                .find(|body| body.node == node)?
-                .body,
+                .find(|body| body.node() == node)?
+                .body(),
             slots,
         )),
         ("send" | "receive" | "attempt" | "effect" | "event", "related.from" | "related.to") => {
@@ -356,15 +358,15 @@ fn run_body<'a>(
                 RelatedSide::To
             };
             let site = protocol_site(
-                &protocol.name,
-                ProtocolSite::RelatedEnd(&protocol.controls.control(node)?.path, index?, side),
+                protocol.name(),
+                ProtocolSite::RelatedEnd(protocol.controls().control(node)?.path(), index?, side),
             );
             let body = protocol
-                .slots
-                .related
+                .slots()
+                .related()
                 .iter()
-                .filter(|related| related.node == node)
-                .flat_map(|related| &related.ends)
+                .filter(|related| related.node() == node)
+                .flat_map(|related| related.ends())
                 .find(|body| {
                     matches!(
                         &body.root().location().origin,
@@ -398,9 +400,9 @@ pub(crate) fn select<'a>(
         Node::Run(node) => matches!(
             (
                 protocol
-                    .controls
+                    .controls()
                     .control(node)
-                    .map(|control| control.kind.label()),
+                    .map(|control| control.kind().label()),
                 slot.member.as_str()
             ),
             (Some("choice"), "cases.guard" | "visible")
@@ -423,11 +425,16 @@ pub(crate) fn select<'a>(
                     binder,
                     record_type,
                     ..
-                } = &protocol.obligations.activation
+                } = protocol.obligations().activation()
                 else {
                     return Err(absent());
                 };
-                let over = protocol.slots.binders.first().ok_or_else(absent)?;
+                let over = protocol
+                    .slots()
+                    .scopes()
+                    .binders()
+                    .first()
+                    .ok_or_else(absent)?;
                 (
                     body,
                     vec![
@@ -438,9 +445,9 @@ pub(crate) fn select<'a>(
                             node: None,
                         },
                         FrameSlot {
-                            name: over.name.clone(),
+                            name: over.name().to_owned(),
                             level: 1,
-                            value_type: over.value_type.clone(),
+                            value_type: over.value_type().clone(),
                             node: None,
                         },
                     ],
@@ -449,10 +456,10 @@ pub(crate) fn select<'a>(
             "captures" => {
                 let source_index = slot.index.ok_or_else(absent)?;
                 let capture = protocol
-                    .obligations
-                    .captures
+                    .obligations()
+                    .captures()
                     .iter()
-                    .filter(|capture| capture.owner == CaptureOwner::Protocol)
+                    .filter(|capture| capture.owner() == CaptureOwner::Protocol)
                     .nth(source_index)
                     .ok_or_else(absent)?;
                 // A capture reads only the binders before it: the input, the
@@ -465,34 +472,34 @@ pub(crate) fn select<'a>(
                     .len()
                     .saturating_add(activation_binder(protocol).len())
                     .saturating_add(source_index);
-                let mut frame = checked_slots(&protocol.slots);
+                let mut frame = checked_slots(protocol.slots());
                 frame.truncate(stage);
-                (&capture.initializer, frame)
+                (capture.initializer(), frame)
             }
             _ => return Err(absent()),
         },
         Node::Role(name) if slot.member == "replication.until" && slot.index.is_none() => {
             let role = protocol
-                .roles
+                .roles()
                 .iter()
-                .find(|role| role.name == name)
+                .find(|role| role.name() == name)
                 .ok_or_else(absent)?;
             let checked = protocol
-                .slots
-                .roles
+                .slots()
+                .replicated_roles()
                 .iter()
                 .find(|role| {
-                    role.role
+                    role.role()
                         == protocol
-                            .roles
+                            .roles()
                             .iter()
-                            .position(|candidate| candidate.name == name)
+                            .position(|candidate| candidate.name() == name)
                             .unwrap_or(usize::MAX)
                 })
                 .ok_or_else(absent)?;
             let CheckedLifetime::Until {
                 predicate: body, ..
-            } = &checked.lifetime
+            } = checked.lifetime()
             else {
                 return Err(absent());
             };
@@ -500,10 +507,10 @@ pub(crate) fn select<'a>(
             frame.extend(activation_binder(protocol));
             frame.extend(protocol_captures(protocol));
             frame.push(FrameSlot {
-                name: role.name.clone(),
+                name: role.name().to_owned(),
                 level: frame.len(),
                 value_type: filament_exact::ValueType::Reference(
-                    role.context.clone().ok_or_else(absent)?,
+                    role.context().cloned().ok_or_else(absent)?,
                 ),
                 node: None,
             });
@@ -514,46 +521,46 @@ pub(crate) fn select<'a>(
         }
         Node::Channel(name) if slot.member == "ordering.key" && slot.index.is_none() => {
             let channel = protocol
-                .channels
+                .channels()
                 .iter()
-                .find(|channel| channel.name == name)
+                .find(|channel| channel.name() == name)
                 .ok_or_else(absent)?;
-            let CheckedOrdering::Fifo { binder, key } = &channel.ordering else {
+            let CheckedOrdering::Fifo(fifo) = channel.ordering() else {
                 return Err(absent());
             };
             (
-                key.as_ref(),
+                fifo.key(),
                 vec![FrameSlot {
-                    name: binder.name.clone(),
+                    name: fifo.binder().to_owned(),
                     level: 0,
-                    value_type: binder.value_type.clone(),
+                    value_type: fifo.value_type().clone(),
                     node: None,
                 }],
             )
         }
         Node::Compensation(index) => {
             let compensation = protocol
-                .obligations
-                .compensations
+                .obligations()
+                .compensations()
                 .get(index)
                 .ok_or_else(absent)?;
             match slot.member.as_str() {
                 "registration_captures" => {
                     let capture_index = slot.index.ok_or_else(absent)?;
                     let capture = protocol
-                        .obligations
-                        .captures
+                        .obligations()
+                        .captures()
                         .get(
                             *compensation
-                                .registration_captures
+                                .registration_captures()
                                 .get(capture_index)
                                 .ok_or_else(absent)?,
                         )
                         .ok_or_else(absent)?;
                     let mut frame = Vec::new();
                     frame.push((
-                        compensation.forward.name.clone(),
-                        compensation.forward.value_type.clone(),
+                        compensation.forward().name().to_owned(),
+                        compensation.forward().value_type().clone(),
                     ));
                     frame.extend(
                         protocol_input(protocol)
@@ -573,20 +580,20 @@ pub(crate) fn select<'a>(
                     frame.extend(
                         capture_entries(
                             protocol,
-                            &compensation.registration_captures[..capture_index],
+                            &compensation.registration_captures()[..capture_index],
                         )
                         .into_iter()
                         .map(|source| (source.name, source.value_type)),
                     );
                     (
-                        &capture.initializer,
+                        capture.initializer(),
                         compensation_frame(protocol, index, frame),
                     )
                 }
                 "trigger.guard" if slot.index.is_none() => {
                     let mut frame = vec![(
-                        compensation.trigger.name.clone(),
-                        compensation.trigger.value_type.clone(),
+                        compensation.trigger().name().to_owned(),
+                        compensation.trigger().value_type().clone(),
                     )];
                     frame.extend(
                         protocol_captures(protocol)
@@ -594,7 +601,7 @@ pub(crate) fn select<'a>(
                             .map(|source| (source.name, source.value_type)),
                     );
                     frame.extend(
-                        capture_entries(protocol, &compensation.registration_captures)
+                        capture_entries(protocol, compensation.registration_captures())
                             .into_iter()
                             .map(|source| (source.name, source.value_type)),
                     );
@@ -604,25 +611,25 @@ pub(crate) fn select<'a>(
                             .map(|source| (source.name, source.value_type)),
                     );
                     (
-                        &compensation.guard,
+                        compensation.guard(),
                         compensation_frame(protocol, index, frame),
                     )
                 }
                 "activation_captures" => {
                     let capture_index = slot.index.ok_or_else(absent)?;
                     let capture = protocol
-                        .obligations
-                        .captures
+                        .obligations()
+                        .captures()
                         .get(
                             *compensation
-                                .activation_captures
+                                .activation_captures()
                                 .get(capture_index)
                                 .ok_or_else(absent)?,
                         )
                         .ok_or_else(absent)?;
                     let mut frame = vec![(
-                        compensation.trigger.name.clone(),
-                        compensation.trigger.value_type.clone(),
+                        compensation.trigger().name().to_owned(),
+                        compensation.trigger().value_type().clone(),
                     )];
                     frame.extend(
                         protocol_input(protocol)
@@ -635,49 +642,49 @@ pub(crate) fn select<'a>(
                             .map(|source| (source.name, source.value_type)),
                     );
                     frame.extend(
-                        capture_entries(protocol, &compensation.registration_captures)
+                        capture_entries(protocol, compensation.registration_captures())
                             .into_iter()
                             .map(|source| (source.name, source.value_type)),
                     );
                     frame.extend(
                         capture_entries(
                             protocol,
-                            &compensation.activation_captures[..capture_index],
+                            &compensation.activation_captures()[..capture_index],
                         )
                         .into_iter()
                         .map(|source| (source.name, source.value_type)),
                     );
                     (
-                        &capture.initializer,
+                        capture.initializer(),
                         compensation_frame(protocol, index, frame),
                     )
                 }
                 "retry.relation" if slot.index.is_none() => {
-                    let mut frame = compensation_retry(&compensation.retry);
+                    let mut frame = compensation_retry(compensation.retry());
                     frame.extend(
                         protocol_captures(protocol)
                             .into_iter()
                             .map(|source| (source.name, source.value_type)),
                     );
                     frame.extend(
-                        capture_entries(protocol, &compensation.registration_captures)
+                        capture_entries(protocol, compensation.registration_captures())
                             .into_iter()
                             .map(|source| (source.name, source.value_type)),
                     );
                     frame.extend(
-                        capture_entries(protocol, &compensation.activation_captures)
+                        capture_entries(protocol, compensation.activation_captures())
                             .into_iter()
                             .map(|source| (source.name, source.value_type)),
                     );
                     (
-                        &compensation.retry.relation,
+                        compensation.retry().relation(),
                         compensation_frame(protocol, index, frame),
                     )
                 }
                 "recovery.predicate" if slot.index.is_none() => {
                     let mut frame = vec![(
-                        compensation.recover.binder.name.clone(),
-                        compensation.recover.binder.value_type.clone(),
+                        compensation.recover().binder().name().to_owned(),
+                        compensation.recover().binder().value_type().clone(),
                     )];
                     frame.extend(
                         protocol_captures(protocol)
@@ -685,17 +692,17 @@ pub(crate) fn select<'a>(
                             .map(|source| (source.name, source.value_type)),
                     );
                     frame.extend(
-                        capture_entries(protocol, &compensation.registration_captures)
+                        capture_entries(protocol, compensation.registration_captures())
                             .into_iter()
                             .map(|source| (source.name, source.value_type)),
                     );
                     frame.extend(
-                        capture_entries(protocol, &compensation.activation_captures)
+                        capture_entries(protocol, compensation.activation_captures())
                             .into_iter()
                             .map(|source| (source.name, source.value_type)),
                     );
                     (
-                        &compensation.recover.predicate,
+                        compensation.recover().predicate(),
                         compensation_frame(protocol, index, frame),
                     )
                 }
@@ -703,13 +710,13 @@ pub(crate) fn select<'a>(
             }
         }
         Node::Terminal if slot.member == "condition" && slot.index.is_none() => {
-            let fsl_semantics::check::CheckedTerminalMember::When {
+            let CheckedTerminalMember::When {
                 predicate: body, ..
-            } = &protocol.slots.terminal
+            } = protocol.terminal()
             else {
                 return Err(absent());
             };
-            (body, checked_slots(&protocol.slots))
+            (body, checked_slots(protocol.slots()))
         }
         Node::Terminal => return Err(absent()),
         Node::Role(_) | Node::Channel(_) => return Err(absent()),
@@ -721,23 +728,23 @@ pub(crate) fn select<'a>(
         }
     };
     let mut frame = frame;
-    if let Some(keys) = package.graph().protocol_node_keys(&protocol.name) {
+    if let Some(keys) = package.graph().protocol_node_keys(protocol.name()) {
         let location = body.root().location();
         let expression = keys
-            .expressions
+            .expressions()
             .iter()
-            .find(|expression| expression.location == *location);
+            .find(|expression| expression.location() == location);
         for source in &mut frame {
             let binder = expression
-                .and_then(|expression| expression.binders.get(source.level))
-                .filter(|binder| binder.name == source.name);
-            source.node = binder.map(|binder| binder.node.clone());
+                .and_then(|expression| expression.binders().get(source.level))
+                .filter(|binder| binder.name() == source.name);
+            source.node = binder.map(|binder| binder.node().clone());
             if let Some(binder) = binder {
                 source.level = keys
-                    .binders
+                    .binders()
                     .iter()
-                    .find(|keyed| keyed.node == binder.node)
-                    .map(|keyed| keyed.level)
+                    .find(|keyed| keyed.node() == binder.node())
+                    .map(|keyed| keyed.level())
                     .ok_or_else(|| {
                         SlotSelectionFailure::Fault(
                             filament_semantic_value::catalog::InternalFault::new(

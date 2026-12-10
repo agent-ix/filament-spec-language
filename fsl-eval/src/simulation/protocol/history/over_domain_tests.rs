@@ -198,12 +198,12 @@ fn fixture_source_using_snapshot(
         .expect("actual source protocol");
     let source_model = ModelSystem::new(request.clone()).expect("actual source model admission");
     let source_roles = original_protocol
-        .roles
+        .roles()
         .iter()
-        .filter(|role| !role.replicated)
+        .filter(|role| !role.replicated())
         .filter_map(|role| {
-            role.context.as_ref().map(|context| RoleBinding {
-                role: role.name.clone(),
+            role.context().map(|context| RoleBinding {
+                role: role.name().to_owned(),
                 model: source_model
                     .declaring_package(context.clone())
                     .expect("the original selected model declares this role context")

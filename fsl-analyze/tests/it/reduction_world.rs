@@ -11,6 +11,7 @@
 //! clauses' `holds` atoms are read through the test's own letters, as
 //! `crate::model_world` notes.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -37,7 +38,7 @@ use fsl_replay::{
     WitnessPacket,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::CheckedTemporalClause;
+
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -413,7 +414,7 @@ impl World {
     /// atoms in the order the clause's automaton numbers them.
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
         let nodes = translate(
-            &self.extra.clauses[index].evaluator_view(),
+            &self.extra.clauses[index],
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )
@@ -944,7 +945,7 @@ impl Letters {
     fn new(world: &World, index: usize, atoms: Vec<Atom>) -> Self {
         let clause = &world.extra.clauses[index];
         let holds = translate(
-            &clause.evaluator_view(),
+            &clause,
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )
@@ -957,10 +958,11 @@ impl Letters {
         let reads = holds
             .iter()
             .map(|atom| {
-                let source_atom =
-                    fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index());
-                let (condition, _) = node.condition(source_atom).expect("a `holds` atom");
-                system.atom_reads(clause.over(), condition)
+                let (condition, _) = node
+                    .conditions()
+                    .get(&atom.index())
+                    .expect("a `holds` atom");
+                system.atom_reads(clause.over(), condition.root())
             })
             .collect();
         Self {

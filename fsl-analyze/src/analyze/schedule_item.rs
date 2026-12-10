@@ -9,18 +9,20 @@ use ix_trace_rs::implements;
 
 use crate::task_admission::schedule as admission;
 
+use filament_checked::model::capability::Capability;
+use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::task::SchedulingPolicy;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    Arrival, ClosedFormAnalysis, ClosedFormOutcome, Criticality, DeclineCode, MissEvidence,
-    ProofRefusalCause, QualifiedName, ScheduleClaim, ScheduleSubject, SchedulingPolicy, Task,
-    TaskSetRefusal, TerminalValue, Wcet,
+    ClosedFormAnalysis, ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, DeclineCode,
+    MissEvidence, ProofRefusalCause, QualifiedName, ScheduleSubject, TaskSetRefusal,
+    TerminalValue,
 };
 use fsl_route::Mode;
-use fsl_semantics::check::{self as checked, Capability, DeclarationFamily};
 
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::schedulability::{self, manifest, ScheduleLimits};
@@ -294,62 +296,41 @@ fn subject_of(
     let checked = model
         .claims()
         .iter()
-        .find(|checked| checked.occurrence().as_ref() == Some(claim))
+        .find(|checked| fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(claim))
         .ok_or(Lowering::Absent)?;
     let set = model.task_set_of(checked).ok_or(Lowering::Absent)?;
-    let name = QualifiedName::new(vec![identifier(&set.name)?]).map_err(|_| Lowering::Absent)?;
-    let tasks = set.tasks.iter().map(task).collect::<Result<Vec<_>, _>>()?;
+    let name = QualifiedName::new(vec![identifier(&set.name())?]).map_err(|_| Lowering::Absent)?;
+    let tasks = set.tasks().iter().map(task).collect::<Result<Vec<_>, _>>()?;
     let task_set = admission::task_set(name, tasks).map_err(Lowering::Refused)?;
-    let claim = match &checked.claim {
-        checked::ScheduleClaim::Schedulable(policy) => ScheduleClaim::Schedulable(match policy {
-            checked::SchedulingPolicy::FixedPriority => SchedulingPolicy::FixedPriority,
-            checked::SchedulingPolicy::Edf => SchedulingPolicy::Edf,
-            checked::SchedulingPolicy::Amc => SchedulingPolicy::Amc,
-        }),
-        checked::ScheduleClaim::Response { task, bound } => ScheduleClaim::Response {
+    let claim = match &checked.claim() {
+        filament_checked::model::task::ScheduleClaim::Schedulable(policy) => ClosedFormScheduleClaim::Schedulable(*policy),
+        filament_checked::model::task::ScheduleClaim::Response { task, bound } => ClosedFormScheduleClaim::Response {
             task: identifier(task)?,
             bound: bound.clone(),
         },
     };
     let subject = admission::subject(task_set, claim).map_err(Lowering::Refused)?;
     let unit = set
-        .unit
-        .as_ref()
-        .map(|unit| unit.name.clone())
+        .unit()
+        .map(str::to_owned)
         .unwrap_or_default();
-    Ok((subject, checked.name.clone(), unit))
+    Ok((subject, checked.name().to_owned(), unit))
 }
 
 fn identifier(name: &str) -> Result<Identifier, Lowering> {
     Identifier::new(name).map_err(|_| Lowering::Absent)
 }
 
-fn task(task: &checked::Task) -> Result<Task, Lowering> {
-    Ok(Task {
-        name: identifier(&task.name)?,
-        arrival: match &task.arrival {
-            checked::Arrival::Periodic { period } => Arrival::Periodic {
-                period: period.clone(),
-            },
-            checked::Arrival::Sporadic { min_interarrival } => Arrival::Sporadic {
-                min_interarrival: min_interarrival.clone(),
-            },
-        },
-        deadline: task.deadline.clone(),
-        wcet: match &task.wcet {
-            checked::Wcet::Single(budget) => Wcet::Single(budget.clone()),
-            checked::Wcet::Dual { lo, hi } => Wcet::Dual {
-                lo: lo.clone(),
-                hi: hi.clone(),
-            },
-        },
-        priority: task.priority,
-        criticality: match task.criticality {
-            checked::Criticality::Lo => Criticality::Lo,
-            checked::Criticality::Hi => Criticality::Hi,
-        },
-        jitter: task.jitter.clone(),
-        blocking: task.blocking.clone(),
+fn task(task: &filament_checked::model::task::Task) -> Result<ClosedFormTask, Lowering> {
+    Ok(ClosedFormTask {
+        name: identifier(task.name())?,
+        arrival: task.arrival().clone(),
+        deadline: task.deadline().clone(),
+        wcet: task.wcet().clone(),
+        priority: task.priority(),
+        criticality: task.criticality(),
+        jitter: task.jitter().clone(),
+        blocking: task.blocking().clone(),
     })
 }
 
@@ -393,8 +374,8 @@ pub(super) fn miss_wire(
             .mul(admission::interval(&found.arrival));
             let response = last.add(&found.jitter).sub(&offset);
             let bound = match subject.claim() {
-                ScheduleClaim::Response { bound, .. } => bound.clone(),
-                ScheduleClaim::Schedulable(_) => found.deadline.clone(),
+                ClosedFormScheduleClaim::Response { bound, .. } => bound.clone(),
+                ClosedFormScheduleClaim::Schedulable(_) => found.deadline.clone(),
             };
             let mut miss = serde_json::json!({
                 "kind": "response",

@@ -8,14 +8,15 @@
 
 use ix_trace_rs::implements;
 
+use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind, Visit};
+use filament_checked::CheckedNode;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::source::{CheckedNode, CheckedStateClause};
 use fsl_semantics::CheckedGraph;
 
 use fsl_eval::value::{ClauseEvaluation, StopReport};
@@ -391,7 +392,7 @@ pub(crate) fn derive_separating_witness(
     else {
         return Ok(None);
     };
-    let (stop, comparison) = decision_end(graph, clause.body(), evaluation)?;
+    let (stop, comparison) = decision_end(graph, clause.body().root(), evaluation)?;
     Ok(Some(match (stop, comparison) {
         (Some(report), _) => Derived {
             basis: SettlementBasis::decisive(*truth),

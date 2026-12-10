@@ -6,6 +6,7 @@
 //! supplied by this caller. Genuine CG negotiation and the complete FR-331
 //! wire projection remain integration obligations, not coverage claimed here.
 
+use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::claim_identity;
@@ -22,7 +23,6 @@ use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 use fsl_route::request::ExtentClassification;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, EvidenceKind};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -64,7 +64,7 @@ fn temporal(world: &World) -> NegotiatedItem {
     NegotiatedItem {
         item: ClaimItem {
             request_index: RequestIndex::new(0),
-            claim: OccurrenceKey::new(node.identity(), node.claim().clone()),
+            claim: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
             kind: Capability::TemporalSatisfaction,
             extent: ExtentClassification::Unbounded {
                 finite_bound_available: true,
@@ -93,6 +93,7 @@ fn exact(world: &prob_world::World, limits: ExactProbLimits) -> NegotiatedItem {
             request_index: RequestIndex::new(0),
             claim: world
                 .claim("Likely")
+                .facts()
                 .occurrence()
                 .expect("the authored occurrence")
                 .clone(),
@@ -247,7 +248,7 @@ fn a_refuted_clause_returns_the_reproduced_counterexample_through_both_entries()
         world.binding(&["c"]),
         limits,
         &request.provision,
-        &OccurrenceKey::new(node.identity(), node.claim().clone()),
+        &OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
         ClauseExplorationLimits::default(),
     )
     .expect("the clause is present");
@@ -638,7 +639,7 @@ fn a_contract_claim_reaches_the_existing_contract_arm() {
         .graph()
         .state_clause("CanInc")
         .expect("the precondition is checked");
-    let claim = OccurrenceKey::new(clause.identity(), clause.claim().clone());
+    let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     let result = provider::run(
         &world.package,
         &world.binding(&["c"]),
@@ -822,7 +823,7 @@ fn exact_refutation_retains_the_reproduced_path_set_through_both_entries() {
 fn claim_construction_resolves_the_complete_checked_occurrence() {
     let world = counter();
     let clause = &world.package.graph().temporal_clauses()[0];
-    let claim = OccurrenceKey::new(clause.identity(), clause.claim().clone());
+    let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     let build = |key| {
         ClaimItem::new(
             &world.package,
@@ -841,7 +842,7 @@ fn claim_construction_resolves_the_complete_checked_occurrence() {
         claim
     );
     let wrong = OccurrenceKey::new(
-        clause.identity(),
+        clause.identity().clone(),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), 99),
     );
     assert!(matches!(build(wrong), Err(ClaimRefusal::UnknownClaim)));
@@ -909,7 +910,7 @@ fn a_call_item_fault_is_settled_by_disposition() {
     }
     let node = &world.package.graph().temporal_clauses()[0];
     let call_item = CallItem {
-        claim: OccurrenceKey::generated(node.identity()),
+        claim: OccurrenceKey::generated(node.identity().clone()),
         request_index: RequestIndex::new(0),
         backend: None,
         options: std::collections::BTreeMap::new(),

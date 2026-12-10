@@ -15,13 +15,13 @@ use filament_checked::node::{CheckedLiteral, Connective, NodeKind};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::{Cancel, Identifier, Meter, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::Source;
 use fsl_foundation::source_map::NativeLanguage;
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::CheckedStateClause;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, admit_frame_invocation, admit_observations, population_universe_for,
@@ -566,16 +566,17 @@ pub struct OperationContractViolation {
 #[derive(Debug)]
 pub struct TemporalValuation {
     /// The checked clause.
-    pub clause: fsl_semantics::check::CheckedTemporalClause,
+    pub clause: filament_checked::model::temporal::CheckedTemporalClause,
     /// Actual producer keys of the formula's `holds` nodes, retained from
     /// lowering so source and package atom numbering agree under sharing.
-    pub atom_identities: BTreeMap<fsl_semantics::check::FormulaNodeId, filament_exact::NodeKey>,
+    pub atom_identities:
+        BTreeMap<filament_checked::model::temporal::FormulaNodeId, filament_exact::NodeKey>,
     /// The checked Boolean condition of each `holds` atom, keyed by the
     /// formula node whose valuation the clause report carries. These views
     /// let command adapters render a package-independent canonical label.
     pub checked_conditions: Vec<(
-        fsl_semantics::check::FormulaNodeId,
-        fsl_semantics::CheckedBody,
+        filament_checked::model::temporal::FormulaNodeId,
+        filament_checked::CheckedBody,
     )>,
     /// Alias-free declaration spellings referenced by the checked conditions.
     /// Structural package keys never provide surface labels by themselves.
@@ -587,6 +588,9 @@ pub struct TemporalValuation {
     /// Declared member names, in declaration order, of the unions that checked
     /// `case` and union-value nodes in the conditions name (FR-931 "Binders").
     pub canonical_union_members: BTreeMap<filament_exact::NodeKey, Vec<String>>,
+    /// The unit's node facts, read for the aggregate type-argument spelling
+    /// the canonical labels print.
+    pub source_facts: fsl_semantics::source::SourceFactsCell,
     /// The valuation over the supplied trace; `None` when the trace is an
     /// empty finite trace, which asks for the clause alone, or a lasso beside a
     /// profile that does not read one.
@@ -602,7 +606,7 @@ impl TemporalValuation {
     /// valuation. The formula arena's node order is the source/package
     /// formula order, so the resulting keys are stable across both routes.
     pub(crate) fn from_node(
-        node: &fsl_semantics::check::TemporalClauseNode,
+        node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
         graph: &CheckedGraph,
         positions: Option<crate::spine_eval_api::SpineEvalObservedValuation>,
         behaviours: Option<crate::BehaviourValuations>,
@@ -616,14 +620,14 @@ impl TemporalValuation {
             };
             if !matches!(
                 clause.formula().nodes().get(index),
-                Some(fsl_semantics::check::FormulaNode::Holds { .. })
+                Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
             ) {
                 continue;
             }
-            if let Some((condition, _)) = node.condition(atom) {
-                checked_conditions.push((atom, condition.body().clone()));
+            if let Some((body, _)) = node.conditions().get(&atom.index()) {
+                checked_conditions.push((atom, body.clone()));
             }
-            if let Some(key) = node.formula_node_key(atom) {
+            if let Some(key) = node.formula_nodes().get(atom.index()) {
                 atom_identities.insert(atom, key.clone());
             }
         }
@@ -631,10 +635,12 @@ impl TemporalValuation {
             .iter()
             .map(|(_, body)| body.root())
             .collect::<Vec<_>>();
-        for index in clause.aggregates().keys() {
-            if let Some(parts) = node.aggregate_conditions(
-                fsl_semantics::check::FormulaNodeId::from_arena_index(*index),
-            ) {
+        for index in node.aggregates().keys() {
+            if let Some(parts) = node
+                .aggregates()
+                .get(index)
+                .map(|aggregate| aggregate.read())
+            {
                 roots.extend(
                     [parts.value, parts.filter, parts.predicate]
                         .into_iter()
@@ -656,6 +662,7 @@ impl TemporalValuation {
             canonical_functions,
             canonical_record_fields,
             canonical_union_members,
+            source_facts: graph.source_facts().clone(),
             positions,
             behaviours,
         }
@@ -664,7 +671,7 @@ impl TemporalValuation {
 
 fn canonical_condition_record_fields(
     graph: &CheckedGraph,
-    conditions: &[fsl_semantics::check::CheckedNode<'_>],
+    conditions: &[filament_checked::CheckedNode<'_>],
 ) -> BTreeMap<filament_exact::NodeKey, Vec<String>> {
     let mut records = BTreeMap::new();
     for root in conditions {
@@ -701,7 +708,7 @@ fn canonical_condition_record_fields(
 
 fn canonical_condition_union_members(
     graph: &CheckedGraph,
-    conditions: &[fsl_semantics::check::CheckedNode<'_>],
+    conditions: &[filament_checked::CheckedNode<'_>],
 ) -> BTreeMap<filament_exact::NodeKey, Vec<String>> {
     let mut unions = BTreeMap::new();
     for root in conditions {
@@ -743,7 +750,7 @@ fn canonical_condition_union_members(
 
 fn canonical_condition_functions(
     graph: &CheckedGraph,
-    conditions: &[fsl_semantics::check::CheckedNode<'_>],
+    conditions: &[filament_checked::CheckedNode<'_>],
 ) -> BTreeMap<usize, String> {
     let mut functions = BTreeMap::new();
     for root in conditions {
@@ -775,7 +782,7 @@ fn canonical_condition_functions(
 
 fn canonical_condition_declarations(
     graph: &CheckedGraph,
-    conditions: &[fsl_semantics::check::CheckedNode<'_>],
+    conditions: &[filament_checked::CheckedNode<'_>],
 ) -> BTreeMap<filament_exact::NodeKey, String> {
     let mut declarations = BTreeMap::new();
     for (key, declaration) in graph.semantic_graph().source_enum_declarations() {
@@ -1465,14 +1472,14 @@ pub enum TemporalTraceRefusal {
     #[error("a lasso is read under the infinite-trace profile only, not {profile:?}")]
     LassoUnderBoundedProfile {
         /// The clause's profile.
-        profile: fsl_semantics::check::TemporalProfile,
+        profile: filament_checked::model::temporal::TemporalProfile,
     },
     /// The profile reads timestamped instants, which a position trace does
     /// not carry.
     #[error("{profile:?} reads timestamped instants, which this trace does not carry")]
     ProfileNotEvaluated {
         /// The clause's profile.
-        profile: fsl_semantics::check::TemporalProfile,
+        profile: filament_checked::model::temporal::TemporalProfile,
     },
     /// A position is outside the represented trace (FR-327 "Positions").
     #[error(transparent)]
@@ -1865,10 +1872,11 @@ impl RunBinding {
     ) -> Box<Self> {
         let claim = match selection {
             ClauseRunSelection::Clause(selection)
-            | ClauseRunSelection::ClauseWithPath { selection, .. } => package
-                .graph()
-                .state_clause(&selection.name)
-                .map(|clause| OccurrenceKey::new(clause.node().clone(), clause.claim().clone())),
+            | ClauseRunSelection::ClauseWithPath { selection, .. } => {
+                package.graph().state_clause(&selection.name).map(|clause| {
+                    OccurrenceKey::new(clause.identity().clone(), clause.claim().clone())
+                })
+            }
             ClauseRunSelection::Temporal { name, .. }
             | ClauseRunSelection::SampledTemporal { name, .. } => temporal_claim(package, name),
             ClauseRunSelection::Function { .. }
@@ -1891,7 +1899,7 @@ fn temporal_claim(package: &fsl_package::CheckedPackage, name: &str) -> Option<O
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == name)
-        .map(|node| OccurrenceKey::new(node.identity(), node.claim().clone()))
+        .map(|node| OccurrenceKey::new(node.identity().clone(), node.claim().clone()))
 }
 
 impl ClauseRunReport {
@@ -2071,15 +2079,15 @@ pub(crate) fn admit_clause_observations(
     observation_limits: ObservationLimits,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let clause_facts = ClauseFacts {
-        identity: clause.identity(),
+        identity: clause.identity().clone(),
         kind: clause.kind(),
-        context: clause.context(),
+        context: clause.context().clone(),
         operation: clause.operation().map(|operation| OperationFacts {
-            declaring: operation.declaring.clone(),
-            declaration: operation.declaration.clone(),
+            declaring: operation.declaring().clone(),
+            declaration: operation.declaration().clone(),
         }),
         operations: graph.scope().operations().clone(),
-        named_populations: clause.named_reads(),
+        named_populations: fsl_semantics::source::state_clause_named_reads(clause),
     };
     admit_observations(
         graph.model_inputs(),
@@ -3136,7 +3144,7 @@ pub fn run_bare_value_invariants(
 pub fn run_value_invariants<'m>(
     model_selections: impl Into<fsl_semantics::model::observation::ModelSelections<'m>>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    operations: &fsl_semantics::model::operation::OperationTable,
+    operations: &filament_checked::model::operation::OperationTable,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     request: ValueInvariantsBatchRequest,
@@ -3713,10 +3721,10 @@ struct SourceConsequentNodes<'g, 'e> {
 }
 
 impl<'g> ConsequentNodes for SourceConsequentNodes<'g, '_> {
-    type Node = fsl_semantics::source::CheckedNode<'g>;
+    type Node = filament_checked::CheckedNode<'g>;
 
     fn root(&self) -> Self::Node {
-        self.clause.body()
+        self.clause.body().root()
     }
 
     fn shape(&self, node: Self::Node) -> Option<ConsequentShape> {
@@ -4230,7 +4238,7 @@ pub(crate) fn resolve_frame<'g>(
     operation: &OperationName,
 ) -> Option<(
     filament_exact::EffectiveId,
-    &'g fsl_semantics::check::CheckedOperationFrame,
+    &'g filament_checked::model::operation::CheckedOperationFrame,
 )> {
     let selection =
         graph.resolve_operation(&operation.model, &operation.object, &operation.operation)?;
@@ -4244,7 +4252,7 @@ pub(crate) fn resolve_frame<'g>(
 pub(crate) fn check_frame<'a>(
     run: &'a CompiledRun<'_>,
     context: filament_exact::EffectiveId,
-    operation_frame: &fsl_semantics::check::CheckedOperationFrame,
+    operation_frame: &filament_checked::model::operation::CheckedOperationFrame,
     invocation: &DocumentRef,
 ) -> FrameCheck<'a> {
     use filament_eval::CallFailure;
@@ -4257,8 +4265,8 @@ pub(crate) fn check_frame<'a>(
         context,
         frame: frame.clone(),
         operation: OperationFacts {
-            declaring: operation_frame.operation().declaring.clone(),
-            declaration: operation_frame.operation().declaration.clone(),
+            declaring: operation_frame.operation().declaring().clone(),
+            declaration: operation_frame.operation().declaration().clone(),
         },
     };
     let admitted = match admit_frame_invocation(
@@ -4377,7 +4385,7 @@ pub(crate) fn check_frame<'a>(
 /// then each kept ensures clause for this operation in list order.
 fn evaluate_operation_contracts(
     run: &CompiledRun<'_>,
-    operation_frame: &fsl_semantics::check::CheckedOperationFrame,
+    operation_frame: &filament_checked::model::operation::CheckedOperationFrame,
     admitted: &AdmittedInvocation<'_>,
     meter: &mut Meter,
 ) -> Option<ClauseDisposition> {
@@ -4389,8 +4397,8 @@ fn evaluate_operation_contracts(
         .operation_clauses()
         .iter()
         .filter(|clause| {
-            clause.declaring() == &operation.declaring
-                && clause.operation_name() == operation.declaration.name()
+            clause.declaring() == operation.declaring()
+                && clause.operation_name() == operation.declaration().name()
         })
         .collect();
     contracts.sort_by_key(|clause| {
@@ -4403,7 +4411,7 @@ fn evaluate_operation_contracts(
     for clause in contracts {
         let evaluation = match fsl_eval::value::evaluate_operation_contract(
             run.package,
-            &clause.evaluator_view(),
+            &clause,
             admitted.operation_contract_observations(),
             meter,
         ) {
@@ -4420,10 +4428,10 @@ fn evaluate_operation_contracts(
                     operation_name: clause.operation_name().to_owned(),
                     kind: clause.kind(),
                     position: clause.position(),
-                    artifact: clause.artifact().map(str::to_owned),
-                    span: clause.span(),
-                    origin: clause.origin().clone(),
-                    member: clause.member().clone(),
+                    artifact: graph.operation_clause_artifact(clause).map(str::to_owned),
+                    span: graph.operation_clause_span(clause),
+                    origin: fsl_semantics::source::operation_clause_origin(clause),
+                    member: fsl_semantics::source::operation_clause_member(clause),
                 },
             ));
         }
@@ -4464,7 +4472,7 @@ fn select_function_claim<'checked>(
                         || {
                             callable.as_ref().map_or_else(
                                 || "unknown".to_owned(),
-                                |callable| checker_type_spelling(callable.result),
+                                |callable| checker_type_spelling(callable.result()),
                             )
                         },
                         |(_, _, spelling)| spelling.clone(),
@@ -4477,12 +4485,12 @@ fn select_function_claim<'checked>(
         })
     })?;
     if let Some(callable) = package.graph().callable(name) {
-        if !matches!(callable.result, ValueType::Boolean) {
+        if !matches!(callable.result(), ValueType::Boolean) {
             let declared = function_result_type_locus(sources, name);
             return Err(Box::new(ClauseDisposition::NotAPredicate {
                 name: name.to_owned(),
                 actual: declared.as_ref().map_or_else(
-                    || checker_type_spelling(callable.result),
+                    || checker_type_spelling(callable.result()),
                     |(_, _, spelling)| spelling.clone(),
                 ),
                 result_type_locus: declared.map(|(file, span, _)| (file, span)),

@@ -10,7 +10,7 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use crate::check::node_key::{BodyTerm, LeafTerm, MemberTerm, NodeTag, Owner};
-use crate::check::{FslCheckedGraph, PackageDeclarations};
+use crate::check::{SourceCheckedGraph, PackageDeclarations};
 use crate::value::nominal_payload::NominalPayload;
 
 /// Two base dimensions with a root unit each, then `rest`.
@@ -24,7 +24,7 @@ fn source(rest: &str) -> String {
     )
 }
 
-fn check(text: &str) -> FslCheckedGraph {
+fn check(text: &str) -> SourceCheckedGraph {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,

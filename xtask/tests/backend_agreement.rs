@@ -8,12 +8,12 @@ mod backend_agreement {
     use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use filament_checked::model::capability::Capability;
     use filament_exact::{Cancel, Integer, Value as RuntimeValue};
     use fsl_foundation::bound::DomainKind;
     use fsl_foundation::BackendId;
     use fsl_replay::value_check::{ValueCheckVerdict, ValueTarget};
     use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, Registry};
-    use fsl_semantics::check::Capability;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
     use xtask::backend_agreement::{

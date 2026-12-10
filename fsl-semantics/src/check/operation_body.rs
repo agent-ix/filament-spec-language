@@ -13,12 +13,11 @@
 //!
 //! [`PackageDeclarations::unit_clauses_for`]: super::PackageDeclarations::unit_clauses_for
 
+use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::ClauseOperation;
 use filament_exact::EffectiveId;
 use fsl_forms::{DeclarationSpans, DeclaredName, Expression};
 use fsl_foundation::selection::AuthoredProfileSelection;
-
-use super::state_clause::ClauseOperation;
-use filament_checked::key::DeclarationKey;
 
 /// One `operation-body` the FR-091 assembler admitted: its target resolved
 /// to an operation of an admitted domain package, its body as S2 built it.

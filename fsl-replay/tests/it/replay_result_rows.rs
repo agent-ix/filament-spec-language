@@ -3,6 +3,7 @@
 //! replay-result arm writes its `results` row, so a replay outcome's
 //! `replayed` result (FR-286) and its text (FR-865) carry every arm.
 
+use filament_checked::model::protocol::Port;
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_exact::ScalarLimits;
 use filament_semantic_value::catalog::Category;
@@ -12,7 +13,7 @@ use fsl_eval::temporal::{
     WindowLimitReached,
 };
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-use fsl_package::protocol_view::{Port, PortRef};
+use fsl_package::protocol_view::PortRef;
 use fsl_replay::protocol_analysis::{
     ProtocolReplayResult, ProtocolReplaySettlement, WalkDisagreement,
 };
@@ -181,7 +182,7 @@ fn an_observed_temporal_replay_writes_its_row() {
                 filament_exact::Undefined::DivisionByZero,
             ),
         }),
-        Some(fsl_semantics::check::FormulaNodeId::from_arena_index(4)),
+        Some(filament_checked::model::temporal::FormulaNodeId::from_arena_index(4)),
         charges(),
     ));
     let written = row(&undefined);

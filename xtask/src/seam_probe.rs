@@ -44,7 +44,7 @@
 //! **S7 (#185, ADR-012 §5.1's row: "requirement derivation per
 //! family; registry advertisement check; CG `negotiate_*` capability arm").**
 //! FSL owns the first two; `#[cfg(seam_probe)]` on
-//! `crate::check::Capability` (defined in `capability.rs` itself, which also
+//! `filament_checked::model::capability::Capability` (defined in `capability.rs` itself, which also
 //! carries its own match's probe arm and so is not a seam-probe location)
 //! makes the match in `fsl-route`'s `advertises_kind` helper `same_kind`
 //! (registry advertisement check) non-exhaustive under the probe build. The CG `negotiate_*`
@@ -104,7 +104,7 @@ pub struct SeamLocation {
 /// the same change (FR-063-AC-1/AC-2), or `xtask seam-probe` fails.
 ///
 /// S7 (#185): the applicability table's own
-/// `Capability::applies_to_declaration` match and `fsl-route`'s
+/// `capability_applies_to_declaration` match and `fsl-route`'s
 /// `advertises_kind` helper `same_kind` (registry advertisement check).
 /// `applies_to_declaration` deliberately leaves the
 /// `#[cfg(seam_probe)]` variant unhandled, so a kind without an applicability
@@ -230,7 +230,7 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
         },
         SeamLocation {
             file: "fsl-semantics/src/check/capability.rs".to_owned(),
-            item: "Capability::applies_to_declaration".to_owned(),
+            item: "capability_applies_to_declaration".to_owned(),
         },
         SeamLocation {
             file: "fsl-forms/src/dispatch.rs".to_owned(),
@@ -1328,7 +1328,7 @@ mod tests {
         assert!(
             probe_locations.contains(&SeamLocation {
                 file: "fsl-semantics/src/check/capability.rs".to_owned(),
-                item: "Capability::applies_to_declaration".to_owned(),
+                item: "capability_applies_to_declaration".to_owned(),
             }),
             "{probe_locations:?}"
         );

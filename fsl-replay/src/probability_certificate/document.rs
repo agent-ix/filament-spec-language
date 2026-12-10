@@ -2261,24 +2261,24 @@ fn subject_graph_with_identity(
     if !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     if cyclic_dtmc
         && (!matches!(
-            claim.form,
+            claim.form(),
             ProbForm::Reach {
                 target: ReachTarget::Eventually(_)
                     | ReachTarget::Until(..)
                     | ReachTarget::Always(_),
                 ..
             } | ProbForm::ExpectedReward { .. }
-        ) || fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-            != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace))
+        ) || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
+            != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace))
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if (!claim.fairness.is_empty() && !allow_fair)
+    if (!claim.fairness().is_empty() && !allow_fair)
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject),
+            TimedSystem::for_subject(system, &claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -2301,7 +2301,7 @@ fn subject_graph_with_identity(
     if allow_fair {
         // The finite-prefix fairness rule presumes an admitted Markov subject.
         // This traversal checks model actions without evaluating the query.
-        super::cyclic::enumerate_graph::<fsl_semantics::check::CheckedPredicate>(
+        super::cyclic::enumerate_graph::<filament_checked::model::probabilistic::CheckedPredicate>(
             system, None, reference, workload, limits, cancel, identity, meter, storage, false,
             false,
         )?;
@@ -2311,14 +2311,14 @@ fn subject_graph_with_identity(
     let mut reward = None;
     let mut violated = None;
     let mut captured = None;
-    let (bound, enumerated) = match &claim.form {
+    let (bound, enumerated) = match &claim.form() {
         ProbForm::ExpectedReward {
             bound,
             reward: name,
             until,
         } => {
-            if fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-                != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+            if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
+                != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
             {
                 return Err(ProbabilityDocumentError::Unsupported);
             }
@@ -2377,8 +2377,8 @@ fn subject_graph_with_identity(
             bound,
             target: target @ (ReachTarget::Until(..) | ReachTarget::Always(_)),
         } => {
-            if fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-                != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+            if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
+                != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
             {
                 return Err(ProbabilityDocumentError::Unsupported);
             }
@@ -2465,13 +2465,13 @@ fn subject_graph_with_identity(
         ProbForm::Probability {
             bound,
             event:
-                fsl_semantics::check::Event::Formula {
+                filament_checked::model::probabilistic::Event::Formula {
                     formula,
                     timed_horizon: None,
                     ..
                 },
         } => {
-            let context = probabilistic_formula_monitor_context(claim, reference)?;
+            let context = probabilistic_formula_monitor_context(system, claim, reference)?;
             (
                 bound,
                 if allow_fair {
@@ -2536,7 +2536,7 @@ fn subject_graph_with_identity(
         topological_order(&graph, cancel)?;
     }
     let (objective, bound) =
-        violated.unwrap_or_else(|| (claim_objective(&claim.scheduler, bound), bound.clone()));
+        violated.unwrap_or_else(|| (claim_objective(&claim.scheduler(), bound), bound.clone()));
     Ok((
         graph,
         objective,
@@ -2552,7 +2552,7 @@ fn subject_graph_with_identity(
 /// Whether `claim` asks for unbounded `eventually` reachability.
 fn is_eventual_reach(claim: &CheckedProbabilisticClaim) -> bool {
     matches!(
-        claim.form,
+        claim.form(),
         ProbForm::Reach {
             target: ReachTarget::Eventually(_),
             ..
@@ -2878,7 +2878,7 @@ fn check_document_bytes(
     if identity != *item || !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    if let Some(outcome) = instancing_outcome(system, bind_claim(claims, item, cancel)?)? {
+    if let Some(outcome) = instancing_outcome(system, bind_claim(claims, claim_facts(system), item, cancel)?)? {
         return Ok(outcome);
     }
     match dispatch {
@@ -2977,8 +2977,8 @@ fn check_document_bytes(
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
-    if fairness_records.is_empty() != claim.fairness.is_empty() {
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    if fairness_records.is_empty() != claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     if !fairness_records.is_empty() {
@@ -3034,7 +3034,7 @@ fn check_document_bytes(
         // omitted successor takes the base's least value 0 (FR-1042-AC-19);
         // the whole product then stops at `max_states` as before.
         let cyclic_reward =
-            document.cyclic_dtmc && matches!(claim.form, ProbForm::ExpectedReward { .. });
+            document.cyclic_dtmc && matches!(claim.form(), ProbForm::ExpectedReward { .. });
         match named {
             Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::States,
@@ -3100,7 +3100,7 @@ fn check_document_bytes(
     let ranks: BTreeMap<_, _> = document.ranking.into_iter().collect();
     if bound_side.is_none()
         && reward.is_some()
-        && matches!(claim.form, ProbForm::ExpectedReward { .. })
+        && matches!(claim.form(), ProbForm::ExpectedReward { .. })
         && (document.cyclic_dtmc || graph.initial_states.len() != 1)
     {
         return check_dtmc_expected_reward_exact(
@@ -3284,7 +3284,7 @@ fn check_document_bytes(
         control,
     })?;
     if document.cyclic_dtmc && event.is_some() {
-        let claim_bound = match &claim.form {
+        let claim_bound = match &claim.form() {
             ProbForm::Reach { bound, .. } => bound,
             _ => return Err(ProbabilityDocumentError::Unsupported),
         };

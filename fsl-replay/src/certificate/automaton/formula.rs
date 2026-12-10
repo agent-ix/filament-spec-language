@@ -24,9 +24,9 @@ use serde_json::Value as Enc;
 /// One node of the arena, by index. Operands have smaller indexes than their
 /// operators.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(super) struct NodeId(usize);
+pub(super) struct AutomatonNodeId(usize);
 
-impl NodeId {
+impl AutomatonNodeId {
     pub(super) const fn index(self) -> usize {
         self.0
     }
@@ -116,25 +116,25 @@ pub(super) enum Node {
     Constant(bool),
     Atom(Atom),
     /// The negation of a state formula.
-    Not(NodeId),
-    And(NodeId, NodeId),
-    Or(NodeId, NodeId),
+    Not(AutomatonNodeId),
+    And(AutomatonNodeId, AutomatonNodeId),
+    Or(AutomatonNodeId, AutomatonNodeId),
     Past {
         kind: PastKind,
         window: Window,
         /// The left operand of `since`.
-        left: Option<NodeId>,
+        left: Option<AutomatonNodeId>,
         /// The operand of `once`, the witness of `since`.
-        right: NodeId,
+        right: AutomatonNodeId,
     },
     Future {
         kind: FutureKind,
         window: Window,
         /// The left operand of `until` and `release`.
-        left: Option<NodeId>,
+        left: Option<AutomatonNodeId>,
         /// The operand of `eventually` and `always`, the witness of
         /// `until`, the held operand of `release`.
-        right: NodeId,
+        right: AutomatonNodeId,
     },
 }
 
@@ -145,14 +145,14 @@ pub(super) struct Ir {
     has_future: Vec<bool>,
     /// For a future operator, the same operator with lower bound 0; the
     /// node itself otherwise.
-    cores: Vec<NodeId>,
-    interned: BTreeMap<Node, NodeId>,
+    cores: Vec<AutomatonNodeId>,
+    interned: BTreeMap<Node, AutomatonNodeId>,
     /// For an arena in normal form (ADR-023 CS-2), the flattened operands of
     /// each node that is an `and` or `or`, and none for any other. The
     /// operands of one are a set: sorted by node, without repeats, folded to
     /// the right, so an `and` or `or` is the same node however it was
     /// written, and an exchange of atoms maps the arena onto itself.
-    operands: Option<Vec<Vec<NodeId>>>,
+    operands: Option<Vec<Vec<AutomatonNodeId>>>,
 }
 
 pub(super) fn invariant(invariant: &'static str) -> AutomatonError {
@@ -268,7 +268,7 @@ impl Ir {
         Enc::Array(vec![nodes, has_future, cores])
     }
 
-    pub(super) fn node(&self, id: NodeId) -> Result<Node, AutomatonError> {
+    pub(super) fn node(&self, id: AutomatonNodeId) -> Result<Node, AutomatonError> {
         self.nodes
             .get(id.0)
             .copied()
@@ -276,18 +276,18 @@ impl Ir {
     }
 
     /// Whether the node holds a future operator.
-    pub(super) fn has_future(&self, id: NodeId) -> bool {
+    pub(super) fn has_future(&self, id: AutomatonNodeId) -> bool {
         self.has_future.get(id.0).copied().unwrap_or(false)
     }
 
     /// The node's lower-bound-0 core (itself unless it is a future operator
     /// with a lower bound).
-    pub(super) fn core(&self, id: NodeId) -> NodeId {
+    pub(super) fn core(&self, id: AutomatonNodeId) -> AutomatonNodeId {
         self.cores.get(id.0).copied().unwrap_or(id)
     }
 
     /// The operands of `node`.
-    pub(super) fn operands(node: Node) -> [Option<NodeId>; 2] {
+    pub(super) fn operands(node: Node) -> [Option<AutomatonNodeId>; 2] {
         match node {
             Node::Constant(_) | Node::Atom(_) => [None, None],
             Node::Not(only) => [Some(only), None],
@@ -298,7 +298,7 @@ impl Ir {
         }
     }
 
-    fn intern(&mut self, node: Node, future: bool, core: Option<NodeId>) -> NodeId {
+    fn intern(&mut self, node: Node, future: bool, core: Option<AutomatonNodeId>) -> AutomatonNodeId {
         self.intern_operands(node, future, core, Vec::new())
     }
 
@@ -308,13 +308,13 @@ impl Ir {
         &mut self,
         node: Node,
         future: bool,
-        core: Option<NodeId>,
-        operands: Vec<NodeId>,
-    ) -> NodeId {
+        core: Option<AutomatonNodeId>,
+        operands: Vec<AutomatonNodeId>,
+    ) -> AutomatonNodeId {
         if let Some(&id) = self.interned.get(&node) {
             return id;
         }
-        let id = NodeId(self.nodes.len());
+        let id = AutomatonNodeId(self.nodes.len());
         if let Some(held) = &mut self.operands {
             held.push(operands);
         }
@@ -325,16 +325,16 @@ impl Ir {
         id
     }
 
-    pub(super) fn constant(&mut self, value: bool) -> NodeId {
+    pub(super) fn constant(&mut self, value: bool) -> AutomatonNodeId {
         self.intern(Node::Constant(value), false, None)
     }
 
-    pub(super) fn atom(&mut self, atom: Atom) -> NodeId {
+    pub(super) fn atom(&mut self, atom: Atom) -> AutomatonNodeId {
         self.intern(Node::Atom(atom), false, None)
     }
 
     /// The negation of a state formula.
-    pub(super) fn not(&mut self, operand: NodeId) -> Result<NodeId, AutomatonError> {
+    pub(super) fn not(&mut self, operand: AutomatonNodeId) -> Result<AutomatonNodeId, AutomatonError> {
         if self.has_future(operand) {
             return Err(invariant("negation-of-state-formula"));
         }
@@ -345,11 +345,11 @@ impl Ir {
         })
     }
 
-    pub(super) fn and(&mut self, left: NodeId, right: NodeId) -> Result<NodeId, AutomatonError> {
+    pub(super) fn and(&mut self, left: AutomatonNodeId, right: AutomatonNodeId) -> Result<AutomatonNodeId, AutomatonError> {
         self.connective(left, right, true)
     }
 
-    pub(super) fn or(&mut self, left: NodeId, right: NodeId) -> Result<NodeId, AutomatonError> {
+    pub(super) fn or(&mut self, left: AutomatonNodeId, right: AutomatonNodeId) -> Result<AutomatonNodeId, AutomatonError> {
         self.connective(left, right, false)
     }
 
@@ -357,10 +357,10 @@ impl Ir {
     /// constants and the repeated operand.
     fn connective(
         &mut self,
-        left: NodeId,
-        right: NodeId,
+        left: AutomatonNodeId,
+        right: AutomatonNodeId,
         conjunction: bool,
-    ) -> Result<NodeId, AutomatonError> {
+    ) -> Result<AutomatonNodeId, AutomatonError> {
         for (constant, other) in [(left, right), (right, left)] {
             if let Node::Constant(value) = self.node(constant)? {
                 return Ok(if value == conjunction {
@@ -390,7 +390,7 @@ impl Ir {
 
     /// The flattened operands of `id` read as an `and` (`conjunction`) or an
     /// `or`; `id` itself when it is neither.
-    fn operands_of(&self, id: NodeId, conjunction: bool) -> Vec<NodeId> {
+    fn operands_of(&self, id: AutomatonNodeId, conjunction: bool) -> Vec<AutomatonNodeId> {
         let flat = match self.nodes.get(id.0) {
             Some(Node::And(..)) => conjunction,
             Some(Node::Or(..)) => !conjunction,
@@ -406,9 +406,9 @@ impl Ir {
     /// repeats, folded to the right.
     fn fold(
         &mut self,
-        mut operands: Vec<NodeId>,
+        mut operands: Vec<AutomatonNodeId>,
         conjunction: bool,
-    ) -> Result<NodeId, AutomatonError> {
+    ) -> Result<AutomatonNodeId, AutomatonError> {
         operands.sort();
         operands.dedup();
         let (mut folded, rest) = operands
@@ -438,11 +438,11 @@ impl Ir {
     /// An invariant error when `order` is not an arena order.
     pub(super) fn exchanged(
         &mut self,
-        order: &[NodeId],
+        order: &[AutomatonNodeId],
         exchange: &[usize],
-    ) -> Result<BTreeMap<NodeId, NodeId>, AutomatonError> {
-        let mut images: BTreeMap<NodeId, NodeId> = BTreeMap::new();
-        let image = |images: &BTreeMap<NodeId, NodeId>, id: NodeId| {
+    ) -> Result<BTreeMap<AutomatonNodeId, AutomatonNodeId>, AutomatonError> {
+        let mut images: BTreeMap<AutomatonNodeId, AutomatonNodeId> = BTreeMap::new();
+        let image = |images: &BTreeMap<AutomatonNodeId, AutomatonNodeId>, id: AutomatonNodeId| {
             images
                 .get(&id)
                 .copied()
@@ -504,9 +504,9 @@ impl Ir {
         &mut self,
         kind: PastKind,
         window: Window,
-        left: Option<NodeId>,
-        right: NodeId,
-    ) -> Result<NodeId, AutomatonError> {
+        left: Option<AutomatonNodeId>,
+        right: AutomatonNodeId,
+    ) -> Result<AutomatonNodeId, AutomatonError> {
         if self.has_future(right) || left.is_some_and(|left| self.has_future(left)) {
             return Err(AutomatonError::PastOverFuture);
         }
@@ -527,9 +527,9 @@ impl Ir {
         &mut self,
         kind: FutureKind,
         window: Window,
-        left: Option<NodeId>,
-        right: NodeId,
-    ) -> NodeId {
+        left: Option<AutomatonNodeId>,
+        right: AutomatonNodeId,
+    ) -> AutomatonNodeId {
         let core = (window.lower() != 0).then(|| self.future(kind, window.shifted(), left, right));
         self.intern(
             Node::Future {
@@ -548,7 +548,7 @@ impl Ir {
     /// that holds a future operator (the translation asserts it when a
     /// counter's operand does not hold, or in the branch of a disjunction that
     /// does not discharge on that operand), in ascending order.
-    pub(super) fn reachable(&mut self, root: NodeId) -> Result<Vec<NodeId>, AutomatonError> {
+    pub(super) fn reachable(&mut self, root: AutomatonNodeId) -> Result<Vec<AutomatonNodeId>, AutomatonError> {
         let mut seen = vec![false; self.len()];
         let mut pending = vec![root];
         while let Some(id) = pending.pop() {
@@ -583,7 +583,7 @@ impl Ir {
         Ok(seen
             .iter()
             .enumerate()
-            .filter_map(|(index, reached)| reached.then_some(NodeId(index)))
+            .filter_map(|(index, reached)| reached.then_some(AutomatonNodeId(index)))
             .collect())
     }
 }
@@ -594,19 +594,19 @@ pub(super) struct Lowered {
     /// The `holds` atoms, in clause-node order; atom `i` is `atoms[i]`.
     pub(super) atoms: Vec<FormulaNodeId>,
     /// The formula, and its negation in negation normal form.
-    pub(super) positive: NodeId,
-    pub(super) negative: NodeId,
+    pub(super) positive: AutomatonNodeId,
+    pub(super) negative: AutomatonNodeId,
     /// Source-occurrence paths for the selected NNF node identities. A node
     /// can have several source occurrences when the checked formula shares a
     /// node at distinct operand paths.
-    pub(super) positive_occurrences: BTreeMap<NodeId, Vec<SourceOccurrence>>,
-    pub(super) negative_occurrences: BTreeMap<NodeId, Vec<SourceOccurrence>>,
+    pub(super) positive_occurrences: BTreeMap<AutomatonNodeId, Vec<SourceOccurrence>>,
+    pub(super) negative_occurrences: BTreeMap<AutomatonNodeId, Vec<SourceOccurrence>>,
     /// Source past occurrence paths for the NNF recurrence nodes.
-    pub(super) positive_past_occurrences: BTreeMap<NodeId, Vec<(Vec<u64>, PastOperator)>>,
-    pub(super) negative_past_occurrences: BTreeMap<NodeId, Vec<(Vec<u64>, PastOperator)>>,
+    pub(super) positive_past_occurrences: BTreeMap<AutomatonNodeId, Vec<(Vec<u64>, PastOperator)>>,
+    pub(super) negative_past_occurrences: BTreeMap<AutomatonNodeId, Vec<(Vec<u64>, PastOperator)>>,
     /// Finite future occurrences whose operand contains another interval.
-    pub(super) positive_nested_intervals: BTreeSet<NodeId>,
-    pub(super) negative_nested_intervals: BTreeSet<NodeId>,
+    pub(super) positive_nested_intervals: BTreeSet<AutomatonNodeId>,
+    pub(super) negative_nested_intervals: BTreeSet<AutomatonNodeId>,
 }
 
 /// Lower `formula`: every `holds` atom becomes a letter atom, `implies`
@@ -628,7 +628,7 @@ pub(super) fn lower(formula: &CheckedFormula, normal: bool) -> Result<Lowered, A
     }
     // Both polarities of each node, filled from the last node to the first,
     // so every operand's pair exists before its operator's.
-    let mut pairs: Vec<Option<(NodeId, NodeId)>> = vec![None; formula.nodes().len()];
+    let mut pairs: Vec<Option<(AutomatonNodeId, AutomatonNodeId)>> = vec![None; formula.nodes().len()];
     for (index, node) in formula.nodes().iter().enumerate().rev() {
         let pair_of = |operand: FormulaNodeId| {
             pairs
@@ -758,10 +758,10 @@ pub(super) fn lower(formula: &CheckedFormula, normal: bool) -> Result<Lowered, A
 /// source operand subtree contains another interval.
 fn nested_intervals(
     formula: &CheckedFormula,
-    pairs: &[Option<(NodeId, NodeId)>],
+    pairs: &[Option<(AutomatonNodeId, AutomatonNodeId)>],
     ir: &Ir,
     root_negative: bool,
-) -> Result<BTreeSet<NodeId>, AutomatonError> {
+) -> Result<BTreeSet<AutomatonNodeId>, AutomatonError> {
     let mut contains_interval = vec![false; formula.nodes().len()];
     let mut nested = vec![false; formula.nodes().len()];
     for (index, source) in formula.nodes().iter().enumerate().rev() {
@@ -827,9 +827,9 @@ pub(super) struct SourceOccurrence {
 /// The source occurrences of one polarity, by the NNF node each selects.
 struct Occurrences {
     /// Every occurrence path and polarity.
-    occurrences: BTreeMap<NodeId, Vec<SourceOccurrence>>,
+    occurrences: BTreeMap<AutomatonNodeId, Vec<SourceOccurrence>>,
     /// The past-operator occurrence paths.
-    past: BTreeMap<NodeId, Vec<(Vec<u64>, PastOperator)>>,
+    past: BTreeMap<AutomatonNodeId, Vec<(Vec<u64>, PastOperator)>>,
 }
 
 /// Resolve each occurrence path in the checked formula to the node its
@@ -837,7 +837,7 @@ struct Occurrences {
 /// node index, is the stable identity used by FR-338.
 fn occurrence_nodes(
     formula: &CheckedFormula,
-    pairs: &[Option<(NodeId, NodeId)>],
+    pairs: &[Option<(AutomatonNodeId, AutomatonNodeId)>],
     ir: &Ir,
     root_negative: bool,
 ) -> Result<Occurrences, AutomatonError> {
@@ -852,8 +852,8 @@ fn occurrence_nodes(
         node: formula.root().index(),
         negative: root_negative,
     }];
-    let mut origins: BTreeMap<NodeId, Vec<SourceOccurrence>> = BTreeMap::new();
-    let mut past_origins: BTreeMap<NodeId, Vec<(Vec<u64>, PastOperator)>> = BTreeMap::new();
+    let mut origins: BTreeMap<AutomatonNodeId, Vec<SourceOccurrence>> = BTreeMap::new();
+    let mut past_origins: BTreeMap<AutomatonNodeId, Vec<(Vec<u64>, PastOperator)>> = BTreeMap::new();
     let mut next = 0;
     while next < pending.len() {
         let entry = pending
@@ -971,7 +971,7 @@ fn occurrence_nodes(
 
 impl Ir {
     /// The negation of a state formula that `reachable` interned.
-    pub(super) fn negation(&self, id: NodeId) -> Result<NodeId, AutomatonError> {
+    pub(super) fn negation(&self, id: AutomatonNodeId) -> Result<AutomatonNodeId, AutomatonError> {
         let found = match self.node(id)? {
             Node::Not(inner) => Some(inner),
             Node::Constant(value) => self.interned.get(&Node::Constant(!value)).copied(),

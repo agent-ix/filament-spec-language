@@ -12,7 +12,7 @@
 //! `link_dispatch`'s [`DeclarationKey`]-keyed
 //! [`crate::model::dispatch::DispatchTable`] into the checked layer's
 //! [`EffectiveId`]- and function-index-keyed
-//! [`crate::check::DispatchTable`], ready for
+//! [`filament_checked::model::dispatch::DispatchTable`], ready for
 //! [`PackageDeclarations::check`](crate::check::PackageDeclarations)
 //! and the evaluator.
 //!
@@ -103,8 +103,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use super::check::{DispatchOperation, PackageDeclarations};
-use super::ir::{DispatchCandidate, DispatchTable};
+use super::check::PackageDeclarations;
 use super::lowering::{AdmittedModel, ModelClause};
 use crate::model::accounting::NormalizationMeter;
 use crate::model::dispatch::{
@@ -114,6 +113,7 @@ use crate::model::dispatch::{
 use crate::model::domain_package::{DomainPackage, DomainPackageRecord, OperationMemberRecord};
 use crate::model::normalize::{EffectiveView, ModelRefusal, ModelRefusalCause};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::dispatch::DispatchOperation;
 use std::ops::ControlFlow;
 
 use filament_exact::EffectiveId;
@@ -1253,18 +1253,18 @@ pub(crate) fn checked_dispatch_core(
             .unwrap_or_default();
         entries.push((
             subtype_key,
-            DispatchCandidate {
+            filament_checked::construct::dispatch_candidate(
                 body,
                 precondition,
                 precondition_clauses,
-            },
+            ),
         ));
     }
     // `distinct.len()` is a real candidate count, never a value near
     // `u64::MAX`; the fallback only avoids a lossy `as` cast and is not a
     // reachable refusal path.
     let candidate_count = u64::try_from(distinct.len()).unwrap_or(u64::MAX);
-    let checked_table = DispatchTable::new(entries, candidate_count);
+    let checked_table = filament_checked::construct::dispatch_table(entries, candidate_count);
 
     let member = clauses
         .member

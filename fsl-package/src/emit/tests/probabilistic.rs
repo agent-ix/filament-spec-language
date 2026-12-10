@@ -26,7 +26,7 @@ fn probabilistic_package() -> CheckedPackage {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    assert!(!graph.probabilistic_model().is_empty());
+    assert!(!graph.probabilistic_model().workloads().is_empty());
     CheckedPackage::link(graph)
 }
 
@@ -173,9 +173,10 @@ fn identities(package: &CheckedPackage, labels: &[(&str, &str)]) -> Vec<(String,
         .probabilistic_model()
         .claims()
         .iter()
+        .zip(package.graph().probabilistic_facts().claims())
         .zip(labels)
-        .map(|(claim, (label, _))| {
-            let occurrence = claim
+        .map(|((_, facts), (label, _))| {
+            let occurrence = facts
                 .occurrence()
                 .expect("an assembled claim has an identity");
             let row = filament_contract_model::CheckedProbabilisticClaim {
@@ -281,10 +282,7 @@ fn probabilistic_on_each_emits_per_member() {
         panic!("one checked claim per source declaration");
     };
     assert!(
-        matches!(
-            &checked.activation,
-            fsl_semantics::check::ClaimActivation::Each { .. }
-        ),
+        checked.activation().is_each(),
         "activation is carried by the checked claim"
     );
     let (rows, nodes) = emitted_claims(&package);
@@ -635,22 +633,22 @@ fn random_parameter_round_trips() {
             spelled(&row.weight),
             format!(
                 "{}/{}",
-                checked.weight.numerator(),
-                checked.weight.denominator()
+                checked.weight().numerator(),
+                checked.weight().denominator()
             )
         );
         assert_eq!(
             spelled(&row.probability),
             format!(
                 "{}/{}",
-                checked.probability.numerator(),
-                checked.probability.denominator()
+                checked.probability().numerator(),
+                checked.probability().denominator()
             )
         );
     }
     let region = package
         .graph()
-        .region(&checked.declaration_location())
+        .region(&fsl_semantics::check::declaration_location(checked.declared()))
         .expect("the declaration has a region");
     assert_eq!(
         declaration_region(&source_map, read.node),
@@ -672,7 +670,7 @@ fn workload_round_trips() {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
     let (_, read) = emit_and_read(&package, document);
     let (admitted, source_map) = admitted_of(read);
-    let [(operation, _)] = checked.weights() else {
+    let [(operation, _)] = checked.operations() else {
         panic!("one weighted operation");
     };
     let model = fsl_semantics::check::wire_id::structural_id(
@@ -697,7 +695,7 @@ fn workload_round_trips() {
     );
     let region = package
         .graph()
-        .region(&checked.declaration_location())
+        .region(&fsl_semantics::check::declaration_location(checked.declared()))
         .expect("the declaration has a region");
     assert_eq!(
         declaration_region(&source_map, read.node),
@@ -716,7 +714,7 @@ fn read_back(
     package: &CheckedPackage,
     document: &[u8],
     units: &BTreeMap<String, filament_exact::UnitId>,
-) -> fsl_semantics::check::CheckedProbabilisticModel {
+) -> filament_checked::model::probabilistic::CheckedProbabilisticModel {
     try_read_back(package, document, units, |_| {})
         .unwrap_or_else(|refusal| panic!("the records rebuild: {refusal}"))
 }
@@ -729,7 +727,7 @@ fn try_read_back(
     units: &BTreeMap<String, filament_exact::UnitId>,
     edit: impl FnOnce(&mut fsl_semantics::check::PackageProbabilistic),
 ) -> Result<
-    fsl_semantics::check::CheckedProbabilisticModel,
+    filament_checked::model::probabilistic::CheckedProbabilisticModel,
     fsl_semantics::check::PackageProbabilisticRefusal,
 > {
     use fsl_semantics::model::observation::ModelSelections;
@@ -775,16 +773,17 @@ fn try_read_back(
     let operations = model.operation_table(units).expect("the operations type");
     let mut nodes = bare.probabilistic().expect("the nodes read");
     edit(&mut nodes);
-    model.probabilistic_model(&operations, &nodes)
+    fsl_semantics::check::package_probabilistic_model(&model, &operations, &nodes, Vec::new())
+        .map(|(model, _)| model)
 }
 
 /// The accessor-visible content of an operation, which is all of it but the
 /// `model` alias a package does not carry.
 fn operation_content(
-    operation: &fsl_semantics::check::ProbabilisticOperation,
+    operation: &filament_checked::model::task::ProbabilisticOperation,
 ) -> (
     &filament_checked::key::DeclarationKey,
-    filament_exact::EffectiveId,
+    &filament_exact::EffectiveId,
     Option<&filament_checked::key::DeclarationKey>,
     &str,
 ) {
@@ -836,10 +835,10 @@ fn assert_reads_back_equal(
             .workload(expected.name())
             .unwrap_or_else(|| panic!("{} is read back", expected.name()));
         assert_eq!(found.model_key(), expected.model_key());
-        assert_eq!(found.weights().len(), expected.weights().len());
-        for (expected, weight) in expected.weights() {
+        assert_eq!(found.operations().len(), expected.operations().len());
+        for (expected, weight) in expected.operations() {
             let (found, read_weight) = found
-                .weights()
+                .operations()
                 .iter()
                 .find(|(operation, _)| operation.key() == expected.key())
                 .expect("the operation is weighted");
@@ -1001,13 +1000,13 @@ fn a_quantity_valued_random_parameter_reads_back_as_the_s3_record() {
     let package = CheckedPackage::link(graph);
     assert!(matches!(
         package.graph().probabilistic_model().random_parameters()[0].support()[0]
-            .value
+            .value()
             .0,
         filament_exact::Value::Quantity(_)
     ));
     let filament_exact::Value::Quantity(first) =
         &package.graph().probabilistic_model().random_parameters()[0].support()[0]
-            .value
+            .value()
             .0
     else {
         unreachable!("a quantity support value");
@@ -1757,7 +1756,7 @@ fn delay_round_trips() {
         let id: CheckedNodeId = serde_json::from_value(node["node_id"].clone()).expect("an id");
         let region = package
             .graph()
-            .region(&checked.declaration_location())
+            .region(&fsl_semantics::check::declaration_location(checked.declared()))
             .expect("the declaration has a region");
         assert_eq!(
             declaration_region(&source_map, &id),
@@ -2123,7 +2122,7 @@ fn reward_round_trips() {
     );
     let region = package
         .graph()
-        .region(&checked.declaration_location())
+        .region(&fsl_semantics::check::declaration_location(checked.declared()))
         .expect("the declaration has a region");
     assert_eq!(
         declaration_region(&source_map, read.node),
@@ -2147,21 +2146,21 @@ fn a_reward_reads_back_as_the_s3_record() {
     let [found] = read.read_rewards() else {
         panic!("one reward read back");
     };
-    assert_eq!(found.name, expected.name());
+    assert_eq!(found.name(), expected.name());
     assert_eq!(
-        operation_content(&found.operation),
+        operation_content(&found.operation()),
         operation_content(expected.operation())
     );
-    assert_eq!(found.parameters, expected.parameters());
-    assert_eq!(Some(&found.function), expected.function());
+    assert_eq!(found.parameters(), expected.parameters());
+    assert_eq!(Some(found.function()), expected.function());
     let function = package
         .graph()
         .semantic_graph()
-        .node(found.function.clone())
+        .node(found.function().clone())
         .expect("the function node is in the graph");
     assert_eq!(
         function.semantic_type().as_ref(),
-        Some(&found.value_type),
+        Some(found.value_type()),
         "the value type is the function's type node"
     );
 }
@@ -2578,11 +2577,11 @@ fn claim_stated(name: &str, confidence: &str, body: &str) -> String {
 
 fn read_bounded_claim(
     body: &str,
-    profiles: Option<&[fsl_semantics::check::TemporalProfile]>,
+    profiles: Option<&[filament_checked::model::temporal::TemporalProfile]>,
 ) -> (Read, Emission, OccurrenceKey) {
     let statement = claim_stated("Bounded", "", body);
     let package = claims_package(&[STEADY, &statement]);
-    let claim = package.graph().probabilistic_model().claims()[0]
+    let claim = package.graph().probabilistic_facts().claims()[0]
         .occurrence()
         .unwrap()
         .clone();
@@ -2610,7 +2609,7 @@ fn read_bounded_claim(
 
 fn projected_bounded_claim(
     body: &str,
-    profiles: Option<&[fsl_semantics::check::TemporalProfile]>,
+    profiles: Option<&[filament_checked::model::temporal::TemporalProfile]>,
 ) -> Result<fsl_semantics::check::PackageProbabilityClaimForm, crate::BareClauseRefusal> {
     let (read, emission, claim) = read_bounded_claim(body, profiles);
     let (admitted, _) = admitted_of(read);
@@ -2632,7 +2631,9 @@ fn projected_bounded_claim(
 #[trace("FR-531-AC-74")]
 #[test]
 fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pending() {
-    use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};
+    use filament_checked::model::temporal::TemporalProfile::{
+        EventPositionFalseExtension, InfiniteTrace,
+    };
     for (formula, horizon) in [
         ("holds(true)", 0),
         ("eventually[0,2] holds(true)", 2),
@@ -2688,10 +2689,11 @@ fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pendin
 #[trace("FR-531-AC-75")]
 #[test]
 fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles() {
-    use fsl_semantics::check::TemporalProfile::{
+    use filament_checked::model::temporal::TemporalProfile::{
         EventPositionFalseExtension, InfiniteTrace, Timed,
     };
-    use fsl_semantics::check::{Event, PackageProbabilityClaimBody, ProbForm};
+    use filament_checked::model::probabilistic::{Event, ProbForm};
+    use fsl_semantics::check::PackageProbabilityClaimBody;
     let body = "{ probability >= 0.5 [ steps from holds(true) until holds(false) within 2 <= 1 ] }";
     let projected = projected_bounded_claim(body, None).unwrap();
     assert_eq!(
@@ -2699,7 +2701,7 @@ fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles
         EventPositionFalseExtension.identity()
     );
     assert!(
-        matches!(projected.form, PackageProbabilityClaimBody::Projected { form }
+        matches!(projected.form, PackageProbabilityClaimBody::Projected { form, .. }
         if matches!(*form, ProbForm::Probability { event: Event::Compare { .. }, .. }))
     );
     let with_unrelated_profile =
@@ -2709,7 +2711,7 @@ fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles
         EventPositionFalseExtension.identity()
     );
     assert!(
-        matches!(with_unrelated_profile.form, PackageProbabilityClaimBody::Projected { form }
+        matches!(with_unrelated_profile.form, PackageProbabilityClaimBody::Projected { form, .. }
         if matches!(*form, ProbForm::Probability { event: Event::Compare { .. }, .. }))
     );
     for profiles in [
@@ -2734,11 +2736,11 @@ fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles
 #[trace("FR-940-AC-39", "FR-531-AC-79")]
 #[test]
 fn a_long_run_claim_retains_its_selected_event_position_profile() {
-    use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
-    use fsl_foundation::diagnostic::Locus;
-    use fsl_semantics::check::TemporalProfile::{
+    use filament_checked::model::temporal::TemporalProfile::{
         EventPositionFalseExtension, InfiniteTrace, Timed,
     };
+    use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
+    use fsl_foundation::diagnostic::Locus;
     let body = "{ long_run_fraction holds(true) >= 0.5 }";
     let claim = projected_bounded_claim(body, None).unwrap();
     assert_eq!(
@@ -2811,7 +2813,9 @@ fn mixed_profile_package(declarations: &[&str]) -> CheckedPackage {
 #[trace("FSpec-FR-640-AC-16", "FSpec-FR-322-AC-661")]
 #[test]
 fn mixed_long_run_profiles_read_each_claims_own_selection() {
-    use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};
+    use filament_checked::model::temporal::TemporalProfile::{
+        EventPositionFalseExtension, InfiniteTrace,
+    };
     let claim = "probabilistic Claim using inf on Config under Steady on origin \
                  { long_run_fraction holds(true) >= 0.5 }";
     let other = "probabilistic Other using ev on Config under Steady on origin \
@@ -2848,9 +2852,12 @@ fn mixed_long_run_profiles_read_each_claims_own_selection() {
                 .unwrap();
             let claims = package.graph().probabilistic_model().claims();
             assert_eq!(claims.len(), 2);
-            for claim in claims {
-                let occurrence = claim.occurrence().unwrap();
-                let expected = if claim.name == "Claim" {
+            for (claim, facts) in claims
+                .iter()
+                .zip(package.graph().probabilistic_facts().claims())
+            {
+                let occurrence = facts.occurrence().unwrap();
+                let expected = if claim.name() == "Claim" {
                     InfiniteTrace
                 } else {
                     EventPositionFalseExtension
@@ -2858,7 +2865,7 @@ fn mixed_long_run_profiles_read_each_claims_own_selection() {
                 let form = bare
                     .probability_claim_form(occurrence)
                     .unwrap_or_else(|refusal| {
-                        panic!("{} reversed={reversed}: {refusal:?}", claim.name)
+                        panic!("{} reversed={reversed}: {refusal:?}", claim.name())
                     });
                 assert_eq!(form.profile.identity(), expected.identity());
             }
@@ -3560,16 +3567,17 @@ fn a_source_random_parameter_and_workload_are_read_back_equal() {
         .operation_table(&BTreeMap::new())
         .expect("the operations type");
     let nodes = bare.probabilistic().expect("the nodes read");
-    let read = model
-        .probabilistic_model(&operations, &nodes)
-        .unwrap_or_else(|refusal| panic!("the records rebuild: {refusal}"));
+    let read =
+        fsl_semantics::check::package_probabilistic_model(&model, &operations, &nodes, Vec::new())
+            .map(|(model, _)| model)
+            .unwrap_or_else(|refusal| panic!("the records rebuild: {refusal}"));
     let [random] = read.random_parameters() else {
         panic!("one random parameter read");
     };
     let probabilities: Vec<String> = random
         .support()
         .iter()
-        .map(|support| spelling(&support.probability))
+        .map(|support| spelling(&support.probability()))
         .collect();
     assert_eq!(probabilities, ["1/4", "3/4"]);
     let (checked, read) = (package.graph().probabilistic_model(), &read);
@@ -3580,9 +3588,9 @@ fn a_source_random_parameter_and_workload_are_read_back_equal() {
         panic!("one checked workload");
     };
     assert_eq!(read_workload.name(), checked_workload.name());
-    let content = |workload: &fsl_semantics::check::Workload| -> Vec<(String, String)> {
+    let content = |workload: &filament_checked::model::task::Workload| -> Vec<(String, String)> {
         workload
-            .weights()
+            .operations()
             .iter()
             .map(|(operation, weight)| (operation.name().to_owned(), spelling(weight)))
             .collect()

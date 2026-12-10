@@ -177,7 +177,7 @@ fn composite_keys_are_the_spines_distinct_and_stable() {
         let parameter = graph
             .callable("uses_left")
             .expect("the function")
-            .parameters[0]
+            .parameters()[0]
             .1
             .clone();
         (spine_composites(graph), parameter)
@@ -431,7 +431,7 @@ fn union_members_are_the_producers_minted_variants_in_declared_order() {
     let parameter = with_spine_graph(
         &format!("{HEADER}{UNIT}function takes using v(s: Shape): Boolean pure {{ false }}\n"),
         |graph| {
-            graph.callable("takes").expect("function").parameters[0]
+            graph.callable("takes").expect("function").parameters()[0]
                 .1
                 .clone()
         },

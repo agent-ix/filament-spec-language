@@ -44,7 +44,7 @@ use crate::certificate::automaton::counters::{
 use crate::certificate::automaton::dnf::Dnf;
 use crate::certificate::automaton::error::AutomatonError;
 use crate::certificate::automaton::formula::{
-    invariant, lower, FutureKind, Ir, Lowered, Node, NodeId, SourceOccurrence, Window,
+    invariant, lower, FutureKind, Ir, Lowered, Node, AutomatonNodeId, SourceOccurrence, Window,
 };
 use crate::certificate::automaton::gba::{Gba, GbaBuilder, Transition};
 use crate::certificate::automaton::key::{
@@ -102,7 +102,7 @@ pub(crate) struct PropertyAutomaton {
     translator: Translator,
     initial: Config,
     /// The unbounded `eventually` and `until` cores, one acceptance set each.
-    eventualities: Vec<NodeId>,
+    eventualities: Vec<AutomatonNodeId>,
     reached: Numbering<Config>,
     /// For each reached state, once expanded, its guarded successors.
     expanded: Vec<Option<Vec<(Guard, Config)>>>,
@@ -112,7 +112,7 @@ pub(crate) struct PropertyAutomaton {
     uncounted: Option<Atom>,
     /// For each generator of the body's atom symmetry, where it takes each
     /// node the translation uses.
-    exchanges: Vec<BTreeMap<NodeId, NodeId>>,
+    exchanges: Vec<BTreeMap<AutomatonNodeId, AutomatonNodeId>>,
 }
 
 /// A symmetry of the body's atoms (ADR-023 CS-2), by which the automaton is
@@ -957,7 +957,7 @@ fn translate_formula(
             Activation::Each { guarded } => Some(guarded),
         },
     };
-    let eventualities: Vec<NodeId> = translator.eventualities()?.into_iter().collect();
+    let eventualities: Vec<AutomatonNodeId> = translator.eventualities()?.into_iter().collect();
     let initial = translator.initial(target)?;
     // The exchanges are offered only when each is an automorphism: it fixes
     // the initial state and each acceptance set, so a cycle that is accepting
@@ -988,7 +988,7 @@ fn translate_formula(
 /// Whether the negation normal form of `root` has no unbounded `eventually`
 /// or `until` (ADR-014 A-4 as amended by ADR-018 IV-4: `eventually[a,*]` and
 /// `until[a,*]` are outside the safety fragment).
-fn is_safety(ir: &mut Ir, root: NodeId) -> Result<bool, AutomatonError> {
+fn is_safety(ir: &mut Ir, root: AutomatonNodeId) -> Result<bool, AutomatonError> {
     for id in ir.reachable(root)? {
         if let Node::Future {
             kind,
@@ -1026,19 +1026,19 @@ impl Counter {
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct Config {
     /// The formulas the next position must satisfy.
-    must: BTreeSet<NodeId>,
+    must: BTreeSet<AutomatonNodeId>,
     /// The counters that are not idle, by the occurrence they count.
-    counters: BTreeMap<NodeId, Counter>,
+    counters: BTreeMap<AutomatonNodeId, Counter>,
     /// For an operator with a lower bound, keyed by its lower-bound-0 core,
     /// the positions after the next one at which it starts.
-    shifts: BTreeMap<NodeId, BTreeSet<u64>>,
+    shifts: BTreeMap<AutomatonNodeId, BTreeSet<u64>>,
     /// The memory of every past operator.
-    memory: BTreeMap<NodeId, Memory>,
+    memory: BTreeMap<AutomatonNodeId, Memory>,
 }
 
 impl Config {
     fn key_value(&self) -> Enc {
-        let id = |node: NodeId| crate::certificate::automaton::key::text(node.index().to_string());
+        let id = |node: AutomatonNodeId| crate::certificate::automaton::key::text(node.index().to_string());
         let must = Enc::Array(self.must.iter().copied().map(id).collect());
         let counters = Enc::Array(
             self.counters
@@ -1097,16 +1097,16 @@ impl Config {
 
 impl Config {
     /// This state with each node replaced by its image under `map`.
-    fn exchanged(&self, map: &BTreeMap<NodeId, NodeId>) -> Result<Self, AutomatonError> {
-        let image = |id: &NodeId| {
+    fn exchanged(&self, map: &BTreeMap<AutomatonNodeId, AutomatonNodeId>) -> Result<Self, AutomatonError> {
+        let image = |id: &AutomatonNodeId| {
             map.get(id)
                 .copied()
                 .ok_or_else(|| invariant("state-nodes-are-in-the-arena"))
         };
         fn rekey<V: Clone>(
-            held: &BTreeMap<NodeId, V>,
-            image: &impl Fn(&NodeId) -> Result<NodeId, AutomatonError>,
-        ) -> Result<BTreeMap<NodeId, V>, AutomatonError> {
+            held: &BTreeMap<AutomatonNodeId, V>,
+            image: &impl Fn(&AutomatonNodeId) -> Result<AutomatonNodeId, AutomatonError>,
+        ) -> Result<BTreeMap<AutomatonNodeId, V>, AutomatonError> {
             held.iter()
                 .map(|(id, value)| Ok((image(id)?, value.clone())))
                 .collect()
@@ -1123,17 +1123,17 @@ impl Config {
 /// What the next position inherits from the branch that read this one.
 #[derive(Clone, Debug, Default)]
 struct Next {
-    must: BTreeSet<NodeId>,
-    counters: BTreeMap<NodeId, Counter>,
-    shifts: BTreeMap<NodeId, BTreeSet<u64>>,
+    must: BTreeSet<AutomatonNodeId>,
+    counters: BTreeMap<AutomatonNodeId, Counter>,
+    shifts: BTreeMap<AutomatonNodeId, BTreeSet<u64>>,
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Task {
     /// The node must hold at this position.
-    Assert(NodeId),
+    Assert(AutomatonNodeId),
     /// The lower-bound-0 operator starts at this position.
-    Activate(NodeId),
+    Activate(AutomatonNodeId),
 }
 
 /// One way of satisfying what this position must satisfy.
@@ -1145,12 +1145,12 @@ struct Branch {
     /// The letters of this branch.
     cube: Guard,
     todo: Vec<Task>,
-    asserted: BTreeSet<NodeId>,
-    activated: BTreeSet<NodeId>,
+    asserted: BTreeSet<AutomatonNodeId>,
+    activated: BTreeSet<AutomatonNodeId>,
     /// The interval operators that start here.
-    opens: BTreeSet<NodeId>,
+    opens: BTreeSet<AutomatonNodeId>,
     /// The counters already stepped.
-    handled: BTreeSet<NodeId>,
+    handled: BTreeSet<AutomatonNodeId>,
     next: Next,
 }
 
@@ -1164,11 +1164,11 @@ enum Progress {
 /// The truth of every state formula at one position, given the memory.
 struct Truths {
     conditions: Vec<Dnf>,
-    outcomes: Vec<(NodeId, Vec<Outcome>)>,
+    outcomes: Vec<(AutomatonNodeId, Vec<Outcome>)>,
 }
 
 impl Truths {
-    fn of(&self, id: NodeId) -> Result<&Dnf, AutomatonError> {
+    fn of(&self, id: AutomatonNodeId) -> Result<&Dnf, AutomatonError> {
         self.conditions
             .get(id.index())
             .ok_or_else(|| invariant("truth-in-arena"))
@@ -1179,21 +1179,21 @@ impl Truths {
 struct Translator {
     ir: Ir,
     /// The nodes the target reaches, in ascending order.
-    order: Vec<NodeId>,
+    order: Vec<AutomatonNodeId>,
     /// The letter atom that holds where the step into the position read
     /// does not count; none when every step counts or no interval operator
     /// measures distance.
     uncounted: Option<Atom>,
     /// Checked-formula occurrence paths for selected NNF nodes.
-    occurrences: BTreeMap<NodeId, Vec<SourceOccurrence>>,
+    occurrences: BTreeMap<AutomatonNodeId, Vec<SourceOccurrence>>,
     past_occurrences: BTreeMap<
-        NodeId,
+        AutomatonNodeId,
         Vec<(
             Vec<u64>,
             crate::certificate::automaton::key_state::PastOperator,
         )>,
     >,
-    nested_intervals: BTreeSet<NodeId>,
+    nested_intervals: BTreeSet<AutomatonNodeId>,
     subject: SubjectKind,
     /// FR-338's protocol non-progress acceptance applies to liveness
     /// translations; safety monitors keep finite interval debt in counters.
@@ -1203,13 +1203,13 @@ struct Translator {
     protocol_safety_debts: bool,
     /// The synthetic outer eventuality selecting an `on each` TP-4
     /// activation, if present.
-    activation_root: Option<NodeId>,
+    activation_root: Option<AutomatonNodeId>,
     activation_guarded: Option<bool>,
     /// The synthetic outer `always` an `on each` safety clause is wrapped in
     /// (guard-or-body at every position). It stands for no source
     /// occurrence, so a configuration key projects it away: the obligations
     /// that remain are the clause body's own.
-    synthetic_root: Option<NodeId>,
+    synthetic_root: Option<AutomatonNodeId>,
 }
 
 impl Translator {
@@ -1217,7 +1217,7 @@ impl Translator {
     fn buchi_state(
         &self,
         config: &Config,
-        eventualities: &[NodeId],
+        eventualities: &[AutomatonNodeId],
         max_key_bytes: u64,
     ) -> Result<BuchiState, AutomatonError> {
         let branch = self.configuration(config, eventualities, max_key_bytes)?;
@@ -1249,7 +1249,7 @@ impl Translator {
     fn configuration(
         &self,
         config: &Config,
-        eventualities: &[NodeId],
+        eventualities: &[AutomatonNodeId],
         max_key_bytes: u64,
     ) -> Result<Configuration, AutomatonError> {
         let mut branch = Configuration::default();
@@ -1411,7 +1411,7 @@ impl Translator {
 
     /// The unbounded `eventually` and `until` cores: what a state may carry
     /// forever without the run being accepted.
-    fn eventualities(&self) -> Result<BTreeSet<NodeId>, AutomatonError> {
+    fn eventualities(&self) -> Result<BTreeSet<AutomatonNodeId>, AutomatonError> {
         let mut cores = BTreeSet::new();
         for id in &self.order {
             if let Node::Future { kind, window, .. } = self.ir.node(*id)? {
@@ -1429,14 +1429,14 @@ impl Translator {
     /// The state before position 0: `root` must hold there. Closed past
     /// intervals remember the stationary false extension (FSpec FR-092),
     /// while an unbounded past operator starts with the empty trace history.
-    fn initial(&self, root: NodeId) -> Result<Config, AutomatonError> {
+    fn initial(&self, root: AutomatonNodeId) -> Result<Config, AutomatonError> {
         let mut values = vec![false; self.ir.len()];
         let mut memory = BTreeMap::new();
         for id in &self.order {
             if self.ir.has_future(*id) {
                 continue;
             }
-            let value_of = |operand: NodeId| values.get(operand.index()).copied().unwrap_or(false);
+            let value_of = |operand: AutomatonNodeId| values.get(operand.index()).copied().unwrap_or(false);
             let value = match self.ir.node(*id)? {
                 Node::Constant(value) => value,
                 Node::Atom(_) => false,
@@ -1539,7 +1539,7 @@ impl Translator {
     /// it `counted` or not.
     fn truths(
         &self,
-        memory: &BTreeMap<NodeId, Memory>,
+        memory: &BTreeMap<AutomatonNodeId, Memory>,
         counted: bool,
     ) -> Result<Truths, AutomatonError> {
         let mut truths = Truths {
@@ -1591,7 +1591,7 @@ impl Translator {
 
     /// The memory every past operator has after the position read, with the
     /// letters that lead to it: each operator's cases, combined.
-    fn memories(truths: &Truths) -> Vec<(Guard, BTreeMap<NodeId, Memory>)> {
+    fn memories(truths: &Truths) -> Vec<(Guard, BTreeMap<AutomatonNodeId, Memory>)> {
         let mut combined = vec![(Guard::checker_always(), BTreeMap::new())];
         for (id, cases) in &truths.outcomes {
             let mut extended = Vec::new();
@@ -1689,7 +1689,7 @@ impl Translator {
     fn assert(
         &self,
         mut branch: Branch,
-        id: NodeId,
+        id: AutomatonNodeId,
         truths: &Truths,
     ) -> Result<Progress, AutomatonError> {
         if !branch.asserted.insert(id) {
@@ -1748,7 +1748,7 @@ impl Translator {
     }
 
     /// Start the lower-bound-0 operator `id` at this position.
-    fn activate(&self, mut branch: Branch, id: NodeId) -> Result<Progress, AutomatonError> {
+    fn activate(&self, mut branch: Branch, id: AutomatonNodeId) -> Result<Progress, AutomatonError> {
         if !branch.activated.insert(id) {
             return Ok(Progress::Continue(vec![branch]));
         }
@@ -1807,7 +1807,7 @@ impl Translator {
         &self,
         mut branch: Branch,
         config: &Config,
-        id: NodeId,
+        id: AutomatonNodeId,
     ) -> Result<Progress, AutomatonError> {
         let Node::Future {
             kind,
@@ -1912,7 +1912,7 @@ impl Translator {
         }
     }
 
-    fn set(branch: &mut Branch, id: NodeId, counter: Counter) {
+    fn set(branch: &mut Branch, id: AutomatonNodeId, counter: Counter) {
         if counter.is_pending() {
             branch.next.counters.insert(id, counter);
         } else {
@@ -1924,7 +1924,7 @@ impl Translator {
     /// the branch that does not discharge on it is only the one for the
     /// letters that make it false, which keeps the automaton deterministic
     /// there and leaves every behaviour accepted by some run.
-    fn exclude(&self, branch: &mut Branch, operand: NodeId) -> Result<(), AutomatonError> {
+    fn exclude(&self, branch: &mut Branch, operand: AutomatonNodeId) -> Result<(), AutomatonError> {
         if !self.ir.has_future(operand) {
             branch.todo.push(Task::Assert(self.ir.negation(operand)?));
         }
@@ -1938,7 +1938,7 @@ impl Translator {
     /// `eventually` start does not replace an earlier one, since a start that
     /// arrives every position would otherwise reset the delay before it ever
     /// reached 0 and the eventuality would never be promised.
-    fn add_shift(&self, next: &mut Next, core: NodeId, delay: u64) -> Result<(), AutomatonError> {
+    fn add_shift(&self, next: &mut Next, core: AutomatonNodeId, delay: u64) -> Result<(), AutomatonError> {
         let Node::Future { kind, window, .. } = self.ir.node(core)? else {
             return Err(invariant("shifted-node-is-a-future-operator"));
         };

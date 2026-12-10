@@ -1456,7 +1456,7 @@ mod tests {
             .expect("native protocol keys");
         let slot = bare
             .select_protocol_slot(&fsl_package::ProtocolSlotDescriptor::new(
-                keys.clause.as_ref().expect("original clause key").clone(),
+                keys.clause().expect("original clause key").clone(),
                 "captures".to_owned(),
                 Some(0),
             ))
@@ -1480,7 +1480,7 @@ mod tests {
             binder_slots: slot
                 .sources()
                 .iter()
-                .map(|source| (source.index(), source.binder().clone()))
+                .map(|source| (source.index(), source.binder().to_owned()))
                 .collect(),
         };
         let invocation = (

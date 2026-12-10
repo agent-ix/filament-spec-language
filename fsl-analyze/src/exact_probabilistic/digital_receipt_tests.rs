@@ -44,13 +44,8 @@ mod receipt_tests {
             filament_semantic_value::checking::CheckMode::Kernel,
         );
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = ExactProbLimits::default();
         let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(false)).unwrap();
@@ -96,13 +91,8 @@ mod receipt_tests {
     fn first_undefined_tied_post_keeps_due_key_and_automatic_choice_receipt() {
         let world = world();
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = ExactProbLimits::default();
         let mut builder = configured(&system, timed, claim, &limits, &cancel, None).unwrap();
@@ -147,13 +137,8 @@ mod receipt_tests {
     fn original_trace_copy_keeps_context_full_policy_decision_source_and_nonempty_chain() {
         let world = world();
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = ExactProbLimits::default();
         let mut builder = configured(&system, timed, claim, &limits, &cancel, None).unwrap();

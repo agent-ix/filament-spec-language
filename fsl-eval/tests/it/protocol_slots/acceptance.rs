@@ -164,11 +164,11 @@ fn binder(package: &CheckedPackage, protocol: &str, name: &str) -> NodeKey {
         .graph()
         .protocol_node_keys(protocol)
         .unwrap()
-        .binders
+        .binders()
         .iter()
-        .find(|binder| binder.name == name)
+        .find(|binder| binder.name() == name)
         .unwrap_or_else(|| panic!("{protocol} binds {name}"))
-        .node
+        .node()
         .clone()
 }
 
@@ -182,34 +182,34 @@ fn slot(
     let keys = package.graph().protocol_node_keys(protocol).unwrap();
     let checked = package.graph().protocol(protocol).unwrap();
     let node = if owner == protocol {
-        keys.clause.clone().unwrap()
+        keys.clause().cloned().unwrap()
     } else if let Some(index) = checked
-        .obligations
-        .compensations
+        .obligations()
+        .compensations()
         .iter()
-        .position(|template| template.name == owner)
+        .position(|template| template.name() == owner)
     {
-        keys.compensations[&index].clone()
-    } else if let Some((id, name)) = &checked.finish {
-        if name == owner {
-            keys.nodes[id].clone()
+        keys.compensations()[&index].clone()
+    } else if let Some((id, name)) = &checked.finish() {
+        if *name == owner {
+            keys.nodes()[id].clone()
         } else {
             let control = checked
-                .controls
-                .controls
+                .controls()
+                .controls()
                 .iter()
-                .find(|control| control.name == owner)
+                .find(|control| control.name() == owner)
                 .expect("named control");
-            keys.nodes[&control.node].clone()
+            keys.nodes()[&control.node()].clone()
         }
     } else {
         let control = checked
-            .controls
-            .controls
+            .controls()
+            .controls()
             .iter()
-            .find(|control| control.name == owner)
+            .find(|control| control.name() == owner)
             .expect("named control");
-        keys.nodes[&control.node].clone()
+        keys.nodes()[&control.node()].clone()
     };
     ProtocolSlot {
         node,
@@ -2072,8 +2072,7 @@ fn absent_members_and_each_index_defect_refuse_without_evaluating_a_neighbor() {
             .graph()
             .protocol_node_keys("Refunds")
             .unwrap()
-            .terminal
-            .clone()
+            .terminal().cloned()
             .expect("terminal any emits its obligation"),
         member: "condition".to_owned(),
         index: None,

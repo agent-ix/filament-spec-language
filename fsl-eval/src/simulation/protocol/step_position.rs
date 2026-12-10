@@ -27,23 +27,23 @@ pub fn protocol_step_position(
             .graph()
             .protocols()
             .iter()
-            .position(|protocol| protocol.name == protocol_name)?,
+            .position(|protocol| protocol.name() == protocol_name)?,
         ProtocolDefinition::Package(_) => {
             fsl_package::protocol_view::protocol_index(input.admitted_package()?, protocol_name)?
         }
     };
     let control_index = |path: &str| match &definition {
         ProtocolDefinition::Source(protocol) => protocol
-            .controls
-            .controls
+            .controls()
+            .controls()
             .iter()
-            .find(|control| control.path.join("/") == path)
-            .map(|control| control.node.0),
+            .find(|control| control.path().join("/") == path)
+            .map(|control| control.node().index()),
         ProtocolDefinition::Package(protocol) => protocol
             .controls
             .iter()
             .find(|control| control.path.join("/") == path)
-            .map(|control| control.id.0),
+            .map(|control| control.id.index()),
     };
 
     let mut position = StepPosition::none(protocol_index);

@@ -36,12 +36,12 @@ pub(super) fn observations(
         .state_clause(clause_name)
         .expect("checked clause");
     let facts = ClauseFacts {
-        identity: declaration.identity(),
+        identity: declaration.identity().clone(),
         kind: declaration.kind(),
-        context: declaration.context(),
+        context: declaration.context().clone(),
         operation: None,
         operations: package.graph().scope().operations().clone(),
-        named_populations: declaration.named_reads(),
+        named_populations: fsl_semantics::source::state_clause_named_reads(declaration),
     };
     observations_from(
         clause_name,
@@ -117,7 +117,7 @@ fn attribute_location(
         .state_clause(clause_name)
         .expect("checked clause")
         .body()
-        .evaluator_node()];
+        .root()];
     while let Some(node) = pending.pop() {
         if let NodeKind::Attribute { field, .. } = node.kind() {
             if field.name == field_name {
@@ -148,7 +148,7 @@ fn assert_heap_comparison(package: &CheckedPackage, clause_name: &str, result: &
         .state_clause(clause_name)
         .expect("the original checked clause")
         .body()
-        .evaluator_node()];
+        .root()];
     let mut reported = 0;
     while let Some(node) = pending.pop() {
         if let Some(comparison) = result.comparison(node.location()) {
@@ -366,7 +366,7 @@ fn assert_source_clock_route(
         .state_clause("Stored")
         .expect("clause")
         .body()
-        .evaluator_node()];
+        .root()];
     let expected_point = loop {
         let node = pending
             .pop()
@@ -585,7 +585,7 @@ fn ordinary_inline_integer_literal_preserves_data_and_usage_without_reservation(
                 .expect("the original called function identity"),
         )
         .expect("the checked function");
-    let mut literal = function.body.evaluator_node();
+    let mut literal = function.body();
     while let NodeKind::Coerce(operand, _) = literal.kind() {
         literal = literal.at(*operand);
     }

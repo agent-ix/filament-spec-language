@@ -5,8 +5,10 @@
 //! tells the cases apart, and code that decides from a refusal reads it, never
 //! the message.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::TemporalProfile;
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_semantics::check::{CheckedTemporalClause, TemporalClauseNode, TemporalProfile};
 
 use super::ClauseRunStage;
 
@@ -223,7 +225,7 @@ pub(super) struct ClauseSite<'a> {
     /// The compiled package.
     pub package: &'a fsl_package::CheckedPackage,
     /// The temporal clause.
-    pub node: &'a TemporalClauseNode,
+    pub node: &'a CheckedTemporalClauseNode,
 }
 
 impl TraceSite for ClauseSite<'_> {
@@ -234,7 +236,7 @@ impl TraceSite for ClauseSite<'_> {
     fn locus(&self) -> Option<SourceRegion> {
         let graph = self.package.graph();
         graph
-            .occurrence(self.node.identity(), self.node.claim())
+            .occurrence(self.node.identity().clone(), self.node.claim())
             .and_then(|location| graph.region(location))
     }
 }

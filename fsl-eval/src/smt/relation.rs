@@ -19,9 +19,9 @@
 use std::ops::Not;
 use std::rc::Rc;
 
+use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::Value;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::source::CheckedStateClause;
 
 use crate::simulation::model::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 use crate::smt::expression::{Reader, Sym, Views};
@@ -545,7 +545,7 @@ pub(crate) fn read_bound(
         views,
         slots,
     )
-    .boolean(clause.body())
+    .boolean(clause.body().root())
 }
 
 /// Whether `operation` applied to `receiver` may write `field` of `object`.

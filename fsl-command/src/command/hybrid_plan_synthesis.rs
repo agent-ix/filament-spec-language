@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-819: source-derived hybrid models for native plan proofs.
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{CancelCause, Integer, Rational};
 use fsl_analyze::analyze::document::{ItemSelection, SettledRun, SubjectSelection};
 use fsl_forms::{BinaryOperator, ExprNode, ExpressionForm, HybridForm, SynthesisForm};
-use fsl_semantics::check::{Capability, CheckedHybridSynthesis, HybridPlanGoal};
+use fsl_semantics::check::{CheckedHybridSynthesis, HybridPlanGoal};
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -673,7 +674,7 @@ pub(super) fn candidate_source(
     source: &str,
     model: &HybridForm,
     checked_model: &fsl_semantics::check::CheckedHybridModel,
-    checked_graph: &fsl_semantics::check::FslCheckedGraph,
+    checked_graph: &fsl_semantics::CheckedGraph,
     synthesis: &SynthesisForm,
     schedule: &[ScheduledTransition],
     goal: &HybridPlanGoal,
@@ -1755,7 +1756,7 @@ fn temporal_interval_bounds(value: &Rational) -> String {
 fn checked_term_text(
     term: &fsl_semantics::check::HybridTerm,
     model: &fsl_semantics::check::CheckedHybridModel,
-    graph: &fsl_semantics::check::FslCheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
 ) -> Option<String> {
     use fsl_semantics::check::{ArithmeticOp, CompareOp, HybridTerm, LogicOp};
 
@@ -1818,7 +1819,7 @@ fn checked_term_text(
             checked_term_text(no, model, graph)?,
         )),
         HybridTerm::Call(function, arguments) => {
-            let name = graph.function_state(function.get())?.name;
+            let name = graph.function_state(function.get())?.name();
             let arguments = arguments
                 .iter()
                 .map(|argument| checked_term_text(argument, model, graph))

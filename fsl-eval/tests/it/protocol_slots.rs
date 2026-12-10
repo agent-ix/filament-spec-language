@@ -17,10 +17,8 @@ use fsl_foundation::diagnostic::{Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    checked_dispatch_operation, DispatchRoot, DispatchTable, NodeTag, OperationClauses,
-    PackageDeclarations,
-};
+use fsl_semantics::check::{checked_dispatch_operation, DispatchRoot, NodeTag, OperationClauses, PackageDeclarations};
+use filament_checked::model::dispatch::DispatchTable;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -221,16 +219,15 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
         .dispatch_tables
         .into_iter()
         .map(|table| {
-            let mut candidate = table
+            let original = table
                 .linked_for(&gadget)
-                .expect("Gadget has a linked operation candidate")
-                .clone();
-            candidate.body += offset;
-            candidate.precondition = candidate.precondition.map(|index| index + offset);
-            for index in &mut candidate.precondition_clauses {
-                *index += offset;
-            }
-            DispatchTable::new(vec![(gadget.clone(), candidate)], table.candidate_count())
+                .expect("Gadget has a linked operation candidate");
+            let candidate = filament_checked::construct::dispatch_candidate(
+                original.body() + offset,
+                original.precondition().map(|index| index + offset),
+                original.precondition_clauses().iter().map(|index| index + offset).collect(),
+            );
+            filament_checked::construct::dispatch_table(vec![(gadget.clone(), candidate)], table.candidate_count())
         })
         .collect();
 
@@ -327,16 +324,16 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
     use std::fmt::Write as _;
 
     let function = graph.function_state(0).expect("the fixture function");
-    assert_eq!(function.name, "narrow", "fixture function selection");
+    assert_eq!(function.name(), "narrow", "fixture function selection");
     writeln!(
         facts,
         "function|index=0|name={}|parameter-count={}|body-key={}|slots={}",
-        function.name,
-        function.parameters.len(),
+        function.name(),
+        function.parameters().len(),
         graph
-            .node_key(function.body)
+            .node_key(function.body())
             .map_or_else(|| "none".to_owned(), fr400_ac8_node_key),
-        function.slots,
+        function.slots(),
     )
     .expect("writing to a string succeeds");
 
@@ -360,9 +357,9 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
                 facts,
                 "dispatch-entry|table={table_index}|entry={entry_index}|receiver={}|body={}|precondition={}|precondition-clauses={}",
                 fr400_ac8_effective_id(receiver),
-                candidate.body,
-                candidate.precondition.map_or_else(|| "none".to_owned(), |index| index.to_string()),
-                candidate.precondition_clauses.iter().map(usize::to_string).collect::<Vec<_>>().join(","),
+                candidate.body(),
+                candidate.precondition().map_or_else(|| "none".to_owned(), |index| index.to_string()),
+                candidate.precondition_clauses().iter().map(usize::to_string).collect::<Vec<_>>().join(","),
             )
             .expect("writing to a string succeeds");
         }
@@ -400,7 +397,7 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
         fr400_ac8_node_key(&state.identity()),
         state.claim().role().as_str(),
         state.claim().ordinal(),
-        graph.node_key(state.body()).map_or_else(|| "none".to_owned(), fr400_ac8_node_key),
+        graph.node_key(state.body().root()).map_or_else(|| "none".to_owned(), fr400_ac8_node_key),
         state.slots(),
         state.binds_result(),
     )
@@ -412,14 +409,14 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
     writeln!(
         facts,
         "protocol|name={}|anchor-count={}|attempt-count={}|role-count={}|run-node-count={}",
-        protocol.name,
-        protocol.resolved_anchors.len(),
-        protocol.attempts.len(),
-        protocol.roles.len(),
-        keys.nodes.len(),
+        protocol.name(),
+        protocol.resolved_anchors().len(),
+        protocol.attempts().len(),
+        protocol.roles().len(),
+        keys.nodes().len(),
     )
     .expect("writing to a string succeeds");
-    if let Some(key) = &keys.clause {
+    if let Some(key) = &keys.clause() {
         writeln!(
             facts,
             "protocol-key|kind=clause|key={}",
@@ -427,16 +424,16 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
         )
         .expect("writing to a string succeeds");
     }
-    for (id, key) in &keys.nodes {
+    for (id, key) in keys.nodes() {
         writeln!(
             facts,
             "protocol-key|kind=run-node|id={}|key={}",
-            id.0,
+            id.index(),
             fr400_ac8_node_key(key)
         )
         .expect("writing to a string succeeds");
     }
-    for (name, key) in &keys.roles {
+    for (name, key) in keys.roles() {
         writeln!(
             facts,
             "protocol-key|kind=role|name={name}|key={}",
@@ -444,7 +441,7 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
         )
         .expect("writing to a string succeeds");
     }
-    if let Some(key) = &keys.terminal {
+    if let Some(key) = &keys.terminal() {
         writeln!(
             facts,
             "protocol-key|kind=terminal|key={}",
@@ -742,14 +739,14 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
         .expect("the protocol's emitted identity map");
     let checked_protocol = package.graph().protocol("P").expect("checked protocol");
     let check = checked_protocol
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .find(|control| control.kind.label() == "check")
+        .find(|control| control.kind().label() == "check")
         .expect("checked check control");
     let node = keys
-        .nodes
-        .get(&check.node)
+        .nodes()
+        .get(&check.node())
         .expect("emitted check node")
         .clone();
     let slot = ProtocolSlot {
@@ -778,10 +775,10 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
     ));
 
     let unused = keys
-        .binders
+        .binders()
         .first()
         .expect("the protocol has a declared binder")
-        .node
+        .node()
         .clone();
     let before = meter.clone();
     let failure = package.evaluate_protocol_slot(
@@ -912,16 +909,16 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
     ));
 
     let activation = ProtocolSlot {
-        node: keys.clause.clone().expect("protocol clause key"),
+        node: keys.clause().cloned().expect("protocol clause key"),
         member: "activation.guard".to_owned(),
         index: None,
     };
     let opened = keys
-        .binders
+        .binders()
         .iter()
-        .find(|binder| binder.name == "opened")
+        .find(|binder| binder.name() == "opened")
         .expect("activation binder identity")
-        .node
+        .node()
         .clone();
     let unavailable_cause = CatalogCode::new("incomplete_population", "incomplete-scope");
     let mut unavailable_meter = Meter::new(UNLIMITED);
@@ -1041,16 +1038,16 @@ fn an_unavailable_protocol_binder_is_not_observed_after_a_false_short_circuit() 
         .protocol_node_keys("P")
         .expect("the protocol's emitted identity map");
     let slot = ProtocolSlot {
-        node: keys.clause.clone().expect("protocol clause key"),
+        node: keys.clause().cloned().expect("protocol clause key"),
         member: "activation.guard".to_owned(),
         index: None,
     };
     let opened = keys
-        .binders
+        .binders()
         .iter()
-        .find(|binder| binder.name == "opened")
+        .find(|binder| binder.name() == "opened")
         .expect("activation binder identity")
-        .node
+        .node()
         .clone();
     let mut meter = Meter::new(UNLIMITED);
     let result = package
@@ -1095,18 +1092,18 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
         .protocol_node_keys("P")
         .expect("the protocol's emitted identity map");
     let binder = |name: &str| {
-        keys.binders
+        keys.binders()
             .iter()
-            .find(|binder| binder.name == name)
+            .find(|binder| binder.name() == name)
             .unwrap_or_else(|| panic!("the protocol emits binder {name}"))
-            .node
+            .node()
             .clone()
     };
     let mut meter = Meter::new(UNLIMITED);
     let saved = match package
         .evaluate_protocol_slot(
             &ProtocolSlot {
-                node: keys.compensations[&0].clone(),
+                node: keys.compensations()[&0].clone(),
                 member: "registration_captures".to_owned(),
                 index: Some(0),
             },
@@ -1138,7 +1135,7 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
     let trigger = package
         .evaluate_protocol_slot(
             &ProtocolSlot {
-                node: keys.compensations[&0].clone(),
+                node: keys.compensations()[&0].clone(),
                 member: "trigger.guard".to_owned(),
                 index: None,
             },
@@ -1174,7 +1171,7 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
     let activation = package
         .evaluate_protocol_slot(
             &ProtocolSlot {
-                node: keys.compensations[&0].clone(),
+                node: keys.compensations()[&0].clone(),
                 member: "activation_captures".to_owned(),
                 index: Some(0),
             },
@@ -1204,7 +1201,7 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
     let retry = package
         .evaluate_protocol_slot(
             &ProtocolSlot {
-                node: keys.compensations[&0].clone(),
+                node: keys.compensations()[&0].clone(),
                 member: "retry.relation".to_owned(),
                 index: None,
             },
@@ -1248,7 +1245,7 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
     let recovery = package
         .evaluate_protocol_slot(
             &ProtocolSlot {
-                node: keys.compensations[&0].clone(),
+                node: keys.compensations()[&0].clone(),
                 member: "recovery.predicate".to_owned(),
                 index: None,
             },
@@ -1296,14 +1293,14 @@ fn protocol_slot_calls_share_meter_usage_and_obey_work_boundaries() {
         .protocol_node_keys("P")
         .expect("the protocol's emitted identity map");
     let opened = keys
-        .binders
+        .binders()
         .iter()
-        .find(|binder| binder.name == "opened")
+        .find(|binder| binder.name() == "opened")
         .expect("activation binder identity")
-        .node
+        .node()
         .clone();
     let slot = ProtocolSlot {
-        node: keys.clause.clone().expect("protocol clause key"),
+        node: keys.clause().cloned().expect("protocol clause key"),
         member: "activation.guard".to_owned(),
         index: None,
     };
@@ -1435,22 +1432,22 @@ fn check_condition(package: &CheckedPackage) -> (ProtocolSlot, filament_exact::N
         .graph()
         .protocol("P")
         .expect("checked protocol")
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .find(|control| control.kind.label() == "check")
+        .find(|control| control.kind().label() == "check")
         .expect("checked check control");
     let node = keys
-        .nodes
-        .get(&check.node)
+        .nodes()
+        .get(&check.node())
         .expect("emitted check node")
         .clone();
     let opened = keys
-        .binders
+        .binders()
         .iter()
-        .find(|binder| binder.name == "opened")
+        .find(|binder| binder.name() == "opened")
         .expect("activation binder identity")
-        .node
+        .node()
         .clone();
     (
         ProtocolSlot {
@@ -1549,11 +1546,11 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
         .protocol_node_keys("Refunds")
         .expect("the protocol's emitted identity map");
     let view = keys
-        .binders
+        .binders()
         .iter()
-        .find(|binder| binder.name == "view")
+        .find(|binder| binder.name() == "view")
         .expect("the protocol binds view")
-        .node
+        .node()
         .clone();
     let model_view = crate::state_model_family::view();
     let (_, present, _) = crate::state_model_family::objects(package.graph(), &model_view);
@@ -1597,7 +1594,7 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
         fsl_semantics::model::observation::ObservationLimits::default(),
     );
     let slot = ProtocolSlot {
-        node: keys.clause.clone().expect("protocol clause key"),
+        node: keys.clause().cloned().expect("protocol clause key"),
         member: "captures".to_owned(),
         index: Some(1),
     };
@@ -1684,11 +1681,11 @@ fn a_dispatched_call_charges_its_body_to_the_binder_of_its_receiver() {
         .protocol_node_keys("Refunds")
         .expect("the protocol's emitted identity map");
     let view = keys
-        .binders
+        .binders()
         .iter()
-        .find(|binder| binder.name == "view")
+        .find(|binder| binder.name() == "view")
         .expect("the protocol binds view")
-        .node
+        .node()
         .clone();
     let counters = [
         filament_exact::LimitKind::IntegerBits,

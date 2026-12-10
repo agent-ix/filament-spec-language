@@ -31,7 +31,7 @@ fn run_with(
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -245,7 +245,7 @@ fn run_ring(world: &RingWorld) -> SafetyOutcome {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(RING_UNLIMITED),
                 proof_bounds: Vec::new(),

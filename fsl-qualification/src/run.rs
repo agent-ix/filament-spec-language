@@ -2,6 +2,7 @@
 //! Running a case through FSL's library operation (FR-565).
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
 use filament_exact::{Cancel, Integer, Meter, Value};
 use filament_semantic_value::checking::CheckingLimits;
@@ -33,7 +34,7 @@ use fsl_replay::{
 use fsl_route::request::ExtentClassification;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, EvidenceKind, Registry};
-use fsl_semantics::check::{Capability, NegotiationOutcome};
+use fsl_semantics::check::NegotiationOutcome;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{document_reference, DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
@@ -600,8 +601,11 @@ impl Subject {
         let claim = |name: &str| {
             graph
                 .probabilistic_model()
-                .claim(name)
-                .and_then(|claim| claim.occurrence().cloned())
+                .claims()
+                .iter()
+                .zip(graph.probabilistic_facts().claims())
+                .find(|(claim, _)| claim.name() == name)
+                .and_then(|(_, facts)| facts.occurrence().cloned())
                 .ok_or(CaseError::at(CaseStage::Check))
         };
         let request_index = RequestIndex::new(0);
@@ -635,7 +639,7 @@ impl Subject {
                 limits.limits.max_states = max_states;
             }
             Ok((
-                OccurrenceKey::new(node.identity(), node.claim().clone()),
+                OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
                 ItemForm::Temporal(TemporalItem {
                     limits,
                     ..TemporalItem::default()
@@ -724,8 +728,8 @@ impl Subject {
                     .task_sets()
                     .claims()
                     .iter()
-                    .find(|claim| claim.name == *name)
-                    .and_then(fsl_semantics::check::CheckedScheduleClaim::occurrence)
+                    .find(|claim| claim.name() == *name)
+                    .and_then(fsl_semantics::check::schedule_claim_occurrence)
                     .ok_or(CaseError::at(CaseStage::Check))?;
                 let candidate = Candidate::new(BackendId::new("en-7"));
                 NegotiatedItem {

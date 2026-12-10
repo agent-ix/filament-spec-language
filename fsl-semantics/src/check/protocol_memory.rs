@@ -19,82 +19,17 @@ use fsl_forms::{JoinPolicy, ProtocolDeclarationForm};
 use fsl_foundation::Span;
 
 use super::footprint::{FootprintRefusal, SymbolicFootprint, SymbolicLocation};
-use super::protocol_clause::{BoundAttempt, CheckedControlTree, CheckedProtocol, ProtocolNodeId};
+use super::protocol_clause::{BoundAttempt, ProtocolDraft};
 use super::refusal::{CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
+use filament_checked::construct;
+use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::protocol::{
+    AccessClass, CheckedAccess, CheckedControlTree, CheckedFence, CheckedMemory,
+    CheckedParallelMemory,
+};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-
-/// One checked `parallel` control's source default (FR-219 "Outputs").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CheckedParallelMemory {
-    /// The `parallel` control.
-    pub node: ProtocolNodeId,
-    /// Its `memory` clause's model, `Sc` when none is written.
-    pub memory: MemoryModelName,
-}
-
-impl CheckedParallelMemory {
-    /// Whether the source default is the sequentially consistent model
-    /// (ADR-027 SE-2).
-    pub fn is_sequentially_consistent(&self) -> bool {
-        self.memory == MemoryModelName::Sc
-    }
-}
-
-/// One checked `fence` control (FR-220 "Outputs").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CheckedFence {
-    /// The `fence` control.
-    pub node: ProtocolNodeId,
-    /// Its ordering: `acquire`, `release`, `acq_rel` or `seq_cst`.
-    pub ordering: AccessOrdering,
-}
-
-/// What an attempt does to the shared locations of its `parallel` (FR-220,
-/// ADR-025 MA-2).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum AccessClass {
-    /// Reads one shared location only.
-    Load,
-    /// Writes one shared location with no pre-state read of it.
-    Store,
-    /// Reads one shared location in the pre-state and writes it.
-    Rmw,
-    /// Touches no shared location.
-    Local,
-}
-
-/// One checked attempt inside a `parallel` (FR-220 "Outputs").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CheckedAccess {
-    /// The `attempt` control.
-    pub node: ProtocolNodeId,
-    /// Its access kind, when the footprint alone fixes it: `Local` for an
-    /// attempt that touches no data place. Otherwise `None`: which places are
-    /// shared across branches (ADR-025 MA-1) is decided by EN-1.
-    pub class: Option<AccessClass>,
-    /// Its `ordering`, when written.
-    pub ordering: Option<AccessOrdering>,
-}
-
-impl CheckedAccess {
-    /// Whether the access carries an ordering (ADR-025 MA-2).
-    pub fn is_atomic(&self) -> bool {
-        self.ordering.is_some()
-    }
-}
-
-/// The memory facets of one checked protocol.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct CheckedMemory {
-    /// Every `parallel`, in declaration order.
-    pub parallels: Vec<CheckedParallelMemory>,
-    /// Every `fence`, in declaration order.
-    pub fences: Vec<CheckedFence>,
-    /// Every attempt inside a `parallel`, in declaration order.
-    pub accesses: Vec<CheckedAccess>,
-}
 
 fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
@@ -106,9 +41,9 @@ fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
 /// Each control's parent in the tree.
 fn parent_map(tree: &CheckedControlTree) -> BTreeMap<ProtocolNodeId, ProtocolNodeId> {
     let mut parent = BTreeMap::new();
-    for control in &tree.controls {
-        for child in &control.children {
-            parent.insert(*child, control.node);
+    for control in tree.controls() {
+        for child in control.children() {
+            parent.insert(*child, control.node());
         }
     }
     parent
@@ -141,7 +76,7 @@ pub(crate) fn check_models(
     let parallels: BTreeMap<ProtocolNodeId, &fsl_forms::ParallelForm> = protocol
         .parallels
         .iter()
-        .map(|form| (ProtocolNodeId(form.declaration), form))
+        .map(|form| (ProtocolNodeId::new(form.declaration), form))
         .collect();
     let outermost = |node: ProtocolNodeId| {
         ancestors(&parent, node)
@@ -151,15 +86,12 @@ pub(crate) fn check_models(
     };
 
     let mut refusals: Vec<(Span, SemanticCheckRefusal)> = Vec::new();
-    let mut memory = CheckedMemory::default();
+    let mut parallel_memory = Vec::new();
     for form in &protocol.parallels {
-        let node = ProtocolNodeId(form.declaration);
+        let node = ProtocolNodeId::new(form.declaration);
         let declared = form.memory.as_ref();
         let model = declared.map_or(MemoryModelName::Sc, |declared| declared.value);
-        memory.parallels.push(CheckedParallelMemory {
-            node,
-            memory: model,
-        });
+        parallel_memory.push(construct::checked_parallel_memory(node, model));
         if let (Some(declared), Some(outer_form)) = (
             declared,
             outermost(node).and_then(|outer| parallels.get(&outer)),
@@ -202,16 +134,19 @@ pub(crate) fn check_models(
             }
         }
     }
-    memory.fences = protocol
+    let fences = protocol
         .fences
         .iter()
-        .map(|fence| CheckedFence {
-            node: ProtocolNodeId(fence.declaration),
-            ordering: fence.ordering.value,
+        .map(|fence| {
+            construct::checked_fence(ProtocolNodeId::new(fence.declaration), fence.ordering.value)
         })
         .collect();
     if refusals.is_empty() {
-        Ok(memory)
+        Ok(construct::checked_memory(
+            parallel_memory,
+            fences,
+            Vec::new(),
+        ))
     } else {
         Err(refusals)
     }
@@ -321,16 +256,16 @@ fn takes(class: AccessClass, ordering: AccessOrdering) -> bool {
 /// and is left to EN-1, which classifies on the instantiated footprints.
 pub(crate) fn classify(
     protocol: &ProtocolDeclarationForm,
-    checked: &CheckedProtocol,
+    checked: &ProtocolDraft,
     bound: &[BoundAttempt],
     footprint_of: impl Fn(&BoundAttempt) -> Result<SymbolicFootprint, FootprintRefusal>,
 ) -> Result<Vec<CheckedAccess>, Vec<(Span, SemanticCheckRefusal)>> {
     let parent = parent_map(&checked.controls);
     let model_of: BTreeMap<ProtocolNodeId, MemoryModelName> = checked
         .memory
-        .parallels
+        .parallels()
         .iter()
-        .map(|parallel| (parallel.node, parallel.memory))
+        .map(|parallel| (parallel.node(), parallel.memory()))
         .collect();
 
     let mut refusals: Vec<(Span, SemanticCheckRefusal)> = Vec::new();
@@ -339,7 +274,7 @@ pub(crate) fn classify(
         if form.recommendation {
             continue;
         }
-        let node = ProtocolNodeId(form.declaration);
+        let node = ProtocolNodeId::new(form.declaration);
         let Some(name) = protocol
             .declarations
             .get(form.declaration)
@@ -381,11 +316,11 @@ pub(crate) fn classify(
         // rule leaves every kind possible here: EN-1 instantiates its
         // footprint, and refuses it there under a weak model.
         let Ok(footprint) = footprint_of(binding) else {
-            accesses.push(CheckedAccess {
+            accesses.push(construct::checked_access(
                 node,
-                class: None,
-                ordering: ordering.map(|ordering| ordering.value),
-            });
+                None,
+                ordering.map(|ordering| ordering.value),
+            ));
             continue;
         };
         let found = Accesses::of(&footprint);
@@ -422,11 +357,11 @@ pub(crate) fn classify(
                 ));
             }
         }
-        accesses.push(CheckedAccess {
+        accesses.push(construct::checked_access(
             node,
-            class: (possible == [AccessClass::Local]).then_some(AccessClass::Local),
-            ordering: ordering.map(|ordering| ordering.value),
-        });
+            (possible == [AccessClass::Local]).then_some(AccessClass::Local),
+            ordering.map(|ordering| ordering.value),
+        ));
     }
     if refusals.is_empty() {
         Ok(accesses)

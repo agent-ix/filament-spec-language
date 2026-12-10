@@ -3,6 +3,7 @@
 //! `ZoneCertificate` values through a typed adapter because the zone wire
 //! reader does not read the `state_graph` member.
 
+use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use filament_exact::{Cancel, ValueType};
 use fsl_certificate_mutation::{
     check_typed_with_adapter, AllowedMutation, MutationCheckVerdict, MutationId, MutationKind,
@@ -14,7 +15,7 @@ use fsl_replay::{
     ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
-use fsl_semantics::check::StateGraphForm;
+
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -134,13 +135,13 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         .clone();
     let parameter = claim.over().expect("the claim binds its call object");
     let instance = system
-        .instances(&ValueType::Reference(parameter.object.clone()))
+        .instances(&ValueType::Reference(parameter.object().clone()))
         .expect("the fixture's call instance")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .written_reference(parameter.object.clone(), &instance)
+        .written_reference(parameter.object().clone(), &instance)
         .expect("the written call reference");
     let graph = crate::zone_check::explore_timed_state_graph(
         &timed,
@@ -160,10 +161,10 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
     let crate::zone_check::TimedStateGraphDecision::Holds { ef_nodes, .. } = decision else {
         panic!("fixture claim {claim_name} must hold");
     };
-    let form = match claim.form() {
-        StateGraphForm::AlwaysPossible { .. } => StateGraphCertificateForm::AlwaysPossible,
-        StateGraphForm::UniquePath { .. } => StateGraphCertificateForm::UniquePath,
-        StateGraphForm::Possible { .. } => StateGraphCertificateForm::Possible,
+    let form = match claim.form().view() {
+        StateGraphFormView::AlwaysPossible { .. } => StateGraphCertificateForm::AlwaysPossible,
+        StateGraphFormView::UniquePath { .. } => StateGraphCertificateForm::UniquePath,
+        StateGraphFormView::Possible { .. } => StateGraphCertificateForm::Possible,
     };
     let obligation = ItemObligation {
         subject: (),

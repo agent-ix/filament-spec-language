@@ -385,7 +385,7 @@ fn a_symmetric_undefined_match_at_a_joint_step_precedes_its_letter() {
     let world =
         World::new_with_kernel_function(Vault::Leaky, false, &STARTS, &clause, KERNEL_MOD_FUNCTION);
     assert!(
-        !world.extra.clause.copy_group().classes.is_empty(),
+        !world.extra.clause.copy_group().classes().is_empty(),
         "the clause admits copy-swap"
     );
 
@@ -413,7 +413,8 @@ fn a_symmetric_undefined_match_at_a_joint_step_precedes_its_letter() {
     let HyperCounterexampleKind::Undefined(undefined) = &mut letter_first.kind else {
         panic!("expected an undefined-evaluation counterexample");
     };
-    undefined.locus = HyperLocus::Atom(fsl_semantics::check::FormulaNodeId::from_arena_index(0));
+    undefined.locus =
+        HyperLocus::Atom(filament_checked::model::temporal::FormulaNodeId::from_arena_index(0));
     assert!(matches!(
         world.replay(&letter_first),
         Ok(ModelTraceSettlement::Inconclusive(_))
@@ -1196,7 +1197,7 @@ fn an_undefined_witness_path_through_a_rejected_existential_step_is_not_reproduc
             .expect("the fixture native initial domain constructs")[1],
         1,
     );
-    let evaluator_clause = world.extra.clause.evaluator_view();
+    let evaluator_clause = &world.extra.clause;
     let atom = fsl_eval::automaton::translate_negation(
         evaluator_clause.formula(),
         evaluator_clause.profile(),
@@ -1220,9 +1221,9 @@ fn an_undefined_witness_path_through_a_rejected_existential_step_is_not_reproduc
             ("a".to_owned(), "V".to_owned()),
             ("b".to_owned(), "V".to_owned()),
         ],
-        locus: HyperLocus::Atom(fsl_semantics::check::FormulaNodeId::from_arena_index(
-            atom.index(),
-        )),
+        locus: HyperLocus::Atom(
+            filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index()),
+        ),
         transition: None,
         cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
     });

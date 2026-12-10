@@ -32,11 +32,11 @@ use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit
 use crate::model_check::replay::ModelTraceSettlement;
 use crate::model_check::settle::{Execution, ResultLabel, Row, Truth, EXPLICIT_STATE, K_INDUCTION};
 use crate::witness::FamilyPayload;
+use filament_checked::model::hyper::HyperForm;
 use filament_exact::Cancel;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::smt::{Measure, Refusal as SmtRefusal, SmtEncodingRefusal};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
-use fsl_semantics::check::HyperForm;
 use ix_trace_rs::implements;
 
 use crate::proof_result::{
@@ -167,7 +167,7 @@ impl SettledHyperCheck {
 /// rule, and no engine runs for it. `None` for every admitted form, which an
 /// engine settles.
 pub fn settle_hyper_form(form: &HyperForm) -> Option<TerminalValue> {
-    form.unsupported_reason().map(|reason| {
+    fsl_semantics::check::hyper_unsupported_reason(form).map(|reason| {
         TerminalValue::Unsupported(UnavailabilityCause::UnsupportedHyperForm { reason })
     })
 }
@@ -924,7 +924,7 @@ fn inductive_row(
             }
             let checked_witness =
                 witness.map(|witness| check_match_witness(request, witness, replay_limits));
-            if clause.has_universal_match()
+            if fsl_semantics::source::has_universal_match(clause)
                 && !matches!(checked_witness, Some(MatchWitnessCheck::Accepted))
             {
                 return Ok(Row::inconclusive(InconclusiveCause::VacuousMatch));
@@ -1030,11 +1030,7 @@ fn with_hyper_replay<T>(
     if !matches!(first.package, crate::SubjectPackage::Source { .. }) {
         return Err(fault());
     }
-    let claim = item
-        .clause
-        .assembled_occurrence()
-        .cloned()
-        .ok_or_else(fault)?;
+    let claim = item.clause.occurrence().cloned().ok_or_else(fault)?;
     let replay = HyperReplayRequest {
         meter: first.limits.meter,
         subject: crate::CheckedProductSubject {

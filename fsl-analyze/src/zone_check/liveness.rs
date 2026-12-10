@@ -36,6 +36,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 
+use filament_checked::model::temporal::CaptureSite;
 use filament_exact::{Integer, Meter, Rational};
 use filament_semantic_value::fairness::FairnessGranularity;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -50,7 +51,6 @@ use fsl_replay::{
     InstanceVerdict, Lasso, ModelStep, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
     UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::CaptureSite;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -1409,7 +1409,9 @@ impl Run<'_, '_, '_> {
                 AtomReading::Undefined(cause) => {
                     reading = Some(Reading::Undefined(
                         UndefinedLocus::Atom(
-                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                            filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                                atom.index(),
+                            ),
                         ),
                         cause,
                     ));

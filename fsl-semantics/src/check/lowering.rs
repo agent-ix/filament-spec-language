@@ -52,10 +52,10 @@ use filament_exact::{
 
 use super::check::{EnumBinding, Scope};
 use super::claims::BinderSite;
-use super::family::{OccurrenceMap, OccurrenceRole};
+use super::family::{DeclarationOccurrences, OccurrenceRole};
 use super::identity::ModelCorrespondence;
-use super::ir::{CheckedNode, EqualityProducerData, NodeId, Slot};
-use super::ir::{DispatchProducerDecision, DispatchTable};
+use super::ir::DispatchProducerDecision;
+use super::ir::EqualityProducerData;
 use super::node_key::{
     AggregateTerm, Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm,
     TupleMember, TupleTerm,
@@ -71,6 +71,10 @@ use super::refusal::{
 use crate::value::definition::{DefinitionReference, DefinitionRole};
 use crate::value::member::Member;
 use crate::value::nominal_payload::{EnumPayload, NominalPayload};
+use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::node::NodeId;
+use filament_checked::node::Slot;
+use filament_checked::CheckedNode;
 use filament_semantic_value::declaration::{
     CompositeShape, EqualityOperand, EqualityOperator, FieldDeclaration, FieldRef, TypeEnvironment,
     UnionMemberDeclaration,
@@ -119,10 +123,9 @@ pub(crate) use model::{
 };
 pub use model::{
     clock_field_member_type, collection_kind, model_root_key, source_object_owner_chain,
-    AdmittedModel, CollectionShape, ForeignView, ModelClause, PlaceRow, PlaceStep,
-    SelectedModelEnumDeclaration, SelectedModelEnumMember, SelectedModelUnion,
-    SelectedModelUnionCase, SelectedModelUnionPayload, SelectedOperationMember, SourceClockEntry,
-    SourceClockMembers,
+    AdmittedModel, ForeignView, ModelClause, PlaceRow, SelectedModelEnumDeclaration,
+    SelectedModelEnumMember, SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload,
+    SelectedOperationMember, SourceClockEntry, SourceClockMembers,
 };
 pub(crate) use model::{model_node_content, population_node_content};
 pub(crate) use protocol::{
@@ -1045,7 +1048,7 @@ struct Draft {
 /// One exact checked body's expression-to-node correspondence. The live body
 /// token keeps its allocation distinct until all pending graph keys settle.
 struct CheckedBodyKeys {
-    owner: std::sync::Arc<()>,
+    owner: filament_checked::BodyIdentity,
     length: usize,
     location: Location,
     nodes: Vec<(NodeId, Option<NodeRef>)>,
@@ -1053,7 +1056,7 @@ struct CheckedBodyKeys {
 
 /// A body's immutable expression identities in one admitted graph context.
 pub(crate) struct CheckedNodeKeys {
-    pub(crate) owner: std::sync::Arc<()>,
+    pub(crate) owner: filament_checked::BodyIdentity,
     pub(crate) keys: Vec<Option<NodeKey>>,
 }
 
@@ -1071,7 +1074,7 @@ pub(crate) struct FunctionGroup {
 /// function's node key by index.
 pub(crate) struct Lowered {
     pub(crate) use_captures: use_capture::Captures,
-    pub(crate) checked_node_keys: BTreeMap<usize, CheckedNodeKeys>,
+    pub(crate) checked_node_keys: BTreeMap<filament_checked::BodyLookupKey, CheckedNodeKeys>,
     pub(crate) graph: SemanticGraph,
     /// Placeholder identities settled during this lowering pass.
     pub(crate) settled_placeholders: BTreeMap<PlaceholderId, NodeKey>,
@@ -1102,7 +1105,7 @@ pub(crate) struct Lowered {
     /// Each control's authored clause positions in its canonical related
     /// array, retaining duplicates in source order (FSpec FR-831).
     pub(crate) related_canonical_positions:
-        BTreeMap<(String, super::protocol_clause::ProtocolNodeId), Vec<usize>>,
+        BTreeMap<(String, filament_checked::model::protocol::ProtocolNodeId), Vec<usize>>,
     /// FSL equality facts retained by the checked equality application's key
     /// and source occurrence. Structural keys can be reused by distinct
     /// occurrences whose authored conversion decisions differ.
@@ -1153,7 +1156,7 @@ pub(crate) struct Lowering<'a> {
     /// The `protocol_profile` the unit's header selected (FR-110).
     protocol_profile: Option<&'a DefinitionReference>,
     graph: SemanticGraph,
-    occurrences: &'a mut OccurrenceMap<Location>,
+    occurrences: &'a mut DeclarationOccurrences<Location>,
     /// Each lowered function's node, by function index.
     functions: Vec<Option<NodeRef>>,
     /// Each declared composite's node, by its declaration key.
@@ -1278,23 +1281,23 @@ pub(crate) struct Lowering<'a> {
     /// Parameter nodes minted while lowering one protocol's expression
     /// bodies, by enclosing protocol declaration.
     protocol_binder_keys:
-        BTreeMap<String, Vec<crate::check::protocol_clause::CheckedProtocolBinderKey>>,
+        BTreeMap<String, Vec<filament_checked::model::protocol::CheckedProtocolBinderKey>>,
     /// Exact source-parameter mapping for each protocol expression body.
     protocol_expression_binders:
-        BTreeMap<String, Vec<crate::check::protocol_clause::CheckedProtocolExpressionBindings>>,
+        BTreeMap<String, Vec<filament_checked::model::protocol::CheckedProtocolExpressionBindings>>,
     /// See [`Lowered::related_renames`].
     related_renames: Vec<(Location, String)>,
     /// See [`Lowered::related_canonical_positions`].
     related_canonical_positions:
-        BTreeMap<(String, super::protocol_clause::ProtocolNodeId), Vec<usize>>,
+        BTreeMap<(String, filament_checked::model::protocol::ProtocolNodeId), Vec<usize>>,
     /// The protocol whose S4 bodies are being lowered, when any.
     active_protocol: Option<String>,
     /// Indexed only by the live body token's address, not by a semantic
     /// identity, source location or body-local node index.
-    checked_body_keys: BTreeMap<usize, CheckedBodyKeys>,
+    checked_body_keys: BTreeMap<filament_checked::BodyLookupKey, CheckedBodyKeys>,
     /// Only references introduced since the preceding settlement that still
     /// name a draft. Admitted expression keys need no further resolution.
-    pending_checked_node_keys: Vec<(usize, usize)>,
+    pending_checked_node_keys: Vec<(filament_checked::BodyLookupKey, usize)>,
     use_captures: use_capture::Captures,
 }
 
@@ -1376,6 +1379,7 @@ fn variant_type_identity(path: &[filament_exact::PathSegment]) -> Option<&String
 /// lowers at, so the emitted fact witness names the type the graph carries
 /// (FR-495-AC-24).
 fn data_at_lowered_types(
+    scope: &Scope,
     node: CheckedNode<'_>,
     mut data: EqualityProducerData,
 ) -> EqualityProducerData {
@@ -1388,7 +1392,7 @@ fn data_at_lowered_types(
             .into_iter()
             .nth(fact.operand_position)
             .filter(|child| child.value_type() == &fact.value_type)
-            .map(|child| child.lowered_value_type().into_owned());
+            .map(|child| scope.facts.lowered_value_type(child).into_owned());
         if let Some(lowered) = lowered {
             fact.value_type = lowered;
         }
@@ -2362,7 +2366,7 @@ impl<'a> Lowering<'a> {
         units: UnitTable,
         protocol_profile: Option<&'a DefinitionReference>,
         function_count: usize,
-        occurrences: &'a mut OccurrenceMap<Location>,
+        occurrences: &'a mut DeclarationOccurrences<Location>,
         meter: &'a mut Meter,
         package_name: &str,
     ) -> Self {
@@ -2557,12 +2561,12 @@ impl<'a> Lowering<'a> {
     /// only inside this live body and never participates in its graph key.
     fn retain_checked_node(&mut self, node: CheckedNode<'_>, term: &LeafTerm) {
         let identity = node.body().identity();
-        let owner = std::sync::Arc::as_ptr(identity) as usize;
+        let owner = identity.lookup_key();
         let body = self
             .checked_body_keys
             .entry(owner)
             .or_insert_with(|| CheckedBodyKeys {
-                owner: std::sync::Arc::clone(identity),
+                owner: identity.clone(),
                 length: node.body().len(),
                 location: node.location().clone(),
                 nodes: Vec::new(),
@@ -2595,7 +2599,8 @@ impl<'a> Lowering<'a> {
 
     fn finish_checked_node_keys(
         &mut self,
-    ) -> Result<BTreeMap<usize, CheckedNodeKeys>, SemanticCheckRefusal> {
+    ) -> Result<BTreeMap<filament_checked::BodyLookupKey, CheckedNodeKeys>, SemanticCheckRefusal>
+    {
         let mut retained = BTreeMap::new();
         for (identity, body) in std::mem::take(&mut self.checked_body_keys) {
             let mut keys = vec![None; body.length];
@@ -2725,7 +2730,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// Record one occurrence of an admitted `key` at exactly `ordinal`
-    /// ([`OccurrenceMap::record_at`]); `key` holding one there already is an
+    /// ([`DeclarationOccurrences::record_at`]); `key` holding one there already is an
     /// internal fault.
     fn record_at(
         &mut self,
@@ -4130,13 +4135,13 @@ impl<'a> Lowering<'a> {
             self.protocol_binder_keys
                 .entry(protocol.clone())
                 .or_default()
-                .push(crate::check::protocol_clause::CheckedProtocolBinderKey {
-                    name: name.to_owned(),
+                .push(filament_checked::construct::checked_protocol_binder_key(
+                    name.to_owned(),
                     level,
-                    introducing: None,
-                    node: require_admitted(key.clone(), location)?,
-                    semantic_type: require_admitted(semantic_type, location)?,
-                });
+                    None,
+                    require_admitted(key.clone(), location)?,
+                    require_admitted(semantic_type, location)?,
+                ));
         }
         self.record(key.clone(), OccurrenceRole::Expression, location.clone());
         Ok(key)
@@ -4808,7 +4813,7 @@ impl<'a> Lowering<'a> {
                 return Ok(binder.semantic_type.clone());
             }
         }
-        self.type_ref(&node.lowered_value_type(), node.location())
+        self.type_ref(&self.scope.facts.lowered_value_type(node), node.location())
     }
 
     /// The model package names an unparameterized floating field by its
@@ -4819,8 +4824,9 @@ impl<'a> Lowering<'a> {
         node: CheckedNode<'_>,
     ) -> Result<NodeRef, SemanticCheckRefusal> {
         let node = under_pre(node);
-        let source_type = self.type_ref(&node.lowered_value_type(), node.location())?;
-        let Some(scalar) = float_member_scalar(node) else {
+        let source_type =
+            self.type_ref(&self.scope.facts.lowered_value_type(node), node.location())?;
+        let Some(scalar) = float_member_scalar(self.scope, node) else {
             return Ok(source_type);
         };
         // Equality provenance retains the checked exact-mode source type even
@@ -4851,7 +4857,7 @@ impl<'a> Lowering<'a> {
         operand: CheckedNode<'_>,
         other: CheckedNode<'_>,
     ) -> Result<Option<LeafTerm>, SemanticCheckRefusal> {
-        if node.equality_producer().is_none() {
+        if self.scope.facts.equality_producer(node).is_none() {
             return Ok(None);
         }
         let NodeKind::Literal(CheckedLiteral(value @ Value::Float(_))) = operand.kind() else {
@@ -4862,7 +4868,7 @@ impl<'a> Lowering<'a> {
             NodeKind::Negate(negated) => other.at(*negated),
             _ => other,
         };
-        let Some(scalar) = float_member_scalar(under_pre(other)) else {
+        let Some(scalar) = float_member_scalar(self.scope, under_pre(other)) else {
             return Ok(None);
         };
         self.literal_as(operand, value, operand.value_type(), Some(scalar))
@@ -4887,7 +4893,7 @@ impl<'a> Lowering<'a> {
             .into_iter()
             .map(|argument| argument.term)
             .collect();
-        let lowered_type = node.lowered_value_type();
+        let lowered_type = self.scope.facts.lowered_value_type(node);
         let control_range = if matches!(node.kind(), NodeKind::If { .. }) {
             let children = node.children().into_iter().skip(1);
             let mut first_matching_range = None;
@@ -5163,7 +5169,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<Member, SemanticCheckRefusal> {
         Ok(Member::TypeArgument {
             declaration: self.type_node(node.value_type(), node.location())?,
-            alias: node.type_argument().cloned(),
+            alias: self.scope.facts.type_argument(node),
         })
     }
 
@@ -5199,23 +5205,23 @@ impl<'a> Lowering<'a> {
                 .scope
                 .iter()
                 .filter_map(|binder| {
-                    Some(crate::check::protocol_clause::CheckedProtocolBinderKey {
-                        name: binders.slot_names.get(binder.slot)?.clone(),
-                        level: binder.slot,
-                        introducing: None,
-                        node: binder.parameter.admitted()?.clone(),
-                        semantic_type: binder.semantic_type.admitted()?.clone(),
-                    })
+                    Some(filament_checked::construct::checked_protocol_binder_key(
+                        binders.slot_names.get(binder.slot)?.clone(),
+                        binder.slot,
+                        None,
+                        binder.parameter.admitted()?.clone(),
+                        binder.semantic_type.admitted()?.clone(),
+                    ))
                 })
                 .collect();
             self.protocol_expression_binders
                 .entry(protocol.clone())
                 .or_default()
                 .push(
-                    crate::check::protocol_clause::CheckedProtocolExpressionBindings {
-                        location: root.location().clone(),
-                        binders: expression_binders,
-                    },
+                    filament_checked::construct::checked_protocol_expression_bindings(
+                        root.location().clone(),
+                        expression_binders,
+                    ),
                 );
         }
         let scope = binders.scope.len();
@@ -5288,7 +5294,7 @@ impl<'a> Lowering<'a> {
                 )));
             }
             NodeKind::Coerce(operand, interval) => {
-                if !super::ir::coerce_node_builds_narrow(node.at(*operand), interval) {
+                if !super::ir::coerce_narrows(self.scope, node.at(*operand), interval) {
                     return Ok(LowerStep::Descend(node.at(*operand)));
                 }
                 let member =
@@ -6888,10 +6894,10 @@ impl<'a> Lowering<'a> {
             let object = self.referenced_object(node.at(*source).value_type(), node.location())?;
             // FR-380 "Field-edge reachability": the population node is
             // over the edge's owner `T`, not the member's `declaration`.
-            let population = match node.field_population() {
+            let population = match self.scope.facts.field_population(node) {
                 None => None,
                 Some(bound) => {
-                    Some(self.bounded_population(bound, edge.owner.clone(), node.location())?)
+                    Some(self.bounded_population(&bound, edge.owner.clone(), node.location())?)
                 }
             };
             let name = Identifier::new(edge.name.clone()).map_err(|_| {
@@ -7082,7 +7088,7 @@ impl<'a> Lowering<'a> {
         } = *frame;
         match keyed {
             Keyed::Application(operator, operation) => {
-                let equality_producer = node.equality_producer().cloned();
+                let equality_producer = self.scope.facts.equality_producer(node);
                 let location = node.location();
                 let dispatch_operation = match node.kind() {
                     NodeKind::Dispatch { operation, .. } => Some(*operation),
@@ -7099,7 +7105,7 @@ impl<'a> Lowering<'a> {
                     };
                     let identity =
                         self.equality_identity(node, key.clone(), location.clone(), &data)?;
-                    let data = data_at_lowered_types(node, data);
+                    let data = data_at_lowered_types(self.scope, node, data);
                     self.equality_producer_data
                         .insert((key.clone(), location.clone()), data);
                     self.equality_producer_identities
@@ -7233,7 +7239,7 @@ impl<'a> Lowering<'a> {
                     .then(|| node.children().into_iter().nth(fact.operand_position))
                     .flatten()
                     .filter(|child| child.value_type() == &fact.value_type)
-                    .map(|child| child.lowered_value_type().into_owned());
+                    .map(|child| self.scope.facts.lowered_value_type(child).into_owned());
                 self.type_node(lowered.as_ref().unwrap_or(&fact.value_type), &location)
                     .map(|node| super::ir::EqualityOperandTypeIdentity {
                         operand_position: fact.operand_position,
@@ -7408,7 +7414,7 @@ impl<'a> Lowering<'a> {
                 .into_iter()
                 .enumerate()
                 .map(|(position, child)| {
-                    self.type_node(&child.lowered_value_type(), &location)
+                    self.type_node(&self.scope.facts.lowered_value_type(child), &location)
                         .map(|key| (position, key))
                 })
                 .collect::<Result<Vec<_>, _>>()?
@@ -7586,12 +7592,12 @@ impl<'a> Lowering<'a> {
                 None => {
                     // An annotated `let` binds at its annotation (FSpec FR-149-AC-30);
                     // the value reaches it unconverted when its type is contained.
-                    let value_type = match frame.node.binder_annotation() {
+                    let value_type = match self.scope.facts.binder_annotation(frame.node) {
                         Some(annotation)
-                            if frame.value.lowered_value_type().as_ref()
+                            if self.scope.facts.lowered_value_type(frame.value).as_ref()
                                 == frame.value.value_type() =>
                         {
-                            self.type_ref(annotation, frame.node.location())?
+                            self.type_ref(&annotation, frame.node.location())?
                         }
                         _ => self.value_type_node(frame.value, binders)?,
                     };
@@ -7660,11 +7666,12 @@ impl<'a> Lowering<'a> {
                     // The binder is typed at the `integer_range` node
                     // `[lo_min, hi_max]` the checker bound it at (FSpec FR-322
                     // `seq`).
-                    let binder_type = frame
-                        .node
-                        .binder_annotation()
+                    let binder_type = self
+                        .scope
+                        .facts
+                        .binder_annotation(frame.node)
                         .ok_or_else(|| fault(location, KeyFault::UnresolvedDraft))?;
-                    let binder_node = self.type_ref(binder_type, location)?;
+                    let binder_node = self.type_ref(&binder_type, location)?;
                     let name = self.bind(binders, frame.slot, binder_node, location)?;
                     frame.high_term = Some(term);
                     frame.bound = Some(name);
@@ -7824,7 +7831,7 @@ impl<'a> Lowering<'a> {
         let (place, shape) = self
             .timed_place_slot(owner_type.clone(), field)
             .ok_or_else(|| fault(location, KeyFault::UnresolvedDraft))?;
-        let selector_type = if shape.map {
+        let selector_type = if shape.is_map() {
             self.models
                 .iter()
                 .find_map(|model| model.clock_map_key_type(owner_type.clone(), field))
@@ -7845,7 +7852,7 @@ impl<'a> Lowering<'a> {
         let domain_type = CollectionType::new(
             CollectionKind::Set,
             selector_type,
-            shape.max.map(CardinalityBound::at_most),
+            shape.max().map(CardinalityBound::at_most),
         );
         let domain_type = self.collection_type(&domain_type, selector.clone(), location)?;
         let selector = require_admitted(selector, location)?;
@@ -9639,7 +9646,7 @@ fn enum_members(graph: &SemanticGraph) -> HashMap<NodeKey, Vec<NodeKey>> {
 /// no declaration reaches has no entry.
 fn enclosing_declarations(
     graph: &SemanticGraph,
-    occurrences: &OccurrenceMap<Location>,
+    occurrences: &DeclarationOccurrences<Location>,
 ) -> HashMap<NodeKey, Location> {
     let members = enum_members(graph);
     // Only a function body or measure, a state clause body (FR-104), or a
@@ -9676,7 +9683,7 @@ fn enclosing_declarations(
 /// For each node with an occurrence `admits`, the least root of those
 /// occurrences' declarations.
 fn roots(
-    occurrences: &OccurrenceMap<Location>,
+    occurrences: &DeclarationOccurrences<Location>,
     admits: impl Fn(&Location) -> bool,
 ) -> HashMap<NodeKey, Location> {
     let mut roots: HashMap<NodeKey, Location> = HashMap::new();
@@ -9765,11 +9772,11 @@ include!("lowering/scc_allocation_tests.rs");
 
 /// The bare scalar form the model package types `node` at, where `node` reads
 /// a floating model member.
-fn float_member_scalar(node: CheckedNode<'_>) -> Option<&'static str> {
+fn float_member_scalar(scope: &Scope, node: CheckedNode<'_>) -> Option<&'static str> {
     if !matches!(node.kind(), NodeKind::Attribute { .. }) {
         return None;
     }
-    match &*node.lowered_value_type() {
+    match &*scope.facts.lowered_value_type(node) {
         ValueType::Float(float) => Some(match float.width() {
             filament_exact::IeeeWidth::Binary32 => "float32",
             filament_exact::IeeeWidth::Binary64 => "float64",
@@ -9809,8 +9816,8 @@ mod funded_diagnostic_tests;
 mod stack_safe {
     use super::*;
     use crate::check::family::fixtures::{fixture_source, scope_with};
-    use crate::check::ir::CheckedBody;
     use crate::small_stack::on_small_stack;
+    use filament_checked::CheckedBody;
     use filament_exact::{MapType, PathSegment, Presence};
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
@@ -9869,7 +9876,7 @@ mod stack_safe {
             } = *frame;
             match keyed {
                 Keyed::Application(operator, operation) => {
-                    let equality_producer = node.equality_producer().cloned();
+                    let equality_producer = self.scope.facts.equality_producer(node);
                     let location = node.location();
                     let dispatch_operation = match node.kind() {
                         NodeKind::Dispatch { operation, .. } => Some(*operation),
@@ -9886,7 +9893,7 @@ mod stack_safe {
                         };
                         let identity =
                             self.equality_identity(node, key.clone(), location.clone(), &data)?;
-                        let data = data_at_lowered_types(node, data);
+                        let data = data_at_lowered_types(self.scope, node, data);
                         self.equality_producer_data
                             .insert((key.clone(), location.clone()), data);
                         self.equality_producer_identities
@@ -10333,7 +10340,7 @@ mod stack_safe {
     /// Run `body` over a fresh lowering of `scope`.
     fn with_lowering<T>(scope: &Scope, body: impl FnOnce(&mut Lowering<'_>) -> T) -> T {
         let owner = SourceOwner::from(&fixture_source());
-        let mut occurrences = OccurrenceMap::default();
+        let mut occurrences = DeclarationOccurrences::default();
         let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
         let mut lowering = Lowering::new_with_source_owners(
             scope,

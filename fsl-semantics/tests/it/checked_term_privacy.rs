@@ -1,88 +1,88 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Bind FR-400-AC-4's checked-term compile-fail examples to the test matrix.
+//! FR-400-AC-4: outside `filament-checked`, a struct literal of a checked
+//! term and a write to a `Node` field fail to compile, and a paired probe
+//! that only names the same provider type compiles.
+//!
+//! The probes are compiled with `rustc` against the provider's own rlib, so
+//! they name the types that exist, not FSL copies of them.
 
+use crate::cargo_artifacts::{dependency_dirs, newest_rlib, search_arguments};
 use ix_trace_rs::trace;
+use std::path::Path;
+use std::process::{Command, Output};
 
-fn doctest_blocks(relative: &str) -> Vec<(String, String)> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    let mut blocks = Vec::new();
-    let mut open: Option<(String, String)> = None;
-    for line in text.lines() {
-        let Some(doc) = line.strip_prefix("///") else {
-            continue;
-        };
-        let doc = doc.trim();
-        match (&mut open, doc.strip_prefix("```")) {
-            (None, Some(info)) => open = Some((info.to_owned(), String::new())),
-            (Some(_), Some(_)) => blocks.extend(open.take()),
-            (Some((_, body)), None) => {
-                body.push_str(doc);
-                body.push('\n');
-            }
-            (None, None) => {}
-        }
-    }
-    blocks
+/// A provider type, its path from the provider's root and a private field.
+struct Term {
+    path: &'static str,
+    field: &'static str,
 }
 
-fn assert_compile_fail_pair(
-    blocks: &[(String, String)],
-    failure_code: &str,
-    failed_type: &str,
-    positive_path: &str,
-) {
-    assert!(
-        blocks.iter().any(|(info, body)| {
-            info == &format!("compile_fail,{failure_code}") && body.contains(failed_type)
-        }),
-        "missing `{failure_code}` compile-fail example for {failed_type}"
-    );
-    assert!(
-        blocks
-            .iter()
-            .any(|(info, body)| info == "no_run" && body.contains(positive_path)),
-        "missing positive no_run pair naming {positive_path}"
-    );
+const TERMS: [Term; 3] = [
+    Term {
+        path: "filament_checked::node::CheckedBody",
+        field: "nodes",
+    },
+    Term {
+        path: "filament_checked::node::Node",
+        field: "kind",
+    },
+    Term {
+        path: "filament_checked::model::operation::OperationSelection",
+        field: "object",
+    },
+];
+
+fn compile(directory: &Path, source: &str) -> Output {
+    let dependencies = dependency_dirs();
+    let file = directory.join("probe.rs");
+    std::fs::write(&file, source).expect("probe source");
+    Command::new("rustc")
+        .arg("--edition=2021")
+        .arg("--crate-type=lib")
+        .arg("--crate-name")
+        .arg("checked_term_privacy_probe")
+        .arg(&file)
+        .arg("--extern")
+        .arg(format!(
+            "filament_checked={}",
+            newest_rlib(&dependencies, "filament_checked").display()
+        ))
+        .args(search_arguments(&dependencies))
+        .arg("--out-dir")
+        .arg(directory)
+        .output()
+        .expect("rustc probe invocation")
+}
+
+fn assert_fails_with(directory: &Path, source: &str, text: &str) {
+    let output = compile(directory, source);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "probe compiled: {source}");
+    assert!(stderr.contains(text), "expected {text} for {source}, got: {stderr}");
 }
 
 #[test]
-#[trace("FR-400-AC-4")]
-fn checked_term_privacy_examples_are_paired_and_matrix_bound() {
-    let graph = doctest_blocks("src/check/mod.rs");
-    assert_compile_fail_pair(
-        &graph,
-        "E0451",
-        "CheckedGraph { graph_identity:",
-        "use fsl_semantics::CheckedGraph;",
-    );
-
-    let ir = doctest_blocks("src/check/ir.rs");
-    assert_compile_fail_pair(
-        &ir,
-        "E0451",
-        "CheckedBody { data:",
-        "use fsl_semantics::CheckedBody;",
-    );
-    assert_compile_fail_pair(
-        &ir,
-        "E0451",
-        "Node { kind, value_type:",
-        "use fsl_semantics::check::Node;",
-    );
-    assert_compile_fail_pair(
-        &ir,
-        "E0616",
-        "node.value_type =",
-        "use fsl_semantics::check::Node;",
-    );
-
-    let selection = doctest_blocks("src/check/state_clause.rs");
-    assert_compile_fail_pair(
-        &selection,
-        "E0451",
-        "OperationSelection {",
-        "use fsl_semantics::check::OperationSelection;",
+#[trace("TC-400", "FR-400-AC-4")]
+fn checked_terms_are_private_outside_the_provider() {
+    let directory = tempfile::tempdir().expect("probe directory");
+    for term in TERMS {
+        let literal = format!(
+            "pub fn f() {{ let _ = {} {{ {}: loop {{}} }}; }}\n",
+            term.path, term.field
+        );
+        assert_fails_with(directory.path(), &literal, "private field");
+        let named = format!("pub fn f(_: Option<{}>) {{}}\n", term.path);
+        let output = compile(directory.path(), &named);
+        assert!(
+            output.status.success(),
+            "the paired probe naming {} must compile: {}",
+            term.path,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert_fails_with(
+        directory.path(),
+        "pub fn f(node: &mut filament_checked::node::Node) { node.value_type = loop {}; }\n",
+        "private",
     );
 }

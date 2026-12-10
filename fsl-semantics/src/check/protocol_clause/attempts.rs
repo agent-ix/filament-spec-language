@@ -45,8 +45,8 @@ pub(super) fn bind_attempts(
     for (index, attempt_decl) in attempts.iter().enumerate() {
         let form = &protocol.attempts[index];
         let attempt_anchor = anchor_label(
-            attempt_decl.operation.declaring.clone(),
-            attempt_decl.operation.declaration.name(),
+            attempt_decl.operation.declaring().clone(),
+            attempt_decl.operation.declaration().name(),
         );
         let mut contracts = Vec::with_capacity(form.contracts.len());
         for entry in &form.contracts {
@@ -92,8 +92,8 @@ pub(super) fn bind_attempts(
             }
             let clause_anchor = match &clause.operation {
                 Some(clause_operation) => anchor_label(
-                    clause_operation.declaring.clone(),
-                    clause_operation.declaration.name(),
+                    clause_operation.declaring().clone(),
+                    clause_operation.declaration().name(),
                 ),
                 None => types
                     .object_type(clause.context.clone())

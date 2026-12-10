@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_semantics::source::ProtocolNodeId;
 use ix_trace_rs::implements;
 
 use super::identity::{DeliveryIdentity, MessageOccurrence, ProtocolTransition, ThreadPath};
@@ -898,9 +898,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     pub fn effect_reads_of_nodes(&self, nodes: &BTreeSet<ProtocolNodeId>) -> EffectReads {
         let is_effect = |node: &ProtocolNodeId| match (&self.package_program, self.protocol) {
             (Some(package), _) => package.is_effect(*node),
-            (None, Some(protocol)) => protocol.controls.controls.iter().any(|control| {
-                control.node == *node
-                    && control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect
+            (None, Some(protocol)) => protocol.controls().controls().iter().any(|control| {
+                control.node() == *node
+                    && control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect
             }),
             (None, None) => false,
         };

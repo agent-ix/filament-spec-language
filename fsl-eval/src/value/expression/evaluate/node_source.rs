@@ -2,11 +2,14 @@
 //! The checked nodes the S6a [`super::Machine`] walks (FR-390 "One admitted
 //! checked-term view"): one machine over any source of checked nodes.
 
+use filament_checked::node::CheckedChildren;
+use filament_checked::node::NodeChildIds;
+use filament_checked::node::NodeId;
 use filament_checked::node::{CheckedLiteral, CheckedNode as EvaluatorCheckedNode, NodeKind};
+use filament_checked::CheckedNode;
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::source::{CheckedChildren, CheckedNode, NodeChildIds, NodeId};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -141,59 +144,6 @@ pub(crate) struct Callee<'a, N> {
     pub(crate) body: N,
     /// The evaluation slot count.
     pub(crate) slots: usize,
-}
-
-impl<'a> NodeSource<'a> for CheckedNode<'a> {
-    type Child = NodeId;
-    type Literal = CheckedLiteral;
-    type Children = CheckedChildren<'a>;
-
-    fn kind(self) -> &'a NodeKind<NodeId> {
-        CheckedNode::kind(self)
-    }
-
-    fn literal(literal: &'a CheckedLiteral) -> &'a Value {
-        &literal.0
-    }
-
-    fn at(self, child: NodeId) -> Self {
-        CheckedNode::at(self, child)
-    }
-
-    fn value_type(self) -> &'a ValueType {
-        CheckedNode::value_type(self)
-    }
-
-    fn location(self) -> Option<&'a Location> {
-        Some(CheckedNode::location(self))
-    }
-
-    fn occurrence(self) -> Option<OccurrenceKey> {
-        None
-    }
-
-    #[implements("FR-107-AC-23")]
-    fn occurrence_ref(self) -> Option<&'a OccurrenceKey> {
-        None
-    }
-
-    #[implements("NFR-141-AC-6")]
-    fn children(self) -> Self::Children {
-        CheckedNode::children_iter(self)
-    }
-
-    #[implements("FR-107-AC-23")]
-    fn try_for_each_child<E>(self, child: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E> {
-        CheckedNode::try_for_each_child(self, child)
-    }
-
-    fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Callee<'a, Self>> {
-        graph?.function_state(function).map(|state| Callee {
-            name: state.name,
-            body: state.body,
-            slots: state.slots,
-        })
-    }
 }
 
 impl<'a> NodeSource<'a> for EvaluatorCheckedNode<'a> {

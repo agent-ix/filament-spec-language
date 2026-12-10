@@ -741,28 +741,30 @@ fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCha
         .into_value();
     let checked = spine::check(
         &parsed,
-        request.emit.package_name.clone(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        spine::UnitCheckOptions::new(
+            request.emit.package_name.clone(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .expect("the genuine case-arm unit checks")
     .into_value();
     let source = checked.package();
     let source_protocol = source.graph().protocol("Flow").expect("Flow");
     let full = source_protocol
-        .obligations
-        .compensations
+        .obligations()
+        .compensations()
         .iter()
-        .position(|template| template.name == "Full")
+        .position(|template| template.name() == "Full")
         .expect("Full");
     let source_slot = ProtocolSlot {
         node: source
             .graph()
             .protocol_node_keys("Flow")
             .expect("Flow's keys")
-            .compensations[&full]
+            .compensations()[&full]
             .clone(),
         member: "recovery.predicate".to_owned(),
         index: None,

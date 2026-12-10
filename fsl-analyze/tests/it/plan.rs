@@ -267,7 +267,7 @@ fn select_value_claim(
     let callable = graph.callable("Subject").expect("value function");
     let body = graph
         .semantic_graph()
-        .node(callable.identity)
+        .node(callable.identity().clone())
         .and_then(|node| node.function_body())
         .expect("Boolean body");
     let (key, origin, _) = graph
@@ -402,7 +402,7 @@ fn value_check_negotiates_value_validity_without_generation_inputs() {
     let items = negotiate.items.borrow();
     assert_eq!(
         items[0].kind,
-        fsl_semantics::check::Capability::ValueValidity
+        filament_checked::model::capability::Capability::ValueValidity
     );
     assert_eq!(outcome.dispositions[0].1.status, PlanStatus::Unsupported);
     assert_eq!(outcome.dispositions[0].1.evidence, None);
@@ -1026,7 +1026,7 @@ fn contract_method_negotiates_an_operation_contract_item() {
     let items = negotiate.items.borrow();
     assert_eq!(
         items[0].kind,
-        fsl_semantics::check::Capability::OperationContract
+        filament_checked::model::capability::Capability::OperationContract
     );
     assert_eq!(
         items[0].options.max_cases.map(std::num::NonZeroU64::get),
@@ -1062,7 +1062,7 @@ fn probability_methods_keep_their_evidence_and_only_statistical_consumes_seed() 
         &[],
     );
     plan.package = world.package.graph().package_name().into();
-    let claim = world.package.graph().probabilistic_model().claims()[0]
+    let claim = world.package.graph().probabilistic_facts().claims()[0]
         .occurrence()
         .expect("claim occurrence");
     for (node, evidence) in plan.nodes.iter_mut().zip(["exact", "statistical"]) {
@@ -1118,7 +1118,7 @@ fn probability_methods_keep_their_evidence_and_only_statistical_consumes_seed() 
     ] {
         assert_eq!(
             item.kind,
-            fsl_semantics::check::Capability::ProbabilisticSatisfaction
+            filament_checked::model::capability::Capability::ProbabilisticSatisfaction
         );
         let Some(fsl_analyze::analyze::ItemForm::Probabilistic(form)) = &item.form else {
             panic!("probabilistic item");

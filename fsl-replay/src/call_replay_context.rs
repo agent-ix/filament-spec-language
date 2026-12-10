@@ -605,7 +605,7 @@ mod tests {
             callable_parameter_keys(checked.package(), &callable).expect("a function node");
         (
             OccurrenceKey::new(
-                callable.identity.clone(),
+                callable.identity().clone(),
                 Origin::new(Role::new("declaration"), 0),
             ),
             parameters,
@@ -646,7 +646,7 @@ mod tests {
             .expect("a function node");
         (
             OccurrenceKey::new(
-                callable.identity.clone(),
+                callable.identity().clone(),
                 Origin::new(Role::new("declaration"), 0),
             ),
             parameters,

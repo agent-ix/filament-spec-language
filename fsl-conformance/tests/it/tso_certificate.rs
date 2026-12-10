@@ -29,7 +29,7 @@ use fsl_replay::{
     ProtocolCertificateRequest, TemporalCertificateCheck,
 };
 use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::check::{PackageDeclarations, Reward, RewardEvaluationFailure, RewardEvaluator};
+use fsl_semantics::check::{PackageDeclarations, RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
@@ -73,7 +73,7 @@ impl RewardEvaluator for ZeroReward {
     fn evaluate(
         &self,
         _graph: &fsl_semantics::CheckedGraph,
-        _reward: &Reward,
+        _reward: &filament_checked::model::probabilistic::CheckedReward,
         _arguments: Vec<Value>,
         _meter: &mut Meter,
     ) -> Result<Value, RewardEvaluationFailure> {
@@ -385,7 +385,7 @@ fn selection() -> [MemorySelection; 1] {
     }]
 }
 
-fn clause(package: &CheckedPackage) -> &fsl_semantics::check::CheckedTemporalClause {
+fn clause(package: &CheckedPackage) -> &filament_checked::model::temporal::CheckedTemporalClause {
     package.graph().temporal_clauses()[0].clause()
 }
 

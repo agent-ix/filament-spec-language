@@ -39,7 +39,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         .expect("reproduced evidence")
         .evidence();
     let limits = world.request("False", ModelCheckLimits::default()).limits;
-    world.on_both_routes(|route, subject, claims| {
+    world.on_both_routes(|route, subject, claims, _facts| {
         let foreign_item = crate::probability_subject_api::route_item(world.claim("False"));
         let mut foreign_witness = witness.clone();
         foreign_witness.item = foreign_item.clone();
@@ -79,7 +79,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
             "{route}: the work-scoped on-each replay refuses another list"
         );
         assert!(
-            claims.iter().any(|claim| claim.name == "False"),
+            claims.iter().any(|claim| claim.name() == "False"),
             "{route}: the horizon-zero claim is projected"
         );
         let item = crate::probability_subject_api::route_item(world.claim("False"));
@@ -174,9 +174,9 @@ fn an_undefined_path_replays_through_the_subject_on_both_routes() {
     let world = World::new(&prob_world::coin(claims));
     let witness = super::undefined_evidence(&world, "Open");
     let limits = world.request("Open", ModelCheckLimits::default()).limits;
-    world.on_both_routes(|route, subject, claims| {
+    world.on_both_routes(|route, subject, claims, _facts| {
         assert!(
-            claims.iter().any(|claim| claim.name == "Open"),
+            claims.iter().any(|claim| claim.name() == "Open"),
             "{route}: the bounded claim is projected"
         );
         let mut routed = witness.clone();
@@ -241,9 +241,9 @@ fn an_exact_eventuality_refutation_replays_through_the_subject_on_both_routes() 
     let limits = world
         .request("TooLikely", ModelCheckLimits::default())
         .limits;
-    world.on_both_routes(|route, subject, claims| {
+    world.on_both_routes(|route, subject, claims, _facts| {
         assert!(
-            claims.iter().any(|claim| claim.name == "TooLikely"),
+            claims.iter().any(|claim| claim.name() == "TooLikely"),
             "{route}: the package route reads an exact eventuality claim"
         );
         let Ok(ProbabilityWitnessReplay::Reproduced(token)) =

@@ -12,6 +12,7 @@
 //! The process providers (`Engine::hybrid_process`) run as a real child process
 //! and are tested in `tools/fsl-hybrid-test-provider`.
 
+use fsl_semantics::check::capability_wire;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

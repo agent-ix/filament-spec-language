@@ -124,7 +124,7 @@ pub fn replay_finite_hyper_refutation(
         .graph()
         .finite_hyper_expression(clause.name())
         .ok_or_else(|| invalid("finite claim expression is absent"))?;
-    let parameters = expression.parameters();
+    let parameters = expression.term().parameters();
     let depth = clause.quantifiers().len();
     let width = parameters
         .len()

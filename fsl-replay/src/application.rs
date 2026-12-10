@@ -7,6 +7,7 @@ use filament_checked::node::NodeKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use filament_checked::CheckedNode;
 use filament_eval::{
     Admission, BodyFactory, CallFailure, Evaluation, Progress, Registry, Session, SessionLimits,
     Signature,
@@ -20,7 +21,7 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::PackageClosure;
 use fsl_package::{CheckedPackage, EmittedPackage};
-use fsl_semantics::check::{CheckedExpression, CheckedNode};
+use fsl_semantics::check::ExpressionRecord;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -166,7 +167,7 @@ pub enum ClosureOwnerRefusal {
     OwnUnit,
 }
 
-type Adapter = PackageClosure<Arc<CheckedPackage>, Arc<CheckedExpression>>;
+type Adapter = PackageClosure<Arc<CheckedPackage>, Arc<ExpressionRecord>>;
 
 /// The emitted package for one checked closure acquisition, its admitted
 /// tables, and its retained checked closure.
@@ -301,11 +302,11 @@ impl CheckedClosureHandle {
                         key,
                         signature: Signature::new(
                             function
-                                .parameters
+                                .parameters()
                                 .iter()
                                 .map(|(_, ty)| ty.clone())
                                 .collect::<Vec<_>>(),
-                            function.result.clone(),
+                            function.result().clone(),
                         ),
                         acquisition: Arc::clone(&self.acquisition),
                     });
@@ -363,10 +364,11 @@ impl CheckedClosureHandle {
                 Err(NominalDeclarationRefusal::WrongKind)
             };
         };
-        let fsl_semantics::check::CheckedTypeNode::Composite {
+        let filament_checked::model::type_node::CheckedTypeNode::Composite {
             node: checked_node,
             declaration: key,
             form,
+            ..
         } = checked
         else {
             return Err(NominalDeclarationRefusal::WrongKind);
@@ -488,7 +490,7 @@ impl CheckedClosureHandle {
         let Some(caller_function) = graph.function_by_identity(caller.key.clone()) else {
             return Err(NestedCallSiteRefusal::Unreachable);
         };
-        if !body_holds_call_at(caller_function.body, site) {
+        if !body_holds_call_at(caller_function.body(), site) {
             return Err(NestedCallSiteRefusal::Unreachable);
         }
         Ok(NestedCallSite {
@@ -563,13 +565,14 @@ fn reachable_composites(
                 let checked = graph
                     .checked_type_nodes()
                     .find(|type_node| {
-                        matches!(type_node, fsl_semantics::check::CheckedTypeNode::Composite { declaration, .. } if declaration == key)
+                        matches!(type_node, filament_checked::model::type_node::CheckedTypeNode::Composite { declaration, .. } if declaration == key)
                     })
                     .ok_or(())?;
-                let fsl_semantics::check::CheckedTypeNode::Composite {
+                let filament_checked::model::type_node::CheckedTypeNode::Composite {
                     node,
                     declaration,
                     form,
+                    ..
                 } = checked
                 else {
                     return Err(());
@@ -629,16 +632,21 @@ fn reachable_composites(
 }
 
 fn nominal_declaration_form(
-    form: fsl_semantics::check::CompositeForm,
+    form: filament_checked::model::type_node::CompositeForm,
     shape: &CompositeShape,
 ) -> Result<NominalDeclarationForm, NominalDeclarationRefusal> {
-    if fsl_semantics::check::CompositeForm::from(shape) != form {
+    let shape_form = match shape {
+        CompositeShape::Record(_) => filament_checked::model::type_node::CompositeForm::Record,
+        CompositeShape::Tuple(_) => filament_checked::model::type_node::CompositeForm::Tuple,
+        CompositeShape::Union(_) => filament_checked::model::type_node::CompositeForm::Union,
+    };
+    if shape_form != form {
         return Err(NominalDeclarationRefusal::Inconsistent);
     }
     Ok(match form {
-        fsl_semantics::check::CompositeForm::Record => NominalDeclarationForm::Record,
-        fsl_semantics::check::CompositeForm::Tuple => NominalDeclarationForm::Tuple,
-        fsl_semantics::check::CompositeForm::Union => NominalDeclarationForm::Union,
+        filament_checked::model::type_node::CompositeForm::Record => NominalDeclarationForm::Record,
+        filament_checked::model::type_node::CompositeForm::Tuple => NominalDeclarationForm::Tuple,
+        filament_checked::model::type_node::CompositeForm::Union => NominalDeclarationForm::Union,
     })
 }
 
@@ -1673,7 +1681,7 @@ mod tests {
             .graph()
             .function_by_identity(selection.key().clone())
             .expect("own checked function")
-            .body
+            .body()
             .location()
             .clone();
         let (imported_id, imported_package) = handle
@@ -1689,7 +1697,7 @@ mod tests {
             .graph()
             .function_by_identity(imported.key().clone())
             .expect("imported checked function")
-            .body
+            .body()
             .location()
             .clone();
         assert_ne!(own_location, imported_location);
@@ -2033,7 +2041,7 @@ mod tests {
                 .graph()
                 .function_by_identity(callable.key().clone())
                 .expect("checked caller")
-                .body,
+                .body(),
         ];
         let mut locations = Vec::new();
         while let Some(node) = pending.pop() {
@@ -2182,7 +2190,7 @@ mod tests {
             .graph()
             .function_by_identity(twice.key().clone())
             .expect("twice")
-            .body
+            .body()
             .location()
             .clone();
         assert!(sites.iter().all(|(_, site)| site.location() != &root));
@@ -2407,9 +2415,10 @@ mod tests {
         let pair = graph
             .checked_type_nodes()
             .find_map(|type_node| match type_node {
-                fsl_semantics::check::CheckedTypeNode::Composite { declaration, .. } => {
-                    Some(declaration.clone())
-                }
+                filament_checked::model::type_node::CheckedTypeNode::Composite {
+                    declaration,
+                    ..
+                } => Some(declaration.clone()),
                 _ => None,
             })
             .expect("the Pair composite declaration");
@@ -2911,21 +2920,21 @@ mod tests {
     fn nominal_declaration_rejects_inconsistent_checked_form() {
         assert_eq!(
             nominal_declaration_form(
-                fsl_semantics::check::CompositeForm::Union,
+                filament_checked::model::type_node::CompositeForm::Union,
                 &CompositeShape::Record(vec![]),
             ),
             Err(NominalDeclarationRefusal::Inconsistent)
         );
         assert_eq!(
             nominal_declaration_form(
-                fsl_semantics::check::CompositeForm::Record,
+                filament_checked::model::type_node::CompositeForm::Record,
                 &CompositeShape::Tuple(vec![]),
             ),
             Err(NominalDeclarationRefusal::Inconsistent)
         );
         assert_eq!(
             nominal_declaration_form(
-                fsl_semantics::check::CompositeForm::Tuple,
+                filament_checked::model::type_node::CompositeForm::Tuple,
                 &CompositeShape::Union(vec![]),
             ),
             Err(NominalDeclarationRefusal::Inconsistent)

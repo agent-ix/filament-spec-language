@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -20,7 +21,6 @@ use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{any_affects, independent, ExpansionStop, Footprint, Location};
 use fsl_semantics::check::footprint::SymbolicLocation;
-use fsl_semantics::check::FormulaNodeId;
 
 use super::check::ModelCheckRefusal;
 use super::liveness::LivenessRefusal;

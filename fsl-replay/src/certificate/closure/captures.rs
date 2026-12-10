@@ -2,9 +2,9 @@
 //! Re-derive capture-bearing closure states from the checker's own clause.
 
 use super::*;
+use filament_checked::model::temporal::Activation;
 use filament_exact::{RankedNode, RankedSegment, Value, ValueType};
 use fsl_eval::automaton::{CaptureBound, CaptureVector, CapturedLane};
-use fsl_semantics::check::Activation;
 use fsl_semantics::model::object_environment::StepPosition;
 
 pub(super) fn keyable(ty: &ValueType) -> bool {
@@ -65,7 +65,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             return Err(fault("a-capture-monitor-has-a-clause").into());
         };
         let binding = binding.ok_or_else(|| fault("a-capture-monitor-has-a-binding"))?;
-        let evaluator = clause.evaluator_view();
+        let evaluator = clause;
         let by_kind = self.subject_kind == SubjectKind::Protocol;
         let automaton = if matches!(clause.activation(), Activation::Each { guarded: false }) {
             super::super::automaton::translate_per_activation(

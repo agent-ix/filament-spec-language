@@ -2,6 +2,7 @@
 //! FR-283: aggregate names come from actual caller regions or checked components.
 
 use crate::shared_world::ModelDocuments;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
@@ -17,7 +18,6 @@ use fsl_replay::spine::{
     self, ClauseDisposition, DependencyInput, ParseRequest, SpineLimits,
     StateClauseExecutionPoints, TemporalVerdict, TraceInput,
 };
-use fsl_semantics::check::FormulaNodeId;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
@@ -130,10 +130,11 @@ fn authored_uses(
     spellings: &[&str],
 ) -> Vec<(usize, spine::RenderedClauseAtom)> {
     let graph = compiled.unit.package().graph();
-    let node = graph
+    let (node, facts) = graph
         .temporal_clauses()
         .iter()
-        .find(|node| node.clause().name() == "Window")
+        .zip(graph.temporal_clause_facts())
+        .find(|(node, _)| node.clause().name() == "Window")
         .expect("Window is checked");
     let atoms = node
         .clause()
@@ -143,7 +144,8 @@ fn authored_uses(
         .collect::<Vec<_>>();
     assert_eq!(atoms.len(), expected_uses, "actual formula uses");
     let key = node
-        .formula_node_key(FormulaNodeId::from_arena_index(atoms[0]))
+        .formula_nodes()
+        .get(atoms[0])
         .expect("the atom has an actual checked key");
     let source = &compiled.sources[0];
     let mut expected = std::collections::BTreeMap::new();
@@ -186,12 +188,11 @@ fn authored_uses(
         .map(|atom| {
             let id = FormulaNodeId::from_arena_index(atom);
             assert_eq!(
-                node.formula_node_key(id),
+                node.formula_nodes().get(atom),
                 Some(key),
                 "checked aggregate identity is shared"
             );
-            let span = node
-                .clause()
+            let span = facts
                 .formula_span(id)
                 .expect("the original formula capture");
             let oracle = expected
@@ -404,13 +405,12 @@ fn duration_case() -> (ModelDocuments, Compiled) {
             timestamp_unit: "ix://example/config-version/unit/ms".into(),
         },
     );
-    let node = compiled
-        .unit
-        .package()
-        .graph()
+    let graph = compiled.unit.package().graph();
+    let (node, facts) = graph
         .temporal_clauses()
         .iter()
-        .find(|node| node.clause().name() == "Window")
+        .zip(graph.temporal_clause_facts())
+        .find(|(node, _)| node.clause().name() == "Window")
         .expect("the duration declaration is checked");
     let (earlier, span) = node
         .clause()
@@ -419,11 +419,13 @@ fn duration_case() -> (ModelDocuments, Compiled) {
         .iter()
         .enumerate()
         .find_map(|(index, node)| match node {
-            fsl_semantics::check::FormulaNode::Holds { span } => Some((index, span)),
+            filament_checked::model::temporal::FormulaNode::Holds => {
+                facts.atom_span(index).map(|span| (index, span))
+            }
             _ => None,
         })
         .expect("the unrelated, true holds leaf survives checking");
-    assert_eq!(compiled.sources[0].slice(*span), Some("holds(e.w = 1)"));
+    assert_eq!(compiled.sources[0].slice(span), Some("holds(e.w = 1)"));
     assert!(
         node.clause()
             .aggregates()

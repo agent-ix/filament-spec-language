@@ -20,20 +20,20 @@ use super::super::{generated_location, type_declaration, Lowering, SemanticGraph
 use super::*;
 use crate::check::checked_dispatch::{checked_dispatch_operation, DispatchRoot, OperationClauses};
 use crate::check::family::fixtures::{empty_scope, fixture_source};
-use crate::check::family::{OccurrenceMap, OccurrenceRole};
-use crate::check::{CheckCause, FslCheckedGraph, PackageDeclarations, Scope};
+use crate::check::family::{DeclarationOccurrences, OccurrenceRole};
+use crate::check::{CheckCause, SourceCheckedGraph, PackageDeclarations, Scope};
 use crate::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use crate::model::dispatch::GeneralizationClosure;
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, EnumRecord, FieldMemberRecord, Multiplicity,
-    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
-    OperationParameterRecord, OperationResult, PersistenceInterfaceRecord, RecordValueTypeRecord,
-    RelationshipDirection, RelationshipEnd, RelationshipRecord, SequenceTypeRecord,
-    StateMachineRecord, StateMachineStateRecord, StateMachineTransitionRecord, ValueTypeRef,
-    VariantRecord,
+    NativeValueType, ObjectTypeRecord, OperationMemberRecord, OperationParameterRecord,
+    OperationResult, PersistenceInterfaceRecord, RecordValueTypeRecord, RelationshipDirection,
+    RelationshipEnd, RelationshipRecord, SequenceTypeRecord, StateMachineRecord,
+    StateMachineStateRecord, StateMachineTransitionRecord, ValueTypeRef, VariantRecord,
 };
 use crate::model::normalize::{normalize, NormalizeOutcome};
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
@@ -334,7 +334,7 @@ fn function(
     )
 }
 
-fn check(acme: &Acme, functions: Vec<FunctionDeclaration>) -> FslCheckedGraph {
+fn check(acme: &Acme, functions: Vec<FunctionDeclaration>) -> SourceCheckedGraph {
     PackageDeclarations {
         types: types(acme),
         models: vec![acme.model.clone()],
@@ -450,7 +450,7 @@ fn dispatch_with(acme: &Acme, root: &str, clauses: &OperationClauses) -> Package
     declarations
 }
 
-fn check_declarations(declarations: PackageDeclarations) -> FslCheckedGraph {
+fn check_declarations(declarations: PackageDeclarations) -> SourceCheckedGraph {
     declarations
         .check(
             CheckMode::Linked,
@@ -475,7 +475,7 @@ fn lower_with_occurrences<T>(
     models: &[AdmittedModel],
     units: filament_semantic_value::quantity::UnitTable,
     build: impl FnOnce(&mut Lowering<'_>) -> T,
-) -> (T, SemanticGraph, OccurrenceMap<Location>) {
+) -> (T, SemanticGraph, DeclarationOccurrences<Location>) {
     let scope = empty_scope();
     lower_in_scope(&scope, models, units, build)
 }
@@ -487,8 +487,8 @@ fn lower_in_scope<T>(
     models: &[AdmittedModel],
     units: filament_semantic_value::quantity::UnitTable,
     build: impl FnOnce(&mut Lowering<'_>) -> T,
-) -> (T, SemanticGraph, OccurrenceMap<Location>) {
-    let mut occurrences = OccurrenceMap::default();
+) -> (T, SemanticGraph, DeclarationOccurrences<Location>) {
+    let mut occurrences = DeclarationOccurrences::default();
     let owner = crate::check::SourceOwner::from(&fixture_source());
     let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
     let mut lowering = Lowering::new_with_source_owners(

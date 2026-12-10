@@ -97,6 +97,12 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_checked::model::state_graph::{CheckedStatePredicateView, StateGraphFormView};
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::TimedPropertyForm;
 use filament_exact::{Cancel, Integer, Meter, Rational, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -113,10 +119,6 @@ use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::{CheckedPackage, EmitRefusal, EmittedPackage};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
-use fsl_semantics::check::{
-    CheckedRefinement, CheckedStateGraphClaim, ClockOp, FormulaNodeId, StateGraphForm,
-    TemporalProfile, TimedPropertyForm,
-};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
@@ -618,7 +620,7 @@ pub enum CertifiedItem<'a> {
     /// subject is `simulation` and whose concrete model is `model`.
     Refinement {
         /// The checked refinement.
-        refinement: &'a CheckedRefinement,
+        refinement: crate::refinement::SourceRefinement<'a>,
         /// The package holding the abstract model.
         abstract_package: &'a CheckedPackage,
         /// The abstract model's initial states.
@@ -634,7 +636,7 @@ pub enum CertifiedItem<'a> {
     /// FSpec FR-418's schedulability claim, decided on the task product.
     Schedulability {
         /// The checked claim.
-        claim: &'a fsl_semantics::check::CheckedScheduleClaim,
+        claim: &'a filament_checked::model::task::CheckedScheduleClaim,
     },
 }
 
@@ -968,7 +970,7 @@ fn subject_refusal<O>(refusal: SubjectRefusal) -> ZoneCertificateRefusal<O> {
 /// A refinement form's check (FR-245 "Refinement form"): `check_step` in
 /// place of the claim automaton, over the positions the part lists.
 struct Refined<'c, 'a> {
-    refinement: &'c CheckedRefinement,
+    refinement: crate::refinement::SourceRefinement<'c>,
     abstract_system: &'c ModelSystem<'a>,
     part: &'c RefinementPart,
 }
@@ -1025,6 +1027,11 @@ pub fn check_zone_certificate_accounted<O: Clone + Eq + ZoneObligation>(
     Ok((verdict, quotient))
 }
 
+/// The identity of state-graph claim `claim` over a package subject.
+///
+/// No declaration span is compared: only the package route reaches this, the
+/// provider claim record holds no span and there is no checked source graph
+/// to ask, and the admitted package's span is the one `own` is rebuilt from.
 fn package_state_graph_identity(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     claim: &CheckedStateGraphClaim,
@@ -1041,7 +1048,7 @@ fn package_state_graph_identity(
     let Some(form) = input.evaluator.package_state_graph_form(root.occurrence()) else {
         return ItemIdentity::Other;
     };
-    let Ok(own) = CheckedStateGraphClaim::of_package_form(
+    let Ok((own, _)) = fsl_semantics::source::package_state_graph_claim(
         form,
         input.types,
         filament_semantic_value::checking::CheckingLimits::default().nodes(),
@@ -1049,31 +1056,31 @@ fn package_state_graph_identity(
         return ItemIdentity::Other;
     };
     let same_predicate =
-        |left: &fsl_semantics::check::CheckedStatePredicate,
-         right: &fsl_semantics::check::CheckedStatePredicate| {
-            match (left, right) {
+        |left: &filament_checked::model::state_graph::CheckedStatePredicate,
+         right: &filament_checked::model::state_graph::CheckedStatePredicate| {
+            match (left.view(), right.view()) {
                 (
-                    fsl_semantics::check::CheckedStatePredicate::ConstantTrue,
-                    fsl_semantics::check::CheckedStatePredicate::ConstantTrue,
+                    CheckedStatePredicateView::ConstantTrue,
+                    CheckedStatePredicateView::ConstantTrue,
                 ) => true,
                 (
-                    fsl_semantics::check::CheckedStatePredicate::Package(left),
-                    fsl_semantics::check::CheckedStatePredicate::Package(right),
+                    CheckedStatePredicateView::Package(left),
+                    CheckedStatePredicateView::Package(right),
                 ) => left == right,
                 _ => false,
             }
         };
-    let (own_from, own_target) = own.node_predicates();
-    let (from, target) = claim.node_predicates();
+    let (own_from, own_target) = fsl_semantics::source::node_predicates(own.form());
+    let (from, target) = fsl_semantics::source::node_predicates(claim.form());
     let same_from = match (own_from, from) {
         (None, None) => true,
         (Some(left), Some(right)) => same_predicate(left, right),
         _ => false,
     };
     if own.name() != claim.name()
-        || own.span() != claim.span()
         || own.over() != claim.over()
-        || std::mem::discriminant(own.form()) != std::mem::discriminant(claim.form())
+        || std::mem::discriminant(&own.form().view())
+            != std::mem::discriminant(&claim.form().view())
         || !same_from
         || !same_predicate(own_target, target)
     {
@@ -1183,12 +1190,17 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 abstract_package,
                 abstract_initial,
             } => {
-                let occurrence = refinement.requirement_occurrence().ok_or_else(absent)?;
-                let refinement = package
-                    .graph()
+                let graph = package.graph();
+                let occurrence = refinement
+                    .facts()
+                    .requirement_occurrence()
+                    .ok_or_else(absent)?;
+                let refinement = graph
                     .refinements()
                     .iter()
-                    .find(|own| own.requirement_occurrence() == Some(occurrence))
+                    .zip(graph.refinement_facts())
+                    .find(|(_, own)| own.requirement_occurrence() == Some(occurrence))
+                    .map(|(own, facts)| crate::refinement::SourceRefinement::new(own, facts))
                     .ok_or_else(absent)?;
                 CertifiedItem::Refinement {
                     refinement,
@@ -1210,7 +1222,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                     .task_sets()
                     .claims()
                     .iter()
-                    .find(|own| own.name == claim.name && own.occurrence() == claim.occurrence())
+                    .find(|own| {
+                        own.name() == claim.name()
+                            && fsl_semantics::source::schedule_claim_occurrence(own)
+                                == fsl_semantics::source::schedule_claim_occurrence(claim)
+                    })
                     .ok_or_else(absent)?;
                 CertifiedItem::Schedulability { claim }
             }
@@ -1241,6 +1257,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 abstract_initial,
                 ..
             } => refinement
+                .facts()
                 .requirement_occurrence()
                 .map_or(ItemIdentity::Other, |occurrence| ItemIdentity::Refinement {
                     occurrence: occurrence.clone(),
@@ -1259,8 +1276,12 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 .task_sets()
                 .claims()
                 .iter()
-                .find(|own| own.name == claim.name && own.occurrence() == claim.occurrence())
-                .and_then(|own| own.occurrence())
+                .find(|own| {
+                    own.name() == claim.name()
+                        && fsl_semantics::source::schedule_claim_occurrence(own)
+                            == fsl_semantics::source::schedule_claim_occurrence(claim)
+                })
+                .and_then(fsl_semantics::source::schedule_claim_occurrence)
                 .map_or(ItemIdentity::Other, ItemIdentity::Schedulability),
         }
     } else if let CertifiedItem::Clause { claim } = &request.item {
@@ -1335,7 +1356,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 }
             }
             opened = open_systems(
-                refinement,
+                &refinement,
                 &simulation,
                 abstract_package,
                 abstract_initial.to_vec(),
@@ -1413,7 +1434,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 .as_ref()
                 .ok_or(ZoneCertificateRefusal::UnsupportedItem)?
                 as &dyn ModelLetters;
-            let evaluator_clause = clause.evaluator_view();
+            let evaluator_clause = clause;
             if !matches!(
                 clause.profile(),
                 TemporalProfile::InfiniteTrace | TemporalProfile::Timed
@@ -2198,12 +2219,12 @@ impl<O> Checker<'_, '_, O> {
         let nodes = certificate.nodes.len();
         let graph_part_ok = match (&self.state_graph, &certificate.state_graph) {
             (Some(state_graph), Some(part)) => {
-                let expected_form = match state_graph.claim.form() {
-                    StateGraphForm::Possible { .. } => StateGraphCertificateForm::Possible,
-                    StateGraphForm::AlwaysPossible { .. } => {
+                let expected_form = match state_graph.claim.form().view() {
+                    StateGraphFormView::Possible { .. } => StateGraphCertificateForm::Possible,
+                    StateGraphFormView::AlwaysPossible { .. } => {
                         StateGraphCertificateForm::AlwaysPossible
                     }
-                    StateGraphForm::UniquePath { .. } => StateGraphCertificateForm::UniquePath,
+                    StateGraphFormView::UniquePath { .. } => StateGraphCertificateForm::UniquePath,
                 };
                 part.form == expected_form
                     && (part.form == StateGraphCertificateForm::AlwaysPossible
@@ -2212,8 +2233,8 @@ impl<O> Checker<'_, '_, O> {
                     && part.ef_nodes.windows(2).all(|pair| pair[0] < pair[1])
             }
             (Some(state_graph), None) => matches!(
-                state_graph.claim.form(),
-                StateGraphForm::Possible { .. } | StateGraphForm::UniquePath { .. }
+                state_graph.claim.form().view(),
+                StateGraphFormView::Possible { .. } | StateGraphFormView::UniquePath { .. }
             ),
             (None, None) => true,
             (None, Some(_)) => false,
@@ -2603,7 +2624,7 @@ impl<O> Checker<'_, '_, O> {
             let state = start.discrete().clone();
             let state_key = self.state_key(&state)?;
             let verdict = check_initial(
-                refinement,
+                &refinement,
                 self.timed.system(),
                 abstract_system,
                 index,
@@ -2911,7 +2932,7 @@ impl<O> Checker<'_, '_, O> {
             return unchanged(zone);
         };
         let verdict = check_step(
-            refinement,
+            &refinement,
             self.timed.system(),
             abstract_system,
             &pre,
@@ -3394,7 +3415,7 @@ impl<O> Checker<'_, '_, O> {
                 return Ok(());
             };
             let verdict = check_step(
-                refinement,
+                &refinement,
                 self.timed.system(),
                 abstract_system,
                 &pre,
@@ -4400,7 +4421,7 @@ impl<O> Checker<'_, '_, O> {
 
     fn predicate_values(
         &self,
-        predicate: &fsl_semantics::check::CheckedStatePredicate,
+        predicate: &filament_checked::model::state_graph::CheckedStatePredicate,
         role: fsl_semantics::check::PredicateRole,
         over: Option<&filament_exact::ObjectReference>,
     ) -> Step<Vec<bool>, O> {

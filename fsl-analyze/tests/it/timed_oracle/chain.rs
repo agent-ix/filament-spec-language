@@ -126,17 +126,12 @@ fn chain_document(
     edit: impl FnOnce(&mut ProbabilityCertificateDocument),
 ) -> (ObligationIdentity, Vec<u8>) {
     let system = world.system();
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Late")
-        .expect("the claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "Late");
     let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let route = world
         .checker()
-        .timed_certificate_route(claim, limits(), &Cancel::new())
+        .timed_certificate_route(claim.claim(), limits(), &Cancel::new())
         .expect("the table admits the claim");
     let mut document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
@@ -425,17 +420,12 @@ fn a_foreign_claim_list_is_refused_by_both_chain_entries() {
 fn a_chain_document_is_not_a_value_certificate() {
     let world = models::retry_loop(&claim("<= 3.9 ms"));
     let system = world.system();
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Late")
-        .expect("the claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "Late");
     let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let route = world
         .checker()
-        .timed_certificate_route(claim, limits(), &Cancel::new())
+        .timed_certificate_route(claim.claim(), limits(), &Cancel::new())
         .expect("admitted");
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
@@ -718,12 +708,7 @@ fn settled_under(bound: &str, limits: ExactProbLimits) -> TerminalValue {
             simulation: world.request(),
             proof_bounds: Vec::new(),
         },
-        claim: world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Late")
-            .expect("the claim checks"),
+        claim: crate::claims::claim_ref(world.package.graph(), "Late"),
         limits,
     };
     let engines = Engines::fsl().expect("the linked engines are admitted");

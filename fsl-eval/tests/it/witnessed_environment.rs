@@ -287,15 +287,15 @@ fn admit(package: &CheckedPackage, post: [i64; 7]) -> AdmittedObservations {
     let invocations = BTreeMap::from([(invocation.clone(), invocation_bytes)]);
     let checked = package.graph().state_clause("Ticked").expect("the clause");
     let facts = ClauseFacts {
-        identity: checked.identity(),
+        identity: checked.identity().clone(),
         kind: checked.kind(),
-        context: checked.context(),
+        context: checked.context().clone(),
         operation: checked.operation().map(|operation| OperationFacts {
-            declaring: operation.declaring.clone(),
-            declaration: operation.declaration.clone(),
+            declaring: operation.declaring().clone(),
+            declaration: operation.declaration().clone(),
         }),
         operations: Default::default(),
-        named_populations: checked.named_reads(),
+        named_populations: fsl_semantics::source::state_clause_named_reads(checked),
     };
     admit_observations(
         package.graph().model_selections(),

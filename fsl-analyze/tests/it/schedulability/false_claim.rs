@@ -2,9 +2,10 @@
 //! FR-1051-AC-16, route R-45 (closed form): evidence forged for a set that is
 //! not schedulable is not reproduced by the recomputation.
 
+use filament_checked::model::task::SchedulingPolicy;
 use fsl_replay::{
     ClosedFormCheck, ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome, JobIterates,
-    SchedulingPolicy, TaskSet,
+    TaskSet,
 };
 use ix_trace_rs::trace;
 

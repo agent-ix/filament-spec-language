@@ -4,6 +4,12 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_checked::model::state_graph::CheckedStatePredicate;
+use filament_checked::model::state_graph::StateGraphFormView;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::ObjectReference;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
@@ -14,10 +20,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, TransitionSystem};
 use fsl_route::deadlock::ObligationKind;
-use fsl_semantics::check::{
-    CheckedHyperClause, CheckedStateGraphClaim, CheckedStatePredicate, HyperForm, PredicateRole,
-    StateGraphForm, TemporalProfile,
-};
+use fsl_semantics::check::PredicateRole;
 
 use crate::bounds::ReplayLimits;
 use crate::certificate::zone_certificate::{
@@ -133,7 +136,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         .graph()
         .hyper_clauses()
         .iter()
-        .find(|clause| clause.assembled_occurrence() == Some(envelope.occurrence_key()));
+        .find(|clause| clause.occurrence() == Some(envelope.occurrence_key()));
     if claim.is_some() == hyper_clause.is_some() {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "claim_identity",
@@ -212,7 +215,12 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         (claim, subject.timed.as_ref(), timed.as_ref())
     {
         if reading.digital {
-            admit_digital_state_graph(timed, claim)?;
+            let span = package
+                .graph()
+                .state_graph_claim_facts_of(claim)
+                .ok_or_else(|| fault("state-graph-claim-facts"))?
+                .span();
+            admit_digital_state_graph(timed, claim, span)?;
         }
     }
     let evidence = match (claim, hyper_clause) {
@@ -425,7 +433,13 @@ pub fn replay_model_graph_from_package(
     };
     if let (Some(reading), Some(timed)) = (subject.timed.as_ref(), timed.as_ref()) {
         if reading.digital {
-            admit_digital_state_graph(timed, &claim)?;
+            let span = bare
+                .state_graph_claim_form(envelope.occurrence_key())
+                .map_err(|_| ReplayRefusal::ModelGraphMismatch {
+                    member: "claim_identity",
+                })?
+                .span;
+            admit_digital_state_graph(timed, &claim, span)?;
         }
     }
     let evidence = read_graph_evidence(
@@ -599,13 +613,16 @@ fn state_graph_subject<'a, 'p>(
     EvidenceSubject {
         system,
         form: EvidenceForm::StateGraph {
-            unique_path: matches!(claim.form(), StateGraphForm::UniquePath { .. }),
-            always_possible: matches!(claim.form(), StateGraphForm::AlwaysPossible { .. }),
+            unique_path: matches!(claim.form().view(), StateGraphFormView::UniquePath { .. }),
+            always_possible: matches!(
+                claim.form().view(),
+                StateGraphFormView::AlwaysPossible { .. }
+            ),
         },
         claim: occurrence,
         parameters: claim
             .over()
-            .map(|over| (over.name.as_str(), over.object.clone()))
+            .map(|over| (over.name(), over.object().clone()))
             .into_iter()
             .collect(),
         timed,
@@ -623,7 +640,7 @@ fn single_existential_subject<'a, 'p>(
     timed: bool,
     occurrences: OccurrenceTable<'a>,
 ) -> Result<EvidenceSubject<'a, 'p>, ReplayRefusal> {
-    if clause.form() != Some(&HyperForm::SingleExistential) {
+    if clause.form() != Some(HyperForm::SingleExistential) {
         return Err(refused(ModelTraceRefusal::HyperShape {
             reason: "names a hyper clause that is not HP-5",
         }));
@@ -637,7 +654,7 @@ fn single_existential_subject<'a, 'p>(
         parameters: clause
             .parameters()
             .iter()
-            .map(|parameter| (parameter.name.as_str(), parameter.object.clone()))
+            .map(|parameter| (parameter.name(), parameter.object().clone()))
             .collect(),
         timed,
         occurrences,
@@ -733,7 +750,7 @@ pub(super) fn replay_evidence<S>(
     max_states: usize,
     max_transitions: usize,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
-    let unique_path = matches!(claim.form(), StateGraphForm::UniquePath { .. });
+    let unique_path = matches!(claim.form().view(), StateGraphFormView::UniquePath { .. });
     if let Some(Err(reached)) = state_graph_truth {
         return Ok(GraphReplayResult {
             settlement: GraphReplaySettlement::Stopped(reached),
@@ -931,42 +948,42 @@ fn replay_claim_evidence<S>(
                 replayed_stem.final_timed,
                 second,
             )?;
-            let (first_ok, second_ok) = if matches!(claim.form(), StateGraphForm::UniquePath { .. })
-            {
-                (
-                    check_target_endpoint(
-                        system,
-                        target,
-                        &first_states,
-                        over.as_ref(),
-                        &mut evaluated,
-                    )?,
-                    check_target_endpoint(
-                        system,
-                        target,
-                        &second_states,
-                        over.as_ref(),
-                        &mut evaluated,
-                    )?,
-                )
-            } else {
-                (
-                    check_first_target(
-                        system,
-                        target,
-                        &first_states,
-                        over.as_ref(),
-                        &mut evaluated,
-                    )?,
-                    check_first_target(
-                        system,
-                        target,
-                        &second_states,
-                        over.as_ref(),
-                        &mut evaluated,
-                    )?,
-                )
-            };
+            let (first_ok, second_ok) =
+                if matches!(claim.form().view(), StateGraphFormView::UniquePath { .. }) {
+                    (
+                        check_target_endpoint(
+                            system,
+                            target,
+                            &first_states,
+                            over.as_ref(),
+                            &mut evaluated,
+                        )?,
+                        check_target_endpoint(
+                            system,
+                            target,
+                            &second_states,
+                            over.as_ref(),
+                            &mut evaluated,
+                        )?,
+                    )
+                } else {
+                    (
+                        check_first_target(
+                            system,
+                            target,
+                            &first_states,
+                            over.as_ref(),
+                            &mut evaluated,
+                        )?,
+                        check_first_target(
+                            system,
+                            target,
+                            &second_states,
+                            over.as_ref(),
+                            &mut evaluated,
+                        )?,
+                    )
+                };
             let differs = first != second;
             let settlement = if first_ok && second_ok && differs {
                 GraphReplaySettlement::Reproduced
@@ -1153,7 +1170,7 @@ fn graph_over<S>(
         (Some(parameter), [instance]) => {
             let admitted = super::replay::claim_instances_for_replay(
                 system,
-                &filament_exact::ValueType::Reference(parameter.object.clone()),
+                &filament_exact::ValueType::Reference(parameter.object().clone()),
             )?;
             let model_instance = admitted
                 .as_slice()
@@ -1163,7 +1180,7 @@ fn graph_over<S>(
                 })
                 .ok_or_else(|| refused(ModelTraceRefusal::OverBinding))?;
             system
-                .written_reference(parameter.object.clone(), model_instance)
+                .written_reference(parameter.object().clone(), model_instance)
                 .map(Some)
                 .map_err(|_| fault("state-graph-over-reference"))
         }
@@ -1176,13 +1193,14 @@ fn graph_over<S>(
 fn admit_digital_state_graph(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedStateGraphClaim,
+    span: fsl_foundation::Span,
 ) -> Result<(), ReplayRefusal> {
     if crate::digital_closed_constraint(timed).is_some() {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "digital_subject",
         });
     }
-    if let Some(declined) = crate::NotDigitisable::of_state_graph(claim) {
+    if let Some(declined) = crate::NotDigitisable::of_state_graph(claim, span) {
         return Err(refused(ModelTraceRefusal::NotDigitisable(declined)));
     }
     Ok(())
@@ -1230,7 +1248,7 @@ fn digital_state_graph_truth<S>(
             .collect::<Result<Vec<_>, _>>()
     };
     // The only form read here: the others are refused before replay (FR-243).
-    let StateGraphForm::Possible { .. } = claim.form() else {
+    let StateGraphFormView::Possible { .. } = claim.form().view() else {
         return Err(ReplayRefusal::ModelGraphMismatch { member: "timing" });
     };
     let target_values = read_values()?;
@@ -1397,18 +1415,18 @@ fn target_role(_claim: &CheckedStateGraphClaim) -> PredicateRole {
 }
 
 fn source_role(claim: &CheckedStateGraphClaim) -> PredicateRole {
-    match claim.form() {
-        StateGraphForm::Possible { .. } => PredicateRole::Target,
-        StateGraphForm::AlwaysPossible { .. } => PredicateRole::From,
-        StateGraphForm::UniquePath { .. } => PredicateRole::From,
+    match claim.form().view() {
+        StateGraphFormView::Possible { .. } => PredicateRole::Target,
+        StateGraphFormView::AlwaysPossible { .. } => PredicateRole::From,
+        StateGraphFormView::UniquePath { .. } => PredicateRole::From,
     }
 }
 
 fn from_target_roles(claim: &CheckedStateGraphClaim) -> (Option<Slot<'_>>, Slot<'_>) {
     let slot = |role| Slot { claim, role };
-    match claim.form() {
-        StateGraphForm::Possible { .. } => (None, slot(PredicateRole::Target)),
-        StateGraphForm::AlwaysPossible { .. } | StateGraphForm::UniquePath { .. } => {
+    match claim.form().view() {
+        StateGraphFormView::Possible { .. } => (None, slot(PredicateRole::Target)),
+        StateGraphFormView::AlwaysPossible { .. } | StateGraphFormView::UniquePath { .. } => {
             (Some(slot(PredicateRole::From)), slot(PredicateRole::Target))
         }
     }
@@ -1440,7 +1458,7 @@ fn read_predicate_in_scope(
     over: Option<&ObjectReference>,
     cancel: Option<&Cancel>,
 ) -> Result<PredicateReading, ReplayRefusal> {
-    let (from, target) = slot.claim.node_predicates();
+    let (from, target) = fsl_semantics::source::node_predicates(slot.claim.form());
     let predicate = match slot.role {
         PredicateRole::From => from,
         PredicateRole::Target => Some(target),
@@ -1854,7 +1872,7 @@ impl Loci<'_> {
                 .state_clauses()
                 .iter()
                 .find(|clause| {
-                    clause.body().location() == locus
+                    clause.body().root().location() == locus
                         && (!constraint
                             || clause.kind()
                                 == filament_semantic_value::temporal::StateClauseKind::Constraint)

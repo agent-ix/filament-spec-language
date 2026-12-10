@@ -33,6 +33,7 @@
 //! exhaustive and exclusive over its visible entries, and every other
 //! Boolean subterm of a guard, as independent Booleans.
 
+use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
 use filament_checked::node::NodeKind;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -51,11 +52,8 @@ use fsl_forms::{
 use fsl_foundation::{diagnostic::Locus, Span};
 
 use super::check::{NamedScope, Scope};
-use super::ir::CheckedBody;
 use super::lowering::{protocol_location, ProtocolSite};
-use super::protocol_clause::{
-    record_binder, written_owner, BoundAttempt, CheckedProtocol, ProtocolNodeId,
-};
+use super::protocol_clause::{record_binder, written_owner, BoundAttempt, ProtocolDraft};
 use super::protocol_obligation::{
     model_state_reads, span_of, type_named_body, wraps, BodyTypingOptions, Goal,
 };
@@ -66,242 +64,96 @@ use super::refusal::{
 use super::state_clause::ClauseDeclarations;
 use super::type_form::resolve_form;
 use crate::family::CheckContext;
+use filament_checked::construct;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::protocol::{
+    CheckedCase, CheckedChoice, CheckedLifetime, CheckedLoopProof, CheckedNodeBody, CheckedRepeat,
+    CheckedReplicatedRole, CheckedScheduling, CheckedSlotBinder, CheckedSlots,
+    CheckedTerminalMember, ProtocolNodeId,
+};
+use filament_checked::CheckedBody;
 
 /// One `case` of a checked `choice`.
+/// A `related by` clause of an event node as the slots check builds it:
+/// the provider's `CheckedRelated` is published once its end bodies are final
+/// and lowering has fixed its canonical position.
 #[derive(Clone, Debug, PartialEq)]
-pub struct CheckedCase {
-    /// The case label.
-    pub name: String,
-    /// The checked guard.
-    pub guard: CheckedBody,
-}
-
-/// One checked `choice` (FR-218 "Outputs": the owner and visible facts of
-/// each `choice`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct CheckedChoice {
-    /// The `choice` node.
+pub(crate) struct RelatedDraft {
     pub node: ProtocolNodeId,
-    /// The index of the owning role among the protocol's roles.
-    pub owner: usize,
-    /// The checked `visible` entries, in source order.
-    pub visible: Vec<CheckedBody>,
-    /// The cases, in source order.
-    pub cases: Vec<CheckedCase>,
-}
-
-/// A `repeat`'s checked `invariant` and `variant`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CheckedLoopProof {
-    /// The invariant.
-    pub invariant: CheckedBody,
-    /// The variant; only a termination claim reads it.
-    pub variant: CheckedBody,
-}
-
-/// One checked `repeat` (FR-218 "Constructs": the maximum, invariant and
-/// variant it has).
-#[derive(Clone, Debug, PartialEq)]
-pub struct CheckedRepeat {
-    /// The `repeat` node.
-    pub node: ProtocolNodeId,
-    /// The index of the owning role among the protocol's roles.
-    pub owner: usize,
-    /// The checked `visible` entries, in source order.
-    pub visible: Vec<CheckedBody>,
-    /// The iteration maximum, when one is written.
-    pub max: Option<u64>,
-    /// Whether the guard reads a binder declared in this repeat's body.
-    /// Such a repeat is post-test and executes its body before the first guard.
-    pub post_test: bool,
-    /// The binders readable by the repeat's decision slots: those at its
-    /// entry plus the binders its body produces on every path.
-    pub decision_readable: BTreeSet<usize>,
-    /// Whether a `visible` entry, the invariant or the variant reads a
-    /// binder declared in this repeat's body. Only the guard decides
-    /// post-test semantics.
-    pub decisions_read_body: bool,
-    /// The loop proof, when one is written.
-    pub loop_proof: Option<CheckedLoopProof>,
-    /// The checked `while` guard.
-    pub guard: CheckedBody,
-}
-
-/// The checked body of one node: an event node's constraint, a `check`'s
-/// condition or the `finish` constraint.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CheckedNodeBody {
-    /// The node.
-    pub node: ProtocolNodeId,
-    /// The checked body.
-    pub body: CheckedBody,
-    /// The name each slot of `body` is bound under: every binder of
-    /// [`CheckedSlots::binders`], then the binders the body introduces.
-    pub slot_names: Vec<String>,
-}
-
-/// A checked replicated role's lifetime (FR-218 "Scopes", FSpec FR-428).
-#[derive(Clone, Debug, PartialEq)]
-pub enum CheckedLifetime {
-    /// `lifetime workflow`: the instance retires when its protocol
-    /// instance finishes.
-    Workflow,
-    /// `lifetime scope`: the smallest control of the `run` tree that holds
-    /// every node `by` the role, strictly (a node is not its own region);
-    /// `None` when no node of the tree is `by` the role.
-    Scope(Option<ProtocolNodeId>),
-    /// `lifetime until(p)`: the checked Boolean `p`, over `C0` and the
-    /// role's binder.
-    Until {
-        /// The checked predicate.
-        predicate: CheckedBody,
-        /// The name each slot of `predicate` is bound under: `C0`'s, the
-        /// role's binder's, then the binders the predicate introduces.
-        slot_names: Vec<String>,
-    },
-}
-
-/// One checked replicated role `role r each T from pop max n lifetime L`
-/// (FR-218 "Outputs", FSpec FR-465 "Role").
-#[derive(Clone, Debug, PartialEq)]
-pub struct CheckedReplicatedRole {
-    /// The index of the role among the protocol's roles; its binder is
-    /// named by the role and typed `Reference` to its object type.
-    pub role: usize,
-    /// The population the instances are drawn from, resolved against the
-    /// domain package that declares the role's type (ADR-027 RR-1).
-    pub population: DeclarationKey,
-    /// The authored limit on live instances at once, at least 1.
-    pub max: u64,
-    /// The lifetime of one instance.
-    pub lifetime: CheckedLifetime,
-}
-
-/// One checked `related by r (a, b)` clause of an event node (FR-218
-/// "Relationships").
-#[derive(Clone, Debug, PartialEq)]
-pub struct CheckedRelated {
-    /// The event node.
-    pub node: ProtocolNodeId,
-    /// The index of the relationship among the checked protocol's
-    /// relationships.
     pub relationship: usize,
-    /// The first and second end, each of its relationship end's type.
     pub ends: [CheckedBody; 2],
-    /// The canonical record position established by S4 before deduplication.
-    pub(crate) canonical_index: Option<usize>,
+    pub canonical_index: Option<usize>,
 }
 
-impl CheckedRelated {
-    /// The position of this authored clause in its control's canonical
-    /// `related` array, once S4 has lowered the control (FSpec FR-831).
-    pub fn canonical_index(&self) -> Option<usize> {
-        self.canonical_index
-    }
-}
-
-/// The nodes that read one binder (FR-218 "Scopes").
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedReaders {
-    /// The binder's name.
-    pub binder: String,
-    /// The nodes whose slots read it, in declaration order.
-    pub readers: Vec<ProtocolNodeId>,
-}
-
-/// A protocol's intended terminal states (FR-211 "Outputs", the three
-/// cases of FR-124's declaration).
+/// The slots of one protocol as the check builds them, and the members that
+/// are checked in the same pass. [`Self::publish`] builds the provider's
+/// `CheckedSlots`.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub enum CheckedTerminalMember {
-    /// The protocol writes no `terminal` member.
-    #[default]
-    None,
-    /// `terminal when { P }`: the checked Boolean predicate.
-    When {
-        /// The checked predicate.
-        predicate: CheckedBody,
-        /// The name each slot of `predicate` is bound under: every binder
-        /// of [`CheckedSlots::binders`], then the binders the predicate
-        /// introduces.
-        slot_names: Vec<String>,
-    },
-    /// `terminal any`: every terminal state is intended.
-    Any,
-}
-
-/// A protocol's scheduling premise (FR-212 "Targets at S3"): whether the
-/// model checker adds the derived scheduler fairness constraints.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum CheckedScheduling {
-    /// The protocol writes no `scheduling` member: every runnable thread is
-    /// served.
-    #[default]
-    Fair,
-    /// `scheduling adversarial;`: the fairness set is the authored
-    /// constraints alone.
-    Adversarial,
-}
-
-/// Every checked slot of a protocol's `run` tree and `finish`, each list in
-/// source order, and each binder's readers.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct CheckedSlots {
+pub(crate) struct SlotsDraft {
     /// The protocol's `terminal` member (FR-211).
     pub terminal: CheckedTerminalMember,
     /// The protocol's `scheduling` member (FR-212).
     pub scheduling: CheckedScheduling,
-    /// The node bodies.
     pub bodies: Vec<CheckedNodeBody>,
-    /// The choices.
     pub choices: Vec<CheckedChoice>,
-    /// The repeats.
     pub repeats: Vec<CheckedRepeat>,
-    /// Every replicated role, in source order.
     pub roles: Vec<CheckedReplicatedRole>,
-    /// Every `related by` clause, by node in declaration order and each
-    /// node's clauses in source order.
-    pub related: Vec<CheckedRelated>,
-    /// The readers of every binder the `run` tree and `finish` can read:
-    /// the `over` input, the activation binder, the protocol captures and
-    /// each node's binder, in that order.
-    pub readers: Vec<CheckedReaders>,
-    /// The same binders, index-aligned with `readers`: binder `i` is local
-    /// slot `i` of every node body, guard and `terminal when` predicate the
-    /// slots hold.
+    pub related: Vec<RelatedDraft>,
+    /// For each binder, the nodes that read it, in `binders` order.
+    pub readers: Vec<(String, Vec<ProtocolNodeId>)>,
+    /// The protocol's binders, in slot order.
     pub binders: Vec<CheckedSlotBinder>,
-    /// `In(n)` of each control of the `run` tree (FSpec FR-466 "Binder
-    /// scope"): the indices into `binders` readable at its entry. Its size
-    /// is the level of the control's own binder (FSpec FR-464 "Binders").
     pub entries: BTreeMap<ProtocolNodeId, BTreeSet<usize>>,
-    /// `Out(root)`: the indices into `binders` readable after the root
-    /// control, which `finish` reads.
     pub root_out: BTreeSet<usize>,
-    /// Compound units formed while checking protocol slot expressions.
     pub(crate) formed_units: filament_semantic_value::quantity::UnitTable,
 }
 
-/// One binder a protocol's slots read (FR-218 "Scopes"), at the local slot
-/// of its index in [`CheckedSlots::binders`].
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedSlotBinder {
-    /// The binder's name.
-    pub name: String,
-    /// Its declared type.
-    pub value_type: ValueType,
-    /// The node whose record binder it is; `None` for the `over` input, the
-    /// activation binder and a protocol capture.
-    pub node: Option<ProtocolNodeId>,
-    /// Whether the binder ranges over its record type's values: the binder
-    /// of an `event`, `effect`, `commit`, `send`, `receive` or `finish` step
-    /// (ADR-027 TS-5), which a model check classifies as a root.
-    pub ranged: bool,
+impl SlotsDraft {
+    /// The provider slots with the `terminal` and `scheduling` members and
+    /// the units the bodies formed.
+    pub(crate) fn publish(
+        self,
+    ) -> (
+        CheckedSlots,
+        CheckedTerminalMember,
+        CheckedScheduling,
+        filament_semantic_value::quantity::UnitTable,
+    ) {
+        let Self {
+            terminal,
+            scheduling,
+            bodies,
+            choices,
+            repeats,
+            roles,
+            related,
+            readers,
+            binders,
+            entries,
+            root_out,
+            formed_units,
+        } = self;
+        let related = related
+            .into_iter()
+            .map(|related| {
+                construct::checked_related(
+                    related.node,
+                    related.relationship,
+                    related.ends,
+                    related.canonical_index,
+                )
+            })
+            .collect();
+        let scopes = construct::checked_slot_scopes(binders, readers, entries, root_out);
+        let slots = construct::checked_slots(bodies, choices, repeats, roles, related, scopes);
+        (slots, terminal, scheduling, formed_units)
+    }
 }
 
 /// What [`check`] found.
 pub(crate) enum Slots {
     /// Every slot checked, with the package's running node total.
-    Checked(Box<CheckedSlots>, u64),
+    Checked(Box<SlotsDraft>, u64),
     /// Refusals, in source order.
     Refused(Vec<SemanticCheckRefusal>),
     /// A binder's declared type did not resolve: `protocol_clause::content`
@@ -1196,7 +1048,7 @@ fn atom_indices<'a>(
 /// and repeat decisions").
 pub(crate) fn check(
     protocol: &ProtocolDeclarationForm,
-    checked: &CheckedProtocol,
+    checked: &ProtocolDraft,
     attempts: &[BoundAttempt],
     declarations: &ClauseDeclarations<'_>,
     cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
@@ -1285,7 +1137,7 @@ pub(crate) fn check(
                 {
                     pushed.unreadable = Some(None);
                 } else {
-                    let result = attempt.operation.declaration.result();
+                    let result = attempt.operation.declaration().result();
                     if result != Some(&pushed.value_type) {
                         pushed.unreadable = Some(result.cloned());
                     }
@@ -1370,7 +1222,7 @@ pub(crate) fn check(
                 .collect(),
         );
     }
-    let mut slots = CheckedSlots::default();
+    let mut slots = SlotsDraft::default();
 
     // Node bodies: an event node's constraint, a `check`'s condition and
     // the `finish` constraint.
@@ -1407,11 +1259,11 @@ pub(crate) fn check(
             bars_model_state,
         };
         if let Some((checked_body, slot_names)) = checker.named_slot(&slot, &mut cx) {
-            slots.bodies.push(CheckedNodeBody {
-                node: ProtocolNodeId(node),
-                body: checked_body,
+            slots.bodies.push(construct::checked_node_body(
+                ProtocolNodeId::new(node),
+                checked_body,
                 slot_names,
-            });
+            ));
         }
     }
 
@@ -1440,11 +1292,11 @@ pub(crate) fn check(
                 .relationships
                 .iter()
                 .enumerate()
-                .find(|(_, relationship)| relationship.name == name.name)
+                .find(|(_, relationship)| relationship.name() == name.name)
             else {
                 continue;
             };
-            if checked_relationship.connection.is_some() {
+            if checked_relationship.connection().is_some() {
                 checker.refuse(ProtocolAnchorCause::RelatedConnection {
                     name: name.name.clone(),
                     message:
@@ -1459,7 +1311,7 @@ pub(crate) fn check(
             for ((form, expected), end) in related
                 .ends
                 .iter()
-                .zip(&checked_relationship.ends)
+                .zip(checked_relationship.ends())
                 .zip([RelatedEnd::First, RelatedEnd::Second])
             {
                 let Some(body) = checker.slot(
@@ -1489,8 +1341,8 @@ pub(crate) fn check(
                 ends.push(body);
             }
             if let Ok(ends) = <[CheckedBody; 2]>::try_from(ends) {
-                slots.related.push(CheckedRelated {
-                    node: ProtocolNodeId(node),
+                slots.related.push(RelatedDraft {
+                    node: ProtocolNodeId::new(node),
                     relationship,
                     ends,
                     canonical_index: None,
@@ -1537,10 +1389,7 @@ pub(crate) fn check(
                         },
                         &mut cx,
                     )
-                    .map(|guard| CheckedCase {
-                        name: case.name.name.clone(),
-                        guard,
-                    })
+                    .map(|guard| construct::checked_case(case.name.name.clone(), guard))
             })
             .collect();
         if checker.refusals.len() != before || !visible_are_expressions {
@@ -1576,12 +1425,12 @@ pub(crate) fn check(
             unresolved = true;
             continue;
         };
-        slots.choices.push(CheckedChoice {
-            node: ProtocolNodeId(node),
+        slots.choices.push(construct::checked_choice(
+            ProtocolNodeId::new(node),
             owner,
             visible,
             cases,
-        });
+        ));
     }
 
     for repeat in &protocol.repeats {
@@ -1591,9 +1440,9 @@ pub(crate) fn check(
         // not readable at the repeat's entry.
         let body_binders: BTreeSet<usize> = checked
             .controls
-            .control(ProtocolNodeId(node))
-            .and_then(|control| control.children.first())
-            .map_or_else(BTreeSet::new, |body| flow.output(body.0))
+            .control(ProtocolNodeId::new(node))
+            .and_then(|control| control.children().first())
+            .map_or_else(BTreeSet::new, |body| flow.output(body.index()))
             .difference(&readable)
             .copied()
             .collect();
@@ -1687,15 +1536,15 @@ pub(crate) fn check(
         let loop_proof = match loop_proof {
             None => Some(None),
             Some((Some(invariant), Some(variant))) => {
-                Some(Some(CheckedLoopProof { invariant, variant }))
+                Some(Some(construct::checked_loop_proof(invariant, variant)))
             }
             Some(_) => None,
         };
         let decisions_read_body = visible.iter().flatten().any(reads_body)
             || loop_proof.as_ref().is_some_and(|proof| {
-                proof
-                    .as_ref()
-                    .is_some_and(|proof| reads_body(&proof.invariant) || reads_body(&proof.variant))
+                proof.as_ref().is_some_and(|proof| {
+                    reads_body(proof.invariant()) || reads_body(proof.variant())
+                })
             });
         let (Some(owner), Some(visible), Some(guard), Some(loop_proof)) = (
             role_index(protocol, &repeat.owner.name),
@@ -1707,17 +1556,17 @@ pub(crate) fn check(
             unresolved = true;
             continue;
         };
-        slots.repeats.push(CheckedRepeat {
-            node: ProtocolNodeId(node),
+        slots.repeats.push(construct::checked_repeat(
+            ProtocolNodeId::new(node),
             owner,
             visible,
-            max: repeat.max.as_ref().map(|max| max.value),
+            repeat.max.as_ref().map(|max| max.value),
             post_test,
-            decision_readable: readable.clone(),
+            readable.clone(),
             decisions_read_body,
             loop_proof,
             guard,
-        });
+        ));
     }
 
     // FR-218 "Scopes", FSpec FR-465 "Role": each replicated role's
@@ -1783,12 +1632,12 @@ pub(crate) fn check(
         };
         if let (Some(lifetime), Some(population), true) = (lifetime, population, replicated.max > 0)
         {
-            slots.roles.push(CheckedReplicatedRole {
-                role: index,
+            slots.roles.push(construct::checked_replicated_role(
+                index,
                 population,
-                max: replicated.max,
+                replicated.max,
                 lifetime,
-            });
+            ));
         }
     }
 
@@ -1852,7 +1701,7 @@ pub(crate) fn check(
         for repeat in protocol
             .repeats
             .iter()
-            .filter(|repeat| nested.contains(&ProtocolNodeId(repeat.declaration)))
+            .filter(|repeat| nested.contains(&ProtocolNodeId::new(repeat.declaration)))
         {
             let repeat_atoms = atoms(&repeat.visible, &[&repeat.guard]);
             let repeat_atom_indices = atom_indices(&repeat.guard, &repeat_atoms);
@@ -1911,7 +1760,7 @@ pub(crate) fn check(
                 }
                 valuation[bit] = true;
             }
-            false_feasible.insert(ProtocolNodeId(repeat.declaration), can_exit);
+            false_feasible.insert(ProtocolNodeId::new(repeat.declaration), can_exit);
         }
         if checker.refusals.is_empty() {
             checker
@@ -1941,50 +1790,57 @@ pub(crate) fn check(
         .binders
         .iter()
         .zip(&checker.readers)
-        .map(|(binder, readers)| CheckedReaders {
-            binder: binder.name.clone(),
-            readers: readers.iter().copied().map(ProtocolNodeId).collect(),
+        .map(|(binder, readers)| {
+            (
+                binder.name.clone(),
+                readers.iter().copied().map(ProtocolNodeId::new).collect(),
+            )
         })
         .collect();
     slots.entries = flow
         .inputs
         .into_iter()
-        .map(|(node, entry)| (ProtocolNodeId(node), entry))
+        .map(|(node, entry)| (ProtocolNodeId::new(node), entry))
         .collect();
     slots.root_out = flow.root_out;
     slots.formed_units = std::mem::take(&mut checker.formed_units);
     slots.binders = checker
         .binders
         .iter()
-        .map(|binder| CheckedSlotBinder {
-            name: binder.name.clone(),
-            value_type: binder.value_type.clone(),
-            node: match binder.origin {
-                BinderOrigin::Node(node) => Some(ProtocolNodeId(node)),
-                BinderOrigin::Input | BinderOrigin::Activation | BinderOrigin::Capture => None,
-            },
-            ranged: match binder.origin {
-                BinderOrigin::Node(node) => {
-                    protocol.declarations.get(node).is_some_and(|declaration| {
-                        matches!(
-                            declaration.kind,
-                            ProtocolNodeKind::Event
-                                | ProtocolNodeKind::Effect
-                                | ProtocolNodeKind::Commit
-                                | ProtocolNodeKind::Send
-                                | ProtocolNodeKind::Receive
-                                | ProtocolNodeKind::Finish
-                        )
-                    })
-                }
-                // The activation binder ranges over the trigger records an
-                // `activate` step enumerates (ADR-027 ST-13, TS-5).
-                BinderOrigin::Activation => true,
-                BinderOrigin::Input | BinderOrigin::Capture => false,
-            },
+        .map(|binder| {
+            construct::checked_slot_binder(
+                binder.name.clone(),
+                binder.value_type.clone(),
+                match binder.origin {
+                    BinderOrigin::Node(node) => Some(ProtocolNodeId::new(node)),
+                    BinderOrigin::Input | BinderOrigin::Activation | BinderOrigin::Capture => None,
+                },
+                binder_ranges(protocol, &binder.origin),
+            )
         })
         .collect();
     Slots::Checked(Box::new(slots), checker.nodes)
+}
+
+/// Whether a binder of `origin` ranges over the records its step enumerates.
+fn binder_ranges(protocol: &ProtocolDeclarationForm, origin: &BinderOrigin) -> bool {
+    match *origin {
+        BinderOrigin::Node(node) => protocol.declarations.get(node).is_some_and(|declaration| {
+            matches!(
+                declaration.kind,
+                ProtocolNodeKind::Event
+                    | ProtocolNodeKind::Effect
+                    | ProtocolNodeKind::Commit
+                    | ProtocolNodeKind::Send
+                    | ProtocolNodeKind::Receive
+                    | ProtocolNodeKind::Finish
+            )
+        }),
+        // The activation binder ranges over the trigger records an
+        // `activate` step enumerates (ADR-027 ST-13, TS-5).
+        BinderOrigin::Activation => true,
+        BinderOrigin::Input | BinderOrigin::Capture => false,
+    }
 }
 
 /// The `repeat`s inside the `body` of another `repeat`, at any depth
@@ -1992,29 +1848,29 @@ pub(crate) fn check(
 /// reached only through an `exhausted` control is not one.
 fn nested_repeats(
     protocol: &ProtocolDeclarationForm,
-    checked: &CheckedProtocol,
+    checked: &ProtocolDraft,
 ) -> BTreeSet<ProtocolNodeId> {
-    let controls: BTreeMap<ProtocolNodeId, &crate::check::protocol_clause::CheckedControl> =
+    let controls: BTreeMap<ProtocolNodeId, &filament_checked::model::protocol::CheckedControl> =
         checked
             .controls
-            .controls
+            .controls()
             .iter()
-            .map(|control| (control.node, control))
+            .map(|control| (control.node(), control))
             .collect();
     let mut nested = BTreeSet::new();
     let mut stack = vec![(
         checked
             .controls
-            .controls
+            .controls()
             .first()
-            .map(|control| control.node),
+            .map(|control| control.node()),
         false,
     )];
     while let Some((Some(node), in_body)) = stack.pop() {
         let Some(control) = controls.get(&node) else {
             continue;
         };
-        let is_repeat = control.kind == ProtocolNodeKind::Repeat;
+        let is_repeat = control.kind() == ProtocolNodeKind::Repeat;
         if is_repeat && in_body {
             nested.insert(node);
         }
@@ -2022,14 +1878,14 @@ fn nested_repeats(
             protocol
                 .repeats
                 .iter()
-                .find(|repeat| repeat.declaration == node.0)
+                .find(|repeat| repeat.declaration == node.index())
                 .and_then(|form| {
                     crate::check::protocol_clause::repeat_body(protocol, control, form)
                 })
         } else {
             None
         };
-        stack.extend(control.children.iter().map(|&child| {
+        stack.extend(control.children().iter().map(|&child| {
             // A repeat's body is in a body; its `exhausted` control keeps
             // what holds at the repeat.
             (
@@ -2070,14 +1926,14 @@ fn work_limit(
 /// common ancestor of those nodes' parents, the root standing for itself.
 fn region(
     protocol: &ProtocolDeclarationForm,
-    checked: &CheckedProtocol,
+    checked: &ProtocolDraft,
     role: &str,
 ) -> Option<ProtocolNodeId> {
     let tree = &checked.controls;
     let mut parents: BTreeMap<ProtocolNodeId, ProtocolNodeId> = BTreeMap::new();
-    for control in &tree.controls {
-        for child in &control.children {
-            parents.insert(*child, control.node);
+    for control in tree.controls() {
+        for child in control.children() {
+            parents.insert(*child, control.node());
         }
     }
     let members = (0..protocol.declarations.len())
@@ -2110,7 +1966,7 @@ fn region(
                 .filter(|repeat| repeat.owner.name == role)
                 .map(|repeat| repeat.declaration),
         )
-        .map(ProtocolNodeId)
+        .map(ProtocolNodeId::new)
         .filter(|node| tree.control(*node).is_some());
     // Each container's chain of ancestors, root first.
     let chain = |node: ProtocolNodeId| {
@@ -2345,7 +2201,7 @@ impl Flow {
     /// root's `C0` (`roots`), on an explicit stack.
     fn of(
         protocol: &ProtocolDeclarationForm,
-        checked: &CheckedProtocol,
+        checked: &ProtocolDraft,
         node_binder: &BTreeMap<usize, usize>,
         roots: BTreeSet<usize>,
     ) -> Self {
@@ -2360,8 +2216,14 @@ impl Flow {
             };
         };
         let children_of = |node: usize| -> Vec<usize> {
-            tree.control(ProtocolNodeId(node))
-                .map(|control| control.children.iter().map(|child| child.0).collect())
+            tree.control(ProtocolNodeId::new(node))
+                .map(|control| {
+                    control
+                        .children()
+                        .iter()
+                        .map(|child| child.index())
+                        .collect()
+                })
                 .unwrap_or_default()
         };
         let kind_of = |node: usize| {
@@ -2371,7 +2233,7 @@ impl Flow {
                 .map(|declaration| declaration.kind)
         };
         // (node, its input, the index of the next child to enter)
-        let mut stack: Vec<(usize, BTreeSet<usize>, usize)> = vec![(root.node.0, roots, 0)];
+        let mut stack: Vec<(usize, BTreeSet<usize>, usize)> = vec![(root.node().index(), roots, 0)];
         while let Some(top) = stack.last_mut() {
             let (node, next) = (top.0, top.2);
             if next == 0 {
@@ -2453,7 +2315,7 @@ impl Flow {
             };
             outs.insert(node, out);
         }
-        let root_out = outs.get(&root.node.0).cloned().unwrap_or_default();
+        let root_out = outs.get(&root.node().index()).cloned().unwrap_or_default();
         Self {
             inputs,
             outputs: outs,

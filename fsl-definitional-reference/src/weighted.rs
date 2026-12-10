@@ -3,12 +3,13 @@
 //! from one initial state, with the actions, probabilities and rewards FSpec
 //! FR-406 gives them, read with the reference's own interpreter.
 
+use filament_checked::model::state_clause::CheckedStateClause;
 use std::collections::BTreeMap;
 
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::node::NodeKind;
 use filament_exact::{Integer, Rational, Value};
 use filament_semantic_value::temporal::StateClauseKind;
-use fsl_semantics::check::{CheckedStateClause, ProbScheduler};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -89,13 +90,13 @@ fn identity<'graph>(
         .filter(|clause| {
             clause
                 .operation()
-                .is_some_and(|item| item.declaration.name() == name)
+                .is_some_and(|item| item.declaration().name() == name)
         })
         .collect();
     let Some(declared) = clauses.first().and_then(|clause| clause.operation()) else {
         return Err(refuse("operation without checked clauses"));
     };
-    let parameters = declared.declaration.parameters().len();
+    let parameters = declared.declaration().parameters().len();
     let mut random: Vec<_> = graph
         .probabilistic_model()
         .random_parameters()
@@ -117,8 +118,8 @@ fn identity<'graph>(
         for (drawn, probability) in &draws {
             for support in parameter.support() {
                 let mut drawn: Vec<Value> = drawn.clone();
-                drawn.push(support.value.0.clone());
-                longer.push((drawn, probability.mul(&support.probability)));
+                drawn.push(support.value().0.clone());
+                longer.push((drawn, probability.mul(&support.probability())));
             }
         }
         if longer.len() > MAX_DRAWS {
@@ -135,7 +136,7 @@ fn identity<'graph>(
                 .iter()
                 .find(|reward| reward.name() == wanted && reward.operation().name() == name)
                 .ok_or_else(|| refuse("operation without a declared reward"))?;
-            Some(match declared.expression().kind() {
+            Some(match declared.body().root().kind() {
                 NodeKind::Literal(literal) => match &literal.0 {
                     Value::Integer(value) => Rational::from_integer(value.clone()),
                     Value::Rational(value) => value.clone(),
@@ -180,7 +181,7 @@ impl Identity<'_> {
             locals.extend(arguments.iter().cloned());
             let mut holds = true;
             for clause in &self.preconditions {
-                holds &= evaluate_boolean(graph, clause.body(), &locals, source, source)?;
+                holds &= evaluate_boolean(graph, clause.body().root(), &locals, source, source)?;
             }
             if guarded.replace(holds).is_some_and(|before| before != holds) {
                 return Err(refuse("precondition that reads a drawn argument"));
@@ -192,7 +193,8 @@ impl Identity<'_> {
             for (target, after) in valuations.iter().enumerate() {
                 let mut accepted = !self.postconditions.is_empty() || after.same_valuation(source);
                 for clause in &self.postconditions {
-                    accepted &= evaluate_boolean(graph, clause.body(), &locals, source, after)?;
+                    accepted &=
+                        evaluate_boolean(graph, clause.body().root(), &locals, source, after)?;
                 }
                 accepted = accepted
                     && operation_frame_allows_transition(graph, self.name, &locals, source, after)?;
@@ -257,7 +259,7 @@ impl ReferenceWeightedModel {
                     .probabilistic_model()
                     .workload(name)
                     .ok_or_else(|| refuse("missing checked workload"))?
-                    .weights(),
+                    .operations(),
             ),
         };
 
@@ -334,7 +336,10 @@ impl ReferenceWeightedModel {
 /// uniformly when none has a positive weight; then each enabled identity of
 /// the chosen operation uniformly.
 fn under_workload(
-    weights: &[(fsl_semantics::check::ProbabilisticOperation, Rational)],
+    weights: &[(
+        filament_checked::model::task::ProbabilisticOperation,
+        Rational,
+    )],
     identities: &[Identity<'_>],
     steps: &[Step],
 ) -> Result<ReferenceAction, ReferenceRefusal> {

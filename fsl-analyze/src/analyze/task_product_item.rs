@@ -29,12 +29,15 @@
 //!   retained byte against `zone_check.*` and `analysis.retained_bytes`; the
 //!   item's `max_states` and `max_transitions` bound its states and edges.
 
+use filament_checked::model::task::ScheduleClaim;
+use filament_checked::model::capability::Capability;
+use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::{Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::RequestIndex;
 use fsl_foundation::Setting;
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, DeclarationFamily, ScheduleClaim};
+
 use ix_trace_rs::implements;
 
 use super::accounting;
@@ -266,14 +269,14 @@ pub(super) fn item<'a>(
 ) -> Option<AnalyzeItem<'a>> {
     let task_sets = analysis.package.graph().task_sets();
     let checked_claim = task_sets.claims().iter().find(|checked| {
-        matches!(checked.claim, ScheduleClaim::Schedulable(_))
-            && checked.occurrence().as_ref() == Some(claim)
+        matches!(checked.claim(), ScheduleClaim::Schedulable(_))
+            && fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(claim)
     })?;
     let task_set = task_sets.task_set_of(checked_claim)?;
     let releases: Vec<_> = task_sets
         .releases()
         .iter()
-        .filter(|release| release.task_set() == task_set.name)
+        .filter(|release| release.task_set() == task_set.name())
         .collect();
     let first_release = releases.first()?;
     let model = first_release.operation().model();
@@ -285,8 +288,8 @@ pub(super) fn item<'a>(
     }
     let model = model.to_owned();
     let package = package.to_owned();
-    let claim_name = checked_claim.name.clone();
-    let checked_claim: &'a fsl_semantics::check::CheckedScheduleClaim = checked_claim;
+    let claim_name = checked_claim.name().clone();
+    let checked_claim: &'a filament_checked::model::task::CheckedScheduleClaim = checked_claim;
     let claim = claim.clone();
     let max_work = options.max_task_product_work;
     let bounds = bounds(limits.engines, options);
@@ -862,7 +865,7 @@ fn stopped(stop: &BudgetStop) -> Option<fsl_replay::IncompleteCause> {
 
 struct TaskProofClaim<'a> {
     model: &'a str,
-    checked_claim: &'a fsl_semantics::check::CheckedScheduleClaim,
+    checked_claim: &'a filament_checked::model::task::CheckedScheduleClaim,
     claim: &'a OccurrenceKey,
 }
 

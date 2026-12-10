@@ -5,8 +5,8 @@ use ix_trace_rs::implements;
 
 use std::cell::RefCell;
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
-use fsl_semantics::source::ProtocolNodeId;
 
 use super::bindings::{Binding, Bindings};
 use super::control::Control;

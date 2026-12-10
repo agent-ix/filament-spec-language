@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Membership proofs for explicit numeric narrowing, separate from classification.
 use super::{Definedness, End, Facts, Interval};
-use crate::check::ir::CheckedNode;
 use crate::check::numeric_conversion::{classify, Class};
 use crate::check::refusal::{Obligation, OperandText, SemanticCheckRefusal};
 use filament_checked::node::{CheckedLiteral, NodeKind};
+use filament_checked::CheckedNode;
 use filament_exact::{
     ArithmeticOperator, DecimalType, Integer, IntegerInterval, NonZeroInteger, RationalDomain,
     RoundingMode, Value, ValueType,
@@ -390,15 +390,17 @@ impl<'n> Fold for BoundsWalk<'n> {
 #[cfg(test)]
 mod stack_safe_tests {
     use super::*;
-    use crate::check::ir::{BodyBuilder, CheckedBody, Node, NodeId};
+    use crate::check::source_facts::{BodyBuilder, NodeDraft, SourceFactsCell};
     use crate::small_stack::on_small_stack;
+    use filament_checked::node::NodeId;
+    use filament_checked::CheckedBody;
     use filament_semantic_value::location::{
         ExpressionLocation as Location, ExpressionOwner as Origin,
     };
     use ix_trace_rs::trace;
 
-    fn node(kind: NodeKind<NodeId>, value_type: ValueType) -> Node {
-        Node {
+    fn node(kind: NodeKind<NodeId>, value_type: ValueType) -> NodeDraft {
+        NodeDraft {
             kind,
             value_type,
             location: Location::root(Origin::Expression),
@@ -425,7 +427,7 @@ mod stack_safe_tests {
         Operation(ArithmeticOperator, RoundingMode, Box<Tree>, Box<Tree>),
     }
 
-    fn build(tree: &Tree, body: &mut BodyBuilder) -> Node {
+    fn build(tree: &Tree, body: &mut BodyBuilder) -> NodeDraft {
         match tree {
             Tree::Literal(coefficient, scale) => node(
                 NodeKind::Literal(CheckedLiteral(Value::Decimal(
@@ -463,7 +465,7 @@ mod stack_safe_tests {
     fn body_of(tree: &Tree) -> CheckedBody {
         let mut body = BodyBuilder::default();
         let root = build(tree, &mut body);
-        body.finish(root)
+        body.finish(root, &SourceFactsCell::default())
     }
 
     /// The old recursive body of [`DecimalBounds::of`].
@@ -634,7 +636,7 @@ mod stack_safe_tests {
                     ValueType::Decimal(target.clone()),
                 ));
             }
-            let body = body.finish_pushed();
+            let body = body.finish_pushed(&SourceFactsCell::default());
             let bounds = DecimalBounds::of(body.root()).expect("a sum of literals is bounded");
             assert_eq!(bounds.lower.numerator, Integer::from(DEPTH + 1));
             assert_eq!(bounds.upper.numerator, Integer::from(DEPTH + 1));

@@ -19,13 +19,13 @@ const EXPECTED: &str = include_str!("fr400_parity.expected");
 
 /// The digest lines the test compares, and the full text behind them.
 #[derive(Default)]
-struct Recording {
-    digests: String,
-    full: String,
+pub(super) struct Recording {
+    pub(super) digests: String,
+    pub(super) full: String,
 }
 
 impl Recording {
-    fn section(&mut self, name: &str, lines: &[String]) {
+    pub(super) fn section(&mut self, name: &str, lines: &[String]) {
         let mut digest: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
         for line in lines {
             for byte in line.bytes().chain(*b"\n") {
@@ -95,7 +95,22 @@ impl Recording {
         self.section(&format!("{name}|temporal-claims"), &clauses);
     }
 
-    fn refusals(&mut self, name: &str, refusals: &[SemanticCheckRefusal]) {
+    /// Compare the digest lines with `expected`, or write them and the full
+    /// text under `FR400_PARITY_CAPTURE_PATH` as `<name>.*`.
+    pub(super) fn compare(&self, name: &str, expected: &str) {
+        if let Some(path) = std::env::var_os("FR400_PARITY_CAPTURE_PATH") {
+            let path = std::path::PathBuf::from(path);
+            std::fs::create_dir_all(&path).expect("create the capture directory");
+            std::fs::write(path.join(format!("{name}.expected")), &self.digests)
+                .expect("capture the digests");
+            std::fs::write(path.join(format!("{name}.full")), &self.full)
+                .expect("capture the full text");
+            return;
+        }
+        assert_eq!(self.digests, expected);
+    }
+
+    pub(super) fn refusals(&mut self, name: &str, refusals: &[SemanticCheckRefusal]) {
         let lines = refusals
             .iter()
             .map(|refusal| format!("{refusal:?}"))
@@ -106,7 +121,7 @@ impl Recording {
 
 /// A unit over the ConfigVersion model under the event-position profile with
 /// `declarations`, checked.
-fn probabilistic_refusals(declarations: &[&str]) -> Vec<SemanticCheckRefusal> {
+pub(super) fn probabilistic_refusals(declarations: &[&str]) -> Vec<SemanticCheckRefusal> {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
     let packages = fsl_model_intake::package_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
@@ -191,15 +206,5 @@ fn record() -> Recording {
 #[test]
 #[trace("FR-400-AC-8")]
 fn every_record_family_publishes_the_recorded_facts() {
-    let recording = record();
-    if let Some(path) = std::env::var_os("FR400_PARITY_CAPTURE_PATH") {
-        let path = std::path::PathBuf::from(path);
-        std::fs::create_dir_all(&path).expect("create the capture directory");
-        std::fs::write(path.join("fr400_parity.expected"), &recording.digests)
-            .expect("capture the digests");
-        std::fs::write(path.join("fr400_parity.full"), &recording.full)
-            .expect("capture the full text");
-        return;
-    }
-    assert_eq!(recording.digests, EXPECTED);
+    record().compare("fr400_parity", EXPECTED);
 }

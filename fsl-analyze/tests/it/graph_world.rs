@@ -13,6 +13,7 @@
 //! FR-168-AC-9's `Fork` ([`fork_world`]); FR-168-AC-10's `Ladder`
 //! ([`ladder_world`]) and `Detour` ([`detour_world`]).
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -31,7 +32,7 @@ use fsl_replay::{
     ModelTraceSubject, ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource,
     RequestTargetWire, StateEnvironment, WitnessPath, WitnessSource,
 };
-use fsl_semantics::check::CheckedStateGraphClaim;
+
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{
@@ -485,17 +486,18 @@ impl World {
     /// The temporal clock selections the package's emission is read under.
     fn temporal_clock_selections(&self) -> Vec<fsl_package::TemporalClockSelection> {
         let mut selections = crate::fill::tcb_01_event_position_selection(&self.package);
-        for hyper in self.package.graph().hyper_clauses() {
+        let graph = self.package.graph();
+        for (hyper, facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
             // FR-640: a hyper clause is configured per quantified trace.
             for quantifier in hyper.quantifiers() {
                 let mut selection = fsl_package::TemporalClockSelection::new(
                     self.package.graph().source().clone(),
-                    hyper.span(),
+                    facts.span(),
                     fsl_package::ClockConfiguration::EventPosition {
                         sequence_authority: "test-hyper-events".into(),
                     },
                 );
-                selection.trace = Some(quantifier.variable.as_str().into());
+                selection.trace = Some(quantifier.variable().into());
                 selections.push(selection);
             }
         }

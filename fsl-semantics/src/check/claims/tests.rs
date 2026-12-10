@@ -11,9 +11,9 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use super::*;
-use crate::check::ir::{BodyBuilder, Node};
 use crate::check::node_key::NodeTag;
-use crate::check::{FslCheckedGraph, PackageDeclarations};
+use crate::check::source_facts::{BodyBuilder, NodeDraft, SourceFactsCell};
+use crate::check::{SourceCheckedGraph, PackageDeclarations};
 use filament_semantic_value::checking::CheckingLimits;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -22,7 +22,7 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 /// A unit checked through S1, S2 and `check`, with its text.
 struct Checked {
     text: String,
-    graph: FslCheckedGraph,
+    graph: SourceCheckedGraph,
 }
 
 fn check(declarations: &str) -> Checked {
@@ -724,8 +724,8 @@ fn tc_160_rr_16_keeps_conversion_context_per_occurrence() {
     assert_eq!(own_bound.record("x + 1", 0, ADD).conversion_context(), None);
 }
 
-fn expression_map(checked: &Checked, omit: Option<&OccurrenceKey>) -> OccurrenceMap<Location> {
-    let mut map = OccurrenceMap::default();
+fn expression_map(checked: &Checked, omit: Option<&OccurrenceKey>) -> DeclarationOccurrences<Location> {
+    let mut map = DeclarationOccurrences::default();
     for (node, origin, location) in checked.graph.occurrences() {
         if origin.role() != &Role::new("expression") {
             continue;
@@ -936,13 +936,13 @@ fn tc_160_an_unpaired_site_or_application_faults_instead_of_dropping() {
         .clone();
     let binders = BTreeMap::new();
 
-    let mut paired = OccurrenceMap::default();
+    let mut paired = DeclarationOccurrences::default();
     paired.record(add.clone(), OccurrenceRole::Expression, site.clone());
     let records = key_claims(vec![claim_at(site.clone())], &paired, graph, &binders)
         .expect("the site pairs with its occurrence");
     assert_eq!(records.keys().collect::<Vec<_>>(), [&key]);
 
-    let mut generated = OccurrenceMap::default();
+    let mut generated = DeclarationOccurrences::default();
     generated.record(add.clone(), OccurrenceRole::Generated, site.clone());
     assert_eq!(
         key_claims(vec![claim_at(site.clone())], &generated, graph, &binders),
@@ -971,7 +971,7 @@ fn tc_160_two_sites_of_one_node_pair_by_location_not_order() {
     let graph = checked.graph.semantic_graph();
     let add = checked.occurrence("1 + 1", 0, Some(ADD)).node().clone();
     let (first, second) = (body(0, &[0]), body(0, &[1]));
-    let mut occurrences = OccurrenceMap::default();
+    let mut occurrences = DeclarationOccurrences::default();
     let first_origin = occurrences.record(add.clone(), OccurrenceRole::Expression, first.clone());
     let second_origin = occurrences.record(add.clone(), OccurrenceRole::Expression, second.clone());
     let binders = BTreeMap::new();
@@ -1128,7 +1128,7 @@ fn tc_160_a_classification_past_the_node_count_limit_is_a_stage_limit() {
 #[test]
 fn tc_160_a_root_of_an_undeclared_composite_is_a_fault() {
     let location = body(0, &[]);
-    let node = |kind, value_type| Node {
+    let node = |kind, value_type| NodeDraft {
         kind,
         value_type,
         location: location.clone(),
@@ -1157,16 +1157,21 @@ fn tc_160_a_root_of_an_undeclared_composite_is_a_fault() {
         )),
         ValueType::Integer,
     ));
-    let add = body.finish(node(
-        NodeKind::Arithmetic(filament_checked::node::Arithmetic::Add, field, one),
-        ValueType::Integer,
-    ));
+    let facts = SourceFactsCell::default();
+    let add = body.finish(
+        node(
+            NodeKind::Arithmetic(filament_checked::node::Arithmetic::Add, field, one),
+            ValueType::Integer,
+        ),
+        &facts,
+    );
     let parameters = [("r".to_owned(), ValueType::Composite(fixture_key("nine")))];
     let Err(ClassifyFailure::Fault(fault)) = claims_of(
         add.root(),
         &parameters,
         &location,
         &TypeEnvironment::default(),
+        &facts,
         u64::MAX,
     ) else {
         panic!("a fault");

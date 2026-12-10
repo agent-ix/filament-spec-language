@@ -261,10 +261,11 @@ fn isolated_owner_document(owner: &str, owner_meaning: &str, clauses: Vec<Value>
 /// Typed inputs isolate normalization's owner and signature rules from wire admission.
 fn normalization_owner_package() -> DomainPackage {
     use filament_checked::model::domain_package::DomainPackageRef;
+    use filament_checked::model::domain_package::OperationEffect;
     use fsl_semantics::model::domain_package::{
         EventTypeRecord, FieldMemberRecord, Multiplicity, NamespaceRecord, NativeValueType,
-        ObjectTypeRecord, OperationEffect, OperationMemberRecord, PersistenceInterfaceRecord,
-        ProcessRecord, ProcessStepKind, ProcessStepRecord, RecordValueTypeRecord, ScalarTypeRecord,
+        ObjectTypeRecord, OperationMemberRecord, PersistenceInterfaceRecord, ProcessRecord,
+        ProcessStepKind, ProcessStepRecord, RecordValueTypeRecord, ScalarTypeRecord,
         ScalarValueDomain, StateMachineRecord, StateMachineStateRecord,
         StateMachineTransitionRecord, ValueTypeRef,
     };
@@ -617,10 +618,11 @@ fn business_type_invariant_owner_matrix_is_admitted() {
 #[trace("FR-103-AC-6", "FSpec-TC-235", "TC-997", "FR-056-AC-32")]
 #[test]
 fn operation_signature_type_meaning_matrix() {
+    use filament_checked::model::domain_package::OperationEffect;
     use fsl_foundation::Code;
     use fsl_semantics::model::domain_package::{
-        Multiplicity, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
-        OperationParameterRecord, OperationResult, ValueTypeRef,
+        Multiplicity, ObjectTypeRecord, OperationMemberRecord, OperationParameterRecord,
+        OperationResult, ValueTypeRef,
     };
     use fsl_semantics::model::normalize::ModelRefusalCause;
     let p = "test/owner-boundary";
@@ -1195,8 +1197,9 @@ fn namespace_field_operation_filament_clause_and_supertypes_remain_refused() {
 #[trace("FSpec-TC-195", "FSpec-FR-150-AC-1")]
 #[test]
 fn inherited_business_members_derive_the_inherit_fact_only() {
+    use filament_checked::model::domain_package::OperationEffect;
     use fsl_semantics::model::domain_package::{
-        ClauseRecord, EventTypeRecord, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
+        ClauseRecord, EventTypeRecord, ObjectTypeRecord, OperationMemberRecord,
         RecordValueTypeRecord, StateMachineRecord, StateMachineStateRecord,
         StateMachineTransitionRecord,
     };

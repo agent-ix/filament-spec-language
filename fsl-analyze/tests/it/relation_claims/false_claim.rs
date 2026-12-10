@@ -40,7 +40,7 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
     let (packages, snapshots, initial) = initial_world(&false_document);
     let ModelRelationOutcome::Refuted { counterexample, .. } = check_model_relation(
         ModelRelationCheckRequest {
-            relation: &false_relation,
+            relation: &false_relation.0,
             package: &false_package,
             subjects: subjects(&false_package, &packages, &snapshots, &initial),
             limits: ModelCheckLimits::default(),
@@ -76,7 +76,7 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
         matches!(
             check_model_relation(
                 ModelRelationCheckRequest {
-                    relation: &relation,
+                    relation: &relation.0,
                     package: &package,
                     subjects: subjects(&package, &packages, &snapshots, &initial),
                     limits: ModelCheckLimits::default(),

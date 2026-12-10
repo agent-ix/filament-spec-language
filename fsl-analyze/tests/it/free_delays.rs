@@ -30,7 +30,7 @@ use fsl_replay::{
     FreeDelayActionRow, FreeDelaysRace, FreeRacer, GivenRacer, ProbabilisticSchedulerChoice,
     ProductAction as ReplayProductAction, ProductActionRefusal, Schedule,
 };
-use fsl_semantics::check::Bound;
+use filament_checked::model::probabilistic::Bound;
 use ix_trace_rs::trace;
 
 use crate::timed_world::{self, World};
@@ -113,12 +113,7 @@ fn extrema_claims(deadline: u32, max: &str, min: &str) -> String {
 }
 
 fn build(world: &World, name: &str) -> ProbProduct {
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim(name)
-        .expect("the claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), name);
     match build_product(
         ProductRequest {
             subject: ModelSubject {
@@ -187,12 +182,7 @@ fn the_region_race_builds_25_class_actions_with_the_hand_extrema() {
         ("Max", Bound::AtMost(ratio(7, 10)), ratio(3, 4)),
         ("Min", Bound::AtLeast(ratio(3, 10)), ratio(1, 4)),
     ] {
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(name)
-            .expect("checked");
+        let claim = crate::claims::claim_ref(world.package.graph(), name);
         let result = fsl_analyze::exact_probabilistic::build_product_with_region_route(
             ProductRequest {
                 subject: ModelSubject {
@@ -280,12 +270,7 @@ fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
             29_usize,
         ),
     ] {
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Max")
-            .expect("checked");
+        let claim = crate::claims::claim_ref(world.package.graph(), "Max");
         let build = |cap| {
             let mut limits = ExactProbLimits::default();
             limits.model.limits.max_states = cap;
@@ -634,12 +619,7 @@ fn timed_race_replays_the_maximum_and_minimum_free_delay_rows() {
     );
     let engines = Engines::fsl().expect("the linked engines are admitted");
     for (name, expected_delays) in [("Max", [1, 1]), ("Min", [2, 3])] {
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(name)
-            .expect("the claim checks");
+        let claim = crate::claims::claim_ref(world.package.graph(), name);
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
@@ -1370,12 +1350,7 @@ fn timed_detour_refutation_replays_its_free_delay_scheduler() {
         "eventually[0 ms, 2 ms] holds(c.late)",
     ));
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let max_claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Max")
-        .expect("the claim checks");
+    let max_claim = crate::claims::claim_ref(world.package.graph(), "Max");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -1493,12 +1468,7 @@ fn timed_detour_scheduler_tampering_is_refused() {
         "eventually[0 ms, 2 ms] holds(c.late)",
     ));
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Max")
-        .expect("the claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "Max");
     let tampered = |tamper: fn(&mut fsl_replay::ProbabilisticCounterexample)| {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -1714,12 +1684,7 @@ fn a_witness_row_naming_b_alone_refuses() {
     );
 
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Max")
-        .expect("the claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "Max");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );

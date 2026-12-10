@@ -2063,12 +2063,12 @@ fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
         .graph()
         .state_clause("EqualsAll")
         .unwrap();
-    let filament_checked::node::NodeKind::Equality(_, _, left, _) = forall.body().kind() else {
+    let filament_checked::node::NodeKind::Equality(_, _, left, _) = forall.body().root().kind() else {
         panic!("EqualsAll's body is an equality");
     };
     assert!(
         evaluation
-            .stop(forall.body().at(*left).location())
+            .stop(forall.body().root().at(*left).location())
             .is_some(),
         "its forall stopped"
     );
@@ -2116,7 +2116,7 @@ fn a_float_ordering_ends_the_path(clause: &str, truth: bool) {
     assert_eq!(*settled, truth, "{clause}");
     if clause == "FloatAndOperand" {
         let graph = unit.compiled.package.graph();
-        let body = graph.state_clause(clause).unwrap().body();
+        let body = graph.state_clause(clause).unwrap().body().root();
         let NodeKind::Connective(Connective::And, ConnectiveOrigin::Authored, _, right) =
             body.kind()
         else {

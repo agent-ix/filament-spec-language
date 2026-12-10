@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! S3's finite reward-domain validation (FR-185).
 
+use crate::check::node_walk::NodeWalk;
+use filament_checked::model::probabilistic::CheckedReward;
 use filament_checked::node::NodeKind;
 use filament_exact::{Charge, ChargePoint, Integer, Meter, Value, ValueType};
 
 use super::{
-    CheckCause, CheckingLimitKind, CheckingStage, FslCheckedGraph, Reward, RewardEvaluator,
+    CheckCause, CheckingLimitKind, CheckingStage, SourceCheckedGraph, RewardEvaluator,
     SemanticCheckRefusal, StageLimitCause,
 };
 
@@ -54,7 +56,7 @@ impl Domain {
 /// Check every finite argument vector of every reward read at S3. A reward
 /// that reads an unbounded domain is deferred to model admission (FR-187).
 pub(super) fn check_reward_signs(
-    graph: &FslCheckedGraph,
+    graph: &SourceCheckedGraph,
     evaluator: &dyn RewardEvaluator,
     meter: &mut Meter,
     work_limit: u64,
@@ -66,15 +68,15 @@ pub(super) fn check_reward_signs(
 }
 
 fn check_reward(
-    graph: &FslCheckedGraph,
-    reward: &Reward,
+    graph: &SourceCheckedGraph,
+    reward: &CheckedReward,
     evaluator: &dyn RewardEvaluator,
     meter: &mut Meter,
     work_limit: u64,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     let parameter_count = reward.parameters().len();
     let mut read = vec![false; parameter_count];
-    for node in reward.expression().descendants() {
+    for node in reward.body().root().descendants() {
         if let NodeKind::Local(slot) = node.kind() {
             if *slot < parameter_count {
                 read[*slot] = true;
@@ -100,7 +102,7 @@ fn check_reward(
                 values: random
                     .support()
                     .iter()
-                    .map(|support| support.value.0.clone())
+                    .map(|support| support.value().0.clone())
                     .collect(),
                 index: 0,
             })
@@ -124,7 +126,7 @@ fn check_reward(
             .err();
         if let Some(denied) = denied {
             let refusal = SemanticCheckRefusal {
-                location: reward.evaluation_location(),
+                location: crate::check::probabilistic::evaluation_location(reward.declared()),
                 cause: Box::new(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
                     stage: CheckingStage::Typing,
                     kind: CheckingLimitKind::WorkBudget,
@@ -147,7 +149,7 @@ fn check_reward(
             Ok(_) => {}
             Err(failure) => {
                 return Err(vec![SemanticCheckRefusal {
-                    location: reward.evaluation_location(),
+                    location: crate::check::probabilistic::evaluation_location(reward.declared()),
                     cause: Box::new(CheckCause::RewardEvaluation(Box::new(failure))),
                 }]);
             }
@@ -222,7 +224,7 @@ fn representative(ty: &ValueType) -> Value {
     }
 }
 
-fn negative_refusal(reward: &Reward, arguments: &[Value]) -> SemanticCheckRefusal {
+fn negative_refusal(reward: &CheckedReward, arguments: &[Value]) -> SemanticCheckRefusal {
     let values = reward
         .parameters()
         .iter()
@@ -230,7 +232,7 @@ fn negative_refusal(reward: &Reward, arguments: &[Value]) -> SemanticCheckRefusa
         .map(|((name, _), value)| (name.clone(), format!("{value:?}")))
         .collect();
     SemanticCheckRefusal {
-        location: reward.evaluation_location(),
+        location: crate::check::probabilistic::evaluation_location(reward.declared()),
         cause: Box::new(CheckCause::Probabilistic(Box::new(
             super::ProbabilisticCause::NegativeReward {
                 operation: reward.operation().name().to_owned(),

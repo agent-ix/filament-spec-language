@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Authored inputs use public compiler and observation admissions independently.
 
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{Cancel, Integer, Rational};
 use filament_observation::authority::{
     self, clock, progress, AuthoritySelection, Context, History, OpenClosed, SubjectSelection,
@@ -17,7 +18,6 @@ use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
 use fsl_replay::{MonitorSubject, MonitorTarget, TimingObligationSettings};
-use fsl_semantics::check::TimeSourceKind;
 use fsl_semantics::library::LibraryName;
 use serde_json::{json, Value};
 

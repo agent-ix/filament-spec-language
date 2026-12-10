@@ -3,6 +3,7 @@
 //! transitions. Each execution ranges over the reachable edges of its named
 //! operation; the tuple product is enumerated in execution and edge order.
 
+use filament_checked::model::hyper::CheckedModelRelation;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -21,7 +22,7 @@ use fsl_replay::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
     HyperUndefined, ModelCheckLimit, ModelStep, ReachedLimit,
 };
-use fsl_semantics::check::CheckedModelRelation;
+
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
@@ -35,7 +36,7 @@ type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFindi
 
 #[implements("FR-621-AC-37")]
 fn operation_name(
-    operation: &fsl_semantics::check::OperationKey,
+    operation: &filament_checked::model::operation::OperationKey,
 ) -> Result<String, ModelRelationRefusal> {
     fsl_semantics::check::operation_text(operation).map_err(|_| {
         ModelRelationRefusal::Fault(InternalFault::new(
@@ -246,7 +247,17 @@ pub fn check_model_relation(
     request: ModelRelationCheckRequest<'_>,
     cancel: &Cancel,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
-    let relation = ModelRelationDescriptor::of_source(request.package, request.relation)
+    let facts = request
+        .package
+        .graph()
+        .step_relation_facts_of(request.relation)
+        .ok_or_else(|| {
+            ModelRelationRefusal::Fault(InternalFault::new(
+                "S6a",
+                "relation-descriptor-owned-by-package",
+            ))
+        })?;
+    let relation = ModelRelationDescriptor::of_source(request.package, request.relation, facts)
         .map_err(ModelRelationRefusal::Fault)?;
     check_model_relation_input(
         ModelRelationInput {
@@ -692,7 +703,7 @@ fn relation_traces(
     cancel: &Cancel,
     execution_subjects: &[usize],
     chosen: &[&RetainedEdge<RelationTransition>],
-    executions: &[(String, fsl_semantics::check::OperationKey)],
+    executions: &[(String, filament_checked::model::operation::OperationKey)],
     aliases: &[String],
 ) -> Result<Vec<HyperTrace>, InternalFault> {
     chosen
@@ -886,7 +897,7 @@ fn certificate(
         });
     }
     Ok(fsl_replay::ProductClosureCertificate {
-        form: fsl_semantics::check::HyperForm::StepRelation,
+        form: filament_checked::model::hyper::HyperForm::StepRelation,
         instance: Vec::new(),
         reduction: None,
         closure: fsl_replay::ProductClosure::Relation(subjects),

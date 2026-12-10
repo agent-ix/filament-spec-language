@@ -23,13 +23,14 @@
 //! `composition` item with no composition-capable backend registered has an
 //! empty candidate set (FSpec FR-348-AC-4).
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
-    Capability, CheckedComposition, CheckedImplementationGuarantee, ComponentGuaranteeKey,
-    CompositionRule, CompositionSlot, CompositionSlotKey, Correspondence, ExtentClass, SlotBacking,
-    SlotKey, SlotRole,
+    CheckedComposition, CheckedImplementationGuarantee, ComponentGuaranteeKey, CompositionRule,
+    CompositionSlot, CompositionSlotKey, Correspondence, ExtentClass, SlotBacking, SlotKey,
+    SlotRole,
 };
 use fsl_semantics::CheckedGraph;
 

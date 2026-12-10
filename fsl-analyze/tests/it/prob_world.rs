@@ -25,10 +25,9 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, Popul
 use fsl_eval::value::S6aRewardEvaluator;
 use fsl_package::CheckedPackage;
 use fsl_replay::ModelCheckLimits;
-use fsl_semantics::check::{
-    CheckedProbabilisticClaim, PackageDeclarations, Reward, RewardEvaluationFailure,
-    RewardEvaluator, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{PackageDeclarations, RewardEvaluationFailure, RewardEvaluator, SemanticCheckRefusal};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::CheckedReward;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{declared_type_universe_for, ObservationLimits};
@@ -336,7 +335,7 @@ impl RewardEvaluator for ZeroRewardEvaluator {
     fn evaluate(
         &self,
         _graph: &CheckedGraph,
-        _reward: &Reward,
+        _reward: &CheckedReward,
         _arguments: Vec<Value>,
         _meter: &mut filament_exact::Meter,
     ) -> Result<Value, RewardEvaluationFailure> {
@@ -822,6 +821,7 @@ impl World {
             &str,
             &fsl_replay::ProbabilityCheckSubject<'_>,
             &[CheckedProbabilisticClaim],
+            &fsl_semantics::source::ProbabilisticModelFacts,
         ),
     ) {
         let cancel = filament_exact::Cancel::new();
@@ -835,6 +835,7 @@ impl World {
             "source",
             &source,
             self.package.graph().probabilistic_model().claims(),
+            self.package.graph().probabilistic_facts(),
         );
         let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
         let emission = fsl_package::emit(
@@ -881,7 +882,10 @@ impl World {
             .source_probabilistic
             .expect("the package route keeps its source claims")
             .claims();
-        check("package", &package, package_claims);
+        let package_facts = input
+            .probabilistic_facts()
+            .expect("the package route keeps the facts of its claims");
+        check("package", &package, package_claims, package_facts);
     }
 
     /// The reference of the object `key` of `model`'s object type.
@@ -905,12 +909,8 @@ impl World {
     }
 
     /// The claim declared `name`.
-    pub(crate) fn claim(&self, name: &str) -> &CheckedProbabilisticClaim {
-        self.package
-            .graph()
-            .probabilistic_model()
-            .claim(name)
-            .unwrap_or_else(|| panic!("the claim {name} checks"))
+    pub(crate) fn claim(&self, name: &str) -> fsl_replay::ClaimRef<'_> {
+        crate::claims::claim_ref(self.package.graph(), name)
     }
 
     /// The model subject over the initial snapshot.

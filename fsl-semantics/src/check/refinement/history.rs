@@ -26,28 +26,28 @@ use fsl_forms::{
 };
 use fsl_foundation::Span;
 
-use super::{CheckedRow, Checker, RefinementCause, RowContext};
+use super::{Checker, RefinementCause, RowContext, RowDraft};
 use crate::check::check::ScopedHistory;
 use crate::check::refusal::CheckCause;
-use crate::check::state_clause::{ClauseDeclarations, ClauseOperation};
+use crate::check::state_clause::ClauseDeclarations;
 use crate::check::type_form::resolve_type_form;
 use crate::family::CheckContext;
 use filament_checked::key::DeclarationKey;
 
 /// One concrete operation's update of a history field, resolved.
 #[derive(Debug)]
-pub struct HistoryUpdate {
+pub(crate) struct HistoryUpdateDraft {
     /// The concrete operation.
     pub operation: DeclarationKey,
     /// The new value over the step: `self` is the receiver, then the
     /// operation's parameters.
-    pub expression: CheckedRow,
+    pub expression: RowDraft,
 }
 
 /// `history C::T.field : Type = initial { on C::T::op : e; ... }`, resolved
-/// (FR-138 `HistoryRow`).
+/// (FR-138 `HistoryRowDraft`).
 #[derive(Debug)]
-pub struct HistoryRow {
+pub(crate) struct HistoryRowDraft {
     /// The concrete object type the field is added to.
     pub object_type: DeclarationKey,
     /// The field's name.
@@ -58,7 +58,7 @@ pub struct HistoryRow {
     /// takes.
     pub initial: Value,
     /// The updates, in source order.
-    pub updates: Vec<HistoryUpdate>,
+    pub updates: Vec<HistoryUpdateDraft>,
 }
 
 /// A history row whose type, name and initial literal checked.
@@ -307,7 +307,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         &mut self,
         headers: Vec<Header<'c>>,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> Vec<HistoryRow> {
+    ) -> Vec<HistoryRowDraft> {
         let types = self.types();
         let concrete_types = {
             let found = self.concrete_side.object_types(types);
@@ -345,10 +345,9 @@ impl<'c, 'a> Checker<'c, 'a> {
                     continue;
                 }
                 firsts.insert(concrete.name().to_owned(), update.span);
-                let key = self.concrete_side.model.operation_key(&ClauseOperation {
-                    declaring,
-                    declaration: concrete.clone(),
-                });
+                let key = self.concrete_side.model.operation_key(
+                    &filament_checked::construct::clause_operation(declaring, concrete.clone()),
+                );
                 let Some(key) = key.cloned() else {
                     self.fault("concrete-operation-has-a-declaration-key");
                     complete = false;
@@ -370,7 +369,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                     cx,
                 );
                 match expression {
-                    Some(expression) => updates.push(HistoryUpdate {
+                    Some(expression) => updates.push(HistoryUpdateDraft {
                         operation: key,
                         expression,
                     }),
@@ -378,7 +377,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 }
             }
             if complete {
-                rows.push(HistoryRow {
+                rows.push(HistoryRowDraft {
                     object_type: header.object_key,
                     field: header.form.field.name.clone(),
                     declared: header.declared,

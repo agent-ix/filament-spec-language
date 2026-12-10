@@ -2,6 +2,7 @@
 //! FR-239 (TC-694, TC-710) and FR-241's finite paths (TC-696): EN-6's
 //! symbolic zone search over the timed fixtures of `crate::timed_world`.
 
+use filament_checked::model::temporal::FormulaNode;
 use crate::zone_support::exact;
 use std::collections::BTreeSet;
 
@@ -24,7 +25,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::check::FormulaNode;
+
 use ix_trace_rs::trace;
 
 use crate::timed_world::{document, world, World, DENSE};
@@ -1275,7 +1276,7 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
         odd: vec![Some(short_of_data()), None],
     };
     let node = &world.package.graph().temporal_clauses()[0];
-    let clause = node.clause().evaluator_view();
+    let clause = node.clause();
     let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
     let mut meter = Meter::new(world.system().meter_limits());
     let reference = evaluate_timed_at(
@@ -1632,17 +1633,18 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
     for formula in formulas {
         let world = windowed(&[], &[("go", &["phase"])], "", formula);
         let node = &world.package.graph().temporal_clauses()[0];
+        let facts = &world.package.graph().temporal_clause_facts()[0];
         let clause = node.clause();
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let mut atoms: Vec<(usize, FormulaNodeId)> = clause
             .formula()
             .nodes()
             .iter()
             .enumerate()
             .filter_map(|(index, node)| match node {
-                FormulaNode::Holds { span } => {
-                    Some((span.start, FormulaNodeId::from_arena_index(index)))
-                }
+                FormulaNode::Holds => facts
+                    .atom_span(index)
+                    .map(|span| (span.start, FormulaNodeId::from_arena_index(index))),
                 _ => None,
             })
             .collect();

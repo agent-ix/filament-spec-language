@@ -4,7 +4,7 @@
 //! `phase = 1`, `x = 1 ms`, `x` never reset).
 //!
 //! Each claim here is a checked discrete claim of the same shape whose
-//! predicates are replaced, through fsl-semantics test support, by
+//! predicates are replaced, through the provider constructors, by
 //! clock-reading ones, so that shapes and bounds the source spells less
 //! directly are read too: FR-230 convex parts
 //! built from the checked `phase` predicates and atomic constraints on the
@@ -12,8 +12,11 @@
 //! window start, the run end and the idle-tail rules are the ones that ship.
 //! The expected values are the step 2 design note's, derived by hand.
 
-use std::collections::BTreeMap;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::timed::CheckedClockConstraint;
 
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::timed::ClockId;
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
@@ -22,17 +25,19 @@ use fsl_analyze::statistical::{
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_eval::simulation::{SampleEnd, StateKey};
-use fsl_foundation::Span;
 use fsl_replay::statistical::{
     replay_sampled_witness, Decision, IdleTailReason, SampledWitnessReplay, StatisticalLimits,
     StatisticalMethod, StatisticalOutcome, StatisticalStop, StatisticalUnsupported,
     StatisticalVerdict, TimedSampling, WitnessReplay,
 };
-use fsl_semantics::check::{
-    BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClockConstraint, ClockId, ClockOp,
-    Event, FormulaNode, FractionMeasure, ProbForm,
-};
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::FractionMeasure;
+use filament_checked::model::probabilistic::ProbForm;
 use ix_trace_rs::trace;
+use fsl_semantics::source::ClaimFacts;
 
 use super::clock_predicate::{body, document};
 use super::models::PROFILES;
@@ -138,13 +143,8 @@ fn wake() -> World {
     )
 }
 
-fn template<'w>(world: &'w World, name: &str) -> &'w CheckedProbabilisticClaim {
-    world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim(name)
-        .unwrap_or_else(|| panic!("the template {name} checks"))
+fn template<'w>(world: &'w World, name: &str) -> fsl_replay::ClaimRef<'w> {
+    crate::claims::claim_ref(world.package.graph(), name)
 }
 
 /// The checked `phase = 0` and `phase = 1` predicates of the `Ge` template.
@@ -156,26 +156,28 @@ fn phases(world: &World) -> (CheckedPredicate, CheckedPredicate) {
                 ..
             },
         ..
-    } = &template(world, "Ge").form
+    } = template(world, "Ge").claim().form()
     else {
         panic!("an elapsed comparison");
     };
-    (
-        from.copied().expect("a source predicate"),
-        until.copied().expect("a source predicate"),
-    )
+    (source_predicate(from), source_predicate(until))
+}
+
+/// A copy of `predicate`, which must read a source body.
+fn source_predicate(predicate: &CheckedPredicate) -> CheckedPredicate {
+    assert!(predicate.body().is_some(), "a source predicate");
+    predicate.clone()
 }
 
 /// `x op bound ms` on the call's clock, its only clock place.
-fn x(op: ClockOp, bound: Rational) -> ClockConstraint {
-    ClockConstraint::from_parts(
+fn x(op: ClockOp, bound: Rational) -> CheckedClockConstraint {
+    filament_checked::construct::checked_clock_constraint(
         ClockId::from_index(0),
         Vec::new(),
         Vec::new(),
         None,
         op,
         bound,
-        Span { start: 0, end: 0 },
         None,
     )
 }
@@ -183,22 +185,65 @@ fn x(op: ClockOp, bound: Rational) -> ClockConstraint {
 /// The clock-reading predicate `data and x op bound`, `x op bound` alone
 /// when `data` is `None`.
 fn clocked(data: Option<CheckedPredicate>, op: ClockOp, bound: Rational) -> CheckedPredicate {
-    CheckedPredicate::clocked(1, vec![(data, vec![x(op, bound)])])
+    filament_checked::construct::checked_clocked_predicate(
+        1,
+        vec![filament_checked::construct::claim_clock_part(
+            data,
+            vec![x(op, bound)],
+        )],
+    )
+}
+
+/// A template claim rebuilt with another form, beside the facts of the
+/// template it was rebuilt from.
+pub(super) struct Rebuilt<'w> {
+    claim: CheckedProbabilisticClaim,
+    facts: &'w ClaimFacts,
+}
+
+impl<'a> From<&'a Rebuilt<'_>> for fsl_replay::ClaimRef<'a> {
+    fn from(rebuilt: &'a Rebuilt<'_>) -> Self {
+        fsl_replay::ClaimRef::new(&rebuilt.claim, rebuilt.facts)
+    }
+}
+
+/// `base` with `form` in place of its own.
+///
+/// # Panics
+///
+/// When `base` is an `on each` claim.
+fn with_form<'w>(base: fsl_replay::ClaimRef<'w>, form: ProbForm) -> Rebuilt<'w> {
+    assert!(!base.activation().is_each(), "an on-origin claim");
+    let claim = filament_checked::construct::checked_probabilistic_claim(
+        base.name().to_owned(),
+        base.subject().clone(),
+        base.profile(),
+        base.scheduler().clone(),
+        base.fairness().to_vec(),
+        base.activation().clone(),
+        form,
+        base.confidence().cloned(),
+        base.over()
+            .map(|(binder, value_type, node)| (binder.to_owned(), value_type.clone(), node.cloned())),
+    );
+    Rebuilt {
+        claim,
+        facts: base.facts(),
+    }
 }
 
 /// The template `name`'s elapsed or steps measure with `A` and `B` replaced.
-fn measured(
-    world: &World,
+fn measured<'w>(
+    world: &'w World,
     name: &str,
     from: CheckedPredicate,
     until: CheckedPredicate,
-) -> CheckedProbabilisticClaim {
+) -> Rebuilt<'w> {
     let base = template(world, name);
     let measure = |measure: &BoundedMeasure| match measure {
-        BoundedMeasure::Elapsed { span, within, .. } => BoundedMeasure::Elapsed {
-            span: *span,
-            from: Box::new(from),
-            until: Box::new(until),
+        BoundedMeasure::Elapsed { within, .. } => BoundedMeasure::Elapsed {
+            from: Box::new(from.clone()),
+            until: Box::new(until.clone()),
             within: within.clone(),
         },
         BoundedMeasure::Steps {
@@ -206,14 +251,14 @@ fn measured(
             timed_within,
             ..
         } => BoundedMeasure::Steps {
-            from: Box::new(from),
-            until: Box::new(until),
+            from: Box::new(from.clone()),
+            until: Box::new(until.clone()),
             within: *within,
             timed_within: timed_within.clone(),
         },
         other => panic!("an elapsed or steps measure: {other:?}"),
     };
-    let form = match &base.form {
+    let form = match base.form() {
         ProbForm::Probability {
             bound,
             event:
@@ -239,19 +284,21 @@ fn measured(
         },
         other => panic!("a measured form: {other:?}"),
     };
-    base.with_form(form).expect("an on-origin claim")
+    with_form(base, form)
 }
 
 /// The template `name`'s fraction with its predicate replaced.
-fn fraction(world: &World, name: &str, predicate: CheckedPredicate) -> CheckedProbabilisticClaim {
+fn fraction<'w>(world: &'w World, name: &str, predicate: CheckedPredicate) -> Rebuilt<'w> {
     let base = template(world, name);
-    let replaced = |fraction: &FractionMeasure| FractionMeasure {
-        predicate,
-        window: fraction.window,
-        timed_window: fraction.timed_window.clone(),
-        weight: fraction.weight.clone(),
+    let replaced = |fraction: &FractionMeasure| {
+        filament_checked::construct::fraction_measure(
+            predicate.clone(),
+            fraction.window(),
+            fraction.timed_window().cloned(),
+            fraction.weight().cloned(),
+        )
     };
-    let form = match &base.form {
+    let form = match base.form() {
         ProbForm::MeanOfFraction { bound, fraction } => ProbForm::MeanOfFraction {
             bound: bound.clone(),
             fraction: replaced(fraction),
@@ -272,12 +319,12 @@ fn fraction(world: &World, name: &str, predicate: CheckedPredicate) -> CheckedPr
         },
         other => panic!("a fraction form: {other:?}"),
     };
-    base.with_form(form).expect("an on-origin claim")
+    with_form(base, form)
 }
 
 /// The template `name`'s formula with its one `holds` atom replaced by
 /// `atom`, and its other atoms kept.
-fn formula(world: &World, name: &str, atom: CheckedPredicate) -> CheckedProbabilisticClaim {
+fn formula<'w>(world: &'w World, name: &str, atom: CheckedPredicate) -> Rebuilt<'w> {
     let base = template(world, name);
     let ProbForm::Probability {
         bound,
@@ -287,7 +334,7 @@ fn formula(world: &World, name: &str, atom: CheckedPredicate) -> CheckedProbabil
                 horizon,
                 timed_horizon,
             },
-    } = &base.form
+    } = base.form()
     else {
         panic!("a formula event");
     };
@@ -297,15 +344,22 @@ fn formula(world: &World, name: &str, atom: CheckedPredicate) -> CheckedProbabil
         .iter()
         .position(|node| matches!(node, FormulaNode::Holds { .. }))
         .expect("a holds atom");
+    let mut conditions = formula.conditions().clone();
+    *conditions
+        .get_mut(&first)
+        .expect("the holds atom is read by a predicate") = atom;
     let form = ProbForm::Probability {
         bound: bound.clone(),
         event: Event::Formula {
-            formula: formula.with_conditions(BTreeMap::from([(first, atom)])),
+            formula: filament_checked::construct::checked_probabilistic_temporal_formula(
+                formula.formula().clone(),
+                conditions,
+            ),
             horizon: *horizon,
             timed_horizon: timed_horizon.clone(),
         },
     };
-    base.with_form(form).expect("an on-origin claim")
+    with_form(base, form)
 }
 
 fn sampler() -> DefinitionRef {
@@ -316,7 +370,11 @@ fn sampler() -> DefinitionRef {
 /// one witness. A decided run here draws 46,052 samples; the draw limit
 /// stops a run whose samples are never counted (a quantile that no sample
 /// activates) after about twice that, instead of FR-191's default 2^26.
-pub(super) fn settle(world: &World, claim: &CheckedProbabilisticClaim) -> StatisticalOutcome {
+pub(super) fn settle<'c>(
+    world: &World,
+    claim: impl Into<fsl_replay::ClaimRef<'c>>,
+) -> StatisticalOutcome {
+    let claim = claim.into();
     check_statistical(
         StatisticalRequest {
             workers: 1,
@@ -349,7 +407,10 @@ pub(super) fn verdict(outcome: StatisticalOutcome) -> StatisticalVerdict {
 }
 
 /// The estimate and decision of a completed run.
-fn decided(world: &World, claim: &CheckedProbabilisticClaim) -> (Option<Rational>, Decision) {
+fn decided<'c>(
+    world: &World,
+    claim: impl Into<fsl_replay::ClaimRef<'c>>,
+) -> (Option<Rational>, Decision) {
     let verdict = verdict(settle(world, claim));
     (verdict.estimate, verdict.decision)
 }
@@ -370,7 +431,11 @@ pub(super) fn after_go(world: &World) -> StateKey {
     timed.state_key(&after).expect("the state encodes")
 }
 
-fn assert_not_stochastic(world: &World, claim: &CheckedProbabilisticClaim, case: &str) {
+fn assert_not_stochastic<'c>(
+    world: &World,
+    claim: impl Into<fsl_replay::ClaimRef<'c>>,
+    case: &str,
+) {
     match settle(world, claim) {
         StatisticalOutcome::Unsupported {
             cause: StatisticalUnsupported::NotStochasticIdleTail { state },
@@ -380,7 +445,11 @@ fn assert_not_stochastic(world: &World, claim: &CheckedProbabilisticClaim, case:
     }
 }
 
-fn assert_undecided(world: &World, claim: &CheckedProbabilisticClaim, case: &str) {
+fn assert_undecided<'c>(
+    world: &World,
+    claim: impl Into<fsl_replay::ClaimRef<'c>>,
+    case: &str,
+) {
     match settle(world, claim) {
         StatisticalOutcome::Stopped {
             stop: StatisticalStop::IdleTailUndecided(stopped),
@@ -445,7 +514,7 @@ fn a_clock_start_measure_that_differs_between_completions_is_not_stochastic() {
 fn clock_reading_elapsed_measures_read_over_every_completion() {
     let world = wake();
     let (phase_zero, phase_one) = phases(&world);
-    let copy = |predicate: &CheckedPredicate| predicate.copied().expect("a source predicate");
+    let copy = source_predicate;
 
     let t4 = measured(
         &world,
@@ -532,13 +601,13 @@ fn clock_reading_elapsed_measures_read_over_every_completion() {
 fn a_clock_start_witness_replays_only_with_its_own_end() {
     let world = wake();
     let (phase_zero, phase_one) = phases(&world);
-    let copy = |predicate: &CheckedPredicate| predicate.copied().expect("a source predicate");
+    let copy = source_predicate;
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("W")
         .expect("the workload checks");
     let cancel = Cancel::new();
@@ -564,7 +633,13 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
     ] {
         let verdict = verdict(settle(&world, &claim));
         let witness = verdict.witnesses.first().expect("a witness of trace 0");
-        let mut reader = witness_reader(&system, &world.package, &claim, &sampler(), &cancel)
+        let mut reader = witness_reader(
+            &system,
+            &world.package,
+            fsl_replay::ClaimRef::from(&claim),
+            &sampler(),
+            &cancel,
+        )
             .expect("the timed claim is readable");
         let replay = WitnessReplay {
             system: &system,
@@ -607,7 +682,7 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
 fn a_clock_start_steps_measure_reads_only_inside_its_window() {
     let world = wake();
     let (_, phase_one) = phases(&world);
-    let copy = |predicate: &CheckedPredicate| predicate.copied().expect("a source predicate");
+    let copy = source_predicate;
     let open = measured(
         &world,
         "Steps4",
@@ -853,7 +928,7 @@ fn the_direction_of_a_formula_is_read_from_its_operators() {
         let ProbForm::Probability {
             event: Event::Formula { formula, .. },
             ..
-        } = &template(&world, &format!("Case{index}")).form
+        } = template(&world, &format!("Case{index}")).claim().form()
         else {
             panic!("{event}: a formula event");
         };

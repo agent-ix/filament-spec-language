@@ -576,7 +576,7 @@ fn evaluate_checked(
     let graph = package.graph();
     let no_reads = std::collections::BTreeMap::new();
     evaluate_values(
-        graph.evaluator_type_invariants(),
+        graph.type_invariants(),
         values,
         meter,
         owner,

@@ -5,13 +5,13 @@
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
-    check_sampled, BehaviourSampler, Bound, Comparison, Drawn, RegenerationWalk, Sample,
+    check_sampled, BehaviourSampler, ClaimBound, Comparison, Drawn, RegenerationWalk, Sample,
     SampleHalt, SampledRequest, StatisticalClaim, TestSubject, WalkStep, Weight,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::statistical::{
-    verify_statistical_result_bound, BoundComparison, ClaimForm, Confidence, Decision,
+    verify_statistical_result_bound, BoundComparison, ClaimForm, StatisticalConfidence, Decision,
     StatisticalLimit, StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalStop,
     UndecidedCause, VerdictBound,
 };
@@ -23,14 +23,14 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
     Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
 }
 
-fn confidence() -> Confidence {
-    Confidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10)).expect("valid confidence")
+fn confidence() -> StatisticalConfidence {
+    StatisticalConfidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10)).expect("valid confidence")
 }
 
 fn claim() -> StatisticalClaim {
     StatisticalClaim::new(
         ClaimForm::Probability,
-        Bound {
+        ClaimBound {
             comparison: Comparison::AtLeast,
             threshold: ratio(1, 2),
         },
@@ -129,11 +129,11 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
     ] {
         let claim = StatisticalClaim::new(
             ClaimForm::Probability,
-            Bound {
+            ClaimBound {
                 comparison: Comparison::AtLeast,
                 threshold: ratio(999, 1000),
             },
-            Confidence::new(error_probability.clone(), error_probability, ratio(1, 2000))
+            StatisticalConfidence::new(error_probability.clone(), error_probability, ratio(1, 2000))
                 .expect("valid fixed-N confidence"),
         )
         .expect("valid fixed-N claim");
@@ -279,7 +279,7 @@ impl BehaviourSampler for CycleSampler {
 fn fr192_ac9_regenerative_limit_keeps_closed_cycle_and_draw_counts() {
     let claim = StatisticalClaim::new(
         ClaimForm::LongRunFraction,
-        Bound {
+        ClaimBound {
             comparison: Comparison::AtLeast,
             threshold: ratio(1, 2),
         },

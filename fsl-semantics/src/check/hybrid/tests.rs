@@ -12,11 +12,11 @@ use ix_trace_rs::trace;
 
 use crate::check::{
     ArithmeticOp, CaptureIndex, CheckCause, CheckedFunctionRef, CheckedHybridClaim,
-    CheckedHybridModel, CompareOp, FslCheckedGraph, HybridActivation, HybridCause, HybridClock,
+    CheckedHybridModel, CompareOp, SourceCheckedGraph, HybridActivation, HybridCause, HybridClock,
     HybridFormula, HybridHorizon, HybridInterval, HybridTerm, ModeIndex, PackageDeclarations,
-    ResetConstraint, SemanticCheckRefusal, TemporalProfile, TransitionIndex, VariableClass,
-    VariableIndex,
+    ResetConstraint, SemanticCheckRefusal, TransitionIndex, VariableClass, VariableIndex,
 };
+use filament_checked::model::temporal::TemporalProfile;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -84,7 +84,7 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
 }
 
 /// The checked graph, or every refusal with the source text it names.
-fn check(declarations: &str) -> Result<FslCheckedGraph, Refusals> {
+fn check(declarations: &str) -> Result<SourceCheckedGraph, Refusals> {
     let (text, package) = assemble(declarations);
     let regions = package.regions();
     package
@@ -1090,8 +1090,8 @@ fn calls_of_pure_functions_lower_and_foreign_bodies_refuse() {
 #[trace("TC-705", "FR-250-AC-1")]
 #[test]
 fn each_hybrid_claim_has_a_hybrid_dynamics_requirement_record() {
-    use crate::check::Capability;
     use crate::family::ClaimExtent;
+    use filament_checked::model::capability::Capability;
 
     let records = |declarations: &str| {
         let graph = check(declarations).unwrap_or_else(|refusals| panic!("{refusals:?}"));

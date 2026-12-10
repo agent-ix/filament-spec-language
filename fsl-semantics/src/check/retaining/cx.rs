@@ -14,13 +14,15 @@ use crate::model::accounting::NormalizationMeter;
 use crate::model::domain_package::DomainPackage;
 use crate::model::intake::SelectedModel;
 use crate::model::normalize::EffectiveView;
-use crate::model::operation::OperationTable;
 use crate::value::definition::AdmittedIeeeProfile;
 use crate::value::definition::DefinitionReference;
 use crate::value::layer::HeaderLayer;
 use crate::value::member::TypeArgumentAlias;
 use filament_checked::integer_division::AdmittedIntegerDivision;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::dispatch::DispatchOperation;
+use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::model::operation::OperationTable;
 use filament_contract_model::{CheckedExtensionDefinition, CheckedOperationEffectRow};
 use filament_contract_model::{
     SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedTupleDeclarationRow,
@@ -91,7 +93,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) independent_protocols: Late<bool>,
     pub(in crate::check) continue_state_clause_refusals: Late<bool>,
     pub(in crate::check) protocol_check_refusals: Late<&'a mut Vec<ProtocolCheckRefusal>>,
-    pub(in crate::check) checked_task_sets: Late<CheckedTaskSets>,
+    pub(in crate::check) checked_task_sets: Late<super::super::task_set::TaskSetsDraft>,
     pub(in crate::check) contract_meter: Late<Meter>,
     pub(in crate::check) contract_meter_limits: Late<ScalarLimits>,
     pub(in crate::check) model_function_bodies: Late<Vec<bool>>,
@@ -211,7 +213,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) model_objects: Late<ModelTypeTable>,
     pub(in crate::check) model_owners: Late<ModelTypeTable>,
     pub(in crate::check) model_populations:
-        Late<PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>>>,
+        Late<PackageTable<BTreeMap<Identifier, PopulationDomain>>>,
     pub(in crate::check) model_root_locations: Late<Vec<Location>>,
     pub(in crate::check) model_roots: Late<Vec<NodeKey>>,
     pub(in crate::check) model_selections: Late<Vec<DomainPackageRef>>,
@@ -227,8 +229,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) pending_types:
         Late<Option<std::cell::RefCell<PendingTypeEnvironment<'static>>>>,
     pub(in crate::check) population_bounds: Late<Vec<CheckedPopulationBound>>,
-    pub(in crate::check) population_keys:
-        Late<BTreeMap<DeclarationKey, state_clause::PopulationDomain>>,
+    pub(in crate::check) population_keys: Late<BTreeMap<DeclarationKey, PopulationDomain>>,
     pub(in crate::check) population_targets: Late<Vec<Vec<Option<EffectiveId>>>>,
     pub(in crate::check) predicate_names: Late<BTreeSet<String>>,
     pub(in crate::check) protocol_population_types:
@@ -248,18 +249,19 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) claims: Late<Vec<claims::ValueClaim>>,
     pub(in crate::check) time_units: Late<crate::check::time_units::TimeUnits>,
     pub(in crate::check) hybrid_claim_sites: Late<Vec<crate::check::ClauseSite>>,
-    pub(in crate::check) clause_populations: Late<
-        BTreeMap<NodeKey, std::collections::BTreeSet<crate::check::state_clause::PopulationDomain>>,
-    >,
+    pub(in crate::check) clause_populations:
+        Late<BTreeMap<NodeKey, std::collections::BTreeSet<PopulationDomain>>>,
     pub(in crate::check) contract_populations: Late<
         BTreeMap<
             (filament_exact::EffectiveId, String),
-            std::collections::BTreeSet<crate::check::state_clause::PopulationDomain>,
+            std::collections::BTreeSet<PopulationDomain>,
         >,
     >,
     pub(in crate::check) finite_hyper_nodes:
         Late<Vec<crate::check::hyper_clause::CheckedFiniteHyperClause>>,
-    pub(in crate::check) hyper_nodes: Late<Vec<crate::check::hyper_clause::CheckedHyperClause>>,
+    pub(in crate::check) hyper_nodes: Late<Vec<filament_checked::model::hyper::CheckedHyperClause>>,
+    pub(in crate::check) hyper_clause_facts:
+        Late<Vec<crate::check::source_facts::HyperClauseFacts>>,
     pub(in crate::check) requirements: Late<
         std::collections::HashMap<
             filament_semantic_value::provenance::OccurrenceKey,
@@ -267,13 +269,20 @@ pub(in crate::check) struct Cx<'a> {
         >,
     >,
     pub(in crate::check) state_clauses: Late<Vec<crate::check::CheckedStateClause>>,
-    pub(in crate::check) state_graph_nodes: Late<Vec<crate::check::CheckedStateGraphClaim>>,
-    pub(in crate::check) temporal_clauses: Late<Vec<crate::check::TemporalClauseNode>>,
+    pub(in crate::check) state_graph_nodes:
+        Late<Vec<filament_checked::model::state_graph::CheckedStateGraphClaim>>,
+    pub(in crate::check) state_graph_claim_facts:
+        Late<Vec<crate::check::source_facts::StateGraphClaimFacts>>,
+    pub(in crate::check) temporal_clauses:
+        Late<Vec<filament_checked::model::temporal::CheckedTemporalClauseNode>>,
+    pub(in crate::check) temporal_clause_facts:
+        Late<Vec<crate::check::source_facts::TemporalClauseFacts>>,
     pub(in crate::check) settled_clause_keys: Late<Option<Vec<NodeKey>>>,
     pub(in crate::check) temporal_positions: Late<BTreeMap<usize, usize>>,
     pub(in crate::check) settled_temporal_keys: Late<Option<Vec<NodeKey>>>,
     pub(in crate::check) binders: Late<BTreeMap<claims::BinderSite, NodeKey>>,
-    pub(in crate::check) checked_node_keys: Late<BTreeMap<usize, lowering::CheckedNodeKeys>>,
+    pub(in crate::check) checked_node_keys:
+        Late<BTreeMap<filament_checked::BodyLookupKey, lowering::CheckedNodeKeys>>,
     pub(in crate::check) dispatch_producer_decisions:
         Late<BTreeMap<(NodeKey, Location), ir::DispatchProducerDecision>>,
     pub(in crate::check) equality_producer_data:
@@ -316,7 +325,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) function_edges: Late<Vec<(Vec<usize>, Vec<usize>)>>,
     pub(in crate::check) function_formed: Late<Vec<FormedUnits>>,
     pub(in crate::check) locations: Late<Vec<Location>>,
-    pub(in crate::check) occurrences: Late<family::OccurrenceMap<Location>>,
+    pub(in crate::check) occurrences: Late<family::DeclarationOccurrences<Location>>,
     pub(in crate::check) units: Late<filament_semantic_value::quantity::UnitTable>,
     pub(in crate::check) checked_extension_forms:
         Late<Vec<Option<extension::CheckedExtensionForm>>>,
@@ -325,35 +334,35 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) checked_hybrid_models: Late<Vec<hybrid::CheckedHybridModel>>,
     pub(in crate::check) checked_hybrid_syntheses:
         Late<Vec<hybrid_synthesis::CheckedHybridSynthesis>>,
-    pub(in crate::check) checked_hyper: Late<Vec<hyper_clause::CheckedHyperClause>>,
-    pub(in crate::check) checked_relations: Late<Vec<hyper_clause::CheckedModelRelation>>,
-    pub(in crate::check) checked_state_graph_claims: Late<Vec<CheckedStateGraphClaim>>,
+    pub(in crate::check) checked_hyper: Late<Vec<hyper_clause::HyperClauseDraft>>,
+    pub(in crate::check) checked_relations: Late<Vec<hyper_clause::RelationDraft>>,
+    pub(in crate::check) checked_state_graph_claims:
+        Late<Vec<crate::check::state_graph_claim::StateGraphClaimDraft>>,
     pub(in crate::check) checked_temporal: Late<
         Vec<(
             usize,
-            temporal_clause::CheckedTemporalClause,
+            temporal_clause::ClauseCheck,
             temporal_clause::condition::TypedConditions,
         )>,
     >,
     pub(in crate::check) probabilistic_formed_units:
         Late<filament_semantic_value::quantity::UnitTable>,
-    pub(in crate::check) probabilistic_model: Late<probabilistic::CheckedProbabilisticModel>,
+    pub(in crate::check) probabilistic_model: Late<probabilistic::ProbabilisticModelDraft>,
     pub(in crate::check) access_views: Late<Option<Vec<crate::model::normalize::EffectiveView>>>,
-    pub(in crate::check) checked_protocols: Late<Vec<CheckedProtocol>>,
+    pub(in crate::check) checked_protocols: Late<Vec<protocol_clause::ProtocolDraft>>,
     pub(in crate::check) protocol_bindings: Late<Vec<Vec<protocol_clause::BoundAttempt>>>,
     pub(in crate::check) protocol_places: Late<Vec<Option<usize>>>,
-    pub(in crate::check) refinements: Late<Vec<CheckedRefinement>>,
+    pub(in crate::check) refinements: Late<Vec<RefinementDraft>>,
     pub(in crate::check) selected_protocols: Late<Vec<Option<refinement::SelectedProtocol>>>,
-    pub(in crate::check) timed_models: Late<Vec<TimedModel>>,
-    pub(in crate::check) evaluator_type_invariants:
-        Late<Vec<filament_checked::model::type_invariant::CheckedTypeInvariant>>,
-    pub(in crate::check) operation_clauses: Late<Vec<operation_clause::CheckedOperationClause>>,
+    pub(in crate::check) timed_models: Late<Vec<super::super::timed_model::TimedModelDraft>>,
+    pub(in crate::check) operation_clauses:
+        Late<Vec<filament_checked::model::operation_clause::CheckedOperationClause>>,
     pub(in crate::check) precondition_reads: Late<Vec<probabilistic::PreconditionRead>>,
     pub(in crate::check) state_clause_forms: Late<Vec<StateClauseDeclaration>>,
     pub(in crate::check) state_clause_names: Late<Vec<(String, Span)>>,
-    pub(in crate::check) terminals: Late<Vec<CheckedTerminal>>,
+    pub(in crate::check) terminals: Late<Vec<terminal::TerminalDraft>>,
     pub(in crate::check) type_invariant_carried: Late<Vec<bool>>,
-    pub(in crate::check) type_invariants: Late<Vec<CheckedTypeInvariant>>,
+    pub(in crate::check) type_invariants: Late<Vec<type_invariant::TypeInvariantDraft>>,
     pub(in crate::check) typed_clauses: Late<Vec<state_clause::TypedStateClause>>,
     pub(in crate::check) contract_diagnostics: Late<crate::family::DiagnosticSink>,
     pub(in crate::check) contract_limits: Late<crate::family::FamilyContractStageLimits>,
@@ -362,7 +371,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) function_kinds: Late<Vec<(String, fsl_forms::DeclarationKind)>>,
     pub(in crate::check) hybrid_bodies: Late<Vec<fsl_forms::Expression>>,
     pub(in crate::check) nodes_used: Late<u64>,
-    pub(in crate::check) type_nodes: Late<Vec<(NodeKey, identity::CheckedTypeNode)>>,
+    pub(in crate::check) type_nodes: Late<Vec<(NodeKey, CheckedTypeNode)>>,
 }
 
 impl<'a> Cx<'a> {

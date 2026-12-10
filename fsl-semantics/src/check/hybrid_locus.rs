@@ -20,12 +20,12 @@ use super::lowering::{hybrid_location, HybridSite};
 use super::node_key::{
     BindingValue, BodyTerm, GroupMember, LeafTerm, MemberTerm, NodeRef, TupleMember,
 };
-use super::FslCheckedGraph;
+use super::SourceCheckedGraph;
 
 /// The expression of a checked hybrid model or claim a term path starts at.
 /// Each position is the one the checked model or claim holds it at, and
-/// `model` and `claim` index [`FslCheckedGraph::hybrid_models`] and
-/// [`FslCheckedGraph::hybrid_claims`].
+/// `model` and `claim` index [`SourceCheckedGraph::hybrid_models`] and
+/// [`SourceCheckedGraph::hybrid_claims`].
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum HybridTermHome {
     /// The condition of `initial[entry]` of a model.
@@ -104,7 +104,7 @@ pub struct HybridTermNode {
 
 const CALL: &str = "filament.op.function.call";
 
-impl FslCheckedGraph {
+impl SourceCheckedGraph {
     /// The emitted node `path` names under `home`, with its `expression`
     /// occurrence at the construct, or `None` when the model or claim has no
     /// such construct or term. `path` is a term's child positions from the

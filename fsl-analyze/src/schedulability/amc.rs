@@ -5,10 +5,11 @@ use ix_trace_rs::implements;
 
 use crate::task_admission::schedule as admission;
 
+use filament_checked::model::task::Criticality;
 use filament_exact::{Identifier, Rational};
 use fsl_replay::{
-    AmcEvidence, ClosedFormEvidence, ClosedFormOutcome, Criticality, HighModeMiss, MissEvidence,
-    ScheduleSubject, Task, TaskFixpoint,
+    AmcEvidence, ClosedFormEvidence, ClosedFormOutcome, ClosedFormTask, HighModeMiss, MissEvidence,
+    ScheduleSubject, TaskFixpoint,
 };
 
 use super::arith::{ceil, int, quotient};
@@ -17,7 +18,7 @@ use super::{Analysed, Pace};
 
 /// Low mode: every budget is `C(LO)`.
 #[implements("FR-247-AC-3")]
-fn low_level<'a>(subject: &'a ScheduleSubject, task: &'a Task) -> Level<'a> {
+fn low_level<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> Level<'a> {
     Level {
         own: admission::low_budget(&task.wcet),
         blocking: &task.blocking,
@@ -38,7 +39,7 @@ fn low_level<'a>(subject: &'a ScheduleSubject, task: &'a Task) -> Level<'a> {
 #[implements("FR-247-AC-3")]
 fn high_level<'a>(
     subject: &'a ScheduleSubject,
-    task: &'a Task,
+    task: &'a ClosedFormTask,
     low_response: &Rational,
 ) -> Level<'a> {
     let mut constant = int(0);
@@ -140,11 +141,11 @@ pub(super) fn analyse(
 mod tests {
     use super::*;
     use crate::schedulability::test_support::{assert_responses, id, n, run, subject, task};
-    use fsl_replay::{Arrival, SchedulingPolicy, Wcet};
+    use filament_checked::model::task::{Arrival, SchedulingPolicy, Wcet};
     use ix_trace_rs::trace;
 
-    fn hi_task(name: &str, lo: i64, hi: i64, period: i64, deadline: i64, priority: u64) -> Task {
-        Task {
+    fn hi_task(name: &str, lo: i64, hi: i64, period: i64, deadline: i64, priority: u64) -> ClosedFormTask {
+        ClosedFormTask {
             wcet: Wcet::Dual {
                 lo: n(lo),
                 hi: n(hi),
@@ -154,10 +155,10 @@ mod tests {
         }
     }
 
-    fn sporadic(tasks: Vec<Task>) -> Vec<Task> {
+    fn sporadic(tasks: Vec<ClosedFormTask>) -> Vec<ClosedFormTask> {
         tasks
             .into_iter()
-            .map(|task| Task {
+            .map(|task| ClosedFormTask {
                 arrival: Arrival::Sporadic {
                     min_interarrival: admission::interval(&task.arrival).clone(),
                 },

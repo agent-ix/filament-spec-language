@@ -11,11 +11,13 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_checked::model::state_graph::StatePredicate;
 use filament_exact::ObjectReference;
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_semantics::model::object_environment::PlacePresences;
-use fsl_semantics::source::{CheckedStateGraphClaim, PredicateRole, StatePredicate};
+use fsl_semantics::source::PredicateRole;
 use ix_trace_rs::implements;
 
 use super::contracts::{verdict, ClauseEvaluationVerdict};
@@ -190,7 +192,7 @@ impl ModelSystem<'_> {
             }
             let evaluation = match (self.source_package(), claim.occurrence()) {
                 (Some(package), _) => {
-                    let (from, target) = claim.node_predicates();
+                    let (from, target) = fsl_semantics::source::node_predicates(claim.form());
                     let predicate = match role {
                         PredicateRole::From => from,
                         PredicateRole::Target => Some(target),

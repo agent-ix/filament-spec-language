@@ -51,6 +51,7 @@ mod steps;
 mod tso;
 mod wire;
 
+use filament_checked::model::protocol::{CheckedActivation, CheckedProtocol};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
 use std::borrow::Cow;
@@ -66,7 +67,7 @@ use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::family::ClaimExtent;
-use fsl_semantics::source::{CheckedActivation, CheckedProtocol};
+
 
 use crate::fairness::{Constraint, Identity};
 use crate::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject};
@@ -408,7 +409,7 @@ impl Eq for PendingAccess {}
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct ParallelKey {
     parent: ThreadPath,
-    node: fsl_semantics::source::ProtocolNodeId,
+    node: filament_checked::model::protocol::ProtocolNodeId,
     ordinal: u64,
 }
 
@@ -468,7 +469,7 @@ struct QueueKey<K = FifoKey> {
 /// entry's encoding, which names the sending thread too, and its JCS bytes.
 #[derive(Clone, Debug)]
 struct Entry {
-    send: fsl_semantics::source::ProtocolNodeId,
+    send: filament_checked::model::protocol::ProtocolNodeId,
     message: MessageOccurrence,
     delivery: u64,
     payload: Value,
@@ -591,7 +592,7 @@ struct InstanceLifecycle<RoleObject = ObjectReference, Capture = Bound, Record =
     roles: BTreeMap<usize, BTreeMap<RoleObject, RoleStatus>>,
     registrations: BTreeMap<Registered, Registration<Capture, Record>>,
     compensating: BTreeMap<ThreadPath, Compensating<Capture>>,
-    committed: std::collections::BTreeSet<fsl_semantics::source::ProtocolNodeId>,
+    committed: std::collections::BTreeSet<filament_checked::model::protocol::ProtocolNodeId>,
 }
 
 impl<RoleObject, Capture, Record> InstanceLifecycle<RoleObject, Capture, Record> {
@@ -622,7 +623,7 @@ impl<RoleObject, Capture, Record> InstanceLifecycle<RoleObject, Capture, Record>
     #[implements("FR-226-AC-11")]
     fn close_at(
         &mut self,
-        node: fsl_semantics::source::ProtocolNodeId,
+        node: filament_checked::model::protocol::ProtocolNodeId,
         templates: &[program::Template<'_>],
     ) {
         if !templates
@@ -773,19 +774,44 @@ struct Instance {
     /// Every live thread's binder environment (ADR-027 PS-5), by the thread
     /// that holds it, then binder node: each thread reads its own entry, and
     /// holds its own copy of every value it reads.
-    environments: BTreeMap<ThreadPath, BTreeMap<fsl_semantics::source::ProtocolNodeId, Bound>>,
+    environments:
+        BTreeMap<ThreadPath, BTreeMap<filament_checked::model::protocol::ProtocolNodeId, Bound>>,
     /// Each `repeat` counter, by (repeat node, thread) (ADR-027 PS-6).
-    counters: BTreeMap<(fsl_semantics::source::ProtocolNodeId, ThreadPath), u64>,
+    counters: BTreeMap<
+        (
+            filament_checked::model::protocol::ProtocolNodeId,
+            ThreadPath,
+        ),
+        u64,
+    >,
     /// The first-decision variant for each active proof-loop invocation,
     /// separate from the bounded-repeat counters above.
-    loop_variants: BTreeMap<(fsl_semantics::source::ProtocolNodeId, ThreadPath), Value>,
+    loop_variants: BTreeMap<
+        (
+            filament_checked::model::protocol::ProtocolNodeId,
+            ThreadPath,
+        ),
+        Value,
+    >,
     /// First loop-proof failure in this instance, for the proof item to
     /// consume at the corresponding reachable state.
     loop_proof_violation: Option<ProtocolLoopProofViolation>,
     /// The next occurrence ordinal of each send node on each thread path.
-    message_ordinals: BTreeMap<(fsl_semantics::source::ProtocolNodeId, ThreadPath), u64>,
+    message_ordinals: BTreeMap<
+        (
+            filament_checked::model::protocol::ProtocolNodeId,
+            ThreadPath,
+        ),
+        u64,
+    >,
     /// The next occurrence ordinal of each effect node on each thread path.
-    effect_ordinals: BTreeMap<(fsl_semantics::source::ProtocolNodeId, ThreadPath), u64>,
+    effect_ordinals: BTreeMap<
+        (
+            filament_checked::model::protocol::ProtocolNodeId,
+            ThreadPath,
+        ),
+        u64,
+    >,
     /// The next delivery index of each message, retained after a copy leaves
     /// the queue so a later duplicate never reuses an index.
     next_deliveries: BTreeMap<MessageOccurrence, u64>,
@@ -794,7 +820,13 @@ struct Instance {
     queues: BTreeMap<QueueKey, Vec<Entry>>,
     /// The unfinished count of each interval delivery send, keyed by its
     /// sending thread and static send node.
-    pending_sends: BTreeMap<(ThreadPath, fsl_semantics::source::ProtocolNodeId), PendingSend>,
+    pending_sends: BTreeMap<
+        (
+            ThreadPath,
+            filament_checked::model::protocol::ProtocolNodeId,
+        ),
+        PendingSend,
+    >,
 }
 
 impl Default for Instance {
@@ -922,22 +954,34 @@ impl Instance {
             ))
             .saturating_add(tree_map_retained_bytes::<
                 ThreadPath,
-                BTreeMap<fsl_semantics::source::ProtocolNodeId, Bound>,
+                BTreeMap<filament_checked::model::protocol::ProtocolNodeId, Bound>,
             >(self.environments.len()))
             .saturating_add(tree_map_retained_bytes::<
-                (fsl_semantics::source::ProtocolNodeId, ThreadPath),
+                (
+                    filament_checked::model::protocol::ProtocolNodeId,
+                    ThreadPath,
+                ),
                 u64,
             >(self.counters.len()))
             .saturating_add(tree_map_retained_bytes::<
-                (fsl_semantics::source::ProtocolNodeId, ThreadPath),
+                (
+                    filament_checked::model::protocol::ProtocolNodeId,
+                    ThreadPath,
+                ),
                 Value,
             >(self.loop_variants.len()))
             .saturating_add(tree_map_retained_bytes::<
-                (fsl_semantics::source::ProtocolNodeId, ThreadPath),
+                (
+                    filament_checked::model::protocol::ProtocolNodeId,
+                    ThreadPath,
+                ),
                 u64,
             >(self.message_ordinals.len()))
             .saturating_add(tree_map_retained_bytes::<
-                (fsl_semantics::source::ProtocolNodeId, ThreadPath),
+                (
+                    filament_checked::model::protocol::ProtocolNodeId,
+                    ThreadPath,
+                ),
                 u64,
             >(self.effect_ordinals.len()))
             .saturating_add(tree_map_retained_bytes::<MessageOccurrence, u64>(
@@ -947,7 +991,10 @@ impl Instance {
                 self.queues.len(),
             ))
             .saturating_add(tree_map_retained_bytes::<
-                (ThreadPath, fsl_semantics::source::ProtocolNodeId),
+                (
+                    ThreadPath,
+                    filament_checked::model::protocol::ProtocolNodeId,
+                ),
                 PendingSend,
             >(self.pending_sends.len()))
             .saturating_add(tree_map_retained_bytes::<Registered, Registration>(
@@ -957,7 +1004,7 @@ impl Instance {
                 self.lifecycle.compensating.len(),
             ))
             .saturating_add(tree_set_retained_bytes::<
-                fsl_semantics::source::ProtocolNodeId,
+                filament_checked::model::protocol::ProtocolNodeId,
             >(self.lifecycle.committed.len()))
             .saturating_add(std::mem::size_of_val(&self.loop_proof_violation));
 
@@ -988,7 +1035,7 @@ impl Instance {
             bytes = bytes
                 .saturating_add(thread_path_retained_bytes(path))
                 .saturating_add(tree_map_retained_bytes::<
-                    fsl_semantics::source::ProtocolNodeId,
+                    filament_checked::model::protocol::ProtocolNodeId,
                     Bound,
                 >(environment.len()));
             for bound in environment.values() {
@@ -1098,7 +1145,7 @@ impl Instance {
     /// environment's entry (ADR-027 PS-5).
     fn entry(
         &self,
-        node: fsl_semantics::source::ProtocolNodeId,
+        node: filament_checked::model::protocol::ProtocolNodeId,
         reader: &ThreadPath,
     ) -> Option<&Bound> {
         self.environments.get(reader)?.get(&node)
@@ -1108,7 +1155,8 @@ impl Instance {
     fn environment<'i>(
         &'i self,
         holder: &ThreadPath,
-    ) -> impl Iterator<Item = (fsl_semantics::source::ProtocolNodeId, &'i Bound)> + 'i {
+    ) -> impl Iterator<Item = (filament_checked::model::protocol::ProtocolNodeId, &'i Bound)> + 'i
+    {
         self.environments
             .get(holder)
             .into_iter()
@@ -1291,38 +1339,37 @@ pub fn protocol_domains(
     protocol: &CheckedProtocol,
     evaluator: &dyn ModelEvaluator,
 ) -> Vec<(NodeKey, ValueType)> {
-    let Some(keys) = evaluator.protocol_node_keys(&protocol.name) else {
+    let Some(keys) = evaluator.protocol_node_keys(protocol.name()) else {
         return Vec::new();
     };
     let binders = protocol
-        .slots
-        .binders
+        .slots().scopes().binders()
         .iter()
-        .filter(|binder| binder.ranged)
+        .filter(|binder| binder.ranged())
         .filter_map(|binder| {
             // The admitted parameter node of the binder the introducing
             // node declares under this name.
-            let introducing = binder.node?;
+            let introducing = binder.node()?;
             let key = keys
-                .binders
+                .binders()
                 .iter()
-                .find(|key| key.introducing == Some(introducing) && key.name == binder.name)?;
+                .find(|key| key.introducing() == Some(introducing) && key.name() == binder.name())?;
             Some((
-                key.node.clone(),
-                super::model::root_classification_type(&binder.value_type),
+                key.node().clone(),
+                super::model::root_classification_type(binder.value_type()),
             ))
         });
     // A `cattempt` takes one record of its template's attempt type (ST-11).
     let attempts = protocol
-        .obligations
-        .compensations
+        .obligations()
+        .compensations()
         .iter()
         .enumerate()
         .filter_map(|(index, template)| {
-            let node = keys.compensations.get(&index)?;
+            let node = keys.compensations().get(&index)?;
             Some((
                 node.clone(),
-                super::model::root_classification_type(&template.attempt_type),
+                super::model::root_classification_type(&template.attempt_type()),
             ))
         });
     binders.chain(attempts).collect()
@@ -1338,17 +1385,17 @@ fn check_attempt_types(
     protocol: &CheckedProtocol,
     evaluator: &dyn ModelEvaluator,
 ) -> Result<(), NotSimulated> {
-    let keys = evaluator.protocol_node_keys(&protocol.name);
+    let keys = evaluator.protocol_node_keys(protocol.name());
     check_attempt_domains(
         model,
         protocol
-            .obligations
-            .compensations
+            .obligations()
+            .compensations()
             .iter()
             .enumerate()
             .filter_map(|(index, template)| {
-                keys.and_then(|keys| keys.compensations.get(&index))
-                    .map(|key| (key, &template.attempt_type))
+                keys.and_then(|keys| keys.compensations().get(&index))
+                    .map(|key| (key, template.attempt_type()))
             }),
     )
 }
@@ -1596,16 +1643,15 @@ pub(crate) fn over_value(
     over: &ModelInstance,
 ) -> Result<Value, ProtocolRefusal> {
     let input = protocol
-        .slots
-        .binders
+        .slots().scopes().binders()
         .first()
-        .filter(|binder| binder.node.is_none())
+        .filter(|binder| binder.node().is_none())
         .ok_or_else(|| ProtocolRefusal::fault("a-protocol-has-an-over-input"))?;
     let refused = || ProtocolRefusal::OverBinding {
-        parameter: input.name.clone(),
+        parameter: input.name().to_owned(),
         object: over.key.clone(),
     };
-    let ValueType::Reference(object_type) = &input.value_type else {
+    let ValueType::Reference(object_type) = &input.value_type() else {
         return Err(ProtocolRefusal::fault("over-value-request-is-reference"));
     };
     let instances = model.hyper_bindable(object_type).map_err(|_| refused())?;
@@ -1627,16 +1673,15 @@ fn over_values(
     over: &ModelInstance,
 ) -> Result<BoundedDomain, ProtocolRefusal> {
     let input = protocol
-        .slots
-        .binders
+        .slots().scopes().binders()
         .first()
-        .filter(|binder| binder.node.is_none())
+        .filter(|binder| binder.node().is_none())
         .ok_or_else(|| ProtocolRefusal::fault("a-protocol-has-an-over-input"))?;
-    if matches!(input.value_type, ValueType::Reference(_)) {
+    if matches!(input.value_type(), ValueType::Reference(_)) {
         return over_value(model, protocol, over).map(BoundedDomain::single);
     }
     if !model
-        .enumerates(&input.value_type)
+        .enumerates(&input.value_type())
         .map_err(ProtocolRefusal::InitialStop)?
     {
         return Err(ProtocolRefusal::Unsupported(
@@ -1644,7 +1689,7 @@ fn over_values(
         ));
     }
     model
-        .bounded_domain(&input.value_type, &[])
+        .bounded_domain(&input.value_type(), &[])
         .map_err(ProtocolRefusal::InitialStop)
 }
 
@@ -1870,14 +1915,15 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     effect_reads: EffectReads,
     /// The model governing each `parallel`: its outermost `parallel`'s
     /// resolved model (FR-219, ADR-025 MM-3).
-    governing: BTreeMap<fsl_semantics::source::ProtocolNodeId, MemoryModelName>,
+    governing: BTreeMap<filament_checked::model::protocol::ProtocolNodeId, MemoryModelName>,
     /// Static weak-parallel ancestors of each protocol control, inner first.
-    weak_ancestors: BTreeMap<fsl_semantics::source::ProtocolNodeId, Vec<access::WeakAncestor>>,
+    weak_ancestors:
+        BTreeMap<filament_checked::model::protocol::ProtocolNodeId, Vec<access::WeakAncestor>>,
     /// Static paths of weak parallel controls, for filtering branch steps.
     weak_parallel_paths: BTreeSet<String>,
     /// Attempts grouped by their exact outer-to-inner weak branch context.
     attempts_by_weak_context:
-        BTreeMap<Vec<(String, String)>, Vec<fsl_semantics::source::ProtocolNodeId>>,
+        BTreeMap<Vec<(String, String)>, Vec<filament_checked::model::protocol::ProtocolNodeId>>,
     /// EN-1's initial enabled-footprint classification of the attempts of
     /// every weak `parallel` (FR-220).
     initial_enabled: WeakAccesses,
@@ -1923,7 +1969,7 @@ pub enum ProtocolLoopProofKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProtocolLoopProofTarget {
     /// The checked repeat node.
-    pub repeat: fsl_semantics::source::ProtocolNodeId,
+    pub repeat: filament_checked::model::protocol::ProtocolNodeId,
     /// The obligation to discharge.
     pub kind: ProtocolLoopProofKind,
 }
@@ -1951,7 +1997,7 @@ pub enum ProtocolLoopProofFailure {
 #[derive(Clone, Debug)]
 pub struct ProtocolLoopProofViolation {
     /// The checked repeat node.
-    pub repeat: fsl_semantics::source::ProtocolNodeId,
+    pub repeat: filament_checked::model::protocol::ProtocolNodeId,
     /// The obligation that failed.
     pub kind: ProtocolLoopProofKind,
     /// The failure.
@@ -2039,7 +2085,7 @@ fn loop_variant_floor_holds(
 /// and transition identity.
 type ModelFootprints = BTreeMap<
     (
-        fsl_semantics::source::ProtocolNodeId,
+        filament_checked::model::protocol::ProtocolNodeId,
         filament_semantic_value::model_transition::ModelTransition,
     ),
     std::sync::Arc<ModelFootprint>,
@@ -2059,7 +2105,7 @@ pub const DEFAULT_MAX_LIVE_INSTANCES: u64 = 3;
 /// `max_live_instances` and every verdict states that bound (ADR-027 AE-4).
 pub fn activates_on_each(protocol: &CheckedProtocol) -> bool {
     matches!(
-        protocol.obligations.activation,
+        protocol.obligations().activation(),
         CheckedActivation::OnEach { .. }
     )
 }
@@ -2248,23 +2294,23 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             })?;
             let mut roles = Vec::new();
             let mut whole_model_roles = Vec::new();
-            for role in protocol.roles.iter().filter(|role| !role.replicated) {
-                if role.context.is_none() {
+            for role in protocol.roles().iter().filter(|role| !role.replicated()) {
+                if role.context().is_none() {
                     if subject
                         .roles
                         .iter()
-                        .any(|binding| binding.role == role.name)
+                        .any(|binding| binding.role == role.name())
                     {
                         return Err(ProtocolRefusal::RoleMapping {
-                            role: role.name.clone(),
+                            role: role.name().to_owned(),
                         });
                     }
-                    let Some(model) = role.model_selection.as_ref() else {
+                    let Some(model) = role.model_selection() else {
                         return Err(ProtocolRefusal::RoleMapping {
-                            role: role.name.clone(),
+                            role: role.name().to_owned(),
                         });
                     };
-                    let binding = (role.name.clone(), model.clone());
+                    let binding = (role.name().to_owned(), model.to_owned());
                     roles.push(binding.clone());
                     whole_model_roles.push(binding);
                     continue;
@@ -2272,28 +2318,27 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 let binding = subject
                     .roles
                     .iter()
-                    .find(|binding| binding.role == role.name)
+                    .find(|binding| binding.role == role.name())
                     .ok_or_else(|| ProtocolRefusal::RoleMapping {
-                        role: role.name.clone(),
+                        role: role.name().to_owned(),
                     })?;
                 let admits = role
-                    .context
-                    .clone()
-                    .and_then(|context| model.declaring_package(context))
+                    .context()
+                    .and_then(|context| model.declaring_package(context.clone()))
                     .is_some_and(|declaring| declaring == binding.model);
                 if !admits {
                     return Err(ProtocolRefusal::RoleMapping {
-                        role: role.name.clone(),
+                        role: role.name().to_owned(),
                     });
                 }
-                roles.push((role.name.clone(), binding.model.clone()));
+                roles.push((role.name().to_owned(), binding.model.clone()));
             }
             // FSL FR-1033-AC-5: a binding naming no role of the protocol is not one
             // the protocol admits.
             if let Some(unknown) = subject
                 .roles
                 .iter()
-                .find(|binding| !protocol.roles.iter().any(|role| role.name == binding.role))
+                .find(|binding| !protocol.roles().iter().any(|role| role.name() == binding.role))
             {
                 return Err(ProtocolRefusal::RoleMapping {
                     role: unknown.role.clone(),
@@ -2363,7 +2408,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let mut weak_parallel_paths = BTreeSet::new();
             for (node, model) in governing {
                 if model.is_weak()
-                    && program.control(*node)?.step == fsl_semantics::source::ControlStep::Parallel
+                    && program.control(*node)?.step == filament_checked::model::protocol::ControlStep::Parallel
                 {
                     weak_parallel_paths.insert(program.text(*node)?.to_owned());
                 }
@@ -2406,7 +2451,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     .expect("construction moves its model once"),
                 evaluator: prepared.evaluator,
                 protocol: prepared.protocol,
-                protocol_name: protocol.name.clone(),
+                protocol_name: protocol.name().to_owned(),
                 program: prepared.program,
                 package_program: prepared.package_program,
                 package_subject: prepared.package_subject,
@@ -2675,7 +2720,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let mut weak_parallel_paths = BTreeSet::new();
             for (node, resolved) in governing {
                 if resolved.is_weak()
-                    && program.control(*node)?.step == fsl_semantics::source::ControlStep::Parallel
+                    && program.control(*node)?.step == filament_checked::model::protocol::ControlStep::Parallel
                 {
                     weak_parallel_paths.insert(program.text(*node)?.to_owned());
                 }
@@ -2943,17 +2988,16 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let path = transition.node()?;
         if let Some(protocol) = self.protocol {
             let control = protocol
-                .controls
-                .controls
+                .controls()
+                .controls()
                 .iter()
-                .find(|control| control.path.join("/") == path)?;
+                .find(|control| control.path().join("/") == path)?;
             return Some(
                 protocol
-                    .slots
-                    .binders
+                    .slots().scopes().binders()
                     .iter()
-                    .filter(|binder| binder.node == Some(control.node))
-                    .map(|binder| binder.name.clone())
+                    .filter(|binder| binder.node() == Some(control.node()))
+                    .map(|binder| binder.name().to_owned())
                     .collect(),
             );
         }
@@ -2994,19 +3038,18 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         };
         if let Some(protocol) = self.protocol {
             let mut controls = protocol
-                .controls
-                .controls
+                .controls()
+                .controls()
                 .iter()
-                .filter(|control| matches(&control.path));
+                .filter(|control| matches(&control.path()));
             let (Some(control), None) = (controls.next(), controls.next()) else {
                 return Vec::new();
             };
             return protocol
-                .slots
-                .binders
+                .slots().scopes().binders()
                 .iter()
-                .filter(|binder| binder.node == Some(control.node))
-                .map(|binder| binder.value_type.clone())
+                .filter(|binder| binder.node() == Some(control.node()))
+                .map(|binder| binder.value_type().clone())
                 .collect();
         }
         let Some(program) = self.package_program.as_ref() else {
@@ -3106,7 +3149,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     ProtocolTarget::Root
                 }
                 filament_checked::model::protocol::CheckedProtocolTarget::AttemptNode { node } => {
-                    let id = fsl_semantics::source::ProtocolNodeId(node.index());
+                    let id = filament_checked::model::protocol::ProtocolNodeId::new(node.index());
                     let control = package
                         .controls
                         .get(&id)
@@ -3123,7 +3166,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     parallel,
                     branch,
                 } => {
-                    let id = fsl_semantics::source::ProtocolNodeId(parallel.index());
+                    let id = filament_checked::model::protocol::ProtocolNodeId::new(parallel.index());
                     let control = package
                         .controls
                         .get(&id)
@@ -3180,7 +3223,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 }
                 filament_checked::model::protocol::CheckedProtocolTarget::AttemptNode { node } => {
                     let package_node =
-                        fsl_package::protocol_view::ProtocolNodeId(node.index());
+                        filament_checked::model::protocol::ProtocolNodeId::new(node.index());
                     let control = package.controls.get(&package_node).filter(|control| {
                         control.operation
                             == fsl_package::protocol_view::ControlOperation::Attempt
@@ -3199,7 +3242,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     branch,
                 } => {
                     let package_node =
-                        fsl_package::protocol_view::ProtocolNodeId(parallel.index());
+                        filament_checked::model::protocol::ProtocolNodeId::new(parallel.index());
                     let control = package.controls.get(&package_node).filter(|control| {
                         control.operation
                             == fsl_package::protocol_view::ControlOperation::Parallel
@@ -3458,7 +3501,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         &self,
         instance: &Instance,
         path: &ThreadPath,
-        reader: fsl_semantics::source::ProtocolNodeId,
+        reader: filament_checked::model::protocol::ProtocolNodeId,
     ) -> Vec<Option<Value>> {
         let mut frame = Vec::with_capacity(self.program.slots.len());
         for (slot, node) in self.program.slots.iter().enumerate() {
@@ -3488,7 +3531,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// One slot body at the observation `observed`, over `frame`.
     fn evaluate(
         &self,
-        body: &fsl_semantics::source::CheckedBody,
+        body: &filament_checked::CheckedBody,
         frame: Vec<Option<Value>>,
         observed: &ModelSimState,
     ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
@@ -3503,7 +3546,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[implements("FR-090-AC-27")]
     fn evaluate_loop_value(
         &self,
-        body: &fsl_semantics::source::CheckedBody,
+        body: &filament_checked::CheckedBody,
         frame: Vec<Option<Value>>,
         observed: &ModelSimState,
     ) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
@@ -3535,7 +3578,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let required: BTreeSet<_> = proof
             .sources()
             .iter()
-            .map(|source| source.binder().clone())
+            .map(|source| source.binder().to_owned())
             .collect();
         let frame = self
             .program
@@ -3602,7 +3645,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// observation is built once however many bodies read it.
     fn evaluate_observed(
         &self,
-        body: &fsl_semantics::source::CheckedBody,
+        body: &filament_checked::CheckedBody,
         frame: Vec<Option<Value>>,
         observed: &Observed<'_>,
     ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
@@ -3613,7 +3656,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[implements("FR-226-AC-13")]
     fn evaluate_in(
         &self,
-        body: &fsl_semantics::source::CheckedBody,
+        body: &filament_checked::CheckedBody,
         frame: Vec<Option<Value>>,
         observation: &Observation,
     ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
@@ -3634,7 +3677,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[implements("FR-226-AC-13")]
     fn evaluate_value_in(
         &self,
-        body: &fsl_semantics::source::CheckedBody,
+        body: &filament_checked::CheckedBody,
         frame: Vec<Option<Value>>,
         observation: &Observation,
     ) -> Result<Result<Value, ClauseOutcome>, ExpansionStop> {
@@ -3702,7 +3745,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// never crosses through a synthetic `CheckedBody`.
     pub(super) fn evaluate_package_control(
         &self,
-        node: fsl_semantics::source::ProtocolNodeId,
+        node: filament_checked::model::protocol::ProtocolNodeId,
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
     ) -> Result<Option<ClauseEvaluationVerdict>, ExpansionStop> {

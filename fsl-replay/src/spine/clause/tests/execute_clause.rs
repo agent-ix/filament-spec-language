@@ -299,7 +299,7 @@ impl PreparedEntries for RefusesPrepared {
 
     fn evaluate_expression(
         &self,
-        _expression: &fsl_semantics::check::CheckedExpression,
+        _expression: &fsl_semantics::ExpressionRecord,
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,

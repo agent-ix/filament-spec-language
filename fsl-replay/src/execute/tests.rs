@@ -450,10 +450,10 @@ fn spine(source: &str, packages: &fsl_semantics::model::intake::ModelPackageInpu
 /// The wire node id of `function`'s parameter `index` in `compiled`.
 fn parameter(compiled: &ComposedUnit, function: &str, index: usize) -> NodeKey {
     let graph = compiled.package.graph();
-    let identity = graph.callable(function).expect("declared").identity;
+    let identity = graph.callable(function).expect("declared").identity();
     let key = &graph
         .semantic_graph()
-        .node(identity)
+        .node(identity.clone())
         .and_then(|node| node.function_parameters())
         .expect("a function node")[index];
     key.clone()
@@ -470,7 +470,7 @@ fn declaration_key(compiled: &ComposedUnit, function: &QualifiedName) -> Occurre
     let Some(callable) = compiled.package.graph().callable(segment.as_str()) else {
         return crate::target::test_key();
     };
-    let node = callable.identity.clone();
+    let node = callable.identity().clone();
     crate::spine::composed_declaration(&node).unwrap_or_else(|| {
         panic!(
             "declaration_key: no function `{}` in the unit composed on this thread",

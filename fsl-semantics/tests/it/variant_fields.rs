@@ -504,11 +504,11 @@ fn a_second_alias_names_the_same_variant_record_and_object_types() {
             .callable(name)
             .unwrap_or_else(|| panic!("{name} is checked"));
         let parameters: Vec<ValueType> = callable
-            .parameters
+            .parameters()
             .iter()
             .map(|(_, value_type)| value_type.clone())
             .collect();
-        (parameters, callable.result.clone())
+        (parameters, callable.result().clone())
     };
     let (read, read_result) = signature("read");
     assert!(matches!(&read[0], ValueType::Composite(_)), "{read:?}");
@@ -626,13 +626,13 @@ fn two_units_name_the_same_variant_record_and_object_types_through_their_own_ali
             .callable(name)
             .unwrap_or_else(|| panic!("{name} is checked"))
     };
-    assert_eq!(callable("gold").parameters[0].1, tier);
+    assert_eq!(callable("gold").parameters()[0].1, tier);
     assert!(
-        matches!(&callable("read").parameters[0].1, ValueType::Composite(_)),
+        matches!(&callable("read").parameters()[0].1, ValueType::Composite(_)),
         "Cfg::Settings is the package's record value type"
     );
-    assert_eq!(*callable("read").result, tier);
-    let same = &callable("same").parameters;
+    assert_eq!(*callable("read").result(), tier);
+    let same = &callable("same").parameters();
     assert!(matches!(&same[0].1, ValueType::Reference(_)), "{same:?}");
 }
 
@@ -746,7 +746,7 @@ impl Checked {
                 CheckMode::Linked,
                 CheckingLimits::default(),
             )
-            .map(|checked| checked.value_type().clone())
+            .map(|checked| checked.term().body().root().value_type().clone())
     }
 }
 

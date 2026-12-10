@@ -2,6 +2,7 @@
 //! FR-570, FR-574, FR-575 (TC-1410, TC-1414, TC-1415): projecting a checked
 //! global protocol onto one role (ADR-036 slice 3).
 
+use filament_checked::model::protocol::Port;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
@@ -10,7 +11,7 @@ use fsl_analyze::protocol_analysis::{
     project as project_with_cancel, unsupported_construct, ProjectionOutcome, ProjectionRefusal,
     ProjectionRequest,
 };
-use fsl_package::protocol_view::{clause_activation_trigger, Port};
+use fsl_package::protocol_view::clause_activation_trigger;
 use fsl_replay::protocol_analysis::{
     replay_projection_counterexample, AnalysisOutcome, AssessedRootDraft, CapacityPremise,
     ChoiceBasis, DecisionOwner, GlobalStructure, InconclusiveCause, JoinPolicy, LocalEventKind,
@@ -156,64 +157,72 @@ fn checked_dispatch(
         sequence_authority: "protocol-projection-events".into(),
     };
     let mut selections = Vec::new();
-    for protocol in graph.protocols() {
-        for template in &protocol.obligations.compensations {
+    for (protocol, facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
+        for (index, template) in protocol.obligations().compensations().iter().enumerate() {
             if matches!(
-                template.temporal_profile,
+                template.temporal_profile(),
                 Some(
-                    fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                        | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                        | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+                    filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                 )
             ) {
                 selections.push(fsl_package::TemporalClockSelection::new(
                     graph.source().clone(),
-                    template.span,
+                    facts
+                        .compensation_span(index)
+                        .expect("the checker keeps the span of each template"),
                     clock.clone(),
                 ));
             }
         }
-        for awaited in &protocol.awaits {
+        for (index, awaited) in protocol.awaits().iter().enumerate() {
             if matches!(
-                awaited.profile,
+                awaited.profile(),
                 Some(
-                    fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                        | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                        | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+                    filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                 )
             ) {
                 selections.push(fsl_package::TemporalClockSelection::new(
                     graph.source().clone(),
-                    awaited.span,
+                    facts
+                        .await_span(index)
+                        .expect("the checker keeps the span of each await"),
                     clock.clone(),
                 ));
             }
         }
     }
-    for temporal in graph.temporal_clauses() {
+    for (temporal, temporal_facts) in graph
+        .temporal_clauses()
+        .iter()
+        .zip(graph.temporal_clause_facts())
+    {
         if matches!(
             temporal.clause().profile(),
-            fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+            filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
         ) {
             selections.push(fsl_package::TemporalClockSelection::new(
                 graph.source().clone(),
-                temporal.clause().span(),
+                temporal_facts.span(),
                 clock.clone(),
             ));
         }
     }
-    for hyper in graph.hyper_clauses() {
+    for (hyper, hyper_facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
         if matches!(
             hyper.profile(),
-            fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+            filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
         ) {
             selections.push(fsl_package::TemporalClockSelection::new(
                 graph.source().clone(),
-                hyper.span(),
+                hyper_facts.span(),
                 clock.clone(),
             ));
         }
@@ -671,7 +680,7 @@ fn local_graphs_equal_the_global_structure_restricted_to_the_role() {
         let [r1, r2] = [named(&package, "R1"), named(&package, "R2")].map(|node| {
             seller.correspondence.0[&fsl_package::protocol_view::PortRef {
                 node,
-                port: fsl_package::protocol_view::Port::Enter,
+                port: filament_checked::model::protocol::Port::Enter,
             }]
         });
         let local = closure(&seller);
@@ -1304,7 +1313,7 @@ fn each_remaining_control_projects() {
     for control in ["F", "Gate"] {
         assert!(projected.correspondence.1.iter().any(|event| {
             event.node == named(&package, control)
-                && event.port == fsl_package::protocol_view::Port::Enter
+                && event.port == filament_checked::model::protocol::Port::Enter
         }));
     }
 }
@@ -1880,8 +1889,8 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
                         assert_eq!(
                             wire["port"],
                             match native.port {
-                                fsl_package::protocol_view::Port::Enter => "enter",
-                                fsl_package::protocol_view::Port::Exit => "exit",
+                                filament_checked::model::protocol::Port::Enter => "enter",
+                                filament_checked::model::protocol::Port::Exit => "exit",
                             }
                         );
                     }

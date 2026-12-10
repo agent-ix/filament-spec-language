@@ -44,12 +44,8 @@ pub use handoff::RefinementHandoffRefusal;
 pub(crate) fn refinement_step_rows(package: &CheckedPackage, key: &NodeKey) -> Option<u64> {
     package
         .graph()
-        .refinements()
-        .iter()
-        .find_map(|refinement| {
-            let emission = refinement.v2_emission().ok()?;
-            (emission.identity == *key).then_some(refinement.steps().len())
-        })
+        .refinement_emitting(key)
+        .map(|(refinement, _)| refinement.steps().len())
         .and_then(|rows| u64::try_from(rows).ok())
 }
 
@@ -403,10 +399,12 @@ impl CheckedClosureHandle {
     pub fn refinement_node_key(&self, name: &str) -> Result<NodeKey, RefinementKeyRefusal> {
         use fsl_semantics::check::RefinementV2EncodingError;
         let graph = self.checked_package().graph();
-        let Some(refinement) = graph
+        let Some(facts) = graph
             .refinements()
             .iter()
-            .find(|refinement| refinement.name() == name)
+            .zip(graph.refinement_facts())
+            .find(|(refinement, _)| refinement.name() == name)
+            .map(|(_, facts)| facts)
         else {
             return Err(if graph.state_clause(name).is_some() {
                 RefinementKeyRefusal::NotARefinement {
@@ -418,9 +416,9 @@ impl CheckedClosureHandle {
                 }
             });
         };
-        refinement
+        facts
             .v2_emission()
-            .map(|emission| emission.identity)
+            .map(|emission| emission.identity.clone())
             .map_err(|error| RefinementKeyRefusal::NotEmitted {
                 invariant: match error {
                     RefinementV2EncodingError::MissingSubject => {

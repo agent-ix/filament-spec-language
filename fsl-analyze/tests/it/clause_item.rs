@@ -83,7 +83,7 @@ pub(crate) fn world() -> World {
 
 pub(crate) fn subject(world: &World, limits: ClauseExplorationLimits) -> ClauseSubject<'_> {
     let node = &world.package.graph().temporal_clauses()[0];
-    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
     ClauseSubject::new(
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),
@@ -131,7 +131,7 @@ fn subject_with_native_budget(world: &World, limits: ClauseExplorationLimits) ->
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     let node = &world.package.graph().temporal_clauses()[0];
-    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
     ClauseSubject::new(
         &input,
         world.binding(&["c"]),
@@ -451,7 +451,7 @@ fn refused(world: &World, key: &OccurrenceKey) -> ClauseItemRefusal {
 fn a_key_with_another_claim_occurrence_is_an_unknown_clause() {
     let world = world();
     let node = &world.package.graph().temporal_clauses()[0];
-    let key = OccurrenceKey::new(node.identity(), Origin::new(Role::new("claim"), 99));
+    let key = OccurrenceKey::new(node.identity().clone(), Origin::new(Role::new("claim"), 99));
     assert_eq!(refused(&world, &key), ClauseItemRefusal::UnknownClause);
 }
 
@@ -519,7 +519,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
     let package = checked.first().expect("the checked aggregate").package();
     assert_eq!(package.graph().sources().len(), 2);
     let node = &package.graph().temporal_clauses()[0];
-    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
     let mut provision = SourceProvision::default();
     for source in package.graph().sources() {
         provision.insert(
@@ -634,7 +634,7 @@ fn a_tampered_counterexample_or_another_unit_is_refused_by_the_replay() {
         .is_err());
 
     let node = &world.package.graph().temporal_clauses()[0];
-    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
     let other_unit = b"language \"ix:native\" edition \"1-draft\";\n";
     let other_provision = SourceProvision::single(world.package.graph().source(), other_unit);
     let wrong = ClauseSubject::new(
@@ -716,7 +716,7 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
     );
     let clause = &world.package.graph().temporal_clauses()[0];
     let key = filament_semantic_value::provenance::OccurrenceKey::new(
-        clause.identity(),
+        clause.identity().clone(),
         clause.claim().clone(),
     );
     let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
@@ -840,7 +840,7 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
     assert!(matches!(terminal.value(), TerminalValue::Refuted));
     assert_eq!(terminal.value().category().exit_code(), 10);
     let clause = &world.package.graph().temporal_clauses()[0];
-    let key = OccurrenceKey::new(clause.identity(), clause.claim().clone());
+    let key = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     over_package_route(&world, |input, bytes, supply| {
         let subject = fsl_analyze::analyze::PackageClauseSubject::new(
             input,
@@ -900,7 +900,7 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
         );
         let clause = &world.package.graph().temporal_clauses()[0];
         let key = filament_semantic_value::provenance::OccurrenceKey::new(
-            clause.identity(),
+            clause.identity().clone(),
             clause.claim().clone(),
         );
         let source = run_with_native_budget(&world, ClauseExplorationLimits::default());
@@ -979,7 +979,7 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
 fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
     let world = world();
     let node = &world.package.graph().temporal_clauses()[0];
-    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
     let limits = AnalyzeLimits {
         emit: fsl_package::EmitLimits::new(1),
         ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
@@ -1028,16 +1028,16 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
 #[trace("TC-3154", "FR-621-AC-17", "FR-621-AC-30")]
 #[test]
 fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
+    use filament_checked::model::capability::Capability;
     use fsl_analyze::analyze::document::{
         settle_run, AnalyzeRun, ResolvedClaim, ResolvedItem, SubjectSelection,
     };
     use fsl_analyze::analyze::{ClaimItem, ItemOptions};
     use fsl_route::request::ExtentClassification;
-    use fsl_semantics::check::Capability;
 
     let world = world();
     let node = &world.package.graph().temporal_clauses()[0];
-    let claim = OccurrenceKey::new(node.identity(), node.claim().clone());
+    let claim = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
     let engines = Engines::fsl().expect("the manifests register");
     let mut registry = fsl_route::Registry::new();
     for descriptor in engines.registrations() {
@@ -1295,7 +1295,7 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
         &[("c", json!({"value": {"integer": "0"}}))],
     );
     let node = &world.package.graph().temporal_clauses()[0];
-    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
     let temporal = |selected: bool| TemporalItem {
         stutter_closure: Some(selected),
         fairness: node.clause().fairness().to_vec(),
@@ -1437,7 +1437,7 @@ fn closure_round_trip(formula: &str, stem: usize) {
         &[("c", json!({"value": {"integer": "0"}}))],
     );
     let node = &world.package.graph().temporal_clauses()[0];
-    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
     let temporal = || TemporalItem {
         stutter_closure: Some(true),
         fairness: node.clause().fairness().to_vec(),
@@ -1588,7 +1588,7 @@ fn replay_under_work(
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     limits.read.work = work;
     let node = &world.package.graph().temporal_clauses()[0];
-    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
     ClauseSubject::new(
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),
@@ -1762,7 +1762,7 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
         .and_then(|model| model.counterexample.as_ref())
         .expect("the actual violated clause carries its native witness");
     let node = &world.package.graph().temporal_clauses()[0];
-    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
     let source = subject_with_native_budget(&world, ClauseExplorationLimits::default());
     assert!(matches!(
         source
@@ -1829,7 +1829,7 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
         .and_then(|model| model.counterexample.as_ref())
         .expect("a genuine model counterexample");
     let node = &world.package.graph().temporal_clauses()[0];
-    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
     let source_limits = AnalyzeLimits {
         emit: fsl_package::EmitLimits::new(0),
         ..AnalyzeLimits::published(DeadlineSupply::Unbounded)

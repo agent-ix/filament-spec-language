@@ -17,6 +17,7 @@
 //! ([`Lock::Frozen`]), and a temporal claim does not admit it
 //! ([`Lock::Excluded`]), since its stamps do not diverge.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use std::cell::RefCell;
 
 use filament_exact::{Identifier, Integer, Meter, Rational, Value};
@@ -28,7 +29,7 @@ use fsl_eval::temporal::{
     evaluate_timed_at, AtomReading, LetterStop, MeasureReading, TemporalLetters, TemporalOutcome,
     TemporalPosition, TimedTrace,
 };
-use fsl_semantics::check::TemporalClauseNode;
+
 
 use crate::timed_world::World;
 
@@ -541,7 +542,7 @@ pub(super) fn extrema(
     }))
 }
 
-fn node<'w>(world: &'w World, name: &str) -> &'w TemporalClauseNode {
+fn node<'w>(world: &'w World, name: &str) -> &'w CheckedTemporalClauseNode {
     world
         .package
         .graph()
@@ -552,7 +553,7 @@ fn node<'w>(world: &'w World, name: &str) -> &'w TemporalClauseNode {
 }
 
 /// The one object the corpus clauses range over.
-fn instance(system: &ModelSystem<'_>, node: &TemporalClauseNode) -> ModelInstance {
+fn instance(system: &ModelSystem<'_>, node: &CheckedTemporalClauseNode) -> ModelInstance {
     system
         .instances(&node.clause().over().1)
         .expect("a bounded population")
@@ -601,7 +602,7 @@ pub(super) fn holds(
     let model = system.clause_letters(node).expect("the clause has letters");
     let instance = instance(system, node);
     let outcome = evaluate_timed_at(
-        &node.clause().evaluator_view(),
+        node.clause(),
         &behaviour.trace(),
         TemporalPosition::new(0),
         &mut Letters {
@@ -630,7 +631,7 @@ pub(super) fn truths(
     let node = node(world, name);
     let model = system.clause_letters(node).expect("the clause has letters");
     let instance = instance(system, node);
-    let evaluator_clause = node.clause().evaluator_view();
+    let evaluator_clause = node.clause();
     let root = evaluator_clause
         .formula()
         .node_id(evaluator_clause.formula().root().index())

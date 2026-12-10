@@ -5,6 +5,7 @@
 //! simulation traces and coverage (FR-634), process providers (FR-635) and
 //! the linked registry (FR-489). TC-2290 to TC-2294, TC-2296, TC-1272.
 
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -450,13 +451,13 @@ fn simulation_reports_discovery_tree_traces_and_choice_points() {
 #[trace("TC-2294", "FR-635-AC-4")]
 #[test]
 fn a_misadvertising_plugin_is_refused_and_never_joins_the_layering_snapshot() {
-    use fsl_semantics::check::Capability;
+    use filament_checked::model::capability::Capability;
     const BOUNDED_ONLY: &str = "fsl.test-plugin-bounded";
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(BOUNDED_ONLY)),
         fsl_route::ProviderOrigin::Process,
         vec![(
-            Some(Capability::ValueValidity.to_wire()),
+            Some(capability_wire(Capability::ValueValidity)),
             Some(fsl_route::Mode::Bounded.to_wire()),
         )],
         fsl_route::ManifestMembers {

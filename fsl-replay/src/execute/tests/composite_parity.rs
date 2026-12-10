@@ -177,7 +177,7 @@ impl Unit {
     /// The claimed equality node in `function`'s body.
     fn node(&self, function: &str) -> NodeKey {
         let graph = self.compiled.checked.package().graph();
-        let identity = graph.callable(function).expect("declared").identity;
+        let identity = graph.callable(function).expect("declared").identity();
         let semantic = graph.semantic_graph();
         let found = semantic
             .nodes()
@@ -192,7 +192,7 @@ impl Unit {
     /// equality node in the function's body.
     fn occurrence_n(&self, function: &str, index: usize) -> filament_exact::Origin {
         let graph = self.compiled.checked.package().graph();
-        let identity = graph.callable(function).expect("declared").identity;
+        let identity = graph.callable(function).expect("declared").identity();
         let semantic = graph.semantic_graph();
         let key = semantic
             .nodes()

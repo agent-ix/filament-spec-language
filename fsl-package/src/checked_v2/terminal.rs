@@ -8,6 +8,7 @@
 //! and the nodes of its `self` parameter and condition. A model with no node
 //! reads as [`ReadTerminalDeclaration::None`].
 
+use filament_checked::model::terminal::TerminalDeclaration;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{
@@ -198,7 +199,7 @@ pub enum PackageTerminalDeclaration<'p> {
     /// Every terminal state is intended.
     Any,
     /// A terminal state is intended when the predicate holds at it.
-    When(&'p fsl_semantics::check::CheckedTerminalPredicate),
+    When(&'p filament_checked::model::terminal::CheckedTerminalPredicate),
 }
 
 /// Why a package's terminal declarations could not be resolved through its
@@ -232,7 +233,7 @@ pub enum TerminalResolveRefusal {
 pub fn resolve_terminals(
     package: &crate::CheckedPackage,
 ) -> Result<Vec<PackageTerminal<'_>>, TerminalResolveRefusal> {
-    use fsl_semantics::check::{TerminalDeclaration, TerminalMode};
+    use fsl_semantics::check::TerminalMode;
 
     let nodes = package.graph().terminal_nodes();
     let mut resolved = Vec::new();

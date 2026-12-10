@@ -219,7 +219,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     pub fn recording_control_node(
         &self,
         transition: &ProtocolTransition,
-    ) -> Option<fsl_semantics::source::ProtocolNodeId> {
+    ) -> Option<filament_checked::model::protocol::ProtocolNodeId> {
         if transition.kind() == StepKind::Finish {
             return Some(self.program.finish.node);
         }

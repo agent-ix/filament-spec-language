@@ -11,14 +11,21 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::probabilistic::Weighting;
+use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use fsl_eval::simulation::model::{
     en5_route, workload_mean_time, ClaimForm, DelayClass, PredicateReading, ReadFrom, RegionCause,
     RouteChoice, RouteConditions,
 };
-use fsl_semantics::check::{
-    BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedTemporalFormula, ClaimActivation,
-    Event, FormulaNode, FractionMeasure, ProbForm, ReachTarget, UnaryTemporal, Weighting,
-};
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedTemporalFormula;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::FractionMeasure;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
 
 use super::region::CheckerRegion;
 use super::*;
@@ -48,15 +55,15 @@ pub(super) fn certificate_route(
         .probabilistic
         .claims()
         .iter()
-        .find(|candidate| candidate.name() == claim.name)
+        .find(|candidate| candidate.name() == claim.name())
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     let conditions = RouteConditions {
         closed: !super::region_route(timed, claim),
         delays: delays_of(system, claim)?,
-        fairness: !claim.fairness.is_empty(),
+        fairness: !claim.fairness().is_empty(),
         form,
         elapsed_quantile: matches!(
-            claim.form,
+            claim.form(),
             ProbForm::Quantile {
                 measure: BoundedMeasure::Elapsed { .. },
                 ..
@@ -66,14 +73,14 @@ pub(super) fn certificate_route(
         takes_event_maximum,
         workload_mean_time: workload_mean_time(evaluator_claim),
         workload: matches!(
-            claim.scheduler,
-            fsl_semantics::check::ProbScheduler::Workload(_)
+            claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         ),
     };
     let lock = || time_lock_reachable(system, timed, limits, cancel);
     let mut choice = en5_route(conditions, lock)?;
     if matches!(choice, RouteChoice::NotBuilt(RegionCause::Fairness))
-        && matches!(claim.form, ProbForm::MeanTime { .. })
+        && matches!(claim.form(), ProbForm::MeanTime { .. })
     {
         // FR-921: the fairness set is the only reason the route is unbuilt. Once
         // this checker's own scan establishes the premises, the claim takes the
@@ -115,7 +122,7 @@ pub(super) fn delays_of(
         .filter(|delay| {
             let operation = delay.operation();
             claim
-                .subject
+                .subject()
                 .owns(operation.model(), &operation.key().package)
         })
         .collect();
@@ -149,10 +156,10 @@ fn position_of(
     claim: &CheckedProbabilisticClaim,
     cancel: &Cancel,
 ) -> Result<ReadFrom, ProbabilityDocumentError> {
-    if !matches!(claim.activation, ClaimActivation::Origin) {
+    if claim.activation().is_each() {
         return Ok(ReadFrom::Later);
     }
-    let measure = match &claim.form {
+    let measure = match &claim.form() {
         ProbForm::Quantile { measure, .. }
         | ProbForm::Probability {
             event: Event::Compare { measure, .. },
@@ -188,7 +195,7 @@ fn position_of(
 /// `always`.
 fn claimed_form(claim: &CheckedProbabilisticClaim) -> (ClaimForm, bool) {
     let upper = |bound: &Bound| matches!(bound, Bound::AtMost(_));
-    let form = match &claim.form {
+    let form = match &claim.form() {
         ProbForm::Reach { bound, target } => {
             let reads_maximum = match target {
                 ReachTarget::Always(_) => !upper(bound),
@@ -251,11 +258,11 @@ fn compared_measure(measure: &BoundedMeasure, compared: &Bound) -> ClaimForm {
 }
 
 fn windowed_fraction(fraction: &FractionMeasure) -> ClaimForm {
-    if fraction.weight == Some(Weighting::Delay) {
+    if fraction.weight() == Some(&Weighting::Delay) {
         ClaimForm::DelayWeightedFraction
-    } else if fraction.timed_window.is_none() {
+    } else if fraction.timed_window().is_none() {
         ClaimForm::DiscreteStepMeasure
-    } else if fraction.weight.is_some() {
+    } else if fraction.weight().is_some() {
         ClaimForm::TimeHorizonMeasure
     } else {
         ClaimForm::UnweightedTimeFraction
@@ -594,7 +601,7 @@ fn time_lock_reachable(
     if timed.timed_model().is_some_and(|model| {
         matches!(
             timed.source().source,
-            fsl_semantics::check::TimeSourceKind::Dense
+            filament_checked::model::temporal::TimeSourceKind::Dense
         ) && model.invariants().is_empty()
             && model.urgency().is_empty()
     }) {
@@ -743,7 +750,7 @@ pub(crate) fn timed_certificate_route(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
-    let timed = TimedSystem::for_subject(system, &claim.subject)
+    let timed = TimedSystem::for_subject(system, &claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     certificate_route(system, &timed, claim, limits, cancel)
 }

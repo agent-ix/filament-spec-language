@@ -3,6 +3,7 @@
 //! the backends of its requirement items, `command::run` and plain
 //! `command::run` settle them, and the run outcome reports them.
 
+use fsl_semantics::check::capability_wire;
 use std::path::{Path, PathBuf};
 
 use fsl_command::command;
@@ -991,12 +992,12 @@ fn publishing_provider(
     verdict: fsl_analyze::provider::ProviderVerdict,
     published: &[&str],
 ) -> fsl_analyze::analyze::Engine {
-    use fsl_semantics::check::Capability;
+    use filament_checked::model::capability::Capability;
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(PROVIDER)),
         fsl_route::ProviderOrigin::Process,
         vec![(
-            Some(Capability::ValueValidity.to_wire()),
+            Some(capability_wire(Capability::ValueValidity)),
             Some(fsl_route::Mode::Unbounded.to_wire()),
         )],
         fsl_route::ManifestMembers {

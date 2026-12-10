@@ -5,7 +5,9 @@
 //! item the source route runs over the same closed-form subject.
 
 use crate::task_admission::schedule as admission;
+use fsl_semantics::check::capability_wire;
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::{
     CheckedLiteralRead, CheckedLiteralValue, CheckedSchedulabilityKind, CheckedSchedulingPolicy,
     CheckedTaskArrival, CheckedTaskCriticality,
@@ -14,12 +16,11 @@ use filament_exact::{Identifier, Integer, Rational};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{BarePackage, CheckedNodeId};
+use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use fsl_replay::{
-    Arrival, Criticality, QualifiedName, ScheduleClaim, ScheduleSubject, SchedulingPolicy, Task,
-    TaskSetRefusal, Wcet,
+    ClosedFormScheduleClaim, ClosedFormTask, QualifiedName, ScheduleSubject, TaskSetRefusal,
 };
 use fsl_route::request::ExtentClassification;
-use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
 use super::super::super::{schedule_item, AnalyzeItem, ClaimItem, ItemOptions};
@@ -112,7 +113,7 @@ fn read(
             Some(_) => return Err(Unread::Malformed),
             None => None,
         };
-        tasks.push(Task {
+        tasks.push(ClosedFormTask {
             name: identifier(task.name())?,
             arrival: match task.arrival() {
                 CheckedTaskArrival::Periodic => Arrival::Periodic { period },
@@ -133,13 +134,13 @@ fn read(
     }
     let schedule = match claim.kind() {
         CheckedSchedulabilityKind::Schedulable => {
-            ScheduleClaim::Schedulable(match claim.policy() {
+            ClosedFormScheduleClaim::Schedulable(match claim.policy() {
                 CheckedSchedulingPolicy::FixedPriority => SchedulingPolicy::FixedPriority,
                 CheckedSchedulingPolicy::Edf => SchedulingPolicy::Edf,
                 CheckedSchedulingPolicy::Amc => SchedulingPolicy::Amc,
             })
         }
-        CheckedSchedulabilityKind::Response => ScheduleClaim::Response {
+        CheckedSchedulabilityKind::Response => ClosedFormScheduleClaim::Response {
             task: identifier(claim.response_task().ok_or(Unread::Malformed)?)?,
             bound: rational(&claim.response_bound().ok_or(Unread::Malformed)?)?,
         },
@@ -188,7 +189,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         if selection
             .kind
             .as_deref()
-            .is_some_and(|label| label != Capability::Schedulability.to_wire())
+            .is_some_and(|label| label != capability_wire(Capability::Schedulability))
         {
             return Ok(Resolution::Settled(invalid_kind(
                 index,

@@ -3,7 +3,7 @@
 //! composition declaration, a `Relation` family declaration beside the
 //! implementation guarantee (ADR-012 §3, ADR-017 AR-1).
 //!
-//! [`FslCheckedGraph::check_declared_compositions`] applies FSpec FR-491 "Static
+//! [`SourceCheckedGraph::check_declared_compositions`] applies FSpec FR-491 "Static
 //! checks" 2 to 5 in order and produces one [`CheckedComposition`] per
 //! declaration, or the first refusal of each declaration that is refused. The
 //! composition's constructor is private to this module, so the checker and the
@@ -43,7 +43,6 @@ use fsl_foundation::{Code, Span};
 use ix_trace_rs::implements;
 
 use super::abstraction::name_parts;
-use super::capability::{Capability, DeclarationFamily};
 use super::guarantee::{
     granularity_spelling, kind_spelling, ClauseConstraint, EnvironmentMember, ExtentClass,
     ItemKind, ReadEnvironment, SlotBacking, SlotKey, SlotRole, SubjectOperation, Supplies,
@@ -53,7 +52,9 @@ use super::node_key::{
     ClauseEntry, ComponentEntry, CompositionRule, CompositionTerm, EnvironmentEntry, NodeRef,
     PremiseEntry, SourceOwner, SuppliesEntry, SupplyEntry,
 };
-use super::FslCheckedGraph;
+use super::SourceCheckedGraph;
+use filament_checked::model::capability::Capability;
+use filament_checked::model::capability::DeclarationFamily;
 
 /// The profile that authorizes native assume-guarantee fixed-point settlement.
 pub const GUARANTEE_POWERSET_COMPOSITION_PROFILE: &str =
@@ -923,7 +924,7 @@ struct ComponentFacts {
 /// A component with the graph it is read from.
 struct Component<'g> {
     name: String,
-    graph: &'g FslCheckedGraph,
+    graph: &'g SourceCheckedGraph,
     alias: String,
     facts: ComponentFacts,
     source: Span,
@@ -932,7 +933,7 @@ struct Component<'g> {
 /// The facts of the model `alias` of the package `graph` (identity
 /// `library`): its subject identity, its subject node and every operation of
 /// the object types it exports.
-fn component_facts(graph: &FslCheckedGraph, library: &str, alias: &str) -> Option<ComponentFacts> {
+fn component_facts(graph: &SourceCheckedGraph, library: &str, alias: &str) -> Option<ComponentFacts> {
     let names = graph.model_names.read(alias, None)?;
     let mut subject_node: Option<NodeKey> = None;
     let mut operations = BTreeSet::new();
@@ -1508,7 +1509,7 @@ mod bounded_components_tests {
     }
 }
 
-impl FslCheckedGraph {
+impl SourceCheckedGraph {
     /// FSpec FR-491: the unit's checked `compose` declarations, in
     /// declaration order.
     pub fn compositions(&self) -> &[CheckedComposition] {
@@ -1895,7 +1896,7 @@ fn resolve_operation(
         let Some(operation_name) = parts.get(2) else {
             continue;
         };
-        let crate::model::operation::OperationLookup::Declared {
+        let filament_checked::model::operation::OperationLookup::Declared {
             declaring: resolved,
             operation,
         } = graph.scope.operations().resolve(
@@ -2006,7 +2007,7 @@ pub struct ReadComposition {
     pub spans: CompositionSpans,
 }
 
-impl FslCheckedGraph {
+impl SourceCheckedGraph {
     /// FSpec FR-491 "Checked-package node", the reader's steps after the
     /// shape, identity, term and canonical-order checks: each target is a node
     /// of the component package it names, in `dependency`'s resolution of the
@@ -2019,7 +2020,7 @@ impl FslCheckedGraph {
     #[implements("FR-530-AC-11")]
     pub fn read_composition<'g>(
         &self,
-        dependency: &dyn Fn(&str) -> Option<&'g FslCheckedGraph>,
+        dependency: &dyn Fn(&str) -> Option<&'g SourceCheckedGraph>,
         read: &ReadComposition,
     ) -> Result<CheckedComposition, CompositionRefusal> {
         let internal = |invariant| {
@@ -2091,7 +2092,7 @@ impl FslCheckedGraph {
                 let node = graph
                     .temporal_clauses
                     .iter()
-                    .find(|node| node.identity() == entry.clause)
+                    .find(|node| *node.identity() == entry.clause)
                     .ok_or_else(absent)?;
                 let name = node.clause().name().to_owned();
                 if graph.temporal_subject_aliases.get(&name) != Some(&component.alias) {

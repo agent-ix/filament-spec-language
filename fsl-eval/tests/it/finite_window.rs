@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{ChargePoint, LimitKind, Meter, ScalarLimits, Undefined};
 use fsl_eval::temporal::{
@@ -19,7 +20,6 @@ use fsl_eval::temporal::{
     TemporalRefusal, TemporalTrace, TimestampedObservation, TimestampedTrace, UndefinedCause,
     Valuation, Watermark, WindowClock, WindowProgress, WindowVerdict,
 };
-use fsl_semantics::check::FormulaNode;
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
@@ -259,7 +259,7 @@ impl<'a> Letters<'a> {
     }
 
     fn name(&self, atom: FormulaNodeId) -> &str {
-        let Some(FormulaNode::Holds { span }) = self
+        let Some(FormulaNode::Holds) = self
             .fixture
             .source_clause
             .formula()
@@ -268,6 +268,11 @@ impl<'a> Letters<'a> {
         else {
             panic!("the letter reads only holds atoms");
         };
+        let span = self
+            .fixture
+            .facts
+            .atom_span(atom.index())
+            .expect("a holds atom has its source span");
         self.fixture.text[span.start..span.end]
             .strip_prefix("holds(")
             .and_then(|rest| rest.strip_suffix(')'))
@@ -394,7 +399,7 @@ struct GuardProvenanceLetters<'a> {
 
 impl GuardProvenanceLetters<'_> {
     fn reading(&self, atom: FormulaNodeId, position: TemporalPosition) -> AtomReading {
-        let Some(FormulaNode::Holds { span }) = self
+        let Some(FormulaNode::Holds) = self
             .fixture
             .source_clause
             .formula()
@@ -403,6 +408,11 @@ impl GuardProvenanceLetters<'_> {
         else {
             panic!("the letter reads only holds atoms");
         };
+        let span = self
+            .fixture
+            .facts
+            .atom_span(atom.index())
+            .expect("a holds atom has its source span");
         let text = &self.fixture.text[span.start..span.end];
         let value = self.values[position.index() as usize];
         if text.starts_with("holds(3 mod (2 - c.level)") && value == 2 {

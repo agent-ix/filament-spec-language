@@ -103,6 +103,7 @@ mod instance_tuples;
 mod lift;
 mod reductions;
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
@@ -110,7 +111,9 @@ use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::CopyGroup;
+use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::FairnessGranularity;
@@ -148,7 +151,7 @@ use fsl_replay::{
     IncompleteCause, InstanceFold, InstanceRecordStep, InstanceVerdict, ModelCheckLimit,
     ModelCheckLimits, ModelStep, ReachedLimit, ReductionCause, RunStats, UndecidedCause,
 };
-use fsl_semantics::check::{CheckedHyperClause, FormulaNodeId, HyperForm};
+
 use ix_trace_rs::implements;
 
 use super::check::{
@@ -164,20 +167,6 @@ use super::graph::{
 use super::reduce;
 use crate::analyze::EngineBounds;
 
-fn source_copy_group(copy: &CopyGroup) -> fsl_semantics::check::CopyGroup {
-    fsl_semantics::check::CopyGroup {
-        classes: copy.classes().to_vec(),
-        generators: copy
-            .generators()
-            .iter()
-            .map(|generator| fsl_semantics::check::CopyGenerator {
-                first: generator.first(),
-                second: generator.second(),
-                atoms: generator.atoms().to_vec(),
-            })
-            .collect(),
-    }
-}
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_route::reductions::Reductions;
 use lift::{through, Lifted};
@@ -244,6 +233,9 @@ pub struct HyperCheckRequest<'a> {
     /// The provider projection that owns the evaluator-readable formula and
     /// operation keys for this source clause.
     pub evaluator_clause: &'a filament_checked::model::hyper::CheckedHyperClause,
+    /// The facts the checker keeps beside the clause: its package subject
+    /// models.
+    pub facts: &'a fsl_semantics::source::HyperClauseFacts,
     /// One model subject per distinct alias, in the order of
     /// [`CheckedHyperClause::aliases`]. Two variables of one alias range over
     /// the same subject.
@@ -365,14 +357,14 @@ fn check_hyper_inner(
         Some(HyperForm::Universal | HyperForm::ForallExistsSafety | HyperForm::ProjectionAligned)
     ) {
         return Err(HyperRefusal::FormNotDecided {
-            form: clause.form().cloned(),
+            form: clause.form(),
         }
         .into());
     }
     let projected = matches!(clause.form(), Some(HyperForm::ProjectionAligned));
-    if request.subjects.len() != clause.aliases().len() {
+    if request.subjects.len() != clause.identity().aliases().len() {
         return Err(HyperRefusal::SubjectCount {
-            expected: clause.aliases().len(),
+            expected: clause.identity().aliases().len(),
             found: request.subjects.len(),
         }
         .into());
@@ -391,14 +383,19 @@ fn check_hyper_inner(
     let systems = request
         .subjects
         .iter()
-        .zip(clause.aliases())
+        .zip(clause.identity().aliases())
         .enumerate()
         .map(|(index, (subject, alias))| {
             let provision = provisions
                 .get(index)
                 .and_then(|owned| owned.get(index))
                 .and_then(Option::as_ref);
-            alias::alias_system_for_clause(&subject.simulation, provision, clause, alias.as_str())
+            alias::alias_system_for_clause(
+                &subject.simulation,
+                provision,
+                (clause, request.facts),
+                alias.as_str(),
+            )
                 .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -407,7 +404,7 @@ fn check_hyper_inner(
     }
     let slot_of = |alias: &str| {
         clause
-            .aliases()
+            .identity().aliases()
             .iter()
             .position(|known| known.as_str() == alias)
             .ok_or_else(|| fault("a-quantifier-names-an-alias-of-the-clause"))
@@ -415,7 +412,7 @@ fn check_hyper_inner(
     let slots = clause
         .quantifiers()
         .iter()
-        .map(|quantifier| slot_of(quantifier.alias.as_str()))
+        .map(|quantifier| slot_of(quantifier.model_alias()))
         .collect::<Result<Vec<_>, _>>()?;
     let keys = match admit_reductions(
         &request.reductions,
@@ -439,7 +436,7 @@ fn check_hyper_inner(
     } else {
         instances
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let copy = fsl_eval::hyper::fairness_preserving_copy_group(&evaluator_clause);
     let run = Run {
         accounting: accounting.map(RefCell::new),
@@ -468,7 +465,8 @@ fn check_hyper_inner(
 /// Whether the clause is decided over closed finite execution tuples rather
 /// than an infinite lockstep product. Both execute eligible HP-2 reductions.
 fn uses_closed_executions(clause: &CheckedHyperClause) -> bool {
-    clause.profile() == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+    clause.profile()
+        == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
 }
 
 /// FR-174 "Key symmetry" and "State constraint": admit the selected symmetry
@@ -597,11 +595,11 @@ fn instances(
     let mut requests = Vec::with_capacity(clause.parameters().len());
     for parameter in clause.parameters() {
         let system = systems
-            .get(slot_of(parameter.alias.as_str())?)
+            .get(slot_of(parameter.alias())?)
             .ok_or_else(|| fault("a-parameter-names-an-alias-of-the-clause"))?;
         requests.push(ParameterRequest {
-            name: parameter.name.as_str(),
-            object: &parameter.object,
+            name: parameter.name(),
+            object: &parameter.object(),
             system,
         });
     }
@@ -1195,7 +1193,7 @@ impl<'a> Run<'_, 'a> {
                     members: &members,
                     edges: &edges,
                     automaton: &run.product.automaton(),
-                    reduction: run.reduced.then(|| source_copy_group(&self.copy)),
+                    reduction: run.reduced.then(|| self.copy.clone()),
                     cancel: self.cancel,
                 })
                 .map_err(|_| fault("hyper-product-certificate"))
@@ -1626,7 +1624,7 @@ impl<'a> Run<'_, 'a> {
         explored: &[Explored<'_, '_>],
         totals: &Totals,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
-        if self.request.clause.has_universal_match() {
+        if fsl_semantics::source::has_universal_match(self.request.clause) {
             let mut matched = false;
             for run in explored {
                 match self.fair_cycle(run)? {
@@ -1872,7 +1870,7 @@ impl<'a> Run<'_, 'a> {
                 profile: evaluator_clause.profile(),
                 align_skip: evaluator_clause.align_skip(),
                 letters: self.request.letters,
-                matcher: clause.has_universal_match().then_some(self.request.matcher),
+                matcher: fsl_semantics::source::has_universal_match(clause).then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
                 meter: self.request.meter,
                 cancel: self.cancel,
@@ -1881,14 +1879,13 @@ impl<'a> Run<'_, 'a> {
         } else if self.witness {
             WitnessProduct::new(WitnessInputs {
                 systems,
-                universal: clause.universals(),
+                universal: fsl_semantics::source::hyper_universals(clause),
                 instance,
                 body: evaluator_clause.formula(),
                 profile: evaluator_clause.profile(),
                 letters: self.request.letters,
-                universal_match: clause.has_universal_match().then_some(self.request.matcher),
-                existential_match: clause
-                    .has_existential_match()
+                universal_match: fsl_semantics::source::has_universal_match(clause).then_some(self.request.matcher),
+                existential_match: fsl_semantics::source::has_existential_match(clause)
                     .then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
                 max_witness_set: limits.max_witness_set,
@@ -1904,7 +1901,7 @@ impl<'a> Run<'_, 'a> {
                 profile: evaluator_clause.profile(),
                 sense: BodySense::Negated,
                 letters: self.request.letters,
-                matcher: clause.has_universal_match().then_some(self.request.matcher),
+                matcher: fsl_semantics::source::has_universal_match(clause).then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
                 meter: self.request.meter,
                 cancel: self.cancel,
@@ -1917,7 +1914,7 @@ impl<'a> Run<'_, 'a> {
                     variables: clause
                         .quantifiers()
                         .iter()
-                        .map(|quantifier| quantifier.variable.as_str())
+                        .map(|quantifier| quantifier.variable())
                         .collect(),
                     group: &self.copy,
                 }),
@@ -2405,8 +2402,8 @@ impl<'a> Run<'_, 'a> {
             .iter()
             .map(|quantifier| {
                 (
-                    quantifier.variable.clone(),
-                    quantifier.alias.as_str().to_owned(),
+                    quantifier.variable().to_owned(),
+                    quantifier.model_alias().to_owned(),
                 )
             })
             .collect()
@@ -2439,7 +2436,7 @@ impl<'a> Run<'_, 'a> {
             .states
             .first()
             .ok_or_else(|| fault("a-lifted-path-starts-at-a-state"))?;
-        let universals = self.request.clause.universals();
+        let universals = fsl_semantics::source::hyper_universals(self.request.clause);
         let count = if partner.is_some() {
             self.slots.len()
         } else {
@@ -2572,7 +2569,7 @@ impl<'a> Run<'_, 'a> {
         let positions = lifted.positions.as_slice();
         let stem = self.position_of(run, &path);
         let variables = self.variables();
-        let universals = self.request.clause.universals();
+        let universals = fsl_semantics::source::hyper_universals(self.request.clause);
         let mut partner: Option<Rc<Partner>> = None;
         let mut partner_last = None;
         let (position, state_keys, named, locus, transition, cause, last) = match found {
@@ -2866,7 +2863,7 @@ impl<'a> Run<'_, 'a> {
         let mut constraints = Vec::new();
         for (component, quantifier) in self.request.clause.quantifiers().iter().enumerate() {
             let system = &self.systems[self.slots[component]];
-            for constraint in &quantifier.fairness {
+            for constraint in quantifier.fairness() {
                 let strength = Strength::from(constraint.kind());
                 let operation = constraint.operation();
                 let text = system
@@ -3060,7 +3057,7 @@ impl<'a> Run<'_, 'a> {
             sequence: sequence.to_vec(),
         };
         let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
-        let evaluator_clause = self.request.clause.evaluator_view();
+        let evaluator_clause = self.request.clause;
         let outcome = evaluate_tuple(&evaluator_clause, &components, &mut letters, &mut meter)
             .map_err(|_| fault("the-evaluator-reads-the-lasso"))?;
         Ok(match outcome {

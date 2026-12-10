@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::Cancel;
 use fsl_forms::{
     build_unit, DeclarationForm, ExactValueKind, OperatorInterval, TemporalNodeForm,
@@ -12,7 +13,7 @@ use fsl_foundation::{SourceIdentity, Span};
 use fsl_replay::spine::{
     check, parse, select, CompileRefusal, DependencyInput, ParseRequest, SpineLimits,
 };
-use fsl_semantics::check::{CheckCause, CheckedInterval, TemporalCause};
+use fsl_semantics::check::{CheckCause, TemporalCause};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
@@ -162,11 +163,10 @@ fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
     assert_eq!(upper.unit.name, "s");
     assert_eq!(source_span(&positive, upper.span), "0.003 s");
     let checked = s3_result(&positive).expect("the positive interval checks");
-    let [clause] = checked.package().graph().temporal_clauses() else {
+    let [facts] = checked.package().graph().temporal_clause_facts() else {
         panic!("one checked temporal clause");
     };
-    let intervals: Vec<_> = clause
-        .clause()
+    let intervals: Vec<_> = facts
         .operators()
         .iter()
         .filter_map(|operator| match &operator.interval {

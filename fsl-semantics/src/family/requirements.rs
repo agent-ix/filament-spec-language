@@ -52,7 +52,9 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::Setting;
 
-use crate::check::{Capability, HyperForm, HyperUnsupported};
+use filament_checked::model::capability::Capability;
+use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::hyper::HyperUnsupported;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::fairness::{FairnessKind, PropertyForm};
 
@@ -123,7 +125,7 @@ impl ClaimExtent {
 
 /// Why the request writer disposes an item `Unsupported` before any engine
 /// sees it.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UnsupportedItem {
     /// FR-234 "Punctuality" (ADR-026 DF-5): a timed invariant, timed safety
     /// or timed liveness claim over a timed subject holding a punctual
@@ -250,11 +252,11 @@ impl Requirements {
 
     /// The requirements of a checked hyper form, including its model
     /// subject extent. HP-4 is marked unsupported by the shared
-    /// [`HyperForm::unsupported_reason`] classifier; admitted forms remain
+    /// [`crate::check::hyper_unsupported_reason`] classifier; admitted forms remain
     /// available for negotiation with their backends (FR-396, FR-399).
     pub fn hyper_form(extent: ClaimExtent, form: &HyperForm) -> Self {
         let requirements = Self::new(Capability::TemporalSatisfaction, extent).over_model_subject();
-        match form.unsupported_reason() {
+        match crate::check::hyper_unsupported_reason(form) {
             Some(reason) => requirements.with_unsupported(UnsupportedItem::HyperForm { reason }),
             None => requirements,
         }

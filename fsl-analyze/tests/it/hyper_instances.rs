@@ -5,6 +5,7 @@
 //! over several claim instances"). Every expected value is read from those
 //! requirements and worked by hand over the fixtures here.
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use std::collections::BTreeSet;
@@ -29,7 +30,7 @@ use fsl_replay::{
     UndecidedCause,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::CheckedHyperClause;
+
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -242,7 +243,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
         };
         let both = || universes(&[("pets", &["l", "m"])]);
         let system = ModelSystem::new(held.subject(&package, both()).simulation).expect("admitted");
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let letters =
             CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system]).expect("letters");
         let run = check_single_existential(
@@ -286,7 +287,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                     })
                     .collect(),
                 claim: (clause)
-                    .assembled_occurrence()
+                    .occurrence()
                     .expect("authored claim occurrence")
                     .clone(),
                 position_limit: u64::MAX,
@@ -333,7 +334,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
         ));
         assert_eq!(
             system
-                .excluded_keys(&ValueType::Reference(clause.parameters()[0].object.clone()))
+                .excluded_keys(&ValueType::Reference(clause.parameters()[0].object().clone()))
                 .expect("excluded keys"),
             ["m"]
         );
@@ -894,7 +895,7 @@ fn run_universal(
     let subject = || held.subject(package, universes(listed));
     let system = ModelSystem::new(subject().simulation)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let letters = CheckedHyperLetters::new(package, &evaluator_clause, vec![&system, &system])
         .expect("letters");
     let matcher = CheckedStepMatch::new(package, &evaluator_clause);
@@ -903,6 +904,11 @@ fn run_universal(
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause,
+            facts: package
+                .graph()
+                .hyper_clause_facts()
+                .first()
+                .expect("the clause has facts"),
             evaluator_clause: &evaluator_clause,
             subjects: vec![subject()],
             letters: &letters,
@@ -931,7 +937,7 @@ fn run_single(
     let subject = || held.subject(package, universes(listed));
     let system = ModelSystem::new(subject().simulation)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let letters =
         CheckedHyperLetters::new(package, &evaluator_clause, vec![&system]).expect("letters");
     check_single_existential(
@@ -1008,7 +1014,7 @@ fn accepted_members(
                     })
                     .collect(),
                 claim: (clause)
-                    .assembled_occurrence()
+                    .occurrence()
                     .expect("authored claim occurrence")
                     .clone(),
                 position_limit: u64::MAX,
@@ -1294,15 +1300,15 @@ fn a_parameter_holds_every_overlapping_population() {
     let [thing, lamp, switch] = clause.parameters() else {
         panic!("three parameters");
     };
-    let members: BTreeSet<_> = thing
-        .populations
+    let populations = package.graph().hyper_clause_facts()[0].parameter_populations(0);
+    let members: BTreeSet<_> = populations
         .iter()
         .map(|population| population.object())
         .collect();
-    assert_eq!(thing.populations.len(), 2);
+    assert_eq!(populations.len(), 2);
     assert_eq!(
         members,
-        BTreeSet::from([lamp.object.clone(), switch.object.clone()])
+        BTreeSet::from([lamp.object().clone(), switch.object().clone()])
     );
 }
 
@@ -1386,10 +1392,10 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
         )
     };
     let system = ModelSystem::new(subject().simulation).expect("the subject admits");
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let letters =
         CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system]).expect("letters");
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let run = check_single_existential(
         SingleExistentialRequest {
             fingerprint: None,
@@ -1609,7 +1615,7 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     };
     let subject = || world.subject(&["p", "q"], UNLIMITED);
     let system = ModelSystem::new(subject().simulation).expect("admitted");
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let letters =
         CheckedHyperLetters::new(&world.package, &evaluator_clause, vec![&system, &system])
             .expect("letters");
@@ -1620,6 +1626,12 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause,
+            facts: world
+                .package
+                .graph()
+                .hyper_clause_facts()
+                .first()
+                .expect("the clause has facts"),
             evaluator_clause: &evaluator_clause,
             subjects: vec![subject()],
             letters: &letters,
@@ -1689,7 +1701,7 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
                 panic!("one binding: {:?}", counterexample.instance);
             };
             let bound = system
-                .instances(&ValueType::Reference(clause.parameters()[0].object.clone()))
+                .instances(&ValueType::Reference(clause.parameters()[0].object().clone()))
                 .expect("instances")
                 .into_iter()
                 .find(|instance| &instance.key == key)
@@ -1704,7 +1716,7 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
                         )
                         .expect("native checked owner")],
                         claim: clause
-                            .assembled_occurrence()
+                            .occurrence()
                             .expect("authored claim occurrence")
                             .clone(),
                         position_limit: u64::MAX,
@@ -1857,7 +1869,7 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
                 })
                 .collect(),
             claim: (clause)
-                .assembled_occurrence()
+                .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
             position_limit: u64::MAX,
@@ -1962,7 +1974,7 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
                 })
                 .collect(),
             claim: (clause)
-                .assembled_occurrence()
+                .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
             position_limit: u64::MAX,

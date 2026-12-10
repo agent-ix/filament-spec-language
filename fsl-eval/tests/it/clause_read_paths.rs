@@ -244,7 +244,8 @@ fn a_selection_on_a_navigation_is_located_at_the_referenced_object() {
             .graph()
             .state_clause("TankLevel")
             .expect("the clause is declared")
-            .identity(),
+            .identity()
+            .clone(),
         current: Some(current),
         pre: None,
         post: None,

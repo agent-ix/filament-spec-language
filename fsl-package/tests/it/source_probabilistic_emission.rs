@@ -297,7 +297,7 @@ fn a_workload_on_a_source_object_type_is_admitted_with_that_types_operations() {
     };
     assert_eq!(workload.name(), "Input");
     let weights: Vec<(&str, String)> = workload
-        .weights()
+        .operations()
         .iter()
         .map(|(operation, weight)| (operation.name(), weight.to_string()))
         .collect();
@@ -305,7 +305,7 @@ fn a_workload_on_a_source_object_type_is_admitted_with_that_types_operations() {
         weights,
         [("choose", "1/1".to_owned()), ("clear", "0/1".to_owned())]
     );
-    let switch = workload.weights()[0].0.declaring_key().expect("a key");
+    let switch = workload.operations()[0].0.declaring_key().expect("a key");
     assert_eq!(workload.model_key(), Some(switch));
 }
 
@@ -352,7 +352,7 @@ fn a_workload_on_a_source_subtype_weighs_and_requires_its_inherited_operations()
         let [workload] = package.graph().probabilistic_model().workloads() else {
             panic!("one checked workload");
         };
-        let mut names: Vec<&str> = workload.weights().iter().map(|(o, _)| o.name()).collect();
+        let mut names: Vec<&str> = workload.operations().iter().map(|(o, _)| o.name()).collect();
         names.sort_unstable();
         assert_eq!(names, ["a", "b"], "{weights}");
     }
@@ -400,7 +400,7 @@ fn a_workload_on_a_source_subtype_weighs_a_redefined_operation_once() {
         let [workload] = package.graph().probabilistic_model().workloads() else {
             panic!("one checked workload");
         };
-        assert_eq!(workload.weights().len(), 2, "{base}");
+        assert_eq!(workload.operations().len(), 2, "{base}");
         let cause = refused(&format!(
             "{units}workload W on Sub {{ weight Sub::g = 1; }}\n"
         ));
@@ -437,7 +437,7 @@ fn a_workload_on_a_source_subtype_requires_each_ambiguous_ancestor_operation() {
     let [workload] = package.graph().probabilistic_model().workloads() else {
         panic!("one checked workload");
     };
-    assert_eq!(workload.weights().len(), 3);
+    assert_eq!(workload.operations().len(), 3);
 
     let Err(refusals) = check(&format!(
         "{DIAMOND}workload W on D {{ weight D::y = 1; }}\n"
@@ -765,10 +765,13 @@ fn a_refusal_in_a_later_unit_is_located_in_that_unit() {
         .expect("the later unit's checked random parameter");
     assert_eq!(random.support().len(), 1);
     assert!(matches!(
-        &random.support()[0].value.0,
+        &random.support()[0].value().0,
         filament_exact::Value::Float(_)
     ));
-    assert!(random.node_key(package.graph().package_name()).is_none());
+    assert!(
+        fsl_semantics::check::random_parameter_node_key(random, package.graph().package_name())
+            .is_none()
+    );
     let refusal = emit(
         &package,
         &fsl_package::EmitRequest::new(EmitLimits::new(10_000_000)),

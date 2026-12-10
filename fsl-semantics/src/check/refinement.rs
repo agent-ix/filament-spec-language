@@ -8,7 +8,7 @@
 //! map, the object map with its field rows, one step row per concrete
 //! operation and the two fairness sets. It reports every refusal of the
 //! declaration, in source order within each part, and yields a
-//! [`CheckedRefinement`] only when there is none.
+//! [`RefinementDraft`] only when there is none.
 //!
 //! A row expression is typed as a state-clause body is, with `self` bound to
 //! the concrete object, and checked against the abstract type it defines
@@ -21,11 +21,16 @@
 //! the population's name, and the `count`, `sum`, `exists`, `all`, `only` and
 //! `seq` forms over it. S3 types them with the population's universe size `n`
 //! symbolic. A row whose value depends on a population name, `count` or
-//! integer `sum` records the bound that depends on `n` ([`PopulationUse`]),
-//! and [`CheckedRefinement::admit_universes`] checks it against the type of
+//! integer `sum` records the bound that depends on `n` ([`UseDraft`]),
+//! and [`admit_universes`](crate::check::source_facts::admit_universes) checks it against the type of
 //! the row's use once a subject supplies the universes.
 
+use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
+use filament_checked::model::refinement::{
+    CheckedChannelStepKind, CheckedMemoryStepKind, CheckedPopulationRow, CheckedProtocolStepKind,
+    CheckedRoleStepKind, CheckedStepClass, PopulationValue,
+};
 use filament_checked::node::{Arithmetic, NodeKind, Visit};
 mod catalog;
 mod history;
@@ -67,10 +72,11 @@ use fsl_forms::{
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_foundation::{Code, Span};
-pub use history::{HistoryRow, HistoryUpdate};
+pub(crate) use history::{HistoryRowDraft, HistoryUpdateDraft};
 pub use internal_list::{AbstractStepClass, AbstractStepKind, ListDefect, ListDefectKind};
 pub(crate) use internal_list::{ImportedProtocolClasses, NodeClass, ParsedLists, ProtocolClasses};
-pub use protocol::{ChannelStepKind, MemoryStepKind, ProtocolStepKind, RoleStepKind};
+pub(crate) use protocol::MemoryStep;
+mod publish;
 pub(crate) use protocol::{ProtocolClause, ProtocolRefinement, SelectedProtocol};
 pub(crate) use rows::{
     KeyedFairnessRow, KeyedHistoryRow, KeyedObjectRow, KeyedPopulationRow, KeyedRefinementRows,
@@ -81,22 +87,26 @@ pub use step_label::{observation, LabelStep, RowObservation, StepLabel};
 use super::check::{
     bind_parameters, PopulationScope, ScopedHistory, ScopedPopulation, StateContext, Typer,
 };
-use super::ir::{static_integer_range, CheckedBody, CheckedNode};
+use super::ir::static_integer_range;
 use super::lowering::AdmittedModel;
-use super::observation::Observations;
-use super::profile::TemporalProfile;
-use super::protocol_clause::ProtocolNodeId;
+use super::observation::observations_of;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
-use super::state_clause::{observation_of, ClauseDeclarations, ClauseOperation, PopulationDomain};
+use super::state_clause::{observation_of, ClauseDeclarations};
 use crate::family::CheckContext;
-use crate::model::clause_observation::Observation;
 use crate::model::domain_package::PopulationRecord;
 use crate::model::intake::type_identity_segment;
-use crate::model::operation::OperationLookup;
 use crate::model::state::MemberBound;
 use crate::value::layer::HeaderLayer;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::observation::Observation;
+use filament_checked::model::observation::Observations;
+use filament_checked::model::operation::OperationLookup;
+use filament_checked::model::population::PopulationDomain;
+use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 use ix_trace_rs::implements;
 use side_tables::ModelInvariant;
 
@@ -148,7 +158,7 @@ pub enum UnsupportedFeature {
     /// A history row whose declared type has values with no FR-181 typed
     /// canonical form (an enum or a decimal), which a product state could not
     /// key (FR-138).
-    HistoryRow,
+    HistoryRowDraft,
     /// An abstract-operation application as the right side of a protocol
     /// step row: FR-136 binds `self` to the concrete receiver, and a
     /// protocol step has none that the requirement names.
@@ -161,7 +171,7 @@ impl UnsupportedFeature {
         match self {
             Self::ProtocolAbstractSide => "protocol-abstract-side",
             Self::RefinementInternalList => "refinement-internal-list",
-            Self::HistoryRow => "history-row",
+            Self::HistoryRowDraft => "history-row",
             Self::ProtocolStepApplication => "protocol-step-application",
         }
     }
@@ -416,11 +426,11 @@ impl RefinementCause {
 
 /// The checked body of one row expression: its parameters (`self`, then a
 /// step's operation parameters), the body and the evaluation slots it needs.
-pub struct CheckedRow {
+pub(crate) struct RowDraft {
     pub(crate) parameters: Vec<(String, ValueType)>,
     pub(crate) body: CheckedBody,
     pub(crate) slots: usize,
-    pub(crate) uses: Vec<PopulationUse>,
+    pub(crate) uses: Vec<UseDraft>,
     /// The observation each model read of the body takes, by the clause kind
     /// the row is typed as (FR-104). A history update reads its post-state
     /// fields at `post` and `pre(..)` operands at `pre`.
@@ -438,9 +448,9 @@ pub struct CheckedRow {
 }
 
 /// The checked value, without the row's source site and span tree.
-impl std::fmt::Debug for CheckedRow {
+impl std::fmt::Debug for RowDraft {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CheckedRow")
+        f.debug_struct("RowDraft")
             .field("parameters", &self.parameters)
             .field("body", &self.body)
             .field("slots", &self.slots)
@@ -452,42 +462,42 @@ impl std::fmt::Debug for CheckedRow {
     }
 }
 
-impl CheckedRow {
+impl RowDraft {
     /// Every model read of the body and the observation it takes, by the
     /// read's location.
-    pub fn reads(&self) -> impl Iterator<Item = (&Location, Observation)> {
+    pub(crate) fn reads(&self) -> impl Iterator<Item = (&Location, Observation)> {
         self.observations.iter()
     }
 
     /// The parameters the body is checked over, `self` first.
-    pub fn parameters(&self) -> &[(String, ValueType)] {
+    pub(crate) fn parameters(&self) -> &[(String, ValueType)] {
         &self.parameters
     }
 
     /// The checked body.
-    pub fn body(&self) -> CheckedNode<'_> {
+    pub(crate) fn body(&self) -> CheckedNode<'_> {
         self.body.root()
     }
 
     /// The number of evaluation slots of the body.
-    pub fn slots(&self) -> usize {
+    pub(crate) fn slots(&self) -> usize {
         self.slots
     }
 
     /// The bounds of this row that depend on a population's universe size,
     /// which a subject's admission checks (FR-139).
-    pub fn population_uses(&self) -> &[PopulationUse] {
+    pub(crate) fn population_uses(&self) -> &[UseDraft] {
         &self.uses
     }
 
     /// The enclosing refinement row, as `Type.field` or `step operation`.
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
     /// Project the evaluator row while retaining source spans and row-site
     /// data on this FSL record.
-    pub fn evaluator_view(&self) -> filament_checked::model::refinement::CheckedRow {
+    pub(crate) fn checked_row(&self) -> filament_checked::model::refinement::CheckedRow {
         use filament_checked::construct;
         use filament_checked::model::observation::Observation as EvaluatorObservation;
         use filament_checked::model::refinement::PopulationValue as EvaluatorPopulationValue;
@@ -517,11 +527,13 @@ impl CheckedRow {
             .reads()
             .map(|(location, observation)| {
                 let observation = match observation {
-                    crate::model::clause_observation::Observation::Current => {
+                    filament_checked::model::observation::Observation::Current => {
                         EvaluatorObservation::Current
                     }
-                    crate::model::clause_observation::Observation::Pre => EvaluatorObservation::Pre,
-                    crate::model::clause_observation::Observation::Post => {
+                    filament_checked::model::observation::Observation::Pre => {
+                        EvaluatorObservation::Pre
+                    }
+                    filament_checked::model::observation::Observation::Post => {
                         EvaluatorObservation::Post
                     }
                 };
@@ -531,7 +543,7 @@ impl CheckedRow {
         construct::checked_row(
             self.name.clone(),
             self.parameters.clone(),
-            self.body.evaluator_view().clone(),
+            self.body.clone(),
             self.slots,
             population_uses,
             construct::observations(observations),
@@ -540,28 +552,13 @@ impl CheckedRow {
     }
 }
 
-/// The population-size-dependent value a row is (FR-139, ADR-020 RM-8).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum PopulationValue {
-    /// A concrete population name: `Set<Reference<T>>[0, n]`.
-    Objects,
-    /// `count(x in P where c)`: `Int[0, n]`.
-    Count,
-    /// `sum(x in P where c: e)`: the sum of `e`, which has this range, over
-    /// at most `n` objects, and 0 over none.
-    Sum {
-        /// The range of `e`.
-        summand: IntegerInterval,
-    },
-}
-
 /// A row whose result is a population-size-dependent value (FR-139).
 /// S3 checks every typing rule that does not depend on the universe size
 /// `n` and records the bound that does, against the type of the row's use;
-/// [`CheckedRefinement::admit_universes`] checks it once a subject supplies
+/// [`admit_universes`](crate::check::source_facts::admit_universes) checks it once a subject supplies
 /// the universes.
 #[derive(Clone, Debug)]
-pub struct PopulationUse {
+pub(crate) struct UseDraft {
     pub(crate) row: String,
     pub(crate) span: Span,
     pub(crate) population: String,
@@ -571,91 +568,34 @@ pub struct PopulationUse {
     pub(crate) required: ValueType,
 }
 
-impl PopulationUse {
+impl UseDraft {
     /// The row, as `Type.field` or `step operation`.
-    pub fn row(&self) -> &str {
+    pub(crate) fn row(&self) -> &str {
         &self.row
     }
 
     /// The population, as the row writes it.
-    pub fn population(&self) -> &str {
+    pub(crate) fn population(&self) -> &str {
         &self.population
     }
 
     /// The population's declaration.
-    pub fn population_key(&self) -> &DeclarationKey {
+    pub(crate) fn population_key(&self) -> &DeclarationKey {
         &self.key
     }
 
     /// Which value the row is.
-    pub fn value(&self) -> &PopulationValue {
+    pub(crate) fn value(&self) -> &PopulationValue {
         &self.value
     }
 
     /// The type the row's value is used as.
-    pub fn required(&self) -> &ValueType {
+    pub(crate) fn required(&self) -> &ValueType {
         &self.required
-    }
-
-    /// The row value's type once the population's universe has `size`
-    /// objects, or `None` when that bound is not representable.
-    pub fn admitted_type(&self, size: u64) -> Option<ValueType> {
-        let count = Integer::from(size);
-        match &self.value {
-            PopulationValue::Objects => Some(ValueType::collection(CollectionType::new(
-                CollectionKind::Set,
-                ValueType::Reference(self.member.clone()),
-                Some(CardinalityBound::new(0, size).ok()?),
-            ))),
-            PopulationValue::Count => Some(ValueType::Int(
-                IntegerInterval::new(Integer::zero(), count).ok()?,
-            )),
-            PopulationValue::Sum { summand } => {
-                let lower = summand.lower().mul(&count);
-                let upper = summand.upper().mul(&count);
-                let zero = Integer::zero();
-                Some(ValueType::Int(
-                    IntegerInterval::new(
-                        if lower < zero { lower } else { zero.clone() },
-                        if upper > zero { upper } else { zero },
-                    )
-                    .ok()?,
-                ))
-            }
-        }
-    }
-
-    /// Whether the row's value fits the type it is used as when the
-    /// population has `size` objects.
-    fn fits_at(&self, size: u64) -> bool {
-        let Some(actual) = self.admitted_type(size) else {
-            return false;
-        };
-        match (&actual, &self.required) {
-            (ValueType::Int(_), ValueType::Integer) => true,
-            (ValueType::Int(source), ValueType::Int(target)) => {
-                target.lower() <= source.lower() && source.upper() <= target.upper()
-            }
-            // `Set<Reference<T>>[0, n]` fits a set of the same element whose
-            // bound contains `[0, n]`, or has none.
-            (ValueType::Collection(source), ValueType::Collection(target)) => {
-                source.kind() == target.kind()
-                    && source.element() == target.element()
-                    && match (source.bound(), target.bound()) {
-                        (_, None) => true,
-                        (Some(source), Some(target)) => {
-                            target.minimum() <= source.minimum()
-                                && source.maximum() <= target.maximum()
-                        }
-                        (None, Some(_)) => false,
-                    }
-            }
-            _ => actual == self.required,
-        }
     }
 }
 
-impl CheckedRefinement {
+impl RefinementDraft {
     /// The typed V2 body and key of this refinement (FSpec FR-375): its
     /// `abstract` root, a protocol subject's `protocol` clause and internal
     /// list, its keyed rows and its lowered class catalog. `steps` holds the
@@ -664,7 +604,7 @@ impl CheckedRefinement {
     /// Construction remains in the check core; the package writer can
     /// serialize the checked body without depending on JSON or minting a
     /// semantic identity.
-    pub fn v2_emission(&self) -> Result<RefinementV2Emission, RefinementV2EncodingError> {
+    pub(crate) fn v2_emission(&self) -> Result<RefinementV2Emission, RefinementV2EncodingError> {
         use filament_contract_model::{
             RefinementAssume, RefinementEnsure, RefinementField, RefinementKey, RefinementObject,
             RefinementOpen, RefinementPackageNodeKey, RefinementPopulation, RefinementStep,
@@ -977,7 +917,7 @@ impl CheckedRefinement {
     /// Whether this declaration is in the current V2 emission slice: its
     /// rows and its class catalog, when it has one, lowered to node keys and
     /// a protocol subject's clause keyed.
-    pub fn v2_emittable(&self) -> bool {
+    pub(crate) fn v2_emittable(&self) -> bool {
         let subject = match &self.abstract_side {
             AbstractSide::Model => self.abstract_internal.is_empty(),
             AbstractSide::Protocol { .. } => self.abstract_protocol.is_some(),
@@ -993,77 +933,13 @@ impl CheckedRefinement {
     /// (FSpec FR-322's proof-eligible owner): no history row, no `any` step
     /// and no hidden abstract field. Such an owner carries one `generated`
     /// occurrence per obligation: the initial one, then one per step row.
-    pub fn proof_eligible(&self) -> bool {
+    pub(crate) fn proof_eligible(&self) -> bool {
         self.history.is_empty()
             && !self
                 .steps
                 .iter()
-                .any(|row| matches!(row.target, StepTarget::Any))
+                .any(|row| matches!(row.target, StepTargetDraft::Any))
             && self.objects.iter().all(|object| object.hidden.is_empty())
-    }
-
-    /// FR-139: checks the bounds that depend on a population's universe
-    /// size, once a request admits the concrete subject's `universes` and
-    /// before exploration. Each `universes` entry is the number of objects of
-    /// one concrete population. A row whose value, with that size
-    /// substituted for `n`, does not fit the type it is used as is refused
-    /// `ill_typed`/`type-mismatch`, naming the row, the population and its
-    /// size; a population with no entry is refused `missing_declaration`/
-    /// `missing-name`.
-    ///
-    /// # Errors
-    ///
-    /// Every refusal, in row order.
-    pub fn admit_universes(
-        &self,
-        universes: &BTreeMap<DeclarationKey, u64>,
-    ) -> Result<(), Vec<RefinementRefusal>> {
-        let rows = self
-            .objects
-            .iter()
-            .flat_map(|object| object.fields.iter().map(|field| &field.expression))
-            .chain(self.steps.iter().flat_map(|step| {
-                match &step.target {
-                    StepTarget::Abstract {
-                        receiver,
-                        arguments,
-                        ..
-                    } => std::iter::once(receiver.as_ref())
-                        .chain(arguments.iter().flatten())
-                        .collect::<Vec<_>>(),
-                    StepTarget::Node { arguments, .. } => {
-                        arguments.iter().flatten().collect::<Vec<_>>()
-                    }
-                    StepTarget::Stutter | StepTarget::Any => Vec::new(),
-                }
-            }));
-        let mut refusals = Vec::new();
-        for row in rows {
-            for used in &row.uses {
-                let cause = match universes.get(&used.key) {
-                    None => RefinementCause::Unresolved {
-                        name: used.population.clone(),
-                        held_by: None,
-                    },
-                    Some(size) if used.fits_at(*size) => continue,
-                    Some(size) => RefinementCause::PopulationBound {
-                        row: used.row.clone(),
-                        population: used.population.clone(),
-                        size: *size,
-                    },
-                };
-                refusals.push(RefinementRefusal {
-                    refinement: self.name.clone(),
-                    span: used.span,
-                    cause,
-                });
-            }
-        }
-        if refusals.is_empty() {
-            Ok(())
-        } else {
-            Err(refusals)
-        }
     }
 }
 
@@ -1080,7 +956,7 @@ pub struct RefinementV2Emission {
     /// For each `steps` entry in body order, its source row's position among
     /// the authored step rows.
     pub step_sources: Vec<usize>,
-    /// See [`CheckedRefinement::proof_eligible`].
+    /// See [`RefinementDraft::proof_eligible`].
     pub proof_eligible: bool,
 }
 
@@ -1298,115 +1174,33 @@ fn leaf_checked_term(
     Ok(term)
 }
 
-/// `population A::p from C::q`, resolved.
-#[derive(Clone, Eq, PartialEq)]
-pub struct PopulationRow {
-    /// The abstract population.
-    pub abstract_population: DeclarationKey,
-    /// The population declaration's canonical model-node key. FR-140 reads
-    /// population rows in this key order, independently of source names.
-    pub order_key: NodeKey,
-    /// The concrete population it is the key-preserving image of.
-    pub concrete_population: DeclarationKey,
-}
-
-impl DebugWith for PopulationRow {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        let Self {
-            abstract_population,
-            order_key,
-            concrete_population,
-        } = self;
-        f.debug_struct("PopulationRow")
-            .field("abstract_population", &abstract_population)
-            .field("order_key", &NodeKeyDebug(order_key, table))
-            .field("concrete_population", &concrete_population)
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for PopulationRow {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        standalone(f, self)
-    }
-}
-
 /// `field = e` of an object row, resolved against an object type or a
 /// state-machine field set.
 #[derive(Debug)]
-pub struct FieldRow {
+pub(crate) struct FieldRowDraft {
     /// The abstract field.
     pub field: DeclarationKey,
     /// Its definition over the concrete object.
-    pub expression: CheckedRow,
+    pub expression: RowDraft,
 }
 
 /// `object A::T from C::U { ... }`, resolved for an object type or a
 /// state-machine field set.
 #[derive(Debug)]
-pub struct ObjectRow {
+pub(crate) struct ObjectRowDraft {
     /// The abstract object type.
     pub abstract_type: DeclarationKey,
     /// The concrete object type it is mapped from.
     pub concrete_type: DeclarationKey,
     /// The visible fields, in source order.
-    pub fields: Vec<FieldRow>,
+    pub fields: Vec<FieldRowDraft>,
     /// The abstract fields no row defines (ADR-020 AX-2).
     pub hidden: Vec<DeclarationKey>,
 }
 
-/// The concrete step a `step` row maps (FR-136 Outputs).
-///
-/// FR-383's minting of the protocol nodes' keys is not built, so a class
-/// names a node by its identity in the clause, and a template, channel or
-/// role by its declared name, where FR-136 has `NodeKey`s.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum StepClass {
-    /// A concrete operation.
-    Operation(DeclarationKey),
-    /// An `attempt` node, whose row takes precedence over its operation's.
-    AttemptNode(ProtocolNodeId),
-    /// A compensation template's `cattempt`, written as the template's name.
-    CompensationAttempt(String),
-    /// A compensation template's `cend`.
-    CompensationEnd(String),
-    /// A compensation template's `cfail`: a failed attempt.
-    CompensationFail(String),
-    /// A compensation template's `ctimeout`: a timed-out attempt.
-    CompensationTimeout(String),
-    /// A compensation template's `cexpire`: its thread ends with no recovery
-    /// evaluated.
-    CompensationExpire(String),
-    /// A protocol node's step.
-    ProtocolNode {
-        /// Which step of the node.
-        kind: ProtocolStepKind,
-        /// The node.
-        node: ProtocolNodeId,
-    },
-    /// A channel's `duplicate` or `lose`.
-    Channel {
-        /// Which step.
-        kind: ChannelStepKind,
-        /// The channel's declared name.
-        channel: String,
-    },
-    /// A replicated role's `spawn` or `retire`.
-    Role {
-        /// Which step.
-        kind: RoleStepKind,
-        /// The role's declared name.
-        role: String,
-    },
-    /// The `activation on each` trigger's `activate`.
-    Trigger,
-    /// A step of the memory model of an outermost `parallel`.
-    MemoryStep(MemoryStepKind),
-}
-
 /// The right side of a `step` row, resolved.
 #[derive(Debug)]
-pub enum StepTarget {
+pub(crate) enum StepTargetDraft {
     /// An abstract operation applied to a receiver and its arguments.
     Abstract {
         /// The abstract operation.
@@ -1415,9 +1209,9 @@ pub enum StepTarget {
         /// type, or a subtype of it when the operation is inherited (FR-141-AC-16).
         target_type: DeclarationKey,
         /// The receiver, over the concrete step.
-        receiver: Box<CheckedRow>,
+        receiver: Box<RowDraft>,
         /// One entry per abstract parameter; `None` is `_`.
-        arguments: Vec<Option<CheckedRow>>,
+        arguments: Vec<Option<RowDraft>>,
         /// Whether both operations declare a result, which the abstract
         /// result is then bound to the concrete one for.
         binds_result: bool,
@@ -1432,7 +1226,7 @@ pub enum StepTarget {
         node: String,
         /// The expressions over the concrete step, in source order; `None`
         /// is `_`.
-        arguments: Vec<Option<CheckedRow>>,
+        arguments: Vec<Option<RowDraft>>,
     },
     /// `stutter`.
     Stutter,
@@ -1442,11 +1236,11 @@ pub enum StepTarget {
 
 /// One `step` row, resolved.
 #[derive(Debug)]
-pub struct StepRow {
+pub(crate) struct StepRowDraft {
     /// The concrete step.
-    pub class: StepClass,
+    pub class: CheckedStepClass,
     /// What it maps to.
-    pub target: StepTarget,
+    pub target: StepTargetDraft,
     /// The class's alias-free spelling (FSpec FR-375 `source_class`): its
     /// FR-432 spelling with the concrete alias removed, such as
     /// `Cell::increment`, `fork Flow::par` or `memory drain`.
@@ -1455,10 +1249,10 @@ pub struct StepRow {
     pub(crate) roots: Option<RowRoots>,
 }
 
-impl StepRow {
+impl StepRowDraft {
     /// The concrete operation of an operation row, as a record references
     /// it: its declaring type and name; `None` for a protocol row.
-    pub fn concrete_operation(&self) -> Option<(EffectiveId, &str)> {
+    pub(crate) fn concrete_operation(&self) -> Option<(EffectiveId, &str)> {
         self.roots
             .as_ref()
             .map(|roots| (roots.operation.0.clone(), roots.operation.1.as_str()))
@@ -1481,7 +1275,7 @@ pub(crate) struct RowRoots {
     pub(crate) name_span: Span,
 }
 
-/// The checked roots, without the row's source span, as [`CheckedRow`]'s
+/// The checked roots, without the row's source span, as [`RowDraft`]'s
 /// value omits its site.
 impl std::fmt::Debug for RowRoots {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1504,9 +1298,9 @@ pub(crate) struct SimulationRoots {
     pub(crate) mapping: BTreeSet<PopulationDomain>,
 }
 
-impl StepRow {
+impl StepRowDraft {
     /// The class's alias-free spelling.
-    pub fn spelling(&self) -> &str {
+    pub(crate) fn spelling(&self) -> &str {
         &self.spelling
     }
 }
@@ -1518,7 +1312,7 @@ pub(crate) fn row_site(span: Span) -> String {
 }
 
 /// The original source region of one checked, authored step row (FR-136,
-/// FSpec FR-375-AC-22). The containing [`CheckedRefinement`] is its owner;
+/// FSpec FR-375-AC-22). The containing [`RefinementDraft`] is its owner;
 /// `ordinal` is its position among that refinement's authored step rows,
 /// before S4 reorders the semantic `steps` array.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1625,7 +1419,7 @@ impl RefinementFairness {
 }
 
 /// A refinement between two models that checked (ADR-020 RM-1 to RM-6).
-pub struct CheckedRefinement {
+pub(crate) struct RefinementDraft {
     pub(crate) name: String,
     pub(crate) profile: AuthoredProfileSelection,
     pub(crate) abstract_model: String,
@@ -1644,14 +1438,14 @@ pub struct CheckedRefinement {
     /// The admitted version of the concrete package selection, when its
     /// selected package document declares one (FR-135).
     pub(crate) concrete_model_version: Option<String>,
-    pub(crate) populations: Vec<PopulationRow>,
-    pub(crate) objects: Vec<ObjectRow>,
-    pub(crate) steps: Vec<StepRow>,
+    pub(crate) populations: Vec<CheckedPopulationRow>,
+    pub(crate) objects: Vec<ObjectRowDraft>,
+    pub(crate) steps: Vec<StepRowDraft>,
     /// Every authored step row's source provenance, including rows whose
     /// mapping makes this refinement ineligible for a proof. This remains
     /// attached to the checked owner independently of any S5 proof records.
     pub(crate) step_sources: Vec<RefinementStepSource>,
-    pub(crate) history: Vec<HistoryRow>,
+    pub(crate) history: Vec<HistoryRowDraft>,
     pub(crate) concrete_fairness: Vec<RefinementFairness>,
     pub(crate) abstract_fairness: Vec<RefinementFairness>,
     pub(crate) concrete_object_types: Vec<EffectiveId>,
@@ -1698,7 +1492,7 @@ pub struct CheckedRefinement {
     pub(crate) simulations: Vec<super::step_simulation::StepSimulationEntry>,
 }
 
-impl DebugWith for CheckedRefinement {
+impl DebugWith for RefinementDraft {
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
         let Self {
             name,
@@ -1733,7 +1527,7 @@ impl DebugWith for CheckedRefinement {
             simulation,
             simulations,
         } = self;
-        f.debug_struct("CheckedRefinement")
+        f.debug_struct("RefinementDraft")
             .field("name", &name)
             .field("profile", &profile)
             .field("abstract_model", &abstract_model)
@@ -1794,18 +1588,18 @@ impl DebugWith for CheckedRefinement {
     }
 }
 
-impl std::fmt::Debug for CheckedRefinement {
+impl std::fmt::Debug for RefinementDraft {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         standalone(f, self)
     }
 }
 
-impl CheckedRefinement {
+impl RefinementDraft {
     /// FR-144: the occurrence that keys the refinement's requirement record
-    /// in [`super::FslCheckedGraph::requirements`], the `declaration`
+    /// in [`super::SourceCheckedGraph::requirements`], the `declaration`
     /// occurrence of its V2 node. `None` for a refinement S3 wrote no record
     /// for, which a package that emits never holds.
-    pub fn requirement_occurrence(
+    pub(crate) fn requirement_occurrence(
         &self,
     ) -> Option<&filament_semantic_value::provenance::OccurrenceKey> {
         self.requirement.as_ref()
@@ -1819,14 +1613,14 @@ impl CheckedRefinement {
     /// Interim, withdrawn when the spec defines a protocol row's `Step`
     /// record extent (STD-493 comment c699936f): a protocol subject writes
     /// none yet.
-    pub fn step_simulations(&self) -> &[super::step_simulation::StepSimulationEntry] {
+    pub(crate) fn step_simulations(&self) -> &[super::step_simulation::StepSimulationEntry] {
         &self.simulations
     }
 
     /// FR-144 (ADR-020 "Negotiation"): the TP-5 property form of the
     /// refinement's record, with a liveness half exactly when `F_A` is
     /// non-empty.
-    pub fn property_form(&self) -> filament_semantic_value::fairness::PropertyForm {
+    pub(crate) fn property_form(&self) -> filament_semantic_value::fairness::PropertyForm {
         filament_semantic_value::fairness::PropertyForm::Refinement {
             liveness: !self.abstract_fairness.is_empty(),
         }
@@ -1846,7 +1640,7 @@ impl CheckedRefinement {
             fsl_foundation::bound::DomainKind::InfiniteTrace,
         )]);
         crate::family::Requirements::new(
-            super::Capability::TemporalSatisfaction,
+            filament_checked::model::capability::Capability::TemporalSatisfaction,
             crate::family::ClaimExtent::from_domains(domains),
         )
         .over_model_subject()
@@ -1860,32 +1654,32 @@ impl CheckedRefinement {
     }
 
     /// The declared name.
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
     /// The infinite-trace profile selection.
-    pub fn profile(&self) -> &AuthoredProfileSelection {
+    pub(crate) fn profile(&self) -> &AuthoredProfileSelection {
         &self.profile
     }
 
     /// The abstract model's alias.
-    pub fn abstract_model(&self) -> &str {
+    pub(crate) fn abstract_model(&self) -> &str {
         &self.abstract_model
     }
 
     /// The selected package identity for the abstract model.
-    pub fn abstract_model_selection(&self) -> &DomainPackageRef {
+    pub(crate) fn abstract_model_selection(&self) -> &DomainPackageRef {
         &self.abstract_model_selection
     }
 
     /// The selected abstract model package's source version, when admitted.
-    pub fn abstract_model_version(&self) -> Option<&str> {
+    pub(crate) fn abstract_model_version(&self) -> Option<&str> {
         self.abstract_model_version.as_deref()
     }
 
     /// The abstract subject: the model, or a protocol clause of it (FR-147).
-    pub fn abstract_side(&self) -> &AbstractSide {
+    pub(crate) fn abstract_side(&self) -> &AbstractSide {
         &self.abstract_side
     }
 
@@ -1893,116 +1687,102 @@ impl CheckedRefinement {
     /// internal, in ascending UTF-8 byte order of their alias-free
     /// spellings; empty for a model subject and for an absent list
     /// (FR-147 "Outputs").
-    pub fn abstract_internal(&self) -> &[AbstractStepClass] {
+    pub(crate) fn abstract_internal(&self) -> &[AbstractStepClass] {
         &self.abstract_internal
     }
 
     /// The concrete model's alias, the declaring package's.
-    pub fn concrete_model(&self) -> &str {
+    pub(crate) fn concrete_model(&self) -> &str {
         &self.concrete_model
     }
 
     /// The selected package identity for the concrete model.
-    pub fn concrete_model_selection(&self) -> &DomainPackageRef {
+    pub(crate) fn concrete_model_selection(&self) -> &DomainPackageRef {
         &self.concrete_model_selection
     }
 
     /// The selected concrete model package's source version, when admitted.
-    pub fn concrete_model_version(&self) -> Option<&str> {
+    pub(crate) fn concrete_model_version(&self) -> Option<&str> {
         self.concrete_model_version.as_deref()
     }
 
     /// The population rows, in source order.
-    pub fn populations(&self) -> &[PopulationRow] {
+    pub(crate) fn populations(&self) -> &[CheckedPopulationRow] {
         &self.populations
     }
 
     /// The object rows, in source order.
-    pub fn objects(&self) -> &[ObjectRow] {
+    pub(crate) fn objects(&self) -> &[ObjectRowDraft] {
         &self.objects
     }
 
     /// The step rows, in source order.
-    pub fn steps(&self) -> &[StepRow] {
+    pub(crate) fn steps(&self) -> &[StepRowDraft] {
         &self.steps
     }
 
-    /// Whether this model refinement's step map is step-for-step. The caller
-    /// supplies whether the selected concrete subject declares dense time;
-    /// no concrete behavior is explored. Every row must map a concrete
-    /// operation to an abstract operation step. Protocol rows, `stutter`, `any`, and dense-time
-    /// subjects do not preserve the step positions required by `previous`
-    /// and bounded interval operators.
-    pub fn is_step_for_step(&self, concrete_time_is_dense: bool) -> bool {
-        !concrete_time_is_dense
-            && self.steps.iter().all(|row| {
-                matches!(&row.class, StepClass::Operation(_))
-                    && matches!(&row.target, StepTarget::Abstract { .. })
-            })
-    }
-
     /// Every authored step row's source region in source-row order.
-    pub fn step_sources(&self) -> &[RefinementStepSource] {
+    pub(crate) fn step_sources(&self) -> &[RefinementStepSource] {
         &self.step_sources
     }
 
     /// The protocol clause the step rows select (FR-136 "Selecting the
     /// concrete protocol"); `None` for a model subject.
-    pub fn concrete_protocol(&self) -> Option<&NodeKey> {
+    pub(crate) fn concrete_protocol(&self) -> Option<&NodeKey> {
         self.concrete_protocol.as_ref()
     }
 
     /// The abstract model's `model_root` node (FSpec FR-375).
-    pub fn abstract_subject_node(&self) -> Option<&NodeKey> {
+    pub(crate) fn abstract_subject_node(&self) -> Option<&NodeKey> {
         self.abstract_subject_node.as_ref()
     }
 
     /// The concrete model's `model_root` node (FSpec FR-375).
-    pub fn concrete_subject_node(&self) -> Option<&NodeKey> {
+    pub(crate) fn concrete_subject_node(&self) -> Option<&NodeKey> {
         self.concrete_subject_node.as_ref()
     }
 
     /// The authored refinement declaration span.
-    pub fn declaration_span(&self) -> Span {
+    pub(crate) fn declaration_span(&self) -> Span {
         self.declaration_span
     }
 
     /// The complete checked class catalogs for a refinement whose subjects
     /// contribute protocol or memory step classes. Model-only refinements
     /// have no catalog.
-    pub fn class_catalog(&self) -> Option<&RefinementClassCatalog> {
+    pub(crate) fn class_catalog(&self) -> Option<&RefinementClassCatalog> {
         self.class_catalog.as_ref()
     }
 
     /// The abstract protocol clause's node of a protocol subject, once it is
     /// minted.
-    pub fn abstract_protocol(&self) -> Option<&NodeKey> {
+    pub(crate) fn abstract_protocol(&self) -> Option<&NodeKey> {
         self.abstract_protocol.as_ref()
     }
 
     /// The class catalog lowered to node keys, when every class node of it
     /// is in the package graph.
-    pub fn class_catalog_keys(&self) -> Option<&KeyedClassCatalog> {
+    pub(crate) fn class_catalog_keys(&self) -> Option<&KeyedClassCatalog> {
         self.class_catalog_keys.as_ref()
     }
 
     /// Every row expression of the refinement: each field row, each step
     /// target's receiver and arguments, and each history update.
-    pub(crate) fn rows(&self) -> impl Iterator<Item = &CheckedRow> {
+    pub(crate) fn rows(&self) -> impl Iterator<Item = &RowDraft> {
         let fields = self
             .objects
             .iter()
             .flat_map(|object| object.fields.iter().map(|field| &field.expression));
         let steps = self.steps.iter().flat_map(|step| match &step.target {
-            StepTarget::Abstract {
+            StepTargetDraft::Abstract {
                 receiver,
                 arguments,
                 ..
             } => std::iter::once(receiver.as_ref())
                 .chain(arguments.iter().flatten())
                 .collect::<Vec<_>>(),
-            StepTarget::Node { arguments, .. } => arguments.iter().flatten().collect(),
-            StepTarget::Stutter | StepTarget::Any => Vec::new(),
+            StepTargetDraft::Node { arguments, .. } => arguments.iter().flatten().collect(),
+            StepTargetDraft::Stutter | StepTargetDraft::Any => Vec::new(),
         });
         let updates = self
             .history
@@ -2012,12 +1792,12 @@ impl CheckedRefinement {
     }
 
     /// The history rows, in source order (FR-138).
-    pub fn history(&self) -> &[HistoryRow] {
+    pub(crate) fn history(&self) -> &[HistoryRowDraft] {
         &self.history
     }
 
     /// The concrete fairness set `F_C`, with the origin of each member.
-    pub fn concrete_fairness(&self) -> &[RefinementFairness] {
+    pub(crate) fn concrete_fairness(&self) -> &[RefinementFairness] {
         &self.concrete_fairness
     }
 
@@ -2027,19 +1807,23 @@ impl CheckedRefinement {
     /// operations and are omitted. Model-refinement engines consume this
     /// iterator while protocol consumers retain the complete set through
     /// [`Self::concrete_fairness`].
-    pub fn concrete_operation_fairness(&self) -> impl Iterator<Item = &FairnessConstraint> + '_ {
+    pub(crate) fn concrete_operation_fairness(
+        &self,
+    ) -> impl Iterator<Item = &FairnessConstraint> + '_ {
         self.concrete_fairness
             .iter()
             .filter_map(RefinementFairness::operation_constraint)
     }
 
     /// The abstract fairness set `F_A`, with the origin of each member.
-    pub fn abstract_fairness(&self) -> &[RefinementFairness] {
+    pub(crate) fn abstract_fairness(&self) -> &[RefinementFairness] {
         &self.abstract_fairness
     }
 
     /// The authored operation constraints of `F_A`.
-    pub fn abstract_operation_fairness(&self) -> impl Iterator<Item = &FairnessConstraint> + '_ {
+    pub(crate) fn abstract_operation_fairness(
+        &self,
+    ) -> impl Iterator<Item = &FairnessConstraint> + '_ {
         self.abstract_fairness
             .iter()
             .filter_map(RefinementFairness::operation_constraint)
@@ -2048,7 +1832,7 @@ impl CheckedRefinement {
     /// Every object type of the concrete model, mapped by an object row or
     /// not: the contexts of the invariant clauses the concrete package
     /// holds (FR-146).
-    pub fn concrete_object_types(&self) -> &[EffectiveId] {
+    pub(crate) fn concrete_object_types(&self) -> &[EffectiveId] {
         &self.concrete_object_types
     }
 }
@@ -2715,7 +2499,7 @@ fn lift(lifting: &BTreeMap<EffectiveId, EffectiveId>, value_type: &ValueType) ->
 /// What the check of one refinement declaration found.
 pub(crate) enum RefinementCheck<'f> {
     /// Every part checked.
-    Checked(Box<CheckedRefinement>),
+    Checked(Box<RefinementDraft>),
     /// The rows select a protocol clause: everything that depends on the
     /// models only is checked, and the rest waits for the checked clause
     /// (FR-136 "Order of the checks").
@@ -2740,7 +2524,7 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
         refusals: Vec::new(),
     };
     let mut nodes = declarations.nodes_used;
-    if TemporalProfile::from_identity(&declaration.selection.selection.identity)
+    if crate::check::temporal_profile_from_identity(&declaration.selection.selection.identity)
         != Some(TemporalProfile::InfiniteTrace)
     {
         findings.refuse(
@@ -2904,7 +2688,7 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
         protocol: abstract_classes,
         ..
     } = checker;
-    let checked = CheckedRefinement {
+    let checked = RefinementDraft {
         name: form.name.name.clone(),
         profile: declaration.selection.clone(),
         abstract_model: abstract_alias.name.clone(),
@@ -2986,7 +2770,7 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
             },
         })),
         None if findings.refusals.is_empty() => {
-            RefinementCheck::Checked(Box::new(CheckedRefinement {
+            RefinementCheck::Checked(Box::new(RefinementDraft {
                 steps: operations.into_iter().map(|(_, row)| row).collect(),
                 ..checked
             }))
@@ -3000,7 +2784,7 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
 struct StepRows<'f> {
     /// The operation rows that checked, each with its position among the
     /// declaration's rows.
-    operations: Vec<(usize, StepRow)>,
+    operations: Vec<(usize, StepRowDraft)>,
     /// The operation of every operation row written, whether or not its
     /// right side checked: a refused right side is that row's refusal, and
     /// the operation still has its row.
@@ -3029,7 +2813,7 @@ pub(crate) struct RefinementEnv<'e> {
 /// the clause was refused by its own checks.
 pub(crate) struct ProtocolView<'e> {
     pub(crate) form: &'e fsl_forms::ProtocolDeclarationForm,
-    pub(crate) checked: Option<&'e super::protocol_clause::CheckedProtocol>,
+    pub(crate) checked: Option<&'e super::protocol_clause::ProtocolDraft>,
     /// The attempts of the clause, as `protocol_clause::check` bound them.
     pub(crate) attempts: &'e [super::protocol_clause::BoundAttempt],
 }
@@ -3126,10 +2910,9 @@ fn resolve_protocol(
         let acts_on_abstract_model = {
             let object_types = abstract_side.object_types(types).unwrap_or_default();
             checked.roles.iter().any(|role| {
-                role.context
-                    .as_ref()
+                role.context()
                     .is_some_and(|context| object_types.iter().any(|object| object.id == *context))
-                    || role.model_selection.as_deref()
+                    || role.model_selection()
                         == Some(abstract_side.model.selection().identity.as_str())
             })
         };
@@ -3381,7 +3164,7 @@ impl<'c, 'a> Checker<'c, 'a> {
     }
 
     /// FR-135 "Population map".
-    fn populations(&mut self, form: &RefinementForm) -> Vec<PopulationRow> {
+    fn populations(&mut self, form: &RefinementForm) -> Vec<CheckedPopulationRow> {
         let abstract_populations = {
             let found = self.abstract_side.populations();
             self.or_fault(found)
@@ -3390,7 +3173,7 @@ impl<'c, 'a> Checker<'c, 'a> {
             let found = self.concrete_side.populations();
             self.or_fault(found)
         };
-        let mut rows: Vec<PopulationRow> = Vec::new();
+        let mut rows: Vec<CheckedPopulationRow> = Vec::new();
         // The abstract populations a row names on its left, and the row.
         let mut named: BTreeMap<&DeclarationKey, Span> = BTreeMap::new();
         for row in &form.rows {
@@ -3467,11 +3250,11 @@ impl<'c, 'a> Checker<'c, 'a> {
                     self.fault("admitted-abstract-population-has-a-population-node-key");
                     continue;
                 };
-                rows.push(PopulationRow {
-                    abstract_population: target.record.key.clone(),
+                rows.push(filament_checked::construct::checked_refinement_population(
+                    target.record.key.clone(),
                     order_key,
-                    concrete_population: source.record.key.clone(),
-                });
+                    source.record.key.clone(),
+                ));
             }
         }
         for population in &abstract_populations {
@@ -3515,7 +3298,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         &mut self,
         form: &RefinementForm,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> Vec<ObjectRow> {
+    ) -> Vec<ObjectRowDraft> {
         let abstract_types = {
             let found = self.abstract_side.refinement_types(self.types());
             self.or_fault(found)
@@ -3704,7 +3487,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         target: &ObjectType,
         source: &ObjectType,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> Option<ObjectRow> {
+    ) -> Option<ObjectRowDraft> {
         let types = self.types();
         let mut defined: BTreeMap<&str, Span> = BTreeMap::new();
         let mut fields = Vec::new();
@@ -3787,7 +3570,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 cx,
             );
             match (expression, key) {
-                (Some(expression), Some(key)) => fields.push(FieldRow {
+                (Some(expression), Some(key)) => fields.push(FieldRowDraft {
                     field: key.clone(),
                     expression,
                 }),
@@ -3815,7 +3598,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 }
             }
         }
-        complete.then(|| ObjectRow {
+        complete.then(|| ObjectRowDraft {
             abstract_type: target.key.clone(),
             concrete_type: source.key.clone(),
             fields,
@@ -3845,7 +3628,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         required: &ValueType,
         context: RowContext,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> Option<CheckedRow> {
+    ) -> Option<RowDraft> {
         self.check_row_with(expression, Some(required), &[], context, cx)
     }
 
@@ -3857,7 +3640,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         required: Option<&ValueType>,
         context: RowContext,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> Option<CheckedRow> {
+    ) -> Option<RowDraft> {
         self.check_row_with(expression, required, &[], context, cx)
     }
 
@@ -3870,7 +3653,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         bounds: &[MemberBound],
         context: RowContext,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> Option<CheckedRow> {
+    ) -> Option<RowDraft> {
         if let Some((layer, span)) = unsupported_row_form(expression) {
             self.findings
                 .refuse(span, RefinementCause::UnsupportedRowForm { layer });
@@ -4009,8 +3792,8 @@ impl<'c, 'a> Checker<'c, 'a> {
         match typed {
             Ok((body, slots, slot_names, uses)) => {
                 let observations =
-                    Observations::of(body.root(), observation_of(kind), parameters.len());
-                Some(CheckedRow {
+                    observations_of(body.root(), observation_of(kind), parameters.len());
+                Some(RowDraft {
                     parameters,
                     body,
                     slots,
@@ -4046,14 +3829,14 @@ impl<'c, 'a> Checker<'c, 'a> {
     /// `ambiguous-name` naming them, and no record is written.
     fn simulation_roots(
         &mut self,
-        objects: &[ObjectRow],
-        operations: &[(usize, StepRow)],
+        objects: &[ObjectRowDraft],
+        operations: &[(usize, StepRowDraft)],
         name_span: Span,
     ) -> Option<SimulationRoots> {
         let writes = objects.iter().all(|object| object.hidden.is_empty())
             && !operations
                 .iter()
-                .any(|(_, row)| matches!(row.target, StepTarget::Any));
+                .any(|(_, row)| matches!(row.target, StepTargetDraft::Any));
         if !writes {
             return None;
         }
@@ -4196,18 +3979,16 @@ impl<'c, 'a> Checker<'c, 'a> {
                 continue;
             }
             first_rows.insert((declaring.clone(), concrete.name().to_owned()), row.span);
-            let clause_operation = ClauseOperation {
-                declaring: declaring.clone(),
-                declaration: concrete.clone(),
-            };
+            let clause_operation =
+                filament_checked::construct::clause_operation(declaring.clone(), concrete.clone());
             let Some(key) = self.concrete_side.model.operation_key(&clause_operation) else {
                 self.fault("concrete-operation-has-a-declaration-key");
                 continue;
             };
             written.push(key.clone());
             let target = match &row.target {
-                StepTargetForm::Stutter { .. } => Some((StepTarget::Stutter, Vec::new())),
-                StepTargetForm::Any { .. } => Some((StepTarget::Any, Vec::new())),
+                StepTargetForm::Stutter { .. } => Some((StepTargetDraft::Stutter, Vec::new())),
+                StepTargetForm::Any { .. } => Some((StepTargetDraft::Any, Vec::new())),
                 StepTargetForm::Node {
                     node, arguments, ..
                 } => self
@@ -4257,8 +4038,8 @@ impl<'c, 'a> Checker<'c, 'a> {
                 );
                 steps.push((
                     index,
-                    StepRow {
-                        class: StepClass::Operation(key.clone()),
+                    StepRowDraft {
+                        class: CheckedStepClass::Operation(key.clone()),
                         target,
                         spelling: format!("{owner}::{}", concrete.name()),
                         roots: Some(RowRoots {
@@ -4305,7 +4086,7 @@ impl<'c, 'a> Checker<'c, 'a> {
     ) -> Option<(
         &'t ObjectType,
         EffectiveId,
-        &'a crate::model::operation::OperationDeclaration,
+        &'a filament_checked::model::operation::OperationDeclaration,
     )> {
         let scope = self.declarations.scope;
         let lookup = split_member(&name.name).and_then(|(type_name, member)| {
@@ -4348,9 +4129,12 @@ impl<'c, 'a> Checker<'c, 'a> {
         row_span: Span,
         node: &fsl_forms::NameForm,
         arguments: &[ArgumentForm],
-        (object, concrete): (&ObjectType, &crate::model::operation::OperationDeclaration),
+        (object, concrete): (
+            &ObjectType,
+            &filament_checked::model::operation::OperationDeclaration,
+        ),
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> Option<StepTarget> {
+    ) -> Option<StepTargetDraft> {
         if !self.protocol_subject {
             // While the abstract side is a model subject, a right side
             // naming a protocol node is malformed.
@@ -4452,7 +4236,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         if arguments.is_empty() {
             checked.resize_with(record.map_or(0, |record| record.len()), || None);
         }
-        complete.then(|| StepTarget::Node {
+        complete.then(|| StepTargetDraft::Node {
             protocol: protocol.to_owned(),
             node: member.to_owned(),
             arguments: checked,
@@ -4465,10 +4249,13 @@ impl<'c, 'a> Checker<'c, 'a> {
         row_span: Span,
         operation: &fsl_forms::NameForm,
         arguments: &[ArgumentForm],
-        (object, concrete): (&ObjectType, &crate::model::operation::OperationDeclaration),
+        (object, concrete): (
+            &ObjectType,
+            &filament_checked::model::operation::OperationDeclaration,
+        ),
         abstract_types: &[ObjectType],
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> Option<(StepTarget, Vec<ValueType>)> {
+    ) -> Option<(StepTargetDraft, Vec<ValueType>)> {
         let types = self.types();
         let (target_type, declaring, abstract_operation) =
             self.operation_named(operation, abstract_types, None)?;
@@ -4483,10 +4270,13 @@ impl<'c, 'a> Checker<'c, 'a> {
         if !self.maps_complete {
             return None;
         }
-        let key = self.abstract_side.model.operation_key(&ClauseOperation {
-            declaring,
-            declaration: abstract_operation.clone(),
-        });
+        let key =
+            self.abstract_side
+                .model
+                .operation_key(&filament_checked::construct::clause_operation(
+                    declaring,
+                    abstract_operation.clone(),
+                ));
         let Some(key) = key.cloned() else {
             self.fault("abstract-operation-has-a-declaration-key");
             return None;
@@ -4557,7 +4347,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         };
         let receiver = receiver?;
         complete.then_some((
-            StepTarget::Abstract {
+            StepTargetDraft::Abstract {
                 operation: key,
                 target_type: target_type.key.clone(),
                 receiver: Box::new(receiver),
@@ -4679,7 +4469,7 @@ fn population_uses(
     required: &ValueType,
     (label, scope): (&str, &PopulationScope),
     span: Span,
-) -> Result<Vec<PopulationUse>, Option<CheckCause>> {
+) -> Result<Vec<UseDraft>, Option<CheckCause>> {
     let root = body.root();
     if conforms(types, root.value_type(), required) {
         return Ok(Vec::new());
@@ -4809,7 +4599,7 @@ fn population_uses(
     let Some(population) = scope.populations.iter().find(|found| found.key == key) else {
         return Err(None);
     };
-    let used = PopulationUse {
+    let used = UseDraft {
         row: label.to_owned(),
         span,
         population: population.name.clone(),

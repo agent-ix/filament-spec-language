@@ -538,7 +538,7 @@ pub(super) fn prepare_program_source_points<'a>(
 fn visit_program_source_bodies<'a>(
     program: &super::super::program::Program<'a>,
     owner: &DiagnosticBudget,
-    add: &mut impl FnMut(&'a fsl_semantics::source::CheckedBody) -> Result<(), super::native::Stop>,
+    add: &mut impl FnMut(&'a filament_checked::CheckedBody) -> Result<(), super::native::Stop>,
 ) -> Result<(), super::native::Stop> {
     use super::super::program::{
         ActivationGuard, Attempt, Capture, CaptureInitializer, Channel, ChannelKey, ChoiceGuard,
@@ -595,11 +595,17 @@ fn visit_program_source_bodies<'a>(
     visit_program_rows::<_, _, super::native::Stop>(
         owner,
         || program.choices.values(),
-        &mut |choices: &Vec<(fsl_semantics::source::ProtocolNodeId, ChoiceGuard<'_>)>| {
+        &mut |choices: &Vec<(
+            filament_checked::model::protocol::ProtocolNodeId,
+            ChoiceGuard<'_>,
+        )>| {
             visit_program_rows::<_, _, super::native::Stop>(
                 owner,
                 || choices.iter(),
-                &mut |row: &(fsl_semantics::source::ProtocolNodeId, ChoiceGuard<'_>)| match &row.1 {
+                &mut |row: &(
+                    filament_checked::model::protocol::ProtocolNodeId,
+                    ChoiceGuard<'_>,
+                )| match &row.1 {
                     ChoiceGuard::Source(body) => add(body),
                     ChoiceGuard::Package(_) => Err(source_program_point_fault()),
                 },
@@ -1043,7 +1049,6 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         program: &'data super::super::program::Program<'data>,
         producers: &mut Producers<'_>,
     ) -> Result<(), super::native::Stop> {
-        use fsl_semantics::source::StatePredicate;
         let owner = self.owner;
         let mut graph_index = 0usize;
         loop {
@@ -1057,23 +1062,21 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
                 let Some(function) = graph.function_state(function_index) else {
                     break;
                 };
-                self.source_body(function.body.body(), producers)?;
+                self.source_body(function.body().body(), producers)?;
                 function_index = function_index.checked_add(1).ok_or_else(point_overflow)?;
             }
             visit_program_rows(
                 owner,
                 || graph.state_clauses().iter(),
-                &mut |clause: &fsl_semantics::source::CheckedStateClause| {
-                    self.source_body(clause.body().body(), producers)
+                &mut |clause: &filament_checked::model::state_clause::CheckedStateClause| {
+                    self.source_body(clause.body(), producers)
                 },
             )?;
             visit_program_rows::<_, _, super::native::Stop>(
                 owner,
                 || graph.operation_clauses().iter(),
-                &mut |clause: &fsl_semantics::source::CheckedOperationClause| {
-                    if let Some(body) = clause.body() {
-                        self.source_body(body.body(), producers)?;
-                    }
+                &mut |clause: &filament_checked::model::operation_clause::CheckedOperationClause| {
+                    self.source_body(clause.body(), producers)?;
                     Ok(())
                 },
             )?;
@@ -1091,54 +1094,54 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
     #[implements("FR-226-AC-13")]
     fn source_protocol_keys(
         &mut self,
-        keys: &'data fsl_semantics::source::CheckedProtocolNodeKeys,
+        keys: &'data filament_checked::model::protocol::CheckedProtocolNodeKeys,
         producers: &mut Producers<'_>,
     ) -> Result<(), super::native::Stop> {
         let owner = self.owner;
-        if let Some(clause) = &keys.clause {
+        if let Some(clause) = &keys.clause() {
             self.node(clause, producers)?;
         }
-        if let Some(terminal) = &keys.terminal {
+        if let Some(terminal) = &keys.terminal() {
             self.node(terminal, producers)?;
         }
-        visit_program_rows(owner, || keys.nodes.values(), &mut |node| {
+        visit_program_rows(owner, || keys.nodes().values(), &mut |node| {
             self.node(node, producers)
         })?;
-        visit_program_rows(owner, || keys.channels.values(), &mut |node| {
+        visit_program_rows(owner, || keys.channels().values(), &mut |node| {
             self.node(node, producers)
         })?;
-        visit_program_rows(owner, || keys.roles.values(), &mut |node| {
+        visit_program_rows(owner, || keys.roles().values(), &mut |node| {
             self.node(node, producers)
         })?;
-        visit_program_rows(owner, || keys.compensations.values(), &mut |node| {
+        visit_program_rows(owner, || keys.compensations().values(), &mut |node| {
             self.node(node, producers)
         })?;
         super::driver::work(owner, 1)?;
-        let mut binders = keys.binders.iter();
+        let mut binders = keys.binders().iter();
         loop {
             super::driver::work(owner, 1)?;
             let Some(binder) = binders.next() else {
                 break;
             };
-            self.node(&binder.node, producers)?;
-            self.node(&binder.semantic_type, producers)?;
+            self.node(&binder.node(), producers)?;
+            self.node(&binder.semantic_type(), producers)?;
         }
         super::driver::work(owner, 1)?;
-        let mut expressions = keys.expressions.iter();
+        let mut expressions = keys.expressions().iter();
         loop {
             super::driver::work(owner, 1)?;
             let Some(expression) = expressions.next() else {
                 return Ok(());
             };
             super::driver::work(owner, 1)?;
-            let mut binders = expression.binders.iter();
+            let mut binders = expression.binders().iter();
             loop {
                 super::driver::work(owner, 1)?;
                 let Some(binder) = binders.next() else {
                     break;
                 };
-                self.node(&binder.node, producers)?;
-                self.node(&binder.semantic_type, producers)?;
+                self.node(&binder.node(), producers)?;
+                self.node(&binder.semantic_type(), producers)?;
             }
         }
     }
@@ -1149,11 +1152,11 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
     #[implements("FR-226-AC-13")]
     fn source_body(
         &mut self,
-        body: &'data fsl_semantics::source::CheckedBody,
+        body: &'data filament_checked::CheckedBody,
         producers: &mut Producers<'_>,
     ) -> Result<(), super::native::Stop> {
         let owner = self.owner;
-        body.try_for_each_evaluator_node_with_work(
+        body.try_for_each_node_with_work(
             &mut |units| {
                 let units = usize::try_from(units).map_err(|_| point_overflow())?;
                 super::driver::work(owner, units).map_err(super::native::Stop::Projection)

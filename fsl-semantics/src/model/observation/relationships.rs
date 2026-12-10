@@ -31,9 +31,10 @@ use super::{
     fault, incomplete, refuse, AdmissionFailure, AdmissionRecord, LinkDifference, ModelView,
     ReadMeter, SelectedObject,
 };
-use crate::model::domain_package::{DomainPackageRecord, OperationEffect};
+use crate::model::domain_package::DomainPackageRecord;
 use crate::model::state::StateField;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::OperationEffect;
 
 // ---------------------------------------------------------------------------
 // The read

@@ -5,6 +5,7 @@
 //! registered host bodies through one scheduler with the results
 //! `CheckedPackage::call` gives.
 
+use fsl_semantics::ExpressionRecord;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -29,7 +30,7 @@ use fsl_forms::{
 use fsl_foundation::QualifiedName;
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_package::{CheckedPackage, Import};
-use fsl_semantics::check::{CheckedExpression, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
@@ -48,7 +49,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     projection_bytes: u64::MAX,
 };
 
-type Closure<'p> = PackageClosure<&'p CheckedPackage, &'p CheckedExpression>;
+type Closure<'p> = PackageClosure<&'p CheckedPackage, &'p ExpressionRecord>;
 
 fn form(value_type: &ValueType) -> fsl_forms::TypeForm {
     crate::support::type_form::type_form(value_type)
@@ -121,7 +122,7 @@ fn package(functions: Vec<FunctionDeclaration>) -> CheckedPackage {
 }
 
 fn identity(package: &CheckedPackage, name: &str) -> NodeKey {
-    package.graph().callable(name).expect("declared").identity
+    package.graph().callable(name).expect("declared").identity().clone()
 }
 
 fn completed(evaluation: &Evaluation) -> Option<&Value> {

@@ -33,12 +33,12 @@ use crate::model::accounting::{
     Charge, ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
     NormalizationMeter,
 };
-use crate::model::domain_package::OperationEffect;
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause};
 use crate::model::population::{
     decide_frame, FrameCharge, FrameDecision, FrameObject, FrameStop as DecisionStop,
 };
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::diagnostic::Code;

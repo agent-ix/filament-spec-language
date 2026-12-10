@@ -257,32 +257,33 @@ fn architecture_fixture_binds_references_through_spine_i2() {
         .graph()
         .protocols()
         .iter()
-        .find(|protocol| protocol.name == "Plumbing")
+        .find(|protocol| protocol.name() == "Plumbing")
         .expect("Plumbing checked protocol");
     let outlet = plumbing
-        .roles
+        .roles()
         .iter()
-        .find(|role| role.name == "Outlet")
+        .find(|role| role.name() == "Outlet")
         .expect("Outlet role binds to the selected Port");
-    assert_eq!(outlet.model_member.as_ref(), Some(&key("pump_out")));
+    assert_eq!(outlet.model_member(), Some(&key("pump_out")));
     assert_eq!(
-        outlet.model_selection.as_deref(),
+        outlet.model_selection(),
         Some(PACKAGE),
         "a Port role binds the selection of the model that owns the Port"
     );
     let operator = plumbing
-        .roles
+        .roles()
         .iter()
-        .find(|role| role.name == "Operator")
+        .find(|role| role.name() == "Operator")
         .expect("Operator role");
-    assert_eq!(operator.model_member, None);
+    assert_eq!(operator.model_member(), None);
     assert_eq!(
-        operator.model_selection, None,
+        operator.model_selection(),
+        None,
         "a qualified role that is not a Port keeps the whole-name lookup and binds no selection"
     );
     assert_eq!(
-        plumbing.relationships[0].key,
-        key("pipe"),
+        plumbing.relationships()[0].key(),
+        &key("pipe"),
         "the protocol relationship retains the connection declaration key"
     );
     assert!(
@@ -354,7 +355,7 @@ fn architecture_fixture_binds_references_through_spine_i2() {
             .graph()
             .protocols()
             .iter()
-            .any(|protocol| protocol.name == "Plumbing"),
+            .any(|protocol| protocol.name() == "Plumbing"),
         "the checked protocol retains the fixture's role and relationship bindings"
     );
 }
@@ -425,8 +426,7 @@ fn systems_records_and_missing_names_are_not_value_types_on_the_spine() {
         let refusal = spine_check(&text, &packages)
             .err()
             .unwrap_or_else(|| panic!("M::{record} is not a value type"));
-        let fsl_replay::spine::CompileRefusal::Assembly { refusal } = refusal.as_ref()
-        else {
+        let fsl_replay::spine::CompileRefusal::Assembly { refusal } = refusal.as_ref() else {
             panic!("M::{record} refuses at the assembler: {refusal:?}");
         };
         let [pair] = refusal.pairs().as_slice() else {

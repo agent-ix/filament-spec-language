@@ -8,6 +8,7 @@
 //! `certification`, `backend`), `counterexample`, `replay`, `certificate`
 //! and the echoed `request`.
 
+use fsl_semantics::check::capability_wire;
 use std::path::{Path, PathBuf};
 
 use fsl_analyze::analyze::{Engine, Engines};
@@ -300,7 +301,7 @@ fn the_reference_provider_publishes_its_descriptor() {
 #[test]
 #[trace("FR-075-AC-1", "FR-075-AC-19")]
 fn combined_value_and_hybrid_items_settle_under_one_backend_identity() {
-    use fsl_semantics::check::Capability;
+    use filament_checked::model::capability::Capability;
 
     let engines = Engines::fsl_with_combined_value_hybrid_reference()
         .expect("the combined engine set registers");

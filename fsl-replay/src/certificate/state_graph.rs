@@ -44,12 +44,14 @@
 use ix_trace_rs::implements;
 use std::collections::VecDeque;
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances, PredicateReading, TerminalClass,
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, StateKeySet, TransitionSystem};
-use fsl_semantics::check::{CheckedStateGraphClaim, PredicateRole, StateGraphForm};
+use fsl_semantics::check::PredicateRole;
 
 use crate::certificate::check::{
     admit, expansion_halt, finish, poll, stopped, widen, Budgets, Checker, Halt, Step,
@@ -153,7 +155,7 @@ fn bound_over(
         (None, None) => Ok(None),
         (Some(parameter), Some(reference)) => {
             let instances = system
-                .claim_instances(&ValueType::Reference(parameter.object.clone()))
+                .claim_instances(&ValueType::Reference(parameter.object().clone()))
                 .map_err(|refusal| match refusal {
                     NoClaimInstances::NotSimulated(refusal) => {
                         ClosureRefusal::from_not_simulated(refusal)
@@ -163,7 +165,7 @@ fn bound_over(
                 })?;
             for instance in instances.as_slice() {
                 let bound = system
-                    .written_reference(parameter.object.clone(), instance)
+                    .written_reference(parameter.object().clone(), instance)
                     .map_err(ClosureRefusal::Fault)?;
                 if bound == *reference {
                     return Ok(Some(bound));
@@ -179,12 +181,12 @@ fn bound_over(
 /// everywhere and has none. Each is read through the evaluator port, keyed
 /// by the claim's occurrence and the role.
 fn predicates(form: &StateGraphForm) -> Vec<PredicateRole> {
-    let all = match form {
-        StateGraphForm::Possible { target } => vec![(PredicateRole::Target, target)],
-        StateGraphForm::AlwaysPossible { from, target } => {
+    let all = match form.view() {
+        StateGraphFormView::Possible { target } => vec![(PredicateRole::Target, target)],
+        StateGraphFormView::AlwaysPossible { from, target } => {
             vec![(PredicateRole::From, from), (PredicateRole::Target, target)]
         }
-        StateGraphForm::UniquePath { from, to } => {
+        StateGraphFormView::UniquePath { from, to } => {
             vec![(PredicateRole::From, from), (PredicateRole::Target, to)]
         }
     };
@@ -204,10 +206,12 @@ enum Carried {
 }
 
 impl Carried {
-    const fn of(form: &StateGraphForm) -> Self {
-        match form {
-            StateGraphForm::Possible { .. } | StateGraphForm::AlwaysPossible { .. } => Self::Ranks,
-            StateGraphForm::UniquePath { .. } => Self::Counts,
+    fn of(form: &StateGraphForm) -> Self {
+        match form.view() {
+            StateGraphFormView::Possible { .. } | StateGraphFormView::AlwaysPossible { .. } => {
+                Self::Ranks
+            }
+            StateGraphFormView::UniquePath { .. } => Self::Counts,
         }
     }
 }
@@ -358,8 +362,8 @@ impl Check<'_, '_> {
         }
         let mut reached = self.explore(&initial)?;
         self.read_predicates(reached.iter_mut())?;
-        match form {
-            StateGraphForm::Possible { .. } => {
+        match form.view() {
+            StateGraphFormView::Possible { .. } => {
                 let ranks = self.ranks()?;
                 if let Some(missing) = initial
                     .keys()
@@ -370,7 +374,7 @@ impl Check<'_, '_> {
                 }
                 self.check_ranks(&reached, &ranks)
             }
-            StateGraphForm::AlwaysPossible { .. } => {
+            StateGraphFormView::AlwaysPossible { .. } => {
                 let ranks = self.ranks()?;
                 if let Some((missing, _)) = reached.iter().into_iter().find(|(state_key, state)| {
                     state.holds(PredicateRole::From) && !ranks.contains_key(state_key)
@@ -379,7 +383,7 @@ impl Check<'_, '_> {
                 }
                 self.check_ranks(&reached, &ranks)
             }
-            StateGraphForm::UniquePath { .. } => self.check_counts(&reached),
+            StateGraphFormView::UniquePath { .. } => self.check_counts(&reached),
         }
     }
 

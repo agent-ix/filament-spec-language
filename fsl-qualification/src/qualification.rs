@@ -1255,7 +1255,7 @@ fn fsl_profiles() -> BTreeSet<String> {
             .map(|layer| layer.identity().to_owned()),
     );
     profiles.extend(
-        fsl_semantics::check::TemporalProfile::ALL
+        filament_checked::model::temporal::TemporalProfile::ALL
             .into_iter()
             .map(|profile| profile.identity().to_owned()),
     );

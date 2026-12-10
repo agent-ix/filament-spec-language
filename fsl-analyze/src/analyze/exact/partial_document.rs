@@ -17,7 +17,10 @@ use fsl_replay::{
     ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityDocumentLimit,
     ProbabilityDocumentLimits, ProbabilityProofDocument, ProofProfile,
 };
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
 use ix_trace_rs::implements;
 
 use super::model_graph::{poll, Graph};
@@ -27,8 +30,8 @@ use super::proof_document::{charged_members, proof_base, rational, subject, Cx};
 /// the cyclic chain for an `eventually`, the acyclic profile for an expected
 /// reward. A cyclic reward may retry the cyclic chain profile.
 #[implements("FR-1042-AC-11", "FR-1042-AC-25")]
-pub(super) fn chain_of(claim: &CheckedProbabilisticClaim) -> Option<bool> {
-    match claim.form {
+pub(super) fn chain_of(claim: fsl_replay::ClaimRef<'_>) -> Option<bool> {
+    match claim.form() {
         ProbForm::Reach {
             target: ReachTarget::Eventually(_),
             ..
@@ -56,7 +59,7 @@ test_support_public!(pub(super),
     )]
 fn partial_lower_proof_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
@@ -93,9 +96,9 @@ fn partial_lower_proof_document(
     if certificate.values.len() > limits.states {
         return Err(exhausted);
     }
-    if matches!(claim.scheduler, ProbScheduler::Every)
+    if matches!(claim.scheduler(), ProbScheduler::Every)
         && matches!(
-            claim.form,
+            claim.form(),
             ProbForm::Reach {
                 target: ReachTarget::Eventually(_),
                 ..
@@ -123,7 +126,7 @@ fn partial_lower_proof_document(
         Err(
             ProbabilityDocumentError::Unsupported
             | ProbabilityDocumentError::Graph(ExactProbabilityGraphError::Cycle),
-        ) if matches!(claim.form, ProbForm::ExpectedReward { .. }) => {
+        ) if matches!(claim.form(), ProbForm::ExpectedReward { .. }) => {
             chain = true;
             subject(system, claim, &mut cx, chain, Some(&named))?
         }
@@ -139,7 +142,7 @@ fn partial_lower_proof_document(
     {
         return Err(exhausted);
     }
-    let ranks = if matches!(claim.form, ProbForm::ExpectedReward { .. }) {
+    let ranks = if matches!(claim.form(), ProbForm::ExpectedReward { .. }) {
         // A lower reward needs no properness witness: a non-reaching run has
         // infinite reward, and omitted successors contribute zero.
         BTreeMap::new()

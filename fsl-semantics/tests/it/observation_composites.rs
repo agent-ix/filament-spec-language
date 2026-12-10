@@ -12,7 +12,6 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::*;
-use fsl_semantics::model::operation::OperationDeclaration;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -124,27 +123,27 @@ impl Case {
         let checked = graph.state_clause("Holds").expect("checked clause");
         let base = checked.operation().expect("operation");
         let declaration = if self.source_signature {
-            assert_eq!(base.declaration.parameters(), self.parameters);
-            assert_eq!(base.declaration.result(), self.result_type.as_ref());
-            base.declaration.clone()
+            assert_eq!(base.declaration().parameters(), self.parameters);
+            assert_eq!(base.declaration().result(), self.result_type.as_ref());
+            base.declaration().clone()
         } else {
-            OperationDeclaration::new(
+            filament_checked::construct::operation_declaration(
                 "probe",
                 self.parameters,
                 self.result_type,
-                base.declaration.effect().clone(),
+                base.declaration().effect().clone(),
             )
         };
         let facts = ClauseFacts {
-            identity: checked.identity(),
+            identity: checked.identity().clone(),
             kind: checked.kind(),
-            context: checked.context(),
+            context: checked.context().clone(),
             operation: Some(OperationFacts {
-                declaring: base.declaring.clone(),
+                declaring: base.declaring().clone(),
                 declaration,
             }),
             operations: Default::default(),
-            named_populations: checked.named_reads(),
+            named_populations: fsl_semantics::source::state_clause_named_reads(checked),
         };
         let model = json!({"identity": "example/config-version"});
         let object = |key: &str| {
@@ -565,7 +564,7 @@ fn nested_references_resolve_parameters_in_pre_and_results_in_post() {
             panic!("Reference")
         };
         assert_eq!(reference.object().as_str(), key);
-        assert_eq!(*reference.object_type(), context);
+        assert_eq!(*reference.object_type(), *context);
     }
     let record = assert_refused(
         make("after"),

@@ -7,6 +7,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::{CatalogCoded, Category};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::bound::{DomainKind, FiniteBound};
@@ -16,7 +17,7 @@ use fsl_route::request::{
     items_from_requirements, BoundRefusal, ExtentClassification, RequestWriter,
 };
 use fsl_route::{BackendDescriptor, Candidate, CandidateOutcome, Mode, ProviderOrigin, Registry};
-use fsl_semantics::check::{Capability, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
@@ -161,7 +162,10 @@ fn an_infinite_trace_items_candidates_follow_the_registry() {
     let graph = reaches();
 
     let (kind, none) = candidates_of(&graph, &Registry::new());
-    assert_eq!(kind.to_string(), "temporal-satisfaction");
+    assert_eq!(
+        fsl_semantics::check::capability_wire(kind),
+        "temporal-satisfaction"
+    );
     assert!(none.is_empty(), "{none:?}");
 
     let bounded = backend("bounded-only", Mode::Bounded);

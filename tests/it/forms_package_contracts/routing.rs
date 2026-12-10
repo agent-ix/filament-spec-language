@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Registration conflicts and exact-evidence candidate selection.
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::BackendId;
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, CandidateOutcome, ItemEvidence,
     ManifestMembers, ProviderOrigin, RegistrationCause, Registry,
 };
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
 fn descriptor(

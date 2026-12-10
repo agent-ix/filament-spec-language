@@ -13,7 +13,6 @@
 
 pub mod accounting;
 pub mod admitted;
-pub mod clause_observation;
 pub mod clock_reference;
 pub mod conformance;
 pub mod dispatch;

@@ -9,6 +9,7 @@
 //! bounded clause's `interval` is not carried yet: no engine in this crate's
 //! callers builds one.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Rational;
 use filament_semantic_value::bound::TemporalInterval;
 use filament_semantic_value::fairness::FairnessConstraint;
@@ -21,7 +22,6 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::SubjectTransition;
 use fsl_eval::temporal::TemporalPosition;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_semantics::check::FormulaNodeId;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 

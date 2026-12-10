@@ -22,6 +22,7 @@ use crate::result::{DisagreementCause, ReplayResult, WitnessSettlement};
 use crate::scalar::ScalarAgreement;
 use crate::statistical::{Decision, StatisticalVerdict};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::hyper::HyperUnsupported;
 use filament_contract_model::Std001Code;
 use filament_exact::{CancelCause, Integer, NodeKey, ObjectReference, Rational};
 use filament_semantic_value::catalog::{CatalogCode, Category};
@@ -30,7 +31,6 @@ use fsl_eval::simulation::{Permutation, SymmetryClass};
 use fsl_eval::temporal::TemporalOutcome;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{BackendId, ReductionKind, RequestIndex};
-use fsl_semantics::check::HyperUnsupported;
 use fsl_semantics::family::UnsupportedItem;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
@@ -5358,7 +5358,7 @@ mod tests {
     /// A completed verdict with no test and no witness.
     fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict {
         use crate::statistical::{
-            Confidence, Coverage, StatisticalBasis, StatisticalMethod, StatisticalProvenance,
+            StatisticalConfidence, Coverage, StatisticalBasis, StatisticalMethod, StatisticalProvenance,
         };
         use filament_exact::{Integer, Rational};
         use filament_semantic_value::selection::DefinitionRef;
@@ -5378,7 +5378,7 @@ mod tests {
             basis: StatisticalBasis {
                 method: StatisticalMethod::Okamoto,
                 delay_grid_bits: None,
-                confidence: Confidence::new(half.clone(), half.clone(), half.clone()).unwrap(),
+                confidence: StatisticalConfidence::new(half.clone(), half.clone(), half.clone()).unwrap(),
                 samples: 0,
                 draws: 0,
                 tests: 0,

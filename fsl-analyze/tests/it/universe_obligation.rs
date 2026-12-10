@@ -47,7 +47,7 @@ fn over<'a>(fixture: &'a Fixture, keys: &[&str]) -> ModelSubject<'a> {
 fn author(
     request: &mut ModelRequest<SubjectIdentity>,
     subject: &ModelSubject<'_>,
-    clause: &fsl_semantics::check::TemporalClauseNode,
+    clause: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> Result<fsl_foundation::RequestIndex, RequestRefusal> {
     SubjectContext::new(subject)?.author_clause(request, clause)
 }

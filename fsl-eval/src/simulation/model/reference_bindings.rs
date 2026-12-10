@@ -2,17 +2,20 @@
 //! FR-1000: resolve subject-independent reference literals at FR-120 subject
 //! admission, without changing the checked graph.
 
+use filament_checked::model::protocol::{CheckedLifetime};
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::node::CheckedNode as EvaluatorCheckedNode;
 use filament_checked::node::NodeKind;
 use filament_exact::{EffectiveId, ObjectReference};
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::state::{StateModel, StatePopulation};
-use fsl_semantics::source::{
-    CheckedLifetime, CheckedNode, FormulaNode, FormulaNodeId, TemporalClauseNode,
-};
+
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::CheckedNode;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -238,18 +241,25 @@ impl ReferenceBindings {
         let mut barred = BTreeSet::new();
 
         for clause in graph.state_clauses() {
-            collect_literals(graph, clause.body(), &mut literals);
+            collect_literals(graph, clause.body().root(), &mut literals);
         }
         for clause in graph.temporal_clauses() {
             for (index, formula_node) in clause.clause().formula().nodes().iter().enumerate() {
-                let atom = FormulaNodeId::from_arena_index(index);
                 if matches!(formula_node, FormulaNode::Holds { .. }) {
-                    if let Some((condition, _)) = clause.condition(atom) {
+                    if let Some((condition, _)) = clause
+                .conditions()
+                .get(&index)
+                .map(|(body, slots)| (body.root(), *slots))
+            {
                         collect_literals(graph, condition, &mut literals);
                     }
                 }
                 if matches!(formula_node, FormulaNode::Aggregate { .. }) {
-                    if let Some(aggregate) = clause.aggregate_conditions(atom) {
+                    if let Some(aggregate) = clause
+                .aggregates()
+                .get(&index)
+                .map(|conditions| conditions.read())
+            {
                         if let Some((value, _)) = aggregate.value {
                             collect_literals(graph, value, &mut literals);
                         }
@@ -264,10 +274,14 @@ impl ReferenceBindings {
                 }
             }
             if let Some((guard, _)) = clause.guard() {
-                collect_literals(graph, guard, &mut literals);
+                collect_literals(graph, guard.root(), &mut literals);
             }
             for index in 0..clause.clause().captures().len() {
-                if let Some((capture, _)) = clause.capture(index) {
+                if let Some((capture, _)) = clause
+                    .captures()
+                    .get(index)
+                    .map(|(body, slots)| (body.root(), *slots))
+                {
                     collect_literals(graph, capture, &mut literals);
                 }
             }
@@ -276,18 +290,17 @@ impl ReferenceBindings {
         // enclosing `@ trace`. W38 allows fixed values anywhere, but a
         // created-object lookup without that component is barred.
         for clause in graph.hyper_clauses() {
-            for (index, formula_node) in clause.body().nodes().iter().enumerate() {
+            for (index, formula_node) in clause.formula().nodes().iter().enumerate() {
                 if !matches!(formula_node, FormulaNode::Holds { .. }) {
                     continue;
                 }
                 let atom = FormulaNodeId::from_arena_index(index);
-                let Some((condition, _)) = clause.condition(atom) else {
+                let Some(atom_condition) = clause.condition(atom) else {
                     continue;
                 };
+                let condition = atom_condition.body().root();
                 collect_literals(graph, condition, &mut literals);
-                let Some(components) = clause.component_reads(atom) else {
-                    continue;
-                };
+                let components = atom_condition.components();
                 let mut visited_functions = BTreeSet::new();
                 let mut pending = vec![(condition, false)];
                 while let Some((node, indexed)) = pending.pop() {
@@ -296,7 +309,7 @@ impl ReferenceBindings {
                     if let NodeKind::Call { function, .. } = node.kind() {
                         if visited_functions.insert((*function, indexed)) {
                             if let Some(function) = graph.function_state(*function) {
-                                pending.push((function.body, indexed));
+                                pending.push((function.body(), indexed));
                             }
                         }
                     }
@@ -316,44 +329,44 @@ impl ReferenceBindings {
             }
         }
         for protocol in graph.protocols() {
-            let slots = &protocol.slots;
-            for body in &slots.bodies {
-                collect_literals(graph, body.body.root(), &mut literals);
-                if protocol.controls.control(body.node).is_some_and(|control| {
-                    control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
+            let slots = &protocol.slots();
+            for body in slots.bodies() {
+                collect_literals(graph, body.body().root(), &mut literals);
+                if protocol.controls().control(body.node()).is_some_and(|control| {
+                    control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
                 }) {
-                    collect_literals(graph, body.body.root(), &mut barred);
+                    collect_literals(graph, body.body().root(), &mut barred);
                 }
             }
-            for choice in &slots.choices {
-                for visible in &choice.visible {
+            for choice in slots.choices() {
+                for visible in choice.visible() {
                     collect_literals(graph, visible.root(), &mut literals);
                     collect_literals(graph, visible.root(), &mut barred);
                 }
-                for case in &choice.cases {
-                    collect_literals(graph, case.guard.root(), &mut literals);
-                    collect_literals(graph, case.guard.root(), &mut barred);
+                for case in choice.cases() {
+                    collect_literals(graph, case.guard().root(), &mut literals);
+                    collect_literals(graph, case.guard().root(), &mut barred);
                 }
             }
-            for repeat in &slots.repeats {
-                collect_literals(graph, repeat.guard.root(), &mut literals);
-                collect_literals(graph, repeat.guard.root(), &mut barred);
-                for visible in &repeat.visible {
+            for repeat in slots.repeats() {
+                collect_literals(graph, repeat.guard().root(), &mut literals);
+                collect_literals(graph, repeat.guard().root(), &mut barred);
+                for visible in repeat.visible() {
                     collect_literals(graph, visible.root(), &mut literals);
                     collect_literals(graph, visible.root(), &mut barred);
                 }
-                if let Some(proof) = &repeat.loop_proof {
-                    collect_literals(graph, proof.invariant.root(), &mut literals);
-                    collect_literals(graph, proof.variant.root(), &mut literals);
+                if let Some(proof) = &repeat.loop_proof() {
+                    collect_literals(graph, proof.invariant().root(), &mut literals);
+                    collect_literals(graph, proof.variant().root(), &mut literals);
                 }
             }
-            for role in &slots.roles {
-                if let CheckedLifetime::Until { predicate, .. } = &role.lifetime {
+            for role in slots.replicated_roles() {
+                if let CheckedLifetime::Until { predicate, .. } = role.lifetime() {
                     collect_literals(graph, predicate.root(), &mut literals);
                 }
             }
-            for related in &slots.related {
-                for end in &related.ends {
+            for related in slots.related() {
+                for end in related.ends() {
                     collect_literals(graph, end.root(), &mut literals);
                 }
             }
@@ -420,7 +433,7 @@ impl ReferenceBindings {
                     if visited_functions.insert((*function, indexed)) {
                         if let Some(function) = graph.function_state(*function) {
                             let mut function_literals = BTreeSet::new();
-                            collect_literals(graph, function.body, &mut function_literals);
+                            collect_literals(graph, function.body(), &mut function_literals);
                             if !indexed {
                                 barred.extend(function_literals.iter().cloned());
                             }
@@ -464,7 +477,7 @@ impl ReferenceBindings {
     pub(super) fn contains_temporal_literals_with_budget(
         &self,
         graph: &CheckedGraph,
-        clause: &TemporalClauseNode,
+        clause: &CheckedTemporalClauseNode,
         budget: &crate::policy_budget::Budget<'_>,
     ) -> Result<bool, crate::automaton::PolicyStateError> {
         let mut complete = true;
@@ -500,7 +513,7 @@ impl ReferenceBindings {
     pub(super) fn with_temporal_clause_with_budget(
         &self,
         graph: &CheckedGraph,
-        clause: &TemporalClauseNode,
+        clause: &CheckedTemporalClauseNode,
         model: &StateModel,
         types: &TypeEnvironment,
         populations: &[StatePopulation],
@@ -581,7 +594,7 @@ impl ReferenceBindings {
     pub(super) fn with_temporal_clause(
         &self,
         graph: &CheckedGraph,
-        clause: &TemporalClauseNode,
+        clause: &CheckedTemporalClauseNode,
         model: &StateModel,
         types: &TypeEnvironment,
         populations: &[StatePopulation],
@@ -616,20 +629,27 @@ impl ReferenceBindings {
 }
 
 fn temporal_roots<'a, E>(
-    clause: &'a TemporalClauseNode,
+    clause: &'a CheckedTemporalClauseNode,
     work: &mut impl FnMut() -> Result<(), E>,
     root: &mut impl FnMut(CheckedNode<'a>) -> Result<(), E>,
 ) -> Result<(), E> {
     for (index, formula_node) in clause.clause().formula().nodes().iter().enumerate() {
         work()?;
-        let atom = FormulaNodeId::from_arena_index(index);
         if matches!(formula_node, FormulaNode::Holds { .. }) {
-            if let Some((condition, _)) = clause.condition(atom) {
+            if let Some((condition, _)) = clause
+                .conditions()
+                .get(&index)
+                .map(|(body, slots)| (body.root(), *slots))
+            {
                 root(condition)?;
             }
         }
         if matches!(formula_node, FormulaNode::Aggregate { .. }) {
-            if let Some(aggregate) = clause.aggregate_conditions(atom) {
+            if let Some(aggregate) = clause
+                .aggregates()
+                .get(&index)
+                .map(|conditions| conditions.read())
+            {
                 if let Some((value, _)) = aggregate.value {
                     root(value)?;
                 }
@@ -645,11 +665,15 @@ fn temporal_roots<'a, E>(
     }
     work()?;
     if let Some((guard, _)) = clause.guard() {
-        root(guard)?;
+        root(guard.root())?;
     }
     for index in 0..clause.clause().captures().len() {
         work()?;
-        if let Some((capture, _)) = clause.capture(index) {
+        if let Some((capture, _)) = clause
+            .captures()
+            .get(index)
+            .map(|(body, slots)| (body.root(), *slots))
+        {
             root(capture)?;
         }
     }
@@ -689,7 +713,7 @@ fn literal_refs<'a>(
                 budget.work(1)?;
                 if let Some(function) = graph.function_state(*function) {
                     budget.growth(&mut pending, 1)?;
-                    pending.push(function.body);
+                    pending.push(function.body());
                 }
             }
         }
@@ -1021,7 +1045,7 @@ pub(super) fn collect_literals(
         if let NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
                 if let Some(function) = graph.function_state(*function) {
-                    pending.push(function.body);
+                    pending.push(function.body());
                 }
             }
         }
@@ -1053,7 +1077,7 @@ pub(super) fn collect_hyper_literals(
         if let NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
                 if let Some(function) = graph.function_state(*function) {
-                    collect_literals(graph, function.body, literals);
+                    collect_literals(graph, function.body(), literals);
                 }
             }
         }

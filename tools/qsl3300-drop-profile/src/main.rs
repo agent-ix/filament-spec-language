@@ -51,8 +51,9 @@ fn main() {}
 mod tests {
     use std::sync::atomic::Ordering;
 
+    use filament_checked::model::capability::Capability;
     use filament_exact::{NodeKey, Origin, PathSegment, Role};
-    use fsl_semantics::check::{Capability, PathGuard, RequirementMap, RequirementRecord};
+    use fsl_semantics::check::{PathGuard, RequirementMap, RequirementRecord};
     use fsl_semantics::family::{ClaimExtent, Requirements};
     use ix_trace_rs::trace;
 

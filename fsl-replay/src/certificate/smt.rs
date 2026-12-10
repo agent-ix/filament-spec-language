@@ -32,6 +32,9 @@ use std::cell::Cell;
 mod independent_query;
 use independent_query::{encode_refinement_query, encode_smt_query};
 
+use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::ModelSubject;
@@ -39,7 +42,6 @@ use fsl_eval::smt::{
     RefinementCertificateRequest, RefinementQueryKind, SmtEncodingRefusal, SmtItem, SmtQueryKind,
 };
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{Activation, CheckedTemporalClause, TemporalProfile};
 use ix_trace_rs::implements;
 
 use super::alethe::{read_proof, read_query, Proof, ProofOutcome, Query, Reading};
@@ -392,7 +394,7 @@ fn validate_basis(
             },
         });
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let horizon =
         super::automaton::shape::bounded_shape(&evaluator_clause).map(|(_, upper, _)| upper);
     if clause.profile() != TemporalProfile::EventPositionFalseExtension
@@ -710,13 +712,8 @@ fn step_rows(request: &RefinementCertificateRequest<'_>) -> Result<u64, Halt> {
     request
         .package
         .graph()
-        .refinements()
-        .iter()
-        .find(|refinement| {
-            refinement
-                .v2_emission()
-                .is_ok_and(|emission| emission.identity == request.refinement)
-        })
+        .refinement_emitting(&request.refinement)
+        .map(|(refinement, _)| refinement)
         .and_then(|refinement| u64::try_from(refinement.steps().len()).ok())
         .ok_or_else(|| proof_fault("the request names a refinement of its package"))
 }

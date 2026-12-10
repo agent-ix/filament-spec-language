@@ -10,6 +10,7 @@
 //! of the subject a verdict is about. A verdict over one universe joins only
 //! its own request index, never another universe's.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use std::collections::BTreeSet;
 
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -19,7 +20,7 @@ use fsl_replay::{node_occurrence, SubjectIdentity};
 use fsl_route::deadlock::{ModelRefinementItem, ModelTemporalItem};
 use fsl_route::model_request::ModelRequest;
 use fsl_route::request::AbstractSubject;
-use fsl_semantics::check::{CheckedRefinement, TemporalClauseNode};
+use filament_checked::model::refinement::CheckedRefinement;
 use fsl_semantics::model::observation::DocumentRef;
 
 /// Why [`SubjectContext::author_clause`] wrote no item.
@@ -93,7 +94,7 @@ impl<'s, 'a> SubjectContext<'s, 'a> {
     pub fn author_clause(
         &self,
         request: &mut ModelRequest<SubjectIdentity>,
-        clause: &TemporalClauseNode,
+        clause: &CheckedTemporalClauseNode,
     ) -> Result<RequestIndex, RequestRefusal> {
         let occurrence = node_occurrence(clause);
         let no_record = || RequestRefusal::NoRequirementRecord {
@@ -149,12 +150,15 @@ impl<'s, 'a> SubjectContext<'s, 'a> {
             .source_package()
             .ok_or_else(missing)?
             .graph();
-        let record = refinement
+        let facts =
+            package.refinement_facts_of(refinement).ok_or_else(missing)?;
+        let record = facts
             .requirement_occurrence()
             .and_then(|occurrence| package.requirements().get(occurrence))
             .ok_or_else(missing)?;
         let item = ModelRefinementItem {
             refinement,
+            facts,
             subject: &self.identity,
             abstract_initial,
             package,

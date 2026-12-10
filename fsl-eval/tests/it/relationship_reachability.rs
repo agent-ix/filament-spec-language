@@ -28,9 +28,10 @@ use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
-    OperationEffect, OperationMemberRecord, OperationParameterRecord, PopulationRecord,
+    OperationMemberRecord, OperationParameterRecord, PopulationRecord,
     RelationshipDirection, RelationshipEnd as DeclaredEnd, RelationshipRecord, ValueTypeRef,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
@@ -439,7 +440,8 @@ impl Orders {
                 .graph()
                 .state_clause(clause)
                 .expect("the clause is declared")
-                .identity(),
+                .identity()
+                .clone(),
             current: None,
             pre: pre.map(|environment| instant("pre", environment)),
             post: post.map(|environment| instant("post", environment)),
@@ -500,7 +502,8 @@ impl Orders {
                 .graph()
                 .state_clause(clause)
                 .expect("the clause is declared")
-                .identity(),
+                .identity()
+                .clone(),
             current: Some(Observation {
                 identity: DocumentRef {
                     authority: "test".to_owned(),

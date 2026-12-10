@@ -211,10 +211,10 @@ fn actual_source_and_bare_factory_complete_nonempty_native_attempts_with_one_own
         assert!(
             source.program.attempts.keys().all(|node| {
                 !checked
-                    .memory
-                    .accesses
+                    .memory()
+                    .accesses()
                     .iter()
-                    .any(|access| access.node == *node)
+                    .any(|access| access.node() == *node)
             }),
             "the fixture's top-level attempt has no parallel access row"
         );

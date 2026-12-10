@@ -109,7 +109,7 @@ fn proof_request_with(
     claim: &str,
     inspect: impl FnOnce(
         &fsl_replay::ProbabilityCheckSubject<'_>,
-        &[fsl_semantics::check::CheckedProbabilisticClaim],
+        &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
         &ObligationIdentity,
         &[u8],
         ProbabilityDocumentLimits,
@@ -123,7 +123,7 @@ fn proof_source_request(
     source: &str,
     inspect: impl FnOnce(
         &fsl_replay::ProbabilityCheckSubject<'_>,
-        &[fsl_semantics::check::CheckedProbabilisticClaim],
+        &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
         &ObligationIdentity,
         &[u8],
         ProbabilityDocumentLimits,
@@ -133,11 +133,7 @@ fn proof_source_request(
     let cancel = Cancel::new();
     let (checked, packages) = compile_source(source);
     let package = checked.package();
-    let claim = package
-        .graph()
-        .probabilistic_model()
-        .claim("Likely")
-        .unwrap();
+    let claim = super::bounded::claim_named(package.graph(), "Likely");
     let snapshots = [(
         DocumentRef {
             authority: "test".to_owned(),
@@ -213,8 +209,8 @@ fn proof_source_request(
         accounting: fsl_replay::AccountingLimits::default().0,
     };
     let written = if matches!(
-        claim.form,
-        fsl_semantics::check::ProbForm::LongRunFraction { .. }
+        claim.form(),
+        filament_checked::model::probabilistic::ProbForm::LongRunFraction { .. }
     ) {
         let retained = record
             .terminal()
@@ -222,8 +218,8 @@ fn proof_source_request(
             .exact_certificate_document()
             .unwrap();
         if matches!(
-            &claim.form,
-            fsl_semantics::check::ProbForm::LongRunFraction {
+            &claim.form(),
+            filament_checked::model::probabilistic::ProbForm::LongRunFraction {
                 weight: Some(_),
                 ..
             }
@@ -413,12 +409,7 @@ fn alter_keys(document: &mut Value, change: impl Fn(&mut Value)) {
 /// these tests do not accept (routing the calls through it fails three of them).
 fn rebind_identity_to_source(request: &mut Value, source: &str) {
     let (checked, _) = compile_source(source);
-    let claim = checked
-        .package()
-        .graph()
-        .probabilistic_model()
-        .claim("Likely")
-        .unwrap();
+    let claim = super::bounded::claim_named(checked.package().graph(), "Likely");
     let item = claim_identity(claim).unwrap();
     let identity = json!({"node_id":fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
     super::bounded::swap_source(request, source);
@@ -638,12 +629,7 @@ fn analyzed_item(name: &str, source: &str) -> Value {
 /// The claim `Likely` of `source`, named under `model`.
 fn claim_under(source: &str, model: &str) -> ObligationIdentity {
     let (checked, _) = compile_source(source);
-    let claim = checked
-        .package()
-        .graph()
-        .probabilistic_model()
-        .claim("Likely")
-        .unwrap();
+    let claim = super::bounded::claim_named(checked.package().graph(), "Likely");
     let claimed = claim_identity(claim).unwrap();
     ObligationIdentity::new(
         claimed.node().clone(),

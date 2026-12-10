@@ -27,11 +27,11 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_semantics::check::Capability;
 use fsl_semantics::family::Requirements;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
@@ -384,14 +384,14 @@ enum Derived {
     },
     /// One protocol repeat's invariant obligation.
     LoopInvariant {
-        repeat: fsl_semantics::check::ProtocolNodeId,
+        repeat: filament_checked::model::protocol::ProtocolNodeId,
         protocol: Option<filament_exact::NodeKey>,
         terminal: Option<filament_exact::NodeKey>,
         models: Vec<(String, MemoryModelName)>,
     },
     /// One protocol repeat's termination obligation.
     LoopTermination {
-        repeat: fsl_semantics::check::ProtocolNodeId,
+        repeat: filament_checked::model::protocol::ProtocolNodeId,
         protocol: Option<filament_exact::NodeKey>,
         terminal: Option<filament_exact::NodeKey>,
         models: Vec<(String, MemoryModelName)>,
@@ -474,7 +474,7 @@ impl Derived {
         }
     }
 
-    fn repeat_node(&self) -> Option<fsl_semantics::check::ProtocolNodeId> {
+    fn repeat_node(&self) -> Option<filament_checked::model::protocol::ProtocolNodeId> {
         match self {
             Self::LoopInvariant { repeat, .. } | Self::LoopTermination { repeat, .. } => {
                 Some(*repeat)

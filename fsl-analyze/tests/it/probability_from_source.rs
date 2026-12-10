@@ -228,7 +228,7 @@ fn native_not_markov_preserves_actual_zero_two_and_four_post_payloads() {
         let workload = world
             .package
             .graph()
-            .evaluator_probabilistic_model()
+            .probabilistic_model()
             .workload("Steady")
             .unwrap();
         let Err(Unsteppable::NotMarkov(actual)) = system
@@ -1299,9 +1299,8 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
         .expect("initial model key");
     let model_product = ProbabilityProductKey::for_model_state(None, &model_key)
         .expect("the initial model key forms a product key");
-    let fsl_semantics::check::ClaimActivation::Each { value_type, .. } =
-        &world.claim("E").activation
-    else {
+    let claim = world.claim("E");
+    let Some(value_type) = claim.activation().value_type() else {
         panic!("E is an on-each claim");
     };
     let instances = system.instances(value_type).expect("the Msg instances");
@@ -1310,7 +1309,7 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
             .iter()
             .find(|instance| instance.key == key)
             .expect("the initial instance exists");
-        let filament_exact::ValueType::Reference(over) = value_type.as_ref() else {
+        let filament_exact::ValueType::Reference(over) = value_type else {
             panic!("the activation is over a reference type");
         };
         system
@@ -1894,19 +1893,14 @@ fn exact_every_scheduler_from_source() {
 fn exact_fair_scheduler_from_source() {
     reset_exact_work_checkpoints();
     let checked_source = crate::prob_world::World::new(&crate::prob_world::link(FAIR_DELIVER));
-    let claim = checked_source
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("DeliverFair")
-        .expect("the source claim checks");
-    assert_eq!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every);
-    assert!(!claim.fairness.is_empty(), "the fairness set is checked");
+    let claim = crate::claims::claim_ref(checked_source.package.graph(), "DeliverFair");
+    assert_eq!(*claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every);
+    assert!(!claim.fairness().is_empty(), "the fairness set is checked");
     assert!(
         matches!(
-            &claim.form,
-            fsl_semantics::check::ProbForm::Probability {
-                event: fsl_semantics::check::Event::Formula {
+            &claim.form(),
+            filament_checked::model::probabilistic::ProbForm::Probability {
+                event: filament_checked::model::probabilistic::Event::Formula {
                     timed_horizon: None,
                     ..
                 },
@@ -1914,7 +1908,7 @@ fn exact_fair_scheduler_from_source() {
             }
         ),
         "FR-200 bounded fair event form: {:?}",
-        claim.form
+        claim.form()
     );
     let document = run(
         "fair-scheduler",
@@ -2184,7 +2178,7 @@ fn native_probability_items_share_work_across_expansions_and_start_fresh_per_ite
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .unwrap();
     let first = system.weighted_steps(&start, workload).unwrap().unwrap();

@@ -14,6 +14,13 @@
 //! type, are not tagged here; the unit does declare `dimension Time` and
 //! `unit ms`, so a quantity literal types.
 
+use filament_checked::model::probabilistic::Confidence;
+use filament_checked::model::probabilistic::Weighting;
+use filament_checked::model::probabilistic::{
+    Bound, BoundedMeasure, CheckedProbabilisticClaim, CheckedProbabilisticModel, CheckedReward,
+    Event, ProbForm, ProbScheduler, ReachTarget,
+};
+use filament_checked::model::task::{ProbabilisticOperation, Workload};
 use filament_checked::node::CheckedLiteral;
 use filament_exact::{
     Integer, IntegerInterval, Meter, NodeKey, PathSegment, Rational, Value as KernelValue,
@@ -23,14 +30,15 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::{claim_exact_only, package_probabilistic_model};
 use fsl_semantics::check::{
-    BindingValue, BodyTerm, Bound, BoundedMeasure, CheckCause, CheckingLimitKind, Confidence,
-    Event, GroupMember, LeafTerm, MemberTerm, Owner, PackageDeclarations, PreconditionSite,
-    ProbForm, ProbScheduler, ProbabilisticCause, ReachTarget, Reward, RewardEvaluationFailure,
-    RewardEvaluator, SemanticCheckRefusal, SemanticNode, WeightOwner, Weighting,
+    BindingValue, BodyTerm, CheckCause, CheckingLimitKind, GroupMember, LeafTerm, MemberTerm,
+    Owner, PackageDeclarations, PreconditionSite, ProbabilisticCause, RewardEvaluationFailure,
+    RewardEvaluator, SemanticCheckRefusal, SemanticNode, WeightOwner,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
+use fsl_semantics::source::ClaimFacts;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -40,13 +48,53 @@ use crate::model_operations::{parse_and_build, wire_envelope, wire_field, PACKAG
 
 const P: &str = PACKAGE_IDENTITY;
 
+/// What the provider's model record does not answer by itself.
+trait ModelQueries {
+    fn claim(&self, name: &str) -> Option<&CheckedProbabilisticClaim>;
+    fn is_empty(&self) -> bool;
+    fn reward_function_check_mode(&self, function: &filament_exact::NodeKey) -> Option<CheckMode>;
+}
+
+impl ModelQueries for CheckedProbabilisticModel {
+    fn claim(&self, name: &str) -> Option<&CheckedProbabilisticClaim> {
+        self.claims().iter().find(|claim| claim.name() == name)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.random_parameters().is_empty()
+            && self.rewards().is_empty()
+            && self.read_rewards().is_empty()
+            && self.workloads().is_empty()
+            && self.delays().is_empty()
+            && self.claims().is_empty()
+    }
+
+    fn reward_function_check_mode(&self, function: &filament_exact::NodeKey) -> Option<CheckMode> {
+        self.rewards()
+            .iter()
+            .find(|reward| reward.function() == Some(function))
+            .and_then(CheckedReward::function_mode)
+    }
+}
+
+/// The facts of the claim `name`.
+fn facts_of<'g>(graph: &'g CheckedGraph, name: &str) -> &'g ClaimFacts {
+    let index = graph
+        .probabilistic_model()
+        .claims()
+        .iter()
+        .position(|claim| claim.name() == name)
+        .expect("the claim is checked");
+    &graph.probabilistic_facts().claims()[index]
+}
+
 struct ZeroRewardEvaluator;
 
 impl RewardEvaluator for ZeroRewardEvaluator {
     fn evaluate(
         &self,
         _graph: &CheckedGraph,
-        _reward: &Reward,
+        _reward: &CheckedReward,
         _arguments: Vec<KernelValue>,
         _meter: &mut Meter,
     ) -> Result<KernelValue, RewardEvaluationFailure> {
@@ -60,7 +108,7 @@ impl RewardEvaluator for NegativeRewardEvaluator {
     fn evaluate(
         &self,
         _graph: &CheckedGraph,
-        reward: &Reward,
+        reward: &CheckedReward,
         arguments: Vec<KernelValue>,
         _meter: &mut Meter,
     ) -> Result<KernelValue, RewardEvaluationFailure> {
@@ -521,9 +569,13 @@ fn the_service_model_checks_and_records_its_declarations() {
     assert_eq!((d.operation().name(), d.parameter()), ("attempt", "d"));
     assert_eq!(d.operation().model(), "Service");
     assert_eq!(d.position(), 0);
-    let probabilities: Vec<Rational> = d.support().iter().map(|v| v.probability.clone()).collect();
+    let probabilities: Vec<Rational> = d
+        .support()
+        .iter()
+        .map(|v| v.probability().clone())
+        .collect();
     assert_eq!(probabilities, [ratio(9, 10), ratio(7, 100), ratio(3, 100)]);
-    let values: Vec<CheckedLiteral> = d.support().iter().map(|v| v.value.clone()).collect();
+    let values: Vec<CheckedLiteral> = d.support().iter().map(|v| v.value().clone()).collect();
     assert_eq!(
         values,
         [1_i64, 3, 12]
@@ -533,7 +585,7 @@ fn the_service_model_checks_and_records_its_declarations() {
         outcome
             .support()
             .iter()
-            .map(|value| value.probability.clone())
+            .map(|value| value.probability().clone())
             .collect::<Vec<_>>(),
         [ratio(49, 50), ratio(1, 50)]
     );
@@ -557,7 +609,7 @@ fn the_service_model_checks_and_records_its_declarations() {
     let steady = model.workload("Steady").expect("Steady is recorded");
     assert_eq!(steady.model(), "Service");
     let weights: Vec<(&str, Rational)> = steady
-        .weights()
+        .operations()
         .iter()
         .map(|(operation, weight)| (operation.name(), weight.clone()))
         .collect();
@@ -914,7 +966,7 @@ fn exact_values_are_bounded_as_written() {
             .probabilistic_model()
             .workload("Steady")
             .expect("Steady");
-        assert_eq!(steady.weights()[0].1, expected, "{value:.40}");
+        assert_eq!(steady.operations()[0].1, expected, "{value:.40}");
     }
     // A zero denominator is undefined.
     let body = service(Some((STEADY, &steady_with_request("rational(1, 0)"))), "");
@@ -1101,7 +1153,7 @@ fn a_quantity_random_parameter_checks_its_unit_and_precondition() {
     let magnitudes: Vec<Rational> = duration
         .support()
         .iter()
-        .map(|support| match &support.value.0 {
+        .map(|support| match &support.value().0 {
             filament_exact::Value::Quantity(quantity) => quantity.magnitude().clone(),
             other => panic!("quantity support: {other:?}"),
         })
@@ -1111,7 +1163,7 @@ fn a_quantity_random_parameter_checks_its_unit_and_precondition() {
         duration
             .support()
             .iter()
-            .map(|support| support.probability.clone())
+            .map(|support| support.probability().clone())
             .collect::<Vec<_>>(),
         [ratio(9, 10), ratio(7, 100), ratio(3, 100)]
     );
@@ -1328,11 +1380,7 @@ fn confidence(alpha: &str, beta: &str, indifference: &str) -> Confidence {
             denominator.parse().expect("a denominator"),
         )
     };
-    Confidence {
-        alpha: value(alpha),
-        beta: value(beta),
-        indifference: value(indifference),
-    }
+    fsl_semantics::check::admit_confidence(value(alpha), value(beta), value(indifference))
 }
 
 /// FR-186-AC-1 (TC-621 step 1): ADR-024 §7's four claims check, each with
@@ -1353,29 +1401,32 @@ fn the_adr_024_claims_check_and_record_their_forms() {
         (long_run, "LongRun"),
         (monthly, "Monthly"),
     ] {
-        assert_eq!(claim.name, name);
+        assert_eq!(claim.name(), name);
         assert_eq!(
-            model.claim(name).map(|found| &found.name),
-            Some(&claim.name)
+            model.claim(name).map(CheckedProbabilisticClaim::name),
+            Some(claim.name())
         );
-        assert_eq!(claim.subject.alias, "Service");
-        assert_eq!(claim.subject.package.identity, P);
-        assert_eq!(claim.profile.authority(), "agent-ix");
+        assert_eq!(claim.subject().alias, "Service");
+        assert_eq!(claim.subject().package.identity, P);
+        let profile = facts_of(&graph, name)
+            .profile()
+            .expect("the profile selection");
+        assert_eq!(profile.authority(), "agent-ix");
         assert_eq!(
-            claim.profile.identity(),
+            profile.identity(),
             "filament.temporal.event-position.false-extension/v1"
         );
         assert_eq!(
-            claim.scheduler,
-            ProbScheduler::Workload("Steady".to_owned())
+            claim.scheduler(),
+            &ProbScheduler::Workload("Steady".to_owned())
         );
         assert!(
-            claim.fairness.is_empty(),
+            claim.fairness().is_empty(),
             "{name}: no fairness under a workload"
         );
-        let over = claim.over.as_ref().expect("the claim's over binding");
-        assert_eq!(over.name, "s");
-        assert!(matches!(over.value_type, ValueType::Reference(_)));
+        let (over_name, over_type, _) = claim.over().expect("the claim's over binding");
+        assert_eq!(over_name, "s");
+        assert!(matches!(over_type, ValueType::Reference(_)));
     }
 
     let ProbForm::Probability {
@@ -1383,52 +1434,54 @@ fn the_adr_024_claims_check_and_record_their_forms() {
         event: Event::Formula {
             formula, horizon, ..
         },
-    } = &no_fault.form
+    } = &no_fault.form()
     else {
         panic!(
             "NoFault is a probability over a formula: {:?}",
-            no_fault.form
+            no_fault.form()
         );
     };
     assert_eq!(*bound, Bound::AtLeast(ratio(999, 1000)));
     assert_eq!(*horizon, 1000);
-    assert!(formula
-        .formula()
-        .nodes()
-        .iter()
-        .any(|node| matches!(node, fsl_semantics::check::FormulaNode::Unary { .. })));
+    assert!(formula.formula().nodes().iter().any(|node| matches!(
+        node,
+        filament_checked::model::temporal::FormulaNode::Unary { .. }
+    )));
     assert_eq!(
-        no_fault.confidence,
-        Some(confidence("1/100", "1/100", "1/2000"))
+        no_fault.confidence(),
+        Some(&confidence("1/100", "1/100", "1/2000"))
     );
 
     let ProbForm::Quantile {
         q,
         measure: BoundedMeasure::Accumulate { reward, within, .. },
         threshold,
-    } = &p95.form
+    } = &p95.form()
     else {
-        panic!("P95 is a quantile of an accumulate: {:?}", p95.form);
+        panic!("P95 is a quantile of an accumulate: {:?}", p95.form());
     };
     assert_eq!(*q, ratio(19, 20));
     assert_eq!((reward.as_str(), *within), ("latency", 10));
     assert_eq!(*threshold, Bound::AtMost(ratio(5, 1)));
-    assert_eq!(p95.confidence, Some(confidence("1/100", "1/100", "1/100")));
+    assert_eq!(
+        p95.confidence(),
+        Some(&confidence("1/100", "1/100", "1/100"))
+    );
 
     let ProbForm::LongRunFraction {
         bound,
         weight,
         predicate,
-    } = &long_run.form
+    } = &long_run.form()
     else {
-        panic!("LongRun is a long-run fraction: {:?}", long_run.form);
+        panic!("LongRun is a long-run fraction: {:?}", long_run.form());
     };
     assert_eq!(*bound, Bound::AtLeast(ratio(999, 1000)));
     assert!(weight.is_none());
     assert!(predicate.slots() >= 1, "the over parameter is bound");
     assert_eq!(
-        long_run.confidence,
-        Some(confidence("1/100", "1/100", "1/5000"))
+        long_run.confidence(),
+        Some(&confidence("1/100", "1/100", "1/5000"))
     );
 
     let ProbForm::Probability {
@@ -1438,20 +1491,20 @@ fn the_adr_024_claims_check_and_record_their_forms() {
                 measure: BoundedMeasure::Fraction(fraction),
                 bound: compared,
             },
-    } = &monthly.form
+    } = &monthly.form()
     else {
         panic!(
             "Monthly is a probability over a compared fraction: {:?}",
-            monthly.form
+            monthly.form()
         );
     };
     assert_eq!(*bound, Bound::AtLeast(ratio(99, 100)));
-    assert_eq!(fraction.window, 10_000);
-    assert!(fraction.weight.is_none());
+    assert_eq!(fraction.window(), 10_000);
+    assert!(fraction.weight().is_none());
     assert_eq!(*compared, Bound::AtLeast(ratio(999, 1000)));
     assert_eq!(
-        monthly.confidence,
-        Some(confidence("1/100", "1/100", "1/200"))
+        monthly.confidence(),
+        Some(&confidence("1/100", "1/100", "1/200"))
     );
 }
 
@@ -1468,7 +1521,9 @@ fn a_checked_claim_and_a_reward_are_both_lowered() {
         let graph = checked(&source);
         let model = graph.probabilistic_model();
         assert!(!model.is_empty());
-        assert!(model.claims()[0].occurrence().is_some());
+        assert!(graph.probabilistic_facts().claims()[0]
+            .occurrence()
+            .is_some());
         assert!(!model.rewards().is_empty());
         for reward in model.rewards() {
             assert!(
@@ -1636,7 +1691,7 @@ fn a_checked_claim_and_a_reward_are_both_lowered() {
 }
 
 /// The checked claim `C` of `body`.
-fn claim_of(graph: &CheckedGraph) -> &fsl_semantics::check::CheckedProbabilisticClaim {
+fn claim_of(graph: &CheckedGraph) -> &CheckedProbabilisticClaim {
     graph
         .probabilistic_model()
         .claim("C")
@@ -1655,15 +1710,22 @@ fn a_threshold_converts_within_the_rewards_dimension_and_refuses_another() {
         let graph = checked(&p95(threshold));
         let ProbForm::Quantile {
             threshold: bound, ..
-        } = &graph.probabilistic_model().claim("P95").expect("P95").form
+        } = &graph
+            .probabilistic_model()
+            .claim("P95")
+            .expect("P95")
+            .form()
         else {
             panic!("a quantile");
         };
         assert_eq!(*bound, Bound::AtMost(ratio(recorded, 1)), "{threshold}");
     }
     let graph = checked(&p95("0.0005 s"));
-    let ProbForm::Quantile { threshold, .. } =
-        &graph.probabilistic_model().claim("P95").expect("P95").form
+    let ProbForm::Quantile { threshold, .. } = &graph
+        .probabilistic_model()
+        .claim("P95")
+        .expect("P95")
+        .form()
     else {
         panic!("a quantile");
     };
@@ -1695,7 +1757,7 @@ fn a_threshold_converts_within_the_rewards_dimension_and_refuses_another() {
         None,
         &claim(&format!("{{ quantile 0.95 of ({measure}) <= 5 }}")),
     ));
-    let ProbForm::Quantile { threshold, .. } = &claim_of(&graph).form else {
+    let ProbForm::Quantile { threshold, .. } = &claim_of(&graph).form() else {
         panic!("a quantile");
     };
     assert_eq!(*threshold, Bound::AtMost(ratio(5, 1)));
@@ -1740,11 +1802,11 @@ fn a_comparison_threshold_has_the_type_of_its_measure() {
                 measure: BoundedMeasure::Steps { within, .. },
                 bound: compared,
             },
-    } = &claim_of(&graph).form
+    } = &claim_of(&graph).form()
     else {
         panic!(
             "a probability over compared steps: {:?}",
-            claim_of(&graph).form
+            claim_of(&graph).form()
         );
     };
     assert_eq!(*bound, Bound::AtLeast(ratio(1, 2)));
@@ -1778,7 +1840,7 @@ fn a_comparison_threshold_has_the_type_of_its_measure() {
     let ProbForm::Probability {
         event: Event::Compare { bound, .. },
         ..
-    } = &claim_of(&graph).form
+    } = &claim_of(&graph).form()
     else {
         panic!("a compared fraction");
     };
@@ -1829,7 +1891,7 @@ fn a_reward_a_claim_names_is_one_the_model_declares() {
     let ProbForm::Quantile {
         measure: BoundedMeasure::Accumulate { reward, .. },
         ..
-    } = &claim_of(&graph).form
+    } = &claim_of(&graph).form()
     else {
         panic!("an accumulate");
     };
@@ -1847,21 +1909,21 @@ fn a_reward_a_claim_names_is_one_the_model_declares() {
         )
     };
     let graph = checked(&weighted("latency"));
-    let ProbForm::MeanOfFraction { bound, fraction } = &claim_of(&graph).form else {
+    let ProbForm::MeanOfFraction { bound, fraction } = &claim_of(&graph).form() else {
         panic!("a mean of a fraction");
     };
     assert_eq!(*bound, Bound::AtLeast(ratio(1, 2)));
-    assert_eq!(fraction.window, 10);
+    assert_eq!(fraction.window(), 10);
     assert!(matches!(
-        fraction.weight.as_ref(),
+        fraction.weight().as_ref(),
         Some(Weighting::Reward(ref weight)) if weight.as_str() == "latency"
     ));
     let duration = checked(&weighted("duration"));
-    let ProbForm::MeanOfFraction { fraction, .. } = &claim_of(&duration).form else {
+    let ProbForm::MeanOfFraction { fraction, .. } = &claim_of(&duration).form() else {
         panic!("a checked duration-weighted fraction");
     };
     assert!(matches!(
-        fraction.weight.as_ref(),
+        fraction.weight().as_ref(),
         Some(Weighting::Reward(weight)) if weight.as_str() == "duration"
     ));
     assert_eq!(
@@ -1890,7 +1952,7 @@ fn a_reward_a_claim_names_is_one_the_model_declares() {
         )
     };
     let graph = checked(&long_run("latency"));
-    let ProbForm::LongRunFraction { weight, .. } = &claim_of(&graph).form else {
+    let ProbForm::LongRunFraction { weight, .. } = &claim_of(&graph).form() else {
         panic!("a long-run fraction");
     };
     assert!(matches!(
@@ -1898,7 +1960,7 @@ fn a_reward_a_claim_names_is_one_the_model_declares() {
         Some(Weighting::Reward(weight)) if weight.as_str() == "latency"
     ));
     let graph = checked(&long_run("duration"));
-    let ProbForm::LongRunFraction { weight, .. } = &claim_of(&graph).form else {
+    let ProbForm::LongRunFraction { weight, .. } = &claim_of(&graph).form() else {
         panic!("a checked duration-weighted long-run fraction");
     };
     assert!(matches!(
@@ -1923,15 +1985,15 @@ fn delay_weighting_is_a_timed_subject_form() {
     let long_run = checked_timed_service(&timed(&format!(
         "long_run_fraction holds({IDLE}) weighted by delay >= 0.5"
     )));
-    let ProbForm::LongRunFraction { weight, .. } = &claim_of(&long_run).form else {
+    let ProbForm::LongRunFraction { weight, .. } = &claim_of(&long_run).form() else {
         panic!("a checked long-run fraction");
     };
     assert_eq!(weight, &Some(Weighting::Delay));
     let unweighted =
         checked_timed_service(&timed(&format!("long_run_fraction holds({IDLE}) >= 0.5")));
     assert_ne!(
-        claim_of(&long_run).normal_form,
-        claim_of(&unweighted).normal_form
+        facts_of(&long_run, "C").normal_form(),
+        facts_of(&unweighted, "C").normal_form()
     );
 
     let fraction = checked_timed_service(&timed(&format!(
@@ -1945,11 +2007,11 @@ fn delay_weighting_is_a_timed_subject_form() {
                 ..
             },
         ..
-    } = &claim_of(&fraction).form
+    } = &claim_of(&fraction).form()
     else {
         panic!("a checked weighted fraction");
     };
-    assert_eq!(fraction.weight, Some(Weighting::Delay));
+    assert_eq!(fraction.weight(), Some(&Weighting::Delay));
 
     let untimed = service(
         None,
@@ -2038,9 +2100,9 @@ fn an_over_type_resolves_and_an_accumulate_event_compares() {
                 bound,
             },
         ..
-    } = &claim_of(&graph).form
+    } = &claim_of(&graph).form()
     else {
-        panic!("a compared accumulate: {:?}", claim_of(&graph).form);
+        panic!("a compared accumulate: {:?}", claim_of(&graph).form());
     };
     assert_eq!((reward.as_str(), *within), ("duration", 4));
     assert_eq!(*bound, Bound::AtMost(ratio(7, 1)));
@@ -2080,7 +2142,7 @@ fn an_unbounded_event_is_refused_and_a_windowed_one_has_its_horizon() {
             formula, horizon, ..
         },
         ..
-    } = &claim_of(&graph).form
+    } = &claim_of(&graph).form()
     else {
         panic!("a formula event");
     };
@@ -2089,7 +2151,12 @@ fn an_unbounded_event_is_refused_and_a_windowed_one_has_its_horizon() {
         .formula()
         .nodes()
         .iter()
-        .position(|node| matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }))
+        .position(|node| {
+            matches!(
+                node,
+                filament_checked::model::temporal::FormulaNode::Holds { .. }
+            )
+        })
         .expect("one holds atom");
     assert!(
         formula.condition(atom).is_some(),
@@ -2102,7 +2169,7 @@ fn an_unbounded_event_is_refused_and_a_windowed_one_has_its_horizon() {
     let ProbForm::Probability {
         event: Event::Formula { horizon, .. },
         ..
-    } = &claim_of(&graph).form
+    } = &claim_of(&graph).form()
     else {
         panic!("a formula event");
     };
@@ -2222,11 +2289,11 @@ fn a_workload_of_another_model_is_foreign() {
         .claim("NoFault")
         .expect("NoFault checks");
     assert_eq!(
-        checked_claim.scheduler,
-        ProbScheduler::Workload("Calm".to_owned())
+        checked_claim.scheduler(),
+        &ProbScheduler::Workload("Calm".to_owned())
     );
-    assert_eq!(checked_claim.subject.alias, "Other");
-    assert_eq!(checked_claim.subject.package.identity, OTHER);
+    assert_eq!(checked_claim.subject().alias, "Other");
+    assert_eq!(checked_claim.subject().package.identity, OTHER);
 }
 
 /// FR-186-AC-3 (TC-621 step 3): `under every scheduler fair weak ...` checks
@@ -2250,9 +2317,9 @@ fn every_scheduler_carries_its_fairness_set() {
         "fair weak Server::attempt fair strong each Server::reset fair weak Server::attempt",
     ));
     let found = claim_of(&graph);
-    assert_eq!(found.scheduler, ProbScheduler::Every);
+    assert_eq!(found.scheduler(), &ProbScheduler::Every);
     let set: Vec<(String, String, String)> = found
-        .fairness
+        .fairness()
         .iter()
         .map(|constraint| {
             (
@@ -2270,8 +2337,8 @@ fn every_scheduler_carries_its_fairness_set() {
         ]
     );
     let bare = checked(&every(""));
-    assert!(claim_of(&bare).fairness.is_empty());
-    assert_eq!(claim_of(&bare).scheduler, ProbScheduler::Every);
+    assert!(claim_of(&bare).fairness().is_empty());
+    assert_eq!(claim_of(&bare).scheduler(), &ProbScheduler::Every);
     assert_eq!(
         located(&every("fair weak Server::nothing")),
         [(
@@ -2298,7 +2365,7 @@ fn a_predicate_is_a_boolean_clause_over_the_over_parameter() {
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
-    } = &claim_of(&graph).form
+    } = &claim_of(&graph).form()
     else {
         panic!("a formula event");
     };
@@ -2388,8 +2455,11 @@ fn elapsed_timed_checks() {
     };
 
     let expected = checked_timed_service(&source(&format!("expected elapsed until {a} <= 3 ms")));
-    let ProbForm::MeanTime { bound, .. } = &claim_of(&expected).form else {
-        panic!("a checked mean-time claim: {:?}", claim_of(&expected).form);
+    let ProbForm::MeanTime { bound, .. } = &claim_of(&expected).form() else {
+        panic!(
+            "a checked mean-time claim: {:?}",
+            claim_of(&expected).form()
+        );
     };
     assert_eq!(bound, &Bound::AtMost(ratio(3, 1)));
 
@@ -2403,9 +2473,9 @@ fn elapsed_timed_checks() {
                 ..
             },
         ..
-    } = &claim_of(&elapsed).form
+    } = &claim_of(&elapsed).form()
     else {
-        panic!("an elapsed measure: {:?}", claim_of(&elapsed).form);
+        panic!("an elapsed measure: {:?}", claim_of(&elapsed).form());
     };
     assert_eq!(within, &ratio(5, 1));
 
@@ -2419,9 +2489,9 @@ fn elapsed_timed_checks() {
                 ..
             },
         ..
-    } = &claim_of(&window).form
+    } = &claim_of(&window).form()
     else {
-        panic!("a time-valued steps window: {:?}", claim_of(&window).form);
+        panic!("a time-valued steps window: {:?}", claim_of(&window).form());
     };
     assert_eq!(timed_within, &Some(ratio(5, 1)));
 }
@@ -2448,9 +2518,9 @@ fn elapsed_quantile_uses_the_timed_measure_form() {
         q,
         measure: BoundedMeasure::Elapsed { within, .. },
         threshold,
-    } = &claim_of(&graph).form
+    } = &claim_of(&graph).form()
     else {
-        panic!("an elapsed quantile: {:?}", claim_of(&graph).form);
+        panic!("an elapsed quantile: {:?}", claim_of(&graph).form());
     };
     assert_eq!(*q, ratio(1, 2));
     assert_eq!(*within, ratio(5, 1));
@@ -2507,14 +2577,15 @@ fn an_unbounded_event_under_the_infinite_profile_is_a_reach_form() {
         "",
         &format!("probability >= 0.99 [ eventually holds({IDLE}) ]"),
     ));
-    let terminates = claim_of(&terminates);
-    let ProbForm::Reach { bound, target } = &terminates.form else {
-        panic!("a reach form: {:?}", terminates.form);
+    let terminates_graph = terminates;
+    let terminates = claim_of(&terminates_graph);
+    let ProbForm::Reach { bound, target } = &terminates.form() else {
+        panic!("a reach form: {:?}", terminates.form());
     };
     assert_eq!(*bound, Bound::AtLeast(ratio(99, 100)));
     assert!(matches!(target, ReachTarget::Eventually(_)));
-    assert_eq!(terminates.scheduler, ProbScheduler::Every);
-    assert!(terminates.fairness.is_empty());
+    assert_eq!(terminates.scheduler(), &ProbScheduler::Every);
+    assert!(terminates.fairness().is_empty());
 
     let fair = checked(&exact_claim(
         "inf",
@@ -2522,16 +2593,17 @@ fn an_unbounded_event_under_the_infinite_profile_is_a_reach_form() {
         "",
         &format!("probability >= 0.99 [ eventually holds({IDLE}) ]"),
     ));
-    let fair = claim_of(&fair);
+    let fair_graph = fair;
+    let fair = claim_of(&fair_graph);
     assert!(matches!(
-        fair.form,
+        fair.form(),
         ProbForm::Reach {
             target: ReachTarget::Eventually(_),
             ..
         }
     ));
-    let [constraint] = &fair.fairness[..] else {
-        panic!("one fairness constraint: {:?}", fair.fairness);
+    let [constraint] = &fair.fairness()[..] else {
+        panic!("one fairness constraint: {:?}", fair.fairness());
     };
     assert_eq!(
         (
@@ -2540,7 +2612,10 @@ fn an_unbounded_event_under_the_infinite_profile_is_a_reach_form() {
         ),
         ("Strong".to_owned(), "attempt")
     );
-    assert_ne!(terminates.normal_form, fair.normal_form);
+    assert_ne!(
+        facts_of(&terminates_graph, "C").normal_form(),
+        facts_of(&fair_graph, "C").normal_form()
+    );
 
     let until = checked(&exact_claim(
         "inf",
@@ -2553,8 +2628,8 @@ fn an_unbounded_event_under_the_infinite_profile_is_a_reach_form() {
         ),
     ));
     let until = claim_of(&until);
-    let ProbForm::Reach { bound, target } = &until.form else {
-        panic!("a reach form: {:?}", until.form);
+    let ProbForm::Reach { bound, target } = &until.form() else {
+        panic!("a reach form: {:?}", until.form());
     };
     assert_eq!(*bound, Bound::AtLeast(ratio(19, 20)));
     assert!(matches!(target, ReachTarget::Until(_, _)));
@@ -2566,8 +2641,8 @@ fn an_unbounded_event_under_the_infinite_profile_is_a_reach_form() {
         &format!("probability <= 0.5 [ always holds({IDLE}) ]"),
     ));
     let always = claim_of(&always);
-    let ProbForm::Reach { bound, target } = &always.form else {
-        panic!("a reach form: {:?}", always.form);
+    let ProbForm::Reach { bound, target } = &always.form() else {
+        panic!("a reach form: {:?}", always.form());
     };
     assert_eq!(*bound, Bound::AtMost(ratio(1, 2)));
     assert!(matches!(target, ReachTarget::Always(_)));
@@ -2650,20 +2725,20 @@ fn an_expected_reward_claim_is_typed_by_its_rewards_unit() {
         bound,
         reward,
         until,
-    } = &claim.form
+    } = &claim.form()
     else {
-        panic!("an expected reward: {:?}", claim.form);
+        panic!("an expected reward: {:?}", claim.form());
     };
     assert_eq!(*bound, Bound::AtMost(ratio(6, 5)));
     assert_eq!(reward.as_str(), "duration");
     assert!(until.slots() >= 1, "the over parameter is bound");
-    assert!(claim.confidence.is_none());
+    assert!(claim.confidence().is_none());
 
     let whole = checked(&expected(&format!(
         "expected accumulate duration until {target} >= 3"
     )));
     assert!(matches!(
-        claim_of(&whole).form,
+        claim_of(&whole).form(),
         ProbForm::ExpectedReward {
             bound: Bound::AtLeast(ref found),
             ..
@@ -2674,7 +2749,7 @@ fn an_expected_reward_claim_is_typed_by_its_rewards_unit() {
         "expected accumulate latency until {target} <= 0.005 s"
     )));
     assert!(matches!(
-        claim_of(&quantity).form,
+        claim_of(&quantity).form(),
         ProbForm::ExpectedReward {
             bound: Bound::AtMost(ref found),
             ..
@@ -2761,9 +2836,9 @@ fn exact_only_marks_the_claims_only_exact_evidence_decides() {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == if case.starts_with("P95") { "P95" } else { "C" })
+            .find(|claim| claim.name() == if case.starts_with("P95") { "P95" } else { "C" })
             .unwrap_or_else(|| panic!("{case}: the claim checks"));
-        assert_eq!(found.exact_only(), only, "{case}");
+        assert_eq!(claim_exact_only(found), only, "{case}");
     }
 }
 
@@ -2813,14 +2888,7 @@ fn exact_only_forms_have_distinct_normal_forms() {
     let graph = checked(&source);
     let forms: Vec<_> = ["Eventually", "Always", "Until", "Other", "Cost", "Latency"]
         .iter()
-        .map(|name| {
-            graph
-                .probabilistic_model()
-                .claim(name)
-                .unwrap_or_else(|| panic!("{name} checks"))
-                .normal_form
-                .clone()
-        })
+        .map(|name| facts_of(&graph, name).normal_form().cloned())
         .collect();
     for (at, form) in forms.iter().enumerate() {
         for other in &forms[at + 1..] {
@@ -2855,8 +2923,8 @@ fn the_normal_form_binds_what_the_claim_asserts() {
     let event = format!("probability >= 0.999 [ always[0,1000] holds({IDLE}) ]");
     let form = |header: &str, scheduler: &str, confidence: &str, body: &str| {
         let graph = checked(&source("C", header, scheduler, confidence, body));
-        claim_of(&graph)
-            .normal_form
+        facts_of(&graph, "C")
+            .normal_form()
             .as_ref()
             .expect("source normal form")
             .as_bytes()
@@ -2974,11 +3042,8 @@ fn the_normal_form_binds_what_the_claim_asserts() {
         "probability   >=  0.999 [ always[0,1000]   holds(Service::Phase::Idle = s.phase) ]",
     ));
     assert_eq!(
-        renamed
-            .probabilistic_model()
-            .claim("Renamed")
-            .expect("Renamed")
-            .normal_form
+        facts_of(&renamed, "Renamed")
+            .normal_form()
             .as_ref()
             .expect("source normal form")
             .as_bytes(),
@@ -2993,8 +3058,8 @@ fn the_normal_form_binds_what_the_claim_asserts() {
                 "{{ long_run_fraction holds({predicate}) >= 0.999 }}"
             )),
         ));
-        claim_of(&graph)
-            .normal_form
+        facts_of(&graph, "C")
+            .normal_form()
             .as_ref()
             .expect("source normal form")
             .as_bytes()
@@ -3010,8 +3075,8 @@ fn the_normal_form_binds_what_the_claim_asserts() {
          >= 0.999 }",
     ));
     assert_eq!(
-        claim_of(&renamed_binder)
-            .normal_form
+        facts_of(&renamed_binder, "C")
+            .normal_form()
             .as_ref()
             .expect("source normal form")
             .as_bytes(),
@@ -3026,8 +3091,8 @@ fn the_normal_form_binds_what_the_claim_asserts() {
                  on origin {{ long_run_fraction holds({IDLE}) >= 0.999 }}"
             ),
         ));
-        claim_of(&graph)
-            .normal_form
+        facts_of(&graph, "C")
+            .normal_form()
             .as_ref()
             .expect("source normal form")
             .as_bytes()
@@ -3051,8 +3116,8 @@ fn the_normal_form_binds_what_the_claim_asserts() {
         .replace("random Server::", "random Service::Server::")
         .replace("on Server::attempt =", "on Service::Server::attempt =");
         let graph = checked(&format!("{selection}\n{declarations}"));
-        claim_of(&graph)
-            .normal_form
+        facts_of(&graph, "C")
+            .normal_form()
             .as_ref()
             .expect("source normal form")
             .as_bytes()
@@ -3067,8 +3132,8 @@ fn the_normal_form_binds_what_the_claim_asserts() {
                  {{ probability >= 0.9 [ holds(true) ] }}"
             ),
         ));
-        claim_of(&graph)
-            .normal_form
+        facts_of(&graph, "C")
+            .normal_form()
             .as_ref()
             .expect("source normal form")
             .as_bytes()
@@ -3086,8 +3151,8 @@ fn the_normal_form_binds_what_the_claim_asserts() {
 fn the_normal_form_ignores_declaration_order_and_binds_the_over_type() {
     let normal_form = |extra: &str, body: &str| {
         let graph = checked(&service(None, &format!("{extra}\n{body}")));
-        claim_of(&graph)
-            .normal_form
+        facts_of(&graph, "C")
+            .normal_form()
             .as_ref()
             .expect("source normal form")
             .as_bytes()
@@ -3138,8 +3203,8 @@ fn the_normal_form_ignores_declaration_order_and_binds_the_over_type() {
     ));
     let model = graph.probabilistic_model();
     assert_eq!(
-        model.claim("C").expect("C").normal_form,
-        model.claim("D").expect("D").normal_form
+        facts_of(&graph, "C").normal_form(),
+        facts_of(&graph, "D").normal_form()
     );
 
     // Only the `over` type differs: `Server` and `Client` are two object
@@ -3297,7 +3362,7 @@ fn a_confidence_clause_states_all_three_parameters_once_or_none() {
         None,
         &claim("{ probability >= 0.999 [ holds(true) ] }"),
     ));
-    assert_eq!(none.probabilistic_model().claims()[0].confidence, None);
+    assert_eq!(none.probabilistic_model().claims()[0].confidence(), None);
     let reordered = checked(&service(
         None,
         &claim(
@@ -3305,8 +3370,8 @@ fn a_confidence_clause_states_all_three_parameters_once_or_none() {
         ),
     ));
     assert_eq!(
-        reordered.probabilistic_model().claims()[0].confidence,
-        Some(confidence("1/100", "1/100", "1/2000"))
+        reordered.probabilistic_model().claims()[0].confidence(),
+        Some(&confidence("1/100", "1/100", "1/2000"))
     );
 }
 
@@ -3767,7 +3832,7 @@ fn a_claims_subject_is_its_own_units_package() {
     let [claim] = graph.probabilistic_model().claims() else {
         panic!("one claim: {:?}", graph.probabilistic_model().claims());
     };
-    assert_eq!(claim.subject.package.identity, P);
+    assert_eq!(claim.subject().package.identity, P);
 }
 
 /// TC-2060 (FR-185-AC-10): zero and all-zero workload weights are admitted
@@ -3784,7 +3849,7 @@ fn workload_zero_weight_follows_spec() {
         .workload("Steady")
         .expect("Steady is recorded");
     let weights: Vec<(&str, Rational)> = steady
-        .weights()
+        .operations()
         .iter()
         .map(|(operation, weight)| (operation.name(), weight.clone()))
         .collect();
@@ -3806,7 +3871,7 @@ fn workload_zero_weight_follows_spec() {
         .expect("all-zero Steady is recorded");
     assert_eq!(
         steady
-            .weights()
+            .operations()
             .iter()
             .map(|(_, weight)| weight.clone())
             .collect::<Vec<_>>(),
@@ -3918,7 +3983,7 @@ impl RewardEvaluator for UndefinedRewardEvaluator {
     fn evaluate(
         &self,
         _graph: &CheckedGraph,
-        reward: &Reward,
+        reward: &CheckedReward,
         _arguments: Vec<KernelValue>,
         _meter: &mut Meter,
     ) -> Result<KernelValue, RewardEvaluationFailure> {
@@ -4086,8 +4151,8 @@ fn bare_decimal_threshold_is_exact() {
         "",
         &format!("expected accumulate duration until {target} <= 0.5"),
     ));
-    let ProbForm::ExpectedReward { bound, .. } = &claim_of(&graph).form else {
-        panic!("an expected reward: {:?}", claim_of(&graph).form);
+    let ProbForm::ExpectedReward { bound, .. } = &claim_of(&graph).form() else {
+        panic!("an expected reward: {:?}", claim_of(&graph).form());
     };
     assert_eq!(*bound, Bound::AtMost(ratio(1, 2)));
 }
@@ -4104,7 +4169,7 @@ fn decimal_forms_equivalent() {
             "",
             &format!("expected accumulate duration until {target} <= {threshold}"),
         ));
-        claim_of(&graph).normal_form.clone()
+        facts_of(&graph, "C").normal_form().cloned()
     };
     let bare = normal_form("0.5");
     assert_eq!(bare, normal_form("decimal(5, 1)"));
@@ -4178,13 +4243,15 @@ fn probabilistic_on_each_checks() {
         "on each (m: Service::Server) when (m.phase = Service::Phase::Idle)",
         &body,
     ));
-    let plain = claim_of(&plain);
-    let guarded = claim_of(&guarded);
-    assert!(format!("{plain:?}").contains("Each"), "{plain:?}");
-    assert!(format!("{guarded:?}").contains("Each"), "{guarded:?}");
+    let plain_graph = plain;
+    let plain = claim_of(&plain_graph);
+    let guarded_graph = guarded;
+    let guarded = claim_of(&guarded_graph);
+    assert!(plain.activation().is_each(), "{plain:?}");
+    assert!(guarded.activation().is_each(), "{guarded:?}");
     assert_ne!(
-        format!("{:?}", plain.normal_form),
-        format!("{:?}", guarded.normal_form)
+        format!("{:?}", facts_of(&plain_graph, "C").normal_form()),
+        format!("{:?}", facts_of(&guarded_graph, "C").normal_form())
     );
 }
 
@@ -4581,8 +4648,8 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
                     .support()
                     .iter()
                     .map(|support| PackageSupport {
-                        value: spelled(&support.value.0),
-                        weight: support.weight.clone(),
+                        value: spelled(&support.value().0),
+                        weight: support.weight().clone(),
                     })
                     .collect(),
             })
@@ -4594,7 +4661,7 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
                 name: workload.name().to_owned(),
                 model: object_type_node_key(workload.model_key().expect("a model type")).unwrap(),
                 weights: workload
-                    .weights()
+                    .operations()
                     .iter()
                     .map(|(operation, weight)| PackageWeight {
                         declaring: object_type_node_key(operation.declaring_key().unwrap())
@@ -4608,13 +4675,13 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
         delays: Vec::new(),
         rewards: Vec::new(),
     };
-    let read = model
-        .probabilistic_model(graph.scope().operations(), &package)
-        .unwrap_or_else(|refusal| panic!("{body}: the records rebuild: {refusal}"));
-    let content = |operation: &fsl_semantics::check::ProbabilisticOperation| {
+    let (read, _) =
+        package_probabilistic_model(&model, graph.scope().operations(), &package, Vec::new())
+            .unwrap_or_else(|refusal| panic!("{body}: the records rebuild: {refusal}"));
+    let content = |operation: &ProbabilisticOperation| {
         (
             operation.key().clone(),
-            operation.declaring(),
+            operation.declaring().clone(),
             operation.declaring_key().cloned(),
             operation.name().to_owned(),
         )
@@ -4638,9 +4705,9 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
     for (read, checked) in read.workloads().iter().zip(checked.workloads()) {
         assert_eq!(read.name(), checked.name());
         assert_eq!(read.model_key(), checked.model_key());
-        let weights = |workload: &fsl_semantics::check::Workload| {
+        let weights = |workload: &Workload| {
             workload
-                .weights()
+                .operations()
                 .iter()
                 .map(|(operation, weight)| (content(operation), weight.clone()))
                 .collect::<Vec<_>>()
@@ -4716,8 +4783,8 @@ fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
                     .support()
                     .iter()
                     .map(|support| PackageSupport {
-                        value: spelled(&support.value.0),
-                        weight: support.weight.clone(),
+                        value: spelled(&support.value().0),
+                        weight: support.weight().clone(),
                     })
                     .collect(),
             })
@@ -4735,9 +4802,9 @@ fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
         ModelNormalizationLimits::default(),
     )
     .expect("both selected package models");
-    let rebuilt = model
-        .probabilistic_model(graph.scope().operations(), &package)
-        .expect("random parameters rebuild against their selected packages");
+    let (rebuilt, _) =
+        package_probabilistic_model(&model, graph.scope().operations(), &package, Vec::new())
+            .expect("random parameters rebuild against their selected packages");
 
     let actual: Vec<_> = rebuilt
         .random_parameters()

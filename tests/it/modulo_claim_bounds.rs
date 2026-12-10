@@ -142,7 +142,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             .expect("the unit checks");
     let items = items_from_requirements(graph.requirements(), &Registry::new(), None);
     for (index, expected) in [(19, interval(0, 10)), (20, ValueType::Integer)] {
-        let mut pending = vec![graph.function_state(index).expect("RR function").body];
+        let mut pending = vec![graph.function_state(index).expect("RR function").body()];
         let addition = loop {
             let node = pending.pop().expect("RR addition exists");
             if matches!(node.kind(), NodeKind::Arithmetic(..)) {
@@ -241,7 +241,10 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             false,
         ),
     ] {
-        let body = graph.function_state(index).expect("function checked").body;
+        let body = graph
+            .function_state(index)
+            .expect("function checked")
+            .body();
         let mut pending = vec![body];
         let mut division_key = None;
         let mut addition_key = None;

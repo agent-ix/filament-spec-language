@@ -1097,7 +1097,7 @@ impl StateModel {
     pub fn direct_dense_model(
         &self,
         node: &filament_exact::NodeKey,
-    ) -> Option<crate::check::TimedModel> {
+    ) -> Option<crate::check::TimedModelDraft> {
         let mut matches = self
             .views
             .iter()
@@ -1127,7 +1127,7 @@ impl StateModel {
         }) {
             return None;
         }
-        crate::check::TimedModel::direct_dense(
+        crate::check::TimedModelDraft::direct_dense(
             &model,
             view.view.domain_package().model_selection.identity.clone(),
             node.clone(),
@@ -1577,7 +1577,8 @@ impl StateModel {
     pub fn operation_table(
         &self,
         units: &BTreeMap<String, filament_exact::UnitId>,
-    ) -> Result<crate::model::operation::OperationTable, crate::check::AssemblyRefusal> {
+    ) -> Result<filament_checked::model::operation::OperationTable, crate::check::AssemblyRefusal>
+    {
         crate::check::model_operation_table(self.views.iter().map(|view| &view.view), units)
     }
 
@@ -1594,8 +1595,10 @@ impl StateModel {
     pub fn covering_population(
         &self,
         object: filament_exact::EffectiveId,
-    ) -> Result<Option<crate::check::PopulationDomain>, Vec<filament_checked::key::DeclarationKey>>
-    {
+    ) -> Result<
+        Option<filament_checked::model::population::PopulationDomain>,
+        Vec<filament_checked::key::DeclarationKey>,
+    > {
         let models: Vec<crate::check::lowering::AdmittedModel> = self
             .views
             .iter()
@@ -1609,13 +1612,13 @@ impl StateModel {
     #[implements("FR-940-AC-54")]
     pub fn population_domain_key(
         &self,
-        population: &crate::check::PopulationDomain,
+        population: &filament_checked::model::population::PopulationDomain,
     ) -> Option<filament_semantic_value::bound::DomainKey> {
         let member = self.type_key(population.object())?;
         let member_type = self.views.iter().find_map(|view| {
             crate::check::lowering::AdmittedModel::from_view(&view.view).model_node_key(member)
         })?;
-        let ordinal = u32::try_from(population.ordinal).ok()?;
+        let ordinal = u32::try_from(population.ordinal()).ok()?;
         Some(filament_semantic_value::bound::DomainKey::Population {
             member_type,
             ordinal,
@@ -1629,7 +1632,7 @@ impl StateModel {
     pub fn overlapping_populations(
         &self,
         object: filament_exact::EffectiveId,
-    ) -> Vec<crate::check::PopulationDomain> {
+    ) -> Vec<filament_checked::model::population::PopulationDomain> {
         let models: Vec<crate::check::lowering::AdmittedModel> = self
             .views
             .iter()

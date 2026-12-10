@@ -7,7 +7,7 @@ use ix_trace_rs::implements;
 use crate::task_admission::schedule as admission;
 
 use fsl_replay::{
-    ClosedFormEvidence, ClosedFormOutcome, MissEvidence, ScheduleSubject, Task, TaskFixpoint,
+    ClosedFormEvidence, ClosedFormOutcome, ClosedFormTask, MissEvidence, ScheduleSubject, TaskFixpoint,
 };
 
 use super::arith::int;
@@ -16,7 +16,7 @@ use super::{Analysed, Pace};
 
 /// The level-`i` recurrence of `task` with every budget at its highest.
 #[implements("FR-247-AC-1")]
-fn level<'a>(subject: &'a ScheduleSubject, task: &'a Task) -> Level<'a> {
+fn level<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> Level<'a> {
     Level {
         own: admission::high_budget(&task.wcet),
         blocking: &task.blocking,
@@ -70,7 +70,7 @@ mod tests {
     use crate::schedulability::test_support::{
         assert_responses, buttazzo_overload, id, n, run, subject, task,
     };
-    use fsl_replay::SchedulingPolicy;
+    use filament_checked::model::task::SchedulingPolicy;
     use ix_trace_rs::trace;
 
     // Buttazzo, Rate Monotonic vs. EDF: Judgment Day (2005), Section 4,

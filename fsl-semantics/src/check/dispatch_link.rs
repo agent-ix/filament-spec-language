@@ -33,12 +33,10 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::check::DispatchOperation;
 use super::checked_dispatch::{
     body_clause, body_function, checked_dispatch_core, rename_names, DispatchBridgeRefusal,
     DispatchRoot, OperationClauses,
 };
-use super::ir::{DispatchCandidate, DispatchTable};
 use super::lowering::ModelClause;
 use super::refusal::{DispatchLinkCause, DispatchSubtypeFailure};
 use super::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
@@ -48,6 +46,7 @@ use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::member_identity_name;
 use crate::model::normalize::{EffectiveView, ModelRefusal};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::dispatch::DispatchOperation;
 
 /// The third segment of a source operation's effective-precondition function
 /// name, `[<type>, <operation>, "effective_precondition"]` (FR-569).
@@ -652,20 +651,23 @@ impl PackageDeclarations {
                 .map(|(subtype, candidate)| {
                     (
                         subtype.clone(),
-                        DispatchCandidate {
-                            body: candidate.body + function_base,
-                            precondition: candidate.precondition.map(|index| index + function_base),
-                            precondition_clauses: candidate
-                                .precondition_clauses
+                        filament_checked::construct::dispatch_candidate(
+                            candidate.body() + function_base,
+                            candidate.precondition().map(|index| index + function_base),
+                            candidate
+                                .precondition_clauses()
                                 .iter()
                                 .map(|index| index + function_base)
                                 .collect(),
-                        },
+                        ),
                     )
                 })
                 .collect();
             self.dispatch_tables
-                .push(DispatchTable::new(entries, table.candidate_count()));
+                .push(filament_checked::construct::dispatch_table(
+                    entries,
+                    table.candidate_count(),
+                ));
         }
         Ok(())
     }
@@ -780,7 +782,7 @@ impl PackageDeclarations {
             let Some(body) = self.operation_body(&clause.declaration) else {
                 continue;
             };
-            if body.parameters.len() != body.operation.declaration.parameters().len() {
+            if body.parameters.len() != body.operation.declaration().parameters().len() {
                 refusals.push(SemanticCheckRefusal::ill_typed(
                     &Location::root(Origin::Body {
                         function: function.name.clone(),

@@ -176,12 +176,7 @@ fn exact_request_over_strict_guard_timed_rpc_is_decided_over_regions() {
         "profile ev = \"filament.temporal.timed/v1\";\n",
         &body,
     );
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("StrictExact")
-        .expect("the strict timed claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "StrictExact");
     let refusal = build_product(
         ProductRequest {
             subject: ModelSubject {
@@ -240,12 +235,7 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
         "profile timed = \"filament.temporal.timed/v1\";\n",
         &body,
     );
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("UndefinedTimed")
-        .expect("the timed undefined claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "UndefinedTimed");
     let request = ProductRequest {
         subject: ModelSubject {
             simulation: world.request(),
@@ -288,7 +278,7 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
     let input = fsl_replay::DigitalProductKeyInput::read(timed_key)
         .expect("the pre-read key is a digital product key");
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias)
+    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject().alias)
         .expect("a timed subject");
     assert!(
         !input.clocks.is_empty() && input.clocks.len() == timed.places().len(),
@@ -432,7 +422,7 @@ fn exact_probability_manifest_and_statistical_refusal_settlement_are_exact() {
     assert_eq!(
         exact.advertises().collect::<Vec<_>>(),
         [(
-            fsl_semantics::check::Capability::ProbabilisticSatisfaction,
+            filament_checked::model::capability::Capability::ProbabilisticSatisfaction,
             Mode::Unbounded,
         )]
     );
@@ -483,9 +473,9 @@ fn exact_probability_manifest_and_statistical_refusal_settlement_are_exact() {
 #[trace("TC-1163")]
 #[test]
 fn exact_probabilistic_requirement_records_keep_occurrence_and_evidence() {
+    use filament_checked::model::capability::Capability;
     use filament_semantic_value::bound::DomainKey;
     use fsl_foundation::bound::DomainKind;
-    use fsl_semantics::check::Capability;
     use fsl_semantics::check::RequirementRecord;
     use fsl_semantics::family::{ClaimEvidence, ClaimExtent};
     use std::collections::BTreeMap;
@@ -494,10 +484,13 @@ fn exact_probabilistic_requirement_records_keep_occurrence_and_evidence() {
         "probabilistic FairTerminates using inf on M over (p: M::Proc) under every scheduler on origin { probability >= 0.99 [ eventually holds(p.done) ] }",
     ));
     let claim = world.claim("FairTerminates");
-    let occurrence = claim.occurrence().expect("the package claim occurrence");
+    let occurrence = claim.facts().occurrence().expect("the package claim occurrence");
     let boolean = crate::fixture_ids::node_key([99]);
     let record = RequirementRecord::model_claim(
-        claim.requirements(occurrence.node().clone()),
+        fsl_semantics::check::probabilistic_claim_requirements(
+            claim.claim(),
+            occurrence.node().clone(),
+        ),
         boolean.clone(),
     );
     let requirements = record.requirements();
@@ -646,7 +639,7 @@ fn no_fault_uses_exact_then_dyadic_backward_induction() {
     let start = start(&product);
     let exact = decide_bounded_event(
         &product,
-        &fsl_semantics::check::Bound::AtLeast(ratio(999, 1000)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(999, 1000)),
         &ExactProbLimits {
             max_rational_bits: 23_254,
             ..ExactProbLimits::default()
@@ -664,7 +657,7 @@ fn no_fault_uses_exact_then_dyadic_backward_induction() {
 
     let bounded = decide_bounded_event(
         &product,
-        &fsl_semantics::check::Bound::AtLeast(ratio(999, 1000)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(999, 1000)),
         &ExactProbLimits {
             max_rational_bits: 1024,
             ..ExactProbLimits::default()
@@ -1054,7 +1047,7 @@ fn deliver_backward_induction_matches_the_published_scheduler_vectors() {
         policy: minimum_policy,
     } = decide_bounded_event(
         &minimum_product,
-        &fsl_semantics::check::Bound::AtLeast(ratio(97, 100)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(97, 100)),
         &limits,
         &Cancel::new(),
     )
@@ -1081,7 +1074,7 @@ fn deliver_backward_induction_matches_the_published_scheduler_vectors() {
         values: maximum, ..
     } = decide_bounded_event(
         &maximum_product,
-        &fsl_semantics::check::Bound::AtMost(ratio(97, 100)),
+        &filament_checked::model::probabilistic::Bound::AtMost(ratio(97, 100)),
         &limits,
         &Cancel::new(),
     )
@@ -1095,7 +1088,7 @@ fn deliver_backward_induction_matches_the_published_scheduler_vectors() {
         values: workload, ..
     } = decide_bounded_event(
         &workload_product,
-        &fsl_semantics::check::Bound::AtLeast(ratio(97, 100)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(97, 100)),
         &limits,
         &Cancel::new(),
     )
@@ -1122,16 +1115,11 @@ fn fair_deliver_keeps_the_24_over_25_minimum_and_records_weak_fairness() {
     let world = World::new(&prob_world::link(DELIVER));
     let ordinary = built(&world, "Deliver");
     let fair = built(&world, "DeliverFair");
-    let fair_claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("DeliverFair")
-        .expect("fair claim checks");
-    let checked_fairness = fair_claim.fairness.clone();
+    let fair_claim = crate::claims::claim_ref(world.package.graph(), "DeliverFair");
+    let checked_fairness = fair_claim.fairness().clone();
     let result = fsl_analyze::exact_probabilistic::decide_fair_bounded_event(
         &fair,
-        &fsl_semantics::check::Bound::AtLeast(ratio(97, 100)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(97, 100)),
         &ExactProbLimits::default(),
         &Cancel::new(),
     )
@@ -1170,7 +1158,7 @@ fn fair_availability_uses_long_run_limit_and_randomized_refutation() {
         &product,
         &predicate,
         None,
-        &fsl_semantics::check::Bound::AtLeast(ratio(9995, 10000)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(9995, 10000)),
         &ExactProbLimits::default(),
         &Cancel::new(),
     )
@@ -1427,7 +1415,7 @@ fn fair_long_run_routes_away_from_a_nonfair_mec() {
         &product,
         &predicate,
         None,
-        &fsl_semantics::check::Bound::AtLeast(ratio(9, 10)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(9, 10)),
         &ExactProbLimits::default(),
         &Cancel::new(),
     )
@@ -2871,9 +2859,9 @@ fn fair_eventual_value_bounds_are_independently_checked() {
          { probability >= rational(2,5) [ eventually holds(w.g) ] }";
     let world = World::new(&prob_world::fair_bounds_w(CLAIMS));
     assert!(matches!(
-        world.claim("FairBound").form,
-        fsl_semantics::check::ProbForm::Reach {
-            target: fsl_semantics::check::ReachTarget::Eventually(_),
+        world.claim("FairBound").form(),
+        filament_checked::model::probabilistic::ProbForm::Reach {
+            target: filament_checked::model::probabilistic::ReachTarget::Eventually(_),
             ..
         }
     ));
@@ -3494,10 +3482,10 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
         terminal.value(),
         fsl_replay::TerminalValue::Refuted
     ));
-    match &world.claim("StuckFair").form {
-        fsl_semantics::check::ProbForm::Reach {
-            bound: fsl_semantics::check::Bound::AtLeast(value),
-            target: fsl_semantics::check::ReachTarget::Eventually(_),
+    match &world.claim("StuckFair").form() {
+        filament_checked::model::probabilistic::ProbForm::Reach {
+            bound: filament_checked::model::probabilistic::Bound::AtLeast(value),
+            target: filament_checked::model::probabilistic::ReachTarget::Eventually(_),
         } => assert_eq!(value, &ratio(99, 100)),
         other => panic!("unexpected FR-1041 claim shape: {other:?}"),
     }
@@ -3715,10 +3703,10 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
             .value(),
         TerminalValue::Refuted
     ));
-    match &world.claim("DriftRefuted").form {
-        fsl_semantics::check::ProbForm::Reach {
-            bound: fsl_semantics::check::Bound::AtLeast(value),
-            target: fsl_semantics::check::ReachTarget::Eventually(_),
+    match &world.claim("DriftRefuted").form() {
+        filament_checked::model::probabilistic::ProbForm::Reach {
+            bound: filament_checked::model::probabilistic::Bound::AtLeast(value),
+            target: filament_checked::model::probabilistic::ReachTarget::Eventually(_),
         } => assert_eq!(value, &ratio(1, 4)),
         other => panic!("unexpected AC-3 checked form: {other:?}"),
     }
@@ -4446,7 +4434,7 @@ fn statistical_evidence_is_refused_for_a_claim_only_exact_evidence_decides() {
     ] {
         assert_eq!(
             verdict(name).is_err(),
-            process.claim(name).exact_only(),
+            fsl_semantics::check::claim_exact_only(process.claim(name).claim()),
             "{name}"
         );
     }
@@ -4839,11 +4827,10 @@ fn exact_reachability_accepts_all_product_initial_roots() {
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     let claim = world.claim("Upper");
     let over = claim
-        .over
-        .as_ref()
+        .over()
         .expect("the upper claim binds over objects");
     let instances = system
-        .claim_instances(&over.value_type)
+        .claim_instances(&over.1)
         .expect("both bindings are admitted");
     assert_eq!(instances.as_slice().len(), 2);
     let mut expected = Vec::new();
@@ -4855,7 +4842,7 @@ fn exact_reachability_accepts_all_product_initial_roots() {
         for instance in instances.as_slice() {
             let reference = system
                 .written_reference(
-                    match &over.value_type {
+                    match &over.1 {
                         filament_exact::ValueType::Reference(object) => object.clone(),
                         _ => panic!("object reference binding"),
                     },
@@ -4946,12 +4933,12 @@ fn exact_expected_reward_checks_every_product_initial_root() {
     .expect("the exact expected-reward document remains independently readable");
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     let claim = world.claim("Upper");
-    let over = claim.over.as_ref().expect("the claim binds over objects");
-    let filament_exact::ValueType::Reference(object) = &over.value_type else {
+    let over = claim.over().expect("the claim binds over objects");
+    let filament_exact::ValueType::Reference(object) = &over.1 else {
         panic!("the binding names an object type");
     };
     let instances = system
-        .claim_instances(&over.value_type)
+        .claim_instances(&over.1)
         .expect("both bindings admit");
     assert_eq!(instances.as_slice().len(), 2);
     let mut expected = Vec::new();
@@ -5040,13 +5027,13 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
     .expect("the mixed-root document remains independently readable");
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     let claim = world.claim("Lower");
-    let over = claim.over.as_ref().expect("the claim binds over an object");
+    let over = claim.over().expect("the claim binds over an object");
     let instance = system
-        .claim_instances(&over.value_type)
+        .claim_instances(&over.1)
         .expect("the binding is admitted");
     let reference = system
         .written_reference(
-            match &over.value_type {
+            match &over.1 {
                 filament_exact::ValueType::Reference(object) => object.clone(),
                 _ => panic!("the binding names an object type"),
             },

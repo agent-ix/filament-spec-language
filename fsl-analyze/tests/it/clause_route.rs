@@ -6,6 +6,7 @@
 //! binding. Packages, units and snapshots are bytes; no closure, letters or
 //! verdict is supplied.
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{Cancel, Integer, Origin, Role};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, Category};
@@ -26,7 +27,6 @@ use fsl_replay::{
     TerminalValue, UnavailabilityCause,
 };
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -52,7 +52,7 @@ fn work(world: &World, backend: &str, run: ClauseExplorationLimits) -> Negotiate
     NegotiatedItem {
         item: ClaimItem {
             request_index: RequestIndex::new(0),
-            claim: OccurrenceKey::new(node.identity(), node.claim().clone()),
+            claim: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
             kind: Capability::TemporalSatisfaction,
             extent: ExtentClassification::Bounded,
             backend: Some(BackendId::new(backend)),
@@ -428,7 +428,7 @@ fn a_clause_routed_off_en1_or_absent_from_the_package_is_not_run() {
 
     let mut absent = work(&world, "en-1", ClauseExplorationLimits::default());
     absent.item.claim = OccurrenceKey::new(
-        world.package.graph().temporal_clauses()[0].identity(),
+        world.package.graph().temporal_clauses()[0].identity().clone(),
         Origin::new(Role::new("claim"), 99),
     );
     let record = through_analyze(&world, absent);

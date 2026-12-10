@@ -2314,7 +2314,7 @@ fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
     let (claim, original) = checked
         .requirements()
         .iter()
-        .find(|(claim, _)| claim.node() == clause.node() && claim.origin() == clause.claim())
+        .find(|(claim, _)| claim.node() == clause.identity() && claim.origin() == clause.claim())
         .expect("the original checked claim requirement");
     let references = checked
         .item_operation_contract_references(claim)
@@ -2434,7 +2434,7 @@ fn a_mixed_presence_and_data_postcondition_keeps_its_original_clause_node() {
     let original = graph
         .state_clause("Mixed")
         .expect("the original mixed clause");
-    assert!(original.has_package_clause_node());
+    assert!(graph.state_clause_has_package_node(original));
     let occurrence = checked_occurrence(original.claim()).expect("original occurrence");
     let package = CheckedPackage::link(graph);
     let read = crate::read_evaluation_package(

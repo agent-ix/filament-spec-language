@@ -50,10 +50,8 @@ use crate::temporal::letters::{
 };
 use crate::temporal::outcome::TemporalRefusal;
 use crate::temporal::position::TemporalPosition;
-use crate::temporal::window::{
-    AggregateKind, AggregateSample, InsufficientData, WindowRead, WindowSource,
-};
-use filament_checked::model::temporal::FormulaNodeId;
+use crate::temporal::window::{AggregateSample, InsufficientData, WindowRead, WindowSource};
+use filament_checked::model::temporal::{AggregateKind, FormulaNodeId};
 
 /// `Err(CallFailure::Admission)` for the member `member`, with `cause` and
 /// `fields` in the diagnostic.

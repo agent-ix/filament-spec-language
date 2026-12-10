@@ -100,7 +100,7 @@ impl Fixture {
     fn declared(&self, function: &str) -> ValueType {
         let graph = self.compiled.package.graph();
         let callable = graph.callable(function).expect("declared");
-        callable.parameters[0].1.clone()
+        callable.parameters()[0].1.clone()
     }
 
     fn record_id(&self, name: &str) -> NodeKey {

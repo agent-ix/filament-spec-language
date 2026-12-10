@@ -3,6 +3,7 @@
 //! clause are checked nodes, evaluated through the one clause evaluator over
 //! ADR-023 section 8's vault (`crate::hyper_world`).
 
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::hyper::StepRead as EvaluatorStepRead;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{LimitKind, Meter, Refusal, Undefined};
@@ -16,7 +17,7 @@ use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_eval::value::CheckedPackageEvaluation;
-use fsl_semantics::check::{operation_text, FormulaNode, StepRead as SourceStepRead};
+use fsl_semantics::check::operation_text;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
@@ -31,7 +32,7 @@ fn atom(world: &World, index: usize) -> FormulaNodeId {
     let position = world
         .extra
         .clause
-        .body()
+        .formula()
         .nodes()
         .iter()
         .enumerate()
@@ -110,7 +111,7 @@ fn an_atom_is_evaluated_over_its_components_and_is_deterministic() {
     let environments = [ObjectEnvironment::default(), ObjectEnvironment::default()];
     let mut untouched = Meter::new(UNLIMITED);
     let fault = world.package.evaluate_hyper_holds(
-        &world.extra.clause.evaluator_view(),
+        &world.extra.clause,
         at,
         vec![HyperSlot::Bound(filament_exact::Value::Boolean(true))],
         &[&environments[0], &environments[1]],
@@ -238,7 +239,7 @@ fn universal(
     labels: &[StepLabel<'_>],
     meter: &mut Meter,
 ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-    CheckedStepMatch::new(&world.package, &world.extra.clause.evaluator_view()).universal(
+    CheckedStepMatch::new(&world.package, &world.extra.clause).universal(
         &instance(),
         labels,
         meter,
@@ -506,14 +507,8 @@ fn the_lowered_operation_text_is_the_text_of_the_model_s_transitions() {
         .clone();
     let successors = system.successors(&state).expect("expands").successors;
     assert!(!successors.is_empty());
-    let Some(SourceStepRead::Argument(source_read)) =
-        world.extra.clause.mu_universal()[1].slots().first()
-    else {
-        panic!("an argument read");
-    };
-    let evaluator_clause = &world.extra.evaluator_clause;
     let Some(EvaluatorStepRead::Argument(read)) =
-        evaluator_clause.mu_universal()[1].slots().first()
+        world.extra.clause.mu_universal()[1].slots().first()
     else {
         panic!("an argument read");
     };
@@ -521,7 +516,7 @@ fn the_lowered_operation_text_is_the_text_of_the_model_s_transitions() {
         .operation_text_of(read.operation())
         .expect("the model declares the operation");
     assert_eq!(
-        operation_text(&source_read.operation).expect("the checked operation identity encodes"),
+        operation_text(read.operation()).expect("the checked operation identity encodes"),
         text
     );
     assert!(successors

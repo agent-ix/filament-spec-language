@@ -328,7 +328,7 @@ fn the_type_environment_gives_record_fields_the_record_value_type() {
     let read = graph
         .function_by_identity(previous)
         .expect("the checked field reader")
-        .body;
+        .body();
     assert_eq!(
         read.value_type(),
         &ValueType::option(address.clone()),

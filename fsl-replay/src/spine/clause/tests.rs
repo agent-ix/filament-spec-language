@@ -450,7 +450,7 @@ fn no_cycle_completes_true_with_the_expected_reaches_charge_log() {
     let types = graph.scope().types();
     let environment = node_environment(types, node_effective.clone(), &["a", "b", "c"]);
     let observations = no_cycle_observations(
-        clause.identity(),
+        clause.identity().clone(),
         environment,
         node_reference(node_effective.clone(), "a"),
     );
@@ -528,7 +528,7 @@ fn no_cycle_completes_false_over_a_cycle() {
         .expect("the two-node cycle is internally closed"),
     );
     let observations = no_cycle_observations(
-        clause.identity(),
+        clause.identity().clone(),
         environment,
         node_reference(node_effective.clone(), "a"),
     );
@@ -554,7 +554,7 @@ fn evaluate_clause_refuses_an_unknown_clause_name() {
     let types = graph.scope().types();
     let environment = node_environment(types, node_effective.clone(), &["a"]);
     let observations = no_cycle_observations(
-        clause.identity(),
+        clause.identity().clone(),
         environment,
         node_reference(node_effective.clone(), "a"),
     );
@@ -588,7 +588,7 @@ fn evaluate_clause_refuses_observations_admitted_for_another_clause() {
     // A clause identity that is not `NoCycle`'s own -- any other `NodeKey`
     // disagrees.
     assert_ne!(
-        clause.identity(),
+        clause.identity().clone(),
         filament_exact::NodeKey::new(
             "fixture",
             vec![filament_exact::PathSegment::Text("node".into())],
@@ -636,7 +636,7 @@ fn evaluate_clause_is_deterministic() {
 
     let run = |environment: ObjectEnvironment, self_key: &str| {
         let observations = no_cycle_observations(
-            clause.identity(),
+            clause.identity().clone(),
             environment,
             node_reference(node_effective.clone(), self_key),
         );
@@ -717,9 +717,9 @@ fn evaluate_clause_reports_incomplete_when_the_meter_is_exhausted() {
     let types = graph.scope().types();
     let environment = node_environment(types, node_effective.clone(), &["a", "b", "c"]);
     let observations = no_cycle_observations(
-        clause.identity(),
+        clause.identity().clone(),
         environment,
-        node_reference(node_effective, "a"),
+        node_reference(node_effective.clone(), "a"),
     );
     let name = QualifiedName::unqualified("NoCycle").unwrap();
 
@@ -4962,7 +4962,7 @@ fn s4_parent_order2_with_parent_orders_body_adds_no_node_and_a_second_claim() {
         occurrences_in("claim", &[0])
     );
     assert_eq!(
-        occurrences_of(graph, parent_order),
+        occurrences_of(graph, parent_order.clone()),
         occurrences_in("claim", &[0, 1]),
         "ParentOrder's node gains a second claim occurrence, ordinal 1"
     );

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::probability_certificate::bounded_monitor::{BoundedMonitor, Handle, Verdict};
-use fsl_semantics::check::Event;
+use filament_checked::model::probabilistic::Event;
 use ix_trace_rs::implements;
 
 /// Untrusted path and the exact pre-read location it claims is undefined.
@@ -30,7 +30,7 @@ pub struct ProbabilityUndefinedWitness {
 )]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::probability_certificate) fn replay_undefined_owned(
-    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
+    claims: &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
     system: &ModelSystem<'_>,
     item: &ObligationIdentity,
     witness: &ProbabilityUndefinedWitness,
@@ -46,18 +46,15 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     if item != &evidence.item {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     if evidence.instance.is_some() {
-        if !matches!(
-            claim.activation,
-            fsl_semantics::check::ClaimActivation::Each { .. }
-        ) {
+        if !claim.activation().is_each() {
             return Err(ProbabilityWitnessError::Refused);
         }
         // Only an untimed reachability claim has the on-each profile replay; a
         // timed claim's witness names its instance in the timed replay.
         if matches!(
-            TimedSystem::for_subject(system, &claim.subject),
+            TimedSystem::for_subject(system, &claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         ) {
             return super::super::document::replay_on_each_undefined_witness_with_work_scope(
@@ -79,11 +76,11 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     if evidence.instance.is_some() {
         return Err(ProbabilityWitnessError::Refused);
     }
-    if claim.bounded_measure() {
+    if fsl_semantics::check::claim_bounded_measure(claim) {
         return super::measure::replay_undefined(system, claim, witness, limits, cancel, work);
     }
     if !matches!(
-        TimedSystem::for_subject(system, &claim.subject),
+        TimedSystem::for_subject(system, &claim.subject()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
@@ -106,7 +103,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             value: 0,
         });
     }
-    let mut monitor = match &claim.form {
+    let mut monitor = match &claim.form() {
         ProbForm::Probability {
             event:
                 Event::Formula {
@@ -116,10 +113,10 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                 },
             ..
         } => {
-            let context = probabilistic_formula_monitor_context(claim, reference)?;
+            let context = probabilistic_formula_monitor_context(system, claim, reference)?;
             Some(
                 BoundedMonitor::new(
-                    &formula.formula().evaluator_view(),
+                    &formula.formula(),
                     &context,
                     limits.model.max_automaton_states,
                 )
@@ -127,8 +124,8 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             )
         }
         ProbForm::Reach { .. }
-            if fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-                == Some(fsl_semantics::check::TemporalProfile::InfiniteTrace) =>
+            if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
+                == Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace) =>
         {
             None
         }
@@ -200,9 +197,9 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         let mut truths = Vec::new();
         if !swept {
             let predicates: Vec<(
-                &fsl_semantics::check::CheckedPredicate,
+                &filament_checked::model::probabilistic::CheckedPredicate,
                 crate::UndefinedLocus,
-            )> = match &claim.form {
+            )> = match &claim.form() {
                 ProbForm::Probability {
                     event: Event::Formula { formula, .. },
                     ..
@@ -216,7 +213,9 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                             .condition(atom.index())
                             .ok_or(ProbabilityWitnessError::Refused)?,
                         crate::UndefinedLocus::Atom(
-                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                            filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                                atom.index(),
+                            ),
                         ),
                     )]
                 }
@@ -356,7 +355,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                 )
             }
             None => {
-                let decided = match &claim.form {
+                let decided = match &claim.form() {
                     ProbForm::Reach {
                         target: ReachTarget::Eventually(_),
                         ..

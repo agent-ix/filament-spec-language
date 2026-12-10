@@ -591,7 +591,9 @@ fn compare(case: &Window, report: &spine::ClauseRunReport) -> Result<(), String>
                         .support_positions()
                         .nth(index)
                         .expect("support length was checked");
-                    let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(atom_index);
+                    let atom = filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                        atom_index,
+                    );
                     let name = window.atom_names.get(&atom).ok_or_else(|| {
                         format!("{}: support {index} has no resolved atom name", case.id)
                     })?;

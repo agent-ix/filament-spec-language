@@ -119,7 +119,7 @@ impl Unit {
         self.documents.subject(&self.checked, "SB", selection)
     }
 
-    fn clause(&self) -> &fsl_semantics::check::CheckedTemporalClause {
+    fn clause(&self) -> &filament_checked::model::temporal::CheckedTemporalClause {
         self.checked.graph().temporal_clauses()[0].clause()
     }
 

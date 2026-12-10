@@ -25,15 +25,16 @@ use filament_exact::{
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::OperationClauseKind;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::model::domain_package::OperationEffect;
+use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, AdmittedValueOrigins, Observation, SelfKind,
 };
 use fsl_semantics::model::population::{decide_frame, FrameDecision, FrameObject, FrameStop};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StateObjects};
-use fsl_semantics::source::{
-    CheckedNode, CheckedOperationClause, CheckedStateClause, StatePredicate,
-};
+use filament_checked::model::operation_clause::CheckedOperationClause;
+use filament_checked::model::state_clause::CheckedStateClause;
+use filament_checked::model::state_graph::StatePredicate;
+use filament_checked::CheckedNode;
 use ix_trace_rs::implements;
 
 pub(super) mod judge;
@@ -58,7 +59,7 @@ use crate::value::PostTarget;
 use crate::value::{Provenance, WrittenCollection};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
-use fsl_semantics::source::CollectionWrite;
+use filament_checked::model::timed::CheckedClockCollectionWrite;
 
 /// The most values a result domain may hold and still be put in canonical
 /// order; a larger one stops the expansion.
@@ -164,7 +165,7 @@ pub(super) fn finite_result_constants<'a>(
     result_type: &ValueType,
 ) -> Option<Vec<Value>> {
     for clause in clauses {
-        if clause.kind() != OperationClauseKind::Ensures || !clause.binds_result() {
+        if clause.kind() != OperationClauseKind::Ensures || !clause.has_result() {
             continue;
         }
         let result_slot = clause
@@ -198,7 +199,7 @@ pub(super) fn result_contract_locus<'a>(
     clauses: impl IntoIterator<Item = &'a CheckedOperationClause>,
 ) -> Option<filament_semantic_value::location::ExpressionLocation> {
     for clause in clauses {
-        if clause.kind() != OperationClauseKind::Ensures || !clause.binds_result() {
+        if clause.kind() != OperationClauseKind::Ensures || !clause.has_result() {
             continue;
         }
         let result_slot = clause
@@ -233,7 +234,7 @@ pub(super) fn finite_state_result_constants<'a>(
             .parameters()
             .iter()
             .position(|(name, _)| name == "result")?;
-        let root = clause.body();
+        let root = clause.body().root();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
             if let NodeKind::Connective(Connective::And, _, left, right) = node.kind() {
@@ -271,7 +272,7 @@ pub(super) fn state_result_contract_locus<'a>(
             .parameters()
             .iter()
             .position(|(name, _)| name == "result")?;
-        let root = clause.body();
+        let root = clause.body().root();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
             if matches!(node.kind(), NodeKind::Local(slot) if *slot == result_slot) {
@@ -1502,7 +1503,8 @@ struct Run<'w, 's, 'a> {
     transition: &'w ModelTransition,
     transition_bytes: &'w [u8],
     postconditions: &'w [&'w ClauseInfo],
-    operation_postconditions: &'w [&'w fsl_semantics::source::CheckedOperationClause],
+    operation_postconditions:
+        &'w [&'w filament_checked::model::operation_clause::CheckedOperationClause],
     /// The footprint the clauses are held to, when the expansion enforces
     /// footprints.
     footprint: Option<&'w Footprint>,
@@ -3436,7 +3438,7 @@ impl Run<'_, '_, '_> {
         candidate: &ModelState,
         delta: &Delta,
         info: &ClauseInfo,
-        write: &CollectionWrite,
+        write: &CheckedClockCollectionWrite,
         field_origins: Option<&[ChosenFieldOrigins<'_>]>,
     ) -> Result<(Value, ReferenceOrigins, Vec<(Value, Provenance)>), ExpansionStop> {
         let system = self.walk.system;

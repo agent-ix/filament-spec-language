@@ -8,6 +8,8 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::ScalarLimits;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::model_subject::ModelSubject;
@@ -16,7 +18,6 @@ use fsl_eval::smt::{
     encode_smt_query, Measure, MonitorTable, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
     SmtItem, SmtQueryKind,
 };
-use fsl_semantics::check::{CheckedTemporalClause, TemporalProfile};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::ObservationLimits;
@@ -278,6 +279,35 @@ fn world_with_edited_graph(
         clauses,
         world: World::of_graph(graph, packages, PACKAGE, &ident("objects"), json!(objects)),
     }
+}
+
+/// `clause` with its profile and property form replaced after S3: a clause no
+/// well-formed request carries. The provider has no mutator, so the clause is
+/// rebuilt from its own parts.
+fn rebuilt(
+    clause: &CheckedTemporalClause,
+    profile: TemporalProfile,
+    property_form: Option<PropertyForm>,
+) -> CheckedTemporalClause {
+    filament_checked::construct::checked_temporal_clause(
+        clause.name().to_owned(),
+        profile,
+        clause.over().clone(),
+        clause.clock().to_owned(),
+        clause.clock_binding().clone(),
+        clause.horizon(),
+        clause.formula().clone(),
+        clause.activation(),
+        clause.trigger().cloned(),
+        clause.captures().to_vec(),
+        clause.fairness().to_vec(),
+        clause.protocol_fairness().to_vec(),
+        clause.claim().clone(),
+        clause.capture_site(),
+        clause.aggregates().clone(),
+        property_form,
+        clause.timed_form().is_some(),
+    )
 }
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -2487,9 +2517,11 @@ fn an_item_other_than_tp2_under_false_extension_is_a_fault() {
     );
     let kind = SmtQueryKind::Unrolling { depth: 1 };
     for clause in &world.clauses {
-        let altered = clause
-            .clone()
-            .with_profile_after_s3(TemporalProfile::EventPositionFalseExtension);
+        let altered = rebuilt(
+            clause,
+            TemporalProfile::EventPositionFalseExtension,
+            clause.property_form(),
+        );
         let result = encode_smt_query(
             &world.subject(&["c"]),
             SmtItem::Clause(&altered),
@@ -2513,9 +2545,11 @@ fn a_tp1_item_without_its_atom_is_a_fault_not_item_form() {
         INFINITE,
         &["always (holds(c.value = 3) implies always holds(c.value = 3))"],
     );
-    let altered = world.clauses[0]
-        .clone()
-        .with_property_form_after_s3(Some(PropertyForm::ReachableInvariant));
+    let altered = rebuilt(
+        &world.clauses[0],
+        world.clauses[0].profile(),
+        Some(PropertyForm::ReachableInvariant),
+    );
     let result = encode_smt_query(
         &world.subject(&["c"]),
         SmtItem::Clause(&altered),
@@ -2590,7 +2624,7 @@ fn the_tp3_item_table_is_the_constructors_table() {
         &["always (holds(c.value = 3) implies always holds(c.value = 3))"],
     );
     let clause = &world.clauses[0];
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause.clone();
     let limits = SmtEncodingLimits::default();
     let of = MonitorTable::of(
         &evaluator_clause,

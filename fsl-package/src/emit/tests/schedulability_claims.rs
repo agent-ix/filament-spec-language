@@ -881,14 +881,13 @@ fn the_i2_read_refuses_each_fr482_defect_at_its_locus() {
 #[trace("TC-1202", "FR-454-AC-1")]
 #[test]
 fn a_checked_claim_without_a_node_key_is_refused_not_dropped() {
-    let claim = CheckedScheduleClaim {
-        name: "CtlFp".to_owned(),
-        task_set: "Ctl".to_owned(),
-        claim: ScheduleClaim::Schedulable(fsl_semantics::check::SchedulingPolicy::FixedPriority),
-        node_id: None,
-        occurrence: 0,
-        span: fsl_foundation::source::Span { start: 0, end: 0 },
-    };
+    let claim = filament_checked::construct::checked_schedule_claim(
+        "CtlFp".to_owned(),
+        "Ctl".to_owned(),
+        ScheduleClaim::Schedulable(filament_checked::model::task::SchedulingPolicy::FixedPriority),
+        None,
+        0,
+    );
     assert_eq!(
         claims_by_node(&[claim]).err(),
         Some(EmitRefusal::SourceMapInvariant)

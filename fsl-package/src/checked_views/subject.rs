@@ -150,7 +150,7 @@ pub struct ArenaHandle {
 
 /// How a clause is activated, read from its activation argument.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Activation {
+pub enum ActivationArgument {
     /// `on origin`.
     Origin,
     /// `on each (q: T) [when (g)]`.
@@ -277,7 +277,7 @@ pub struct TemporalSubjectView<'p> {
     requirements: Vec<&'p CheckedNodeId>,
     source_span: &'p CheckedSourceMapEntry,
     profile: &'p CheckedSelection,
-    activation: Activation,
+    activation: ActivationArgument,
     captures: Vec<CheckedNodeId>,
     capture_names: Vec<String>,
     capture_parameters: Vec<Option<&'p CheckedNodeId>>,
@@ -436,7 +436,7 @@ impl<'p> TemporalSubjectView<'p> {
     }
 
     /// The clause's activation.
-    pub fn activation(&self) -> &Activation {
+    pub fn activation(&self) -> &ActivationArgument {
         &self.activation
     }
 
@@ -790,7 +790,7 @@ fn binding<'t>(members: &'t [CheckedTerm], name: &str) -> Option<&'t CheckedTerm
     })
 }
 
-fn read_activation(term: &CheckedTerm) -> Result<Activation, ViewRefusal> {
+fn read_activation(term: &CheckedTerm) -> Result<ActivationArgument, ViewRefusal> {
     read_activation_with(term, &mut UnmeteredFormula)
 }
 
@@ -816,13 +816,13 @@ fn binding_with<'t, W: FormulaWork>(
 fn read_activation_with<W: FormulaWork>(
     term: &CheckedTerm,
     work: &mut W,
-) -> Result<Activation, W::Error> {
+) -> Result<ActivationArgument, W::Error> {
     let fields = members(term)?;
     let kind = binding_with(fields, "kind", work)?
         .and_then(CheckedTerm::literal_read)
         .map(|literal| literal.value);
     match kind {
-        Some(CheckedLiteralValue::Text("origin")) => Ok(Activation::Origin),
+        Some(CheckedLiteralValue::Text("origin")) => Ok(ActivationArgument::Origin),
         Some(CheckedLiteralValue::Text("each")) => {
             let trigger = binding_with(fields, "trigger", work)?
                 .and_then(reference_target)
@@ -834,7 +834,7 @@ fn read_activation_with<W: FormulaWork>(
             if let Some(guard) = guard {
                 work.node(guard)?;
             }
-            Ok(Activation::Each {
+            Ok(ActivationArgument::Each {
                 trigger: trigger.clone(),
                 guard: guard.cloned(),
             })
@@ -954,7 +954,7 @@ pub(crate) struct ClauseBodies<'p> {
 /// Borrowed admitted declaration facts plus the one shared formula walk.
 pub(crate) struct ClauseBody<'p> {
     pub(crate) over: &'p CheckedNodeId,
-    pub(crate) activation: Activation,
+    pub(crate) activation: ActivationArgument,
     pub(crate) captures: Vec<CheckedNodeId>,
     pub(crate) capture_names: Vec<String>,
     pub(crate) capture_parameters: Vec<Option<&'p CheckedNodeId>>,
@@ -967,7 +967,7 @@ fn select_capture_parameters<'p>(
     graph: &Graph<'p>,
     formula: &[FormulaNodeUse<'p>],
     names: &[String],
-    activation: &Activation,
+    activation: &ActivationArgument,
     mut native: Option<(&mut NativeJoinBudget, NativeJoinLocus)>,
 ) -> Result<Vec<Option<&'p CheckedNodeId>>, ClauseBodyRefusal> {
     if names.is_empty() {
@@ -982,8 +982,8 @@ fn select_capture_parameters<'p>(
     }
     parameters.resize(names.len(), None);
     let first = match activation {
-        Activation::Origin => 1,
-        Activation::Each { .. } => 2,
+        ActivationArgument::Origin => 1,
+        ActivationArgument::Each { .. } => 2,
     };
     for atom in formula
         .iter()

@@ -5,6 +5,7 @@ use filament_exact::{
     Cancel, CancelCause, Integer, IntegerDecimalBudget, Rational, Reservation, ReservationDenied,
 };
 use fsl_eval::simulation::model::ModelKeyError;
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

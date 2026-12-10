@@ -257,7 +257,7 @@ impl TemporalLetters for LassoLetters {
 
 fn at_origin(case: &Case, letters: &mut LassoLetters) -> Result<TemporalOutcome, TemporalRefusal> {
     evaluate_at(
-        &case.clause().evaluator_view(),
+        case.clause(),
         letters.trace(),
         TemporalPosition::new(0),
         letters,
@@ -1455,8 +1455,8 @@ fn echo_unordered_cycle_keys_renumber_nonconsecutive_copies() {
         "ordering unordered",
     ));
     assert!(matches!(
-        case.checked.graph().protocol("Echo").unwrap().channels[0].ordering,
-        fsl_semantics::check::CheckedOrdering::Unordered
+        case.checked.graph().protocol("Echo").unwrap().channels()[0].ordering(),
+        filament_checked::model::protocol::CheckedOrdering::Unordered
     ));
     let system = crate::fill::concrete_sc_system(&case.subject("Echo"));
     let take = |state: &fsl_eval::simulation::protocol::ProtocolState<

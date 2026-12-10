@@ -4,7 +4,7 @@
 //!
 //! A relation is a set of bindings, at most one per key: an object type's
 //! [`ObjectBinding`], a population's [`PopulationBinding`] and an
-//! operation's [`FrameBinding`]. [`FslCheckedGraph::check_abstraction`] checks
+//! operation's [`FrameBinding`]. [`SourceCheckedGraph::check_abstraction`] checks
 //! the authored bindings against the admitted domain packages the unit
 //! selects and produces the one [`CheckedAbstractionRelation`], or every
 //! refusal; the relation's constructor is private to this module, so the
@@ -19,6 +19,7 @@
 //! written.
 
 use super::PackageTable;
+use filament_checked::model::operation::OperationKey;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
@@ -39,10 +40,10 @@ use super::lowering::{
 };
 use super::node_key::{AbstractionTerm, FrameEntry, NodeKeyRefusal, ObjectEntry, PopulationEntry};
 use super::node_key::{ModelOwner, NodeTag};
-use super::FslCheckedGraph;
+use super::SourceCheckedGraph;
 use crate::model::key::{object_type_node_key, population_node_key};
-use crate::model::operation::OperationLookup;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::OperationLookup;
 
 /// A Rust path: a lexical key (FSpec FR-450 `rust-path`).
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -109,16 +110,6 @@ pub struct FrameBinding {
     pub receiver: RustReceiver,
     /// Each operation parameter's Rust parameter.
     pub parameters: BTreeMap<Identifier, RustParameter>,
-}
-
-/// An operation's key: the declaring object type and the operation name
-/// (ADR-017 AR-2).
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct OperationKey {
-    /// The object type that declares the operation.
-    pub declaring: DeclarationKey,
-    /// The operation's identifier.
-    pub operation: Identifier,
 }
 
 /// Model references recorded for one checked operation-contract requirement.
@@ -573,7 +564,7 @@ pub(super) fn name_parts(name: &NameForm, count: usize) -> Option<Vec<Identifier
     (parts.len() == count).then_some(parts)
 }
 
-impl FslCheckedGraph {
+impl SourceCheckedGraph {
     /// FR-304: the relation the unit's `abstraction` declarations check to,
     /// when it holds any.
     pub fn abstraction(&self) -> Option<&CheckedAbstractionRelation> {
@@ -1036,12 +1027,12 @@ impl FslCheckedGraph {
         self.operation_frames
             .iter()
             .find(|frame| {
-                frame.operation.declaring == context
-                    && frame.operation.declaration.name() == key.operation.as_str()
+                frame.operation().declaring() == &context
+                    && frame.operation().declaration().name() == key.operation.as_str()
             })
             .map(|frame| FrameNodes {
-                frame: frame.frame.clone(),
-                anchor: frame.anchor.clone(),
+                frame: frame.frame().clone(),
+                anchor: frame.anchor().clone(),
             })
     }
 
@@ -1156,10 +1147,10 @@ impl FslCheckedGraph {
                     self.operation_frames
                         .iter()
                         .find(|frame| {
-                            &frame.operation.declaring == declaring
-                                && frame.operation.declaration.name() == name
+                            frame.operation().declaring() == declaring
+                                && frame.operation().declaration().name() == name
                         })
-                        .map(|frame| frame.anchor.clone())
+                        .map(|frame| frame.anchor().clone())
                         .ok_or_else(|| fault("referenced-operation-has-an-operation-anchor"))
                 })
                 .transpose()?;
@@ -1172,7 +1163,7 @@ impl FslCheckedGraph {
                         .object_types
                         .iter()
                         .find_map(|(declaration, known)| {
-                            (known == &population.object)
+                            (known == &population.object())
                                 .then(|| self.object_nodes.get(declaration))
                                 .flatten()
                         })
@@ -1182,8 +1173,8 @@ impl FslCheckedGraph {
                         })?;
                     Ok(CheckedOperationPopulation {
                         member_type,
-                        ordinal: population.ordinal,
-                        maximum: population.maximum,
+                        ordinal: population.ordinal(),
+                        maximum: population.maximum(),
                     })
                 })
                 .collect::<Result<Vec<_>, InternalFault>>()?;
@@ -1410,7 +1401,7 @@ struct Support {
     nodes: BTreeMap<NodeKey, SemanticNode>,
 }
 
-impl FslCheckedGraph {
+impl SourceCheckedGraph {
     /// FSpec FR-451, FR-306: the nodes the emitter writes for `relation`. The
     /// relation node's key is derived from the package and the nodes its
     /// bindings target, so a change of a bound Rust spelling changes the

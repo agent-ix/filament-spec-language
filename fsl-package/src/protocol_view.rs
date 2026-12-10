@@ -47,6 +47,7 @@
 //! layout states, naming the node and the member, and never returns a partial
 //! view or relation.
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{
@@ -60,7 +61,7 @@ use ix_trace_rs::implements;
 
 use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 
-pub use fsl_semantics::check::{EdgeKind, Port, ProtocolNodeId};
+use filament_checked::model::protocol::{EdgeKind, Port};
 
 mod preparation;
 pub(crate) use preparation::ControlSiteFailure;
@@ -126,7 +127,7 @@ pub struct PortRef {
 
 /// One edge of the derived causal relation.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct CausalEdge {
+pub struct ProtocolCausalEdge {
     /// The source port.
     pub from: PortRef,
     /// The target port.
@@ -139,12 +140,12 @@ pub struct CausalEdge {
 /// duplicates, the `repeat` back edges included.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CausalRelation {
-    edges: Vec<CausalEdge>,
+    edges: Vec<ProtocolCausalEdge>,
 }
 
 impl CausalRelation {
     /// The edges, strictly ascending by source port, target port and kind.
-    pub fn edges(&self) -> &[CausalEdge] {
+    pub fn edges(&self) -> &[ProtocolCausalEdge] {
         &self.edges
     }
 }
@@ -829,7 +830,10 @@ pub fn protocol_execution_view<'p>(
             .copied()
             .ok_or_else(|| missing(view.clause, "run"))?;
         controls.push(ProtocolControlView {
-            id: ordinals.get(*id).copied().unwrap_or(ProtocolNodeId(index)),
+            id: ordinals
+                .get(*id)
+                .copied()
+                .unwrap_or(ProtocolNodeId::new(index)),
             node,
             operation: control_operation(node)?,
             path: paths.get(*id).cloned().ok_or_else(|| missing(id, "run"))?,
@@ -905,7 +909,7 @@ fn declaration_ordinals(
         .into_iter()
         .enumerate()
         .filter_map(|(index, (_, _, _, node))| {
-            node.map(|node| (node, ProtocolNodeId(view.compensations.len() + index)))
+            node.map(|node| (node, ProtocolNodeId::new(view.compensations.len() + index)))
         })
         .collect())
 }
@@ -1077,7 +1081,7 @@ pub(crate) fn relation_over(
 
 struct Derive<'a, 'p> {
     index: &'a Index<'p>,
-    edges: Vec<CausalEdge>,
+    edges: Vec<ProtocolCausalEdge>,
 }
 
 fn port(node: &CheckedNodeId, port: Port) -> PortRef {
@@ -1089,7 +1093,7 @@ fn port(node: &CheckedNodeId, port: Port) -> PortRef {
 
 impl Derive<'_, '_> {
     fn edge(&mut self, kind: EdgeKind, from: PortRef, to: PortRef) {
-        self.edges.push(CausalEdge { from, to, kind });
+        self.edges.push(ProtocolCausalEdge { from, to, kind });
     }
 
     fn control(&mut self, node: &Node) -> Result<(), ViewRefusal> {

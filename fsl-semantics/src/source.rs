@@ -6,39 +6,65 @@
 //! FSL.
 
 pub use crate::check::footprint;
-pub use crate::check::ir::CheckedBody;
-pub use crate::check::ir::{CheckedChildren, NodeChildIds};
+pub use crate::check::{named_populations, ClaimRef, SourceRefinement};
+pub use crate::check::node_walk::{dispatch_callees, NodeWalk};
+pub use crate::check::operation_text;
+pub use crate::check::recording_terms::{
+    package_deadline, package_recording_terms, recording_fifo_binder, PackageRecordingBinder,
+    PackageRecordingControl, PackageRecordingEdge, PackageRecordingFacts, PackageRecordingTerms,
+};
+pub use crate::check::source_facts::SourceFactsCell;
+pub use crate::check::source_facts::{
+    admit_universes, admitted_population_type, claim_predicates, form_predicates,
+    guard_constraints, invariant_bounds, is_step_for_step, part_constraints, refinement_rows,
+    ClaimFacts, ClaimPredicateFacts, ClockFieldFacts, ClockPartFacts, GuardFacts, HyperClauseFacts,
+    InvariantFacts, MatchConjunctFacts, PartFacts, PlanFacts, PredicateFacts,
+    ProbabilisticModelFacts, ProtocolFacts, RefinementFacts, RelationFacts, ResetFacts,
+    ResetsFacts, RowFacts, SelectionFacts, StateGraphClaimFacts, StepFacts, TaskSetFacts,
+    TemporalClauseFacts, TimedModelFacts, TimedSite, UrgencyFacts,
+};
+pub use crate::check::state_clause_named_reads;
 pub use crate::check::step_read::identity_declaration as step_identity_declaration;
 pub use crate::check::step_read::identity_of_key as step_identity_kind;
 pub use crate::check::step_read::identity_value_type as step_identity_value_type;
-pub use crate::check::{operation_text, OperationKey};
-pub use crate::check::{AbstractionKey, NodeId};
-pub use crate::check::{Activation, ClockOp, TemporalProfile};
+pub use crate::check::timed_by;
+pub use crate::check::AbstractionKey;
+pub use crate::check::NodeTag;
 pub use crate::check::{
-    AggregateComparison, AggregateKind, AggregateWindow, ApplicationTerm, AssemblyRefusal,
-    BinaryTemporal, BodyTerm,
-    Bound, CaptureOwner, CaptureSite, CheckedActivation, CheckedAggregate,
-    CheckedAggregateConditionsRef, CheckedCommit, CheckedExpression, CheckedFormula,
-    CheckedHyperClause, CheckedInterval, CheckedJoinPolicy, CheckedLifetime, CheckedLoopProof,
-    CheckedModelRelation, CheckedNode, CheckedOperationClause, CheckedOrdering, CheckedOutstanding,
-    CheckedPlan, CheckedPredicateBody, CheckedProbabilisticModel, CheckedProtocol,
-    CheckedProtocolNodeKeys, CheckedRefinement, CheckedRow, CheckedScheduling, CheckedStateClause,
-    CheckedStateGraphClaim, CheckedStatePredicate, CheckedTemporalClause, CheckedTerminalMember,
-    CheckedTerminalPredicate, CheckedTimedPredicate, ClauseStepReads, ClockConstraint, ClockId,
-    CollectionWrite, ControlStep, ConvexPart, EdgeKind, ElementBinding, EnumBinding, FormulaNode,
-    FormulaNodeId, ModelTimeBinding, ModelTimeSource, Operator, PackageStateGraphForm, PlaceStep,
-    Port, PredicateRole, ProbForm, ProtocolNodeId, QuantifiedFamily, ReachTarget, ReadReward,
-    RefinementV2EncodingError, Reward, Scope, SlotRef, StateAlternative, StateGraphForm,
-    StatePredicate, StepClass, StepRow, StepTarget, TemporalClauseNode, TerminalKeys,
-    TimeSourceKind, TimeUnitCause, TimedModel, TimedPropertyForm, UnaryTemporal, Urgency,
-    VariantTypeDeclaration, Written,
+    argument_read_type, has_existential_match, has_universal_match, hyper_universals,
+    package_hyper_clause, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, MatchPart,
+    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
+    PackageHyperQuantifier, PackageMatchConjunct,
 };
-pub use crate::check::{CheckedPredicate, ModelSubjectRef, NodeTag};
-pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};
+pub use crate::check::{
+    claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
+    duration_window_model_nodes, duration_window_units, interval_key, model_time_binding,
+    package_clause, package_model_time_clause, package_run_clause, position_counting_operator,
+    reads_at_activation, timed_interval_key, CheckedOperator, ClauseCheck,
+};
+pub use crate::check::{
+    guard_covered, package_alternative, package_constraint, package_guard, package_invariant,
+    package_part, package_predicate, package_reset, package_resets, written_of_pre_state,
+    AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry, GuardEntry,
+    InvariantEntry, PartEntry, PredicateEntry, ResetEntry, ResetsEntry, TimedModelDraft,
+};
+pub use crate::check::{node_predicates, package_state_graph_claim, state_graph_requirements};
+pub use crate::check::{operation_clause_member, operation_clause_origin};
+pub use crate::check::{
+    package_probabilistic_model, PackageClauseRefusal, PackageProbabilistic,
+    PackageProbabilisticRefusal,
+};
+pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work};
+pub use crate::check::{
+    AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, ClauseStepReads, EnumBinding,
+    ExpressionRecord, ModelTimeSource, Operator, PackageStateGraphForm, PredicateRole,
+    RefinementV2EncodingError, Scope, TerminalKeys, TimeUnitCause, VariantTypeDeclaration,
+};
+use filament_checked::CheckedNode;
 pub use filament_semantic_value::protocol::ProtocolNodeKind;
 pub use filament_semantic_value::temporal::StateClauseKind;
 
-/// Source-owned metadata paired with a provider hyper-clause projection.
+/// Source-owned metadata paired with a provider hyper clause.
 #[derive(Clone, Debug)]
 pub struct HyperClauseMetadata {
     occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
@@ -74,72 +100,44 @@ impl HyperClauseMetadata {
 }
 
 /// Retain source-owned identity, subject mapping and requirements beside the
-/// span-free evaluator hyper-clause.
+/// provider hyper clause.
 pub fn hyper_clause_metadata(
-    clause: &crate::check::CheckedHyperClause,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
+    facts: &crate::check::source_facts::HyperClauseFacts,
     node: &filament_exact::NodeKey,
 ) -> HyperClauseMetadata {
     HyperClauseMetadata {
-        occurrence: clause.assembled_occurrence().cloned(),
-        subject_models: clause.package_subject_models().cloned(),
-        requirements: clause.claim().requirements(node.clone(), &[], &[], &[]),
+        occurrence: clause.occurrence().cloned(),
+        subject_models: facts.package_subject_models().cloned(),
+        requirements: crate::check::claim_requirements(
+            clause.claim(),
+            None,
+            node.clone(),
+            &[],
+            &[],
+            &[],
+        ),
     }
 }
 
-/// Resolve a source-owned relation record by its admitted claim occurrence.
+/// Resolve a step relation by its admitted claim occurrence, with its facts.
 pub fn step_relation<'a>(
-    graph: &'a crate::check::FslCheckedGraph,
+    graph: &'a crate::check::SourceCheckedGraph,
     occurrence: &filament_semantic_value::provenance::OccurrenceKey,
-) -> Option<&'a CheckedModelRelation> {
+) -> Option<(
+    &'a filament_checked::model::hyper::CheckedModelRelation,
+    &'a crate::check::source_facts::RelationFacts,
+)> {
     graph
         .step_relations()
         .iter()
-        .find(|relation| relation.occurrence() == Some(occurrence))
+        .zip(graph.step_relation_facts())
+        .find(|(relation, _)| relation.occurrence() == Some(occurrence))
 }
 
-/// Resolve a temporal condition by its arena index while keeping FSL's
-/// source-bearing node and region map on the graph side of the boundary.
-pub fn temporal_condition(
-    clause: &TemporalClauseNode,
-    formula_index: usize,
-) -> Option<(CheckedNode<'_>, usize)> {
-    clause.condition(crate::check::FormulaNodeId::from_arena_index(formula_index))
-}
-
-/// Resolve one temporal aggregate's checked source expressions by the
-/// provider formula arena index.
-pub fn temporal_aggregate_conditions(
-    clause: &TemporalClauseNode,
-    formula_index: usize,
-) -> Option<CheckedAggregateConditionsRef<'_>> {
-    clause.aggregate_conditions(crate::check::FormulaNodeId::from_arena_index(formula_index))
-}
-
-/// Resolve the source-owned aggregate window for a provider formula index.
-pub fn temporal_aggregate(
-    clause: &TemporalClauseNode,
-    formula_index: usize,
-) -> Option<&CheckedAggregate> {
-    clause.clause().aggregates().get(&formula_index)
-}
-
-/// Whether a source atom reads one of the clause's captures.
-pub fn temporal_atom_reads_captures(clause: &TemporalClauseNode, formula_index: usize) -> bool {
-    clause.atom_reads_captures(crate::check::FormulaNodeId::from_arena_index(formula_index))
-}
-
-/// The source-owned property classification paired with a temporal clause's
-/// provider evaluator value.
-pub fn temporal_property_form(
-    clause: &TemporalClauseNode,
-) -> Option<filament_semantic_value::fairness::PropertyForm> {
-    clause.clause().property_form()
-}
-
-/// Resolve one source hyper atom's condition without moving its component
-/// routing map into the source-free evaluator value.
+/// Resolve one source hyper atom's condition.
 pub fn hyper_condition<'a>(
-    graph: &'a crate::check::FslCheckedGraph,
+    graph: &'a crate::check::SourceCheckedGraph,
     clause_name: &str,
     formula_index: usize,
 ) -> Option<(CheckedNode<'a>, usize)> {
@@ -147,78 +145,41 @@ pub fn hyper_condition<'a>(
         .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)?;
-    clause.condition(crate::check::FormulaNodeId::from_arena_index(formula_index))
-}
-
-/// The source-owned component selection for a hyper atom, keyed by checked
-/// expression location.
-pub fn hyper_component_reads<'a>(
-    graph: &'a crate::check::FslCheckedGraph,
-    clause_name: &str,
-    formula_index: usize,
-) -> Option<
-    &'a std::collections::BTreeMap<filament_semantic_value::location::ExpressionLocation, usize>,
-> {
-    let clause = graph
-        .hyper_clauses()
-        .iter()
-        .find(|clause| clause.name() == clause_name)?;
-    clause.component_reads(crate::check::FormulaNodeId::from_arena_index(formula_index))
-}
-
-/// The source-owned component routing for one checked hyper atom.
-pub fn hyper_node_component_reads(
-    clause: &crate::check::CheckedHyperClause,
-    formula_index: usize,
-) -> Option<&std::collections::BTreeMap<filament_semantic_value::location::ExpressionLocation, usize>>
-{
-    clause.component_reads(crate::check::FormulaNodeId::from_arena_index(formula_index))
+    clause
+        .condition(
+            filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
+        )
+        .map(|condition| (condition.body().root(), condition.slots()))
 }
 
 /// Source-bearing formula nodes for a hyper clause, used only to retain its
 /// location and region table alongside the provider evaluator view.
 pub fn hyper_formula_nodes<'a>(
-    graph: &'a crate::check::FslCheckedGraph,
+    graph: &'a crate::check::SourceCheckedGraph,
     clause_name: &str,
-) -> Option<&'a [crate::check::FormulaNode]> {
+) -> Option<&'a [filament_checked::model::temporal::FormulaNode]> {
     graph
         .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)
-        .map(|clause| clause.body().nodes())
-}
-
-/// Source-owned hyper parameter aliases, aligned to the provider's parameter
-/// order.
-pub fn hyper_parameter_aliases(
-    graph: &crate::check::FslCheckedGraph,
-    clause_name: &str,
-) -> Option<Vec<String>> {
-    graph
-        .hyper_clauses()
-        .iter()
-        .find(|clause| clause.name() == clause_name)
-        .map(|clause| {
-            clause
-                .parameters()
-                .iter()
-                .map(|parameter| parameter.alias.as_str().to_owned())
-                .collect()
-        })
+        .map(|clause| clause.formula().nodes())
 }
 
 /// Whether the source-checked hyper formula belongs to the safety fragment.
-pub fn hyper_is_safety(graph: &crate::check::FslCheckedGraph, clause_name: &str) -> Option<bool> {
+pub fn hyper_is_safety(
+    graph: &crate::check::SourceCheckedGraph,
+    clause_name: &str,
+) -> Option<bool> {
     graph
         .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)
-        .map(|clause| clause.body().is_safety())
+        .map(|clause| clause.formula().is_safety())
 }
 
 /// The source location label for a checked universal match conjunct.
 pub fn hyper_match_site(
-    graph: &crate::check::FslCheckedGraph,
+    graph: &crate::check::SourceCheckedGraph,
     clause_name: &str,
     conjunct: usize,
 ) -> Option<String> {
@@ -228,7 +189,7 @@ pub fn hyper_match_site(
         .find(|clause| clause.name() == clause_name)?
         .mu_universal()
         .get(conjunct)?;
-    Some(match &predicate.condition().0.location().origin {
+    Some(match &predicate.condition().0.root().location().origin {
         filament_semantic_value::location::ExpressionOwner::TypeDeclaration { name } => {
             name.clone()
         }

@@ -13,10 +13,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::model::clause_observation::Observation;
 use crate::model::observation::{OutOfRange, RelationshipExtents};
 use crate::model::population::PopulationBinding;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::observation::Observation;
 use filament_exact::{
     EffectiveId, FieldValue, NodeKey, ObjectReference, PopulationId, UniverseId, Value,
 };

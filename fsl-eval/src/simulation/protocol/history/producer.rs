@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original native productions and their jointly readable ancestor projection.
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_exact::{Charge, ChargePoint, Integer, ObjectReference, Value};
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
-use fsl_semantics::source::ProtocolNodeId;
 use ix_trace_rs::implements;
 
 use super::admission::ProjectionStop;

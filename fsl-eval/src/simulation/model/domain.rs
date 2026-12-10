@@ -4731,7 +4731,7 @@ mod tests {
         assert_eq!(
             collection
                 .slots()
-                .map(|shape| shape.max)
+                .map(|shape| (*shape).max())
                 .collect::<Vec<_>>(),
             [Some(2)]
         );
@@ -4744,7 +4744,7 @@ mod tests {
         )
         .expect("checked source model");
         let owner_type = model
-            .type_key(collection.owner())
+            .type_key(collection.owner().clone())
             .expect("declared owner type");
         let c1 = model
             .object_reference(owner_type, "c1")
@@ -4812,7 +4812,7 @@ mod tests {
         }
         assert!(supplied.nth(2).is_none());
         let ordinary = Domain::of(
-            &ValueType::Reference(collection.owner()),
+            &ValueType::Reference(collection.owner().clone()),
             &references,
             graph.scope().types(),
             &RecordOrders::new(),

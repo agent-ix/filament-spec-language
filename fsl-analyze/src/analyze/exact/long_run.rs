@@ -53,26 +53,29 @@ pub(super) fn run_in_scope(
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
-    let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form else {
+    let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form() else {
         return not_yet(NOT_YET);
     };
-    let delay_weight = matches!(weight, Some(fsl_semantics::check::Weighting::Delay));
+    let delay_weight = matches!(
+        weight,
+        Some(filament_checked::model::probabilistic::Weighting::Delay)
+    );
     let weight = match weight {
-        Some(fsl_semantics::check::Weighting::Reward(name)) => Some(name),
-        Some(fsl_semantics::check::Weighting::Delay) => None,
+        Some(filament_checked::model::probabilistic::Weighting::Reward(name)) => Some(name),
+        Some(filament_checked::model::probabilistic::Weighting::Delay) => None,
         None => None,
     };
     if !matches!(
-        fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity()),
+        fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity()),
         Some(
-            fsl_semantics::check::TemporalProfile::InfiniteTrace
-                | fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+            filament_checked::model::temporal::TemporalProfile::InfiniteTrace
+                | filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         )
     ) {
         return not_yet(NOT_YET);
     }
-    let every = matches!(claim.scheduler, ProbScheduler::Every);
-    if every && weight.is_some() && !claim.fairness.is_empty() {
+    let every = matches!(claim.scheduler(), ProbScheduler::Every);
+    if every && weight.is_some() && !claim.fairness().is_empty() {
         // FR-199 covers weighted MECs; weighted fair MECs have a separate
         // objective and are outside this route.
         return not_yet(NOT_YET);
@@ -118,7 +121,7 @@ pub(super) fn run_in_scope(
     // a timed product; use the scoped retaining builder for this undefined-only
     // pass. An untimed every-scheduler weighted claim is decided below (FR-199).
     let timed_subject =
-        fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject).is_ok();
+        fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()).is_ok();
     if delay_weight || (every && weight.is_some() && timed_subject) {
         return match build_retaining_monitor_in_scope(
             accounting::product(accounting, request),
@@ -542,8 +545,8 @@ pub(super) fn run_in_scope(
 struct EveryScheduler<'a> {
     system: &'a ModelSystem<'a>,
     checker: &'a ProbabilityCheckSubject<'a>,
-    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
-    claims: &'a [fsl_semantics::check::CheckedProbabilisticClaim],
+    claim: fsl_replay::ClaimRef<'a>,
+    claims: &'a [filament_checked::model::probabilistic::CheckedProbabilisticClaim],
     item: &'a fsl_package::ObligationIdentity,
     product: &'a ProbProduct,
     predicate: &'a [bool],
@@ -590,7 +593,7 @@ fn every_scheduler(
     } = request;
     let policy_budget =
         fsl_foundation::budget::Budget::from_settings(limits, *subject.meter, cancel);
-    let ProbForm::LongRunFraction { bound, .. } = &claim.form else {
+    let ProbForm::LongRunFraction { bound, .. } = &claim.form() else {
         return not_yet(NOT_YET);
     };
     let objective = match bound {
@@ -601,14 +604,14 @@ fn every_scheduler(
         UnboundedError::MissingReward => not_yet(NOT_YET),
         other => unbounded_failure(other, limits, subject),
     };
-    let weight = match &claim.form {
+    let weight = match &claim.form() {
         ProbForm::LongRunFraction {
-            weight: Some(fsl_semantics::check::Weighting::Reward(name)),
+            weight: Some(filament_checked::model::probabilistic::Weighting::Reward(name)),
             ..
         } => Some(name.as_str()),
         _ => None,
     };
-    let (values, policy, solution, fair_witness) = if claim.fairness.is_empty() {
+    let (values, policy, solution, fair_witness) = if claim.fairness().is_empty() {
         match crate::exact_probabilistic::decide_long_run_mdp_with_budget_and_meter(
             product,
             predicate,
@@ -760,7 +763,7 @@ fn every_scheduler(
     let Some(policy) = policy else {
         return broken();
     };
-    if !claim.fairness.is_empty() {
+    if !claim.fairness().is_empty() {
         if let Some(fair_witness) = fair_witness.as_ref() {
             return fair_randomized_refutation(
                 system,
@@ -1002,7 +1005,7 @@ fn every_scheduler(
 fn worst_initial_value<'a>(
     product: &crate::exact_probabilistic::ProbProduct,
     values: &'a [crate::exact_probabilistic::ExtRational],
-    bound: &fsl_semantics::check::Bound,
+    bound: &filament_checked::model::probabilistic::Bound,
 ) -> Result<
     Option<(
         crate::exact_probabilistic::ProbStateId,
@@ -1022,10 +1025,10 @@ fn worst_initial_value<'a>(
         return Ok(None);
     }
     let worst = match bound {
-        fsl_semantics::check::Bound::AtLeast(_) => initial_values
+        filament_checked::model::probabilistic::Bound::AtLeast(_) => initial_values
             .iter()
             .min_by(|(_, a), (_, b)| super::compare_ext_rational(a, b)),
-        fsl_semantics::check::Bound::AtMost(_) => initial_values
+        filament_checked::model::probabilistic::Bound::AtMost(_) => initial_values
             .iter()
             .max_by(|(_, a), (_, b)| super::compare_ext_rational(a, b)),
     };
@@ -1037,7 +1040,7 @@ fn worst_initial_value<'a>(
 fn fair_randomized_refutation(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &fsl_package::ObligationIdentity,
     product: &ProbProduct,
     predicate: &[bool],

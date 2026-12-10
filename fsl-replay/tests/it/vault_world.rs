@@ -19,6 +19,8 @@ fn fixture_node(fill: u8) -> NodeKey {
 }
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::ScalarLimits;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::model_subject::ModelSubject;
@@ -26,10 +28,7 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, Popul
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    check_clauses, check_hyper_clauses, CheckedHyper, CheckedHyperClause, CheckedTemporalClause,
-    PackageDeclarations,
-};
+use fsl_semantics::check::{check_clauses, check_hyper_clauses, CheckedHyper, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -536,7 +535,7 @@ impl World {
         let temporal_clause = check_clauses(&assembled)
             .into_iter()
             .next()
-            .map(|checked| checked.expect("the temporal clause checks"));
+            .map(|checked| checked.expect("the temporal clause checks").0);
         let graph = assembled
             .check(
                 mode,
@@ -549,7 +548,7 @@ impl World {
             .into_iter()
             .next()
         {
-            Some(Ok(CheckedHyper::Behaviours(clause))) => *clause,
+            Some(Ok(CheckedHyper::Behaviours(clause))) => clause.0,
             other => panic!("{declaration}: a checked hyper clause, not {other:?}"),
         };
         let mut snapshots = BTreeMap::new();
@@ -740,7 +739,7 @@ impl World {
 #[test]
 fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     use filament_exact::Cancel;
-    use fsl_replay::{ClauseIdentity, HyperIdentity};
+    use fsl_replay::{ClauseIdentity, ClauseHyperIdentity};
 
     let function = "function reference using v(): Reference<V::Vault> pure { V::Vault#\"v\" }";
     let temporal = "temporal Literal using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(reference() = reference()) }";
@@ -766,7 +765,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     )
     .expect("the temporal source identity bypasses unsupported I2 function literals");
 
-    let hyper_identity = HyperIdentity::resolve(
+    let hyper_identity = ClauseHyperIdentity::resolve(
         world.package(),
         &world.packages,
         world.clause(),
@@ -774,7 +773,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
         &Cancel::new(),
         fsl_package::EmitLimits::fixture(),
     )
-    .expect("HyperIdentity::resolve preserves the checked source occurrence");
+    .expect("ClauseHyperIdentity::resolve preserves the checked source occurrence");
 
     // A held read resolves the same identities without being consulted: it
     // is another unit's, which holds no temporal clause and another hyper
@@ -795,7 +794,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
         Ok(temporal_identity)
     );
     assert_eq!(
-        HyperIdentity::resolve_in(world.package(), &read, world.clause()),
+        ClauseHyperIdentity::resolve_in(world.package(), &read, world.clause()),
         Ok(hyper_identity)
     );
 }
@@ -884,6 +883,8 @@ mod tp4 {
 
     use std::collections::{BTreeMap, BTreeSet};
 
+    use filament_checked::model::temporal::CheckedTemporalClause;
+    use filament_checked::model::temporal::TemporalProfile;
     use filament_exact::ValueType;
     use filament_exact::{Cancel, Origin, Role};
     use filament_semantic_value::provenance::OccurrenceKey;
@@ -902,7 +903,6 @@ mod tp4 {
         SmtProofCertificate, SmtProofOutcome, TemporalCertificateCheck, TerminalRecord,
         TerminalValue, WitnessArmResult,
     };
-    use fsl_semantics::check::{CheckedTemporalClause, TemporalProfile};
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -2364,9 +2364,10 @@ mod tp4 {
             .temporal_clause
             .as_ref()
             .expect("the TP-1 clause is checked");
-        let altered = original
-            .clone()
-            .with_profile_after_s3(TemporalProfile::EventPositionFalseExtension);
+        let altered = crate::altered_clause::with_profile(
+            original,
+            TemporalProfile::EventPositionFalseExtension,
+        );
         let rebuilt = fsl_eval::smt::encode_smt_query(
             &world.subject(),
             fsl_eval::smt::SmtItem::Clause(&altered),
@@ -2572,7 +2573,7 @@ mod tp4 {
             let reference = system
                 .bound_reference(object_type.clone(), &instance)
                 .expect("the instance has a reference");
-            let evaluator_clause = self.clause().evaluator_view();
+            let evaluator_clause = self.clause();
             StateContext::clause(
                 &evaluator_clause,
                 identity.occurrence().clone(),
@@ -2584,7 +2585,7 @@ mod tp4 {
         }
 
         pub fn keys(&self) -> BuchiStates {
-            let evaluator_clause = self.clause().evaluator_view();
+            let evaluator_clause = self.clause();
             BuchiStates::clause(&evaluator_clause, &self.context(), SubjectKind::Ordinary)
                 .expect("the TP-4 key context translates")
         }
@@ -2593,7 +2594,7 @@ mod tp4 {
         /// state under the all-true letter, by replaying the engine alone.
         pub fn expected_keys(&self) -> BTreeMap<Vec<u8>, BuchiState> {
             let keys = self.keys();
-            let evaluator_clause = self.clause().evaluator_view();
+            let evaluator_clause = self.clause();
             let mut automaton = translate(
                 &evaluator_clause,
                 ModelCheckLimits::default().max_automaton_states,
@@ -2627,7 +2628,7 @@ mod tp4 {
                 super::fixture_node(0x53),
                 Origin::new(Role::new("temporal"), 1),
             );
-            let evaluator_clause = self.clause().evaluator_view();
+            let evaluator_clause = self.clause();
             let context = StateContext::clause(&evaluator_clause, identity, Vec::new());
             BuchiStates::clause(&evaluator_clause, &context, SubjectKind::Ordinary)
                 .expect("the foreign TP-4 key context builds")

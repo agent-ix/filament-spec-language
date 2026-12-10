@@ -267,7 +267,7 @@ impl<'a> PreparedDiagnosticPoints<'a> {
     pub fn covers_source_body(
         &self,
         graph: &CheckedGraph,
-        body: &fsl_semantics::source::CheckedBody,
+        body: &filament_checked::CheckedBody,
         budget: &DiagnosticBudget,
     ) -> Result<(), DiagnosticFrameError> {
         self.clear_invocation();
@@ -290,7 +290,7 @@ impl<'a> PreparedDiagnosticPoints<'a> {
     pub fn covers_source_node(
         &self,
         graph: &CheckedGraph,
-        node: fsl_semantics::CheckedNode<'_>,
+        node: filament_checked::CheckedNode<'_>,
         budget: &DiagnosticBudget,
     ) -> Result<(), DiagnosticFrameError> {
         self.covers_source_body(graph, node.body(), budget)

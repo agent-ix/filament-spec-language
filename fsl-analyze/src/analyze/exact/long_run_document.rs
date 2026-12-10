@@ -18,7 +18,10 @@ use fsl_replay::{
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
     ProbabilityProductKey, WeightedLongRunProbabilityDocument,
 };
-use fsl_semantics::check::{Bound, CheckedProbabilisticClaim, ProbForm, ProbScheduler};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::long_run_subject::{long_run_subject, LongRunSubject};
@@ -37,7 +40,7 @@ test_support_public!(pub(super),
 #[allow(clippy::too_many_arguments)]
 fn long_run_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     values: Vec<ExactProbabilityValue>,
     components: Vec<LongRunProbabilityComponent>,
@@ -66,7 +69,7 @@ test_support_public!(pub(super),
 #[allow(clippy::too_many_arguments)]
 fn weighted_long_run_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     values: Vec<ExactProbabilityValue>,
     components: Vec<LongRunProbabilityComponent>,
@@ -100,7 +103,7 @@ pub(super) fn optimization(scheduler: &ProbScheduler, bound: &Bound) -> LongRunO
 #[allow(clippy::too_many_arguments)]
 fn document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     values: Vec<ExactProbabilityValue>,
     components: Vec<LongRunProbabilityComponent>,
@@ -116,7 +119,7 @@ fn document(
 > {
     let ProbForm::LongRunFraction {
         bound, predicate, ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
@@ -159,7 +162,7 @@ fn document(
     Ok((
         LongRunProbabilityDocument {
             identity: item.clone(),
-            optimization: optimization(&claim.scheduler, bound),
+            optimization: optimization(&claim.scheduler(), bound),
             fairness,
             predicate_states,
             values,

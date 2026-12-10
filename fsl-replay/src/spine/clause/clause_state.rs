@@ -33,6 +33,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use filament_checked::model::temporal::AggregateWindow;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::temporal::{
@@ -43,7 +47,6 @@ use fsl_eval::temporal::{
 use fsl_foundation::serde_object::Object;
 use fsl_foundation::source::Source;
 use fsl_package::number::ExactRational;
-use fsl_semantics::check::{AggregateWindow, FormulaNode, TemporalClauseNode, TemporalProfile};
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_record_sample, DocumentProvision, DocumentRef, ObservationLimits,
@@ -314,7 +317,7 @@ fn canonical_order(left: &Seen, right: &Seen) -> std::cmp::Ordering {
 #[derive(Clone)]
 pub struct ClauseState<'a> {
     package: &'a fsl_package::CheckedPackage,
-    node: &'a TemporalClauseNode,
+    node: &'a CheckedTemporalClauseNode,
     open: ClauseOpen<'a>,
     reading: Reading,
     seen: Vec<Seen>,
@@ -552,7 +555,7 @@ impl<'a> ClauseState<'a> {
     #[implements("FR-643-AC-10")]
     pub fn open(
         package: &'a fsl_package::CheckedPackage,
-        clause: &'a TemporalClauseNode,
+        clause: &'a CheckedTemporalClauseNode,
         request: &ClauseOpen<'a>,
     ) -> Result<Self, ClauseRefusal> {
         let declared = package
@@ -623,7 +626,7 @@ impl<'a> ClauseState<'a> {
         let per_activation = reads_captures
             && matches!(
                 clause.clause().activation(),
-                fsl_semantics::check::Activation::Each { .. }
+                filament_checked::model::temporal::Activation::Each { .. }
             );
         let reading = match reading {
             Reading::Streamed if reads_captures => Reading::Values,
@@ -635,7 +638,7 @@ impl<'a> ClauseState<'a> {
         let stream = match reading {
             Reading::Streamed | Reading::Subject => {
                 let mut meter = Meter::new(request.limits.accounting);
-                match ClauseStream::open(&clause.clause().evaluator_view(), &mut meter) {
+                match ClauseStream::open(&clause.clause(), &mut meter) {
                     Ok(Ok(stream)) => Some(stream),
                     Ok(Err(StreamStop::NativeConstruction(outcome))) => {
                         return Err(ClauseRefusal::NativeConstruction(
@@ -655,7 +658,7 @@ impl<'a> ClauseState<'a> {
             // position is read.
             Reading::Snapshot if request.kind != ClauseTraceKind::Timestamped => {
                 let mut meter = Meter::new(request.limits.accounting);
-                match ClauseStream::open(&clause.clause().evaluator_view(), &mut meter) {
+                match ClauseStream::open(&clause.clause(), &mut meter) {
                     Ok(Ok(stream)) => Some(stream),
                     Ok(Err(StreamStop::NativeConstruction(outcome))) => {
                         return Err(ClauseRefusal::NativeConstruction(
@@ -818,7 +821,7 @@ impl<'a> ClauseState<'a> {
             .clause()
             .aggregates()
             .values()
-            .filter_map(|aggregate| match &aggregate.window {
+            .filter_map(|aggregate| match &aggregate.window() {
                 AggregateWindow::Positions { upper, .. } => Some(*upper),
                 AggregateWindow::Duration(_) => None,
             })
@@ -1863,14 +1866,14 @@ impl<'a> ClauseState<'a> {
         };
         let mut reach: Option<Rational> = None;
         for aggregate in self.node.clause().aggregates().values() {
-            let AggregateWindow::Duration(window) = &aggregate.window else {
+            let AggregateWindow::Duration(window) = &aggregate.window() else {
                 return Ok(Vec::new());
             };
             if reach
                 .as_ref()
-                .is_none_or(|farthest| window.upper > *farthest)
+                .is_none_or(|farthest| window.upper() > farthest)
             {
-                reach = Some(window.upper.clone());
+                reach = Some(window.upper().clone());
             }
         }
         // An activation still open reads the atoms of every position through its
@@ -2409,7 +2412,7 @@ impl<'a> ClauseState<'a> {
     #[implements("FR-643-AC-4", "FR-820-AC-3")]
     pub fn from_bytes(
         package: &'a fsl_package::CheckedPackage,
-        clause: &'a TemporalClauseNode,
+        clause: &'a CheckedTemporalClauseNode,
         request: &ClauseOpen<'a>,
         bytes: &[u8],
         cancel: &Cancel,
@@ -2620,12 +2623,8 @@ impl<'a> ClauseState<'a> {
             state.stream = match stream_text {
                 "null" => None,
                 carried => Some(
-                    ClauseStream::from_state(
-                        &clause.clause().evaluator_view(),
-                        carried.as_bytes(),
-                        &mut meter,
-                    )
-                    .ok_or_else(mismatch)?,
+                    ClauseStream::from_state(&clause.clause(), carried.as_bytes(), &mut meter)
+                        .ok_or_else(mismatch)?,
                 ),
             };
             if let Some(stream) = state.stream.as_mut() {
@@ -2678,12 +2677,9 @@ impl<'a> ClauseState<'a> {
                 state.evaluated = Some((state.seen.len(), None));
                 return Ok(state);
             }
-            let mut stream = ClauseStream::from_state(
-                &clause.clause().evaluator_view(),
-                stream_text.as_bytes(),
-                &mut meter,
-            )
-            .ok_or_else(mismatch)?;
+            let mut stream =
+                ClauseStream::from_state(&clause.clause(), stream_text.as_bytes(), &mut meter)
+                    .ok_or_else(mismatch)?;
             if let Some(index) = object["stop"].as_u64() {
                 let position = state
                     .seen

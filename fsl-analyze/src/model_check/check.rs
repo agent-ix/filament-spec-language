@@ -72,6 +72,8 @@
 //! the clause reads. A clause with no instance is `Undecided(NoInstance)`
 //! before any state is explored (FR-125).
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use ix_trace_rs::implements;
@@ -87,7 +89,11 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use super::zero_progress::{FairLoop, ZeroProgress, ZeroProgressError};
+use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Incomplete, Meter};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
@@ -136,9 +142,7 @@ use fsl_replay::{
     SymmetryRefusal, TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation,
     UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{
-    Activation, CaptureSite, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile,
-};
+
 use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
@@ -262,7 +266,7 @@ impl<'a> ModelCheckRequest<'a> {
     /// by. `None` on the package route, or when no node holds `clause`.
     pub fn clause_claim(
         subject: &ModelSubject<'_>,
-        clause: &fsl_semantics::check::CheckedTemporalClause,
+        clause: &filament_checked::model::temporal::CheckedTemporalClause,
     ) -> Option<OccurrenceKey> {
         subject
             .simulation
@@ -327,10 +331,10 @@ fn unavailable_protocol_step_read(
         StepReads::Source(reads) => {
             let controls = match input.protocol_definition(protocol)? {
                 fsl_eval::simulation::model::ProtocolDefinition::Source(definition) => definition
-                    .controls
-                    .controls
+                    .controls()
+                    .controls()
                     .iter()
-                    .map(|control| control.node)
+                    .map(|control| control.node())
                     .collect::<BTreeSet<_>>(),
                 fsl_eval::simulation::model::ProtocolDefinition::Package(_) => {
                     return Some(format!("{reads:?}"))
@@ -341,7 +345,7 @@ fn unavailable_protocol_step_read(
                 .graph()
                 .protocols()
                 .iter()
-                .position(|candidate| candidate.name == protocol)?;
+                .position(|candidate| candidate.name() == protocol)?;
             reads
                 .protocols
                 .iter()
@@ -602,12 +606,12 @@ enum Item<'a> {
     /// FR-730's repeat-invariant obligation.
     LoopInvariant {
         /// The checked repeat node.
-        repeat: fsl_semantics::check::ProtocolNodeId,
+        repeat: filament_checked::model::protocol::ProtocolNodeId,
     },
     /// FR-730's repeat-termination obligation.
     LoopTermination {
         /// The checked repeat node.
-        repeat: fsl_semantics::check::ProtocolNodeId,
+        repeat: filament_checked::model::protocol::ProtocolNodeId,
     },
 }
 
@@ -1029,7 +1033,7 @@ pub(super) fn refuse_capture_read(
     let ModelCheckItem::Clause { clause, letters } = item else {
         return Ok(());
     };
-    let declared: Vec<_> = clause.captures().collect();
+    let declared = clause.captures();
     // The first capture, in source order, that a condition reads and that the
     // route cannot key.
     let refused = letters.captured_reads().into_iter().find(|index| {
@@ -3976,7 +3980,7 @@ fn prepare(
             return Err(ModelCheckRefusal::FormNotDecided { form });
         }
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     // Translate once, retaining one work ledger. Rebuilding after `prepare`
     // would give the lane automaton a fresh WorkUnits allowance.
     let lanes = !letters.captured_reads().is_empty() || on_each && letters.step_reads().reads_any();
@@ -5320,7 +5324,7 @@ where
                     };
                     return Err(Finish::violated(
                         CounterexampleKind::LoopProof(fsl_replay::LoopProofCounterexample {
-                            repeat: violation.repeat.0,
+                            repeat: violation.repeat.index(),
                             obligation: target.1,
                             failure,
                         }),

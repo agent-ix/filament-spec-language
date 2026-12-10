@@ -35,11 +35,11 @@ pub(super) fn replay(
             );
         }
     }
-    let long_run_claim = matches!(claim.form, ProbForm::LongRunFraction { .. });
-    let fair_minimum_ranked = !claim.fairness.is_empty()
-        && matches!(claim.scheduler, ProbScheduler::Every)
+    let long_run_claim = matches!(claim.form(), ProbForm::LongRunFraction { .. });
+    let fair_minimum_ranked = !claim.fairness().is_empty()
+        && matches!(claim.scheduler(), ProbScheduler::Every)
         && matches!(
-            claim.form,
+            claim.form(),
             ProbForm::Reach {
                 bound: Bound::AtLeast(_),
                 target: ReachTarget::Eventually(_),
@@ -70,9 +70,9 @@ pub(super) fn replay(
         ));
     }
     if !(long_run_claim
-        || matches!(claim.form, ProbForm::ExpectedReward { .. })
+        || matches!(claim.form(), ProbForm::ExpectedReward { .. })
         || matches!(
-            claim.form,
+            claim.form(),
             ProbForm::Reach {
                 target: ReachTarget::Eventually(_)
                     | ReachTarget::Until(..)
@@ -81,9 +81,9 @@ pub(super) fn replay(
             }
         ))
         && !matches!(
-            claim.form,
+            claim.form(),
             ProbForm::Probability {
-                event: fsl_semantics::check::Event::Formula { .. },
+                event: filament_checked::model::probabilistic::Event::Formula { .. },
                 ..
             }
         )
@@ -92,20 +92,20 @@ pub(super) fn replay(
         return Err(ProbabilityWitnessError::Refused);
     }
     // Only the long-run profile reads a fairness set (FR-412-AC-27).
-    if (!claim.fairness.is_empty()
+    if (!claim.fairness().is_empty()
         && !long_run_claim
         && !matches!(
-            &claim.form,
+            &claim.form(),
             ProbForm::Reach {
                 target: ReachTarget::Eventually(_),
                 ..
             } | ProbForm::Probability {
-                event: fsl_semantics::check::Event::Formula { .. },
+                event: filament_checked::model::probabilistic::Event::Formula { .. },
                 ..
             }
         ))
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject),
+            TimedSystem::for_subject(system, &claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -146,7 +146,7 @@ pub(super) fn replay(
     {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let workload = matches!(claim.scheduler, ProbScheduler::Workload(_));
+    let workload = matches!(claim.scheduler(), ProbScheduler::Workload(_));
     // FR-412-AC-27: a long-run witness over every scheduler whose rows are not
     // a deterministic stationary policy is malformed at `policy`, not refused.
     let policy_malformed = || {
@@ -155,7 +155,7 @@ pub(super) fn replay(
             at: ProbabilityCertificateLocus::Member("policy"),
         })
     };
-    let randomized_long_run = long_run_claim && !workload && !claim.fairness.is_empty();
+    let randomized_long_run = long_run_claim && !workload && !claim.fairness().is_empty();
     let rows = if randomized_long_run {
         Vec::new()
     } else {

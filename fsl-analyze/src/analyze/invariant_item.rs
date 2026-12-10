@@ -11,6 +11,7 @@
 //! replays through `replay_model_trace` naming the invariant as its
 //! `state_clause` target (FR-128).
 
+use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest};
@@ -19,7 +20,6 @@ use fsl_replay::{
     CertificateRequest, ModelCheckItem, QualifiedName, ReplayTargetMembers, RequestTargetWire,
     TemporalCounterexample,
 };
-use fsl_semantics::check::DeclarationFamily;
 use ix_trace_rs::implements;
 
 use super::clause_item::{replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
@@ -45,7 +45,7 @@ pub(super) fn invariant_item<'a>(
     let (package, input) = (analysis.package, &analysis.model);
     let clause = package.graph().state_clauses().iter().find(|clause| {
         clause.is_invariant()
-            && clause.identity() == *claim.node()
+            && clause.identity() == claim.node()
             && clause.claim() == claim.origin()
     })?;
     let name =
@@ -90,7 +90,7 @@ pub(super) fn invariant_item<'a>(
         temporal_clock_selections: &[],
         subject: super::checked_model_subject(&subject(binding))?,
         item: fsl_replay::CheckItem::Invariant {
-            node: clause.node(),
+            node: clause.identity(),
             claim: clause.claim(),
         },
         smt_encoding: form.smt_encoding.unwrap_or_default(),

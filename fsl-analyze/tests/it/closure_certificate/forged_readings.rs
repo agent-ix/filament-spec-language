@@ -108,7 +108,7 @@ fn f4_invariant_named_by_a_weaker_invariant_is_rejected() {
     let forged_item = ModelCheckItem::Invariant {
         clause: InvariantClause {
             name: three.name(),
-            node: two.node(),
+            node: two.identity(),
             claim: two.claim(),
         },
     };

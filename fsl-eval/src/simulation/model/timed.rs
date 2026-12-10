@@ -18,7 +18,7 @@
 //!   time invariant that applies at `s'` holds at `v'`.
 //!
 //! The guards, resets, invariants and urgency are S3's checked
-//! [`TimedModel`] (FR-230). [`TimedSystem::guarded_steps`] and
+//! [`CheckedTimedModel`] (FR-230). [`TimedSystem::guarded_steps`] and
 //! [`TimedSystem::invariants`] give them over clock places, the symbolic
 //! form the zone engine (FR-239) reads; [`TimedSystem::delay`] and
 //! [`TimedSystem::steps`] are the concrete moves replay (FR-237) reads.
@@ -39,10 +39,17 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
-use fsl_semantics::source::{
-    CheckedTimedPredicate, ClockConstraint, ClockId, ElementBinding, ModelTimeSource, PlaceStep,
-    QuantifiedFamily, SlotRef, TimeSourceKind, TimedModel, Urgency,
-};
+use filament_checked::model::temporal::TimeSourceKind;
+use filament_checked::model::timed::CheckedClockConstraint;
+use filament_checked::model::timed::CheckedClockFamily;
+use filament_checked::model::timed::CheckedTimedModel;
+use filament_checked::model::timed::CheckedTimedPredicate;
+use filament_checked::model::timed::CheckedUrgency;
+use filament_checked::model::timed::ClockElementBinding;
+use filament_checked::model::timed::ClockId;
+use filament_checked::model::timed::ClockPlaceStep;
+use filament_checked::model::timed::ClockSlotRef;
+use fsl_semantics::source::ModelTimeSource;
 
 use filament_checked::key::DeclarationKey;
 use fsl_semantics::model::object_environment::PlacePresences;
@@ -353,13 +360,13 @@ pub struct PlaceConstraint {
     bound: Rational,
 }
 
-fn evaluator_clock_op(op: fsl_semantics::source::ClockOp) -> ClockOp {
+fn evaluator_clock_op(op: filament_checked::model::task::ClockOp) -> ClockOp {
     match op {
-        fsl_semantics::source::ClockOp::Less => ClockOp::Less,
-        fsl_semantics::source::ClockOp::LessOrEqual => ClockOp::LessOrEqual,
-        fsl_semantics::source::ClockOp::Equal => ClockOp::Equal,
-        fsl_semantics::source::ClockOp::GreaterOrEqual => ClockOp::GreaterOrEqual,
-        fsl_semantics::source::ClockOp::Greater => ClockOp::Greater,
+        filament_checked::model::task::ClockOp::Less => ClockOp::Less,
+        filament_checked::model::task::ClockOp::LessOrEqual => ClockOp::LessOrEqual,
+        filament_checked::model::task::ClockOp::Equal => ClockOp::Equal,
+        filament_checked::model::task::ClockOp::GreaterOrEqual => ClockOp::GreaterOrEqual,
+        filament_checked::model::task::ClockOp::Greater => ClockOp::Greater,
     }
 }
 
@@ -704,13 +711,13 @@ pub enum TimedSubjectRefusal {
 
 /// The held slots of `constraint`; `None` when one is a family's template
 /// slot, which only [`TimedSystem::placed_at`] reads.
-fn held_slots(constraint: &ClockConstraint) -> Option<Vec<u64>> {
+fn held_slots(constraint: &CheckedClockConstraint) -> Option<Vec<u64>> {
     constraint
         .slots()
         .iter()
         .map(|slot| match slot {
-            SlotRef::Held(slot) => Some(*slot),
-            SlotRef::Family => None,
+            ClockSlotRef::Held(slot) => Some(*slot),
+            ClockSlotRef::Family => None,
         })
         .collect()
 }
@@ -722,17 +729,16 @@ pub const DEFAULT_MAX_CLOCKS: std::num::NonZeroU64 = std::num::NonZeroU64::MIN.s
 /// The potential selector maxima under the timed subject's live-clock bound.
 /// This is the same per-element layout used for concrete clock placements.
 pub(super) fn clock_selector_maxima(
-    timed: &TimedModel,
+    timed: &CheckedTimedModel,
     max_clocks: std::num::NonZeroU64,
 ) -> Result<super::domain::ClockSelectorMaxima, TimedSubjectRefusal> {
-    let mut per_element: std::collections::BTreeMap<(EffectiveId, Vec<PlaceStep>), u64> =
+    let mut per_element: std::collections::BTreeMap<(EffectiveId, Vec<ClockPlaceStep>), u64> =
         std::collections::BTreeMap::new();
     for (_, field) in timed.clock_fields() {
         let path = field.path();
-        let mut open = path
-            .iter()
-            .enumerate()
-            .filter(|(_, step)| matches!(step, PlaceStep::Slot(shape) if shape.max.is_none()));
+        let mut open = path.iter().enumerate().filter(
+            |(_, step)| matches!(step, ClockPlaceStep::Slot(shape) if (*shape).max().is_none()),
+        );
         let Some((at, _)) = open.next() else {
             continue;
         };
@@ -744,12 +750,12 @@ pub(super) fn clock_selector_maxima(
         let below = path[at + 1..]
             .iter()
             .filter_map(|step| match step {
-                PlaceStep::Slot(shape) => Some(shape.min),
-                PlaceStep::Field(_) | PlaceStep::Union(_) => None,
+                ClockPlaceStep::Slot(shape) => Some((*shape).min()),
+                ClockPlaceStep::Field(_) | ClockPlaceStep::Union(_) => None,
             })
             .fold(1_u64, u64::saturating_mul);
         let held = per_element
-            .entry((field.owner(), path[..=at].to_vec()))
+            .entry((field.owner().clone(), path[..=at].to_vec()))
             .or_insert(0);
         *held = held.saturating_add(below);
     }
@@ -758,18 +764,19 @@ pub(super) fn clock_selector_maxima(
         .iter()
         .zip(timed.place_nodes())
         .map(|(field, template)| {
-            let open = field
-                .path()
-                .iter()
-                .position(|step| matches!(step, PlaceStep::Slot(shape) if shape.max.is_none()));
+            let open = field.path().iter().position(
+                |step| matches!(step, ClockPlaceStep::Slot(shape) if (*shape).max().is_none()),
+            );
             let listed = open
-                .and_then(|at| per_element.get(&(field.owner(), field.path()[..=at].to_vec())))
+                .and_then(|at| {
+                    per_element.get(&(field.owner().clone(), field.path()[..=at].to_vec()))
+                })
                 .map_or(0, |held| max_clocks.get() / (*held).max(1));
             (
                 template.clone(),
                 field
                     .slots()
-                    .map(|shape| shape.max.unwrap_or(listed))
+                    .map(|shape| (*shape).max().unwrap_or(listed))
                     .collect(),
             )
         })
@@ -779,7 +786,7 @@ pub(super) fn clock_selector_maxima(
 /// FR-231's timed subject over one model system.
 pub struct TimedSystem<'s, 'a> {
     system: &'s ModelSystem<'a>,
-    model: Option<&'s TimedModel>,
+    model: Option<&'s CheckedTimedModel>,
     source: Option<&'s ModelTimeSource>,
     /// This subject has no concrete clock placements and admits any
     /// nonnegative delay between its discrete steps (FSpec FR-900-AC-5).
@@ -923,7 +930,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// As [`Self::new`].
     pub fn for_subject(
         system: &'s ModelSystem<'a>,
-        subject: &fsl_semantics::source::ModelSubjectRef,
+        subject: &filament_checked::model::probabilistic::ModelSubjectRef,
     ) -> Result<Self, TimedSubjectRefusal> {
         Self::in_package(system, &subject.alias, &subject.package.identity)
     }
@@ -967,7 +974,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let source = input
             .time_sources
             .iter()
-            .find(|source| timed.is_timed_by(source))
+            .find(|source| fsl_semantics::source::timed_by(timed, source))
             .ok_or_else(missing)?;
         for guard in timed.guards() {
             // `self` and the elements the part reads; an operation
@@ -980,8 +987,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .iter()
                     .any(|random| {
                         random.parameter() == name
-                            && random.operation().declaring() == &guard.operation().declaring
-                            && random.operation().name() == guard.operation().declaration.name()
+                            && random.operation().declaring() == guard.operation().declaring()
+                            && random.operation().name() == guard.operation().declaration().name()
                     })
             };
             if guard.parts().iter().any(|part| {
@@ -1049,7 +1056,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 .map(|maximum| usize::try_from(*maximum).unwrap_or(usize::MAX))
                 .collect();
             let slots = slot_vectors(&maxima);
-            for (populations, object) in instances_of(field.owner(), field.name())? {
+            for (populations, object) in instances_of(field.owner().clone(), field.name())? {
                 holders.push(ClockPlace {
                     object: object.clone(),
                     clock,
@@ -1067,10 +1074,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             }
         }
         for invariant in timed.invariants() {
-            instances_of(invariant.context(), invariant.name())?;
+            instances_of(invariant.context().clone(), invariant.name())?;
         }
         for urgency in timed.urgency() {
-            if let Urgency::When { name, context, .. } = urgency {
+            if let CheckedUrgency::When { name, context, .. } = urgency {
                 instances_of(context.clone(), name)?;
             }
         }
@@ -1078,10 +1085,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .urgency()
             .iter()
             .filter_map(|urgency| match urgency {
-                Urgency::Operation { operation, .. } => {
+                CheckedUrgency::Operation { operation, .. } => {
                     declaration_text(operation, filament_canonical::Limits::new(u64::MAX)).ok()
                 }
-                Urgency::When { .. } => None,
+                CheckedUrgency::When { .. } => None,
             })
             .collect();
         let tick = match (&source.source, &source.tick_operation_key) {
@@ -1200,7 +1207,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let through = field
                 .path()
                 .iter()
-                .rposition(|step| matches!(step, PlaceStep::Slot(_) | PlaceStep::Union(_)))
+                .rposition(|step| {
+                    matches!(step, ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_))
+                })
                 .map_or(0, |last| last + 1);
             if through == 0 {
                 // An absent `Option<Clock>` holds no clock.
@@ -1214,7 +1223,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 }
                 continue;
             }
-            let Some(PlaceStep::Field(first)) = field.path().first() else {
+            let Some(ClockPlaceStep::Field(first)) = field.path().first() else {
                 continue;
             };
             let Some(fields) = self.system.fields.get(&stored.type_identity) else {
@@ -1236,19 +1245,19 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     None if field.presence_bit()
                         && !matches!(value, filament_exact::Value::Boolean(true)) => {}
                     None => live = live.saturating_add(1),
-                    Some((PlaceStep::Field(name), rest)) => {
+                    Some((ClockPlaceStep::Field(name), rest)) => {
                         if let Some(next) = typing.component(value, name) {
                             pending.push((next, rest));
                         }
                     }
                     // A union case's clock is live while the value is
                     // that case.
-                    Some((PlaceStep::Union(case), rest)) => {
+                    Some((ClockPlaceStep::Union(case), rest)) => {
                         if is_case(value, case) {
                             pending.push((value, rest));
                         }
                     }
-                    Some((PlaceStep::Slot(_), rest)) => match value {
+                    Some((ClockPlaceStep::Slot(_), rest)) => match value {
                         filament_exact::Value::Collection(collection) => {
                             pending.extend(
                                 collection.elements().iter().map(|element| (element, rest)),
@@ -1309,9 +1318,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             || model.clocks().iter().any(|clock| match clock.path() {
                 // A collection of bare clocks: its slots hold no data, so
                 // they keep their clocks by position.
-                [PlaceStep::Field(_), PlaceStep::Slot(_)] => false,
+                [ClockPlaceStep::Field(_), ClockPlaceStep::Slot(_)] => false,
                 path => path.iter().any(
-                    |step| matches!(step, PlaceStep::Slot(shape) if !shape.ordered || shape.unique),
+                    |step| matches!(step, ClockPlaceStep::Slot(shape) if !shape.ordered() || shape.unique()),
                 ),
             })
     }
@@ -1327,12 +1336,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// For a free-delay source, which has no timed model. Use
     /// [`Self::timed_model`] to check whether one is present.
-    pub fn model(&self) -> &'s TimedModel {
+    pub fn model(&self) -> &'s CheckedTimedModel {
         self.model.expect("free-delay subjects have no timed model")
     }
 
     /// The checked timed model, absent for an explicitly free-delay source.
-    pub fn timed_model(&self) -> Option<&'s TimedModel> {
+    pub fn timed_model(&self) -> Option<&'s CheckedTimedModel> {
         self.model
     }
 
@@ -1414,8 +1423,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .resets()
             .iter()
             .filter(|resets| {
-                resets.operation().declaring == vector.declaring
-                    && resets.operation().declaration.name() == vector.name
+                *resets.operation().declaring() == vector.declaring
+                    && resets.operation().declaration().name() == vector.name
             })
             .collect();
         let set: Vec<ClockId> = clauses
@@ -1471,7 +1480,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                             || field
                                 .path()
                                 .iter()
-                                .any(|step| matches!(step, PlaceStep::Union(_)))
+                                .any(|step| matches!(step, ClockPlaceStep::Union(_)))
                     });
             if !guarded {
                 return true;
@@ -1551,7 +1560,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             else {
                 continue;
             };
-            let [PlaceStep::Field(name), PlaceStep::Slot(_)] = field.path() else {
+            let [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(_)] = field.path() else {
                 continue;
             };
             let Some(filament_exact::Value::Collection(bits)) = holder
@@ -1582,7 +1591,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             };
             let key = if field.presence_bit() {
                 match field.path() {
-                    [PlaceStep::Field(name)] => Some((text_copy(name, policy)?, None)),
+                    [ClockPlaceStep::Field(name)] => Some((text_copy(name, policy)?, None)),
                     _ => None,
                 }
             } else {
@@ -1692,10 +1701,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         object: &ObjectReference,
-        presences: &[(ClockId, ElementBinding, bool)],
+        presences: &[(ClockId, ClockElementBinding, bool)],
     ) -> bool {
         presences.iter().all(|(clock, binding, present)| {
-            let SlotRef::Held(slot) = binding.slot() else {
+            let ClockSlotRef::Held(slot) = binding.slot() else {
                 return false;
             };
             let live = self
@@ -1809,7 +1818,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let mut guarded = false;
         for step in field.path() {
             visit(policy, 1)?;
-            if matches!(step, PlaceStep::Union(_)) {
+            if matches!(step, ClockPlaceStep::Union(_)) {
                 guarded = true;
                 break;
             }
@@ -1824,13 +1833,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let mut through = 0;
         for (at, step) in field.path().iter().enumerate().rev() {
             visit(policy, 1)?;
-            if matches!(step, PlaceStep::Slot(_) | PlaceStep::Union(_)) {
+            if matches!(step, ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_)) {
                 through = at + 1;
                 break;
             }
         }
         let mut steps = field.path()[..through].iter();
-        let Some(PlaceStep::Field(first)) = steps.next() else {
+        let Some(ClockPlaceStep::Field(first)) = steps.next() else {
             return Ok(false);
         };
         let Some(fields) = self.system.fields.get(&stored.type_identity) else {
@@ -1850,11 +1859,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         for step in steps {
             visit(policy, 1)?;
             let next = match step {
-                PlaceStep::Field(name) => typing.component(value, name),
+                ClockPlaceStep::Field(name) => typing.component(value, name),
                 // FR-230: a union case's place is live while the value is
                 // that case.
-                PlaceStep::Union(case) => is_case(value, case).then_some(value),
-                PlaceStep::Slot(_) => match (value, slots.next()) {
+                ClockPlaceStep::Union(case) => is_case(value, case).then_some(value),
+                ClockPlaceStep::Slot(_) => match (value, slots.next()) {
                     (filament_exact::Value::Collection(collection), Some(slot)) => {
                         collection.elements().get(*slot)
                     }
@@ -2251,7 +2260,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let holding = self.applying(
                 state,
                 invariant.alternatives(),
-                invariant.context_ref(),
+                invariant.context(),
                 &|| {
                     Ok(TimedSite::Invariant {
                         name: text_copy(invariant.name(), policy)?,
@@ -2287,7 +2296,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let holding = self.applying(
                 &state.discrete,
                 invariant.alternatives(),
-                invariant.context_ref(),
+                invariant.context(),
                 &|| {
                     Ok(TimedSite::Invariant {
                         name: invariant.name().to_owned(),
@@ -2317,7 +2326,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn applying(
         &self,
         state: &ModelSimState,
-        alternatives: &[fsl_semantics::source::StateAlternative],
+        alternatives: &[filament_checked::model::timed::CheckedClockAlternative],
         context: &EffectiveId,
         site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
         policy: Option<&dyn KeyPolicy>,
@@ -2342,7 +2351,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn holding(
         &self,
         state: &ModelSimState,
-        alternatives: &[fsl_semantics::source::StateAlternative],
+        alternatives: &[filament_checked::model::timed::CheckedClockAlternative],
         context: &EffectiveId,
         site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
         policy: Option<&dyn KeyPolicy>,
@@ -2407,14 +2416,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// `constraints` over `object`'s places live at `state`: a clock place
     /// of the object, and for a constraint whose slots are each
-    /// [`SlotRef::Family`] every live slot place of its clock
+    /// [`ClockSlotRef::Family`] every live slot place of its clock
     /// (FR-230 "Clock constraints on a type"). A place that is not live has
     /// no value to bound.
     #[implements("FR-204-AC-45")]
     fn over(
         &self,
         object: &ObjectReference,
-        constraints: &[ClockConstraint],
+        constraints: &[CheckedClockConstraint],
         state: &ModelSimState,
         policy: Option<&dyn KeyPolicy>,
         mut receive: impl FnMut(PlaceConstraint) -> Result<bool, ExpansionStop>,
@@ -2424,7 +2433,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let mut every_slot = !constraint.slots().is_empty();
             for slot in constraint.slots() {
                 visit(policy, 1)?;
-                if *slot != SlotRef::Family {
+                if *slot != ClockSlotRef::Family {
                     every_slot = false;
                     break;
                 }
@@ -2553,7 +2562,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
         for urgency in self.model.into_iter().flat_map(|model| model.urgency()) {
             visit(policy, 1)?;
-            if let Urgency::When {
+            if let CheckedUrgency::When {
                 name,
                 context,
                 alternatives,
@@ -3115,8 +3124,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let mut guards = Vec::new();
         for guard in self.model.into_iter().flat_map(|model| model.guards()) {
             let operation = guard.operation();
-            if operation.declaring != vector.declaring
-                || operation.declaration.name() != vector.name
+            if *operation.declaring() != vector.declaring
+                || operation.declaration().name() != vector.name
             {
                 continue;
             }
@@ -3134,7 +3143,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 }
                 let data = match (
                     part.data(),
-                    self.elements(state, &vector.receiver, part.elements()),
+                    self.elements(state, &vector.receiver, part.elements(), None),
                 ) {
                     (None, _) => true,
                     (Some(_), None) => false,
@@ -3184,8 +3193,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .resets()
             .iter()
             .filter(|resets| {
-                resets.operation().declaring == vector.declaring
-                    && resets.operation().declaration.name() == vector.name
+                *resets.operation().declaring() == vector.declaring
+                    && resets.operation().declaration().name() == vector.name
             })
             .flat_map(|resets| resets.resets().iter().map(|reset| (resets.clause(), reset)))
         {
@@ -3214,13 +3223,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let Some(place) = self.place_at(&vector.receiver, reset.clock(), &[slot]) else {
                     break;
                 };
-                let binding = ElementBinding::new(
-                    selection.name().to_owned(),
-                    selection.path().to_vec(),
-                    SlotRef::Held(slot),
-                );
-                let Some(elements) =
-                    self.elements(post, &vector.receiver, std::slice::from_ref(&binding))
+                let Some(element) = self.element(post, &vector.receiver, selection.path(), slot)
                 else {
                     continue;
                 };
@@ -3235,7 +3238,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let selected = match selection.predicate() {
                     None => true,
                     Some(predicate) => {
-                        self.about_one(post, predicate, &vector.receiver, elements, || {
+                        self.about_one(post, predicate, &vector.receiver, vec![element], || {
                             TimedSite::Reset {
                                 clause: clause.to_owned(),
                             }
@@ -3452,8 +3455,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 .into_iter()
                 .flat_map(|model| model.resets())
                 .any(|resets| {
-                    resets.operation().declaring == vector.declaring
-                        && resets.operation().declaration.name() == vector.name
+                    *resets.operation().declaring() == vector.declaring
+                        && resets.operation().declaration().name() == vector.name
                         && resets
                             .resets()
                             .iter()
@@ -3465,8 +3468,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 .flat_map(|model| model.clock_parameters())
                 .find(|listed| {
                     listed.position() == *position
-                        && listed.operation().declaring == vector.declaring
-                        && listed.operation().declaration.name() == vector.name
+                        && *listed.operation().declaring() == vector.declaring
+                        && listed.operation().declaration().name() == vector.name
                 });
             let places: Vec<usize> = self
                 .places
@@ -3650,19 +3653,19 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         for step in field.path() {
             writer.begin_object()?;
             match step {
-                PlaceStep::Field(name) => {
+                ClockPlaceStep::Field(name) => {
                     writer.name("name")?;
                     writer.string(name.as_str())?;
                     writer.name("type")?;
                     writer.string("field")?;
                 }
-                PlaceStep::Union(case) => {
+                ClockPlaceStep::Union(case) => {
                     writer.name("case")?;
                     writer.string(case.as_str())?;
                     writer.name("type")?;
                     writer.string("union")?;
                 }
-                PlaceStep::Slot(_) => {
+                ClockPlaceStep::Slot(_) => {
                     writer.name("index")?;
                     if let Some(slot) = slots.next() {
                         // A usize has at most 20 decimal digits on supported
@@ -3706,13 +3709,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         receiver: &ObjectReference,
-        constraints: &[ClockConstraint],
+        constraints: &[CheckedClockConstraint],
         instance: &[(usize, usize)],
     ) -> Result<Option<Vec<PlaceConstraint>>, ExpansionStop> {
-        let (parameters, own): (Vec<&ClockConstraint>, Vec<&ClockConstraint>) = constraints
-            .iter()
-            .partition(|constraint| constraint.parameter().is_some());
-        let own: Vec<ClockConstraint> = own.into_iter().cloned().collect();
+        let (parameters, own): (Vec<&CheckedClockConstraint>, Vec<&CheckedClockConstraint>) =
+            constraints
+                .iter()
+                .partition(|constraint| constraint.parameter().is_some());
+        let own: Vec<CheckedClockConstraint> = own.into_iter().cloned().collect();
         let mut placed = self.placed(state, receiver, &own)?;
         for constraint in parameters {
             let place = instance
@@ -3836,7 +3840,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 continue;
             };
             if place.holds(receiver)
-                && matches!(field.path().first(), Some(PlaceStep::Field(head)) if written.contains(&head.as_str()))
+                && matches!(field.path().first(), Some(ClockPlaceStep::Field(head)) if written.contains(&head.as_str()))
             {
                 continue;
             }
@@ -3872,9 +3876,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let path = field.path();
         let through = path
             .iter()
-            .rposition(|step| matches!(step, PlaceStep::Slot(_)))
+            .rposition(|step| matches!(step, ClockPlaceStep::Slot(_)))
             .map_or(0, |last| last + 1);
-        let Some(PlaceStep::Field(first)) = path.first() else {
+        let Some(ClockPlaceStep::Field(first)) = path.first() else {
             return None;
         };
         let after = place.stored(post)?;
@@ -3900,17 +3904,17 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let mut source = Vec::with_capacity(place.slots.len());
         for step in path.get(1..through)? {
             match step {
-                PlaceStep::Field(name) => {
+                ClockPlaceStep::Field(name) => {
                     post_value = typing.component(post_value, name)?;
                     pre_value = pre_value.and_then(|value| typing.component(value, name));
                 }
-                PlaceStep::Union(case) => {
+                ClockPlaceStep::Union(case) => {
                     if !is_case(post_value, case) {
                         return None;
                     }
                     pre_value = pre_value.filter(|value| is_case(value, case));
                 }
-                PlaceStep::Slot(shape) => {
+                ClockPlaceStep::Slot(shape) => {
                     let slot = *slots.next()?;
                     let Some(pre) = pre_value else {
                         return Some(None);
@@ -3921,7 +3925,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                             filament_exact::Value::Collection(after),
                         ) => {
                             let element = after.elements().get(slot)?;
-                            let from = if shape.ordered && !shape.unique {
+                            let from = if shape.ordered() && !shape.unique() {
                                 (slot < before.elements().len()).then_some(slot)
                             } else {
                                 // One to one, in ascending slot order.
@@ -3971,7 +3975,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn carried_clock(&self, clock: ClockId, to: &str, from: &str) -> Option<ClockId> {
         let model = self.model?;
         let path = model.clock(clock)?.path();
-        let [PlaceStep::Field(head), PlaceStep::Slot(_), below @ ..] = path else {
+        let [ClockPlaceStep::Field(head), ClockPlaceStep::Slot(_), below @ ..] = path else {
             return None;
         };
         if head != to {
@@ -3981,7 +3985,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             return Some(clock);
         }
         model.clock_fields().find_map(|(candidate, field)| {
-            let [PlaceStep::Field(head), PlaceStep::Slot(_), rest @ ..] = field.path() else {
+            let [ClockPlaceStep::Field(head), ClockPlaceStep::Slot(_), rest @ ..] = field.path()
+            else {
                 return None;
             };
             let same = head == from
@@ -3990,8 +3995,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .iter()
                     .zip(below)
                     .all(|(left, right)| match (left, right) {
-                        (PlaceStep::Field(left), PlaceStep::Field(right)) => left == right,
-                        (PlaceStep::Slot(_), PlaceStep::Slot(_)) => true,
+                        (ClockPlaceStep::Field(left), ClockPlaceStep::Field(right)) => {
+                            left == right
+                        }
+                        (ClockPlaceStep::Slot(_), ClockPlaceStep::Slot(_)) => true,
                         _ => false,
                     });
             same.then_some(candidate)
@@ -4011,7 +4018,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         receiver: &ObjectReference,
-        constraints: &[ClockConstraint],
+        constraints: &[CheckedClockConstraint],
     ) -> Result<Vec<PlaceConstraint>, ExpansionStop> {
         constraints
             .iter()
@@ -4054,7 +4061,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         receiver: &ObjectReference,
-        families: &[QuantifiedFamily],
+        families: &[CheckedClockFamily],
         base: Vec<PlaceConstraint>,
         site: &dyn Fn() -> TimedSite,
     ) -> Result<Vec<Vec<PlaceConstraint>>, TimedStop> {
@@ -4067,15 +4074,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let slot = u64::try_from(slot).map_err(|_| stop(BROKEN))?;
                 let mut enabled = Vec::new();
                 for part in family.parts() {
-                    let elements: Vec<ElementBinding> = part
-                        .elements()
-                        .iter()
-                        .map(|binding| at_slot(binding, slot))
-                        .collect();
                     if !self.presences_hold(state, receiver, part.presences().iter().copied()) {
                         continue;
                     }
-                    let data = match (part.data(), self.elements(state, receiver, &elements)) {
+                    let elements = self.elements(state, receiver, part.elements(), Some(slot));
+                    let data = match (part.data(), elements) {
                         (None, _) => true,
                         (Some(_), None) => false,
                         (Some(data), Some(values)) => {
@@ -4122,7 +4125,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         receiver: &ObjectReference,
-        constraints: &[ClockConstraint],
+        constraints: &[CheckedClockConstraint],
         slot: u64,
     ) -> Result<Vec<PlaceConstraint>, ExpansionStop> {
         constraints
@@ -4132,8 +4135,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .slots()
                     .iter()
                     .map(|held| match held {
-                        SlotRef::Family => slot,
-                        SlotRef::Held(held) => *held,
+                        ClockSlotRef::Family => slot,
+                        ClockSlotRef::Held(held) => *held,
                     })
                     .collect();
                 let place = self
@@ -4150,26 +4153,41 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     /// The element each of `elements` names of `object` at `state`: the
-    /// value its collection holds at its slot; `None` when the collection
-    /// does not hold one of the slots.
+    /// value its collection holds at its slot, a family's template slot read
+    /// at `family`; `None` when the collection does not hold one of the
+    /// slots, or a template slot is met with no `family`.
     fn elements(
         &self,
         state: &ModelSimState,
         object: &ObjectReference,
-        elements: &[ElementBinding],
+        elements: &[ClockElementBinding],
+        family: Option<u64>,
     ) -> Option<Vec<filament_exact::Value>> {
         elements
             .iter()
             .map(|element| {
-                self.collection(state, object, element.path())?
-                    .elements()
-                    .get(match element.slot() {
-                        SlotRef::Held(slot) => usize::try_from(slot).ok()?,
-                        SlotRef::Family => return None,
-                    })
-                    .cloned()
+                let slot = match element.slot() {
+                    ClockSlotRef::Held(slot) => slot,
+                    ClockSlotRef::Family => family?,
+                };
+                self.element(state, object, element.path(), slot)
             })
             .collect()
+    }
+
+    /// The value the collection of `object` at `path` holds at `slot` at
+    /// `state`; `None` when it does not hold the slot.
+    fn element(
+        &self,
+        state: &ModelSimState,
+        object: &ObjectReference,
+        path: &[String],
+        slot: u64,
+    ) -> Option<filament_exact::Value> {
+        self.collection(state, object, path)?
+            .elements()
+            .get(usize::try_from(slot).ok()?)
+            .cloned()
     }
 
     /// The collection `object` holds at `state` at the field path `path`:
@@ -4233,12 +4251,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         object: &ObjectReference,
-        via: &[PlaceStep],
+        via: &[ClockPlaceStep],
     ) -> Option<ObjectReference> {
         let model = &self.system.model;
         let mut at = object.clone();
         for step in via {
-            let PlaceStep::Field(name) = step else {
+            let ClockPlaceStep::Field(name) = step else {
                 return None;
             };
             let stored = self.stored(state, &at)?;
@@ -4585,10 +4603,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 /// path steps. This mirrors `fsl-semantics`'s PlacePresence identity.
 #[implements("FR-204-AC-45")]
 fn place_presence_key(
-    path: &[PlaceStep],
+    path: &[ClockPlaceStep],
     policy: Option<&dyn KeyPolicy>,
 ) -> Result<Option<(String, Option<String>)>, ExpansionStop> {
-    let [PlaceStep::Field(field), suffix @ ..] = path else {
+    let [ClockPlaceStep::Field(field), suffix @ ..] = path else {
         return Ok(None);
     };
     if suffix.is_empty() {
@@ -4598,15 +4616,15 @@ fn place_presence_key(
     for step in suffix {
         visit(policy, 1)?;
         match step {
-            PlaceStep::Slot(_) => return Ok(None),
-            PlaceStep::Union(_) => union = true,
+            ClockPlaceStep::Slot(_) => return Ok(None),
+            ClockPlaceStep::Union(_) => union = true,
             _ => (),
         }
     }
     if !union {
         return Ok(None);
     }
-    let case = if let [PlaceStep::Union(case)] = suffix {
+    let case = if let [ClockPlaceStep::Union(case)] = suffix {
         text_copy(case, policy)?
     } else {
         local_admission::formatted(format_args!("@clock-path:{suffix:?}"), policy)?
@@ -4831,7 +4849,7 @@ impl TimedBehaviour {
     pub fn clause_reading(
         &self,
         system: &TimedSystem<'_, '_>,
-        profile: fsl_semantics::source::TemporalProfile,
+        profile: filament_checked::model::temporal::TemporalProfile,
     ) -> Result<BehaviourReading, MoveRefusal> {
         let len = u64::try_from(self.positions.len()).unwrap_or(u64::MAX);
         if profile.is_bounded() {
@@ -4840,7 +4858,7 @@ impl TimedBehaviour {
             ));
         }
         let timed = self.timed_trace(system, true)?;
-        if profile == fsl_semantics::source::TemporalProfile::Timed {
+        if profile == filament_checked::model::temporal::TemporalProfile::Timed {
             return Ok(BehaviourReading::Timed(Box::new(timed)));
         }
         Ok(BehaviourReading::Untimed(
@@ -4931,10 +4949,10 @@ fn is_case(value: &filament_exact::Value, case: &str) -> bool {
 /// `slots` in path order.
 #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
 fn place_step_enc<'s>(
-    step: &PlaceStep,
+    step: &ClockPlaceStep,
     slots: &mut impl Iterator<Item = &'s usize>,
 ) -> super::encode::Enc {
-    let slot = if matches!(step, PlaceStep::Slot(_)) {
+    let slot = if matches!(step, ClockPlaceStep::Slot(_)) {
         slots.next().copied()
     } else {
         None
@@ -4957,19 +4975,6 @@ fn slot_vectors(maxima: &[usize]) -> Vec<Vec<usize>> {
             })
             .collect()
     })
-}
-
-/// `binding` read at `slot` when it names a family's template slot.
-fn at_slot(binding: &ElementBinding, slot: u64) -> ElementBinding {
-    if binding.slot() == SlotRef::Family {
-        ElementBinding::new(
-            binding.name().to_owned(),
-            binding.path().to_vec(),
-            SlotRef::Held(slot),
-        )
-    } else {
-        binding.clone()
-    }
 }
 
 /// Every way to distribute `total` over `parts` counts, in lexicographic

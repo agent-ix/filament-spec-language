@@ -11,7 +11,7 @@ mod production_capture_lane_tests {
         formula: &str,
         control: impl Fn(
             &ModelSubject<'_>,
-            &fsl_semantics::check::CheckedTemporalClause,
+            &filament_checked::model::temporal::CheckedTemporalClause,
             &ClauseLetters<'_, '_>,
             &OccurrenceKey,
         ),
@@ -75,7 +75,7 @@ mod production_capture_lane_tests {
 
     fn run(
         subject: &ModelSubject<'_>,
-        clause: &fsl_semantics::check::CheckedTemporalClause,
+        clause: &filament_checked::model::temporal::CheckedTemporalClause,
         letters: &dyn ModelLetters,
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         check_model(

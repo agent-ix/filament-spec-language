@@ -11,10 +11,10 @@ use fsl_foundation::Span;
 
 use super::refusal;
 use crate::check::profile::protocol_profile;
-use crate::check::profile::TemporalProfile;
 use crate::check::refusal::{AliasKind, ProtocolAnchorCause, SemanticCheckRefusal};
 use crate::check::Scope;
 use crate::value::layer::HeaderLayer;
+use filament_checked::model::temporal::TemporalProfile;
 use fsl_foundation::selection::AuthoredProfileSelection;
 
 /// Whether this checker covers a static node of `kind`: every node kind of
@@ -305,7 +305,7 @@ fn admits_protocol_profile(identity: &str) -> bool {
 }
 
 fn admits_timed_profile(identity: &str) -> bool {
-    TemporalProfile::from_identity(identity)
+    crate::check::temporal_profile_from_identity(identity)
         .is_some_and(|profile| profile != TemporalProfile::InfiniteTrace)
 }
 

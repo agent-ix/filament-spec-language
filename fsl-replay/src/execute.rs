@@ -19,6 +19,8 @@
 //! settles `inconclusive` with its typed cause and is never repaired
 //! ([`crate::ReplayResult`]).
 
+use filament_checked::model::capability::Capability;
+use filament_checked::model::temporal::CheckedInterval;
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
@@ -39,7 +41,6 @@ use fsl_eval::value::{
 };
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{Capability, CheckedInterval};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::environment_stage::{membership_failure_cause, membership_failure_code};
@@ -1121,10 +1122,13 @@ fn replay_observed_temporal(
         payload.kind,
         crate::model_check::counterexample::ObservedTemporalKind::Formula
     ) {
-        let checked_interval = clause
-            .operators()
-            .iter()
-            .find_map(|operator| operator.interval.as_ref());
+        let checked_interval = clause.formula().nodes().iter().find_map(|node| match node {
+            filament_checked::model::temporal::FormulaNode::Unary { interval, .. }
+            | filament_checked::model::temporal::FormulaNode::Binary { interval, .. } => {
+                interval.as_ref()
+            }
+            _ => None,
+        });
         let interval_matches = match (checked_interval, payload.interval) {
             (None, None) => true,
             (Some(CheckedInterval::Steps(interval)), Some(packet)) => *interval == packet,
@@ -1166,7 +1170,7 @@ fn replay_observed_temporal(
         }
         None => TemporalTrace::Finite { len },
     };
-    let evaluator_profile = clause.evaluator_view().profile();
+    let evaluator_profile = clause.profile();
     if matches!(trace, TemporalTrace::Lasso { .. })
         && evaluator_profile != filament_checked::model::temporal::TemporalProfile::InfiniteTrace
     {
@@ -1188,7 +1192,7 @@ fn replay_observed_temporal(
             &snapshots,
             document,
             caller.observation,
-            &clause_node.named_populations(),
+            &fsl_semantics::source::named_populations(clause_node),
         )
         .map_err(ReplayRefusal::Admission)?;
         environments.push(environment);
@@ -1248,7 +1252,9 @@ fn replay_observed_temporal(
             // FR-331-AC-9: an observed packet names an undefined atom only.
             evaluation.undefined.and_then(|first| match first.locus {
                 fsl_eval::temporal::ObservedLocus::Atom(atom) => Some(
-                    fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                        atom.index(),
+                    ),
                 ),
                 fsl_eval::temporal::ObservedLocus::Activation
                 | fsl_eval::temporal::ObservedLocus::Capture(_) => None,
@@ -3586,7 +3592,7 @@ fn function_claim(
     let key = target
         .occurrence_key()
         .ok_or_else(|| fault("function-request-carries-an-occurrence-key"))?;
-    if *key == declaration_occurrence(callable.identity.clone()) {
+    if *key == declaration_occurrence(callable.identity().clone()) {
         return Ok(FunctionClaim::Predicate);
     }
     let graph = declaring.package.graph();
@@ -3651,15 +3657,15 @@ struct Selected {
 /// Shared so the two entries cannot silently drift apart (SR-780 FND-002).
 pub(crate) fn callable_parameter_keys(
     package: &CheckedPackage,
-    callable: &fsl_semantics::check::CallableFunction<'_>,
+    callable: &filament_checked::model::function::CallableFunction<'_>,
 ) -> Result<Vec<NodeKey>, InternalFault> {
     let parameters = package
         .graph()
         .semantic_graph()
-        .node(callable.identity.clone())
+        .node(callable.identity().clone())
         .and_then(|node| node.function_parameters())
         .ok_or_else(|| InternalFault::new("replay", "callable-identity-is-a-function-node"))?;
-    if parameters.len() != callable.parameters.len() {
+    if parameters.len() != callable.parameters().len() {
         return Err(InternalFault::new(
             "replay",
             "function-node-parameters-match-signature",
@@ -3770,7 +3776,13 @@ pub(crate) fn check_envelope_target(
 pub(crate) fn lookup<'a>(
     declaring: Declaring<'a>,
     name: &'a QualifiedName,
-) -> Result<(&'a Identifier, fsl_semantics::check::CallableFunction<'a>), ReplayRefusal> {
+) -> Result<
+    (
+        &'a Identifier,
+        filament_checked::model::function::CallableFunction<'a>,
+    ),
+    ReplayRefusal,
+> {
     let unknown = || ReplayRefusal::UnknownFunction {
         selection: name.clone(),
         package: declaring.library.clone(),
@@ -3808,7 +3820,7 @@ fn select(
 ) -> Result<Selected, ReplayRefusal> {
     let package = declaring.package;
     let (segment, callable) = lookup(declaring, name)?;
-    match (claim, *callable.result == ValueType::Boolean) {
+    match (claim, *callable.result() == ValueType::Boolean) {
         (Claim::Predicate, true) | (Claim::ValueParity, false) | (Claim::Application, _) => {}
         (Claim::Predicate, false) => {
             return Err(ReplayRefusal::NotAPredicate {
@@ -3824,12 +3836,12 @@ fn select(
         }
     }
     let types: Vec<ValueType> = callable
-        .parameters
+        .parameters()
         .iter()
         .map(|(_, value_type)| value_type.clone())
         .collect();
     let parameter_names = callable
-        .parameters
+        .parameters()
         .iter()
         .map(|(name, _)| name.clone())
         .collect();
@@ -3842,7 +3854,7 @@ fn select(
     })?;
     Ok(Selected {
         name,
-        identity: callable.identity,
+        identity: callable.identity().clone(),
         parameters,
         parameter_names,
         types,

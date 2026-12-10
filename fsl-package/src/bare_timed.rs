@@ -3,16 +3,23 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::observation::Observation;
+use filament_checked::model::operation::ClauseOperation;
+use filament_checked::model::state_graph::PackagePredicate;
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::TimeSourceKind;
+use filament_checked::model::timed::CheckedTimedModel as ProviderTimedModel;
+use filament_checked::model::timed::ClockId;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, ValueForm,
 };
 use filament_exact::{Integer, Rational, ValueType};
-use fsl_semantics::check::{
-    CheckedTimedPredicate, ClauseOperation, ClockConstraint, ClockGuard, ClockId, ClockOp,
-    ClockReset, ClockResets, ConvexPart, ModelTimeSource, PackagePredicate, StateAlternative,
-    TimeInvariant, TimeSourceKind, TimedModel,
-};
+use fsl_semantics::check::{package_clause_operation, package_predicate_node, ModelTimeSource};
 use fsl_semantics::model::state::StateModel;
+use fsl_semantics::source::{
+    package_alternative, package_constraint, package_guard, package_invariant, package_part,
+    package_predicate, package_reset, package_resets, PredicateEntry, TimedModelFacts,
+};
 use std::str::FromStr;
 
 use crate::{
@@ -23,7 +30,7 @@ use crate::{
     protocol_view::{group_member, text},
     reader_protocol_projection::BareWalker,
     BarePackage, CheckedConstraintTarget, CheckedResetTarget, CheckedTimeSourceKind,
-    CheckedTimedModel, ClockComparison, ClockPathStep,
+    ClockComparison, ClockPathStep, TimedModelNodes,
 };
 use ix_trace_rs::implements;
 
@@ -120,18 +127,17 @@ impl BarePackage<'_> {
         parameter_types: Vec<ValueType>,
         state_clause_owner: Option<(String, usize)>,
         type_declaration_owner: Option<String>,
-    ) -> Result<CheckedTimedPredicate, BareSelectionFailure> {
+    ) -> Result<PredicateEntry, BareSelectionFailure> {
         if binders.len() != parameter_types.len() {
             return Err(fault("timed-predicate-types-match-binders"));
         }
-        let mut provisional =
-            PackagePredicate::new(expression.clone(), binders.len()).with_binders(binders.clone());
-        if let Some((clause, index)) = &state_clause_owner {
-            provisional = provisional.with_state_clause_owner(clause.clone(), *index);
-        }
-        if let Some(owner) = &type_declaration_owner {
-            provisional = provisional.with_type_declaration_owner(owner.clone());
-        }
+        let provisional = package_predicate_node(
+            expression.clone(),
+            binders.len(),
+            binders.clone(),
+            state_clause_owner.clone(),
+            type_declaration_owner.clone(),
+        );
         let projected = self.project_timed_predicate(&provisional)?;
         let mut parameters = Vec::with_capacity(binders.len());
         let mut runtime_binders = Vec::with_capacity(binders.len());
@@ -159,17 +165,14 @@ impl BarePackage<'_> {
             .and_then(|binder| projected.projection().local_slot(binder))
             .is_some_and(|slot| projected.projection().reads_local(slot));
         let runtime_slots = runtime_binders.len();
-        let mut package =
-            PackagePredicate::new(expression, runtime_slots).with_binders(runtime_binders);
-        if let Some((clause, index)) = state_clause_owner {
-            package = package.with_state_clause_owner(clause, index);
-        }
-        if let Some(owner) = type_declaration_owner {
-            package = package.with_type_declaration_owner(owner);
-        }
-        Ok(CheckedTimedPredicate::from_package(
-            parameters, package, reads_self,
-        ))
+        let package = package_predicate_node(
+            expression,
+            runtime_slots,
+            runtime_binders,
+            state_clause_owner,
+            type_declaration_owner,
+        );
+        Ok(package_predicate(parameters, package, reads_self))
     }
 
     /// Read every timed node into dense delay tables. Only a source-owned
@@ -181,7 +184,13 @@ impl BarePackage<'_> {
     pub fn direct_dense_tables(
         &self,
         state: &StateModel,
-    ) -> Result<(Vec<TimedModel>, Vec<ModelTimeSource>), BareTimedModelFailure> {
+    ) -> Result<
+        (
+            Vec<(ProviderTimedModel, TimedModelFacts)>,
+            Vec<ModelTimeSource>,
+        ),
+        BareTimedModelFailure,
+    > {
         let timed = self
             .package()
             .resolved_graph()
@@ -195,7 +204,7 @@ impl BarePackage<'_> {
             return Ok((Vec::new(), Vec::new()));
         };
         let failure = || BareTimedModelFailure::Unread(first.node_id.clone());
-        let roots = CheckedTimedModel::from_admitted(self.package()).map_err(|_| failure())?;
+        let roots = TimedModelNodes::from_admitted(self.package()).map_err(|_| failure())?;
         let declarations = self.clock_declarations().map_err(|_| failure())?;
         let state_clauses = self.state_clause_declarations().map_err(|_| failure())?;
         let operation_table = state
@@ -284,11 +293,11 @@ impl BarePackage<'_> {
             for clock in model.clocks() {
                 let template = declarations
                     .source()
-                    .clock_template(clock)
+                    .clock_template_rows(clock.path(), clock.resolved_path())
                     .map_err(|_| bad())?;
                 let origin = declarations
                     .source()
-                    .clock_origin(clock)
+                    .clock_origin_rows(clock.path(), clock.resolved_path())
                     .map_err(|_| bad())?;
                 let mut matching = Vec::new();
                 for place in &root.clock_places {
@@ -344,7 +353,7 @@ impl BarePackage<'_> {
                     ClockComparison::Gt => ClockOp::Greater,
                 };
                 let bound = package_rational(&checked.bound).ok_or_else(bad)?;
-                Ok(ClockConstraint::from_package_parts(
+                Ok(package_constraint(
                     clock,
                     Vec::new(),
                     Vec::new(),
@@ -356,7 +365,7 @@ impl BarePackage<'_> {
                 ))
             };
             let operation = |anchor: &CheckedNodeId,
-                             observation: fsl_semantics::model::clause_observation::Observation|
+                             observation: Observation|
              -> Result<
                 (
                     ClauseOperation,
@@ -381,19 +390,15 @@ impl BarePackage<'_> {
                 let [(index, clause)] = matching.as_slice() else {
                     if matching.len() > 1 {
                         return Err(match observation {
-                            fsl_semantics::model::clause_observation::Observation::Pre => {
-                                BareTimedModelFailure::MultiplePreconditions {
-                                    node: anchor.clone(),
-                                    count: matching.len(),
-                                }
-                            }
-                            fsl_semantics::model::clause_observation::Observation::Post => {
-                                BareTimedModelFailure::MultiplePostconditions {
-                                    node: anchor.clone(),
-                                    count: matching.len(),
-                                }
-                            }
-                            fsl_semantics::model::clause_observation::Observation::Current => {
+                            Observation::Pre => BareTimedModelFailure::MultiplePreconditions {
+                                node: anchor.clone(),
+                                count: matching.len(),
+                            },
+                            Observation::Post => BareTimedModelFailure::MultiplePostconditions {
+                                node: anchor.clone(),
+                                count: matching.len(),
+                            },
+                            Observation::Current => {
                                 BareTimedModelFailure::Unread(root.metadata.node_id.clone())
                             }
                         });
@@ -407,10 +412,7 @@ impl BarePackage<'_> {
                     .cloned()
                     .ok_or_else(bad)?;
                 Ok((
-                    ClauseOperation {
-                        declaring: frame.declaring,
-                        declaration,
-                    },
+                    package_clause_operation(frame.declaring, declaration),
                     *index,
                     clause.name.clone(),
                     clause.context.clone(),
@@ -422,10 +424,8 @@ impl BarePackage<'_> {
                 if guard.point_anchor.is_some() {
                     return Err(bad());
                 }
-                let (operation, index, clause, context, clause_node) = operation(
-                    &guard.operation,
-                    fsl_semantics::model::clause_observation::Observation::Pre,
-                )?;
+                let (operation, index, clause, context, clause_node) =
+                    operation(&guard.operation, Observation::Pre)?;
                 let mut parts = Vec::with_capacity(guard.parts.len());
                 for part in &guard.parts {
                     if !part.binders.is_empty() || part.quantifier.is_some() {
@@ -522,7 +522,7 @@ impl BarePackage<'_> {
                         .iter()
                         .map(constraint)
                         .collect::<Result<Vec<_>, _>>()?;
-                    let part = ConvexPart::from_parts(
+                    let part = package_part(
                         Some(data),
                         Vec::new(),
                         Vec::new(),
@@ -530,13 +530,12 @@ impl BarePackage<'_> {
                         Vec::new(),
                         false,
                         clocks,
-                        Vec::new(),
                     )
                     .ok_or_else(bad)?;
                     parts.push(part);
                 }
                 guards.push(
-                    ClockGuard::from_package_parts(
+                    package_guard(
                         clause,
                         operation,
                         parts,
@@ -553,10 +552,8 @@ impl BarePackage<'_> {
                 if reset.point_anchor.is_some() {
                     return Err(bad());
                 }
-                let (operation, index, clause, context, _clause_node) = operation(
-                    &reset.operation,
-                    fsl_semantics::model::clause_observation::Observation::Post,
-                )?;
+                let (operation, index, clause, context, _clause_node) =
+                    operation(&reset.operation, Observation::Post)?;
                 let CheckedResetTarget::Place { place, slots, .. } = &reset.target else {
                     return Err(bad());
                 };
@@ -566,20 +563,12 @@ impl BarePackage<'_> {
                 let clock = *place_clocks.get(place).ok_or_else(bad)?;
                 let value = package_rational(&reset.value).ok_or_else(bad)?;
                 let reset_origin = self.node_key(&reset.metadata.node_id).ok_or_else(bad)?;
-                let reset = ClockReset::from_package_parts(
-                    clock,
-                    value,
-                    reset_origin.clone(),
-                    None,
-                    None,
-                    Vec::new(),
-                );
+                let reset = package_reset(clock, value, reset_origin.clone(), None, Vec::new());
                 resets.push(
-                    ClockResets::from_package_parts(
+                    package_resets(
                         clause,
                         operation,
                         vec![reset],
-                        Vec::new(),
                         Vec::new(),
                         Vec::new(),
                         Vec::new(),
@@ -682,9 +671,9 @@ impl BarePackage<'_> {
                     .iter()
                     .map(constraint)
                     .collect::<Result<Vec<_>, _>>()?;
-                let alternative = StateAlternative::from_parts(Vec::new(), data);
+                let alternative = package_alternative(Vec::new(), data);
                 invariants.push(
-                    TimeInvariant::from_package_parts(
+                    package_invariant(
                         context,
                         vec![alternative],
                         bounds,
@@ -725,8 +714,22 @@ impl BarePackage<'_> {
             let model = model.with_package_places(places).ok_or_else(bad)?;
             models.push(
                 model
-                    .with_package_clauses(guards, resets, invariants)
-                    .ok_or_else(bad)?,
+                    .with_package_clauses(
+                        guards
+                            .into_iter()
+                            .map(|entry| (entry.guard, entry.facts))
+                            .collect(),
+                        resets
+                            .into_iter()
+                            .map(|entry| (entry.resets, entry.facts))
+                            .collect(),
+                        invariants
+                            .into_iter()
+                            .map(|entry| (entry.invariant, entry.facts))
+                            .collect(),
+                    )
+                    .ok_or_else(bad)?
+                    .publish(),
             );
             sources.push(source);
         }

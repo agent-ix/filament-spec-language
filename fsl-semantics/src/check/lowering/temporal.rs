@@ -35,19 +35,26 @@ use ix_trace_rs::implements;
 use super::use_capture::{CapturedLeaf, FormulaPart};
 use super::{fault, require_admitted, Binder, Binders, Lowering};
 use crate::check::family::OccurrenceRole;
-use crate::check::ir::CheckedNode;
 use crate::check::node_key::{
     Binding, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MemberTerm,
     NodeTag, Operation, OperationLaw, Operator,
 };
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::check::temporal_clause::condition::{family, Family, TypedCondition, TypedConditions};
-use crate::check::temporal_clause::{
-    AggregateKind, AggregateWindow, BinaryTemporal, CheckedAggregate, CheckedFairnessMember,
-    CheckedFormula, CheckedInterval, CheckedTemporalClause, DurationWindow, FormulaNode,
-    FormulaNodeId, TimeNominalOrigin, UnaryTemporal,
+use crate::check::source_facts::TemporalClauseFacts;
+use crate::check::temporal_clause::{CheckedFairnessMember, TimeNominalNode, TimeNominalOrigin};
+use filament_checked::model::protocol::CheckedProtocolTarget;
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::{
+    AggregateWindow, CheckedAggregate, CheckedFormula, CheckedTemporalClause, FormulaNode,
+    UnaryTemporal,
 };
 use crate::value::member::{FairnessTarget, Member, TimedMember};
+use filament_checked::model::temporal::AggregateKind;
+use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::CheckedNode;
 
 type CapturedAggregate = (MemberTerm, Vec<(FormulaPart, Option<usize>)>);
 
@@ -143,6 +150,8 @@ pub(crate) struct TemporalClauseInput<'a> {
     pub(crate) index: usize,
     /// The checked clause.
     pub(crate) clause: &'a CheckedTemporalClause,
+    /// What the checker keeps beside the clause.
+    pub(crate) facts: &'a TemporalClauseFacts,
     /// Each `holds` atom's typed condition, by its formula node's index, and
     /// the activation's typed guard.
     pub(crate) conditions: &'a TypedConditions,
@@ -170,6 +179,8 @@ fn condition(typed: &TypedCondition) -> FormulaCondition<'_> {
 pub(super) struct FormulaAggregate<'c> {
     /// The checked term: kind, window, `min_count` and comparison.
     pub(super) term: &'c CheckedAggregate,
+    /// The nominal nodes of a `duration` window's unit, its closure.
+    pub(super) nominal_nodes: &'c [TimeNominalNode],
     /// The `of` value expression.
     pub(super) value: Option<FormulaCondition<'c>>,
     /// The `where holds(...)` filter.
@@ -271,6 +282,7 @@ impl Lowering<'_> {
         input: &TemporalClauseInput<'_>,
     ) -> Result<LoweredTemporalClause, SemanticCheckRefusal> {
         let clause = input.clause;
+        let facts = input.facts;
         let at = |site| temporal_location(input.index, site);
         let claim = at(TemporalSite::Claim);
         let boolean = self.type_node(&ValueType::Boolean, &claim)?;
@@ -310,7 +322,7 @@ impl Lowering<'_> {
         let first_capture = scope.len();
         let mut capture_terms = Vec::with_capacity(clause.captures().len());
         let mut use_roots = Vec::new();
-        for (index, (name, declared)) in clause.captures().enumerate() {
+        for (index, (name, declared)) in clause.captures().iter().enumerate() {
             let at_name = at(TemporalSite::Capture(index));
             let initializer = input
                 .conditions
@@ -365,6 +377,7 @@ impl Lowering<'_> {
                 *index,
                 FormulaAggregate {
                     term,
+                    nominal_nodes: input.facts.window_nominal_nodes(*index),
                     value: typed.value.as_ref().map(condition),
                     filter: typed.filter.as_ref().map(condition),
                     predicate: typed.predicate.as_ref().map(condition),
@@ -380,12 +393,12 @@ impl Lowering<'_> {
                 aggregates: &aggregates,
                 root_site: &claim,
                 tick_intervals: clause.profile()
-                    == crate::check::TemporalProfile::TimestampedEventFiniteWindow,
+                    == filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow,
                 interval_site: Some(&|node| {
                     temporal_location(input.index, TemporalSite::Interval(node))
                 }),
                 written_interval: Some(&|node| {
-                    clause
+                    facts
                         .operators()
                         .iter()
                         .any(|operator| operator.node.index() == node && operator.written_interval)
@@ -395,22 +408,22 @@ impl Lowering<'_> {
             &scope,
         )?;
 
-        if clause.fairness().len() != clause.fairness_sources().len()
-            || clause.fairness_order().len()
-                != clause.fairness().len() + clause.protocol_fairness().count()
+        if clause.fairness().len() != facts.fairness_sources().len()
+            || facts.fairness_order().len()
+                != clause.fairness().len() + clause.protocol_fairness().len()
         {
             return Err(stage_fault(&claim, "fairness-member-has-a-source"));
         }
         let mut fairness = Vec::with_capacity(clause.fairness().len());
-        let protocol_fairness: Vec<_> = clause.protocol_fairness().collect();
-        for member in clause.fairness_order() {
+        let protocol_fairness = clause.protocol_fairness();
+        for member in facts.fairness_order() {
             let (kind, granularity, target, source) = match *member {
                 CheckedFairnessMember::Operation(index) => {
                     let constraint = clause
                         .fairness()
                         .get(index)
                         .ok_or_else(|| stage_fault(&claim, "operation-fairness-index-valid"))?;
-                    let source = *clause
+                    let source = *facts
                         .fairness_sources()
                         .get(index)
                         .ok_or_else(|| stage_fault(&claim, "operation-fairness-source-valid"))?;
@@ -427,30 +440,30 @@ impl Lowering<'_> {
                     )
                 }
                 CheckedFairnessMember::Protocol { member, source } => {
-                    let (constraint, _span) = protocol_fairness
+                    let constraint = protocol_fairness
                         .get(member)
                         .ok_or_else(|| stage_fault(&claim, "protocol-fairness-index-valid"))?;
                     let location = at(TemporalSite::Fairness(source));
                     let members =
                         self.protocol_members
-                            .get(&constraint.protocol)
+                            .get(constraint.protocol())
                             .ok_or_else(|| {
                                 stage_fault(&location, "protocol-fairness-target-lowered")
                             })?;
-                    let target = match &constraint.target {
-                crate::check::temporal_clause::CheckedProtocolTarget::Root => {
+                    let target = match constraint.target() {
+                CheckedProtocolTarget::Root => {
                     FairnessTarget::ProtocolRoot {
                             node: members.clause.clone(),
                     }
                 }
-                crate::check::temporal_clause::CheckedProtocolTarget::AttemptNode { node } => {
+                CheckedProtocolTarget::AttemptNode { node } => {
                     FairnessTarget::AttemptNode {
                         node: members.nodes.get(node).cloned().ok_or_else(|| {
                             stage_fault(&location, "attempt-fairness-node-emitted")
                         }).and_then(|node| require_admitted(node, &location))?,
                     }
                 }
-                crate::check::temporal_clause::CheckedProtocolTarget::Branch {
+                CheckedProtocolTarget::Branch {
                     parallel,
                     branch,
                 } => {
@@ -462,7 +475,7 @@ impl Lowering<'_> {
                             .map_err(|_| stage_fault(&location, "branch-fairness-label-valid"))?,
                     }
                 }
-                crate::check::temporal_clause::CheckedProtocolTarget::CompensationTemplate {
+                CheckedProtocolTarget::CompensationTemplate {
                     index,
                 } => FairnessTarget::CompensationTemplate {
                     node: members.compensations.get(index).cloned().ok_or_else(|| {
@@ -470,7 +483,7 @@ impl Lowering<'_> {
                     })?,
                 },
                     };
-                    (constraint.kind, constraint.granularity, target, source)
+                    (constraint.kind(), constraint.granularity(), target, source)
                 }
             };
             let location = at(TemporalSite::Fairness(source));
@@ -480,7 +493,7 @@ impl Lowering<'_> {
 
         let law = OperationLaw {
             role: LawRole::TemporalProfile,
-            definition: clause.profile().definition(),
+            definition: crate::check::temporal_profile_definition(clause.profile()),
         };
         let mut activation = Vec::new();
         match trigger {
@@ -723,8 +736,11 @@ impl Lowering<'_> {
     ) -> Result<CapturedAggregate, SemanticCheckRefusal> {
         let term = aggregate.term;
         let mut parts = Vec::new();
-        let mut members = vec![("kind", self.text_literal(term.kind.spelling(), location)?)];
-        if let AggregateKind::Quantile(level) = &term.kind {
+        let mut members = vec![(
+            "kind",
+            self.text_literal(crate::check::aggregate_spelling(term.kind()), location)?,
+        )];
+        if let AggregateKind::Quantile(level) = term.kind() {
             members.push(("q", self.rational_literal(level, location)?));
         }
         if let Some(predicate) = &aggregate.predicate {
@@ -742,19 +758,15 @@ impl Lowering<'_> {
             parts.push((FormulaPart::Filter, value.edge));
             members.push(("filter", value.term));
         }
-        let (window_kind, lower, upper) = match &term.window {
+        let (window_kind, lower, upper) = match term.window() {
             AggregateWindow::Positions { lower, upper } => (
                 "positions",
                 self.integer_literal(Integer::from(*lower), location)?,
                 self.integer_literal(Integer::from(*upper), location)?,
             ),
             AggregateWindow::Duration(window) => {
-                let DurationWindow {
-                    lower,
-                    upper,
-                    unit,
-                    nominal_nodes,
-                } = &**window;
+                let (lower, upper, unit) = (window.lower(), window.upper(), window.unit());
+                let nominal_nodes = aggregate.nominal_nodes;
                 // A source unit is a node of the unit graph lowering holds;
                 // a model-owned unit and its closure are written by the
                 // emitter (FR-322 "Model-owned members").
@@ -776,11 +788,11 @@ impl Lowering<'_> {
         members.push(("upper", upper));
         members.push((
             "min_count",
-            self.integer_literal(Integer::from(term.min_count), location)?,
+            self.integer_literal(Integer::from(term.min_count()), location)?,
         ));
         members.push((
             "comparison",
-            self.text_literal(comparison_spelling(term.comparison), location)?,
+            self.text_literal(comparison_spelling(term.comparison()), location)?,
         ));
         let threshold = match self.threshold_literal(aggregate, location)? {
             Some(literal) => CapturedLeaf::atomic(literal),
@@ -813,7 +825,7 @@ impl Lowering<'_> {
         let NodeKind::Literal(CheckedLiteral(literal)) = root.kind() else {
             return Ok(None);
         };
-        let rational = match &aggregate.term.kind {
+        let rational = match aggregate.term.kind() {
             AggregateKind::Count => false,
             AggregateKind::Fraction => true,
             AggregateKind::Sum
@@ -868,13 +880,13 @@ impl Lowering<'_> {
 }
 
 /// An aggregate comparison's FR-337-AC-15 wire spelling.
-const fn comparison_spelling(comparison: fsl_forms::AggregateComparison) -> &'static str {
+const fn comparison_spelling(comparison: ClockOp) -> &'static str {
     match comparison {
-        fsl_forms::AggregateComparison::Less => "<",
-        fsl_forms::AggregateComparison::LessEqual => "<=",
-        fsl_forms::AggregateComparison::Equal => "=",
-        fsl_forms::AggregateComparison::GreaterEqual => ">=",
-        fsl_forms::AggregateComparison::Greater => ">",
+        ClockOp::Less => "<",
+        ClockOp::LessOrEqual => "<=",
+        ClockOp::Equal => "=",
+        ClockOp::GreaterOrEqual => ">=",
+        ClockOp::Greater => ">",
     }
 }
 

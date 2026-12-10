@@ -2120,11 +2120,11 @@ fn a_timed_subject_issues_no_proof_in_the_cyclic_state_predicate_profiles() {
         );
         let world = crate::timed_world::world(&document, profiles, &body);
         let system = world.system();
-        let model = world.package.graph().probabilistic_model();
-        let item = claim_identity(model.claim("V").unwrap()).unwrap();
+        let graph = world.package.graph();
+        let item = claim_identity(crate::claims::claim_ref(graph, "V")).unwrap();
         let result = fsl_analyze::analyze::probability_proof_document(
             &system,
-            model.claim("V").unwrap(),
+            crate::claims::claim_ref(graph, "V"),
             &item,
             &fsl_replay::ExactProbabilityCertificate { values: Vec::new() },
             limits(),

@@ -12,11 +12,13 @@
 //! FR-331 request item ([`ClaimItem::request_item_wire`]) so it can be
 //! requested again exactly.
 
+use fsl_semantics::check::{capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroU64};
 
 use crate::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -32,7 +34,6 @@ use fsl_replay::{
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
-use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -1499,12 +1500,12 @@ impl ItemSelection {
             || (self.premises.is_some() && !protocol_analysis)
             || (self.assessed_root.is_some()
                 && !protocol_analysis
-                && !(self.kind.as_deref() == Some(Capability::GlobalConformance.to_wire())
+                && !(self.kind.as_deref() == Some(capability_wire(Capability::GlobalConformance))
                     && self.recording.is_some()))
             || (self.trace.is_some()
-                && self.kind.as_deref() != Some(Capability::FiniteReplay.to_wire()))
+                && self.kind.as_deref() != Some(capability_wire(Capability::FiniteReplay)))
             || (self.recording.is_some()
-                && self.kind.as_deref() != Some(Capability::GlobalConformance.to_wire()))
+                && self.kind.as_deref() != Some(capability_wire(Capability::GlobalConformance)))
             || self.simulation.is_some()
             // An option is sent only to the backend the item names (FR-967),
             // unless the item's candidates negotiate it (FR-243).
@@ -1525,7 +1526,7 @@ impl ItemSelection {
                     || temporal.limits.is_some_and(|limits| {
                         limits.sets_recording_compensation_limits()
                             && (self.kind.as_deref()
-                                != Some(Capability::GlobalConformance.to_wire())
+                                != Some(capability_wire(Capability::GlobalConformance))
                                 || self.recording.is_none())
                     })
                     // EN-6's task-product search reads `max_task_product_work`
@@ -1533,7 +1534,7 @@ impl ItemSelection {
                     || (self
                         .kind
                         .as_deref()
-                        .is_some_and(|kind| kind != Capability::Schedulability.to_wire())
+                        .is_some_and(|kind| kind != capability_wire(Capability::Schedulability))
                         && temporal
                             .limits
                             .is_some_and(|limits| {
@@ -1865,13 +1866,13 @@ fn unknown_claim(index: RequestIndex, name: &str) -> ResolvedItem {
 fn sampling_refusal(
     index: RequestIndex,
     name: &str,
-    claim: &fsl_semantics::check::CheckedStateGraphClaim,
+    claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
     temporal: &TemporalSelection,
 ) -> Option<ResolvedItem> {
     let member = if temporal.witness_samples.is_some()
         && !matches!(
-            claim.form(),
-            fsl_semantics::check::StateGraphForm::Possible { .. }
+            claim.form().view(),
+            filament_checked::model::state_graph::StateGraphFormView::Possible { .. }
         ) {
         "temporal.witness_samples"
     } else if temporal.seed.is_some() && temporal.seed_count().is_none() {
@@ -1908,7 +1909,7 @@ fn inapplicable_kind(
     index: RequestIndex,
     name: Option<&str>,
     kind: Capability,
-    family: Option<fsl_semantics::check::DeclarationFamily>,
+    family: Option<filament_checked::model::capability::DeclarationFamily>,
 ) -> ResolvedItem {
     let diagnostic = DispositionDiagnostic {
         code: CatalogCode::new("invalid_capability", "inapplicable-kind"),
@@ -1971,14 +1972,14 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
     names.extend(graph.hyper_clauses().iter().filter_map(|clause| {
         Some((
             clause.name().to_owned(),
-            clause.assembled_occurrence()?.node().clone(),
+            clause.occurrence()?.node().clone(),
         ))
     }));
     names.extend(
         graph
             .temporal_clauses()
             .iter()
-            .map(|clause| (clause.clause().name().to_owned(), clause.identity())),
+            .map(|clause| (clause.clause().name().to_owned(), clause.identity().clone())),
     );
     // FR-750: a checked hybrid claim is a claim by its declared name.
     names.extend(
@@ -1994,7 +1995,7 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
             .state_clauses()
             .iter()
             .filter(|clause| clause.is_invariant() || clause.operation().is_some())
-            .map(|clause| (clause.name().to_owned(), clause.identity())),
+            .map(|clause| (clause.name().to_owned(), clause.identity().clone())),
     );
     names.extend(
         graph
@@ -2012,7 +2013,10 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
             .probabilistic_model()
             .claims()
             .iter()
-            .filter_map(|claim| Some((claim.name.clone(), claim.occurrence()?.node().clone()))),
+            .zip(graph.probabilistic_facts().claims())
+            .filter_map(|(claim, facts)| {
+                Some((claim.name().to_owned(), facts.occurrence()?.node().clone()))
+            }),
     );
     // FR-1044: a component composition is named by its declared name.
     names.extend(
@@ -2023,12 +2027,18 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
     );
     // FR-630: a refinement is named by its declared name and keyed at the
     // node of its requirement record (FR-144).
-    names.extend(graph.refinements().iter().filter_map(|refinement| {
-        Some((
-            refinement.name().to_owned(),
-            refinement.requirement_occurrence()?.node().clone(),
-        ))
-    }));
+    names.extend(
+        graph
+            .refinements()
+            .iter()
+            .zip(graph.refinement_facts())
+            .filter_map(|(refinement, facts)| {
+                Some((
+                    refinement.name().to_owned(),
+                    facts.requirement_occurrence()?.node().clone(),
+                ))
+            }),
+    );
     names
 }
 
@@ -2077,12 +2087,12 @@ fn claim_occurrence(
 ) -> Option<OccurrenceKey> {
     let graph = package.graph();
     if let Some(clause) = graph.state_clauses().iter().find(|clause| {
-        clause.identity() == *node
+        clause.identity() == node
             && clause.operation().is_some()
             && name.is_none_or(|name| clause.name() == name)
     }) {
         return Some(OccurrenceKey::new(
-            clause.identity(),
+            clause.identity().clone(),
             clause.claim().clone(),
         ));
     }
@@ -2092,7 +2102,7 @@ fn claim_occurrence(
     if let Some(occurrence) = graph
         .hyper_clauses()
         .iter()
-        .filter_map(|clause| clause.assembled_occurrence())
+        .filter_map(|clause| clause.occurrence())
         .find(|occurrence| occurrence.node() == node)
     {
         return Some(occurrence.clone());
@@ -2100,10 +2110,10 @@ fn claim_occurrence(
     if let Some(clause) = graph
         .temporal_clauses()
         .iter()
-        .find(|clause| clause.identity() == *node)
+        .find(|clause| clause.identity() == node)
     {
         return Some(OccurrenceKey::new(
-            clause.identity(),
+            clause.identity().clone(),
             clause.claim().clone(),
         ));
     }
@@ -2118,10 +2128,10 @@ fn claim_occurrence(
         ));
     }
     if let Some(clause) = graph.state_clauses().iter().find(|clause| {
-        clause.identity() == *node && (clause.is_invariant() || clause.operation().is_some())
+        clause.identity() == node && (clause.is_invariant() || clause.operation().is_some())
     }) {
         return Some(OccurrenceKey::new(
-            clause.identity(),
+            clause.identity().clone(),
             clause.claim().clone(),
         ));
     }
@@ -2194,11 +2204,13 @@ fn hyper_clause_extent(
         .graph()
         .hyper_clauses()
         .iter()
-        .find(|clause| clause.assembled_occurrence() == Some(claim))
+        .find(|clause| clause.occurrence() == Some(claim))
     else {
         return Ok(None);
     };
-    let metadata = fsl_semantics::source::hyper_clause_metadata(clause, claim.node());
+    let facts =
+        package.graph().hyper_clause_facts_of(clause).ok_or(())?;
+    let metadata = fsl_semantics::source::hyper_clause_metadata(clause, facts, claim.node());
     metadata
         .requirements()
         .as_ref()
@@ -2231,7 +2243,7 @@ fn value_clause_claim_extent(
     };
     let roots: Vec<(filament_exact::NodeKey, &filament_exact::ValueType)> = parameters
         .into_iter()
-        .zip(callable.parameters.iter().map(|(_, value_type)| value_type))
+        .zip(callable.parameters().iter().map(|(_, value_type)| value_type))
         .collect();
     fsl_semantics::family::requirements::classify_extent(&roots, graph.scope().types(), u64::MAX)
         .ok()
@@ -2291,8 +2303,8 @@ pub fn resolve_items(
                 let on_each = selection.claim.as_deref().and_then(|name| {
                     package.graph().protocol(name).map(|protocol| {
                         matches!(
-                            protocol.obligations.activation,
-                            fsl_semantics::check::CheckedActivation::OnEach { .. }
+                            protocol.obligations().activation(),
+                            filament_checked::model::protocol::CheckedActivation::OnEach { .. }
                         )
                     })
                 });
@@ -2361,21 +2373,29 @@ fn refinement_operation_contract_occurrences(
     package: &CheckedPackage,
     selection: &ItemSelection,
 ) -> Option<Vec<OccurrenceKey>> {
-    if selection.kind.as_deref() != Some(Capability::OperationContract.to_wire()) {
+    if selection.kind.as_deref() != Some(capability_wire(Capability::OperationContract)) {
         return None;
     }
     let name = selection.claim.as_deref()?;
     let declarations = declarations(package);
     let node = declarations.get(name)?;
-    let refinement = package.graph().refinements().iter().find(|refinement| {
-        refinement
-            .requirement_occurrence()
-            .is_some_and(|occurrence| occurrence.node() == node)
-    })?;
-    if refinement.proof_eligible() {
-        Some(operation_contract_simulation_occurrences(node, refinement))
+    let graph = package.graph();
+    let (refinement, facts) = graph
+        .refinements()
+        .iter()
+        .zip(graph.refinement_facts())
+        .find(|(_, facts)| {
+            facts
+                .requirement_occurrence()
+                .is_some_and(|occurrence| occurrence.node() == node)
+        })?;
+    if facts.proof_eligible() {
+        Some(operation_contract_simulation_occurrences(
+            node,
+            &fsl_replay::SourceRefinement::new(refinement, facts),
+        ))
     } else {
-        refinement
+        facts
             .requirement_occurrence()
             .cloned()
             .map(|occurrence| vec![occurrence])
@@ -2720,7 +2740,7 @@ fn resolve_one_at_occurrence(
             .temporal_clauses()
             .iter()
             .find(|clause| clause.clause().name() == name)
-            .map(|clause| OccurrenceKey::new(clause.identity(), clause.claim().clone()))
+            .map(|clause| OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()))
             .or_else(|| claim_occurrence(package, &records, &node, Some(name)))
     }) else {
         return unknown_claim(index, name);
@@ -2740,7 +2760,7 @@ fn resolve_one_at_occurrence(
         {
             Capability::TemporalSatisfaction
         }
-        Some(label) => match Capability::from_wire(label) {
+        Some(label) => match capability_from_wire(label) {
             Ok(kind) => kind,
             Err(_) => return invalid_kind(index, Some(name), "unknown-kind"),
         },
@@ -2754,7 +2774,12 @@ fn resolve_one_at_occurrence(
             match kinds.as_slice() {
                 [kind] => *kind,
                 [] if selection.probabilistic.is_some()
-                    || package.graph().probabilistic_model().claim(name).is_some() =>
+                    || package
+                        .graph()
+                        .probabilistic_model()
+                        .claims()
+                        .iter()
+                        .any(|claim| claim.name() == name) =>
                 {
                     Capability::ProbabilisticSatisfaction
                 }
@@ -2763,7 +2788,7 @@ fn resolve_one_at_occurrence(
                         .graph()
                         .hyper_clauses()
                         .iter()
-                        .any(|clause| clause.assembled_occurrence() == Some(&claim)) =>
+                        .any(|clause| clause.occurrence() == Some(&claim)) =>
                 {
                     Capability::TemporalSatisfaction
                 }
@@ -2781,7 +2806,7 @@ fn resolve_one_at_occurrence(
             .and_then(|temporal| temporal.item_kind)
             .map_or(ItemKind::Formula, |item_kind| item_kind.kind());
         let family = crate::claim_family::claim_family(package, item_kind, &claim);
-        if family.is_none_or(|family| !kind.applies_to_declaration(family)) {
+        if family.is_none_or(|family| !capability_applies_to_declaration(kind, family)) {
             return inapplicable_kind(index, Some(name), kind, family);
         }
     }
@@ -2794,7 +2819,7 @@ fn resolve_one_at_occurrence(
             .and_then(|temporal| temporal.abstract_subject.as_ref()),
         super::refinement_item::refinement_at(package, &claim),
     ) {
-        if abstract_subject.identity != refinement.abstract_model_selection().identity {
+        if abstract_subject.identity != refinement.facts().abstract_model_selection().identity {
             let mut detail = Map::new();
             detail.insert(
                 "member".to_owned(),
@@ -2829,20 +2854,15 @@ fn resolve_one_at_occurrence(
         .as_ref()
         .or((kind == Capability::ProbabilisticSatisfaction).then_some(&empty_member));
     let probabilistic = if let Some(value) = probabilistic_member {
-        let checked = package
-            .graph()
-            .probabilistic_model()
-            .claims()
-            .iter()
-            .find(|checked| checked.occurrence() == Some(&claim));
+        let checked = package.graph().probabilistic_claim_at(&claim);
         let default_evidence = match checked {
-            Some(checked) if checked.exact_only() => EvidenceKind::Exact,
+            Some(checked) if fsl_semantics::check::claim_exact_only(checked.claim()) => EvidenceKind::Exact,
             _ => EvidenceKind::Statistical,
         };
         let long_run = checked.is_some_and(|checked| {
             matches!(
-                checked.form,
-                fsl_semantics::check::ProbForm::LongRunFraction { .. }
+                checked.form(),
+                filament_checked::model::probabilistic::ProbForm::LongRunFraction { .. }
             )
         });
         match probabilistic_item(value, default_evidence, long_run) {
@@ -2863,8 +2883,8 @@ fn resolve_one_at_occurrence(
     let protocol_claim = package.graph().protocols().iter().any(|protocol| {
         package
             .graph()
-            .protocol_node_keys(&protocol.name)
-            .and_then(|keys| keys.clause.as_ref())
+            .protocol_node_keys(&protocol.name())
+            .and_then(|keys| keys.clause())
             == Some(claim.node())
     });
     let protocol_deadlock = protocol_claim
@@ -2875,7 +2895,7 @@ fn resolve_one_at_occurrence(
         && item_kind == ItemKind::DeadlockFreedom;
     let applies = protocol_deadlock
         || crate::claim_family::claim_family(package, item_kind, &claim)
-            .is_some_and(|family| kind.applies_to_declaration(family));
+            .is_some_and(|family| capability_applies_to_declaration(kind, family));
     let mut backend_options = selection.options.clone().unwrap_or_default();
     let projection_role = if kind == Capability::LocalProjection {
         backend_options.remove("role")
@@ -2905,16 +2925,19 @@ fn resolve_one_at_occurrence(
         None if protocol_analysis_kind => ExtentClassification::Unbounded {
             finite_bound_available: false,
         },
-        None if kind == Capability::ProbabilisticSatisfaction => package
-            .graph()
-            .probabilistic_model()
-            .claims()
-            .iter()
-            .find(|checked| checked.occurrence() == Some(&claim))
+        None if kind == Capability::ProbabilisticSatisfaction => {
+            package.graph().probabilistic_claim_at(&claim)
             .map(|checked| {
-                ExtentClassification::of(checked.requirements(claim.node().clone()).extent())
+                ExtentClassification::of(
+                    fsl_semantics::check::probabilistic_claim_requirements(
+                        checked.claim(),
+                        claim.node().clone(),
+                    )
+                    .extent(),
+                )
             })
-            .unwrap_or(ExtentClassification::Bounded),
+            .unwrap_or(ExtentClassification::Bounded)
+        }
         None if kind == Capability::ValueValidity => {
             value_clause_extent(package, name, &node, &claim)
         }
@@ -2986,11 +3009,12 @@ fn resolve_one_at_occurrence(
         .graph()
         .hyper_clauses()
         .iter()
-        .find(|clause| clause.assembled_occurrence() == Some(&claim))
+        .find(|clause| clause.occurrence() == Some(&claim))
         .filter(|_| kind == Capability::TemporalSatisfaction)
     {
         Some(clause)
-            if clause.profile() != fsl_semantics::check::TemporalProfile::InfiniteTrace
+            if clause.profile()
+                != filament_checked::model::temporal::TemporalProfile::InfiniteTrace
                 && clause.form().is_none() =>
         {
             // FR-173-AC-3 / FR-182 V-8: a profile with no decided form
@@ -3000,12 +3024,12 @@ fn resolve_one_at_occurrence(
         }
         Some(clause) => match clause
             .form()
-            .filter(|form| form.unsupported_reason().is_some())
+            .filter(|form| fsl_semantics::check::hyper_unsupported_reason(form).is_some())
         {
             Some(form) => fsl_route::request::requirement_candidates(
                 &fsl_semantics::family::Requirements::hyper_form(
                     fsl_semantics::family::ClaimExtent::Bounded,
-                    form,
+                    &form,
                 ),
                 registry,
                 named.as_ref(),
@@ -3035,12 +3059,12 @@ fn resolve_one_at_occurrence(
         let owner = package.graph().protocols().iter().find(|protocol| {
             package
                 .graph()
-                .protocol_node_keys(&protocol.name)
-                .and_then(|keys| keys.clause.as_ref())
+                .protocol_node_keys(&protocol.name())
+                .and_then(|keys| keys.clause())
                 == Some(claim.node())
         });
         match (owner, own_subject.protocol.as_ref()) {
-            (Some(owner), Some(selected)) if selected.protocol == owner.name => {
+            (Some(owner), Some(selected)) if selected.protocol == owner.name() => {
                 match selected.binding(package, &own_subject.memory) {
                     Ok(binding) => Some(binding),
                     Err(refusal) => return refusal.settled(index, name),
@@ -3062,7 +3086,7 @@ fn resolve_one_at_occurrence(
             .graph()
             .temporal_clauses()
             .iter()
-            .any(|clause| clause.identity() == *claim.node())
+            .any(|clause| clause.identity() == claim.node())
     {
         match own_subject.protocol.as_ref() {
             Some(selected) => match selected.binding(package, &own_subject.memory) {
@@ -3088,8 +3112,8 @@ fn resolve_one_at_occurrence(
             .iter()
             .any(|site| &site.identity == claim.node() && &site.claim == claim.origin());
     let refinement_operation_contract = kind == Capability::OperationContract
-        && package.graph().refinements().iter().any(|refinement| {
-            refinement
+        && package.graph().refinement_facts().iter().any(|facts| {
+            facts
                 .v2_emission()
                 .is_ok_and(|emission| emission.identity == *claim.node())
         });
@@ -3130,7 +3154,7 @@ fn resolve_one_at_occurrence(
         form.pending_reductions.clone_from(&selection.reductions);
         form.protocol = protocol.clone();
         if let Some(refinement) = super::refinement_item::refinement_at(package, &claim) {
-            match refinement.abstract_side() {
+            match refinement.facts().abstract_side() {
                 fsl_semantics::check::AbstractSide::Model => {
                     if form.abstract_protocol_selection.is_some() {
                         return invalid_member(index, name, "temporal.abstract_subject.protocol");
@@ -3151,12 +3175,12 @@ fn resolve_one_at_occurrence(
                         return invalid_member(index, name, "temporal.abstract_subject.protocol");
                     };
                     if selection.protocol != *clause
-                        || selection.roles.len() != protocol.roles.len()
-                        || protocol.roles.iter().any(|role| {
-                            selection.roles.get(&role.name).is_none_or(|selected| {
+                        || selection.roles.len() != protocol.roles().len()
+                        || protocol.roles().iter().any(|role| {
+                            selection.roles.get(role.name()).is_none_or(|selected| {
                                 selected.kind != "model-binding"
-                                    || role.model_selection.as_deref().or_else(|| {
-                                        role.context
+                                    || role.model_selection().or_else(|| {
+                                        role.context()
                                             .as_ref()
                                             .map(|context| context.original().package())
                                     }) != Some(selected.selection.as_str())
@@ -3203,10 +3227,10 @@ fn resolve_one_at_occurrence(
     }
     let claim_reads_time = claim_timed(package, &claim, binding);
     let single_existential = package.graph().hyper_clauses().iter().any(|clause| {
-        clause.assembled_occurrence() == Some(&claim)
+        clause.occurrence() == Some(&claim)
             && matches!(
                 clause.form(),
-                Some(fsl_semantics::check::HyperForm::SingleExistential)
+                Some(filament_checked::model::hyper::HyperForm::SingleExistential)
             )
     });
     let item = ClaimItem {
@@ -3462,12 +3486,12 @@ fn resolve_schedule_claim(
         .task_sets()
         .claims()
         .iter()
-        .find(|checked| checked.name == name)?
-        .occurrence()?;
+        .find(|checked| checked.name() == name)
+        .and_then(fsl_semantics::source::schedule_claim_occurrence)?;
     if selection
         .kind
         .as_deref()
-        .is_some_and(|label| label != Capability::Schedulability.to_wire())
+        .is_some_and(|label| label != capability_wire(Capability::Schedulability))
     {
         return Some(invalid_kind(index, Some(name), "inapplicable-kind"));
     }
@@ -3815,19 +3839,23 @@ fn resolve_protocol_freedom(
         ItemKind::LoopInvariant | ItemKind::LoopTermination => {
             let (_, path) = name.split_once("::")?;
             let path = path.split("::").collect::<Vec<_>>();
-            let control = checked.controls.at_path(&path)?;
-            let repeat = checked
-                .slots
-                .repeats
+            let control = checked
+                .controls()
+                .controls()
                 .iter()
-                .find(|repeat| repeat.node == control.node && repeat.loop_proof.is_some())?;
-            if kind == ItemKind::LoopTermination && repeat.max.is_some() {
+                .find(|control| control.path().iter().map(String::as_str).eq(path.iter().copied()))?;
+            let repeat = checked
+                .slots()
+                .repeats()
+                .iter()
+                .find(|repeat| repeat.node() == control.node() && repeat.loop_proof().is_some())?;
+            if kind == ItemKind::LoopTermination && repeat.maximum().is_some() {
                 return Some(invalid_kind(index, Some(name), "inapplicable-kind"));
             }
             if temporal.max_depth.is_some() {
                 return Some(invalid_value(index, name, "temporal.max_depth"));
             }
-            Some(repeat.node)
+            Some(repeat.node())
         }
         ItemKind::Formula
         | ItemKind::DeadlockFreedom
@@ -3880,11 +3908,11 @@ fn resolve_protocol_freedom(
             let repeat_node = package
                 .graph()
                 .protocol_node_keys(owner)?
-                .nodes
+                .nodes()
                 .get(&repeat)?;
             OccurrenceKey::declaration(repeat_node.clone())
         }
-        None => OccurrenceKey::declaration(node),
+        None => OccurrenceKey::declaration(node.clone()),
     };
     let candidates = registry.restrict_to_timing(
         registry.candidates(Capability::TemporalSatisfaction, named.as_ref()),
@@ -3962,7 +3990,7 @@ pub(super) fn claim_timed(
         .graph()
         .temporal_clauses()
         .iter()
-        .find(|clause| &OccurrenceKey::new(clause.identity(), clause.claim().clone()) == claim)
+        .find(|clause| &OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()) == claim)
         .and_then(|clause| match &clause.clause().over().1 {
             filament_exact::ValueType::Reference(object) => {
                 Some(object.original().package().to_owned())
@@ -4093,7 +4121,7 @@ fn temporal_item(
             .graph()
             .temporal_clauses()
             .iter()
-            .find(|clause| clause.identity() == *claim.node())
+            .find(|clause| clause.identity() == claim.node())
         {
             item.fairness = clause.clause().fairness().to_vec();
         }
@@ -4220,7 +4248,7 @@ fn default_items(
     let mut nodes: Vec<filament_exact::NodeKey> = graph
         .temporal_clauses()
         .iter()
-        .map(|clause| clause.identity())
+        .map(|clause| clause.identity().clone())
         .collect();
     for record in &records {
         if !nodes.contains(record.node()) {
@@ -4250,11 +4278,12 @@ fn default_items(
             .or_else(|| {
                 // A temporal clause's own declaration span lies in the
                 // program unit when its occurrence records no region.
-                let clause = graph
+                let (_, facts) = graph
                     .temporal_clauses()
                     .iter()
-                    .find(|clause| clause.identity() == *node)?;
-                let start = u64::try_from(clause.clause().span().start).ok()?;
+                    .zip(graph.temporal_clause_facts())
+                    .find(|(clause, _)| clause.identity() == node)?;
+                let start = u64::try_from(facts.span().start).ok()?;
                 Some((units.first()?.clone(), start))
             });
         region.map_or((usize::MAX, u64::MAX), |(source, start)| {
@@ -4288,7 +4317,7 @@ fn default_items(
             if composition.rule() != fsl_semantics::check::CompositionRule::AssumeGuarantee {
                 let selection = ItemSelection {
                     claim: Some(name),
-                    kind: Some(Capability::Composition.to_wire().to_owned()),
+                    kind: Some(capability_wire(Capability::Composition).to_owned()),
                     ..ItemSelection::default()
                 };
                 let index = RequestIndex::new(resolved.len());
@@ -4307,10 +4336,10 @@ fn default_items(
             .filter(|record| record.node() == node)
             .map(|record| record.kind())
             .collect();
-        for kind in Capability::ALL.iter().filter(|kind| kinds.contains(kind)) {
+        for kind in ALL_CAPABILITIES.iter().filter(|kind| kinds.contains(kind)) {
             let selection = ItemSelection {
                 claim: Some(name.clone()),
-                kind: Some(kind.to_wire().to_owned()),
+                kind: Some(capability_wire(*kind).to_owned()),
                 ..ItemSelection::default()
             };
             resolved.push(resolve_one(
@@ -4327,8 +4356,8 @@ fn default_items(
     // claims in source order.
     for claim in graph.task_sets().claims() {
         let selection = ItemSelection {
-            claim: Some(claim.name.clone()),
-            kind: Some(Capability::Schedulability.to_wire().to_owned()),
+            claim: Some(claim.name().to_owned()),
+            kind: Some(capability_wire(Capability::Schedulability).to_owned()),
             ..ItemSelection::default()
         };
         resolved.push(resolve_one(
@@ -4407,11 +4436,11 @@ fn append_hyper_subject_items(
         if let Some(clause) = graph
             .hyper_clauses()
             .iter()
-            .find(|clause| clause.assembled_occurrence() == Some(&claim.item.claim))
+            .find(|clause| clause.occurrence() == Some(&claim.item.claim))
         {
             aliases.extend(
                 clause
-                    .aliases()
+                    .identity().aliases()
                     .iter()
                     .map(|alias| alias.as_str().to_owned()),
             );
@@ -4478,7 +4507,7 @@ fn derived_items_for_selections(
                     && graph
                         .temporal_clauses()
                         .iter()
-                        .any(|clause| clause.identity() == *claim.item.claim.node()) =>
+                        .any(|clause| clause.identity() == claim.item.claim.node()) =>
             {
                 Some(claim.item.claim.clone())
             }
@@ -4618,6 +4647,9 @@ fn protocol_derived_items(
     let Some(checked) = graph.protocol(&binding.protocol) else {
         return Vec::new();
     };
+    let Some(facts) = graph.protocol_facts_of(checked) else {
+        return Vec::new();
+    };
     let non_atomic =
         super::protocol_item::has_non_atomic_access(package, admission, limits, &binding);
     let occurrences: Vec<OccurrenceKey> = authored
@@ -4650,6 +4682,7 @@ fn protocol_derived_items(
                 occurrence,
                 subject: &binding,
                 protocol: checked,
+                facts,
                 models: &binding.effective,
                 non_atomic_access: non_atomic,
             },
@@ -4674,12 +4707,12 @@ fn protocol_derived_items(
                 Some(ItemKind::LoopInvariant | ItemKind::LoopTermination) => {
                     let repeat = usize::try_from(item.occurrence().origin().ordinal())
                         .ok()
-                        .map(fsl_semantics::check::ProtocolNodeId);
+                        .map(filament_checked::model::protocol::ProtocolNodeId::new);
                     let node = repeat
                         .and_then(|repeat| {
                             graph
                                 .protocol_node_keys(&binding.protocol)?
-                                .nodes
+                                .nodes()
                                 .get(&repeat)
                         })
                         .expect("checked protocol loop proof has a keyed repeat node");
@@ -4724,7 +4757,7 @@ impl ClaimItem {
     ) -> Result<Value, serde_json::Error> {
         let mut item = Map::new();
         item.insert("request_index".to_owned(), json!(self.request_index.get()));
-        item.insert("kind".to_owned(), json!(self.kind.to_wire()));
+        item.insert("kind".to_owned(), json!(capability_wire(self.kind)));
         item.insert(
             "claim".to_owned(),
             fsl_replay::claim_locus_wire(&self.claim)?,
@@ -5936,7 +5969,7 @@ fn with_settlement<'a, R>(
                                 .temporal_clauses()
                                 .iter()
                                 .find(|node| {
-                                    node.identity() == *matching_item.item.claim.node()
+                                    node.identity() == matching_item.item.claim.node()
                                         && node.claim() == matching_item.item.claim.origin()
                                 })
                                 .ok_or(AnalyzeDocumentError::Fault)?;
@@ -6512,7 +6545,10 @@ struct ItemReads<'r> {
     /// identity names.
     owner: &'r dyn Fn(&OccurrenceKey) -> Option<String>,
     /// The declaration family of an item's claim (FR-507).
-    family: &'r dyn Fn(ItemKind, &OccurrenceKey) -> Option<fsl_semantics::check::DeclarationFamily>,
+    family: &'r dyn Fn(
+        ItemKind,
+        &OccurrenceKey,
+    ) -> Option<filament_checked::model::capability::DeclarationFamily>,
     /// The engine bounds the caller set, put on each item after its echo.
     engines: super::EngineBounds,
 }
@@ -6661,7 +6697,8 @@ fn negotiate_items(
             Some(owner) => owner.family,
             None => (reads.family)(temporal_kind, &item.claim),
         };
-        let inapplicable = family.is_none_or(|family| !item.kind.applies_to_declaration(family));
+        let inapplicable =
+            family.is_none_or(|family| !capability_applies_to_declaration(item.kind, family));
         if unrouted
             && !inapplicable
             && !matches!(
@@ -6670,7 +6707,7 @@ fn negotiate_items(
             )
         {
             let mut detail = Map::new();
-            detail.insert("kind".to_owned(), json!(item.kind.to_wire()));
+            detail.insert("kind".to_owned(), json!(capability_wire(item.kind)));
             unrouted_items.push(item.request_index);
             settled.insert(
                 item.request_index,
@@ -7334,8 +7371,9 @@ fn refuse_clock_claim_items(
     let claims = package.graph().probabilistic_model();
     if items.iter().filter_map(named).any(|name| {
         claims
-            .claim(name)
-            .is_some_and(fsl_semantics::check::CheckedProbabilisticClaim::reads_clock)
+            .claims()
+            .iter()
+            .any(|claim| claim.name() == name && fsl_semantics::check::claim_reads_clock(claim))
     }) {
         return Err(held_identity::HeldIdentityError::NoGraph(
             super::GraphUnavailable::EmitRefused(Box::new(fsl_package::clock_claim_unnamed())),

@@ -6,15 +6,19 @@
 //! every activation position. This module holds ADR-011's only edges to the
 //! TL crates.
 
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::TemporalProfile;
 use fsl_package::checked_views::{
     DirectionPresence as TlDirectionPresence, IntervalExtent as TlIntervalExtent,
 };
 use fsl_replay::spine::{TemporalValuation, TlClosure, TlSupport, TlTarget, TlUnmatched};
-use fsl_semantics::check::{
-    BinaryTemporal, CheckedInterval, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
-};
+
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
@@ -1654,8 +1658,9 @@ pub(super) fn lower_over_package(
         })?;
     let view = temporal_subject(package, &row.declaration)
         .map_err(|_| fault("a named clause reads as a temporal clause"))?;
-    let profile = TemporalProfile::from_identity(&view.profile().definition.identity)
-        .ok_or_else(|| fault("an admitted clause selects a temporal profile"))?;
+    let profile =
+        fsl_semantics::check::temporal_profile_from_identity(&view.profile().definition.identity)
+            .ok_or_else(|| fault("an admitted clause selects a temporal profile"))?;
     let graph = view.formula_graph();
     // Equal terms share one node (FR-337), so a node is one arena entry at
     // its first use in pre-order, as the source arena numbers them.
@@ -1684,7 +1689,6 @@ pub(super) fn lower_over_package(
                 .ok_or_else(|| fault("a formula operand is in range"))
         };
         let interval = package_interval(entry.interval.as_ref())?;
-        let span = fsl_foundation::Span { start: 0, end: 0 };
         let unary = |operator, interval| -> Result<FormulaNode> {
             Ok(FormulaNode::Unary {
                 operator,
@@ -1706,8 +1710,8 @@ pub(super) fn lower_over_package(
         nodes.push(match kind {
             FormulaOperation::True => FormulaNode::Constant(true),
             FormulaOperation::False => FormulaNode::Constant(false),
-            FormulaOperation::Holds => FormulaNode::Holds { span },
-            FormulaOperation::Aggregate => FormulaNode::Aggregate { span },
+            FormulaOperation::Holds => FormulaNode::Holds,
+            FormulaOperation::Aggregate => FormulaNode::Aggregate,
             FormulaOperation::Not => FormulaNode::Not(operand(0)?),
             FormulaOperation::And => FormulaNode::And(operand(0)?, operand(1)?),
             FormulaOperation::Or => FormulaNode::Or(operand(0)?, operand(1)?),
@@ -1869,10 +1873,9 @@ mod tests {
         let text = std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
-                use fsl_semantics::check::{FormulaNode, FormulaNodeId};
-                let mut nodes = vec![FormulaNode::Holds {
-                    span: fsl_foundation::Span { start: 0, end: 0 },
-                }];
+                use filament_checked::model::temporal::{FormulaNode, FormulaNodeId};
+
+                let mut nodes = vec![FormulaNode::Holds];
                 nodes.extend(
                     (0..DEEP).map(|index| FormulaNode::Not(FormulaNodeId::from_arena_index(index))),
                 );

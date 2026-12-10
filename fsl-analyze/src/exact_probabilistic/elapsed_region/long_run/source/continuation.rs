@@ -19,7 +19,7 @@ impl Source {
     pub(crate) fn mark_ready_source_locks(
         &mut self,
         timed: &TimedSystem<'_, '_>,
-        claim: &CheckedProbabilisticClaim,
+        claim: fsl_replay::ClaimRef<'_>,
         grid: &super::super::Grid,
         needed: &[bool],
         limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -198,7 +198,7 @@ mod tests {
         world: crate::timed_world::World,
         check: impl FnOnce(
             &TimedSystem<'_, '_>,
-            &CheckedProbabilisticClaim,
+            fsl_replay::ClaimRef<'_>,
             &super::super::super::Grid,
             &mut Source,
             &WorkScope,
@@ -213,19 +213,14 @@ mod tests {
         let system = original
             .scoped_probability_worker(work.clone(), &cancel)
             .unwrap();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let mut limits = crate::exact_probabilistic::ExactProbLimits::default();
         limits.document.storage_bytes = 1 << 28;
         let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
         let reference = world.reference("c");
         let instance = system
-            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()

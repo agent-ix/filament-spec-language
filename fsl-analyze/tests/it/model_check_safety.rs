@@ -285,9 +285,9 @@ struct CountingLetters {
 }
 
 impl CountingLetters {
-    fn new(clause: &fsl_semantics::check::CheckedTemporalClause) -> Self {
+    fn new(clause: &filament_checked::model::temporal::CheckedTemporalClause) -> Self {
         let atoms = translate(
-            &clause.evaluator_view(),
+            &clause,
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )
@@ -640,7 +640,7 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
             reads: Vec::new(),
         };
         let outcome = evaluate(
-            &node.clause().evaluator_view(),
+            node.clause(),
             trace,
             &mut recorded,
             &mut Meter::new(UNLIMITED),
@@ -891,7 +891,7 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     ));
 }
 
-fn occurrence(node: &fsl_semantics::check::TemporalClauseNode) -> OccurrenceKey {
+fn occurrence(node: &filament_checked::model::temporal::CheckedTemporalClauseNode) -> OccurrenceKey {
     OccurrenceKey::new(node.identity().clone(), node.claim().clone())
 }
 
@@ -1403,7 +1403,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
     let letters = system
         .clause_letters(node)
         .expect("the production letters build");
-    let evaluator_clause = node.clause().evaluator_view();
+    let evaluator_clause = node.clause();
     let automaton = translate(
         &evaluator_clause,
         1 << 20,
@@ -1413,7 +1413,9 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
     let source_atoms: Vec<_> = automaton
         .atoms()
         .iter()
-        .map(|atom| fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()))
+        .map(|atom| {
+            filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index())
+        })
         .collect();
     let instance = ModelInstance {
         population: por_world

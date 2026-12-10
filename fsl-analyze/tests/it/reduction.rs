@@ -181,8 +181,8 @@ fn a_source_constraint_is_typed_and_selectable_by_name() {
             .collect::<Vec<_>>(),
         ["self"]
     );
-    let occurrence = |clause: &fsl_semantics::check::CheckedStateClause| {
-        fsl_replay::OccurrenceKey::new(clause.identity(), clause.claim().clone())
+    let occurrence = |clause: &filament_checked::model::state_clause::CheckedStateClause| {
+        fsl_replay::OccurrenceKey::new(clause.identity().clone(), clause.claim().clone())
     };
     assert!(
         graph.requirements().get(&occurrence(wide)).is_some(),

@@ -27,6 +27,9 @@ mod decide;
 mod explore;
 mod sample;
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_checked::model::state_graph::CheckedStatePredicate;
+use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,9 +52,7 @@ use fsl_replay::{
 };
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::footprint::SymbolicLocation;
-use fsl_semantics::check::{
-    CheckedStateGraphClaim, CheckedStatePredicate, PredicateRole, StateGraphForm,
-};
+use fsl_semantics::check::{PredicateRole};
 use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::check::{fault, BOUND_POSITIONS};
@@ -353,12 +354,12 @@ pub struct StateGraphRun {
 /// The predicates of a checked form, each with its role; the constant
 /// `true` an omitted `from` stands for has no body and is read as true.
 fn predicates(form: &StateGraphForm) -> Vec<(PredicateRole, &CheckedStatePredicate)> {
-    match form {
-        StateGraphForm::Possible { target } => vec![(PredicateRole::Target, target)],
-        StateGraphForm::AlwaysPossible { from, target } => {
+    match form.view() {
+        StateGraphFormView::Possible { target } => vec![(PredicateRole::Target, target)],
+        StateGraphFormView::AlwaysPossible { from, target } => {
             vec![(PredicateRole::From, from), (PredicateRole::Target, target)]
         }
-        StateGraphForm::UniquePath { from, to } => {
+        StateGraphFormView::UniquePath { from, to } => {
             vec![(PredicateRole::From, from), (PredicateRole::Target, to)]
         }
     }
@@ -396,13 +397,13 @@ fn instances<'a>(
                 match entry.claim.over() {
                     None => vec![(None, None)],
                     Some(over) => {
-                        match system.claim_instances(&ValueType::Reference(over.object.clone())) {
+                        match system.claim_instances(&ValueType::Reference(over.object().clone())) {
                             Ok(instances) => instances
                                 .as_slice()
                                 .iter()
                                 .map(|instance| {
                                     system
-                                        .written_reference(over.object.clone(), instance)
+                                        .written_reference(over.object().clone(), instance)
                                         .map(|reference| (Some(reference), Some(instance.clone())))
                                         .map_err(|_| fault("state-graph-instance-references"))
                                 })
@@ -696,7 +697,7 @@ fn check_state_graph_with_accounting(
         if request
             .items
             .iter()
-            .any(|item| matches!(item.claim.form(), StateGraphForm::Possible { .. }))
+            .any(|item| matches!(item.claim.form().view(), StateGraphFormView::Possible { .. }))
         {
             record.set_sampling(seed, Some(request.limits.witness_samples))?;
             record.set_limit(
@@ -787,7 +788,7 @@ fn check_state_graph_with_accounting(
     let possible: Vec<&InstanceView<'_>> = views
         .iter()
         .zip(&request.items)
-        .filter(|(_, item)| matches!(item.claim.form(), StateGraphForm::Possible { .. }))
+        .filter(|(_, item)| matches!(item.claim.form().view(), StateGraphFormView::Possible { .. }))
         .flat_map(|(item, _)| item.iter())
         .collect();
     let check_closure = !declared_symmetry.is_trivial();
@@ -937,7 +938,7 @@ fn check_state_graph_with_accounting(
                 .map(|view| {
                     let outcome = decide::decide_with_replay(
                         &explored.graph,
-                        entry.claim.form(),
+                        fsl_route::StateGraphFormKind::of(entry.claim.form()),
                         view,
                         sampled.witnesses(view),
                         Some(&system),
@@ -1066,10 +1067,10 @@ fn non_preserving(
         .into_iter()
         .find(|reduction| match reduction {
             fsl_foundation::ReductionKind::Symmetry => {
-                matches!(form, StateGraphForm::UniquePath { .. })
+                matches!(form.view(), StateGraphFormView::UniquePath { .. })
             }
             fsl_foundation::ReductionKind::PartialOrder => {
-                !matches!(form, StateGraphForm::Possible { .. })
+                !matches!(form.view(), StateGraphFormView::Possible { .. })
             }
             fsl_foundation::ReductionKind::StateConstraint => false,
         })

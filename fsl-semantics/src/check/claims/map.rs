@@ -11,6 +11,7 @@
 //! `super::super::key_order`, whose ranking costs each key's own width,
 //! never its depth. Lookups go through a hash index.
 
+use crate::check::capability_wire;
 use std::collections::HashMap;
 use std::fmt;
 
@@ -20,7 +21,7 @@ use ix_trace_rs::implements;
 
 use super::{PathConditionBuilder, RequirementRecord};
 use crate::check::key_order;
-use crate::check::Capability;
+use filament_checked::model::capability::Capability;
 
 /// Requirement records keyed by occurrence and capability, iterated in
 /// ascending occurrence order.
@@ -57,10 +58,8 @@ impl RequirementMap {
         }
         entries.sort_by(|(left_key, left), (right_key, right)| {
             left_key.origin().cmp(right_key.origin()).then_with(|| {
-                left.requirements()
-                    .kind()
-                    .to_wire()
-                    .cmp(right.requirements().kind().to_wire())
+                capability_wire(left.requirements().kind())
+                    .cmp(capability_wire(right.requirements().kind()))
             })
         });
         let entries = key_order::sorted_by_key(entries, |(occurrence, _)| occurrence.node());
@@ -235,8 +234,8 @@ mod tests {
     use filament_exact::{NodeKey, Origin, PathSegment, Role};
 
     use super::*;
-    use crate::check::Capability;
     use crate::family::{ClaimExtent, Requirements};
+    use filament_checked::model::capability::Capability;
     use filament_exact::ValueType;
     use ix_trace_rs::trace;
 

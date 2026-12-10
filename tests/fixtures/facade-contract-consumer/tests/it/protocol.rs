@@ -49,38 +49,40 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
     let selections = graph
             .protocols()
             .iter()
-            .flat_map(|protocol| {
-                protocol
-                    .obligations
-                    .compensations
+            .zip(graph.protocol_facts())
+            .flat_map(|(protocol, facts)| {
+                let compensations = protocol
+                    .obligations()
+                    .compensations()
                     .iter()
-                    .filter(|template| {
+                    .enumerate()
+                    .filter(|(_, template)| {
                         matches!(
-                            template.temporal_profile,
+                            template.temporal_profile(),
                             Some(
-                                fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                                    | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                                    | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+                                filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                                    | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                                    | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                             )
                         )
                     })
-                    .map(|template| template.span)
-                    .chain(
-                        protocol
-                            .awaits
-                            .iter()
-                            .filter(|awaited| {
-                                matches!(
-                                    awaited.profile,
-                                    Some(
-                                        fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                                            | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                                            | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
-                                    )
-                                )
-                            })
-                            .map(|awaited| awaited.span),
-                    )
+                    .filter_map(|(index, _)| facts.compensation_span(index));
+                let awaits = protocol
+                    .awaits()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, awaited)| {
+                        matches!(
+                            awaited.profile(),
+                            Some(
+                                filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                                    | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                                    | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
+                            )
+                        )
+                    })
+                    .filter_map(|(index, _)| facts.await_span(index));
+                compensations.chain(awaits).collect::<Vec<_>>()
             })
             .map(|span| {
                 fsl_package::TemporalClockSelection::new(source.clone(), span, clock.clone())
@@ -297,16 +299,16 @@ fn verify_protocol_facts() {
         fsl_package::protocol_view::ControlOperation::Await,
         "Wait",
     );
-    let anchor_edge = fsl_package::protocol_view::CausalEdge {
+    let anchor_edge = fsl_package::protocol_view::ProtocolCausalEdge {
         from: fsl_package::protocol_view::PortRef {
             node: applied.node_id.clone(),
-            port: fsl_package::protocol_view::Port::Exit,
+            port: filament_checked::model::protocol::Port::Exit,
         },
         to: fsl_package::protocol_view::PortRef {
             node: await_node.node_id.clone(),
-            port: fsl_package::protocol_view::Port::Enter,
+            port: filament_checked::model::protocol::Port::Enter,
         },
-        kind: fsl_package::protocol_view::EdgeKind::AwaitAnchor,
+        kind: filament_checked::model::protocol::EdgeKind::AwaitAnchor,
     };
     assert!(relation.edges().contains(&anchor_edge));
 

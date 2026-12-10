@@ -25,11 +25,10 @@ use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::Expression;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    CheckCause, CheckedExpression, PackageDeclarations, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::ExpressionRecord;
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -115,7 +114,7 @@ fn check(
     package: &CheckedPackage,
     static_type: &str,
     field: &str,
-) -> Result<CheckedExpression, SemanticCheckRefusal> {
+) -> Result<ExpressionRecord, SemanticCheckRefusal> {
     package.graph().check_expression(
         vec![("r".to_owned(), ValueType::Reference(effective(static_type)))],
         &attribute(field),
@@ -134,7 +133,7 @@ fn read(
     object: &ObjectReference,
 ) -> Integer {
     let checked = check(package, static_type, field).unwrap();
-    assert_eq!(*checked.value_type(), ValueType::Integer);
+    assert_eq!(*checked.term().body().root().value_type(), ValueType::Integer);
     let evaluation: Evaluation = package
         .evaluate(
             &checked,
@@ -152,7 +151,7 @@ fn read(
 fn refused_at_check(package: &CheckedPackage, static_type: &str, field: &str) -> CheckCause {
     match check(package, static_type, field) {
         Err(refusal) => *refusal.cause,
-        Ok(checked) => panic!("expected a check refusal, got {:?}", checked.value_type()),
+        Ok(checked) => panic!("expected a check refusal, got {:?}", checked.term().body().root().value_type()),
     }
 }
 

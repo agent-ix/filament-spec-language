@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Nonempty finite traces and lassos over three propositions.
+use filament_checked::model::temporal::TemporalProfile;
 use fsl_eval::temporal::TemporalTrace;
-use fsl_semantics::check::TemporalProfile;
 use proptest::prelude::{BoxedStrategy, Strategy};
 
 /// A trace's valuations and real evaluator shape, under one selected profile.

@@ -181,10 +181,10 @@ fn parts_saga_observations_distinguish_tracked_untracked_and_third_rework() {
         ("jobs-third-rework", 10, "refuted"),
     ] {
         let request = authoritative_request(&saga().join(format!("requests/{name}.json")));
-        let output = command::run(
+        let output = command::run(&command::RunRequest::new(
             &write(directory.path(), &request),
             &crate::negotiation::Fr290,
-        )
+        ))
         .unwrap_or_else(|error| panic!("{name}: {error}"));
         let native = output.value.as_value();
         fsl_replay::spine::read_native_run_result(&serde_json::to_vec(native).unwrap())
@@ -341,7 +341,7 @@ fn source_projection_preserves_send_receive_direction_and_local_order() {
         let mapped = |name| {
             let port = fsl_package::protocol_view::PortRef {
                 node: node(name).node_id.clone(),
-                port: fsl_package::protocol_view::Port::Enter,
+                port: filament_checked::model::protocol::Port::Enter,
             };
             *witness
                 .correspondence

@@ -194,7 +194,7 @@ pub fn replay_model_wire(
             .graph()
             .temporal_clauses()
             .iter()
-            .any(|candidate| candidate.identity() == *item.node());
+            .any(|candidate| candidate.identity() == item.node());
         if !authored {
             shell.kind = CounterexampleKind::Deadlock;
         }
@@ -216,7 +216,7 @@ pub fn replay_model_wire(
     .map_err(ReplayRefusal::Admission)?;
     system.cancel_plan_with(cancel);
     poll_cancel(cancel)?;
-    let evaluator_clause = clause.map(|clause| clause.evaluator_view());
+    let evaluator_clause = clause.map(|clause| clause);
     let letters = clause
         .map(|clause| own_clause_letters(&system, clause, item))
         .transpose()?;
@@ -318,7 +318,7 @@ pub fn replay_model_wire(
 struct WireRun<'r> {
     wire: &'r ProtocolCounterexampleWire,
     subject: &'r ProtocolTraceSubject,
-    clause: Option<&'r fsl_semantics::check::CheckedTemporalClause>,
+    clause: Option<&'r filament_checked::model::temporal::CheckedTemporalClause>,
     inputs: FairnessInputs,
     meter: ScalarLimits,
     item: &'r OccurrenceKey,
@@ -469,8 +469,8 @@ impl WireRun<'_> {
             Some(clause) => fairness_set(
                 system,
                 &self.inputs,
-                clause.evaluator_view().fairness(),
-                clause.evaluator_view().protocol_fairness(),
+                clause.fairness(),
+                clause.protocol_fairness(),
             )
             .map_err(|error| match error {
                 ProtocolFairnessError::UnknownOperation { name } => {

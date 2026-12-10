@@ -34,15 +34,16 @@
 //! a `_` argument; then the subject refusals; then `out-of-fragment` over the
 //! terms of the query.
 
+use fsl_semantics::source::RefinementFacts;
+use filament_checked::model::refinement::{CheckedRefinement, CheckedRow, CheckedStepClass, CheckedStepTarget};
 use std::ops::Not;
 use std::rc::Rc;
 
+use filament_checked::model::observation::Observation;
+use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::NodeKey;
 use fsl_package::CheckedPackage;
-use fsl_semantics::model::clause_observation::Observation;
-use fsl_semantics::source::{
-    CheckedRefinement, CheckedRow, CheckedStateClause, StepClass, StepTarget,
-};
+
 
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
@@ -97,16 +98,26 @@ fn out_of_fragment(clause: &str, form: &'static str) -> SmtEncodingRefusal {
     .into()
 }
 
+/// The authored spelling of the step row at `position`.
+fn step_spelling(facts: &RefinementFacts, position: u64) -> Result<&str, SmtEncodingRefusal> {
+    usize::try_from(position)
+        .ok()
+        .and_then(|position| facts.step(position))
+        .map(|step| step.spelling())
+        .ok_or_else(|| SmtEncodingRefusal::fault("every step row has its source facts"))
+}
+
 /// The refinement `request` names.
 fn refinement_of<'p>(
     request: &RefinementCertificateRequest<'p>,
-) -> Result<&'p CheckedRefinement, SmtEncodingRefusal> {
+) -> Result<(&'p CheckedRefinement, &'p RefinementFacts), SmtEncodingRefusal> {
     use fsl_semantics::source::RefinementV2EncodingError;
     let mut failure = None;
-    for refinement in request.package.graph().refinements() {
-        match refinement.v2_emission() {
+    let graph = request.package.graph();
+    for (refinement, facts) in graph.refinements().iter().zip(graph.refinement_facts()) {
+        match facts.v2_emission() {
             Ok(emission) if emission.identity == request.refinement => {
-                return Ok(refinement);
+                return Ok((refinement, facts));
             }
             Ok(_) => {}
             Err(error) => failure = failure.or(Some(error)),
@@ -138,7 +149,7 @@ pub fn encode_refinement_query(
     request: &RefinementCertificateRequest<'_>,
     kind: RefinementQueryKind,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
-    let refinement = refinement_of(request)?;
+    let (refinement, facts) = refinement_of(request)?;
     let row = match kind {
         RefinementQueryKind::Initial => None,
         RefinementQueryKind::Step { row } => {
@@ -155,32 +166,33 @@ pub fn encode_refinement_query(
     if let Some(hidden) = refinement
         .objects()
         .iter()
-        .find_map(|object| object.hidden.first())
+        .find_map(|object| object.hidden().first())
     {
         return Err(out_of_fragment(&hidden.node, "a hidden field"));
     }
     if let Some(history) = refinement.history().first() {
-        return Err(out_of_fragment(&history.field, "a history field"));
+        return Err(out_of_fragment(&history.field(), "a history field"));
     }
     // Refusals 2 to 5, for the row of a step query.
     let operation = match row {
         None => None,
         Some((position, row)) => {
-            if matches!(row.target, StepTarget::Any) {
+            let spelling = step_spelling(facts, position)?;
+            if matches!(row.target(), CheckedStepTarget::Any) {
                 return Err(Refusal::RefinementAnyRow { row: position }.into());
             }
-            let StepClass::Operation(operation) = &row.class else {
-                return Err(out_of_fragment(row.spelling(), "a protocol step class"));
+            let CheckedStepClass::Operation(operation) = &row.class() else {
+                return Err(out_of_fragment(spelling, "a protocol step class"));
             };
-            if let StepTarget::Abstract {
+            if let CheckedStepTarget::Abstract {
                 binds_result,
                 arguments,
                 ..
-            } = &row.target
+            } = &row.target()
             {
                 if *binds_result {
                     return Err(out_of_fragment(
-                        row.spelling(),
+                        spelling,
                         "a step row that binds the abstract result",
                     ));
                 }
@@ -233,7 +245,8 @@ pub fn encode_refinement_query(
         script.assert(&hypothesis.normal());
     }
     let negated = match (row, operation) {
-        (Some((_, row)), Some(operation)) => {
+        (Some((position, row)), Some(operation)) => {
+            let spelling = step_spelling(facts, position)?;
             check_domains(&concrete)?;
             let built = applications(&concrete, u64::MAX)?;
             let before = Views::of(StateRef::Copy(first.clone()));
@@ -250,7 +263,7 @@ pub fn encode_refinement_query(
                     (&first, &second),
                     (&before, &across),
                 )?;
-                let (defined, rule) = sides.rule(row, application, (&first, &second))?;
+                let (defined, rule) = sides.rule(row, spelling, application, (&first, &second))?;
                 conjuncts.push(refuted(defined, rule));
                 disjuncts.push(Term::all(conjuncts));
             }
@@ -295,8 +308,8 @@ fn preimages(
             let population = refinement
                 .populations()
                 .iter()
-                .find(|row| row.abstract_population == object.population)
-                .map(|row| &row.concrete_population)
+                .find(|row| *row.abstract_population() == object.population)
+                .map(|row| row.concrete_population())
                 .ok_or_else(|| {
                     SmtEncodingRefusal::fault("every abstract population has a population row")
                 })?;
@@ -414,7 +427,7 @@ impl Sides<'_, '_> {
             &views,
             slots,
         )
-        .value(row.body())
+        .value(row.body().root())
     }
 
     /// `map(copy)`.
@@ -430,14 +443,14 @@ impl Sides<'_, '_> {
                 .refinement
                 .objects()
                 .iter()
-                .find(|row| row.concrete_type == source.type_key)
+                .find(|row| *row.concrete_type() == source.type_key)
                 .ok_or_else(|| {
                     out_of_fragment(
                         &source.key,
                         "a concrete object whose type no object row maps",
                     )
                 })?;
-            if row.abstract_type != object.type_key {
+            if *row.abstract_type() != object.type_key {
                 return Err(SmtEncodingRefusal::fault(
                     "an object maps to the abstract object of its key",
                 ));
@@ -445,9 +458,9 @@ impl Sides<'_, '_> {
             let layout = &abstract_layout.objects()[index];
             for (field, declared) in object.fields.iter().enumerate() {
                 let mapping = row
-                    .fields
+                    .fields()
                     .iter()
-                    .find(|mapping| mapping.field == declared.key)
+                    .find(|mapping| *mapping.field() == declared.key)
                     .ok_or_else(|| {
                         SmtEncodingRefusal::fault(
                             "a refinement with no hidden field maps every field",
@@ -455,7 +468,7 @@ impl Sides<'_, '_> {
                     })?;
                 let site = format!("{}.{}", object.key, declared.name);
                 let encoded = self.read_row(
-                    &mapping.expression,
+                    &mapping.expression(),
                     &site,
                     copy,
                     vec![Some(Sym::Object(preimage))],
@@ -501,7 +514,7 @@ impl Sides<'_, '_> {
             for (index, object) in subject.objects.iter().enumerate() {
                 if !subject
                     .types
-                    .conforms(object.type_id.clone(), clause.context())
+                    .conforms(object.type_id.clone(), clause.context().clone())
                 {
                     continue;
                 }
@@ -514,7 +527,7 @@ impl Sides<'_, '_> {
                     &views,
                     vec![Some(Sym::Object(index))],
                 )
-                .boolean(clause.body())?;
+                .boolean(clause.body().root())?;
                 hypotheses.push(Term::all([defined, value]));
             }
         }
@@ -559,15 +572,16 @@ impl Sides<'_, '_> {
     /// rows' definedness, over `from` then `to`.
     fn rule(
         &self,
-        row: &fsl_semantics::source::StepRow,
+        row: &filament_checked::model::refinement::CheckedStepRow,
+        spelling: &str,
         application: &Application<'_, '_>,
         (from, to): (&StateCopy, &StateCopy),
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
         let before = self.map(from)?;
         let after = self.map(to)?;
         let mapped = || before.defined.iter().chain(&after.defined).cloned();
-        match &row.target {
-            StepTarget::Stutter => {
+        match &row.target() {
+            CheckedStepTarget::Stutter => {
                 let mut conjuncts = Vec::new();
                 for (at, later) in &after.fields {
                     let earlier = before.terms(*at).ok_or_else(|| {
@@ -577,7 +591,7 @@ impl Sides<'_, '_> {
                 }
                 Ok((definedness(mapped()), Term::all(conjuncts)))
             }
-            StepTarget::Abstract {
+            CheckedStepTarget::Abstract {
                 operation,
                 receiver,
                 arguments,
@@ -591,7 +605,7 @@ impl Sides<'_, '_> {
                         .iter()
                         .map(|value| symbol_of(concrete, value)),
                 );
-                let site = format!("step {}", row.spelling());
+                let site = format!("step {spelling}");
                 let target = self.read_row(receiver, &site, from, bindings.clone())?;
                 let Sym::Object(receiver) = target.sym else {
                     return Err(out_of_fragment(&site, "a receiver that is no object"));
@@ -612,7 +626,7 @@ impl Sides<'_, '_> {
                 let rule = self.transition(operation, receiver, &supplied, (&before, &after))?;
                 Ok((definedness(defined), rule))
             }
-            _ => Err(out_of_fragment(row.spelling(), "a protocol step class")),
+            _ => Err(out_of_fragment(spelling, "a protocol step class")),
         }
     }
 

@@ -9,21 +9,22 @@
 //! by the subject's universe of keys), and its `bounds` publish the default
 //! `max_cases`.
 
+use fsl_semantics::check::capability_wire;
 use std::num::NonZeroU64;
 
+use filament_checked::model::capability::Capability;
 use fsl_foundation::bound::DomainKind;
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, ManifestMembers, Mode, ProviderOrigin,
     RegistrationRefusal,
 };
-use fsl_semantics::check::Capability;
 
 /// The arm's backend identity, the identity its terminal records name.
 pub const BACKEND_ID: &str = "contract-checker";
 
 /// The (kind, mode) pairs the arm advertises: exactly one.
 pub const ADVERTISED: [(Option<&str>, Option<&str>); 1] = [(
-    Some(Capability::OperationContract.to_wire()),
+    Some(capability_wire(Capability::OperationContract)),
     Some(Mode::Bounded.to_wire()),
 )];
 

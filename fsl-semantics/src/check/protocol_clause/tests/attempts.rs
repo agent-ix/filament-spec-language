@@ -160,15 +160,18 @@ fn a_contract_entry_anchored_at_a_different_operation_refuses() {
 #[test]
 fn an_empty_contracts_list_binds_with_no_refusal() {
     let empty = checks(&attempt_flow("Flow", ""));
-    let attempt = &empty.protocols()[0].attempts[0];
-    assert!(attempt.contracts.is_empty(), "{attempt:?}");
+    let attempt = &empty.protocols()[0].attempts()[0];
+    assert!(attempt.contracts().is_empty(), "{attempt:?}");
 
     let named = checks(&format!(
         "post Done using v on M::Actor::op {{ true }}\n{}",
         attempt_flow("Flow", "Done")
     ));
-    let attempt = &named.protocols()[0].attempts[0];
-    assert_eq!(attempt.contracts, [named.state_clauses()[0].identity()]);
+    let attempt = &named.protocols()[0].attempts()[0];
+    assert_eq!(
+        attempt.contracts(),
+        [named.state_clauses()[0].identity().clone()]
+    );
 }
 
 /// FR-114-AC-3 (TC-513, SR-771 FND-003): an attempt `on

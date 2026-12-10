@@ -14,6 +14,7 @@
 //! evaluate. The window, `min_count` and threshold comparison, the
 //! insufficient-data report and its precedence are the evaluator's.
 
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Integer, Meter, Rational, Undefined};
 use filament_semantic_value::catalog::Category;
@@ -22,7 +23,7 @@ use fsl_eval::temporal::{
     SampledWindow, TemporalLetters, TemporalOutcome, TemporalPosition, TemporalTrace,
     UndefinedCause, UndefinedEvaluation, WindowTrace, DEFAULT_MAX_WINDOW_VALUES,
 };
-use fsl_semantics::check::{FormulaNode, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_laws::assert_temporal_outcome;
@@ -94,7 +95,12 @@ impl TemporalLetters for Counters<'_> {
             .nodes()
             .get(atom.index())
         {
-            Some(FormulaNode::Holds { span }) => {
+            Some(FormulaNode::Holds) => {
+                let span = self
+                    .fixture
+                    .facts
+                    .atom_span(atom.index())
+                    .expect("a holds atom has its source span");
                 let source = &self.fixture.text[span.start..span.end];
                 let inner = source
                     .strip_prefix("holds(")
@@ -102,7 +108,12 @@ impl TemporalLetters for Counters<'_> {
                     .expect("a holds atom");
                 Ok(Self::holds(inner, level))
             }
-            Some(FormulaNode::Aggregate { span }) => {
+            Some(FormulaNode::Aggregate) => {
+                let span = self
+                    .fixture
+                    .facts
+                    .atom_span(atom.index())
+                    .expect("an aggregate atom has its source span");
                 let source = &self.fixture.text[span.start..span.end];
                 let checked = self
                     .fixture
@@ -201,11 +212,14 @@ fn assert_insufficient(
     };
     assert_eq!(short.at, TemporalPosition::new(at));
     assert_eq!(short.data, InsufficientData { count, min_count });
-    let Some(FormulaNode::Aggregate { span }) =
-        fx.source_clause.formula().nodes().get(short.atom.index())
+    let Some(FormulaNode::Aggregate) = fx.source_clause.formula().nodes().get(short.atom.index())
     else {
         panic!("the short atom is the aggregate node");
     };
+    let span = fx
+        .facts
+        .atom_span(short.atom.index())
+        .expect("an aggregate atom has its source span");
     assert_eq!(&fx.text[span.start..span.end], source);
     assert_eq!(outcome.category(), Category::Undefined);
 }

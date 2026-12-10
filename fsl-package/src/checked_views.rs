@@ -33,7 +33,7 @@ pub use predicate::{
 #[cfg(test)]
 pub(crate) use subject::temporal_subject_within;
 pub use subject::{
-    activation_relation, temporal_subject, Activation, ArenaHandle, ClauseOccurrence,
+    activation_relation, temporal_subject, ActivationArgument, ArenaHandle, ClauseOccurrence,
     FormulaNodeUse, FormulaOperation, OperatorDirection, OperatorUse, TemporalSubjectView,
     FORMULA_VISITS,
 };

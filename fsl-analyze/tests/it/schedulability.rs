@@ -7,12 +7,13 @@
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::schedulability::{analyze, ScheduleLimits};
+use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use fsl_replay::{
-    recompute, settle, AmcEvidence, Arrival, Certification, ClosedFormAnalysis, ClosedFormCheck,
-    ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome, Code, Criticality,
-    DisagreementCause, Identifier, InconclusiveCause, JobIterates, MissEvidence, ProofBasis,
-    QualifiedName, ScheduleClaim, ScheduleSubject, SchedulingPolicy, Task, TaskFixpoint, TaskSet,
-    TaskSetRefusal, TerminalValue, TimeMember, Wcet,
+    recompute, settle, AmcEvidence, Certification, ClosedFormAnalysis, ClosedFormCheck,
+    ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome, ClosedFormScheduleClaim,
+    ClosedFormTask, Code, DisagreementCause, Identifier, InconclusiveCause, JobIterates,
+    MissEvidence, ProofBasis, QualifiedName, ScheduleSubject, TaskFixpoint, TaskSet,
+    TaskSetRefusal, TerminalValue, TimeMember,
 };
 use fsl_replay::{IncompleteCause, ModelCheckLimit};
 use ix_trace_rs::trace;
@@ -36,8 +37,8 @@ fn set_name(name: &str) -> QualifiedName {
 }
 
 /// A `LO` task with `D = T`.
-fn task(name: &str, wcet: i64, period: i64, priority: u64) -> Task {
-    Task {
+fn task(name: &str, wcet: i64, period: i64, priority: u64) -> ClosedFormTask {
+    ClosedFormTask {
         name: id(name),
         arrival: Arrival::Periodic { period: n(period) },
         deadline: n(period),
@@ -49,8 +50,8 @@ fn task(name: &str, wcet: i64, period: i64, priority: u64) -> Task {
     }
 }
 
-fn hi_task(name: &str, lo: i64, hi: i64, period: i64, priority: u64) -> Task {
-    Task {
+fn hi_task(name: &str, lo: i64, hi: i64, period: i64, priority: u64) -> ClosedFormTask {
+    ClosedFormTask {
         criticality: Criticality::Hi,
         wcet: Wcet::Dual {
             lo: n(lo),
@@ -132,10 +133,13 @@ fn b_response_time_results(
         let edf = schedulable(b_set(third, periods), SchedulingPolicy::Edf);
         let utilization = edf.task_set().tasks().iter().fold(n(0), |sum, task| {
             sum.add(
-                &task
-                    .wcet
-                    .hi()
-                    .div(task.arrival.interval())
+                &(match &task.wcet {
+                    Wcet::Single(budget) | Wcet::Dual { hi: budget, .. } => budget,
+                })
+                    .div(match &task.arrival {
+                        Arrival::Periodic { period } => period,
+                        Arrival::Sporadic { min_interarrival } => min_interarrival,
+                    })
                     .expect("positive period"),
             )
         });
@@ -172,12 +176,12 @@ fn b_reduced_has_the_approved_response_time_results() {
     b_response_time_results([6, 6, 8], 6, &[3, 6, 6], &[4, 7, 10], [r(7, 8), n(1)]);
 }
 
-fn subject(set: TaskSet, claim: ScheduleClaim) -> ScheduleSubject {
+fn subject(set: TaskSet, claim: ClosedFormScheduleClaim) -> ScheduleSubject {
     ScheduleSubject::new(set, claim).expect("an admitted claim")
 }
 
 fn schedulable(set: TaskSet, policy: SchedulingPolicy) -> ScheduleSubject {
-    subject(set, ScheduleClaim::Schedulable(policy))
+    subject(set, ClosedFormScheduleClaim::Schedulable(policy))
 }
 
 fn run(subject: &ScheduleSubject) -> ClosedFormOutcome {
@@ -305,7 +309,7 @@ fn amc_evidence(outcome: &ClosedFormOutcome) -> &AmcEvidence {
 
 /// The jitter-and-blocking set of FR-247-AC-2.
 fn jitter_and_blocking() -> TaskSet {
-    let b = Task {
+    let b = ClosedFormTask {
         jitter: n(1),
         blocking: n(3),
         ..task("b", 2, 6, 2)
@@ -346,7 +350,7 @@ fn ctl_is_admitted_under_both_policies_and_its_premises_are_its_identity() {
 #[test]
 fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
     let name = || set_name("S");
-    let refusal = |tasks: Vec<Task>| TaskSet::new(name(), tasks).expect_err("a refusal");
+    let refusal = |tasks: Vec<ClosedFormTask>| TaskSet::new(name(), tasks).expect_err("a refusal");
 
     let empty = refusal(vec![]);
     assert_eq!(empty, TaskSetRefusal::Empty { task_set: name() });
@@ -364,7 +368,7 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
     for (invalid, expected) in [
         (task("a", 1, 0, 1), non_positive(TimeMember::Period)),
         (
-            Task {
+            ClosedFormTask {
                 arrival: Arrival::Sporadic {
                     min_interarrival: n(0),
                 },
@@ -373,14 +377,14 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
             non_positive(TimeMember::Period),
         ),
         (
-            Task {
+            ClosedFormTask {
                 deadline: n(0),
                 ..task("a", 1, 4, 1)
             },
             non_positive(TimeMember::Deadline),
         ),
         (
-            Task {
+            ClosedFormTask {
                 deadline: n(-1),
                 ..task("a", 1, 4, 1)
             },
@@ -390,7 +394,7 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
         (hi_task("a", 0, 2, 4, 1), non_positive(TimeMember::Wcet)),
         (hi_task("a", 1, 0, 4, 1), non_positive(TimeMember::Wcet)),
         (
-            Task {
+            ClosedFormTask {
                 jitter: n(-1),
                 ..task("a", 1, 4, 1)
             },
@@ -400,7 +404,7 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
             },
         ),
         (
-            Task {
+            ClosedFormTask {
                 blocking: n(-1),
                 ..task("a", 1, 4, 1)
             },
@@ -414,7 +418,7 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
             TaskSetRefusal::BudgetOrder { task: id("a") },
         ),
         (
-            Task {
+            ClosedFormTask {
                 wcet: Wcet::Dual { lo: n(1), hi: n(2) },
                 ..task("a", 1, 4, 1)
             },
@@ -435,7 +439,7 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
 
     for (tasks, expected, message) in [
         (
-            vec![Task {
+            vec![ClosedFormTask {
                 priority: None,
                 ..task("a", 1, 4, 1)
             }],
@@ -454,9 +458,9 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
     ] {
         let set = TaskSet::new(name(), tasks).expect("priorities are the claim's");
         for claim in [
-            ScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority),
-            ScheduleClaim::Schedulable(SchedulingPolicy::Amc),
-            ScheduleClaim::Response {
+            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority),
+            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc),
+            ClosedFormScheduleClaim::Response {
                 task: id("a"),
                 bound: n(4),
             },
@@ -476,13 +480,13 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
 
     let beyond = TaskSet::new(
         name(),
-        vec![Task {
+        vec![ClosedFormTask {
             deadline: n(5),
             ..task("a", 1, 4, 1)
         }],
     )
     .expect("deadline above period is policy-dependent");
-    let refused = ScheduleSubject::new(beyond, ScheduleClaim::Schedulable(SchedulingPolicy::Amc))
+    let refused = ScheduleSubject::new(beyond, ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc))
         .expect_err("AMC requires constrained deadlines");
     assert_eq!(
         refused,
@@ -494,7 +498,7 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
 
     let unknown = ScheduleSubject::new(
         ctl(5),
-        ScheduleClaim::Response {
+        ClosedFormScheduleClaim::Response {
             task: id("zz"),
             bound: n(5),
         },
@@ -525,7 +529,7 @@ fn ctl_is_schedulable_under_fixed_priority_and_edf() {
 #[trace("TC-702", "FR-247-AC-1", "FSpec-TC-372", "FSpec-FR-419-AC-9")]
 #[test]
 fn a_response_claim_holds_at_twelve_and_misses_at_eleven() {
-    let claim = |bound| ScheduleClaim::Response {
+    let claim = |bound| ClosedFormScheduleClaim::Response {
         task: id("c"),
         bound: n(bound),
     };
@@ -627,7 +631,7 @@ fn qpa_stops_at_the_demand_point_limit_naming_it() {
     let set = TaskSet::new(
         set_name("Many"),
         vec![
-            Task {
+            ClosedFormTask {
                 deadline: n(5),
                 ..task("a", 3, 10, 1)
             },
@@ -796,7 +800,7 @@ fn altered_evidence_settles_inconclusive_replay_parity() {
 /// `a` (`C = 1`, `T = D = 2`, priority 1) and `b` (`C = 1`, `T = 3`,
 /// `D = 1`, blocking 1, priority 2).
 fn busy_period_set() -> ScheduleSubject {
-    let b = Task {
+    let b = ClosedFormTask {
         deadline: n(1),
         blocking: n(1),
         ..task("b", 1, 3, 2)
@@ -915,7 +919,7 @@ fn evidence_of_another_analysis_or_for_another_subject_disagrees() {
 #[test]
 fn an_edf_claim_refuses_jitter_and_blocking() {
     let with = |jitter: i64, blocking: i64| {
-        let t = Task {
+        let t = ClosedFormTask {
             deadline: n(1),
             jitter: n(jitter),
             blocking: n(blocking),
@@ -926,7 +930,7 @@ fn an_edf_claim_refuses_jitter_and_blocking() {
     for (jitter, blocking, member) in [(1, 0, TimeMember::Jitter), (0, 1, TimeMember::Blocking)] {
         let refused = ScheduleSubject::new(
             with(jitter, blocking),
-            ScheduleClaim::Schedulable(SchedulingPolicy::Edf),
+            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf),
         )
         .expect_err("an edf claim over jitter or blocking");
         assert_eq!(

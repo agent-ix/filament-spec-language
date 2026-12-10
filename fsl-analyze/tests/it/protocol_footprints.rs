@@ -80,7 +80,7 @@ impl Cells {
 
 /// The reference of the cell `name`.
 fn cell(system: &ProtocolSystem<'_, Sc>, name: &str) -> ObjectReference {
-    let ValueType::Reference(cell) = &system.protocol().slots.binders[0].value_type else {
+    let ValueType::Reference(cell) = &system.protocol().slots().scopes().binders()[0].value_type() else {
         panic!("`k` is a cell");
     };
     system
@@ -189,7 +189,7 @@ fn bounded(
 ) -> ClaimReads {
     let clause = &unit.checked.graph().temporal_clauses()[0];
     let atoms = translate(
-        &clause.clause().evaluator_view(),
+        clause.clause(),
         1 << 20,
         filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
     )

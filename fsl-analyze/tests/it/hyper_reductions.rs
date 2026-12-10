@@ -4,6 +4,8 @@
 //! executed, keep the verdict and report `HoldsReduced`; a "yes" selection on
 //! an ineligible form settles V-8 before any expansion.
 
+use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, CancelCause, LimitKind, ScalarLimits};
 use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_foundation::ReductionKind;
@@ -12,7 +14,6 @@ use fsl_replay::{
     RunStats, SymmetryBrokenCause, SymmetryRefusal,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
-use fsl_semantics::check::{HyperForm, TemporalProfile};
 use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;
@@ -215,7 +216,7 @@ fn a_state_constraint_reduces_and_holds_reduced() {
         matches!(&reductions[..], [AppliedReduction::CopySwap { .. }]),
         "{reductions:?}"
     );
-    let subjects = (0..secure.extra.clause.aliases().len())
+    let subjects = (0..secure.extra.clause.identity().aliases().len())
         .map(|_| secure.subject())
         .collect::<Vec<_>>();
     let request = fsl_replay::ProductClosureRequest {
@@ -228,7 +229,7 @@ fn a_state_constraint_reduces_and_holds_reduced() {
                 })
                 .collect(),
             claim: (&secure.extra.clause)
-                .assembled_occurrence()
+                .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
             position_limit: u64::MAX,
@@ -292,7 +293,7 @@ fn a_finite_hp2_selection_executes_and_preserves_refusal_precedence() {
          forall trace a of V forall trace b of V \
          { always [0, 2] holds(v.l @ a <= 1 and v.l @ b <= 1) }",
     );
-    assert_eq!(world.extra.clause.form(), Some(&HyperForm::Universal));
+    assert_eq!(world.extra.clause.form(), Some(HyperForm::Universal));
     assert_eq!(
         world.extra.clause.profile(),
         TemporalProfile::EventPositionFalseExtension
@@ -640,13 +641,19 @@ fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
     let seams = world.seams();
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_transitions = 0;
-    let evaluator_clause = world.extra.clause.evaluator_view();
+    let evaluator_clause = &world.extra.clause;
     let result = fsl_analyze::model_check::check_hyper(
         fsl_analyze::model_check::HyperCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause: &world.extra.clause,
             evaluator_clause: &evaluator_clause,
+            facts: world
+                .package
+                .graph()
+                .hyper_clause_facts()
+                .first()
+                .expect("the clause has facts"),
             subjects: vec![world.subject()],
             letters: &seams,
             matcher: &seams,
@@ -687,14 +694,20 @@ fn finite_with_limits(
     cancel: &Cancel,
 ) -> HyperOutcome {
     let seams = world.seams();
-    let evaluator_clause = world.extra.clause.evaluator_view();
+    let evaluator_clause = &world.extra.clause;
     fsl_analyze::model_check::check_hyper(
         fsl_analyze::model_check::HyperCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause: &world.extra.clause,
             evaluator_clause: &evaluator_clause,
-            subjects: (0..world.extra.clause.aliases().len())
+            facts: world
+                .package
+                .graph()
+                .hyper_clause_facts()
+                .first()
+                .expect("the clause has facts"),
+            subjects: (0..world.extra.clause.identity().aliases().len())
                 .map(|_| world.subject())
                 .collect(),
             letters: &seams,
@@ -1156,13 +1169,19 @@ fn a_finite_joint_walk_retains_inflight_cancellation_as_a_typed_stop() {
         cancel: &cancel,
         matches: std::cell::Cell::new(0),
     };
-    let evaluator_clause = world.extra.clause.evaluator_view();
+    let evaluator_clause = &world.extra.clause;
     let result = fsl_analyze::model_check::check_hyper(
         fsl_analyze::model_check::HyperCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause: &world.extra.clause,
             evaluator_clause: &evaluator_clause,
+            facts: world
+                .package
+                .graph()
+                .hyper_clause_facts()
+                .first()
+                .expect("the clause has facts"),
             subjects: vec![world.subject()],
             letters: &seams,
             matcher: &matcher,

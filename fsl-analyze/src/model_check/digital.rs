@@ -45,6 +45,8 @@
 //! never resets is past every constant at its entry, so FR-237's replay
 //! closes it; an idle tail ends in the terminal stutter.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_checked::model::temporal::FormulaNodeId;
@@ -72,15 +74,16 @@ use super::digitisable::{digitisation_decline, DigitalItem};
 use super::fair_walk::{fairness_constraints, FairModel};
 use super::instance_end::{instance_end, End};
 use crate::exact_probabilistic::digital_grid;
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::CaptureSite;
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, Lasso, ModelCheckLimit, ModelCheckOutcome, ModelStep,
     NonZeno, ReachedLimit, RunStats, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
     UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{
-    CaptureSite, CheckedInterval, CheckedTemporalClause, ClockOp, FormulaNode,
-    FormulaNodeId as SourceFormulaNodeId,
-};
+
 use ix_trace_rs::implements;
 
 /// The budgets of one digital-clock run (FR-625's limits).
@@ -126,6 +129,10 @@ pub struct DigitalRequest<'r, 's, 'a, L> {
     pub subject: &'r TimedSystem<'s, 'a>,
     /// The authored clause.
     pub clause: &'r CheckedTemporalClause,
+    /// The facts the checker keeps beside the clause.
+    pub facts: &'r fsl_semantics::source::TemporalClauseFacts,
+    /// The facts the checker keeps beside the subject's timed model.
+    pub model_facts: &'r fsl_semantics::source::TimedModelFacts,
     /// The clause's letters over the subject's model states.
     pub letters: &'r L,
     /// The run's budgets.
@@ -214,18 +221,22 @@ pub fn check_digital<L: ModelLetters>(
     if !request.letters.captured_reads().is_empty() {
         return Err(DigitalRefusal::UnsupportedForm);
     }
-    if let Some(strict) = strict_element(request.subject, request.clause) {
+    if let Some(strict) = strict_element(
+        request.subject,
+        (request.clause, request.model_facts),
+    ) {
         return Err(DigitalRefusal::Strict(strict));
     }
     if let Some(declined) = digitisation_decline(DigitalItem::Temporal {
         subject: request.subject,
         clause: request.clause,
+        facts: request.facts,
     })
     .map_err(|broken| DigitalRefusal::Fault(broken.invariant()))?
     {
         return Err(DigitalRefusal::NotDigitisable(declined));
     }
-    let evaluator_clause = request.clause.evaluator_view();
+    let evaluator_clause = request.clause;
     let meter = request.subject.system().meter_limits();
     let budget = Budget::from_settings(&request.limits, meter, cancel);
     let mut automaton = match position_automaton(
@@ -302,14 +313,17 @@ pub fn check_digital<L: ModelLetters>(
 
 /// TA-2: the first strict clock constraint of the subject, in declaration
 /// order, then the first strict timed interval of the claim.
-fn strict_element(timed: &TimedSystem<'_, '_>, clause: &CheckedTemporalClause) -> Option<Strict> {
-    let constraint = crate::exact_probabilistic::model_constraints(timed)
+fn strict_element(
+    timed: &TimedSystem<'_, '_>,
+    (clause, model_facts): (&CheckedTemporalClause, &fsl_semantics::source::TimedModelFacts),
+) -> Option<Strict> {
+    let constraint = crate::exact_probabilistic::model_constraint_sites(timed.model(), model_facts)
         .into_iter()
-        .find(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater));
-    if let Some(constraint) = constraint {
-        return Some(match constraint.site() {
-            fsl_semantics::check::TimedSite::Source(span) => Strict::Constraint(*span),
-            fsl_semantics::check::TimedSite::PackageOrigin(node) => {
+        .find(|(constraint, _)| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater));
+    if let Some((_, site)) = constraint {
+        return Some(match site {
+            fsl_semantics::source::TimedSite::Source(span) => Strict::Constraint(*span),
+            fsl_semantics::source::TimedSite::PackageOrigin(node) => {
                 Strict::PackageConstraint(node.clone())
             }
         });
@@ -1237,7 +1251,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         automaton: &mut PositionAutomaton,
         instance: &ModelInstance,
     ) -> Result<Option<TemporalCounterexample>, Halt> {
-        let evaluator_clause = self.request.clause.evaluator_view();
+        let evaluator_clause = self.request.clause;
         let property = match translate_position_clause(
             &evaluator_clause,
             self.request.limits.max_automaton_states,
@@ -1362,7 +1376,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     ) -> Result<InstanceVerdict<ModelCheckOutcome>, Halt> {
         // The claim automaton is this instance's own, so a state limit is
         // counted over what this instance's walk touches (arch ruling Q6).
-        let evaluator_clause = self.request.clause.evaluator_view();
+        let evaluator_clause = self.request.clause;
         let mut automaton = match position_automaton(
             &evaluator_clause,
             self.request.limits.max_automaton_states,

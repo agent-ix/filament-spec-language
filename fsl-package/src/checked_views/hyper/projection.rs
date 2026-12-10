@@ -230,7 +230,7 @@ enum OwnershipStep<'a> {
 
 fn components(
     projection: &ReaderProtocolProjection,
-    slots: &[fsl_semantics::check::AtomSlot],
+    slots: &[filament_checked::model::hyper::AtomSlot],
 ) -> Option<BTreeMap<ExpressionLocation, usize>> {
     let mut owners: BTreeMap<usize, Ownership> = BTreeMap::new();
     let mut bindings = BTreeMap::new();
@@ -329,7 +329,7 @@ fn components(
         let kind = projection.kind(index)?;
         let ownership = match kind {
             NodeKind::Local(level) => match slots.get(*level) {
-                Some(slot) => Ownership::Trace(slot.trace),
+                Some(slot) => Ownership::Trace(slot.trace()),
                 None => *bindings.get(level)?,
             },
             NodeKind::Let { body, .. } | NodeKind::Seq { body, .. } => *owners.get(body)?,

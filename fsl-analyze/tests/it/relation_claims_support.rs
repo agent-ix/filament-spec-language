@@ -5,11 +5,12 @@
 )]
 //! Shared model-relation fixture helpers for integration targets.
 
+use filament_checked::model::hyper::CheckedModelRelation;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{check_hyper_clauses, CheckedHyper, CheckedModelRelation};
+use fsl_semantics::check::{check_hyper_clauses, CheckedHyper};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
@@ -25,7 +26,11 @@ pub(crate) const DETERMINISTIC: &str =
 pub(crate) fn package_and_relation(
     vault: Vault,
     text: &str,
-) -> (CheckedPackage, CheckedModelRelation, Vec<u8>) {
+) -> (
+    CheckedPackage,
+    (CheckedModelRelation, fsl_semantics::source::RelationFacts),
+    Vec<u8>,
+) {
     let document = hyper_world::document(false, false);
     package_and_relation_with_document(document, vault, text)
 }
@@ -34,7 +39,11 @@ pub(crate) fn package_and_relation_with_document(
     document: Vec<u8>,
     vault: Vault,
     text: &str,
-) -> (CheckedPackage, CheckedModelRelation, Vec<u8>) {
+) -> (
+    CheckedPackage,
+    (CheckedModelRelation, fsl_semantics::source::RelationFacts),
+    Vec<u8>,
+) {
     let documents = [document.as_slice()];
     let unit = hyper_world::unit_text(None, vault, false, text);
     let graph = hyper_world::declarations(&documents, &unit)

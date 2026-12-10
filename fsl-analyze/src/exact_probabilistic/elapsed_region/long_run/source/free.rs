@@ -60,7 +60,7 @@ where
         &mut self,
         eligible: &[bool],
     ) -> Result<(), Error> {
-        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+        if matches!(self.claim.scheduler(), ProbScheduler::Workload(_)) {
             return Ok(());
         }
         for at in 0..self.source.positions.len() {
@@ -376,19 +376,14 @@ mod retention_tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(if waiting { "Lower" } else { "Q" })
-            .unwrap();
-        let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+        let claim = crate::test_claims::claim_ref(world.package.graph(), if waiting { "Lower" } else { "Q" });
+        let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("native delay fraction");
         };
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let reference = world.reference("c");
         let instance = system
-            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()

@@ -80,7 +80,7 @@ fn a_deep_zero_time_chain_is_decided_on_a_small_stack() {
             let product = deep_zero_time_chain();
             let result = decide_bounded_event(
                 &product,
-                &fsl_semantics::check::Bound::AtLeast(ratio(1, 2)),
+                &filament_checked::model::probabilistic::Bound::AtLeast(ratio(1, 2)),
                 &ExactProbLimits::default(),
                 &Cancel::new(),
             )

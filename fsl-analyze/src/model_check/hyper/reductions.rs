@@ -14,10 +14,12 @@
 //!
 //! The closed finite-execution route executes the same eligible HP-2 selections.
 
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::hyper::HyperForm;
 use filament_semantic_value::fairness::FairnessGranularity;
 use fsl_foundation::ReductionKind;
 use fsl_replay::HyperReductionCause;
-use fsl_semantics::check::{CheckedHyperClause, HyperForm};
+
 
 use fsl_route::reductions::Reductions;
 
@@ -46,7 +48,7 @@ impl Row {
 
 /// Whether ADR-023 §5's row reads "yes" for `reduction` and `clause`.
 fn preserves(reduction: ReductionKind, row: Row, clause: &CheckedHyperClause) -> bool {
-    let one_subject = clause.aliases().len() == 1;
+    let one_subject = clause.identity().aliases().len() == 1;
     match (reduction, row) {
         // Diagonal key symmetry needs one universe to act on, and every
         // fairness constraint `whole` for HP-2 (PH-2, PH-3, PH-6).
@@ -54,7 +56,7 @@ fn preserves(reduction: ReductionKind, row: Row, clause: &CheckedHyperClause) ->
             one_subject
                 && clause.quantifiers().iter().all(|quantifier| {
                     quantifier
-                        .fairness
+                        .fairness()
                         .iter()
                         .all(|constraint| constraint.granularity() == FairnessGranularity::Whole)
                 })
@@ -90,7 +92,7 @@ pub(super) fn refusal(
     {
         return Some(HyperReductionCause::NotPreserving {
             reduction,
-            form: clause.form().cloned()?,
+            form: clause.form()?,
         });
     }
     if matches!(row, Row::Universal) {

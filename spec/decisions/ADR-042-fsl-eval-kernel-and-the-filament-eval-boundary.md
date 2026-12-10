@@ -285,7 +285,7 @@ Within this record:
 | The same, after extraction | Cargo, and a `layering.toml` row for `fsl-eval-kernel` with an exact normal list (D-2) | QSL-4417 |
 | Producer and checker share no kernel function beyond those already admitted | `arch-lint trusted-base` with the D-5 rows and item data | QSL-4417 |
 | No hidden `fsl-eval` path survives as a second definition | `fsl-eval` re-exports only; `#![deny(unused_crate_dependencies)]` in the kernel | QSL-4417 |
-| Evaluator reads checked graph data only from `filament-checked` | FB-14 / T12-H, extended by QSL-4412 to follow re-exports | QSL-4412 |
+| Evaluator reads checked graph data only from `filament-checked` | FB-14 / T12-H; QSL-4412 adds the `one_checked_type` guard, and extending T12-H to follow re-exports moves to QSL-4446 | QSL-4412 (guard), QSL-4446 (T12-H) |
 | `filament-eval` stays a `no_std` FB-05 leaf | Its existing `build-no-std` target and `deny.toml`; no change in this record | already in place |
 
 ## Consequences

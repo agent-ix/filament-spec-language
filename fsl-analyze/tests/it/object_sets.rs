@@ -32,9 +32,11 @@
 //! - The package form of the library rows (state-graph and closure checkers,
 //!   product-closure checker, SMT encoders, plan policy).
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use filament_checked::model::hyper::HyperForm;
 use filament_exact::{Cancel, Meter, ObjectReference, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_analyze::model_check::{
@@ -57,7 +59,7 @@ use fsl_replay::{
     SmtEncodingRefusal, SmtQueryKind, StateGraphCertificate, StateGraphCertificateRequest,
     StateGraphOutcome,
 };
-use fsl_semantics::check::{CheckedStateGraphClaim, HyperForm};
+
 use fsl_semantics::model::observation::{document_reference, AdmissionFailure, DocumentRef};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -1382,7 +1384,7 @@ impl Library {
                         })
                         .collect(),
                     claim: (&self.package.graph().hyper_clauses()[0])
-                        .assembled_occurrence()
+                        .occurrence()
                         .expect("authored claim occurrence")
                         .clone(),
                     position_limit: u64::MAX,

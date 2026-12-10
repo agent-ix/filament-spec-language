@@ -223,7 +223,7 @@ pub(crate) enum Entry {
 
 /// The checked expression `f(p0..pn)` of an admitted case, its parameters typed
 /// as `f`'s declared parameters.
-fn application(admitted: &Admitted) -> Result<fsl_semantics::CheckedExpression, NoRecord> {
+fn application(admitted: &Admitted) -> Result<fsl_semantics::ExpressionRecord, NoRecord> {
     let graph = admitted.package().graph();
     let callable = graph
         .evaluator_functions()
@@ -271,7 +271,7 @@ pub(crate) fn run_entry(admitted: &Admitted, entry: Entry) -> Result<ComparedRec
                 let environment = environment();
                 let mut registry: Registry<FunctionClosure<'_, ClosureEnvironment>> =
                     Registry::new(FunctionClosure::new(unit_views(admitted.package())));
-                let checked = Arc::new(expression.evaluator_view());
+                let checked = Arc::new(expression.term().clone());
                 let session = match entry {
                     Entry::Clause(regime) => registry.begin_clause(
                         ClauseRequest::new(ClauseForm::Expression(checked), regime),

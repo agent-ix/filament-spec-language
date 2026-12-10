@@ -6,7 +6,9 @@
 //! domain package, which only the root crate's tests hold.
 
 use filament_semantic_value::checking::CheckMode;
+use fsl_semantics::check::capability_wire;
 
+use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
@@ -18,7 +20,7 @@ use fsl_replay::{
 };
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
-use fsl_semantics::check::{Capability, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
@@ -418,7 +420,7 @@ fn only_value_validity_records_have_an_owner() {
         assert_eq!(record.owner(), expected, "{kind:?}");
         kinds.push(kind);
     }
-    kinds.sort_by_key(|kind| kind.to_wire());
+    kinds.sort_by_key(|kind| capability_wire(*kind));
     // A `post` clause writes a clause record and an operation-frame record.
     kinds.dedup();
     assert_eq!(

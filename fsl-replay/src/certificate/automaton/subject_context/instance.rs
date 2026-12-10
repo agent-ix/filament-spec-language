@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker instancing over resolved checked declarations and the admitted model.
 
+use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::{Cancel, NodeKey, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
@@ -11,7 +13,6 @@ use fsl_eval::automaton::{
 };
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem};
-use fsl_semantics::check::{Activation, CheckedTemporalClause};
 use ix_trace_rs::implements;
 
 use super::super::shape::{closure_shape, invariant_atom};
@@ -120,7 +121,7 @@ pub(crate) fn instances_for(
                 return Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause)));
             }
             let over = &clause.over().1;
-            let evaluator_clause = clause.evaluator_view();
+            let evaluator_clause = clause;
             let bindings = system
                 .claim_bindings(over)
                 .map_err(ItemRefusal::Unbounded)?

@@ -6,8 +6,10 @@
 //! a result entry for it; the supplied guarantees are the pool.
 
 use filament_semantic_value::checking::CheckMode;
+use fsl_semantics::check::capability_wire;
 use std::sync::Arc;
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_package::{
     emit, read_import_view, AdmittedPackages, CheckedPackage, EmitLimits, Import, V2ReadLimits,
@@ -20,7 +22,7 @@ use fsl_replay::{Certification, CertificationPolicy, InconclusiveCause, PremiseO
 use fsl_route::request::RequestWriter;
 use fsl_route::{CandidateOutcome, Registry};
 use fsl_semantics::check::{
-    AdmittedImport, Capability, PackageDeclarations, SemanticCheckRefusal, SlotRole as SemRole,
+    AdmittedImport, PackageDeclarations, SemanticCheckRefusal, SlotRole as SemRole,
 };
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;

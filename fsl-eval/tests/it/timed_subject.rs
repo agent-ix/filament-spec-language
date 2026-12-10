@@ -590,7 +590,7 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .expect("Even workload");
     let mut seen = BTreeMap::new();
@@ -732,7 +732,7 @@ fn timed_sample_stops_at_its_transition_budget() {
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .expect("Even workload");
     assert!(matches!(
@@ -781,7 +781,7 @@ fn timed_sampling_refuses_a_free_delay_race() {
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .expect("Even workload");
     let scheduler_choice = (0..512)
@@ -1717,7 +1717,7 @@ protocol Gate using p over (input: M::Call) on origin {
     };
     let binder = graph
         .protocol_node_keys("Gate")
-        .and_then(|keys| keys.binders.iter().find(|binder| binder.name == "tally"))
+        .and_then(|keys| keys.binders().iter().find(|binder| binder.name() == "tally"))
         .expect("actual checked binder");
     let actual: Vec<_> = required
         .domains
@@ -1731,14 +1731,14 @@ protocol Gate using p over (input: M::Call) on origin {
         [
             (
                 DomainKey::Node {
-                    node: binder.node.clone(),
+                    node: binder.node().clone(),
                     path: vec![0]
                 },
                 DomainKind::Integer
             ),
             (
                 DomainKey::Node {
-                    node: binder.node.clone(),
+                    node: binder.node().clone(),
                     path: vec![1]
                 },
                 DomainKind::Integer
@@ -1921,7 +1921,7 @@ fn a_quiescent_end_reads_as_an_idle_tail() {
 
     // The clause's own profile chooses the idle tail.
     let node = &world.package.graph().temporal_clauses()[0];
-    let clause = node.clause().evaluator_view();
+    let clause = node.clause();
     let BehaviourReading::Timed(trace) = behaviour
         .clause_reading(&timed, node.clause().profile())
         .expect("a timed lasso")
@@ -2023,7 +2023,10 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
     );
     assert_eq!(
         behaviour
-            .clause_reading(&timed, fsl_semantics::check::TemporalProfile::InfiniteTrace,)
+            .clause_reading(
+                &timed,
+                filament_checked::model::temporal::TemporalProfile::InfiniteTrace,
+            )
             .expect("an idle tail"),
         BehaviourReading::Untimed(TemporalTrace::Lasso {
             prefix: 2,
@@ -2032,7 +2035,7 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
     );
     let at = |clause: usize, position: u64| {
         let node = &world.package.graph().temporal_clauses()[clause];
-        let evaluator_clause = node.clause().evaluator_view();
+        let evaluator_clause = node.clause();
         let letters = system.clause_letters(node).expect("the clause has letters");
         let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour);
         let BehaviourReading::Untimed(trace) = reading(clause) else {
@@ -2206,7 +2209,7 @@ fn a_claim_reads_alike_with_and_without_time_stamps() {
             .advance(&timed, &exact(5, 2), &reply)
             .expect("reply");
         let node = &world.package.graph().temporal_clauses()[0];
-        let evaluator_clause = node.clause().evaluator_view();
+        let evaluator_clause = node.clause();
         let letters = system.clause_letters(node).expect("letters");
         let stamped = behaviour.timed_trace(&timed, true).expect("a timed lasso");
         (0..3)

@@ -5,9 +5,11 @@
 //! `detail` of an `invalid_runtime_input`/`invalid-value` diagnostic and on
 //! no other.
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_checked::model::state_graph::StateGraphFormView;
 use fsl_foundation::diagnostic::CatalogCode;
 use fsl_foundation::Span;
-use fsl_semantics::check::{CheckedStateGraphClaim, StateGraphForm};
+use fsl_semantics::source::TimedSite;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
@@ -17,32 +19,75 @@ use serde::{Deserialize, Serialize};
 #[implements("FR-1051-AC-21", "FR-1051-AC-22")]
 pub fn digital_closed_constraint(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
-) -> Option<fsl_semantics::check::TimedSite> {
-    use fsl_semantics::check::ClockOp;
+) -> Option<TimedSite> {
+    use filament_checked::model::task::ClockOp;
     let model = timed.timed_model()?;
-    let mut parts: std::collections::VecDeque<_> = model
+    let facts = timed.system().input().source_package().and_then(|package| {
+        let graph = package.graph();
+        graph
+            .timed_models()
+            .iter()
+            .zip(graph.timed_model_facts())
+            .find(|(candidate, _)| {
+                candidate.model() == model.model() && candidate.model_node() == model.model_node()
+            })
+            .map(|(_, facts)| facts)
+    });
+    let site = |site: Option<&TimedSite>| {
+        site.cloned()
+            .unwrap_or_else(|| TimedSite::PackageOrigin(model.model_node().clone()))
+    };
+    let strict = |constraint: &filament_checked::model::timed::CheckedClockConstraint| {
+        matches!(constraint.op(), ClockOp::Less | ClockOp::Greater)
+    };
+    let mut parts: std::collections::VecDeque<(
+        &filament_checked::model::timed::CheckedClockGuardPart,
+        Option<&fsl_semantics::source::PartFacts>,
+    )> = model
         .guards()
         .iter()
-        .flat_map(|guard| guard.parts())
+        .enumerate()
+        .flat_map(|(guard, checked)| {
+            let guard_facts = facts.and_then(|facts| facts.guards().get(guard));
+            checked
+                .parts()
+                .iter()
+                .enumerate()
+                .map(move |(part, checked)| {
+                    (
+                        checked,
+                        guard_facts.and_then(|guard| guard.parts().get(part)),
+                    )
+                })
+        })
         .collect();
-    while let Some(part) = parts.pop_front() {
-        if let Some(constraint) = part
-            .clocks()
-            .iter()
-            .find(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))
-        {
-            return Some(constraint.site().clone());
+    while let Some((part, part_facts)) = parts.pop_front() {
+        if let Some(position) = part.clocks().iter().position(strict) {
+            return Some(site(
+                part_facts.and_then(|facts| facts.clocks().get(position)),
+            ));
         }
-        for family in part.families() {
-            parts.extend(family.parts());
+        for (index, family) in part.families().iter().enumerate() {
+            let family_facts = part_facts.and_then(|facts| facts.families().get(index));
+            parts.extend(
+                family.parts().iter().enumerate().map(|(part, checked)| {
+                    (checked, family_facts.and_then(|facts| facts.get(part)))
+                }),
+            );
         }
     }
     model
         .invariants()
         .iter()
-        .flat_map(|invariant| invariant.bounds())
-        .find(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))
-        .map(|constraint| constraint.site().clone())
+        .enumerate()
+        .find_map(|(invariant, checked)| {
+            let position = checked.bounds().iter().position(strict)?;
+            Some(site(
+                facts
+                    .and_then(|facts| facts.invariants().get(invariant))
+                    .and_then(|facts| facts.bounds().get(position)),
+            ))
+        })
 }
 
 /// Why digitisation does not preserve an item's verdict: FSL FR-243's closed
@@ -127,16 +172,13 @@ impl NotDigitisable {
     /// not visit. `possible` is preserved.
     #[must_use]
     #[implements("FR-243-AC-6")]
-    pub fn of_state_graph(claim: &CheckedStateGraphClaim) -> Option<Self> {
-        let rule = match claim.form() {
-            StateGraphForm::Possible { .. } => return None,
-            StateGraphForm::AlwaysPossible { .. } => NotDigitisableRule::AlwaysPossible,
-            StateGraphForm::UniquePath { .. } => NotDigitisableRule::UniquePath,
+    pub fn of_state_graph(claim: &CheckedStateGraphClaim, span: Span) -> Option<Self> {
+        let rule = match claim.form().view() {
+            StateGraphFormView::Possible { .. } => return None,
+            StateGraphFormView::AlwaysPossible { .. } => NotDigitisableRule::AlwaysPossible,
+            StateGraphFormView::UniquePath { .. } => NotDigitisableRule::UniquePath,
         };
-        Some(Self {
-            rule,
-            span: claim.span(),
-        })
+        Some(Self { rule, span })
     }
 }
 

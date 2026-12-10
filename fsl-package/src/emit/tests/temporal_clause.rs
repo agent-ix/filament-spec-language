@@ -88,7 +88,7 @@ fn reaches_two(fair: &str) -> String {
 /// One compiled temporal unit: the checked graph's clauses, the emission
 /// and its wire.
 pub(super) struct Compiled {
-    pub(super) clauses: Vec<fsl_semantics::check::TemporalClauseNode>,
+    pub(super) clauses: Vec<filament_checked::model::temporal::CheckedTemporalClauseNode>,
     pub(super) emission: Emission,
     pub(super) wire: Value,
 }
@@ -103,7 +103,7 @@ pub(super) fn compile(unit: &str) -> Compiled {
 pub(super) fn compile_with(
     unit: &str,
     clock: &dyn Fn(
-        &fsl_semantics::check::CheckedTemporalClause,
+        &filament_checked::model::temporal::CheckedTemporalClause,
     ) -> Option<filament_contract_model::ClockConfiguration>,
 ) -> Compiled {
     let (graph, owner) = prepared_graph(
@@ -118,7 +118,7 @@ pub(super) fn compile_with(
         .filter_map(|temporal| {
             Some(crate::emit::TemporalClockSelection::new(
                 graph.source().clone(),
-                temporal.clause().span(),
+                crate::emit::tests::temporal_span(&graph, temporal),
                 clock(temporal.clause())?,
             ))
         })
@@ -127,7 +127,9 @@ pub(super) fn compile_with(
         graph
             .temporal_clauses()
             .iter()
-            .find(|temporal| temporal.clause().span() == selection.declaration_span)
+            .find(|temporal| {
+                crate::emit::tests::temporal_span(&graph, temporal) == selection.declaration_span
+            })
             .map(|temporal| super::node_id(temporal.identity()))
     });
     let clauses = graph.temporal_clauses().to_vec();
@@ -217,10 +219,10 @@ fn emitted_temporal_sidecar_strict_read_has_exact_retry_boundary() {
 }
 
 pub(super) fn fixture_clock(
-    profile: fsl_semantics::check::TemporalProfile,
+    profile: filament_checked::model::temporal::TemporalProfile,
 ) -> Option<filament_contract_model::ClockConfiguration> {
+    use filament_checked::model::temporal::TemporalProfile as P;
     use filament_contract_model::{ClockConfiguration as C, ClockExactNumber as N};
-    use fsl_semantics::check::TemporalProfile as P;
 
     match profile {
         P::EventPositionFalseExtension => Some(C::EventPosition {
@@ -580,7 +582,7 @@ fn three_temporal_bindings_observe_s3_input_byte_bounds() {
         .map(|temporal| {
             crate::emit::TemporalClockSelection::new(
                 graph.source().clone(),
-                temporal.clause().span(),
+                crate::emit::tests::temporal_span(&graph, temporal),
                 fixture_clock(temporal.clause().profile()).expect("event clock selection"),
             )
         })
@@ -614,7 +616,7 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
         .expect("one configured temporal clause");
     let source_ref = graph.source();
     let source_label = format!("{}/{}", source_ref.authority(), source_ref.identity());
-    let span = temporal.clause().span();
+    let span = crate::emit::tests::temporal_span(&graph, temporal);
     let package =
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let refusal = package
@@ -699,7 +701,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         .temporal_clauses()
         .iter()
         .filter(|node| fixture_clock(node.clause().profile()).is_some())
-        .map(|node| node.identity())
+        .map(|node| node.identity().clone())
         .collect();
     let selections: Vec<_> = graph
         .temporal_clauses()
@@ -707,7 +709,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         .filter_map(|node| {
             Some(crate::TemporalClockSelection::new(
                 graph.source().clone(),
-                node.clause().span(),
+                crate::emit::tests::temporal_span(&graph, node),
                 fixture_clock(node.clause().profile())?,
             ))
         })
@@ -857,7 +859,7 @@ fn temporal_clock_selections_are_unique_locus_bound_and_profile_typed() {
     let temporal = &graph.temporal_clauses()[0];
     let event_selection = crate::emit::TemporalClockSelection::new(
         graph.source().clone(),
-        temporal.clause().span(),
+        crate::emit::tests::temporal_span(&graph, temporal),
         fixture_clock(temporal.clause().profile()).expect("event profile selection"),
     );
     let package =
@@ -958,7 +960,7 @@ fn a_substituted_definition_identity_refuses_emission_at_the_definition_field() 
         )
         .expect("source preparation");
         let temporal = &graph.temporal_clauses()[0];
-        let span = temporal.clause().span();
+        let span = crate::emit::tests::temporal_span(&graph, temporal);
         let clock = fixture_clock(temporal.clause().profile()).expect("clock profile");
         let selected = TemporalClockSelection::new(graph.source().clone(), span, clock);
         assert_eq!(
@@ -1057,7 +1059,7 @@ fn temporal_clock_bindings_follow_node_reference_order() {
                 node_id(temporal.identity()),
                 TemporalClockSelection::new(
                     graph.source().clone(),
-                    temporal.clause().span(),
+                    crate::emit::tests::temporal_span(&graph, temporal),
                     fixture_clock(temporal.clause().profile()).expect("event profile selection"),
                 ),
             )
@@ -1096,7 +1098,11 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
 
     fn selection(graph: &fsl_semantics::CheckedGraph, clock: C) -> TemporalClockSelection {
         let temporal = &graph.temporal_clauses()[0];
-        TemporalClockSelection::new(graph.source().clone(), temporal.clause().span(), clock)
+        TemporalClockSelection::new(
+            graph.source().clone(),
+            crate::emit::tests::temporal_span(&graph, temporal),
+            clock,
+        )
     }
 
     fn refuses_field(package: &CheckedPackage, selected: &TemporalClockSelection, field: &str) {
@@ -1792,10 +1798,13 @@ fn the_i2_lookup_returns_the_clause_triple_and_its_over_node() {
     let clause = clause_node(&compiled.wire);
     assert_eq!(
         node_key(&compiled.wire, &clause["node_id"]),
-        checked.identity()
+        checked.identity().clone()
     );
     let over = node_with(&compiled.wire, target(&clause["body"]["arguments"][0]));
-    assert_eq!(node_key(&compiled.wire, &over["node_id"]), checked.over());
+    assert_eq!(
+        node_key(&compiled.wire, &over["node_id"]),
+        checked.over().clone()
+    );
 
     let admitted = admit(&compiled);
     let [root] = clause_roots(&admitted)
@@ -1803,10 +1812,10 @@ fn the_i2_lookup_returns_the_clause_triple_and_its_over_node() {
         .try_into()
         .unwrap_or_else(|roots: Vec<ClauseRoot>| panic!("one root: {roots:?}"));
     let triple = root.occurrence().clone();
-    assert_eq!(triple.node(), &checked.identity());
+    assert_eq!(triple.node(), checked.identity());
     assert_eq!(triple.origin().role().as_str(), "claim");
     assert_eq!(triple.origin(), checked.claim());
-    assert_eq!(root.over(), Some(&checked.over()));
+    assert_eq!(root.over(), Some(checked.over()));
 
     let recompiled = admit(&compile(&text));
     assert_eq!(resolve_clause_root(&recompiled, &triple), Ok(root));
@@ -1843,7 +1852,9 @@ fn identical_declarations_share_one_node_and_keep_their_own_triples() {
     let triples: Vec<&OccurrenceKey> = roots.iter().map(ClauseRoot::occurrence).collect();
     let declared: Vec<OccurrenceKey> = [first, second]
         .iter()
-        .map(|declaration| OccurrenceKey::new(declaration.identity(), declaration.claim().clone()))
+        .map(|declaration| {
+            OccurrenceKey::new(declaration.identity().clone(), declaration.claim().clone())
+        })
         .collect();
     assert_eq!(triples, declared.iter().collect::<Vec<_>>());
     for (root, declaration) in roots.iter().zip([first, second]) {
@@ -1851,7 +1862,7 @@ fn identical_declarations_share_one_node_and_keep_their_own_triples() {
             resolve_clause_root(&admitted, root.occurrence()),
             Ok(root.clone())
         );
-        assert_eq!(root.over(), Some(&declaration.over()));
+        assert_eq!(root.over(), Some(declaration.over()));
     }
 }
 
@@ -1866,7 +1877,7 @@ fn a_foreign_clause_root_is_unresolved_at_its_triple() {
         panic!("one emitted clause");
     };
     let admitted = admit(&compiled);
-    let node = checked.identity();
+    let node = checked.identity().clone();
     let ordinal = checked.claim().ordinal();
     let claim = |ordinal| Origin::new(Role::new("claim"), ordinal);
     let foreign = [
@@ -1874,7 +1885,7 @@ fn a_foreign_clause_root_is_unresolved_at_its_triple() {
             NodeKey::new("pkg", vec![PathSegment::Text("missing".into())], 0).unwrap(),
             claim(ordinal),
         ),
-        OccurrenceKey::new(checked.over(), claim(0)),
+        OccurrenceKey::new(checked.over().clone(), claim(0)),
         OccurrenceKey::new(node.clone(), Origin::new(Role::new("invariant"), ordinal)),
         OccurrenceKey::new(node, claim(ordinal + 1)),
     ];
@@ -1915,10 +1926,10 @@ fn record_of(
         panic!("one emitted clause");
     };
     let clause = filament_semantic_value::bound::DomainKey::Node {
-        node: checked.identity(),
+        node: checked.identity().clone(),
         path: Vec::new(),
     };
-    let key = OccurrenceKey::new(checked.identity(), checked.claim().clone());
+    let key = OccurrenceKey::new(checked.identity().clone(), checked.claim().clone());
     let record = graph.requirements().get(&key).expect("the clause's record");
     let requirements = record.requirements().clone();
     (graph, clause, requirements)
@@ -1946,7 +1957,7 @@ fn the_emitted_record_carries_the_population_domain_and_no_universe() {
         .expect("config_history resolves");
     assert_eq!(
         requirements.kind(),
-        fsl_semantics::check::Capability::TemporalSatisfaction
+        filament_checked::model::capability::Capability::TemporalSatisfaction
     );
     let ClaimExtent::Unbounded(domains) = requirements.extent() else {
         panic!("unbounded: {:?}", requirements.extent());
@@ -2126,8 +2137,8 @@ fn an_on_each_clause_emits_its_trigger_and_guard() {
             .expect("the roots read")
             .try_into()
             .unwrap_or_else(|roots: Vec<ClauseRoot>| panic!("one root: {roots:?}"));
-        assert_eq!(root.occurrence().node(), &checked.identity());
-        assert_eq!(root.over(), Some(&checked.over()));
+        assert_eq!(root.occurrence().node(), checked.identity());
+        assert_eq!(root.over(), Some(checked.over()));
     }
 }
 
@@ -2418,17 +2429,22 @@ fn s3_checks_and_keeps_each_capture() {
         let [node] = compiled.clauses.as_slice() else {
             panic!("one clause");
         };
-        let names: Vec<_> = node.clause().captures().map(|(name, _)| name).collect();
+        let names: Vec<_> = node
+            .clause()
+            .captures()
+            .iter()
+            .map(|(name, _)| name)
+            .collect();
         assert_eq!(names, ["n", "m"], "{activation}");
         for (index, expected) in slots.into_iter().enumerate() {
-            let (_, found) = node.capture(index).expect("a typed initializer");
-            assert_eq!(found, expected, "{activation} capture {index}");
+            let (_, found) = node.captures().get(index).expect("a typed initializer");
+            assert_eq!(*found, expected, "{activation} capture {index}");
         }
-        assert!(node.capture(2).is_none());
+        assert!(node.captures().get(2).is_none());
         let counts: Vec<usize> = (0..node.clause().formula().nodes().len())
             .filter_map(|index| node.clause().formula().node_id(index))
-            .filter_map(|atom| node.condition(atom))
-            .map(|(_, count)| count)
+            .filter_map(|atom| node.conditions().get(&atom.index()))
+            .map(|(_, count)| *count)
             .collect();
         assert_eq!(counts, [holds, holds], "{activation}");
     }
@@ -2674,8 +2690,8 @@ fn the_captures_aggregate_and_nodes_are_emitted() {
             .expect("the roots read")
             .try_into()
             .unwrap_or_else(|roots: Vec<ClauseRoot>| panic!("one root: {roots:?}"));
-        assert_eq!(root.occurrence().node(), &checked.identity());
-        assert_eq!(root.over(), Some(&checked.over()));
+        assert_eq!(root.occurrence().node(), checked.identity());
+        assert_eq!(root.over(), Some(checked.over()));
     }
 }
 
@@ -2703,7 +2719,7 @@ fn the_requirement_node_is_the_clause_node_and_changes_with_the_captures() {
             panic!("one emitted clause");
         };
         assert_eq!(checked.identity(), compiled.clauses[0].identity());
-        assert_eq!(checked.identity(), node_key(&compiled.wire, &key));
+        assert_eq!(*checked.identity(), node_key(&compiled.wire, &key));
         clause
     };
     let captured = requirement(&activation, CAPTURES);
@@ -2749,12 +2765,12 @@ fn a_clause_row_names_the_unit_that_declares_the_clause() {
             .iter()
             .map(|temporal| {
                 let location = graph
-                    .occurrence(temporal.identity(), temporal.claim())
+                    .occurrence(temporal.identity().clone(), temporal.claim())
                     .expect("the clause occurrence");
                 let source = graph.region(location).expect("the region").source().clone();
                 crate::emit::TemporalClockSelection::new(
                     source,
-                    temporal.clause().span(),
+                    crate::emit::tests::temporal_span(&graph, temporal),
                     filament_contract_model::ClockConfiguration::EventPosition {
                         sequence_authority: "test-events".into(),
                     },

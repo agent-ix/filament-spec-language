@@ -21,9 +21,10 @@ use filament_exact::ValueType;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 
 use super::catalog::{RefinementCatalogClass, RefinementCatalogNode};
-use super::protocol::MemoryStepKind;
-use crate::check::protocol_clause::{BoundAttempt, CheckedProtocol, ProtocolNodeId};
-use crate::check::protocol_slots::CheckedLifetime;
+use super::protocol::MemoryStep;
+use crate::check::protocol_clause::{BoundAttempt, ProtocolDraft};
+use filament_checked::model::protocol::{CheckedLifetime, CheckedProtocolNodeKeys, ProtocolNodeId};
+use filament_checked::model::refinement::CheckedMemoryStepKind;
 
 /// Which kind of abstract step a class is (ADR-027 ST-1 to ST-18).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -415,7 +416,7 @@ impl ParsedLists {
     }
 
     /// Whether a defect of the value is attributable to `refinement`, which
-    /// then has no list and no `CheckedRefinement`.
+    /// then has no list and no `RefinementDraft`.
     pub(crate) fn is_defective(&self, refinement: &str) -> bool {
         self.defects
             .iter()
@@ -457,7 +458,7 @@ pub(crate) enum NodeClass {
 #[derive(Clone)]
 pub(crate) struct ProtocolClasses {
     pub(crate) protocol: String,
-    pub(crate) node_keys: Option<super::super::protocol_clause::CheckedProtocolNodeKeys>,
+    pub(crate) node_keys: Option<CheckedProtocolNodeKeys>,
     pub(crate) dependency: Option<String>,
     nodes: BTreeMap<String, NodeClass>,
     node_ids: BTreeMap<String, ProtocolNodeId>,
@@ -508,7 +509,7 @@ impl ProtocolClasses {
     /// attempts' operations are `attempts`, over the types `types`.
     pub(crate) fn of(
         form: &ProtocolDeclarationForm,
-        checked: &CheckedProtocol,
+        checked: &ProtocolDraft,
         attempts: &[BoundAttempt],
         types: &TypeEnvironment,
     ) -> Self {
@@ -517,7 +518,7 @@ impl ProtocolClasses {
             let Some(declaration) = form.declarations.get(bound.declaration) else {
                 continue;
             };
-            let operation = &bound.operation.declaration;
+            let operation = &bound.operation.declaration();
             let record = std::iter::once(ValueType::Reference(bound.receiver.clone()))
                 .chain(operation.parameters().iter().map(|(_, ty)| ty.clone()))
                 .chain(operation.result().cloned())
@@ -525,7 +526,7 @@ impl ProtocolClasses {
             records.insert(declaration.name.name.clone(), record);
         }
         for (index, declaration) in form.declarations.iter().enumerate() {
-            let node = ProtocolNodeId(index);
+            let node = ProtocolNodeId::new(index);
             let binder_type = match declaration.kind {
                 ProtocolNodeKind::Effect
                 | ProtocolNodeKind::Event
@@ -534,19 +535,19 @@ impl ProtocolClasses {
                     .slots
                     .binders
                     .iter()
-                    .find(|binder| binder.node == Some(node))
-                    .map(|binder| &binder.value_type),
+                    .find(|binder| binder.node() == Some(node))
+                    .map(|binder| binder.value_type()),
                 ProtocolNodeKind::Send | ProtocolNodeKind::Receive => checked
                     .vias
                     .iter()
-                    .find(|via| via.node == node)
+                    .find(|via| via.node() == node)
                     .and_then(|via| {
                         checked
                             .channels
                             .iter()
-                            .find(|channel| channel.name == via.channel)
+                            .find(|channel| channel.name() == via.channel())
                     })
-                    .map(|channel| &channel.carries),
+                    .map(|channel| channel.carries()),
                 _ => None,
             };
             if let Some(binder_type) = binder_type {
@@ -580,20 +581,20 @@ impl ProtocolClasses {
             nodes.entry(declaration.name.name.clone()).or_insert(class);
             node_ids
                 .entry(declaration.name.name.clone())
-                .or_insert(ProtocolNodeId(index));
+                .or_insert(ProtocolNodeId::new(index));
         }
         let channels = checked
             .channels
             .iter()
             .map(|channel| {
-                let (duplicate, lose) = match channel.delivery {
+                let (duplicate, lose) = match channel.delivery() {
                     ChannelDelivery::Unknown => (true, true),
                     ChannelDelivery::AtMostOnce => (false, true),
                     ChannelDelivery::AtLeastOnce => (true, false),
                     ChannelDelivery::ExactlyOncePremise => (false, false),
                     ChannelDelivery::Between { .. } => (false, false),
                 };
-                (channel.name.clone(), (duplicate, lose))
+                (channel.name().to_owned(), (duplicate, lose))
             })
             .collect();
         let roles = checked
@@ -601,10 +602,10 @@ impl ProtocolClasses {
             .roles
             .iter()
             .filter_map(|replicated| {
-                let role = checked.roles.get(replicated.role)?;
+                let role = checked.roles.get(replicated.role())?;
                 Some((
-                    role.name.clone(),
-                    matches!(replicated.lifetime, CheckedLifetime::Until { .. }),
+                    role.name().to_owned(),
+                    matches!(replicated.lifetime(), CheckedLifetime::Until { .. }),
                 ))
             })
             .collect();
@@ -613,26 +614,31 @@ impl ProtocolClasses {
         // `drain` is a class of every source-default model.
         let memory = checked
             .memory
-            .parallels
+            .parallels()
             .iter()
             .flat_map(|parallel| {
-                MemoryStepKind::of_model(parallel.memory)
+                CheckedMemoryStepKind::of_model(parallel.memory())
                     .iter()
                     .map(|kind| kind.label())
             })
             .collect();
         let memory_models = checked
             .memory
-            .parallels
+            .parallels()
             .iter()
-            .map(|parallel| parallel.memory)
+            .map(|parallel| parallel.memory())
             .collect();
         let state_names = form
             .binders
             .iter()
             .map(|binder| binder.name.name.clone())
             .chain(form.declarations.iter().map(|node| node.name.name.clone()))
-            .chain(checked.channels.iter().map(|channel| channel.name.clone()))
+            .chain(
+                checked
+                    .channels
+                    .iter()
+                    .map(|channel| channel.name().to_owned()),
+            )
             .collect();
         Self {
             protocol: form.name.name.clone(),
@@ -652,7 +658,7 @@ impl ProtocolClasses {
                     .slots
                     .binders
                     .get(1)
-                    .map(|trigger| binder_record(types, &trigger.value_type)),
+                    .map(|trigger| binder_record(types, &trigger.value_type())),
                 ActivationForm::Origin => None,
             },
             memory,
@@ -781,7 +787,7 @@ impl ProtocolClasses {
         }
         let mut memory = Vec::new();
         for model in &self.memory_models {
-            for kind in MemoryStepKind::of_model(*model) {
+            for kind in CheckedMemoryStepKind::of_model(*model) {
                 memory.push(RefinementCatalogClass::memory(*kind, *model));
             }
         }
@@ -796,7 +802,7 @@ impl ProtocolClasses {
     fn protocol_node(&self, node: ProtocolNodeId) -> RefinementCatalogNode {
         self.node_keys
             .as_ref()
-            .and_then(|keys| keys.nodes.get(&node))
+            .and_then(|keys| keys.nodes().get(&node))
             .cloned()
             .map(|node| self.imported_node(node))
             .unwrap_or_else(|| RefinementCatalogNode::ProtocolNode {
@@ -808,7 +814,7 @@ impl ProtocolClasses {
     fn channel_node(&self, channel: &str) -> RefinementCatalogNode {
         self.node_keys
             .as_ref()
-            .and_then(|keys| keys.channels.get(channel))
+            .and_then(|keys| keys.channels().get(channel))
             .cloned()
             .map(|node| self.imported_node(node))
             .unwrap_or_else(|| RefinementCatalogNode::Channel {
@@ -820,7 +826,7 @@ impl ProtocolClasses {
     fn role_node(&self, role: &str) -> RefinementCatalogNode {
         self.node_keys
             .as_ref()
-            .and_then(|keys| keys.roles.get(role))
+            .and_then(|keys| keys.roles().get(role))
             .cloned()
             .map(|node| self.imported_node(node))
             .unwrap_or_else(|| RefinementCatalogNode::Role {
@@ -832,7 +838,7 @@ impl ProtocolClasses {
     fn trigger_node(&self) -> RefinementCatalogNode {
         self.node_keys
             .as_ref()
-            .and_then(|keys| keys.clause.as_ref())
+            .and_then(|keys| keys.clause())
             .cloned()
             .map(|node| self.imported_node(node))
             .unwrap_or_else(|| RefinementCatalogNode::Trigger(self.protocol.clone()))

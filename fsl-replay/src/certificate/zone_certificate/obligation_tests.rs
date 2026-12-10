@@ -33,7 +33,7 @@ fn obligation(kind: ObligationKind) -> ItemObligation<&'static str> {
 fn each_obligation_kind_names_its_hand_listed_item() {
     let occ = occurrence("claim");
     let initial = BTreeSet::new();
-    let repeat = fsl_semantics::check::ProtocolNodeId(0);
+    let repeat = filament_checked::model::protocol::ProtocolNodeId::new(0);
     let rows: Vec<(ObligationKind, ItemIdentity)> = vec![
         (
             ObligationKind::Authored(occ.clone()),

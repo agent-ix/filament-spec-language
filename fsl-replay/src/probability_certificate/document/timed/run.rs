@@ -38,8 +38,8 @@ pub(super) struct RunSubject<'a, 'm, 's> {
 
 /// The checked Steps measure and its value comparison.
 pub(super) struct StepsWatch<'a> {
-    from: &'a fsl_semantics::check::CheckedPredicate,
-    until: &'a fsl_semantics::check::CheckedPredicate,
+    from: &'a filament_checked::model::probabilistic::CheckedPredicate,
+    until: &'a filament_checked::model::probabilistic::CheckedPredicate,
     threshold: Rational,
     at_least: bool,
 }
@@ -136,11 +136,13 @@ impl StepsWatch<'_> {
 
 #[implements("FR-204-AC-30", "FR-204-AC-38")]
 pub(super) fn steps_watch(claim: &CheckedProbabilisticClaim) -> Option<StepsWatch<'_>> {
-    use fsl_semantics::check::{BoundedMeasure, Event, ProbForm};
+    use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
     let ProbForm::Probability {
         event: Event::Compare { measure, bound },
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return None;
     };
@@ -303,7 +305,7 @@ fn activation_holds(
     let Some(instance) = subject.activation_binding else {
         return Ok(true);
     };
-    let Some(guard) = subject.claim.activation.guard() else {
+    let Some(guard) = subject.claim.activation().guard() else {
         return Ok(true);
     };
     let readings = subject
@@ -311,7 +313,7 @@ fn activation_holds(
         .state_predicates_bound_with_cancel(
             state,
             &[(
-                &guard,
+                guard,
                 subject.binding,
                 vec![filament_exact::Value::Reference(instance.clone())],
             )],
@@ -466,8 +468,8 @@ fn operations(
     }
     let running = tail == "running";
     let workload = matches!(
-        claim.scheduler,
-        fsl_semantics::check::ProbScheduler::Workload(_)
+        claim.scheduler(),
+        filament_checked::model::probabilistic::ProbScheduler::Workload(_)
     );
     let quiet = |holds: bool| (holds && silent).then_some(Operations::None);
     match &step.choice {
@@ -932,8 +934,8 @@ fn class_row_operations(
         .and_then(JsonValue::as_str);
     let deadline_expired = before.claim_kind() == Some("deadline")
         && !matches!(
-            subject.claim.scheduler,
-            fsl_semantics::check::ProbScheduler::Workload(_)
+            subject.claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         )
         && matches!(phase, Some("accept" | "reject"))
         && from.claim.as_ref().is_some_and(|elapsed| {
@@ -1233,7 +1235,10 @@ fn holds(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<bool, ProbabilityDocumentError> {
-    use fsl_semantics::check::{BoundedMeasure, Event, ProbForm, Weighting};
+    use filament_checked::model::probabilistic::Weighting;
+    use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
 
     charge_work(meter, cancel, 1)?;
     // The claim clock's kind and whether it runs are all the key writer takes
@@ -1273,7 +1278,7 @@ fn holds(
         else {
             return Ok(false);
         };
-        let fraction = match &subject.claim.form {
+        let fraction = match &subject.claim.form() {
             ProbForm::Probability {
                 event:
                     Event::Compare {
@@ -1289,7 +1294,7 @@ fn holds(
         // later. Keep that physical delay and its model clocks intact;
         // only the independently derived window counter is clipped.
         let cap = if fraction.is_some_and(|fraction| {
-            fraction.timed_window.is_some() && matches!(fraction.weight, Some(Weighting::Delay))
+            fraction.timed_window().is_some() && matches!(fraction.weight(), Some(Weighting::Delay))
         }) {
             horizon
         } else {

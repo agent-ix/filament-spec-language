@@ -8,7 +8,8 @@
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{ExactProbabilityGraphError, ProbabilityDocumentError};
-use fsl_semantics::check::{CheckedProbabilisticClaim, ClaimActivation};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ClaimActivation;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -30,18 +31,16 @@ pub(crate) enum OnEachInstances {
 /// S3 admits only object types in both places.
 pub(super) fn claim_parameters<'a, 'm>(
     system: &'a ModelSystem<'m>,
-    claim: &'a CheckedProbabilisticClaim,
+    claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> Vec<ParameterRequest<'a, 'm>> {
     let over = claim
-        .over
+        .over()
         .as_ref()
-        .map(|over| (over.name.as_str(), &over.value_type));
-    let each = match &claim.activation {
-        ClaimActivation::Each {
-            binder, value_type, ..
-        } => Some((binder.as_str(), &**value_type)),
-        _ => None,
-    };
+        .map(|over| (over.0, over.1));
+    let each = claim
+        .activation()
+        .binder()
+        .zip(claim.activation().value_type());
     over.into_iter()
         .chain(each)
         .filter_map(|(name, value_type)| match value_type {
@@ -60,13 +59,13 @@ pub(super) fn claim_parameters<'a, 'm>(
 /// are read.
 pub(super) fn instancing(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<OnEachInstances, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::NoClaimInstances;
-    if !matches!(claim.activation, ClaimActivation::Each { .. }) {
+    if !claim.activation().is_each() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    match parameter_instances(&[system], &claim_parameters(system, claim)) {
+    match parameter_instances(&[system], &claim_parameters(system, claim.claim())) {
         Ok(_) => Ok(OnEachInstances::Some),
         Err(NoClaimInstances::NoInitialState) => Ok(OnEachInstances::NoInitialState),
         Err(NoClaimInstances::NoInstance) => Ok(OnEachInstances::NoInstance),
@@ -102,7 +101,7 @@ pub(super) fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> Probab
 #[implements("FR-875-AC-1")]
 pub(crate) fn on_each_has_instance(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     cancel: &Cancel,
 ) -> Result<OnEachInstances, ProbabilityDocumentError> {
     poll(cancel)?;

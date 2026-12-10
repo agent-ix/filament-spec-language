@@ -483,7 +483,7 @@ pub struct AggregateTerm {
     pub members: Vec<MemberTerm>,
     /// The temporal profile a finite-domain hyperproperty body names (FSpec
     /// FR-322 "Hyper clause rows"); absent on every other aggregate.
-    pub temporal_profile: Option<crate::check::TemporalProfile>,
+    pub temporal_profile: Option<filament_checked::model::temporal::TemporalProfile>,
 }
 
 /// A `state`/`frame` node's own body shape (FSpec FR-340), valid only as a
@@ -1280,7 +1280,7 @@ struct Rebuild<'m, 'a, M> {
 /// What an open term keeps for `exit`: an aggregate's temporal profile, or a
 /// binding's name and mapped binder.
 enum Held {
-    Aggregate(Option<crate::check::TemporalProfile>),
+    Aggregate(Option<filament_checked::model::temporal::TemporalProfile>),
     Binding(String, Option<NodeRef>),
 }
 
@@ -1403,7 +1403,7 @@ impl BodyTerm {
     /// A hyperproperty body aggregate that names its temporal `profile`.
     pub(crate) fn aggregate_with_profile(
         members: Vec<MemberTerm>,
-        profile: crate::check::TemporalProfile,
+        profile: filament_checked::model::temporal::TemporalProfile,
     ) -> Self {
         Self::Aggregate(AggregateTerm {
             members,

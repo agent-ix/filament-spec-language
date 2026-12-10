@@ -140,8 +140,8 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
         context,
         frame: frame.frame().clone(),
         operation: OperationFacts {
-            declaring: frame.operation().declaring.clone(),
-            declaration: frame.operation().declaration.clone(),
+            declaring: frame.operation().declaring().clone(),
+            declaration: frame.operation().declaration().clone(),
         },
     };
     let snapshot = |label: &str, observation: &str| {
@@ -230,11 +230,11 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
         Some(population)
     );
     let evaluate =
-        |clause: &fsl_semantics::source::CheckedOperationClause,
+        |clause: &filament_checked::model::operation_clause::CheckedOperationClause,
          observations: &fsl_semantics::model::observation::OperationContractObservations| {
             fsl_eval::value::evaluate_operation_contract(
                 &package,
-                &clause.evaluator_view(),
+                clause,
                 observations,
                 &mut Meter::new(LIMITS),
             )
@@ -281,7 +281,7 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
         };
         assert!(std::ptr::eq(borrowed.pre, &observations.pre));
         assert!(std::ptr::eq(borrowed.post, &observations.post));
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let mut owned_meter = Meter::new(LIMITS);
         let mut borrowed_meter = Meter::new(LIMITS);
         let owned_result = fsl_eval::value::evaluate_operation_contract(

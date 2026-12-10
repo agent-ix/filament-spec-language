@@ -72,10 +72,11 @@ fn with_routes<R>(
     let selection = graph
         .temporal_clauses()
         .iter()
-        .map(|clause| {
+        .zip(graph.temporal_clause_facts())
+        .map(|(_, facts)| {
             TemporalClockSelection::new(
                 graph.source().clone(),
-                clause.clause().span(),
+                facts.span(),
                 ClockConfiguration::EventPosition {
                     sequence_authority: "order-events".into(),
                 },
@@ -490,4 +491,51 @@ fn checked_package_aggregate_kinds_compare_exactly() {
         &number_samples,
         Truth::False,
     );
+}
+
+/// FR-516 "Window aggregate atoms": the provider `Aggregate` and `Holds`
+/// nodes are unit variants, so the source span of each atom is read from the
+/// clause's `TemporalClauseFacts` by the atom's arena index. These are the
+/// source-span assertions the unit test `an_aggregate_node_has_a_package_operation`
+/// held while the nodes carried spans.
+#[trace("FR-516-AC-47")]
+#[test]
+fn an_aggregate_and_a_holds_atom_read_their_source_spans_from_the_clause_facts() {
+    use filament_checked::model::temporal::FormulaNode;
+
+    let fixture = fixture(
+        EVENT,
+        "e: Int[0, 9]",
+        "on origin",
+        "always[3,3] (holds(e >= 1) and fraction holds(e >= 0) over past[0,3] = 2/3)",
+    );
+    let nodes = fixture.source_clause.formula().nodes();
+    let mut seen = (false, false);
+    for (index, node) in nodes.iter().enumerate() {
+        let source = |index: usize| {
+            let span = fixture
+                .facts
+                .atom_span(index)
+                .expect("an atom has its source span");
+            assert!(span.start < span.end, "a nonempty span");
+            &fixture.text[span.start..span.end]
+        };
+        match node {
+            FormulaNode::Aggregate => {
+                assert!(source(index).starts_with("fraction"), "{}", source(index));
+                assert!(
+                    source(index).contains("over past[0,3]"),
+                    "{}",
+                    source(index)
+                );
+                seen.0 = true;
+            }
+            FormulaNode::Holds => {
+                assert_eq!(source(index), "holds(e >= 1)");
+                seen.1 = true;
+            }
+            _ => assert_eq!(fixture.facts.atom_span(index), None, "node {index}"),
+        }
+    }
+    assert_eq!(seen, (true, true), "one aggregate and one holds atom");
 }

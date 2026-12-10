@@ -4,13 +4,12 @@
 
 use filament_exact::{Cancel, Identifier};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::{self as checked, ScheduleClaim as CheckedScheduleClaim};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
 use crate::execute::{self, ReplayRefusal};
 use crate::{
-    ClosedFormCheck, ClosedFormOutcome, ReplayRequest, ScheduleClaim, ScheduleSubject, Task,
+    ClosedFormCheck, ClosedFormOutcome, ReplayRequest, ClosedFormScheduleClaim, ScheduleSubject, ClosedFormTask,
     TaskSet, TaskSetRefusal,
 };
 
@@ -87,66 +86,52 @@ pub fn check_closed_form(
     let checked_claim = model
         .claims()
         .iter()
-        .find(|candidate| candidate.occurrence().as_ref() == Some(claim))
+        .find(|candidate| {
+            fsl_semantics::source::schedule_claim_occurrence(candidate).as_ref() == Some(claim)
+        })
         .ok_or(CertificateRefusal::ClaimRootUnresolved)?;
     let source_set = model
         .task_set_of(checked_claim)
         .ok_or(CertificateRefusal::ClaimRootUnresolved)?;
-    let name = Identifier::new(&source_set.name)
-        .map_err(|_| CertificateRefusal::InvalidIdentifier(source_set.name.clone()))?;
+    let name = Identifier::new(source_set.name())
+        .map_err(|_| CertificateRefusal::InvalidIdentifier(source_set.name().to_owned()))?;
     let task_set = TaskSet::new(
         crate::QualifiedName::new(vec![name])
             .map_err(|_| CertificateRefusal::ClaimRootUnresolved)?,
         source_set
-            .tasks
+            .tasks()
             .iter()
             .map(convert_task)
             .collect::<Result<Vec<_>, _>>()?,
     )
     .map_err(CertificateRefusal::TaskSet)?;
-    let claim = match &checked_claim.claim {
-        CheckedScheduleClaim::Schedulable(policy) => ScheduleClaim::Schedulable(match policy {
-            checked::SchedulingPolicy::FixedPriority => crate::SchedulingPolicy::FixedPriority,
-            checked::SchedulingPolicy::Edf => crate::SchedulingPolicy::Edf,
-            checked::SchedulingPolicy::Amc => crate::SchedulingPolicy::Amc,
-        }),
-        CheckedScheduleClaim::Response { task, bound } => ScheduleClaim::Response {
-            task: Identifier::new(task)
-                .map_err(|_| CertificateRefusal::InvalidIdentifier(task.clone()))?,
-            bound: bound.clone(),
-        },
+    let claim = match checked_claim.claim() {
+        filament_checked::model::task::ScheduleClaim::Schedulable(policy) => {
+            ClosedFormScheduleClaim::Schedulable(*policy)
+        }
+        filament_checked::model::task::ScheduleClaim::Response { task, bound } => {
+            ClosedFormScheduleClaim::Response {
+                task: Identifier::new(task)
+                    .map_err(|_| CertificateRefusal::InvalidIdentifier(task.clone()))?,
+                bound: bound.clone(),
+            }
+        }
     };
     let subject = ScheduleSubject::new(task_set, claim).map_err(CertificateRefusal::TaskSet)?;
     Ok(crate::recompute(&subject, &result.outcome, cancel))
 }
 
-fn convert_task(task: &checked::Task) -> Result<Task, CertificateRefusal> {
-    let name = Identifier::new(&task.name)
-        .map_err(|_| CertificateRefusal::InvalidIdentifier(task.name.clone()))?;
-    Ok(Task {
+fn convert_task(task: &filament_checked::model::task::Task) -> Result<ClosedFormTask, CertificateRefusal> {
+    let name = Identifier::new(task.name())
+        .map_err(|_| CertificateRefusal::InvalidIdentifier(task.name().to_owned()))?;
+    Ok(ClosedFormTask {
         name,
-        arrival: match &task.arrival {
-            checked::Arrival::Periodic { period } => crate::Arrival::Periodic {
-                period: period.clone(),
-            },
-            checked::Arrival::Sporadic { min_interarrival } => crate::Arrival::Sporadic {
-                min_interarrival: min_interarrival.clone(),
-            },
-        },
-        deadline: task.deadline.clone(),
-        wcet: match &task.wcet {
-            checked::Wcet::Single(budget) => crate::Wcet::Single(budget.clone()),
-            checked::Wcet::Dual { lo, hi } => crate::Wcet::Dual {
-                lo: lo.clone(),
-                hi: hi.clone(),
-            },
-        },
-        priority: task.priority,
-        criticality: match task.criticality {
-            checked::Criticality::Lo => crate::Criticality::Lo,
-            checked::Criticality::Hi => crate::Criticality::Hi,
-        },
-        jitter: task.jitter.clone(),
-        blocking: task.blocking.clone(),
+        arrival: task.arrival().clone(),
+        deadline: task.deadline().clone(),
+        wcet: task.wcet().clone(),
+        priority: task.priority(),
+        criticality: task.criticality(),
+        jitter: task.jitter().clone(),
+        blocking: task.blocking().clone(),
     })
 }

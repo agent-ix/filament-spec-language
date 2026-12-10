@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared statistical request helpers for analyzer integration targets.
 
+use filament_checked::model::capability::Capability;
 use fsl_analyze::statistical::manifest;
 use fsl_foundation::bound::DomainKind;
 use fsl_route::request::RequirementItem;
@@ -8,14 +9,14 @@ use fsl_route::{
     descriptor_from_manifest, Candidate, CandidateOutcome, EvidenceKind, ManifestMembers, Mode,
     ProviderOrigin, Registry,
 };
-use fsl_semantics::check::Capability;
+use fsl_semantics::check::capability_wire;
 
 fn exact_backend() -> fsl_route::BackendDescriptor {
     descriptor_from_manifest(
         Candidate::new(fsl_foundation::BackendId::new("en-5")),
         ProviderOrigin::Linked,
         [(
-            Some(Capability::ProbabilisticSatisfaction.to_wire()),
+            Some(capability_wire(Capability::ProbabilisticSatisfaction)),
             Some(Mode::Bounded.to_wire()),
         )],
         ManifestMembers {

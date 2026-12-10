@@ -2,9 +2,11 @@
 //! Independent full-LCD and constraint-cap reconstruction from original input.
 
 use super::{reset_long_run, unavailable, Budget, Error};
+use filament_checked::model::probabilistic::Weighting;
 use filament_exact::Rational;
 use fsl_eval::simulation::model::TimedSystem;
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, Weighting};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
 use ix_trace_rs::implements;
 use num_integer::Integer as _;
 use num_traits::ToPrimitive;
@@ -27,7 +29,7 @@ pub(super) fn reconstruct(
         predicate,
         weight: Some(Weighting::Delay),
         ..
-    } = &original.form
+    } = &original.form()
     else {
         return Err(Error::ObjectiveMismatch);
     };
@@ -48,12 +50,10 @@ pub(super) fn reconstruct(
     if let Some(parts) = predicate.clock_parts() {
         for part in parts {
             budget.work(1)?;
-            budget.retain(
-                part.clocks()
-                    .len()
-                    .saturating_mul(std::mem::size_of::<&fsl_semantics::check::ClockConstraint>()),
-            )?;
-            compared.extend(part.clocks());
+            budget.retain(part.clocks().len().saturating_mul(std::mem::size_of::<
+                &filament_checked::model::timed::CheckedClockConstraint,
+            >()))?;
+            compared.extend(part.clocks().iter());
         }
     }
     let mut lcd = num_bigint::BigInt::from(1_u64);
@@ -68,7 +68,7 @@ pub(super) fn reconstruct(
         budget.work(1)?;
         let operation = delay.operation();
         if !original
-            .subject
+            .subject()
             .owns(operation.model(), &operation.key().package)
         {
             continue;

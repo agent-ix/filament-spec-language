@@ -26,13 +26,14 @@ use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 use ix_trace_rs::string_edge;
 
-use super::ir::{CheckedBody, CheckedNode};
 use super::node_key::{BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag};
 use super::refusal::{CheckCause, SemanticCheckRefusal};
-use super::state_clause::{ClauseDeclarations, ClauseView, PopulationDomain};
-use super::FslCheckedGraph;
+use super::state_clause::{ClauseDeclarations, ClauseView};
+use filament_checked::model::population::PopulationDomain;
+use super::SourceCheckedGraph;
 use super::SemanticNode;
 use crate::family::CheckContext;
+use filament_checked::model::terminal::{CheckedTerminal, TerminalDeclaration};
 
 /// One `terminal` declaration the assembler resolved (FR-124 "Inputs"): its
 /// `using` alias to a profile selection and its model alias to a selected
@@ -70,93 +71,32 @@ pub enum TerminalClauseKind {
     },
 }
 
-/// The checked body of a `terminal when` predicate: a Boolean over the state,
-/// the evaluation reads at each state's observation.
-#[derive(Debug)]
-pub struct CheckedTerminalPredicate {
-    pub(crate) parameters: Vec<(String, ValueType)>,
-    pub(crate) body: CheckedBody,
-    pub(crate) slots: usize,
-    pub(crate) slot_names: Vec<String>,
-}
-
-impl CheckedTerminalPredicate {
-    /// `self` with its type, when the predicate reads it.
-    pub fn parameters(&self) -> &[(String, ValueType)] {
-        &self.parameters
-    }
-
-    /// The checked Boolean body.
-    pub fn body(&self) -> CheckedNode<'_> {
-        self.body.root()
-    }
-
-    /// The number of evaluation slots of the body.
-    pub fn slots(&self) -> usize {
-        self.slots
-    }
-
-    /// Project evaluator data while retaining the source graph's body and
-    /// clause ownership on this FSL record.
-    pub fn evaluator_view(&self) -> filament_checked::model::terminal::CheckedTerminalPredicate {
-        filament_checked::construct::checked_terminal_predicate(
-            self.parameters.clone(),
-            self.body.evaluator_view().clone(),
-            self.slots,
-        )
-    }
-}
-
-/// The intended terminal states of a state model (FR-124 "Outputs").
-#[derive(Debug)]
-pub enum TerminalDeclaration {
-    /// The model declares none: it intends no terminal state.
-    None,
-    /// A terminal state is intended when the predicate holds at it.
-    When(CheckedTerminalPredicate),
-    /// Every terminal state is intended.
-    Any,
-}
-
-/// One selected model's checked terminal declaration.
-#[derive(Debug)]
-pub struct CheckedTerminal {
+/// One selected model's terminal declaration while checking and lowering:
+/// the provider declaration, the predicate's slot names lowering binds, and
+/// the occurrence set once the package is built. Published once as the
+/// provider [`CheckedTerminal`] when the graph is assembled.
+pub(crate) struct TerminalDraft {
     pub(crate) model: String,
     pub(crate) package: String,
     pub(crate) name: Option<String>,
     pub(crate) declaration: TerminalDeclaration,
+    pub(crate) slot_names: Vec<String>,
     /// The `claim` occurrence `[node, "claim", ordinal]` of the declaration's
     /// `temporal`/`terminal` node, set when a package is built; `None` for a
     /// model with no declaration.
     pub(crate) occurrence: Option<OccurrenceKey>,
 }
 
-impl CheckedTerminal {
-    /// The model alias.
-    pub fn model(&self) -> &str {
-        &self.model
-    }
-
-    /// The identity of the domain package the model alias selects: the key
-    /// the declarations are ordered by on both routes (FR-940).
-    pub fn package(&self) -> &str {
-        &self.package
-    }
-
-    /// The declared name; `None` when the model declares none.
-    pub fn name(&self) -> Option<&str> {
-        self.name.as_deref()
-    }
-
-    /// The occurrence of the declaration's emitted node (FR-411): how a
-    /// reader of the emitted package finds the declaration.
-    pub fn occurrence(&self) -> Option<&OccurrenceKey> {
-        self.occurrence.as_ref()
-    }
-
-    /// The model's intended terminal states.
-    pub fn declaration(&self) -> &TerminalDeclaration {
-        &self.declaration
+impl TerminalDraft {
+    /// The provider record of this draft.
+    pub(crate) fn publish(self) -> CheckedTerminal {
+        filament_checked::construct::checked_terminal(
+            self.model,
+            self.package,
+            self.name,
+            self.declaration,
+            self.occurrence,
+        )
     }
 }
 
@@ -176,14 +116,18 @@ pub(crate) fn check_terminal<'a>(
     declaration: &TerminalClauseDeclaration,
     declarations: &ClauseDeclarations<'a>,
     cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-) -> Result<(TerminalDeclaration, u64), SemanticCheckRefusal> {
+) -> Result<(TerminalDeclaration, Vec<String>, u64), SemanticCheckRefusal> {
     let TerminalClauseKind::When {
         predicate,
         context,
         population,
     } = &declaration.kind
     else {
-        return Ok((TerminalDeclaration::Any, declarations.nodes_used));
+        return Ok((
+            TerminalDeclaration::Any,
+            Vec::new(),
+            declarations.nodes_used,
+        ));
     };
     let view = ClauseView {
         source_owner: None,
@@ -217,12 +161,12 @@ pub(crate) fn check_terminal<'a>(
         }))),
     })?;
     Ok((
-        TerminalDeclaration::When(CheckedTerminalPredicate {
-            parameters: typed.parameters,
-            body: typed.body,
-            slots: typed.slots,
-            slot_names: typed.slot_names,
-        }),
+        TerminalDeclaration::When(filament_checked::construct::checked_terminal_predicate(
+            typed.parameters,
+            typed.body,
+            typed.slots,
+        )),
+        typed.slot_names,
         typed.nodes_used,
     ))
 }
@@ -392,7 +336,7 @@ impl std::fmt::Display for TerminalMismatch {
     }
 }
 
-impl FslCheckedGraph {
+impl SourceCheckedGraph {
     /// FR-411 "Deadlock-freedom verdict join": each selected model's
     /// terminal node key, the node its declaration's `claim` occurrence
     /// names. Its ordinal is within the model identity's declarations sorted

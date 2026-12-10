@@ -12,6 +12,7 @@
 #[path = "support/cause_assertions.rs"]
 mod cause_assertions;
 
+use fsl_semantics::ExpressionRecord;
 use std::cell::Cell;
 use std::num::NonZeroU64;
 use std::sync::OnceLock;
@@ -49,9 +50,7 @@ use filament_semantic_value::quantity::UnitTable;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::{BinaryOperator, Expression, FunctionDeclaration};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    CheckCause, CheckedExpression, Obligation, PackageDeclarations, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{CheckCause, Obligation, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
@@ -2297,7 +2296,7 @@ fn check_in(
     expression: &Expression,
     expected: Option<&ValueType>,
     mode: CheckMode,
-) -> Result<CheckedExpression, SemanticCheckRefusal> {
+) -> Result<ExpressionRecord, SemanticCheckRefusal> {
     let parameters = parameters
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
@@ -2312,7 +2311,7 @@ fn check_in(
 }
 
 /// The cause of a checking refusal.
-fn refused(result: Result<CheckedExpression, SemanticCheckRefusal>) -> CheckCause {
+fn refused(result: Result<ExpressionRecord, SemanticCheckRefusal>) -> CheckCause {
     match result {
         Err(refusal) => *refusal.cause,
         Ok(_) => panic!("a checking refusal"),
@@ -2705,7 +2704,7 @@ fn assert_object_environment_refused(
 /// the meter after, and the meter before.
 fn evaluate_over(
     package: &CheckedPackage,
-    checked: &CheckedExpression,
+    checked: &ExpressionRecord,
     reference: &ObjectReference,
     objects: &ObjectEnvironment,
 ) -> (Result<Evaluation, CallFailure>, Meter, Meter) {
@@ -3658,7 +3657,7 @@ fn x05_ieee_arithmetic_records_flags_and_float_ordering_composes() {
 
 /// The connectives under `node`: whether each is one the checker synthesized
 /// (true) or one the source wrote (false), by the origin the node carries.
-fn connective_sites(node: fsl_semantics::check::CheckedNode<'_>, found: &mut Vec<bool>) {
+fn connective_sites(node: filament_checked::CheckedNode<'_>, found: &mut Vec<bool>) {
     use filament_checked::node::{ConnectiveOrigin, NodeKind};
     match node.kind() {
         NodeKind::Connective(_, origin, left, right) => {
@@ -3697,13 +3696,13 @@ fn a_float_ordering_adds_no_connective_a_decision_could_attach_to() {
     ] {
         let ordering = operation(operator, "f", "g");
         let mut sites = Vec::new();
-        connective_sites(checked(&ordering).root(), &mut sites);
+        connective_sites(checked(&ordering).term().body().root(), &mut sites);
         assert!(!sites.is_empty() && sites.iter().all(|synthetic| *synthetic));
         // Written inside an `and`, only the written connective is one a
         // decision attaches to.
         let both = Expression::binary(BinaryOperator::And, ordering.clone(), ordering);
         let mut sites = Vec::new();
-        connective_sites(checked(&both).root(), &mut sites);
+        connective_sites(checked(&both).term().body().root(), &mut sites);
         assert_eq!(sites.iter().filter(|synthetic| !**synthetic).count(), 1);
     }
 }

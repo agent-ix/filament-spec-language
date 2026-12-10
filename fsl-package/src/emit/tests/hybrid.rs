@@ -123,12 +123,12 @@ fn compile_checked(declarations: &str) -> (Emission, Value, Checked) {
         .iter()
         .filter(|temporal| {
             temporal.clause().profile()
-                == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+                == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
         .map(|temporal| {
             crate::emit::TemporalClockSelection::new(
                 graph.source().clone(),
-                temporal.clause().span(),
+                crate::emit::tests::temporal_span(&graph, temporal),
                 filament_contract_model::ClockConfiguration::EventPosition {
                     sequence_authority: "test-hybrid-events".into(),
                 },

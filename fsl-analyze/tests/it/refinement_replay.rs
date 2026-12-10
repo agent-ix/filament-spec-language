@@ -25,7 +25,6 @@ use fsl_replay::{
     SafetyUndecided, SettlementBasis, SimulationCertificateRequest, StepSite,
     TemporalCounterexample, TerminalValue, UnavailabilityCause, UndecidedCause,
 };
-use fsl_semantics::check::CheckedRefinement;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
@@ -45,7 +44,7 @@ use crate::ring_world::{
 
 /// What a replay or a settlement needs of a world.
 struct Subject<'w> {
-    refinement: &'w CheckedRefinement,
+    refinement: fsl_replay::SourceRefinement<'w>,
     package: &'w CheckedPackage,
     concrete: ModelSimulationRequest<'w>,
     abstract_initials: Vec<DocumentRef>,
@@ -91,7 +90,7 @@ fn outcome(subject: &Subject<'_>) -> RefinementOutcome {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: subject.refinement,
+            refinement: &subject.refinement,
             concrete: ModelSubject {
                 simulation: subject.concrete.clone(),
                 proof_bounds: Vec::new(),
@@ -158,7 +157,7 @@ fn certified<'w>(subject: &Subject<'w>) -> SimulationCertificateRequest<'w> {
     SimulationCertificateRequest {
         concrete: fsl_analyze::analyze::checked_subject(&subject.concrete, Vec::new())
             .expect("the concrete input names its package"),
-        refinement: fsl_replay::RefinementRead::name(subject.refinement).to_owned(),
+        refinement: fsl_replay::RefinementRead::name(&subject.refinement).to_owned(),
         abstract_initial: subject.abstract_initials.clone().into(),
     }
 }
@@ -188,7 +187,7 @@ fn the_lost_update_counterexample_replays_with_its_mapped_values() {
     };
     assert_eq!(Some(failure), payload.refinement);
     let systems = open_systems(
-        subject.refinement,
+        &subject.refinement,
         &subject.concrete,
         subject.package,
         subject.abstract_initials.clone(),
@@ -686,6 +685,7 @@ fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample {
         refinement: Some(RefinementFailure::AbstractUnfair {
             constraint: world
                 .refinement()
+                .facts()
                 .abstract_operation_fairness()
                 .next()
                 .expect("one abstract fairness constraint")
@@ -894,7 +894,7 @@ fn assert_mapped_composite_refinement(
     assert_eq!(settled.record.label, ResultLabel::Proved);
 
     let systems = open_systems(
-        subject.refinement,
+        &subject.refinement,
         &subject.concrete,
         subject.package,
         subject.abstract_initials.clone(),
@@ -1107,6 +1107,7 @@ fn the_first_constraint_every_candidate_cycle_violates_is_named_and_replays() {
 
     let fire2 = world
         .refinement()
+        .facts()
         .abstract_operation_fairness()
         .find(|constraint| constraint.operation().name() == "fire2")
         .cloned()
@@ -1239,6 +1240,7 @@ fn replay_probe(
     let steps = walk(&system, &pair_operations(unit, loop_of));
     let constraint = world
         .refinement()
+        .facts()
         .abstract_operation_fairness()
         .nth(constraint)
         .expect("the selected abstract fairness constraint")
@@ -1366,6 +1368,7 @@ fn a_terminal_stutter_loop_is_read_at_its_mapped_state() {
         let steps = walk(&system, &vec![inc; incs]);
         let constraint = world
             .refinement()
+            .facts()
             .abstract_operation_fairness()
             .next()
             .expect("one abstract fairness constraint")
@@ -1392,6 +1395,7 @@ fn a_loop_open_in_the_concrete_model_is_refused() {
     let steps = walk(&system, &[begin]);
     let constraint = world
         .refinement()
+        .facts()
         .abstract_operation_fairness()
         .next()
         .expect("one abstract fairness constraint")
@@ -1463,6 +1467,7 @@ fn strong_abstract_unfairness_replays_and_rejects_a_fair_loop() {
     );
     let constraint = world
         .refinement()
+        .facts()
         .abstract_operation_fairness()
         .next()
         .expect("the strong abstract fairness constraint")
@@ -1598,6 +1603,7 @@ fn a_second_phase_fault_settles_the_item_failed_with_no_half_value() {
     let swapped = world.concrete_system(UNLIMITED);
     let abstract_fairness: Vec<_> = world
         .refinement()
+        .facts()
         .abstract_operation_fairness()
         .cloned()
         .collect();

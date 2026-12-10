@@ -7,6 +7,8 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::operation::OperationLookup;
+use filament_checked::model::temporal::FormulaNode;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, Outcome, ScalarLimits, Value};
 use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation};
@@ -14,14 +16,12 @@ use fsl_foundation::QualifiedName;
 use fsl_package::emit;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::footprint::{derive_footprint, SymbolicLocation};
-use fsl_semantics::check::FormulaNode;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_observations, admit_trace_snapshot, AdmissionFailure, AdmittedObservations, ClauseFacts,
     ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits, OperationFacts,
     Provisions, SelectedAnchor, SelectedObject,
 };
-use fsl_semantics::model::operation::OperationLookup;
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
@@ -217,15 +217,15 @@ impl Unit {
     ) -> Result<AdmittedObservations, AdmissionFailure> {
         let clause = self.graph().state_clause(name).expect("the clause");
         let facts = ClauseFacts {
-            identity: clause.identity(),
+            identity: clause.identity().clone(),
             kind: clause.kind(),
-            context: clause.context(),
+            context: clause.context().clone(),
             operation: clause.operation().map(|operation| OperationFacts {
-                declaring: operation.declaring.clone(),
-                declaration: operation.declaration.clone(),
+                declaring: operation.declaring().clone(),
+                declaration: operation.declaration().clone(),
             }),
             operations: self.graph().scope().operations().clone(),
-            named_populations: clause.named_reads(),
+            named_populations: fsl_semantics::source::state_clause_named_reads(clause),
         };
         admit_observations(
             self.graph().model_selections(),
@@ -598,7 +598,7 @@ fn a_population_domain_evaluates_as_its_all_instances_spelling() {
     let [clause] = unit.graph().temporal_clauses() else {
         panic!("one temporal clause");
     };
-    assert_eq!(clause.named_populations(), [ident("counters")]);
+    assert_eq!(named_populations(clause), [ident("counters")]);
     let trace = |snapshot: &DocumentRef| {
         admit_trace_snapshot(
             unit.graph().model_selections(),
@@ -608,7 +608,7 @@ fn a_population_domain_evaluates_as_its_all_instances_spelling() {
             &unit.snapshots,
             snapshot,
             ObservationLimits::default(),
-            &clause.named_populations(),
+            &named_populations(clause),
         )
         .map(|_| ())
     };
@@ -1039,7 +1039,7 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
     let non_holds =
         fsl_eval::value::HoldsAtom::of_source(clause, non_holds).expect("the root is a use");
     let beyond = fsl_eval::value::HoldsAtom {
-        clause: clause.identity(),
+        clause: clause.identity().clone(),
         position: fsl_eval::value::HoldsAtom::of_source(larger_clause, beyond)
             .expect("the larger clause uses its last node")
             .position,
@@ -1075,4 +1075,29 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
         result.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
     ));
+}
+
+/// The declaration identities of the populations the clause's `holds` atoms,
+/// guard and captures name (FR-391), ascending and each once.
+fn named_populations(
+    clause: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+) -> Vec<String> {
+    use fsl_semantics::source::NodeWalk;
+    let mut named: Vec<String> = clause
+        .conditions()
+        .values()
+        .map(|(body, _)| body)
+        .chain(clause.guard().map(|(body, _)| body))
+        .chain(clause.captures().iter().map(|(body, _)| body))
+        .flat_map(|body| body.root().descendants())
+        .filter_map(|node| match node.kind() {
+            filament_checked::NodeKind::NamedPopulation { population, .. } => {
+                Some(population.node.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    named.sort();
+    named.dedup();
+    named
 }

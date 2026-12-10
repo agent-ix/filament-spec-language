@@ -8,6 +8,8 @@
 //! `fsl_package` readers, so a defect in the producer's resolution cannot
 //! make a forged envelope agree with itself.
 
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
@@ -17,7 +19,6 @@ use fsl_package::{
     EmissionGraph, EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
     V2ReadLimits,
 };
-use fsl_semantics::check::{CheckedHyperClause, CheckedStateGraphClaim};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -167,15 +168,14 @@ pub(crate) fn confirms_hyper(
         .hyper_clauses()
         .iter()
         .find(|candidate| {
-            candidate.name() == clause.name()
-                && candidate.assembled_occurrence() == clause.assembled_occurrence()
+            candidate.name() == clause.name() && candidate.occurrence() == clause.occurrence()
         })
         .ok_or_else(undeclared)?;
     // A pending reference literal stays in its checked representation, which
     // the I2 read-back cannot carry: the assembled occurrence is compared as
     // the package holds it.
     if hyper_clause_has_reference_literal(package.graph(), clause) {
-        return Ok(assembled.assembled_occurrence() == Some(expected));
+        return Ok(assembled.occurrence() == Some(expected));
     }
     let read = read_back(
         package,
@@ -283,7 +283,7 @@ fn read_back(
 
 fn node_has_reference_literal(
     graph: &fsl_semantics::CheckedGraph,
-    root: fsl_semantics::check::CheckedNode<'_>,
+    root: filament_checked::CheckedNode<'_>,
 ) -> bool {
     let mut visited_functions = std::collections::BTreeSet::new();
     let mut pending = vec![root];
@@ -291,7 +291,7 @@ fn node_has_reference_literal(
         if let filament_checked::NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
                 if let Some(function) = graph.function_state(*function) {
-                    pending.push(function.body);
+                    pending.push(function.body());
                 }
             }
         }
@@ -310,11 +310,11 @@ fn hyper_clause_has_reference_literal(
     graph: &fsl_semantics::CheckedGraph,
     clause: &CheckedHyperClause,
 ) -> bool {
-    (0..clause.body().nodes().len()).any(|index| {
+    (0..clause.formula().nodes().len()).any(|index| {
         clause
-            .body()
+            .formula()
             .node_id(index)
             .and_then(|atom| clause.condition(atom))
-            .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
+            .is_some_and(|condition| node_has_reference_literal(graph, condition.body().root()))
     })
 }

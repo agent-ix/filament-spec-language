@@ -7,13 +7,13 @@ use super::*;
 /// Whether the base has a named-state checking scope for a lower document.
 #[implements("FR-201-AC-66", "FR-201-AC-68", "FR-1042-AC-11")]
 pub(super) fn admits(claim: &CheckedProbabilisticClaim) -> bool {
-    if fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-        != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+    if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
+        != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
     {
         return false;
     }
     matches!(
-        claim.form,
+        claim.form(),
         ProbForm::Reach {
             target: ReachTarget::Eventually(_),
             ..

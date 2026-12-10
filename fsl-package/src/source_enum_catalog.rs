@@ -1041,10 +1041,9 @@ mod tests {
             .graph()
             .syntheses()
             .iter()
-            .find_map(|synthesis| synthesis.plan())
+            .find_map(|synthesis| synthesis.plan_facts())
             .expect("the checked source has its real plan synthesis")
-            .shape()
-            .operation_enum;
+            .operation_enum();
         assert_eq!(operation_enum.name, "M::Op");
         assert_eq!(
             operation_enum.declaration.key(),

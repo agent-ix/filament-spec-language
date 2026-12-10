@@ -373,7 +373,7 @@ fn the_precondition_discharges_the_postcondition_range() {
         .expect("Debited is declared");
     // The checked coercion to `Int[0, 100]` is the node that carries the
     // range obligation, over the difference.
-    let mut pending = vec![debited.body()];
+    let mut pending = vec![debited.body().root()];
     let mut differences = Vec::new();
     while let Some(node) = pending.pop() {
         if let filament_checked::node::NodeKind::Coerce(operand, _) = node.kind() {

@@ -33,6 +33,8 @@ pub use selection::select_contract;
 
 use std::num::NonZeroU64;
 
+use filament_checked::model::capability::Capability;
+use filament_exact::{CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
@@ -48,7 +50,6 @@ use fsl_replay::outcome::engine::{ContractOutcome, ContractWire};
 use fsl_replay::{Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause, SubjectRefusal};
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
-use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
@@ -342,19 +343,19 @@ type Systems<'a> = (ModelSystem<'a>, Option<ModelSystem<'a>>);
 struct SourceSimulationInput<'a> {
     package: &'a CheckedPackage,
     world: &'a CheckedPackage,
-    refinement: &'a fsl_semantics::check::CheckedRefinement,
+    refinement: fsl_replay::SourceRefinement<'a>,
     abstract_initial: &'a [DocumentRef],
 }
 
 impl ContractSimulationInput for SourceSimulationInput<'_> {
     #[implements("FR-940-AC-54")]
     fn refinement(&self) -> &dyn fsl_replay::RefinementRead {
-        self.refinement
+        &self.refinement
     }
 
     #[implements("FR-940-AC-54")]
     fn proof_eligible(&self) -> bool {
-        self.refinement.proof_eligible()
+        self.refinement.facts().proof_eligible()
     }
 
     #[implements("FR-940-AC-54")]
@@ -362,7 +363,7 @@ impl ContractSimulationInput for SourceSimulationInput<'_> {
         &self,
         row: usize,
     ) -> Option<fsl_replay::contract_check::ContractOperationIdentity> {
-        let (declaring, name) = self.refinement.steps().get(row)?.concrete_operation()?;
+        let (declaring, name) = self.refinement.facts().step(row)?.concrete_operation()?;
         let anchor = self
             .package
             .graph()
@@ -413,11 +414,13 @@ fn source_simulation<'a>(
     }
     let package = package?;
     let abstract_subject = request.abstract_subject.as_ref()?;
-    let refinement = package.graph().refinements().iter().find(|refinement| {
-        refinement
-            .v2_emission()
-            .is_ok_and(|emission| emission.identity == *request.claim.claim().node())
-    })?;
+    let (refinement, facts) = package.graph().refinements_with_facts()
+        .find(|(_, facts)| {
+            facts
+                .v2_emission()
+                .is_ok_and(|emission| emission.identity == *request.claim.claim().node())
+        })?;
+    let refinement = fsl_replay::SourceRefinement::new(refinement, facts);
     Some(SourceSimulationInput {
         package,
         world: abstract_subject.package,
@@ -547,7 +550,7 @@ pub(crate) fn package_step_relation_item<'a>(
     AnalyzeItem::new(
         index,
         Capability::OperationContract,
-        Some(fsl_semantics::check::DeclarationFamily::RelationClaim),
+        Some(filament_checked::model::capability::DeclarationFamily::RelationClaim),
         Mode::Bounded,
         manifest::BACKEND_ID,
         move |_| {
@@ -594,7 +597,7 @@ pub(crate) fn package_simulation_item<'a>(
     AnalyzeItem::new(
         index,
         Capability::OperationContract,
-        Some(fsl_semantics::check::DeclarationFamily::RelationClaim),
+        Some(filament_checked::model::capability::DeclarationFamily::RelationClaim),
         Mode::Bounded,
         manifest::BACKEND_ID,
         move |cancel| {

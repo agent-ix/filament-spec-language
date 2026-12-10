@@ -31,7 +31,7 @@ use fsl_replay::{
     combine_instance_records, settle_state_graph, AppliedReduction, CertificateLocus,
     CertificateRule, Certification, ClauseIdentity, ClauseRootRefusal, DisagreementCause,
     Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement, GraphWitness,
-    HyperIdentity, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits,
+    ClauseHyperIdentity, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits,
     ModelPath, OpenCause, ProofBasis, ReachedLimit, ReplayResultVerdict, ResultLabel, RunEnd,
     SettlementBasis, StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome,
     StateGraphMethod, StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue,
@@ -694,12 +694,12 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     for quantifier in hyper.quantifiers() {
         let mut selection = fsl_package::TemporalClockSelection::new(
             world.package.graph().source().clone(),
-            hyper.span(),
+            world.package.graph().hyper_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {
                 sequence_authority: "test-hyper-events".into(),
             },
         );
-        selection.trace = Some(quantifier.variable.as_str().into());
+        selection.trace = Some(quantifier.variable().into());
         selections.push(selection);
     }
 
@@ -734,7 +734,7 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     .expect("explicit selections permit complete identity read-back");
     assert_eq!(without_selection, selected_readback);
 
-    let without_selection = HyperIdentity::resolve(
+    let without_selection = ClauseHyperIdentity::resolve(
         &world.package,
         world.packages(),
         hyper,
@@ -747,7 +747,7 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
         format!("{without_selection}").contains("no selected clock configuration"),
         "unexpected refusal: {without_selection:?}"
     );
-    HyperIdentity::resolve(
+    ClauseHyperIdentity::resolve(
         &world.package,
         world.packages(),
         hyper,
@@ -797,12 +797,12 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     for quantifier in hyper.quantifiers() {
         let mut selection = fsl_package::TemporalClockSelection::new(
             package.graph().source().clone(),
-            hyper.span(),
+            world.package.graph().hyper_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {
                 sequence_authority: "test-hyper-events".into(),
             },
         );
-        selection.trace = Some(quantifier.variable.as_str().into());
+        selection.trace = Some(quantifier.variable().into());
         selections.push(selection);
     }
     let emit = EmitLimits::fixture();
@@ -845,8 +845,8 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
         StateGraphIdentity::resolve(package, world.packages(), claim, &selections, &cancel, emit,)
     );
     assert_eq!(
-        HyperIdentity::resolve_in(package, &read, hyper),
-        HyperIdentity::resolve(package, world.packages(), hyper, &selections, &cancel, emit,)
+        ClauseHyperIdentity::resolve_in(package, &read, hyper),
+        ClauseHyperIdentity::resolve(package, world.packages(), hyper, &selections, &cancel, emit,)
     );
 
     let packages = world.packages();

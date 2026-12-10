@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1030: the native-run refinement-transfer route.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use filament_checked::model::refinement::{CheckedRefinement, CheckedStepClass, CheckedStepTarget};
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::ValueType;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use fsl_analyze::analyze::document::{
@@ -18,13 +21,12 @@ use fsl_replay::planner::{
 };
 use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{CallerLimits, Certification, CertificationPolicy, ItemLabel};
-use fsl_semantics::check::{
-    AbstractSide, CheckedRefinement, StepClass, StepTarget, TemporalClauseNode, TemporalProfile,
-};
+use fsl_semantics::check::AbstractSide;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     document_reference, AdmissionFailure, DocumentProvision, DocumentRef,
 };
+use fsl_semantics::source::{is_step_for_step, RefinementFacts};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -155,7 +157,8 @@ struct Transfer<'a> {
 /// The declarations FR-1031's selection rows resolve.
 struct Selected<'g> {
     refinement: &'g CheckedRefinement,
-    clauses: Vec<&'g TemporalClauseNode>,
+    facts: &'g RefinementFacts,
+    clauses: Vec<&'g CheckedTemporalClauseNode>,
 }
 
 /// One subject's selection and the snapshots it reads.
@@ -181,8 +184,9 @@ impl Transfer<'_> {
         let graph = package.graph();
         let selected = self.select(graph)?;
         let refinement = selected.refinement;
+        let facts = selected.facts;
         let subjects = self.subjects()?;
-        self.admit_snapshots(refinement, &subjects)?;
+        self.admit_snapshots(facts, &subjects)?;
 
         let mut registry = fsl_route::Registry::new();
         for descriptor in self.settle.engines.registrations() {
@@ -225,7 +229,7 @@ impl Transfer<'_> {
             .collect::<Result<Vec<_>>>()
         };
 
-        let refinement_selection = self.refinement_selection(refinement, &subjects)?;
+        let refinement_selection = self.refinement_selection(refinement, facts, &subjects)?;
         let [refinement_premise] = <[Premise; 1]>::try_from(resolve(
             &subjects.concrete,
             &concrete_binding,
@@ -301,17 +305,21 @@ impl Transfer<'_> {
 
         let dense = graph.time_sources().iter().any(|time| {
             time.model == self.member.concrete.model
-                && matches!(time.source, fsl_semantics::check::TimeSourceKind::Dense)
+                && matches!(
+                    time.source,
+                    filament_checked::model::temporal::TimeSourceKind::Dense
+                )
         });
-        let step_for_step = step_for_step_fact(refinement, dense);
+        let step_for_step = step_for_step_fact(refinement, facts, dense);
         let concrete_subject = json!({
             "model": self.member.concrete.model,
             "initial": self.member.concrete.initial,
         });
-        let refinement_node = refinement
+        let refinement_node = facts
             .v2_emission()
             .map_err(|_| RunCause::AnalyzeFault)?
-            .identity;
+            .identity
+            .clone();
         let budget = fsl_replay::planner::Budget {
             max_work: self
                 .member
@@ -334,22 +342,30 @@ impl Transfer<'_> {
                     (analyze_record(record)?, true)
                 }
             };
+            let graph = self.checked.package().graph();
+            let clause_facts = graph
+                .temporal_clauses()
+                .iter()
+                .zip(graph.temporal_clause_facts())
+                .find(|(candidate, _)| candidate.identity() == node.identity())
+                .map(|(_, facts)| facts)
+                .ok_or(RunCause::AnalyzeFault)?;
             let liveness = matches!(node.clause().property_form(), Some(PropertyForm::Liveness));
             let unimplied = node
                 .clause()
                 .fairness()
                 .iter()
-                .find(|needed| !fairness_implies(refinement, needed))
+                .find(|needed| !fairness_implies(facts, needed))
                 .cloned();
             let facts = TransferFacts {
                 package: package_name(self.checked.source().identity()),
                 refinement: refinement_node.clone(),
-                clause: node.identity(),
+                clause: node.identity().clone(),
                 subject: concrete_subject.clone(),
                 refinement_identity: refinement_premise.identity.clone(),
                 abstract_claim_identity: premise.identity,
                 step_for_step: step_for_step.clone(),
-                fragment_operator: node.clause().position_counting_operator(),
+                fragment_operator: fsl_semantics::source::position_counting_operator(clause_facts),
                 fairness_implied: unimplied.is_none(),
                 unimplied_constraint: unimplied,
                 liveness,
@@ -406,10 +422,11 @@ impl Transfer<'_> {
         let member = self.member;
         require_selected_model(graph, &member.abstract_subject.model, "abstract")?;
         require_selected_model(graph, &member.concrete.model, "concrete")?;
-        let refinement = graph
+        let (refinement, facts) = graph
             .refinements()
             .iter()
-            .find(|refinement| refinement.name() == member.refinement)
+            .zip(graph.refinement_facts())
+            .find(|(refinement, _)| refinement.name() == member.refinement)
             .ok_or_else(|| missing_name("/refinement_transfer/refinement", &member.refinement))?;
         let named = member
             .clauses
@@ -431,7 +448,7 @@ impl Transfer<'_> {
         // A protocol abstract subject is spelled `<alias>::<protocol>`, which
         // no model alias is, so the premise is never settled as an ordinary
         // model subject.
-        let abstract_declared = match refinement.abstract_side() {
+        let abstract_declared = match facts.abstract_side() {
             AbstractSide::Model => refinement.abstract_model().to_owned(),
             AbstractSide::Protocol { clause, .. } => {
                 format!("{}::{clause}", refinement.abstract_model())
@@ -474,7 +491,7 @@ impl Transfer<'_> {
             }
             clauses.push(node);
         }
-        let abstract_package = &refinement.abstract_model_selection().identity;
+        let abstract_package = &facts.abstract_model_selection().identity;
         for (index, node) in clauses.iter().enumerate() {
             let over_abstract = matches!(
                 &node.clause().over().1,
@@ -496,6 +513,7 @@ impl Transfer<'_> {
         }
         Ok(Selected {
             refinement,
+            facts,
             clauses,
         })
     }
@@ -575,19 +593,19 @@ impl Transfer<'_> {
     /// FR-1031's `initial` row: FR-106 admits each initial snapshot of each
     /// subject for its model before any premise or transfer settles.
     #[implements("FR-480-AC-2")]
-    fn admit_snapshots(&self, refinement: &CheckedRefinement, subjects: &Subjects) -> Result<()> {
+    fn admit_snapshots(&self, facts: &RefinementFacts, subjects: &Subjects) -> Result<()> {
         let package = self.checked.package();
         let published = self.analyze_limits();
         for (side, subject, model) in [
             (
                 "abstract",
                 &subjects.abstract_subject,
-                &refinement.abstract_model_selection().identity,
+                &facts.abstract_model_selection().identity,
             ),
             (
                 "concrete",
                 &subjects.concrete,
-                &refinement.concrete_model_selection().identity,
+                &facts.concrete_model_selection().identity,
             ),
         ] {
             let binding = subject
@@ -658,6 +676,7 @@ impl Transfer<'_> {
     fn refinement_selection(
         &self,
         refinement: &CheckedRefinement,
+        facts: &RefinementFacts,
         subjects: &Subjects,
     ) -> Result<Vec<ItemSelection>> {
         selections(json!([{
@@ -667,7 +686,7 @@ impl Transfer<'_> {
                 "item_kind": "refinement",
                 "subject": subject_wire(&subjects.concrete),
                 "abstract_subject": {
-                    "identity": refinement.abstract_model_selection().identity,
+                    "identity": facts.abstract_model_selection().identity,
                     "initial_states": subjects
                         .abstract_subject
                         .initial_states
@@ -831,25 +850,32 @@ fn require_selected_model(
     Ok(())
 }
 
-fn step_for_step_fact(refinement: &CheckedRefinement, dense: bool) -> StepForStep {
-    step_for_step_value(refinement.is_step_for_step(dense), dense, || {
-        let row = refinement.steps().iter().find(|row| {
-            !matches!(&row.class, StepClass::Operation(_))
-                || !matches!(&row.target, StepTarget::Abstract { .. })
+fn step_for_step_fact(
+    refinement: &CheckedRefinement,
+    facts: &RefinementFacts,
+    dense: bool,
+) -> StepForStep {
+    step_for_step_value(is_step_for_step(refinement, dense), dense, || {
+        let (index, row) = refinement.steps().iter().enumerate().find(|(_, row)| {
+            !matches!(row.class(), CheckedStepClass::Operation(_))
+                || !matches!(row.target(), CheckedStepTarget::Abstract { .. })
         })?;
-        let operation = row.concrete_operation().map(|(ty, name)| {
-            let node = ty.original().node();
-            format!(
-                "{}::{}::{name}",
-                refinement.concrete_model(),
-                node.rsplit('/').next().unwrap_or(node)
-            )
-        });
-        let arm = match &row.target {
-            StepTarget::Stutter => StepArm::Stutter,
-            StepTarget::Any => StepArm::Any,
-            StepTarget::Node { .. } => StepArm::Node,
-            StepTarget::Abstract { .. } => StepArm::Abstract,
+        let operation = facts
+            .step(index)
+            .and_then(|step| step.concrete_operation())
+            .map(|(ty, name)| {
+                let node = ty.original().node();
+                format!(
+                    "{}::{}::{name}",
+                    refinement.concrete_model(),
+                    node.rsplit('/').next().unwrap_or(node)
+                )
+            });
+        let arm = match row.target() {
+            CheckedStepTarget::Stutter => StepArm::Stutter,
+            CheckedStepTarget::Any => StepArm::Any,
+            CheckedStepTarget::Node { .. } => StepArm::Node,
+            CheckedStepTarget::Abstract { .. } => StepArm::Abstract,
         };
         Some(StepRow { operation, arm })
     })
@@ -888,8 +914,8 @@ fn transfer_exit_code(mut values: impl Iterator<Item = PlannerValue>) -> u8 {
 
 /// FSpec FR-380 "Fairness implication": the refinement's abstract fairness
 /// supplies a constraint on the same operation that implies `needed`.
-fn fairness_implies(refinement: &CheckedRefinement, needed: &FairnessConstraint) -> bool {
-    refinement.abstract_operation_fairness().any(|supplied| {
+fn fairness_implies(facts: &RefinementFacts, needed: &FairnessConstraint) -> bool {
+    facts.abstract_operation_fairness().any(|supplied| {
         supplied.operation() == needed.operation()
             && strength_implies(
                 (supplied.kind(), supplied.granularity()),

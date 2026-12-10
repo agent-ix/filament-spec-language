@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public proof and certificate entries over a checked, deeply nested clause.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
+use filament_checked::model::capability::Capability;
+use filament_checked::model::temporal::Activation;
 use filament_checked::node::NodeKind;
 use filament_exact::{Cancel, LimitKind, NodeKey, NodePathIter, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -23,10 +29,7 @@ use fsl_replay::{
     ProofBasis, ProofCertificate, TemporalCertificateCheck, TerminalValue,
 };
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
-use fsl_semantics::check::{
-    Activation, Capability, CheckedTemporalClause, FormulaNode, FormulaNodeId, HybridFormula,
-    HybridTerm, TemporalClauseNode, UnaryTemporal,
-};
+use fsl_semantics::check::{HybridFormula, HybridTerm};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -192,7 +195,7 @@ fn not_chain(inner: &str) -> String {
     format!("{}{}{}", "not (".repeat(DEPTH), inner, ")".repeat(DEPTH))
 }
 
-fn assert_deep_atom(site: &TemporalClauseNode) {
+fn assert_deep_atom(site: &CheckedTemporalClauseNode) {
     let atom = site
         .clause()
         .formula()
@@ -200,9 +203,11 @@ fn assert_deep_atom(site: &TemporalClauseNode) {
         .iter()
         .position(|node| matches!(node, FormulaNode::Holds { .. }))
         .expect("a holds atom");
-    let (mut condition, _) = site
-        .condition(FormulaNodeId::from_arena_index(atom))
+    let (condition, _) = site
+        .conditions()
+        .get(&atom)
         .expect("the checked atom condition");
+    let mut condition = condition.root();
     let mut depth = 0;
     while let NodeKind::Not(_) = condition.kind() {
         depth += 1;

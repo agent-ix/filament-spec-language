@@ -12,7 +12,7 @@ fn emitted_compensation_unit() -> (Emission, Value, Read) {
 
 /// The unit with `declarations` before `Flow`, whose `Partial` template's
 /// trigger guard is `guard` and retry relation is `retry`.
-fn unit_text(declarations: &str, guard: &str, retry: &str) -> String {
+pub(super) fn unit_text(declarations: &str, guard: &str, retry: &str) -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -68,27 +68,44 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
     let mut selections = graph
         .protocols()
         .iter()
-        .flat_map(|protocol| &protocol.obligations.compensations)
-        .filter(|template| template.temporal_profile.is_some())
-        .map(|template| {
-            crate::emit::TemporalClockSelection::new(
-                graph.source().clone(),
-                template.span,
-                clock.clone(),
-            )
+        .zip(graph.protocol_facts())
+        .flat_map(|(protocol, facts)| {
+            protocol
+                .obligations()
+                .compensations()
+                .iter()
+                .enumerate()
+                .filter(|(_, template)| template.temporal_profile().is_some())
+                .map(|(index, _)| {
+                    crate::emit::TemporalClockSelection::new(
+                        graph.source().clone(),
+                        facts.compensation_span(index).expect("a template span"),
+                        clock.clone(),
+                    )
+                })
         })
         .collect::<Vec<_>>();
-    selections.extend(graph.protocols().iter().flat_map(|protocol| {
-        protocol.awaits.iter().filter_map(|awaited| {
-            awaited.profile.map(|_| {
-                crate::emit::TemporalClockSelection::new(
-                    graph.source().clone(),
-                    awaited.span,
-                    clock.clone(),
-                )
-            })
-        })
-    }));
+    selections.extend(
+        graph
+            .protocols()
+            .iter()
+            .zip(graph.protocol_facts())
+            .flat_map(|(protocol, facts)| {
+                protocol
+                    .awaits()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, awaited)| {
+                        awaited.profile().map(|_| {
+                            crate::emit::TemporalClockSelection::new(
+                                graph.source().clone(),
+                                facts.await_span(index).expect("an await span"),
+                                clock.clone(),
+                            )
+                        })
+                    })
+            }),
+    );
     selections.extend(
         graph
             .temporal_clauses()
@@ -96,15 +113,15 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
             .filter(|temporal| {
                 matches!(
                     temporal.clause().profile(),
-                    fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                        | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                        | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+                    filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                 )
             })
             .map(|temporal| {
                 crate::emit::TemporalClockSelection::new(
                     graph.source().clone(),
-                    temporal.clause().span(),
+                    crate::emit::tests::temporal_span(&graph, temporal),
                     clock.clone(),
                 )
             }),
@@ -137,7 +154,7 @@ fn checked_graph(unit: &str) -> Result<fsl_semantics::CheckedGraph, Vec<Semantic
     checked_prepared(unit).map(|(graph, _owner)| graph)
 }
 
-fn checked_prepared(
+pub(super) fn checked_prepared(
     unit: &str,
 ) -> Result<(fsl_semantics::CheckedGraph, crate::UseEmissionBudget), Vec<SemanticCheckRefusal>> {
     let document =
@@ -295,14 +312,21 @@ fn a_missing_await_clock_names_the_await() {
     let mut selections = graph
         .protocols()
         .iter()
-        .flat_map(|protocol| &protocol.obligations.compensations)
-        .filter(|template| template.temporal_profile.is_some())
-        .map(|template| {
-            crate::emit::TemporalClockSelection::new(
-                graph.source().clone(),
-                template.span,
-                clock.clone(),
-            )
+        .zip(graph.protocol_facts())
+        .flat_map(|(protocol, facts)| {
+            protocol
+                .obligations()
+                .compensations()
+                .iter()
+                .enumerate()
+                .filter(|(_, template)| template.temporal_profile().is_some())
+                .map(|(index, _)| {
+                    crate::emit::TemporalClockSelection::new(
+                        graph.source().clone(),
+                        facts.compensation_span(index).expect("a template span"),
+                        clock.clone(),
+                    )
+                })
         })
         .collect::<Vec<_>>();
     selections.extend(
@@ -312,15 +336,15 @@ fn a_missing_await_clock_names_the_await() {
             .filter(|temporal| {
                 matches!(
                     temporal.clause().profile(),
-                    fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                        | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                        | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+                    filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                 )
             })
             .map(|temporal| {
                 crate::emit::TemporalClockSelection::new(
                     graph.source().clone(),
-                    temporal.clause().span(),
+                    crate::emit::tests::temporal_span(&graph, temporal),
                     clock.clone(),
                 )
             }),
@@ -621,12 +645,14 @@ fn a_timed_protocol_clock_selection_is_checked_and_writes_no_row() {
     let spans: Vec<_> = graph
         .protocols()
         .iter()
-        .flat_map(|protocol| {
-            let templates = protocol.obligations.compensations.iter();
-            let awaits = protocol.awaits.iter();
-            templates
-                .map(|template| template.span)
-                .chain(awaits.map(|awaited| awaited.span))
+        .zip(graph.protocol_facts())
+        .flat_map(|(protocol, facts)| {
+            let templates = protocol.obligations().compensations().len();
+            let awaits = protocol.awaits().len();
+            (0..templates)
+                .map(|index| facts.compensation_span(index).expect("a template span"))
+                .chain((0..awaits).map(|index| facts.await_span(index).expect("an await span")))
+                .collect::<Vec<_>>()
         })
         .collect();
     assert_eq!(spans.len(), 3, "two templates and one await");

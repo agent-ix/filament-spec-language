@@ -187,7 +187,7 @@ fn trace(
     bare: &BarePackage<'_>,
     model: &PackageModelInput<'_>,
     (clause, key): (
-        &fsl_semantics::check::CheckedTemporalClause,
+        &filament_checked::model::temporal::CheckedTemporalClause,
         &filament_exact::NodeKey,
     ),
     run: &PackageRun<'_>,
@@ -265,7 +265,7 @@ fn trace(
 fn behaviours(
     model: &PackageModelInput<'_>,
     (clause, key): (
-        &fsl_semantics::check::CheckedTemporalClause,
+        &filament_checked::model::temporal::CheckedTemporalClause,
         &filament_exact::NodeKey,
     ),
     run: &PackageRun<'_>,

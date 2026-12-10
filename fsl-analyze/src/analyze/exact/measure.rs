@@ -64,7 +64,7 @@ pub(super) fn run(
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
     let timed_product =
-        if fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject).is_ok() {
+        if fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()).is_ok() {
             let timed_request = ProductRequest {
                 subject: fsl_eval::model_subject::ModelSubject {
                     simulation: simulation.clone(),
@@ -101,13 +101,13 @@ pub(super) fn run(
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, scalar);
     let mut meter = work.meter().with_cancel(cancel.clone());
     let mut storage = 0;
-    let kind = match &claim.form {
+    let kind = match &claim.form() {
         ProbForm::Probability {
             event: Event::Compare { .. },
             ..
         } => MeasurePayoffKind::Event,
         ProbForm::MeanOfFraction { .. } => MeasurePayoffKind::Fraction,
-        ProbForm::Quantile { .. } if matches!(claim.scheduler, ProbScheduler::Workload(_)) => {
+        ProbForm::Quantile { .. } if matches!(claim.scheduler(), ProbScheduler::Workload(_)) => {
             MeasurePayoffKind::Satisfied
         }
         ProbForm::Quantile { .. } => MeasurePayoffKind::Shifted,
@@ -149,8 +149,8 @@ pub(super) fn run(
             },
             _,
         )) => {
-            if matches!(claim.form, ProbForm::MeanOfFraction { .. })
-                && matches!(claim.scheduler, ProbScheduler::Workload(_))
+            if matches!(claim.form(), ProbForm::MeanOfFraction { .. })
+                && matches!(claim.scheduler(), ProbScheduler::Workload(_))
             {
                 return max_states_limit(&limits, subject);
             }
@@ -185,7 +185,7 @@ pub(super) fn run(
     let Some(initial) = product.initial.first().map(|(_, _, initial)| *initial) else {
         return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
     };
-    if matches!(claim.form, ProbForm::Quantile { .. })
+    if matches!(claim.form(), ProbForm::Quantile { .. })
         && !product.states.iter().any(|state| {
             matches!(
                 state.accumulator.as_ref(),
@@ -253,7 +253,7 @@ pub(super) fn run(
     let mut lower_terminal = terminal.clone();
     if lower_product.is_some() {
         let least = if kind == MeasurePayoffKind::Shifted {
-            match &claim.form {
+            match &claim.form() {
                 ProbForm::Quantile { q, .. } => q.neg(),
                 _ => return not_yet(NOT_YET),
             }
@@ -297,7 +297,7 @@ pub(super) fn run(
                     MeasurePayoffKind::Fraction | MeasurePayoffKind::Shifted
                 ) =>
         {
-            let threshold = match (&claim.form, kind) {
+            let threshold = match (&claim.form(), kind) {
                 (
                     ProbForm::MeanOfFraction {
                         bound: Bound::AtLeast(value) | Bound::AtMost(value),
@@ -447,7 +447,7 @@ pub(super) fn run(
         if lower_product.is_some() {
             return not_yet(NOT_YET);
         }
-        let Some(bound) = claim_side_bound(&claim.form) else {
+        let Some(bound) = claim_side_bound(&claim.form()) else {
             return not_yet(NOT_YET);
         };
         return finish_measure_interval(FinishMeasureInterval {
@@ -475,7 +475,7 @@ pub(super) fn run(
     if lower_product.is_some() {
         // A partial product shows only a `lower`: the claim side of `>= θ`
         // and of a `<= c` quantile.
-        if !matches!(claim_side_bound(&claim.form), Some(Bound::AtLeast(_))) {
+        if !matches!(claim_side_bound(&claim.form()), Some(Bound::AtLeast(_))) {
             return max_states_limit(&limits, subject);
         }
         let checked = (|| {
@@ -533,7 +533,7 @@ pub(super) fn run(
             );
         };
         let upper = if kind == MeasurePayoffKind::Shifted {
-            let ProbForm::Quantile { q, .. } = &claim.form else {
+            let ProbForm::Quantile { q, .. } = &claim.form() else {
                 return broken();
             };
             fsl_replay::ExactBound::Finite(fsl_replay::ExactRational::new(
@@ -656,9 +656,9 @@ pub(super) fn run(
             &work,
         )
     })();
-    let failed_bound = matches!(&checked, Ok(ExactProbabilityCertificateCheck::Rejected(rejection)) if rejection.rule == ProbabilityCertificateRule::ThresholdMissed || matches!(&claim.form,ProbForm::Quantile { threshold:Bound::AtLeast(_),.. }) && values.get(initial.index()).is_some_and(Rational::is_zero));
+    let failed_bound = matches!(&checked, Ok(ExactProbabilityCertificateCheck::Rejected(rejection)) if rejection.rule == ProbabilityCertificateRule::ThresholdMissed || matches!(&claim.form(),ProbForm::Quantile { threshold:Bound::AtLeast(_),.. }) && values.get(initial.index()).is_some_and(Rational::is_zero));
     if failed_bound && tamper.is_none() {
-        if matches!(claim.form, ProbForm::MeanOfFraction { .. }) {
+        if matches!(claim.form(), ProbForm::MeanOfFraction { .. }) {
             return refute_mean(
                 &system,
                 &checker,
@@ -733,8 +733,8 @@ struct FinishMeasureInterval<'a, 'model> {
     bound: &'a Bound,
     system: &'a ModelSystem<'model>,
     checker: &'a ProbabilityCheckSubject<'model>,
-    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
-    claims: &'a [fsl_semantics::check::CheckedProbabilisticClaim],
+    claim: fsl_replay::ClaimRef<'a>,
+    claims: &'a [filament_checked::model::probabilistic::CheckedProbabilisticClaim],
     item: &'a fsl_package::ObligationIdentity,
     product: &'a ProbProduct,
     kind: MeasurePayoffKind,
@@ -900,7 +900,7 @@ struct RefutationContext<'a> {
 fn refute(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     product: &ProbProduct,
     context: RefutationContext<'_>,
     accounting: &mut accounting::Capture,
@@ -921,7 +921,7 @@ fn refute(
         produce_quantile_witness, produce_witness, WitnessError, WitnessScope, WitnessWork,
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let kind = if matches!(claim.form, ProbForm::Quantile { .. }) {
+    let kind = if matches!(claim.form(), ProbForm::Quantile { .. }) {
         MeasurePayoffKind::Satisfied
     } else {
         MeasurePayoffKind::Event
@@ -958,7 +958,7 @@ fn refute(
         Ok(terminal) => terminal,
         Err(error) => return document_failure_at_claim(error, subject, claim),
     };
-    let scope = match claim.scheduler {
+    let scope = match claim.scheduler() {
         ProbScheduler::Every => WitnessScope::EveryScheduler,
         ProbScheduler::Workload(_) => WitnessScope::Workload,
     };
@@ -983,7 +983,7 @@ fn refute(
             WitnessError::InvalidState
         })
     };
-    let produced = match &claim.form {
+    let produced = match &claim.form() {
         ProbForm::Quantile { q, threshold, .. } => {
             let strict = matches!(threshold, Bound::AtLeast(_));
             let never = product
@@ -1120,7 +1120,7 @@ fn induction_failure(error: QualifiedFhError, cancel: &Cancel) -> ProbabilityDoc
 fn refute_mean(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     product: &ProbProduct,
     policy: &[Option<usize>],
     initial: crate::exact_probabilistic::ProbStateId,
@@ -1167,7 +1167,7 @@ fn refute_mean(
             .ok_or(ProbabilityDocumentError::Malformed)
     };
     let mut scheduler = Vec::new();
-    if matches!(claim.scheduler, ProbScheduler::Every) {
+    if matches!(claim.scheduler(), ProbScheduler::Every) {
         for state in product.ids() {
             let Some(action) = crate::exact_probabilistic::policy_action(product, state, policy)
             else {
@@ -1268,7 +1268,7 @@ fn refute_mean(
                     identity.clone(),
                 ));
             }
-            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form)
+            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form())
             else {
                 return broken();
             };

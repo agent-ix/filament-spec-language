@@ -56,7 +56,7 @@ pub(super) fn event_of(target: &ReachTarget) -> Option<ProbabilityStateEvent> {
 /// Whether the claim is an unwindowed until or always claim.
 pub(super) fn is_claim(claim: &CheckedProbabilisticClaim) -> bool {
     matches!(
-        &claim.form,
+        &claim.form(),
         ProbForm::Reach {
             target: ReachTarget::Until(..) | ReachTarget::Always(_),
             ..
@@ -86,16 +86,16 @@ pub(super) fn certificate_graph(
     storage: &mut u64,
     stage: &mut dyn FnMut(Stage) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<Subject, ProbabilityDocumentError> {
-    let ProbForm::Reach { bound, target } = &claim.form else {
+    let ProbForm::Reach { bound, target } = &claim.form() else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let event = event_of(target).ok_or(ProbabilityDocumentError::Unsupported)?;
     let (Bound::AtLeast(threshold) | Bound::AtMost(threshold)) = bound;
-    if !claim.fairness.is_empty()
-        || fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-            != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+    if !claim.fairness().is_empty()
+        || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
+            != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject),
+            TimedSystem::for_subject(system, &claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
         || *threshold <= rational(0)
@@ -104,12 +104,12 @@ pub(super) fn certificate_graph(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     // The profile follows from the subject: a workload is a DTMC subject.
-    if profile == Profile::Mdp && !matches!(claim.scheduler, ProbScheduler::Every) {
+    if profile == Profile::Mdp && !matches!(claim.scheduler(), ProbScheduler::Every) {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     stage(Stage::Original)?;
     let captured = CapturedStates::default();
-    let mut original = enumerate_graph_capturing::<fsl_semantics::check::CheckedPredicate>(
+    let mut original = enumerate_graph_capturing::<filament_checked::model::probabilistic::CheckedPredicate>(
         system,
         None,
         binding,
@@ -283,7 +283,7 @@ pub(super) fn certificate_graph(
         graph,
         ranks,
         event,
-        objective: objective_of(&claim.scheduler),
+        objective: objective_of(&claim.scheduler()),
         bound: bound.clone(),
     })
 }

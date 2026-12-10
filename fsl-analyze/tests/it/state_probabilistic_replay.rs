@@ -556,7 +556,7 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             .as_ref()
             .unwrap()
             .evidence();
-        let actual_parameter = world.claim("Claim").over.as_ref().unwrap().node().unwrap();
+        let actual_parameter = world.claim("Claim").claim().over().unwrap().2.unwrap();
         assert_ne!(
             actual_parameter,
             witness.item.node(),

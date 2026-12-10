@@ -60,11 +60,11 @@ fn graph_with_mode(body: &str, guard: bool, mode: CheckMode) -> (CheckedGraph, E
     )
 }
 
-fn function<'a>(graph: &'a CheckedGraph, name: &str) -> fsl_semantics::check::CheckedNode<'a> {
+fn function<'a>(graph: &'a CheckedGraph, name: &str) -> filament_checked::CheckedNode<'a> {
     graph
         .function_by_identity(graph.function_identity(name).unwrap())
         .unwrap()
-        .body
+        .body()
 }
 
 #[trace("TC-790", "FR-300-AC-1")]
@@ -108,14 +108,14 @@ fn five_source_model_forms_have_the_declared_nodes_and_types() {
         "invariant F using v on M::A at current { reaches(self,self,next) }",
         true,
     );
-    let root = reaches.state_clause("F").unwrap().body();
+    let root = reaches.state_clause("F").unwrap().body().root();
     assert_eq!(root.value_type(), &ValueType::Boolean);
     assert!(
         matches!(root.kind(), NodeKind::Reaches { edge, .. } if edge == &FieldRef::new(object_type(&view), "next"))
     );
 
     let (dispatch, view) = graph("pre F using v on M::A::ready { self.ready() }", true);
-    let root = dispatch.state_clause("F").unwrap().body();
+    let root = dispatch.state_clause("F").unwrap().body().root();
     assert_eq!(root.value_type(), &ValueType::Boolean);
     let NodeKind::Dispatch {
         operation, table, ..
@@ -130,7 +130,7 @@ fn five_source_model_forms_have_the_declared_nodes_and_types() {
     let table = &dispatch.dispatch_tables()[*table];
     assert_eq!(table.candidate_count(), 1);
     let candidate = table.linked_for(&object_type(&view)).unwrap();
-    assert_eq!(dispatch.function_state(candidate.body).unwrap().name, READY);
+    assert_eq!(dispatch.function_state(candidate.body()).unwrap().name(), READY);
 }
 
 #[trace("TC-790", "FR-300-AC-2", "FR-363-AC-9")]
@@ -204,7 +204,7 @@ fn available_source_attribute_and_reaches_have_declared_nodes_and_types() {
         "invariant F using v on M::A at current { reaches(self,self,next) }",
         true,
     );
-    let root = reaches.state_clause("F").unwrap().body();
+    let root = reaches.state_clause("F").unwrap().body().root();
     assert_eq!(root.value_type(), &ValueType::Boolean);
     assert!(matches!(root.kind(), NodeKind::Reaches { edge, .. }
         if edge == &FieldRef::new(object_type(&view), "next")));
@@ -996,15 +996,15 @@ fn observations_for(
         .state_clause(name)
         .unwrap_or_else(|| panic!("the graph declares {name}"));
     let facts = ClauseFacts {
-        identity: clause.identity(),
+        identity: clause.identity().clone(),
         kind: clause.kind(),
-        context: clause.context(),
+        context: clause.context().clone(),
         operation: clause.operation().map(|operation| OperationFacts {
-            declaring: operation.declaring.clone(),
-            declaration: operation.declaration.clone(),
+            declaring: operation.declaring().clone(),
+            declaration: operation.declaration().clone(),
         }),
         operations: Default::default(),
-        named_populations: clause.named_reads(),
+        named_populations: fsl_semantics::source::state_clause_named_reads(clause),
     };
     let selection = ClauseSelection {
         name: name.to_owned(),

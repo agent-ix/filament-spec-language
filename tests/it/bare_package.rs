@@ -1094,6 +1094,7 @@ fn a_record_typed_capture_projects_with_the_source_identities() {
     let declared: Vec<_> = source
         .clause()
         .captures()
+        .iter()
         .map(|(name, ty)| (name.to_owned(), ty.clone()))
         .collect();
     assert_eq!(declared.len(), 1);
@@ -1216,6 +1217,7 @@ fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route()
     let declared: Vec<_> = source
         .clause()
         .captures()
+        .iter()
         .map(|(name, ty)| (name.to_owned(), ty.clone()))
         .collect();
     assert_eq!(held, declared);

@@ -1,3 +1,6 @@
+
+
+
 #[cfg(test)]
 mod tests {
 
@@ -60,7 +63,7 @@ mod tests {
         let item = request::ClaimItem {
             request_index: fsl_foundation::RequestIndex::new(0),
             claim,
-            kind: fsl_semantics::check::Capability::TemporalSatisfaction,
+            kind: filament_checked::model::capability::Capability::TemporalSatisfaction,
             extent: fsl_route::request::ExtentClassification::Unbounded {
                 finite_bound_available: false,
             },
@@ -94,13 +97,13 @@ mod tests {
             &model,
             &binding,
             &finite_replay,
-            Some(fsl_semantics::check::DeclarationFamily::TemporalTrace),
+            Some(filament_checked::model::capability::DeclarationFamily::TemporalTrace),
         ));
         assert!(claim_requires_function_invocation(
             &model,
             &binding,
             &finite_replay,
-            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+            Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         ));
     }
 
@@ -225,7 +228,7 @@ mod tests {
                     .expect("original function identity"),
             )
             .expect("the original checked function");
-        let point = function.body.evaluator_node().location().clone();
+        let point = function.body().location().clone();
         let path = serde_json::to_value(point.path()).expect("native point path");
         let engine = Engine::model_check().expect("the original EN-1 manifest registers");
         for atom in [false, true] {
@@ -350,7 +353,7 @@ mod tests {
             descriptor_from_manifest(
                 Candidate::new(BackendId::new(id)),
                 ProviderOrigin::Linked,
-                [(Some(kind.to_wire()), Some(Mode::Bounded.to_wire()))],
+                [(Some(capability_wire(kind)), Some(Mode::Bounded.to_wire()))],
                 fsl_route::ManifestMembers {
                     domains: Some(&[DomainKind::Population.to_wire()]),
                     fairness_kinds: Some(fsl_route::FairnessKindsMember::List(&[])),
@@ -364,9 +367,9 @@ mod tests {
     }
 
     fn engine_all(id: &str) -> Engine {
-        let advertisements = Capability::ALL
+        let advertisements = ALL_CAPABILITIES
             .iter()
-            .map(|kind| (Some(kind.to_wire()), Some(Mode::Bounded.to_wire())))
+            .map(|kind| (Some(capability_wire(*kind)), Some(Mode::Bounded.to_wire())))
             .collect::<Vec<_>>();
         Engine::new(
             descriptor_from_manifest(
@@ -950,14 +953,14 @@ mod tests {
         let mut expected_runs = 0;
         let ran = std::cell::Cell::new(0);
         let mut index = 0;
-        let items = Capability::ALL
+        let items = ALL_CAPABILITIES
             .iter()
             .copied()
             .flat_map(|kind| families.into_iter().map(move |family| (kind, family)))
             .map(|(kind, family)| {
                 let request_index = RequestIndex::new(index);
                 index += 1;
-                if kind.applies_to_declaration(family) {
+                if capability_applies_to_declaration(kind, family) {
                     expected_runs += 1;
                 }
                 AnalyzeItem::new(
@@ -1008,8 +1011,10 @@ mod tests {
                 panic!("inapplicable pair has its typed family diagnostic");
             };
             assert_eq!(*request_index, record.request_index);
-            assert!(!capability
-                .applies_to_declaration(family.expect("this matrix row has a known family")));
+            assert!(!capability_applies_to_declaration(
+                *capability,
+                family.expect("this matrix row has a known family")
+            ));
             assert_eq!(code.cause(), "inapplicable-kind");
         }
     }
@@ -1304,7 +1309,7 @@ mod tests {
     fn an_unresolved_claim_family_is_inapplicable_for_every_kind() {
         let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = output_admission(output_limits);
-        for kind in Capability::ALL.iter().copied() {
+        for kind in ALL_CAPABILITIES.iter().copied() {
             let record = analyze_items(
                 &Engines::default(),
                 vec![AnalyzeItem::unadapted(RequestIndex::new(7), kind, None)],
@@ -1390,7 +1395,7 @@ mod tests {
             .advertises()
             .any(|(kind, _)| kind == Capability::OperationContract));
         let mut kinds: Vec<_> = protocol.advertises().map(|(kind, _)| kind).collect();
-        kinds.sort_by_key(|kind| kind.to_wire());
+        kinds.sort_by_key(|kind| capability_wire(*kind));
         assert_eq!(
             kinds,
             [

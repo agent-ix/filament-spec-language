@@ -55,7 +55,7 @@ fn an_unreachable_asymmetric_disjunct_keeps_truth_but_changes_proof_reduction() 
     for vault in [Vault::Secure, Vault::Leaky] {
         let plain = World::new(vault, false, &STARTS, &asymmetric);
         let symmetric = World::new(vault, false, &STARTS, &non_interference(EQUAL_INPUTS));
-        assert!(plain.extra.clause.copy_group().classes.is_empty());
+        assert!(plain.extra.clause.copy_group().classes().is_empty());
         let unreduced = run(&plain);
         let reduced = run(&symmetric);
         match vault {
@@ -789,7 +789,7 @@ fn a_swap_symmetric_body_with_a_nested_disjunction_is_decided() {
              always holds(v.l @ a = v.l @ b) }}"
         ),
     );
-    assert!(!held.extra.clause.copy_group().classes.is_empty());
+    assert!(!held.extra.clause.copy_group().classes().is_empty());
     assert!(
         matches!(run(&held), HyperOutcome::HoldsReduced { .. }),
         "the pair agrees"

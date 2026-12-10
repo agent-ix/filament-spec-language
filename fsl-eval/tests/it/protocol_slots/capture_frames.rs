@@ -135,7 +135,7 @@ fn completed(output: ProtocolSlotEvaluation) -> Value {
 fn a_protocol_capture_frame_is_the_roots_and_the_captures_before_it() {
     let package = captures_package();
     let keys = package.graph().protocol_node_keys("P").expect("P exists");
-    let clause = keys.clause.clone().expect("P has a clause");
+    let clause = keys.clause().cloned().expect("P has a clause");
     // `three` is a `let`, `any_positive` a query, `positives` an aggregate and
     // `after_all` reads `three` alone.
     for (index, expected) in [2, 3, 4, 5].into_iter().enumerate() {
@@ -155,7 +155,7 @@ fn a_protocol_capture_frame_is_the_roots_and_the_captures_before_it() {
 fn a_let_protocol_capture_evaluates_and_a_later_capture_reads_the_supplied_value() {
     let package = captures_package();
     let keys = package.graph().protocol_node_keys("P").expect("P exists");
-    let clause = keys.clause.clone().expect("P has a clause");
+    let clause = keys.clause().cloned().expect("P has a clause");
     let slot = |index| ProtocolSlot {
         node: clause.clone(),
         member: "captures".to_owned(),
@@ -176,11 +176,11 @@ fn a_let_protocol_capture_evaluates_and_a_later_capture_reads_the_supplied_value
     );
     assert!(matches!(&three, Value::Integer(value) if *value == 3_i64.into()));
     let three_binder = keys
-        .binders
+        .binders()
         .iter()
-        .find(|binder| binder.name == "three")
+        .find(|binder| binder.name() == "three")
         .expect("the protocol emits the capture binder")
-        .node
+        .node()
         .clone();
     for (supplied, expected) in [(3_i64, true), (4, false)] {
         let after = completed(
@@ -215,7 +215,7 @@ fn a_let_protocol_capture_evaluates_and_a_later_capture_reads_the_supplied_value
 fn a_compensation_capture_frame_ends_before_its_own_binder() {
     let package = captures_package();
     let keys = package.graph().protocol_node_keys("P").expect("P exists");
-    let refund = keys.compensations[&0].clone();
+    let refund = keys.compensations()[&0].clone();
     for (index, expected) in [7, 8, 9].into_iter().enumerate() {
         assert_eq!(
             frame_len(&package, &refund, "registration_captures", index),
@@ -240,13 +240,13 @@ fn a_compensation_capture_frame_ends_before_its_own_binder() {
 fn let_compensation_captures_evaluate_over_their_supplied_binders() {
     let package = captures_package();
     let keys = package.graph().protocol_node_keys("P").expect("P exists");
-    let refund = keys.compensations[&0].clone();
+    let refund = keys.compensations()[&0].clone();
     let binder = |name: &str| {
-        keys.binders
+        keys.binders()
             .iter()
-            .find(|binder| binder.name == name)
+            .find(|binder| binder.name() == name)
             .unwrap_or_else(|| panic!("the protocol emits binder {name}"))
-            .node
+            .node()
             .clone()
     };
     let run = |member: &str, index: usize, name: &str, amount: i64| {

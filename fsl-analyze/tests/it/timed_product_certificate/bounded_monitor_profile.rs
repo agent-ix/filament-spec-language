@@ -189,16 +189,11 @@ fn timed_eventually_zero_delay_cycle_has_a_finite_repeated_key() {
         timed_world::DENSE,
     );
     let world = timed_world::world(&package_document, super::PROFILES, &body);
-    let checked_claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("ZeroCycle")
-        .expect("the bounded timed claim checks");
+    let checked_claim = crate::claims::claim_ref(world.package.graph(), "ZeroCycle");
     assert!(matches!(
-        &checked_claim.form,
-        fsl_semantics::check::ProbForm::Probability {
-            event: fsl_semantics::check::Event::Formula {
+        &checked_claim.form(),
+        filament_checked::model::probabilistic::ProbForm::Probability {
+            event: filament_checked::model::probabilistic::Event::Formula {
                 timed_horizon: Some(_),
                 ..
             },
@@ -295,7 +290,7 @@ fn timed_eventually_zero_delay_cycle_has_a_finite_repeated_key() {
     );
     let exact = fsl_analyze::exact_probabilistic::decide_bounded_event(
         &product,
-        &fsl_semantics::check::Bound::AtMost(ratio(1, 2)),
+        &filament_checked::model::probabilistic::Bound::AtMost(ratio(1, 2)),
         &ExactProbLimits::default(),
         &Cancel::new(),
     )
@@ -1032,7 +1027,7 @@ fn the_public_builder_gives_a_nested_window_its_pointwise_value() {
         };
         let decided = decide_bounded_event(
             &product,
-            &fsl_semantics::check::Bound::AtLeast(ratio(99, 100)),
+            &filament_checked::model::probabilistic::Bound::AtLeast(ratio(99, 100)),
             &ExactProbLimits::default(),
             &Cancel::new(),
         );
@@ -1544,17 +1539,12 @@ fn horizon_110_world(fall_ms: u64) -> World {
 #[test]
 fn nested_timed_window_checks_with_horizon_110() {
     let world = horizon_110_world(11);
-    let checked = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Holds")
-        .expect("the nested claim checks");
+    let checked = crate::claims::claim_ref(world.package.graph(), "Holds");
     assert!(
         matches!(
-            &checked.form,
-            fsl_semantics::check::ProbForm::Probability {
-                event: fsl_semantics::check::Event::Formula {
+            &checked.form(),
+            filament_checked::model::probabilistic::ProbForm::Probability {
+                event: filament_checked::model::probabilistic::Event::Formula {
                     timed_horizon: Some(horizon),
                     ..
                 },
@@ -1562,7 +1552,7 @@ fn nested_timed_window_checks_with_horizon_110() {
             } if *horizon == ratio(110, 1)
         ),
         "the nested claim's time horizon is 110 ms: {:#?}",
-        checked.form
+        checked.form()
     );
 }
 

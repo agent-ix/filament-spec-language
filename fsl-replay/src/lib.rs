@@ -195,6 +195,7 @@ mod proof_result;
 pub mod protocol_analysis;
 pub mod refinement;
 pub use refinement::data as refinement_data;
+pub use refinement::ClaimRef;
 mod refinement_query;
 mod request;
 mod result;
@@ -311,8 +312,7 @@ pub use certificate::closed_form::outcome::{
 pub use certificate::closed_form::recompute::{recompute, ClosedFormCheck, ClosedFormDisagreement};
 pub use certificate::closed_form::settle::settle;
 pub use certificate::closed_form::task_set::{
-    Arrival, Criticality, ScheduleClaim, ScheduleSubject, SchedulingPolicy, Task, TaskSet,
-    TaskSetRefusal, TimeMember, Wcet,
+    ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject, TaskSet, TaskSetRefusal, TimeMember,
 };
 pub use certificate::closure::{
     check_closure, check_components, check_components_over_stutter_closure, check_protocol_closure,
@@ -487,7 +487,7 @@ pub mod replay {
     };
 }
 pub use model_check::identity::{
-    node_occurrence, ClauseIdentity, ClauseRootRefusal, HyperIdentity, StateGraphIdentity,
+    node_occurrence, ClauseIdentity, ClauseRootRefusal, ClauseHyperIdentity, StateGraphIdentity,
 };
 pub use model_check::item::{
     CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,
@@ -600,7 +600,7 @@ pub use refinement::{
     ProtocolPathNode, ProtocolPathRef, ProtocolRelationError, ProtocolStateRelation, ProtocolStep,
     ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal, ProtocolTrace, RefinementFailure,
     RefinementOutcome, RefinementPosition, RefinementRead, RefinementReplayRequest,
-    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld,
+    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld, SourceRefinement,
     RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, StateIndex, StepArgument,
     StepMapping, StepRejection, StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken,
     TerminalSuccessDirection, Undetermined, UnsteppedConstruct,

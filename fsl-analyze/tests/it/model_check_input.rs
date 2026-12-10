@@ -337,7 +337,7 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
             .system()
             .input()
             .types
-            .attributes(timed.model().clocks()[0].owner())
+            .attributes(timed.model().clocks()[0].owner().clone())
             .expect("the timed object's complete data declaration")
             .iter()
             .map(|attribute| attribute.field().clone())
@@ -624,7 +624,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         })
         .collect::<Vec<_>>();
     let certificate =
-        |claim: &fsl_semantics::check::CheckedStateGraphClaim| fsl_replay::ZoneCertificate {
+        |claim: &filament_checked::model::state_graph::CheckedStateGraphClaim| fsl_replay::ZoneCertificate {
             obligation: ItemObligation {
                 subject: (),
                 kind: ObligationKind::StateGraphAuthored(
@@ -648,7 +648,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
             refinement: None,
             task_product: None,
         };
-    let replay = |claim: &fsl_semantics::check::CheckedStateGraphClaim,
+    let replay = |claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
                   certificate,
                   bytes: Option<u64>| {
         let occurrence = claim.occurrence().expect("occurrence").clone();
@@ -726,7 +726,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         .expect("Reach");
     let valid = certificate(reach);
     let over = system
-        .bound_reference(reach.over().expect("over").object.clone(), &instance)
+        .bound_reference(reach.over().expect("over").object().clone(), &instance)
         .expect("bound c");
     assert!(matches!(
         fsl_replay::check_zone_certificate(
@@ -747,6 +747,64 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         )
         .expect("valid certificate checked"),
         fsl_replay::ZoneCertificateVerdict::Accepted
+    ));
+    // The package route has no checked source graph: its claim record holds
+    // no declaration span, and the checker identifies it by the admitted
+    // package's form alone.
+    let package_request = fsl_eval::simulation::model::ModelSimulationRequest {
+        input: input.input(),
+        ..request.clone()
+    };
+    // The package route names a timed model by the alias its own table holds.
+    let package_model = package_request
+        .input
+        .time_sources
+        .first()
+        .expect("the package's time source")
+        .model
+        .clone();
+    let package_check = |claim: &filament_checked::model::state_graph::CheckedStateGraphClaim| {
+        let subject = fsl_replay::checked_subject(&package_request, Vec::new())
+            .expect("the package subject names its owner");
+        assert!(matches!(
+            subject.package,
+            fsl_replay::SubjectPackage::Package(_)
+        ));
+        fsl_replay::check_zone_certificate(
+            fsl_replay::ZoneCertificateRequest {
+                subject,
+                model: &package_model,
+                max_clocks: DEFAULT_MAX_CLOCKS,
+                item: fsl_replay::CertifiedItem::StateGraph {
+                    claim,
+                    over: Some(&over),
+                },
+            },
+            &valid.obligation,
+            &valid,
+            fsl_replay::CertificateCheckLimits::default(),
+            &Cancel::new(),
+        )
+    };
+    let rebuilt = input
+        .state_graph_claim(reach.occurrence().expect("occurrence"), 1000)
+        .expect("the package route rebuilds Reach");
+    let checked = package_check(&rebuilt);
+    assert!(
+        matches!(checked, Ok(fsl_replay::ZoneCertificateVerdict::Accepted)),
+        "{checked:?}"
+    );
+    let other = world
+        .package
+        .graph()
+        .state_graph_claim("Never")
+        .expect("Never");
+    let other = input
+        .state_graph_claim(other.occurrence().expect("occurrence"), 1000)
+        .expect("the package route rebuilds Never");
+    assert!(matches!(
+        package_check(&other),
+        Err(fsl_replay::ZoneCertificateRefusal::IdentityMismatch { .. })
     ));
     let fsl_replay::ReplayResult::ModelGraph(actual) =
         replay(reach, valid.clone(), None).expect("intact coverage admits")
@@ -1172,7 +1230,7 @@ fn a_package_route_system_steps_the_operations_of_its_domain_packages() {
     );
     assert_ne!(
         *package.graph().scope().operations(),
-        fsl_semantics::model::operation::OperationTable::default(),
+        filament_checked::model::operation::OperationTable::default(),
         "the Counter declares operations"
     );
     let mut request = source.simulation.clone();
@@ -2034,7 +2092,7 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
             },
             fsl_replay::ReplayLimits::default(),
         );
-        (claim.span(), replayed)
+        (crate::fixture_ids::state_graph_span(world.package.graph(), claim), replayed)
     };
     for (name, rule) in [
         ("Back", NotDigitisableRule::AlwaysPossible),

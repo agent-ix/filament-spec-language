@@ -166,10 +166,10 @@ fn origin_prefix(
     };
     let checked_protocol = checked.graph().protocol(protocol)?;
     subject.roles = checked_protocol
-        .roles
+        .roles()
         .iter()
         .map(|role| fsl_eval::model_subject::RoleBinding {
-            role: role.name.clone(),
+            role: role.name().to_owned(),
             model: crate::litmus::PACKAGE.to_owned(),
         })
         .collect();

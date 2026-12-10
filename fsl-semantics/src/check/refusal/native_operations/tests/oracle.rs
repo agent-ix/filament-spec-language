@@ -704,7 +704,7 @@ pub enum TemporalCause {
     },
     ClockRoleSpellsTick {
         role: String,
-        profile: crate::check::profile::TemporalProfile,
+        profile: filament_checked::model::temporal::TemporalProfile,
         span: Span,
     },
     TimedTraceSubject {
@@ -717,7 +717,7 @@ pub enum TemporalCause {
         fault: ClockSelectionFault,
         clock: String,
         declaration: String,
-        profile: crate::check::TemporalProfile,
+        profile: filament_checked::model::temporal::TemporalProfile,
         span: Span,
     },
     InvalidTaskSet {

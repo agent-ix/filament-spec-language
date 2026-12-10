@@ -1,21 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Projection through the admitted package formula constructor.
 use super::*;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedTemporalFormula;
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::{bound::TimedInterval, provenance::OccurrenceKey};
-use fsl_semantics::check::{
-    CheckedInterval, CheckedPredicate, CheckedTemporalFormula, PackageFormulaNode, UnaryTemporal,
-};
+use fsl_semantics::check::PackageFormulaNode;
 use ix_trace_rs::trace;
 
 // Retained parent body; only its name and recursive call are renamed.
 fn prior_window_written<'a>(
-    formula: &'a fsl_semantics::check::CheckedTemporalFormula,
+    formula: &'a filament_checked::model::probabilistic::CheckedTemporalFormula,
     index: usize,
     base: u64,
-    predicates: &mut Vec<&'a fsl_semantics::check::CheckedPredicate>,
+    predicates: &mut Vec<&'a filament_checked::model::probabilistic::CheckedPredicate>,
 ) -> Option<residual::Written> {
-    use fsl_semantics::check::{BinaryTemporal, CheckedInterval, FormulaNode, UnaryTemporal};
+    use filament_checked::model::temporal::BinaryTemporal;
+    use filament_checked::model::temporal::CheckedInterval;
+    use filament_checked::model::temporal::FormulaNode;
+    use filament_checked::model::temporal::UnaryTemporal;
     use residual::{Span, Written};
     let span = |interval: &filament_semantic_value::bound::TimedInterval| {
         Some(Span {
@@ -25,10 +30,10 @@ fn prior_window_written<'a>(
             to_included: interval.upper_closed(),
         })
     };
-    let sub = |at: fsl_semantics::check::FormulaNodeId,
-               predicates: &mut Vec<&'a fsl_semantics::check::CheckedPredicate>| {
-        prior_window_written(formula, at.index(), base, predicates).map(Box::new)
-    };
+    let sub = |at: filament_checked::model::temporal::FormulaNodeId,
+               predicates: &mut Vec<
+        &'a filament_checked::model::probabilistic::CheckedPredicate,
+    >| { prior_window_written(formula, at.index(), base, predicates).map(Box::new) };
     Some(match formula.formula().nodes().get(index)? {
         FormulaNode::Constant(value) => Written::Truth(*value),
         FormulaNode::Holds { .. } => {
@@ -117,7 +122,7 @@ fn checked(nodes: &[PackageFormulaNode]) -> CheckedTemporalFormula {
         .map(|(index, _)| {
             (
                 index,
-                CheckedPredicate::of_package(
+                fsl_semantics::check::package_probabilistic_predicate(
                     owner.clone(),
                     crate::fixture_node(index as u8),
                     index,
@@ -125,7 +130,7 @@ fn checked(nodes: &[PackageFormulaNode]) -> CheckedTemporalFormula {
             )
         })
         .collect();
-    CheckedTemporalFormula::of_package_form(&owner, nodes, predicates)
+    fsl_semantics::check::package_temporal_formula(&owner, nodes, predicates)
         .unwrap()
         .0
 }
@@ -133,7 +138,7 @@ fn checked(nodes: &[PackageFormulaNode]) -> CheckedTemporalFormula {
 #[trace("FR-204-AC-21")]
 #[test]
 fn window_written_preserves_checked_predicate_order_and_option_failures() {
-    use fsl_semantics::check::BinaryTemporal;
+    use filament_checked::model::temporal::BinaryTemporal;
     let fixtures = [
         vec![PackageFormulaNode::And(1, 2), holds(), holds()],
         vec![PackageFormulaNode::Or(1, 2), holds(), holds()],
@@ -259,7 +264,8 @@ fn window_written_reads_a_valid_deep_checked_arena() {
             }
             nodes.push(PackageFormulaNode::Constant(true));
             let (formula, step_horizon) =
-                CheckedTemporalFormula::of_package_form(&owner(), &nodes, BTreeMap::new()).unwrap();
+                fsl_semantics::check::package_temporal_formula(&owner(), &nodes, BTreeMap::new())
+                    .unwrap();
             assert_eq!(step_horizon, 0);
             let mut predicates = vec![];
             let written = window_written(&formula, 0, 1, &mut predicates).unwrap();

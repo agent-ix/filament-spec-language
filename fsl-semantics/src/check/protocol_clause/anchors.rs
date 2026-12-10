@@ -9,8 +9,8 @@ use filament_semantic_value::protocol::ProtocolNodeKind;
 use fsl_forms::{AnchorSite, ProtocolDeclarationForm};
 use fsl_foundation::Span;
 
-use super::ProtocolNodeId;
 use crate::check::refusal::ProtocolAnchorCause;
+use filament_checked::model::protocol::ProtocolNodeId;
 
 /// A declaration scope, keyed the way FR-113 resolves a segment: the
 /// enclosing named controls' spelled names, outermost first.
@@ -128,7 +128,7 @@ pub(super) fn resolve(
             }
         }
     }
-    Ok(ProtocolNodeId(target_index))
+    Ok(ProtocolNodeId::new(target_index))
 }
 
 fn ambiguous(
@@ -154,7 +154,7 @@ pub(super) fn check_kind(
     anchor: &fsl_forms::ScopedAnchorForm,
     target: ProtocolNodeId,
 ) -> Option<ProtocolAnchorCause> {
-    let declaration = &protocol.declarations[target.0];
+    let declaration = &protocol.declarations[target.index()];
     let (site, admitted) = admitted_kinds(anchor.site);
     if !admitted.contains(&declaration.kind) {
         return Some(ProtocolAnchorCause::WrongKind {

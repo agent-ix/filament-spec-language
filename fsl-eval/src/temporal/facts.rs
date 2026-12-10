@@ -18,6 +18,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::AggregateKind;
 use filament_checked::model::temporal::{
     Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNode, FormulaNodeId,
     TemporalProfile,
@@ -33,7 +34,7 @@ use fsl_package::{
 use super::evidence::ClauseWork;
 use super::evidence::{shape, NodeReach, NodeShape, ReachFault};
 use super::plan::{Base, Node, Plan, Scan, Window};
-use super::window::{AggregateAtom, AggregateKind, AggregateTerm, PastWindow};
+use super::window::{AggregateAtom, AggregateTerm, PastWindow};
 
 /// The facts of one clause the evaluator reads (FR-532).
 #[derive(Clone, Debug, Eq, PartialEq)]

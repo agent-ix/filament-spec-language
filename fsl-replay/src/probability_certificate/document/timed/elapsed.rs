@@ -20,23 +20,23 @@ pub(super) use elapsed_region::replay_subsystem;
 pub(super) struct Query<'a> {
     pub(super) q: Rational,
     pub(super) bound: Bound,
-    pub(super) from: &'a fsl_semantics::check::CheckedPredicate,
-    pub(super) until: &'a fsl_semantics::check::CheckedPredicate,
+    pub(super) from: &'a filament_checked::model::probabilistic::CheckedPredicate,
+    pub(super) until: &'a filament_checked::model::probabilistic::CheckedPredicate,
     pub(super) within: Rational,
 }
 
 pub(super) fn query(claim: &CheckedProbabilisticClaim) -> Option<Query<'_>> {
-    let fsl_semantics::check::ProbForm::Quantile {
+    let filament_checked::model::probabilistic::ProbForm::Quantile {
         q,
         measure:
-            fsl_semantics::check::BoundedMeasure::Elapsed {
+            filament_checked::model::probabilistic::BoundedMeasure::Elapsed {
                 from,
                 until,
                 within,
                 ..
             },
         threshold,
-    } = &claim.form
+    } = &claim.form()
     else {
         return None;
     };
@@ -127,8 +127,8 @@ pub(super) fn check(
         Bound::AtLeast(_) => (true, TimedProbabilityRoute::Region),
     };
     let workload = matches!(
-        claim.scheduler,
-        fsl_semantics::check::ProbScheduler::Workload(_)
+        claim.scheduler(),
+        filament_checked::model::probabilistic::ProbScheduler::Workload(_)
     );
     let optimization = if workload {
         ProbabilityObjective::Workload
@@ -137,7 +137,7 @@ pub(super) fn check(
     } else {
         ProbabilityObjective::Minimum
     };
-    if route != expected_route || !claim.fairness.is_empty() {
+    if route != expected_route || !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if document.optimization != optimization
@@ -256,11 +256,13 @@ pub(super) fn check_event(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    use fsl_semantics::check::{Event, ProbForm, ProbScheduler};
+    use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
     let ProbForm::Probability {
         bound,
         event: Event::Compare { .. },
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
@@ -268,13 +270,13 @@ pub(super) fn check_event(
         Bound::AtLeast(_) => ProbabilityObjective::Minimum,
         Bound::AtMost(_) => ProbabilityObjective::Maximum,
     };
-    let optimization_admitted = if matches!(claim.scheduler, ProbScheduler::Workload(_)) {
+    let optimization_admitted = if matches!(claim.scheduler(), ProbScheduler::Workload(_)) {
         super::workload_objective(document.optimization)
     } else {
         document.optimization == expected
     };
     if route != TimedProbabilityRoute::Digital
-        || !claim.fairness.is_empty()
+        || !claim.fairness().is_empty()
         || !optimization_admitted
         || !document.ranking.is_empty()
         || document.cyclic_dtmc
@@ -392,8 +394,8 @@ fn enumerate(
         from: query.from,
         until: query.until,
         q: if matches!(
-            claim.scheduler,
-            fsl_semantics::check::ProbScheduler::Workload(_)
+            claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         ) {
             zero()
         } else {
@@ -492,10 +494,10 @@ pub(super) fn replay(
         _ => unsupported(),
     };
     let at_least = matches!(query.bound, Bound::AtLeast(_));
-    if !claim.fairness.is_empty() {
+    if !claim.fairness().is_empty() {
         return Err(unsupported());
     }
-    let timed = TimedSystem::for_subject(system, &claim.subject).map_err(|_| unsupported())?;
+    let timed = TimedSystem::for_subject(system, &claim.subject()).map_err(|_| unsupported())?;
     let route = super::admission::certificate_route(
         system,
         &timed,
@@ -507,7 +509,7 @@ pub(super) fn replay(
     if symbolic_eligible(system, &timed, claim) {
         return elapsed_region::replay_paths(system, &timed, claim, witness, limits, cancel, work);
     }
-    if !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every) {
+    if !matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every) {
         return Err(unsupported());
     }
     if route == TimedProbabilityRoute::Region {

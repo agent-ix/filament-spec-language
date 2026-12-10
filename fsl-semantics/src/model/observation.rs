@@ -6,7 +6,7 @@
 //!
 //! # Design note: re-deriving the domain package's effective view
 //!
-//! `CheckedGraph` resolves a state clause's context and operation
+//! `SourceCheckedGraph` resolves a state clause's context and operation
 //! frame only as opaque [`EffectiveId`]s (ADR-013 O-05): the raw producer
 //! identity strings, population declarations and operation effect frames
 //! that admission needs to validate a document against are not retained on
@@ -14,7 +14,7 @@
 //! consumed by `Lowering` and discarded). This module (which the model ->
 //! check import edge must stay empty, FR-074-AC-3, so it never names that
 //! type directly) re-admits and re-normalizes each of the caller's own
-//! `CheckedGraph::model_selections()`'s domain packages, passed in
+//! `SourceCheckedGraph::model_selections()`'s domain packages, passed in
 //! as [`ClauseFacts`] and `&[DomainPackageRef]`, through the same
 //! [`crate::model::intake`]/[`crate::model::normalize`]
 //! pipeline `crate::model::intake::admit_unit` already runs at compile time
@@ -41,22 +41,23 @@ use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 
 use crate::model::accounting::ModelNormalizationLimits;
-use crate::model::domain_package::{DomainPackage, OperationEffect};
+use crate::model::domain_package::DomainPackage;
 use crate::model::intake::{admit_selections, read_domain_package, ModelPackageInput};
 use crate::model::intake::{
     normalize_model_with_provenance, NormalizedModel, NormalizedModelProvenance, UnitIntakeCause,
 };
 use crate::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use crate::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
-use crate::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
+use filament_checked::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
 use filament_semantic_value::declaration::TypeEnvironment;
 
 // ---------------------------------------------------------------------------
 // Clause facts (the model -> check edge must stay empty, FR-074-AC-3): the
 // plain model-level facts a caller reads off its own `check::
-// CheckedStateClause`/`CheckedGraph` and passes in here, so this
+// CheckedStateClause`/`SourceCheckedGraph` and passes in here, so this
 // module depends on no `check` type. `fsl-replay/src/spine/clause.rs`
 // builds these from the checked package it already holds.
 // ---------------------------------------------------------------------------
@@ -74,7 +75,7 @@ pub struct OperationFacts {
 /// The facts [`admit_observations`] needs about the selected state clause
 /// (FR-104's own `check::CheckedStateClause`, read by the caller before
 /// this call: `fsl-replay/src/spine/clause.rs` builds this from
-/// `CheckedGraph::state_clause`).
+/// `SourceCheckedGraph::state_clause`).
 pub struct ClauseFacts {
     /// The clause's own minted node identity (FR-107's own lookup key).
     pub identity: filament_exact::NodeKey,
@@ -94,7 +95,7 @@ pub struct ClauseFacts {
     /// declaration identity, each with the observation it reads them at:
     /// FR-106 requires each complete in that observation's snapshot.
     /// `check::CheckedStateClause::named_reads` gives them.
-    pub named_populations: Vec<(String, crate::model::clause_observation::Observation)>,
+    pub named_populations: Vec<(String, filament_checked::model::observation::Observation)>,
 }
 
 // ---------------------------------------------------------------------------
@@ -2154,7 +2155,7 @@ impl ModelView {
 pub struct ModelSelections<'a> {
     selections: &'a [DomainPackageRef],
     sources: &'a [DomainPackage],
-    clock_models: &'a [crate::check::TimedModel],
+    clock_models: &'a [filament_checked::model::timed::CheckedTimedModel],
     clock_declarations: Option<&'a super::clock_reference::normalization::ClockDeclarationTable>,
 }
 
@@ -2180,7 +2181,7 @@ impl<'a> ModelSelections<'a> {
     /// Supply the checked graph's run-local clock-place templates for
     /// observing internally generated typed Clock-reference data.
     #[must_use]
-    pub fn with_clock_places(mut self, models: &'a [crate::check::TimedModel]) -> Self {
+    pub fn with_clock_places(mut self, models: &'a [filament_checked::model::timed::CheckedTimedModel]) -> Self {
         self.clock_models = models;
         self
     }
@@ -2221,7 +2222,7 @@ impl<'a, const N: usize> From<&'a [DomainPackageRef; N]> for ModelSelections<'a>
 }
 
 /// Re-admit and re-normalize every domain package `model_selections`
-/// names (the caller's own `CheckedGraph::model_inputs()`), against the
+/// names (the caller's own `SourceCheckedGraph::model_inputs()`), against the
 /// same package input a caller's `compile` already used; a source package
 /// has no document and normalizes from its records. See the module doc's
 /// design note.
@@ -3465,8 +3466,8 @@ struct NamedReads {
 }
 
 impl NamedReads {
-    fn of(named: &[(String, crate::model::clause_observation::Observation)]) -> Self {
-        use crate::model::clause_observation::Observation as Read;
+    fn of(named: &[(String, filament_checked::model::observation::Observation)]) -> Self {
+        use filament_checked::model::observation::Observation as Read;
         let mut reads = Self::default();
         for (population, observation) in named {
             match observation {
@@ -4719,7 +4720,7 @@ fn admit_operation(
 
 /// FR-115: the selected operation a `Frame` run admits its invocation
 /// against, read by the caller off its own checked graph
-/// (`CheckedGraph::operation_frame`), as [`ClauseFacts`] is.
+/// (`SourceCheckedGraph::operation_frame`), as [`ClauseFacts`] is.
 pub struct FrameFacts {
     /// The context object type `T` of `M::T::op`.
     pub context: EffectiveId,

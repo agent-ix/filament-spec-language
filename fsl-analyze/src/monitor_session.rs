@@ -10,9 +10,12 @@
 //! cite it, so `retained_positions` and `retained_identities` bound the
 //! session's memory. A settled clause's state is dropped.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure};
@@ -32,7 +35,7 @@ use fsl_replay::spine::{
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
     TraceBinding, TraceInput,
 };
-use fsl_semantics::check::{FormulaNode, TemporalClauseNode, TemporalProfile};
+
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_record_sample, document_reference, AdmissionFailure,
@@ -564,7 +567,7 @@ impl<'a> MonitorSession<'a> {
         Ok(session)
     }
 
-    fn node_in(package: &'a CheckedPackage, name: &str) -> Option<&'a TemporalClauseNode> {
+    fn node_in(package: &'a CheckedPackage, name: &str) -> Option<&'a CheckedTemporalClauseNode> {
         package
             .graph()
             .temporal_clauses()
@@ -572,7 +575,7 @@ impl<'a> MonitorSession<'a> {
             .find(|node| node.clause().name() == name)
     }
 
-    fn node(&self, name: &str) -> Result<&'a TemporalClauseNode, Failure> {
+    fn node(&self, name: &str) -> Result<&'a CheckedTemporalClauseNode, Failure> {
         Self::node_in(self.package, name).ok_or_else(|| state_fault("session-clause-is-declared"))
     }
 
@@ -585,7 +588,7 @@ impl<'a> MonitorSession<'a> {
     ) -> Failure {
         let graph = self.package.graph();
         let locus = Self::node_in(self.package, &self.request.clauses[0].name)
-            .and_then(|node| graph.occurrence(node.identity(), node.claim()))
+            .and_then(|node| graph.occurrence(node.identity().clone(), node.claim()))
             .and_then(|location| graph.region(location));
         StageFailure::Refused(MonitorRefusal::Trace(Box::new(
             fsl_replay::spine::TraceRefusal {
@@ -1116,7 +1119,7 @@ impl<'a> MonitorSession<'a> {
                             .ok_or_else(|| state_fault("progress-has-clause"))?;
                         let binding = LedgerBinding {
                             package: source.identity().identity.clone(),
-                            clause: node.identity(),
+                            clause: node.identity().clone(),
                             occurrence: node.claim().ordinal(),
                             clock: node.clause().clock().to_owned(),
                             profile: node.clause().profile().identity().to_owned(),
@@ -1300,7 +1303,7 @@ impl<'a> MonitorSession<'a> {
             };
             let binding = LedgerBinding {
                 package: source.identity().identity.clone(),
-                clause: node.identity(),
+                clause: node.identity().clone(),
                 occurrence: node.claim().ordinal(),
                 clock: node.clause().clock().to_owned(),
                 profile: node.clause().profile().identity().to_owned(),
@@ -1878,7 +1881,7 @@ impl<'a> MonitorSession<'a> {
                 let source = session.request.sources.first().ok_or_else(state_mismatch)?;
                 let binding = LedgerBinding {
                     package: source.identity().identity.clone(),
-                    clause: node.identity(),
+                    clause: node.identity().clone(),
                     occurrence: node.claim().ordinal(),
                     clock: node.clause().clock().to_owned(),
                     profile: node.clause().profile().identity().to_owned(),

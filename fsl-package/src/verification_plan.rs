@@ -8,7 +8,7 @@ use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use serde::{Deserialize, Serialize};
 
 use crate::{CheckedPackage, EmitRefusal};
-use fsl_semantics::check::CheckedProbabilisticClaim;
+use fsl_semantics::check::claim_reads_clock;
 use ix_trace_rs::implements;
 
 mod native;
@@ -403,8 +403,10 @@ pub fn emit_verification_plans(
         .any(|step| {
             graph
                 .probabilistic_model()
-                .claim(&step.claim.name)
-                .is_some_and(CheckedProbabilisticClaim::reads_clock)
+                .claims()
+                .iter()
+                .find(|claim| claim.name() == step.claim.name)
+                .is_some_and(claim_reads_clock)
         })
     {
         return Err(clock_claim_unnamed());
@@ -533,7 +535,7 @@ fn claim_site(
 }
 
 fn claim_site_in_graph(
-    graph: &fsl_semantics::check::FslCheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     name: &str,
 ) -> Option<(filament_exact::NodeKey, filament_exact::Origin)> {
     let split = |key: &filament_semantic_value::provenance::OccurrenceKey| {
@@ -544,10 +546,10 @@ fn claim_site_in_graph(
         .iter()
         .find(|clause| clause.clause().name() == name)
     {
-        return Some((clause.identity(), clause.claim().clone()));
+        return Some((clause.identity().clone(), clause.claim().clone()));
     }
     if let Some(clause) = graph.state_clause(name) {
-        return Some((clause.identity(), clause.claim().clone()));
+        return Some((clause.identity().clone(), clause.claim().clone()));
     }
     if let Some(site) = graph
         .hybrid_claim_sites()
@@ -559,7 +561,7 @@ fn claim_site_in_graph(
     if let Some(callable) = graph.callable(name) {
         return graph
             .occurrences()
-            .find(|(node, _, _)| *node == callable.identity)
+            .find(|(node, _, _)| node == callable.identity())
             .map(|(node, origin, _)| (node, origin));
     }
     graph
@@ -572,22 +574,24 @@ fn claim_site_in_graph(
                 .hyper_clauses()
                 .iter()
                 .find(|clause| clause.name() == name)
-                .and_then(|clause| clause.assembled_occurrence())
+                .and_then(|clause| clause.occurrence())
         })
         .or_else(|| {
             graph
                 .refinements()
                 .iter()
-                .find(|refinement| refinement.name() == name)
-                .and_then(|refinement| refinement.requirement_occurrence())
+                .zip(graph.refinement_facts())
+                .find(|(refinement, _)| refinement.name() == name)
+                .and_then(|(_, facts)| facts.requirement_occurrence())
         })
         .or_else(|| {
             graph
                 .probabilistic_model()
                 .claims()
                 .iter()
-                .find(|claim| claim.name == name)
-                .and_then(|claim| claim.occurrence())
+                .zip(graph.probabilistic_facts().claims())
+                .find(|(claim, _)| claim.name() == name)
+                .and_then(|(_, facts)| facts.occurrence())
         })
         .map(split)
 }

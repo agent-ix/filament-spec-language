@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native ranged records with the exact current correlated binder frame.
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use fsl_foundation::budget::{DiagnosticContextUnavailable, DiagnosticStop};
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
-use fsl_semantics::source::ProtocolNodeId;
 
 use super::bindings::Binding;
 use super::driver::{self, Configuration, Produced, Production, ThreadIndex};

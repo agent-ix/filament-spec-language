@@ -27,7 +27,7 @@ use fsl_foundation::source_map::SourceMap;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::{CheckCause, FslCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use super::{CheckCause, SourceCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -294,7 +294,7 @@ pub struct DeclarationRegions {
     /// Each protocol's own attempts' declared name spans,
     /// index-aligned with the package's own `protocols`/`protocol_attempts`.
     /// `pub(super)`: `check::mod`'s own pipeline copies it onto the final
-    /// `FslCheckedGraph`, which needs the same table `Self::region` reads.
+    /// `SourceCheckedGraph`, which needs the same table `Self::region` reads.
     pub(super) attempt_spans: Vec<Vec<Option<Span>>>,
 }
 
@@ -580,7 +580,7 @@ impl PackageDeclarations {
     }
 }
 
-impl FslCheckedGraph {
+impl SourceCheckedGraph {
     /// Original source authenticated by this primary body's native embedding.
     /// This does not add another declared source unit or infer ownership from
     /// any caller-supplied emitted region.
@@ -605,7 +605,7 @@ impl FslCheckedGraph {
     /// from the refinement's normalized body.
     pub fn refinement_declaration_region(
         &self,
-        refinement: &super::CheckedRefinement,
+        refinement: &super::source_facts::RefinementFacts,
     ) -> Option<SourceRegion> {
         region(
             &self.source,
@@ -627,7 +627,7 @@ impl FslCheckedGraph {
     /// position among the authored rows, FSpec FR-375-AC-22).
     pub fn refinement_step_region(
         &self,
-        refinement: &super::CheckedRefinement,
+        refinement: &super::source_facts::RefinementFacts,
         source: usize,
     ) -> Option<SourceRegion> {
         let span = refinement.step_sources().get(source)?.span();
@@ -793,7 +793,10 @@ impl FslCheckedGraph {
                 function_sources: &self.function_sources,
             },
             |index| self.form_spans.get(index)?.as_ref(),
-            |index| Some(&self.state_clauses.get(index)?.spans),
+            |index| {
+                let clause = self.state_clauses.get(index)?;
+                self.state_clause_facts_of(clause).map(|facts| &facts.spans)
+            },
             DeclaredSpans {
                 types: &self.type_spans,
                 sites: &self.site_spans,

@@ -1219,7 +1219,7 @@ fn template_node(package: &CheckedPackage, forward: &str) -> NodeKey {
     use fsl_semantics::check::{BindingValue, BodyTerm, LeafTerm, MemberTerm};
     let keys = package.graph().protocol_node_keys("Refunds").unwrap();
     let binder = binder(package, "Refunds", forward);
-    let mut owners = keys.compensations.values().filter(|key| {
+    let mut owners = keys.compensations().values().filter(|key| {
         let node = package
             .graph()
             .semantic_graph()
@@ -1252,10 +1252,10 @@ fn each_compensation_node_selects_its_own_template_slots() {
     let package = fixture();
     let checked = package.graph().protocol("Refunds").unwrap();
     let declared: Vec<&str> = checked
-        .obligations
-        .compensations
+        .obligations()
+        .compensations()
         .iter()
-        .map(|template| template.name.as_str())
+        .map(|template| template.name())
         .collect();
     assert_eq!(declared, ["Refund", "Partial"], "source declaration order");
     let refund = template_node(&package, "forward");

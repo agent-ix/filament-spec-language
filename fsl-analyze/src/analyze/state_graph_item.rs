@@ -11,9 +11,13 @@
 //! decides the item is the first refuted one, else the first that is not
 //! proved, else the first.
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use std::num::NonZeroUsize;
 
 use super::accounting;
+use filament_checked::model::capability::Capability;
+use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -39,9 +43,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
 use fsl_route::StateGraphFormKind;
-use fsl_semantics::check::{
-    Capability, CheckedStateGraphClaim, DeclarationFamily, PredicateRole, StateGraphForm,
-};
+use fsl_semantics::check::{PredicateRole};
 use ix_trace_rs::implements;
 
 use super::instance_records::{decisive, undecided};
@@ -87,7 +89,7 @@ fn item_instance(
     let (Some(parameter), Some(over)) = (claim.over(), over) else {
         return Ok(None);
     };
-    fsl_replay::StateGraphInstance::new(Some(parameter.name.as_str()), Some(over)).map(Some)
+    fsl_replay::StateGraphInstance::new(Some(parameter.name()), Some(over)).map(Some)
 }
 
 /// The EN-1 item that decides the state-graph claim at `key` over the
@@ -180,6 +182,20 @@ struct Run<'r, 'a> {
 pub type AlterEvidence = fn(&mut GraphEvidence);
 
 impl<'a> Run<'_, 'a> {
+    /// The span of the claim's declaration, which only the source route's
+    /// graph keeps: the package route rebuilds the claim without its facts.
+    fn claim_span(&self) -> Option<fsl_foundation::Span> {
+        match &self.source {
+            Source::Checked { package, .. } => {
+                package
+                    .graph()
+                    .state_graph_claim_facts_of(self.claim)
+                    .map(|facts| facts.span())
+            }
+            Source::Bytes { .. } => None,
+        }
+    }
+
     fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
             input: self.input.clone(),
@@ -447,7 +463,10 @@ fn run_digital(
     }
     // FR-243: `always possible` and `unique path` quantify over timed states
     // the integer-clock reading does not visit.
-    match digitisation_decline(DigitalItem::StateGraph(read.claim)) {
+    match digitisation_decline(DigitalItem::StateGraph(
+        read.claim,
+        read.claim_span(),
+    )) {
         Ok(None) => {}
         Ok(Some(declined)) => {
             return EngineReport::Refused(super::digital_item::not_digitisable(declined));
@@ -497,17 +516,17 @@ fn run_digital(
         let over = match (read.claim.over(), instance.as_ref()) {
             (None, None) => None,
             (Some(parameter), Some(instance)) => {
-                match system.written_reference(parameter.object.clone(), instance) {
+                match system.written_reference(parameter.object().clone(), instance) {
                     Ok(reference) => Some(reference),
                     Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
                 }
             }
             _ => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
         };
-        let (source, target) = match read.claim.form() {
-            StateGraphForm::Possible { target } => (None, target),
-            StateGraphForm::AlwaysPossible { from, target } => (Some(from), target),
-            StateGraphForm::UniquePath { from, to } => (Some(from), to),
+        let (source, target) = match read.claim.form().view() {
+            StateGraphFormView::Possible { target } => (None, target),
+            StateGraphFormView::AlwaysPossible { from, target } => (Some(from), target),
+            StateGraphFormView::UniquePath { from, to } => (Some(from), to),
         };
         let (target_values, mut undefined_candidates) = match digital_predicate_values(
             &system,
@@ -539,14 +558,14 @@ fn run_digital(
             }
             None => None,
         };
-        let decision = match read.claim.form() {
-            StateGraphForm::Possible { .. } => digital_possible_paths(&graph, &target_values),
-            StateGraphForm::AlwaysPossible { .. } => digital_always_possible_failure(
+        let decision = match read.claim.form().view() {
+            StateGraphFormView::Possible { .. } => digital_possible_paths(&graph, &target_values),
+            StateGraphFormView::AlwaysPossible { .. } => digital_always_possible_failure(
                 &graph,
                 source_values.as_deref().unwrap_or(&[]),
                 &target_values,
             ),
-            StateGraphForm::UniquePath { .. } => digital_unique_path_failure(
+            StateGraphFormView::UniquePath { .. } => digital_unique_path_failure(
                 &graph,
                 source_values.as_deref().unwrap_or(&[]),
                 &target_values,
@@ -584,7 +603,7 @@ fn run_digital(
         let held = matches!(decision, DigitalDecision::Holds(_));
         let evidence = match decision {
             DigitalDecision::Holds(witnesses)
-                if matches!(read.claim.form(), StateGraphForm::Possible { .. }) =>
+                if matches!(read.claim.form().view(), StateGraphFormView::Possible { .. }) =>
             {
                 let paths = witnesses
                     .into_iter()
@@ -769,7 +788,7 @@ type DigitalPredicateValues = (Vec<bool>, Vec<(usize, fsl_replay::GraphUndefined
 fn digital_predicate_values(
     system: &ModelSystem<'_>,
     nodes: &[TimedState],
-    predicate: &fsl_semantics::check::CheckedStatePredicate,
+    predicate: &filament_checked::model::state_graph::CheckedStatePredicate,
     role: PredicateRole,
     over: Option<&ObjectReference>,
     cancel: &Cancel,
@@ -1330,7 +1349,7 @@ fn timed_instances(
             Ok(vec![None])
         };
     };
-    let over = system.claim_instances(&ValueType::Reference(parameter.object.clone()));
+    let over = system.claim_instances(&ValueType::Reference(parameter.object().clone()));
     match claim_start(initial_states, over) {
         Ok(Ok(instances)) => Ok(instances.as_slice().iter().cloned().map(Some).collect()),
         Ok(Err(vacuity)) => Err(Box::new(vacuous(vacuity))),
@@ -1446,7 +1465,7 @@ fn run_timed(
         let over = match (read.claim.over(), instance.as_ref()) {
             (None, None) => None,
             (Some(parameter), Some(instance)) => {
-                match system.written_reference(parameter.object.clone(), instance) {
+                match system.written_reference(parameter.object().clone(), instance) {
                     Ok(reference) => Some(reference),
                     Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
                 }
@@ -1692,10 +1711,10 @@ fn combined_report(read: &Run<'_, '_>, fold: ReportFold) -> EngineReport {
 }
 
 fn certificate_form(form: &StateGraphForm) -> StateGraphCertificateForm {
-    match form {
-        StateGraphForm::Possible { .. } => StateGraphCertificateForm::Possible,
-        StateGraphForm::AlwaysPossible { .. } => StateGraphCertificateForm::AlwaysPossible,
-        StateGraphForm::UniquePath { .. } => StateGraphCertificateForm::UniquePath,
+    match form.view() {
+        StateGraphFormView::Possible { .. } => StateGraphCertificateForm::Possible,
+        StateGraphFormView::AlwaysPossible { .. } => StateGraphCertificateForm::AlwaysPossible,
+        StateGraphFormView::UniquePath { .. } => StateGraphCertificateForm::UniquePath,
     }
 }
 
@@ -1766,7 +1785,7 @@ fn timed_evidence(
     let over: Vec<_> = over.into_iter().collect();
     match decision {
         TimedStateGraphDecision::Holds { witness_paths, .. }
-            if matches!(claim.form(), StateGraphForm::Possible { .. }) =>
+            if matches!(claim.form().view(), StateGraphFormView::Possible { .. }) =>
         {
             let paths = witness_paths
                 .into_iter()
@@ -1910,13 +1929,13 @@ fn bound_instance(
         return Some(None);
     };
     system
-        .claim_instances(&ValueType::Reference(over.object.clone()))
+        .claim_instances(&ValueType::Reference(over.object().clone()))
         .ok()?
         .as_slice()
         .iter()
         .find(|instance| {
             system
-                .written_reference(over.object.clone(), instance)
+                .written_reference(over.object().clone(), instance)
                 .is_ok_and(|bound| &bound == reference)
         })
         .cloned()
@@ -1970,7 +1989,7 @@ fn evidence_wire(
     fsl_replay::graph_evidence_wire(
         evidence,
         property_form(read.claim.form()),
-        read.claim.over().map(|over| over.name.as_str()),
+        read.claim.over().map(|over| over.name()),
         over,
         locus.as_ref(),
     )
@@ -2019,7 +2038,7 @@ fn replay_instance(
     let over = match (read.claim.over(), evidence.over().first()) {
         (Some(parameter), Some(instance)) => Some(
             system
-                .written_reference(parameter.object.clone(), instance)
+                .written_reference(parameter.object().clone(), instance)
                 .map_err(|_| fault("graph-over-reference"))?,
         ),
         _ => None,

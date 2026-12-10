@@ -101,7 +101,7 @@ pub(super) fn qualify_every(
     caps: &[u64],
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    let race = (!matches!(claim.scheduler, ProbScheduler::Workload(_))).then_some(caps);
+    let race = (!matches!(claim.scheduler(), ProbScheduler::Workload(_))).then_some(caps);
     qualify_with(graph, timed, scale, race, budget)
 }
 
@@ -327,9 +327,9 @@ mod tests {
                 .probabilistic_model()
                 .claims()
                 .iter()
-                .find(|claim| claim.name == "Upper")
+                .find(|claim| claim.name() == "Upper")
                 .unwrap();
-            let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+            let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.states = 16384;
@@ -465,9 +465,9 @@ mod tests {
                 .probabilistic_model()
                 .claims()
                 .iter()
-                .find(|claim| claim.name == "Zero")
+                .find(|claim| claim.name() == "Zero")
                 .unwrap();
-            let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+            let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.states = 16384;
@@ -537,9 +537,9 @@ mod tests {
                 .probabilistic_model()
                 .claims()
                 .iter()
-                .find(|claim| claim.name == "Zero")
+                .find(|claim| claim.name() == "Zero")
                 .unwrap();
-            let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+            let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.states = 16384;

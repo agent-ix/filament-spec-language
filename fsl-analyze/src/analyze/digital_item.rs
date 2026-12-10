@@ -9,6 +9,7 @@
 //! constraint or interval, and a closed claim digitisation does not preserve
 //! is declined with `not_digitisable` (FR-243).
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
@@ -20,7 +21,6 @@ use fsl_replay::{
     ReplayTargetMembers, RequestTargetWire, TimedReplay,
 };
 use fsl_route::Mode;
-use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 use serde_json::{json, Map};
 
@@ -56,8 +56,9 @@ pub(super) fn digital_clause_item<'a>(
         .graph()
         .temporal_clauses()
         .iter()
-        .find(|node| node.identity() == *key.node() && node.claim() == key.origin())?;
+        .find(|node| node.identity() == key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
+    let facts = package.graph().temporal_clause_facts_of(node)?;
     clause_name(node).ok()?;
     let (binding, form, input, invocation, source_observation) = (
         binding.clone(),
@@ -91,6 +92,9 @@ pub(super) fn digital_clause_item<'a>(
                     Ok(timed) => timed,
                     Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
                 };
+                let Some(model_facts) = package.graph().timed_model_facts_of(timed.model()) else {
+                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                };
                 let Ok(letters) = system.clause_letters(node) else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
@@ -100,6 +104,8 @@ pub(super) fn digital_clause_item<'a>(
                 let request = DigitalRequest {
                     subject: &timed,
                     clause: node.clause(),
+                    facts,
+                    model_facts,
                     letters: &letters,
                     limits: DigitalLimits {
                         max_states: u64::try_from(form.limits.limits.max_states)
@@ -158,9 +164,9 @@ pub(super) fn digital_clause_item<'a>(
                             ReplayShape {
                                 target: RequestTargetWire::state_clause(name.clone()),
                                 members: ReplayTargetMembers::state_clause(name.clone()),
-                                node: node.identity(),
+                                node: node.identity().clone(),
                                 occurrence: OccurrenceKey::new(
-                                    node.identity(),
+                                    node.identity().clone(),
                                     node.claim().clone(),
                                 ),
                                 transcript: CLAUSE_TRANSCRIPT,

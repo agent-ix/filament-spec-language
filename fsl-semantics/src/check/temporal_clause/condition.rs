@@ -24,13 +24,13 @@ use fsl_forms::{ActivationForm, ClauseKind, TemporalNodeForm};
 use super::CheckedTemporalClause;
 use crate::check::check::{bind_parameters, Scope, StateContext, Typer};
 use crate::check::facts::Definedness;
-use crate::check::ir::CheckedBody;
 use crate::check::lowering::{temporal_location, AggregatePart, TemporalSite};
-use crate::check::observation::Observations;
+use crate::check::observation::observations_of;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::state_clause::ClauseDeclarations;
 use crate::family::CheckContext;
-use crate::model::clause_observation::Observation;
+use filament_checked::model::observation::Observation;
+use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 
 /// A slot no local carries: a condition has no `self`.
@@ -209,7 +209,7 @@ fn check_conditions_into(
     // Then the captures in source order, each over the binders before it.
     let mut visible = vec![checked.over().clone()];
     visible.extend(trigger.clone());
-    for (index, ((name, declared), written)) in checked.captures().zip(&form.captures).enumerate() {
+    for (index, ((name, declared), written)) in checked.captures().iter().zip(&form.captures).enumerate() {
         let location = temporal_location(clause, TemporalSite::CaptureValue(index));
         let typed = type_condition(
             Goal::Declared(declared),
@@ -565,7 +565,7 @@ fn exact_fraction(
 }
 
 /// Whether `node` is an integer literal.
-fn is_integer_literal(node: crate::check::ir::CheckedNode<'_>) -> bool {
+fn is_integer_literal(node: filament_checked::CheckedNode<'_>) -> bool {
     matches!(
         node.kind(),
         filament_checked::node::NodeKind::Literal(filament_checked::node::CheckedLiteral(
@@ -642,7 +642,7 @@ fn type_condition(
         let slots = typer.slots();
         let slot_names = typer.slot_names().to_vec();
         let formed_units = typer.into_formed_units();
-        let observations = Observations::of(body.root(), Observation::Current, bound.len());
+        let observations = observations_of(body.root(), Observation::Current, bound.len());
         Definedness::new(
             bound.len(),
             input.dispatch_tables,

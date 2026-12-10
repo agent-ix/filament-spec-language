@@ -7,8 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 
-pub(super) type TimedModelsBySource<'a> =
-    BTreeMap<(String, NodeKey), Vec<&'a fsl_semantics::check::TimedModel>>;
+pub(super) type TimedModelsBySource<'a> = BTreeMap<(String, NodeKey), Vec<TimedModelRef<'a>>>;
 
 pub(super) struct TimeSourceNodeRequest<'a> {
     pub(super) ids: &'a StructuralIds,
@@ -60,7 +59,7 @@ pub(super) fn append_time_source_nodes(
             .declared_in
             .clone()
             .unwrap_or_else(|| graph.source().clone());
-        let mut model = CheckedTimedModel::from_checked_time_source(
+        let mut model = TimedModelNodes::from_checked_time_source(
             source,
             placeholder("source")?,
             root_id,
@@ -96,7 +95,7 @@ pub(super) fn append_time_source_nodes(
         );
         if matches!(
             &source.source,
-            fsl_semantics::check::TimeSourceKind::Tick { .. }
+            filament_checked::model::temporal::TimeSourceKind::Tick { .. }
         ) {
             push_scalar_type_indexed(
                 nodes,
@@ -118,7 +117,7 @@ pub(super) fn append_time_source_nodes(
         model.clock_places =
             source_timed_models
                 .iter()
-                .flat_map(|timed| timed.place_nodes())
+                .flat_map(|timed| timed.place_nodes().iter())
                 .map(|key| {
                     let id = node_id(ids, key);
                     let written = clock_place_nodes.get(&id).ok_or(
@@ -155,46 +154,49 @@ pub(super) fn append_time_source_nodes(
                     owner: None,
                 };
                 let node = match urgency {
-                    fsl_semantics::check::Urgency::When { .. } => CheckedUrgency::When {
-                        metadata,
-                        predicate: timed
-                            .urgency_predicate_node(at)
-                            .map(|key| node_id(ids, key))
-                            .ok_or(EmitRefusal::TimedModelWriterInvariant(
-                                "an emitted `urgent when` has a lowered predicate",
-                            ))?,
-                    },
-                    fsl_semantics::check::Urgency::Operation { operation_name, .. } => {
-                        CheckedUrgency::Operation {
+                    filament_checked::model::timed::CheckedUrgency::When { .. } => {
+                        UrgencyNode::When {
                             metadata,
-                            model: model.model.clone(),
-                            operation_name: operation_name.clone(),
+                            predicate: timed
+                                .urgency_predicate_node(at)
+                                .map(|key| node_id(ids, key))
+                                .ok_or(EmitRefusal::TimedModelWriterInvariant(
+                                    "an emitted `urgent when` has a lowered predicate",
+                                ))?,
                         }
                     }
+                    filament_checked::model::timed::CheckedUrgency::Operation {
+                        operation_name,
+                        ..
+                    } => UrgencyNode::Operation {
+                        metadata,
+                        model: model.model.clone(),
+                        operation_name: operation_name.clone(),
+                    },
                 };
-                let span = urgency.span();
+                let span = timed.urgency_facts()[at].span();
                 declared.push(((span.start as u64, span.end as u64), node));
             }
         }
         declared.sort_by_key(|(region, _)| *region);
-        let mut urgencies: Vec<CheckedUrgency> = Vec::new();
+        let mut urgencies: Vec<UrgencyNode> = Vec::new();
         for (region, node) in declared {
             let same = urgencies
                 .iter_mut()
                 .find(|written| match (&**written, &node) {
                     (
-                        CheckedUrgency::When { predicate, .. },
-                        CheckedUrgency::When {
+                        UrgencyNode::When { predicate, .. },
+                        UrgencyNode::When {
                             predicate: other, ..
                         },
                     ) => predicate == other,
                     (
-                        CheckedUrgency::Operation {
+                        UrgencyNode::Operation {
                             model,
                             operation_name,
                             ..
                         },
-                        CheckedUrgency::Operation {
+                        UrgencyNode::Operation {
                             model: other_model,
                             operation_name: other_name,
                             ..
@@ -205,8 +207,8 @@ pub(super) fn append_time_source_nodes(
             let (written, metadata) = match same {
                 Some(written) => {
                     let metadata = match written {
-                        CheckedUrgency::When { metadata, .. }
-                        | CheckedUrgency::Operation { metadata, .. } => metadata,
+                        UrgencyNode::When { metadata, .. }
+                        | UrgencyNode::Operation { metadata, .. } => metadata,
                     };
                     let ordinal = metadata.occurrences.len() as u64;
                     metadata.occurrences.push(CheckedOccurrence {
@@ -217,8 +219,8 @@ pub(super) fn append_time_source_nodes(
                 }
                 None => {
                     let id = match &node {
-                        CheckedUrgency::When { metadata, .. }
-                        | CheckedUrgency::Operation { metadata, .. } => metadata.node_id.clone(),
+                        UrgencyNode::When { metadata, .. }
+                        | UrgencyNode::Operation { metadata, .. } => metadata.node_id.clone(),
                     };
                     (false, id)
                 }
@@ -235,7 +237,7 @@ pub(super) fn append_time_source_nodes(
         if let Some(clauses) = source_timed_models
             .first()
             .copied()
-            .and_then(fsl_semantics::check::TimedModel::clause_nodes)
+            .and_then(|timed| timed.clause_nodes())
         {
             let places: Vec<CheckedNodeId> = model
                 .clock_places

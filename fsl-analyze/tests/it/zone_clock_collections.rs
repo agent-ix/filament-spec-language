@@ -163,7 +163,7 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
         assert!(
             matches!(
                 evaluate_at(
-                    &node.clause().evaluator_view(),
+                    node.clause(),
                     trace,
                     TemporalPosition::new(0),
                     &mut letters,

@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::FormulaNode;
 use filament_eval::{CallAdmissionFailure, CallFailure};
 use filament_exact::Meter;
 use fsl_eval::temporal::evidence::SubjectOccurrence;
@@ -28,7 +29,7 @@ use fsl_eval::temporal::{
     ClockCover, LedgerBinding, ProgressClosure, ProgressCompleteness, Valuation,
 };
 use fsl_package::{CheckedNodeId, CheckedSelection, ClockConfiguration, TemporalBinding};
-use fsl_semantics::check::{FormulaNode, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -247,9 +248,12 @@ impl Env {
             .formula()
             .nodes()
             .iter()
-            .position(|node| {
-                matches!(node, FormulaNode::Holds { span }
-                    if self.fixture.text[span.start..span.end] == want)
+            .enumerate()
+            .position(|(index, node)| {
+                matches!(node, FormulaNode::Holds)
+                    && self.fixture.facts.atom_span(index).is_some_and(|span| {
+                        self.fixture.text[span.start..span.end] == want
+                    })
             })
             .map(|index| index as u64)
             .expect("the clause reads the atom")
@@ -417,7 +421,7 @@ pub(crate) const GUARDED: &str = "on each (q: Counter) when (q.level > 0)";
 pub(crate) fn run(
     env: &Env,
     input: ActivationInput,
-) -> Result<fsl_eval::temporal::evidence::Activation, ActivationStop> {
+) -> Result<fsl_eval::temporal::evidence::ActivationResult, ActivationStop> {
     let mut meter = unlimited();
     let mut call = CallMeter::new(TemporalEvidenceLimits::default(), &mut meter);
     activate(
@@ -431,7 +435,7 @@ pub(crate) fn run(
 pub(crate) fn activated(
     env: &Env,
     input: ActivationInput,
-) -> fsl_eval::temporal::evidence::Activation {
+) -> fsl_eval::temporal::evidence::ActivationResult {
     match run(env, input) {
         Ok(activation) => activation,
         Err(stop) => panic!("an activation, not {stop:?}"),
@@ -439,7 +443,7 @@ pub(crate) fn activated(
 }
 
 pub(crate) fn fault_of(
-    activation: &fsl_eval::temporal::evidence::Activation,
+    activation: &fsl_eval::temporal::evidence::ActivationResult,
     identity: &str,
 ) -> (FaultSubject, FaultKind) {
     let instance = activation

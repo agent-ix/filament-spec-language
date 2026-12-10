@@ -254,7 +254,7 @@ fn reference_provider_names_the_recursive_call_in_the_original_drag_body() {
         .graph()
         .function_state(drag.get())
         .expect("half, slow, drag occur in that source order")
-        .body
+        .body()
         .id()
         .index();
     let HybridVerdict::Unsupported(gap) = solve(&world, &Cancel::new()).verdict else {

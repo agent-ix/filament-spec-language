@@ -4,6 +4,7 @@
 //! located expression trees built node by node, so a test runs a walk over
 //! an expression of any depth without the checker's earlier stages.
 
+use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
@@ -15,11 +16,11 @@ use fsl_forms::{
 use fsl_foundation::Span;
 
 use super::super::assemble::ClockReadingDeclaration;
-use super::super::lowering::{AdmittedModel, CollectionShape, PlaceStep};
+use super::super::lowering::AdmittedModel;
 use super::super::model_spelling::ModelSpellings;
 use super::super::time_units::TimeUnits;
 use super::reading::Declarations;
-use super::{ClockField, Clocks, Located};
+use super::{ClockFieldDraft, Clocks, Located};
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{DomainPackage, DomainPackageRecord, ObjectTypeRecord};
 use crate::model::normalize::{normalize, NormalizeOutcome};
@@ -63,8 +64,8 @@ impl Fixture {
     }
 
     /// A clock place of `Call` at `path`.
-    pub(super) fn place(&self, name: &str, path: Vec<PlaceStep>) -> ClockField {
-        ClockField {
+    pub(super) fn place(&self, name: &str, path: Vec<ClockPlaceStep>) -> ClockFieldDraft {
+        ClockFieldDraft {
             owner: self.context.clone(),
             field: key(&format!("Call/{name}")),
             path,
@@ -78,18 +79,14 @@ impl Fixture {
 
     /// The place of the elements of the clock collection field `field`: the
     /// field, then a slot of an unbounded sequence.
-    pub(super) fn slot_place(&self, field: &str) -> ClockField {
+    pub(super) fn slot_place(&self, field: &str) -> ClockFieldDraft {
         self.place(
             field,
             vec![
-                PlaceStep::Field(field.to_owned()),
-                PlaceStep::Slot(CollectionShape {
-                    ordered: true,
-                    unique: false,
-                    min: 0,
-                    max: None,
-                    map: false,
-                }),
+                ClockPlaceStep::Field(field.to_owned()),
+                ClockPlaceStep::Slot(filament_checked::construct::clock_collection_shape(
+                    true, false, 0, None, false,
+                )),
             ],
         )
     }
@@ -99,7 +96,7 @@ impl Fixture {
     pub(super) fn with_clocks<R>(
         &self,
         declared: &[ClockReadingDeclaration],
-        fields: Vec<ClockField>,
+        fields: Vec<ClockFieldDraft>,
         body: impl FnOnce(&Clocks<'_>) -> R,
     ) -> R {
         let units = TimeUnits::default();
@@ -228,7 +225,7 @@ pub(super) fn with_checking<R>(
     use fsl_foundation::selection::AuthoredProfileSelection;
 
     use super::super::family::fixtures::{empty_scope, root_location, SCALAR_LIMITS_UNLIMITED};
-    use super::{Checking, ClauseDeclarations, ClauseOperation, StateClauseDeclaration};
+    use super::{Checking, ClauseDeclarations, StateClauseDeclaration};
     use crate::family::{CheckContext, DiagnosticSink, ScopeStack, FamilyContractStageLimits};
 
     let scope = empty_scope();
@@ -287,15 +284,15 @@ pub(super) fn with_checking<R>(
         presence_places: Vec::new(),
         presence_only_postcondition: false,
     };
-    let operation = ClauseOperation {
-        declaring: fixture.context.clone(),
-        declaration: crate::model::operation::OperationDeclaration::new(
+    let operation = filament_checked::construct::clause_operation(
+        fixture.context.clone(),
+        filament_checked::construct::operation_declaration(
             "send",
             Vec::new(),
             None,
-            crate::model::domain_package::OperationEffect::default(),
+            filament_checked::model::domain_package::OperationEffect::default(),
         ),
-    };
+    );
     let mut meter = filament_exact::Meter::new(SCALAR_LIMITS_UNLIMITED);
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();

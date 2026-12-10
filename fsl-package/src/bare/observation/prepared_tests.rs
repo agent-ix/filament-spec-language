@@ -382,6 +382,7 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
         let (timed, sources) = bare
             .direct_dense_tables(&original)
             .expect("the actual admitted dense tables");
+        let timed: Vec<_> = timed.into_iter().map(|(model, _facts)| model).collect();
         assert_eq!(timed.len(), 1);
         let declared = bare
             .supply()

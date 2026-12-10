@@ -30,8 +30,10 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::object_environment::StepPosition;
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::source::{CheckedNode, TemporalClauseNode};
-use fsl_semantics::source::{CheckedTemporalClause, StatePredicate};
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::CheckedNode;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::state_graph::StatePredicate;
 use ix_trace_rs::implements;
 
 use super::contracts::{verdict, ClauseEvaluationVerdict};
@@ -176,7 +178,7 @@ pub struct ClauseLetters<'s, 'a> {
 /// the package route's package form keyed by its node (FR-940).
 #[derive(Clone, Copy)]
 enum ClauseSource<'s> {
-    Source(&'s TemporalClauseNode),
+    Source(&'s CheckedTemporalClauseNode),
     Package {
         clause: &'s CheckedTemporalClause,
         key: &'s NodeKey,
@@ -223,7 +225,7 @@ impl<'a> ModelSystem<'a> {
     /// reads `g` through [`ModelLetters::activation`] (FR-337, FR-125-AC-18).
     pub fn clause_letters<'s>(
         &'s self,
-        node: &'s TemporalClauseNode,
+        node: &'s CheckedTemporalClauseNode,
     ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
         self.clause_letters_with_identity(node, IdentityLimits::default())
     }
@@ -236,7 +238,7 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn clause_letters_with_identity<'s>(
         &'s self,
-        node: &'s TemporalClauseNode,
+        node: &'s CheckedTemporalClauseNode,
         identity: IdentityLimits,
     ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
         self.letters(ClauseSource::Source(node), identity)
@@ -250,7 +252,7 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
     pub fn clause_letters_with_meter<'s>(
         &'s self,
-        node: &'s TemporalClauseNode,
+        node: &'s CheckedTemporalClauseNode,
         meter: &mut filament_exact::Meter,
     ) -> Result<ClauseLetters<'s, 'a>, LettersPreparationError> {
         self.prepare_clause_letters_with_meter(node, meter)
@@ -264,7 +266,7 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
     pub fn prepare_clause_letters_with_meter<'s>(
         &'s self,
-        node: &'s TemporalClauseNode,
+        node: &'s CheckedTemporalClauseNode,
         meter: &mut filament_exact::Meter,
     ) -> Result<PreparedClauseLetters<'s, 'a>, LettersPreparationError> {
         let budget = crate::policy_budget::Budget {
@@ -459,7 +461,7 @@ impl<'a> ModelSystem<'a> {
             (ClauseSource::Package { clause, key, .. }, _) => {
                 let (literals, barred) = self
                     .evaluator()
-                    .temporal_reference_literals(&clause.evaluator_view(), key);
+                    .temporal_reference_literals(&clause, key);
                 self.reference_bindings
                     .with_literals(
                         literals,
@@ -478,7 +480,7 @@ impl<'a> ModelSystem<'a> {
             ClauseSource::Source(_) => Vec::new(),
             ClauseSource::Package { clause, key, .. } if clause.captures().len() > 0 => self
                 .evaluator()
-                .package_captured_reads(&clause.evaluator_view(), key)?,
+                .package_captured_reads(&clause, key)?,
             ClauseSource::Package { .. } => Vec::new(),
         };
         Ok(ClauseLetters::from_preparation(Preparation::Owned(
@@ -635,7 +637,10 @@ impl ClauseLetters<'_, '_> {
                 return reading(evaluation.outcome, evaluation.location.as_ref());
             }
         };
-        let (body, slots) = fsl_semantics::source::temporal_condition(node, atom.index())
+        let (body, slots) = node
+            .conditions()
+            .get(&atom.index())
+            .map(|(body, slots)| (body.root(), *slots))
             .ok_or_else(|| fault("engine-reads-only-holds-atoms"))?;
         let observed = self.observe(state)?;
         let condition = Condition { body, slots };
@@ -707,7 +712,7 @@ impl ClauseLetters<'_, '_> {
         meter: &mut Meter,
     ) -> Result<(CaptureReading, Vec<Value>), AtomStop> {
         let clause = self.preparation.node.clause();
-        if clause.captures().next().is_none() {
+        if clause.captures().iter().next().is_none() {
             return Ok((CaptureReading::Fixed, Vec::new()));
         }
         let observed = self.observe(state)?;
@@ -718,7 +723,7 @@ impl ClauseLetters<'_, '_> {
             None => self.key_reference(instance)?,
         };
         let mut values: Vec<Value> = Vec::new();
-        for (index, (name, _)) in clause.captures().enumerate() {
+        for (index, (name, _)) in clause.captures().into_iter().enumerate() {
             let evaluation = match self.preparation.node {
                 ClauseSource::Package { key, use_claim, .. } => {
                     let shared = self.preparation.system.input().reference_budget();
@@ -751,7 +756,7 @@ impl ClauseLetters<'_, '_> {
                 }
                 ClauseSource::Source(node) => {
                     let (body, slots) = node
-                        .capture(index)
+                        .captures().get(index).map(|(body, slots)| (body.root(), *slots))
                         .ok_or_else(|| fault("engine-reads-the-typed-captures-of-a-clause"))?;
                     let capture = Condition { body, slots };
                     let mut arguments = vec![Value::Reference(object.clone()); binders];
@@ -1050,7 +1055,9 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     #[implements("FR-205-AC-17")]
     fn step_reads(&self) -> StepReads {
         match self.preparation.node {
-            ClauseSource::Source(node) => StepReads::Source(node.step_reads()),
+            ClauseSource::Source(node) => {
+                StepReads::Source(fsl_semantics::source::clause_step_reads(node))
+            }
             ClauseSource::Package { key, .. } => {
                 self.preparation.system.package_clause_step_reads(key)
             }
@@ -1146,7 +1153,10 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             .guard()
             .ok_or_else(|| fault("engine-reads-the-guard-of-a-guarded-clause"))?;
         let observed = self.observe(state)?;
-        let condition = Condition { body, slots };
+        let condition = Condition {
+            body: body.root(),
+            slots,
+        };
         let evaluation = match self.bound(&observed.rows, instance) {
             Some(bound) => {
                 if let Some(package) = self.preparation.system.source_package() {
@@ -1344,12 +1354,12 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                 .map(|(name, value_type)| (name.to_owned(), value_type.clone())),
         );
         if let Some((guard, _)) = node.guard() {
-            reads.extend(self.preparation.system.guard_reads(guard, &binders)?);
-            self.add_reference_literal_reads(guard, &mut reads);
+            reads.extend(self.preparation.system.guard_reads(guard.root(), &binders)?);
+            self.add_reference_literal_reads(guard.root(), &mut reads);
         }
-        for (index, (name, declared)) in clause.captures().enumerate() {
+        for (index, (name, declared)) in clause.captures().into_iter().enumerate() {
             let (initializer, _) = node
-                .capture(index)
+                .captures().get(index).map(|(body, slots)| (body.root(), *slots))
                 .ok_or(FootprintRefusal::Unresolved { what: "capture" })?;
             reads.extend(self.preparation.system.guard_reads(initializer, &binders)?);
             self.add_reference_literal_reads(initializer, &mut reads);
@@ -1365,7 +1375,10 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                 return self.preparation.system.holds_reads(key, atom.index());
             }
         };
-        let (condition, _) = fsl_semantics::source::temporal_condition(node, atom.index())
+        let (condition, _) = node
+            .conditions()
+            .get(&atom.index())
+            .map(|(body, slots)| (body.root(), *slots))
             .ok_or(FootprintRefusal::Unresolved { what: "holds atom" })?;
         let mut reads = self
             .preparation

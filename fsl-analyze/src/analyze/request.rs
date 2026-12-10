@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The operation-owned request boundary shared by analyze and the provider.
 
+use fsl_semantics::check::capability_applies_to_declaration;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::{Candidate, EvidenceKind};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
 use super::DispositionDiagnostic;
@@ -244,7 +245,7 @@ impl ClaimItem {
                 .task_sets()
                 .claims()
                 .iter()
-                .any(|checked| checked.occurrence().as_ref() == Some(&claim));
+                .any(|checked| fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(&claim));
         let wrong_authored_occurrence = names_other_occurrence(graph, &claim)
             || graph
                 .finite_hyper_clauses()
@@ -254,7 +255,7 @@ impl ClaimItem {
                 .is_some_and(|occurrence| occurrence != &claim);
         if !occurs
             || wrong_authored_occurrence
-            || family.is_none_or(|family| !kind.applies_to_declaration(family))
+            || family.is_none_or(|family| !capability_applies_to_declaration(kind, family))
         {
             return Err(ClaimRefusal::UnknownClaim);
         }
@@ -1173,13 +1174,14 @@ fn probability_work<'a>(
     limits: &super::AnalyzeLimits,
 ) -> Option<ProbabilityWork<'a>> {
     let simulation = probability_simulation(&analysis.model, binding, limits);
-    let claim = analysis
-        .package
-        .graph()
+    let graph = analysis.package.graph();
+    let claim = graph
         .probabilistic_model()
         .claims()
         .iter()
-        .find(|claim| claim.occurrence() == Some(occurrence));
+        .zip(graph.probabilistic_facts().claims())
+        .find(|(_, facts)| facts.occurrence() == Some(occurrence))
+        .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts));
     match (claim, form.evidence, form.limits.under(&limits.engines)) {
         (Some(claim), EvidenceKind::Exact, ProbabilisticLimits::Exact(exact)) => Some(
             ProbabilityWork::Exact(crate::exact_probabilistic::ProductRequest {
@@ -1262,7 +1264,7 @@ fn protocol_analysis_work<'a>(
         return super::AnalyzeItem::unadapted(
             item.request_index,
             item.kind,
-            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+            Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         );
     };
     protocol_analysis_item(
@@ -1290,21 +1292,21 @@ pub(super) fn protocol_analysis_item<'a>(
         return super::AnalyzeItem::unadapted(
             item.request_index,
             item.kind,
-            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+            Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         );
     };
     let Some(protocol_binding) = selection.protocol.as_ref() else {
         return super::AnalyzeItem::unadapted(
             item.request_index,
             item.kind,
-            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+            Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         );
     };
     let Some(over) = protocol_binding.over.as_ref() else {
         return super::AnalyzeItem::unadapted(
             item.request_index,
             item.kind,
-            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+            Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         );
     };
     let Some(protocol_node) = v2
@@ -1329,7 +1331,7 @@ pub(super) fn protocol_analysis_item<'a>(
         return super::AnalyzeItem::unadapted(
             item.request_index,
             item.kind,
-            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+            Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         );
     };
     let definition_key = Some(format!(
@@ -1342,7 +1344,7 @@ pub(super) fn protocol_analysis_item<'a>(
             return super::AnalyzeItem::unadapted(
                 item.request_index,
                 item.kind,
-                Some(fsl_semantics::check::DeclarationFamily::Protocol),
+                Some(filament_checked::model::capability::DeclarationFamily::Protocol),
             );
         };
         // Route an unresolved name through the adapter's existing
@@ -1375,7 +1377,7 @@ pub(super) fn protocol_analysis_item<'a>(
         return super::AnalyzeItem::unadapted(
             item.request_index,
             item.kind,
-            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+            Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         );
     };
     let request = crate::protocol_analysis::RealizabilityRequest {
@@ -1425,7 +1427,7 @@ fn work<'a>(
         | None => ItemKind::Formula,
     };
     let family = if item.kind == Capability::GlobalConformance {
-        Some(fsl_semantics::check::DeclarationFamily::Protocol)
+        Some(filament_checked::model::capability::DeclarationFamily::Protocol)
     } else {
         crate::claim_family::claim_family(package, temporal_kind, &item.claim)
     };
@@ -1467,8 +1469,8 @@ fn work<'a>(
                 let protocol = package.graph().protocols().iter().find(|protocol| {
                     package
                         .graph()
-                        .protocol_node_keys(&protocol.name)
-                        .and_then(|keys| keys.clause.as_ref())
+                        .protocol_node_keys(&protocol.name())
+                        .and_then(|keys| keys.clause())
                         == Some(item.claim.node())
                 });
                 match protocol {
@@ -1481,8 +1483,8 @@ fn work<'a>(
                                 .iter()
                                 .map(|universe| universe.population.package.as_str())
                                 .collect();
-                            protocol.roles.iter().find(|role| {
-                                role.context.as_ref().is_some_and(|context| {
+                            protocol.roles().iter().find(|role| {
+                                role.context().as_ref().is_some_and(|context| {
                                     !selected_model_packages.contains(context.original().package())
                                 })
                             })
@@ -1490,7 +1492,7 @@ fn work<'a>(
                         if let Some(role) = missing_role {
                             crate::protocol_analysis::conformance::missing_role_item(
                                 item.request_index,
-                                &role.name,
+                                &role.name(),
                             )
                         } else {
                             let recording = item
@@ -1511,7 +1513,7 @@ fn work<'a>(
                                 crate::protocol_analysis::conformance::global_recording_item(
                                     item.request_index,
                                     package,
-                                    protocol.name.clone(),
+                                    protocol.name().to_owned(),
                                     _form.protocol.as_ref().map_or_else(Vec::new, |binding| {
                                         binding.capacities.clone()
                                     }),
@@ -1550,7 +1552,7 @@ fn work<'a>(
                     .graph()
                     .hyper_clauses()
                     .iter()
-                    .any(|clause| clause.assembled_occurrence() == Some(&item.claim)) =>
+                    .any(|clause| clause.occurrence() == Some(&item.claim)) =>
         {
             super::hyper_route::hyper_item(
                 analysis,
@@ -1802,8 +1804,8 @@ fn work<'a>(
             let protocol = package.graph().protocols().iter().find(|protocol| {
                 package
                     .graph()
-                    .protocol_node_keys(&protocol.name)
-                    .and_then(|keys| keys.clause.as_ref())
+                    .protocol_node_keys(&protocol.name())
+                    .and_then(|keys| keys.clause())
                     == Some(item.claim.node())
             });
             match protocol {
@@ -2159,11 +2161,11 @@ fn names_other_occurrence(graph: &fsl_semantics::CheckedGraph, claim: &Occurrenc
         graph
             .temporal_clauses()
             .iter()
-            .filter(|clause| clause.identity() == *claim.node())
+            .filter(|clause| clause.identity() == claim.node())
     };
     let probabilistic = || {
         graph
-            .probabilistic_model()
+            .probabilistic_facts()
             .claims()
             .iter()
             .filter_map(|checked| checked.occurrence())
@@ -2258,7 +2260,7 @@ mod tests {
         let claim = analysis
             .package
             .graph()
-            .probabilistic_model()
+            .probabilistic_facts()
             .claims()
             .first()
             .expect("the checked Delivered claim");
@@ -2297,14 +2299,14 @@ mod tests {
                 .expect("the probability adapter constructs engine work");
             let simulation = match (evidence, work) {
                 (fsl_route::EvidenceKind::Exact, super::ProbabilityWork::Exact(request)) => {
-                    assert_eq!(request.claim.occurrence(), Some(occurrence));
+                    assert_eq!(request.claim.facts().occurrence(), Some(occurrence));
                     request.subject.simulation
                 }
                 (
                     fsl_route::EvidenceKind::Statistical,
                     super::ProbabilityWork::Statistical(request),
                 ) => {
-                    assert_eq!(request.claim.occurrence(), Some(occurrence));
+                    assert_eq!(request.claim.facts().occurrence(), Some(occurrence));
                     request.subject.simulation
                 }
                 _ => panic!("the adapter must construct the requested evidence kind"),
@@ -2377,7 +2379,7 @@ mod tests {
         let claim = analysis
             .package
             .graph()
-            .probabilistic_model()
+            .probabilistic_facts()
             .claims()
             .first()
             .and_then(|claim| claim.occurrence())
@@ -2403,7 +2405,7 @@ mod tests {
                     item: super::ClaimItem {
                         request_index: fsl_foundation::RequestIndex::new(0),
                         claim: claim.clone(),
-                        kind: fsl_semantics::check::Capability::OperationContract,
+                        kind: filament_checked::model::capability::Capability::OperationContract,
                         extent: fsl_route::request::ExtentClassification::Unbounded {
                             finite_bound_available,
                         },

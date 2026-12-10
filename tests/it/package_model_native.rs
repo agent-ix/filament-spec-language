@@ -368,7 +368,7 @@ fn replay_read_witness(
     fsl_replay::evaluate_model_trace(
         &system,
         &payload,
-        &node.clause().evaluator_view(),
+        node.clause(),
         &letters,
         request.accounting,
     )

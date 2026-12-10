@@ -668,32 +668,49 @@ pub(crate) fn clock_selections(
         let graph = checked.package().graph();
         let mut spans = clauses
             .iter()
-            .filter(|node| node.clause().name() == selection.clause)
-            .map(|node| node.clause().span())
+            .zip(graph.temporal_clause_facts())
+            .filter(|(node, _)| node.clause().name() == selection.clause)
+            .map(|(_, facts)| facts.span())
             .chain(
                 graph
                     .hyper_clauses()
                     .iter()
-                    .filter(|hyper| hyper.name() == selection.clause)
-                    .map(|hyper| hyper.span()),
+                    .zip(graph.hyper_clause_facts())
+                    .filter(|(hyper, _)| hyper.name() == selection.clause)
+                    .map(|(_, facts)| facts.span()),
             )
             .chain(
                 graph
                     .protocols()
                     .iter()
-                    .flat_map(|protocol| &protocol.obligations.compensations)
-                    .filter(|template| template.name == selection.clause)
-                    .map(|template| template.span),
+                    .zip(graph.protocol_facts())
+                    .flat_map(|(protocol, facts)| {
+                        protocol
+                            .obligations()
+                            .compensations()
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, template)| template.name() == selection.clause)
+                            .filter_map(move |(index, _)| facts.compensation_span(index))
+                    }),
             )
-            .chain(graph.protocols().iter().flat_map(|protocol| {
-                protocol
-                    .awaits
+            .chain(
+                graph
+                    .protocols()
                     .iter()
-                    .filter(move |awaited| {
-                        format!("await {}::{}", protocol.name, awaited.name) == selection.clause
-                    })
-                    .map(|awaited| awaited.span)
-            }));
+                    .zip(graph.protocol_facts())
+                    .flat_map(|(protocol, facts)| {
+                        protocol
+                            .awaits()
+                            .iter()
+                            .enumerate()
+                            .filter(move |(_, awaited)| {
+                                format!("await {}::{}", protocol.name(), awaited.name())
+                                    == selection.clause
+                            })
+                            .filter_map(move |(index, _)| facts.await_span(index))
+                    }),
+            );
         let span = spans.next().ok_or_else(|| Error::UnknownClause {
             clause: selection.clause.clone(),
         })?;
@@ -713,8 +730,8 @@ pub(crate) fn clock_selections(
             // (FR-517, FR-640): each trace's clock is derived from its model.
             let mut aliases = Vec::new();
             for quantifier in hyper.quantifiers() {
-                if !aliases.contains(&&quantifier.alias) {
-                    aliases.push(&quantifier.alias);
+                if !aliases.contains(&quantifier.model_alias()) {
+                    aliases.push(quantifier.model_alias());
                 }
             }
             if aliases.len() > 1 {
@@ -728,7 +745,7 @@ pub(crate) fn clock_selections(
                     span,
                     selection.clock.clone(),
                 );
-                traced.trace = Some(quantifier.variable.as_str().into());
+                traced.trace = Some(quantifier.variable().into());
                 joined.push(traced);
             }
             continue;
@@ -742,7 +759,8 @@ pub(crate) fn clock_selections(
     // A hyper clause's model-derived selections (FR-640) are not written to a
     // handoff: derive them as the compile does, for each hyper clause no name
     // selects.
-    let hypers = checked.package().graph().hyper_clauses();
+    let graph = checked.package().graph();
+    let hypers = graph.hyper_clauses().iter().zip(graph.hyper_clause_facts());
     let derived = spine::RequestClocks::model_selections(checked.package()).map_err(|refusal| {
         Error::Producer(Box::new(ReplayRefusal::Recompile {
             refusal,
@@ -753,8 +771,8 @@ pub(crate) fn clock_selections(
         joined.iter().map(|held| held.declaration_span).collect();
     for selection in derived {
         let hyper = hypers
-            .iter()
-            .any(|hyper| hyper.span() == selection.declaration_span);
+            .clone()
+            .any(|(_, facts)| facts.span() == selection.declaration_span);
         if hyper && !named.contains(&selection.declaration_span) {
             joined.push(selection);
         }

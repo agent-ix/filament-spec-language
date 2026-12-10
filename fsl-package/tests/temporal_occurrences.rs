@@ -136,10 +136,11 @@ fn selections(
     checked
         .temporal_clauses()
         .iter()
-        .filter_map(|temporal| {
+        .zip(checked.temporal_clause_facts())
+        .filter_map(|(temporal, facts)| {
             Some(TemporalClockSelection::new(
                 checked.source().clone(),
-                temporal.clause().span(),
+                facts.span(),
                 clocks(temporal.clause().name())?,
             ))
         })
@@ -206,10 +207,11 @@ fn temporal_step_intervals_emit_their_exact_operator_and_bounds() {
         let configured = checked
             .temporal_clauses()
             .iter()
-            .map(|clause| {
+            .zip(checked.temporal_clause_facts())
+            .map(|(clause, facts)| {
                 TemporalClockSelection::new(
                     checked.source().clone(),
-                    clause.clause().span(),
+                    facts.span(),
                     if profile == EVENT {
                         event_clock(clause.clause().name())
                     } else {
@@ -279,7 +281,7 @@ fn required_clock_selection_refusals_are_typed_and_located() {
     );
 
     let missing_graph = graph(&source);
-    let missing_span = missing_graph.temporal_clauses()[0].clause().span();
+    let missing_span = missing_graph.temporal_clause_facts()[0].span();
     let missing = CheckedPackage::link(missing_graph);
     let refusal = fsl_package::emit(
         &missing,
@@ -302,7 +304,7 @@ fn required_clock_selection_refusals_are_typed_and_located() {
         declaration_span: fsl_foundation::Span { start: 0, end: 1 },
         ..TemporalClockSelection::new(
             surplus_graph.source().clone(),
-            temporal.clause().span(),
+            surplus_graph.temporal_clause_facts()[0].span(),
             event_clock(temporal.clause().name()),
         )
     };
@@ -327,7 +329,7 @@ fn required_clock_selection_refusals_are_typed_and_located() {
     let temporal = &wrong_graph.temporal_clauses()[0];
     let selection = TemporalClockSelection::new(
         wrong_graph.source().clone(),
-        temporal.clause().span(),
+        wrong_graph.temporal_clause_facts()[0].span(),
         timestamp_clock(temporal.clause().name()),
     );
     let wrong_span = selection.declaration_span;
@@ -390,10 +392,10 @@ temporal Window using t over (e: M::Tick) clock "events" on origin {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .expect("the clause checks before its explicit clock is applied");
-    let [temporal] = probe.temporal_clauses() else {
+    let [_] = probe.temporal_clauses() else {
         panic!("one temporal clause");
     };
-    let span = temporal.clause().span();
+    let span = probe.temporal_clause_facts()[0].span();
     let clock = ClockConfiguration::TimestampedEvent {
         timestamp_unit: "ix://acme/rpc/unit/ms".into(),
     };
@@ -618,7 +620,7 @@ fn a_later_dependency_emission_replaces_the_remembered_one() {
         &declared("Bound", "eventually[0,1] holds(c.code = 2)"),
     );
     let graph = graph(&source);
-    let span = graph.temporal_clauses()[0].clause().span();
+    let span = graph.temporal_clause_facts()[0].span();
     let source_ref = graph.source().clone();
     let package = CheckedPackage::link(graph);
     let limits = EmitLimits::new(1 << 32);
@@ -676,7 +678,7 @@ fn an_importer_keeps_the_library_emission_it_linked() {
             .expect("S3 checks the source")
     };
     let library_graph = checked(&source, "test/lib");
-    let span = library_graph.temporal_clauses()[0].clause().span();
+    let span = library_graph.temporal_clause_facts()[0].span();
     let source_ref = library_graph.source().clone();
     let library = Arc::new(CheckedPackage::link(library_graph));
     let limits = EmitLimits::new(1 << 32);

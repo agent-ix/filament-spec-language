@@ -69,7 +69,7 @@ fn the_slots_map_to_the_items_of_one_queue() {
     let concrete = world.concrete_system(UNLIMITED);
     let abstracted = world.abstract_system(UNLIMITED);
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &ring_state(&concrete, 1, 2, [0, 1]),
@@ -109,7 +109,7 @@ fn a_reference_inside_a_record_is_lifted_by_field_name() {
     let concrete = world.concrete_system(UNLIMITED);
     let abstracted = world.abstract_system(UNLIMITED);
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         concrete
@@ -148,7 +148,7 @@ fn a_reference_inside_a_tuple_is_lifted_by_position() {
     let concrete = world.concrete_system(UNLIMITED);
     let abstracted = world.abstract_system(UNLIMITED);
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &ring_state(&concrete, 0, 0, [0, 0]),
@@ -184,7 +184,7 @@ fn an_active_union_payload_reference_is_lifted_under_its_tag() {
     let concrete = world.concrete_system(UNLIMITED);
     let abstracted = world.abstract_system(UNLIMITED);
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &ring_state(&concrete, 0, 0, [0, 0]),
@@ -225,7 +225,7 @@ fn an_active_union_payload_reference_is_lifted_under_its_tag() {
         .fields
         .insert(key(RING, "Ring/holder"), empty);
     let mapped_empty = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &concrete_state,
@@ -255,7 +255,7 @@ fn nested_sequence_options_and_references_are_preserved_by_map_state() {
     let concrete = world.concrete_system(UNLIMITED);
     let abstracted = world.abstract_system(UNLIMITED);
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         concrete
@@ -303,7 +303,7 @@ fn an_only_that_finds_two_objects_is_undefined() {
     let abstracted = world.abstract_system(UNLIMITED);
     for (head, size) in [(0, 1), (1, 2), (0, 2), (1, 1)] {
         let Err(MappingFailure::Undefined { row, object, cause }) = map_state(
-            world.refinement(),
+            &world.refinement(),
             &concrete,
             &abstracted,
             &ring_state(&concrete, head, size, [0, 1]),
@@ -325,7 +325,7 @@ fn an_only_that_finds_two_objects_is_undefined() {
         assert_eq!(record.reason, UndefinedReason::OnlyNotOne);
     }
     assert!(map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &ring_state(&concrete, 1, 0, [0, 1]),
@@ -344,7 +344,7 @@ fn an_incomplete_items_row_leaves_the_mapping_undetermined() {
     let concrete = world.concrete_system(ZERO);
     let abstracted = world.abstract_system(UNLIMITED);
     let Err(MappingFailure::Undetermined(undetermined)) = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &ring_state(&concrete, 1, 2, [0, 1]),
@@ -392,7 +392,7 @@ fn step(
 
 fn position(world: &RingWorld, concrete: &ModelState) -> RefinementPosition {
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_system(UNLIMITED),
         &world.abstract_system(UNLIMITED),
         concrete,
@@ -420,7 +420,7 @@ fn verdict_with(
 ) -> StepVerdict {
     let (transition, reached) = step(&world.concrete_system(UNLIMITED), pre, operation, post);
     check_step(
-        world.refinement(),
+        &world.refinement(),
         concrete,
         abstracted,
         &position(world, pre),
@@ -507,7 +507,7 @@ fn composite_reference_lifting_survives_evaluated_steps() {
             .find(|(transition, _)| transition.operation() == operation)
             .unwrap_or_else(|| panic!("{name}: put is enabled"));
         let result = check_step(
-            world.refinement(),
+            &world.refinement(),
             &concrete,
             &abstracted,
             &position(&world, &pre),

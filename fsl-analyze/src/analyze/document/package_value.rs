@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-940: value-validity request facts read from admitted requirement rows.
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::{
     CapabilityKind, DomainKey as WireKey, DomainKind as WireKind, RequirementExtent,
     RequirementItemRow, RequirementRecord as WireRecord,
@@ -13,7 +14,7 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{BarePackage, ValueFunction};
 use fsl_route::request::RequirementItem;
 use fsl_route::Registry;
-use fsl_semantics::check::{Capability, PathGuard};
+use fsl_semantics::check::PathGuard;
 use fsl_semantics::family::ClaimExtent;
 use ix_trace_rs::implements;
 

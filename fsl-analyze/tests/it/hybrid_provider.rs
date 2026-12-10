@@ -8,6 +8,7 @@ mod false_claim;
 mod reference_class;
 
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
+use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -25,7 +26,7 @@ use fsl_replay::{
     TerminalValue, UnavailabilityCause, WitnessFailure,
 };
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
-use fsl_semantics::check::{Capability, ModeIndex, VariableIndex};
+use fsl_semantics::check::{ModeIndex, VariableIndex};
 use ix_trace_rs::trace;
 use serde_json::json;
 

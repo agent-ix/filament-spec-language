@@ -6,6 +6,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::node::{EndSide, NodeKind};
+use filament_checked::CheckedNode;
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, EffectiveId, IllTypedCause, Presence,
     ValueType,
@@ -15,8 +16,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::FieldRef;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AmbiguousMember, CheckCause, CheckedNode, MemberCandidate, PackageDeclarations,
-    SemanticCheckRefusal,
+    AmbiguousMember, CheckCause, MemberCandidate, PackageDeclarations, SemanticCheckRefusal,
 };
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -354,7 +354,7 @@ fn collection(kind: CollectionKind, element: ValueType, lower: u64, upper: u64) 
 /// role. The body holds no `Attribute` node, so no `deref` read stands in for
 /// a navigation.
 pub(crate) fn navigations(graph: &CheckedGraph) -> Vec<(ValueType, DeclarationKey, String)> {
-    let body = graph.state_clause("I").expect("I is checked").body();
+    let body = graph.state_clause("I").expect("I is checked").body().root();
     let nodes = descendants(body);
     assert!(
         nodes

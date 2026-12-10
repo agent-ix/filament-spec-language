@@ -3,7 +3,7 @@
 //! guarantee declaration, a `Relation` family declaration beside the
 //! abstraction relation (ADR-012 §3, ADR-017 AR-1).
 //!
-//! [`FslCheckedGraph::check_declared_guarantees`] applies FSpec FR-490 "Static
+//! [`SourceCheckedGraph::check_declared_guarantees`] applies FSpec FR-490 "Static
 //! checks" 2 to 6 in order and produces one [`CheckedImplementationGuarantee`]
 //! per declaration, or the first refusal of each declaration that is
 //! refused. The guarantee's constructor is private to this module, so the
@@ -15,6 +15,7 @@
 //! refusal ([`CheckedImplementationGuarantee::item_refusal`], FSpec
 //! FR-490-AC-6), and no other item of the package is affected.
 
+use filament_checked::model::operation::OperationKey;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
@@ -35,18 +36,19 @@ use fsl_foundation::{Code, Span};
 
 use super::abstraction::{
     name_parts, AbstractionKey, AbstractionNodeRefusal, CheckedAbstractionRelation, CheckedBinding,
-    OperationKey, RustPath,
+    RustPath,
 };
-use super::capability::{Capability, DeclarationFamily};
 use super::lowering::SemanticNode;
 use super::node_key::{
     EnvironmentEntry, ImplementationGuaranteeTerm, MeasureEntry, ProgressEntry, SuppliesEntry,
 };
-use super::profile::TemporalProfile;
 use super::rust_syntax::path_defect;
-use super::temporal_clause::{CheckedFormula, FormulaNode};
-use super::FslCheckedGraph;
-use super::TemporalClauseNode;
+use filament_checked::model::temporal::{CheckedFormula, FormulaNode};
+use super::SourceCheckedGraph;
+use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
+use filament_checked::model::capability::Capability;
+use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::temporal::TemporalProfile;
 
 /// What a refused name was written for.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -623,7 +625,9 @@ impl CheckedImplementationGuarantee {
     /// unbounded one, spelled `operator[lower,upper]`. The checked formula
     /// has no previous operator, so none is named.
     pub fn fragment_operator(&self) -> Option<String> {
-        use super::temporal_clause::{BinaryTemporal, CheckedInterval, UnaryTemporal};
+        use filament_checked::model::temporal::UnaryTemporal;
+        use filament_checked::model::temporal::BinaryTemporal;
+        use filament_checked::model::temporal::CheckedInterval;
         use filament_semantic_value::bound::TemporalUpper;
         let nodes = self.clause.formula.nodes();
         let mut under = vec![false; nodes.len()];
@@ -1018,7 +1022,7 @@ pub(crate) fn declaration_origin(name: &str) -> String {
     format!("guarantee {name}")
 }
 
-impl FslCheckedGraph {
+impl SourceCheckedGraph {
     /// FSpec FR-490: the unit's checked `guarantee` declarations, in
     /// declaration order.
     pub fn implementation_guarantees(&self) -> &[CheckedImplementationGuarantee] {
@@ -1303,7 +1307,7 @@ impl FslCheckedGraph {
             });
         }
         Some(GuaranteeClause {
-            node: node.identity(),
+            node: node.identity().clone(),
             name: checked.name().to_owned(),
             form,
             fairness,
@@ -1347,7 +1351,7 @@ impl FslCheckedGraph {
             .and_then(|model| model.export(&parts[1]))
             .ok_or_else(missing)?;
         let owner = self.object_types.get(declaring).ok_or_else(missing)?;
-        let crate::model::operation::OperationLookup::Declared {
+        let filament_checked::model::operation::OperationLookup::Declared {
             declaring: resolved,
             operation,
         } = self
@@ -1426,7 +1430,7 @@ impl FslCheckedGraph {
         relation: &CheckedAbstractionRelation,
     ) -> Option<GuaranteeItemRefusal> {
         let occurrence = OccurrenceKey::new(
-            super::claims::wire(clause.identity()),
+            super::claims::wire(clause.identity().clone()),
             clause.claim().clone(),
         );
         let mut elements: BTreeSet<AbstractionKey> = self
@@ -1508,7 +1512,7 @@ pub struct ReadGuarantee {
     pub spans: GuaranteeSpans,
 }
 
-impl FslCheckedGraph {
+impl SourceCheckedGraph {
     /// FSpec FR-490 "Checked-package node", the reader's steps after the
     /// shape, identity, term and canonical-order checks: each target is a
     /// node of the package of the kind its member needs, then static checks 4
@@ -1540,7 +1544,7 @@ impl FslCheckedGraph {
         let Some(clause_node) = self
             .temporal_clauses
             .iter()
-            .find(|node| node.identity() == read.clause)
+            .find(|node| *node.identity() == read.clause)
         else {
             return Err(
                 if self.semantic_graph().node(read.clause.clone()).is_some() {

@@ -2662,7 +2662,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
             CheckingLimits::default(),
         )
         .unwrap();
-    let sum_node = checked.root().location().clone();
+    let sum_node = checked.term().body().root().location().clone();
 
     let ValueType::Collection(q_collection_type) = &q_type else {
         unreachable!("q_type is always a collection");

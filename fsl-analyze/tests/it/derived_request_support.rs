@@ -7,6 +7,7 @@
 
 use crate::counter::{clause_text, CONTRACT};
 use crate::dense_route_support::registry;
+use filament_checked::model::capability::Capability;
 use fsl_analyze::analyze::{derived_model_item, AnalyzeItem, AnalyzeRecord, ModelItem};
 use fsl_analyze::model_check::SubjectContext;
 use fsl_eval::model_subject::ModelSubject;
@@ -18,7 +19,6 @@ use fsl_route::deadlock::{
 };
 use fsl_route::model_request::{ModelRequest, WrittenRequest};
 use fsl_route::request::{AbstractSubject, DerivedLimits, ItemKind, RequestItem};
-use fsl_semantics::check::Capability;
 use fsl_semantics::family::{ClaimExtent, Requirements};
 use fsl_semantics::library::LibraryName;
 use std::collections::BTreeSet;

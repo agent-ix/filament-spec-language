@@ -3,36 +3,28 @@
 //! (ADR-026 RT-1 to RT-3).
 //!
 //! [`ScheduleSubject`] is the subject EN-7 analyses and the closed-form
-//! checker recomputes: a [`TaskSet`] and a [`ScheduleClaim`], admitted
+//! checker recomputes: a [`TaskSet`] and a [`ClosedFormScheduleClaim`], admitted
 //! together so that no analysis divides by a zero period, ranks a task
 //! with no priority, or names a task the set does not hold. Every time
 //! value is an exact rational in the task set's one unit; WCETs, blocking
 //! terms and jitter are the stated premises of the claim (RT-2).
 
+use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use filament_exact::{Identifier, Rational};
 use fsl_foundation::diagnostic::Code;
 
 use crate::certificate::closed_form::outcome::ClosedFormAnalysis;
 use fsl_foundation::QualifiedName;
 
-/// How a task's jobs arrive (RT-1).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Arrival {
-    /// A job every `period`.
-    Periodic {
-        /// The period `T`.
-        period: Rational,
-    },
-    /// Jobs at least `min_interarrival` apart.
-    Sporadic {
-        /// The minimum inter-arrival time `T`.
-        min_interarrival: Rational,
-    },
+/// The accessors the closed-form recomputation reads off the provider's
+/// checked arrival model.
+pub(crate) trait ArrivalInterval {
+    /// The period or minimum inter-arrival time `T`.
+    fn interval(&self) -> &Rational;
 }
 
-impl Arrival {
-    /// The period or minimum inter-arrival time `T`.
-    pub fn interval(&self) -> &Rational {
+impl ArrivalInterval for Arrival {
+    fn interval(&self) -> &Rational {
         match self {
             Self::Periodic { period } => period,
             Self::Sporadic { min_interarrival } => min_interarrival,
@@ -40,49 +32,33 @@ impl Arrival {
     }
 }
 
-/// A task's worst-case execution time (RT-1).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Wcet {
-    /// One budget `C`, for a `LO` task or a `HI` task whose budgets agree.
-    Single(Rational),
-    /// A `HI` task's two budgets, `C(LO) <= C(HI)`.
-    Dual {
-        /// `C(LO)`.
-        lo: Rational,
-        /// `C(HI)`.
-        hi: Rational,
-    },
+/// The accessors the closed-form recomputation reads off the provider's
+/// checked execution-time budget.
+pub(crate) trait WcetBudgets {
+    /// `C(LO)`, or the one budget.
+    fn lo(&self) -> &Rational;
+    /// `C(HI)`, or the one budget.
+    fn hi(&self) -> &Rational;
 }
 
-impl Wcet {
-    /// `C(LO)`, or the one budget.
-    pub fn lo(&self) -> &Rational {
+impl WcetBudgets for Wcet {
+    fn lo(&self) -> &Rational {
         match self {
             Self::Single(budget) | Self::Dual { lo: budget, .. } => budget,
         }
     }
 
-    /// `C(HI)`, or the one budget.
-    pub fn hi(&self) -> &Rational {
+    fn hi(&self) -> &Rational {
         match self {
             Self::Single(budget) | Self::Dual { hi: budget, .. } => budget,
         }
     }
 }
 
-/// A task's criticality (RT-1).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Criticality {
-    /// `LO`.
-    Lo,
-    /// `HI`.
-    Hi,
-}
-
 /// One task of a task set (RT-1). A smaller `priority` is a higher
 /// priority (FSpec FR-419).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Task {
+pub struct ClosedFormTask {
     /// The task's name.
     pub name: Identifier,
     /// Its arrival and `T`.
@@ -101,20 +77,9 @@ pub struct Task {
     pub blocking: Rational,
 }
 
-/// A scheduling policy (RT-3).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SchedulingPolicy {
-    /// `fixed-priority`.
-    FixedPriority,
-    /// `edf`.
-    Edf,
-    /// `amc`.
-    Amc,
-}
-
 /// A claim over a task set (RT-3).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ScheduleClaim {
+pub enum ClosedFormScheduleClaim {
     /// `schedulable S under P`.
     Schedulable(SchedulingPolicy),
     /// `response S.τ <= d under fixed-priority`.
@@ -273,13 +238,13 @@ impl TaskSetRefusal {
 pub struct TaskSet {
     /// The supplied task-set identity.
     pub name: QualifiedName,
-    /// Task declarations in their supplied order.
-    pub tasks: Vec<Task>,
+    /// ClosedFormTask declarations in their supplied order.
+    pub tasks: Vec<ClosedFormTask>,
 }
 
 impl TaskSet {
     /// Admit `tasks` as the task set `name`.
-    pub fn new(name: QualifiedName, tasks: Vec<Task>) -> Result<Self, TaskSetRefusal> {
+    pub fn new(name: QualifiedName, tasks: Vec<ClosedFormTask>) -> Result<Self, TaskSetRefusal> {
         if tasks.is_empty() {
             return Err(TaskSetRefusal::Empty { task_set: name });
         }
@@ -300,17 +265,17 @@ impl TaskSet {
     }
 
     /// The tasks, in declared order.
-    pub fn tasks(&self) -> &[Task] {
+    pub fn tasks(&self) -> &[ClosedFormTask] {
         &self.tasks
     }
 
     /// The task named `name`.
-    pub fn task(&self, name: &Identifier) -> Option<&Task> {
+    pub fn task(&self, name: &Identifier) -> Option<&ClosedFormTask> {
         self.tasks.iter().find(|task| &task.name == name)
     }
 }
 
-fn check_task(task: &Task) -> Result<(), TaskSetRefusal> {
+fn check_task(task: &ClosedFormTask) -> Result<(), TaskSetRefusal> {
     let zero = Rational::from_integer(filament_exact::Integer::zero());
     let positive = |value: &Rational, member| {
         if *value > zero {
@@ -357,7 +322,7 @@ pub struct ScheduleSubject {
     /// The supplied task-set declarations.
     pub task_set: TaskSet,
     /// The supplied scheduling claim.
-    pub claim: ScheduleClaim,
+    pub claim: ClosedFormScheduleClaim,
 }
 
 impl ScheduleSubject {
@@ -365,9 +330,9 @@ impl ScheduleSubject {
     /// claim needs a distinct priority on every task, a response claim
     /// names a task of the set, and an `edf` claim reads no priority and
     /// refuses a task with jitter or blocking, which its test ignores.
-    pub fn new(task_set: TaskSet, claim: ScheduleClaim) -> Result<Self, TaskSetRefusal> {
+    pub fn new(task_set: TaskSet, claim: ClosedFormScheduleClaim) -> Result<Self, TaskSetRefusal> {
         match &claim {
-            ScheduleClaim::Schedulable(SchedulingPolicy::Edf) => {
+            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => {
                 let zero = Rational::from_integer(filament_exact::Integer::zero());
                 for task in task_set.tasks() {
                     for (member, value) in [
@@ -383,7 +348,7 @@ impl ScheduleSubject {
                     }
                 }
             }
-            ScheduleClaim::Schedulable(policy) => {
+            ClosedFormScheduleClaim::Schedulable(policy) => {
                 check_priorities(&task_set)?;
                 if *policy == SchedulingPolicy::Amc {
                     if let Some(task) = task_set
@@ -397,7 +362,7 @@ impl ScheduleSubject {
                     }
                 }
             }
-            ScheduleClaim::Response { task, .. } => {
+            ClosedFormScheduleClaim::Response { task, .. } => {
                 check_priorities(&task_set)?;
                 if task_set.task(task).is_none() {
                     return Err(TaskSetRefusal::UnknownTask { task: task.clone() });
@@ -413,30 +378,30 @@ impl ScheduleSubject {
     }
 
     /// The claim.
-    pub fn claim(&self) -> &ScheduleClaim {
+    pub fn claim(&self) -> &ClosedFormScheduleClaim {
         &self.claim
     }
 
     /// The closed-form analysis the claim names (RT-7).
     pub fn analysis(&self) -> ClosedFormAnalysis {
         match &self.claim {
-            ScheduleClaim::Schedulable(SchedulingPolicy::Edf) => ClosedFormAnalysis::EdfQpa,
-            ScheduleClaim::Schedulable(SchedulingPolicy::Amc) => ClosedFormAnalysis::AmcRtb,
-            ScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority)
-            | ScheduleClaim::Response { .. } => ClosedFormAnalysis::FixedPriorityRta,
+            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => ClosedFormAnalysis::EdfQpa,
+            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc) => ClosedFormAnalysis::AmcRtb,
+            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority)
+            | ClosedFormScheduleClaim::Response { .. } => ClosedFormAnalysis::FixedPriorityRta,
         }
     }
 
     /// The tasks a fixed-priority or AMC analysis visits, highest priority
     /// first. Every task of such a subject has a priority.
-    pub fn by_priority(&self) -> Vec<&Task> {
-        let mut tasks: Vec<&Task> = self.task_set.tasks().iter().collect();
+    pub fn by_priority(&self) -> Vec<&ClosedFormTask> {
+        let mut tasks: Vec<&ClosedFormTask> = self.task_set.tasks().iter().collect();
         tasks.sort_by_key(|task| task.priority);
         tasks
     }
 
     /// The tasks of higher priority than `task`.
-    pub fn higher_priority<'a>(&'a self, task: &'a Task) -> impl Iterator<Item = &'a Task> {
+    pub fn higher_priority<'a>(&'a self, task: &'a ClosedFormTask) -> impl Iterator<Item = &'a ClosedFormTask> {
         self.task_set
             .tasks()
             .iter()
@@ -445,19 +410,19 @@ impl ScheduleSubject {
 
     /// The bound a task's response time is held to: the claim's `d` for the
     /// task a response claim names, the task's deadline otherwise.
-    pub fn bound<'a>(&'a self, task: &'a Task) -> &'a Rational {
+    pub fn bound<'a>(&'a self, task: &'a ClosedFormTask) -> &'a Rational {
         match &self.claim {
-            ScheduleClaim::Response { task: named, bound } if *named == task.name => bound,
-            ScheduleClaim::Response { .. } | ScheduleClaim::Schedulable(_) => &task.deadline,
+            ClosedFormScheduleClaim::Response { task: named, bound } if *named == task.name => bound,
+            ClosedFormScheduleClaim::Response { .. } | ClosedFormScheduleClaim::Schedulable(_) => &task.deadline,
         }
     }
 
     /// The tasks the claim's fixed-priority analysis covers: the named task
     /// for a response claim, every task otherwise, highest priority first.
-    pub fn analysed(&self) -> Vec<&Task> {
+    pub fn analysed(&self) -> Vec<&ClosedFormTask> {
         match &self.claim {
-            ScheduleClaim::Response { task, .. } => self.task_set.task(task).into_iter().collect(),
-            ScheduleClaim::Schedulable(_) => self.by_priority(),
+            ClosedFormScheduleClaim::Response { task, .. } => self.task_set.task(task).into_iter().collect(),
+            ClosedFormScheduleClaim::Schedulable(_) => self.by_priority(),
         }
     }
 }

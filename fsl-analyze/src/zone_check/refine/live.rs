@@ -212,6 +212,7 @@ impl Product<'_, '_> {
     fn live_product(&self, run: &Run<'_, '_, '_>) -> Result<Live, Halt> {
         let concrete_fairness: Vec<_> = self
             .refinement
+            .facts()
             .concrete_operation_fairness()
             .cloned()
             .collect();
@@ -305,6 +306,7 @@ impl Product<'_, '_> {
         let identities: Vec<ModelTransition> = identities.into_values().collect();
         let abstract_fairness: Vec<_> = self
             .refinement
+            .facts()
             .abstract_operation_fairness()
             .cloned()
             .collect();
@@ -322,7 +324,7 @@ impl Product<'_, '_> {
             .refinement
             .objects()
             .iter()
-            .any(|object| !object.hidden.is_empty());
+            .any(|object| !object.hidden().is_empty());
         let mut not_concretised = false;
         // With a hidden field the model does not depend on the class, so one
         // pass decides every class together (FR-899).
@@ -407,7 +409,7 @@ impl Product<'_, '_> {
             run.poll()?;
             let state = initial.discrete().clone();
             let verdict = crate::model_check::refinement_kernel::check_initial(
-                self.refinement,
+                &self.refinement,
                 concrete,
                 self.abstract_system,
                 index,
@@ -854,7 +856,7 @@ impl Product<'_, '_> {
             return Ok(Moved::To(moved.clone()));
         }
         let result = check_step(
-            self.refinement,
+            &self.refinement,
             run.timed.system(),
             self.abstract_system,
             &self.positions[node.q],
@@ -957,7 +959,7 @@ impl Product<'_, '_> {
             return Ok(view);
         };
         let mut constrained = BTreeSet::new();
-        for constraint in self.refinement.abstract_operation_fairness() {
+        for constraint in self.refinement.facts().abstract_operation_fairness() {
             let operation = constraint.operation();
             let text = self
                 .abstract_system
@@ -1254,6 +1256,7 @@ impl Product<'_, '_> {
             .collect::<Result<Vec<_>, ZoneCheckRefusal>>()?;
         let fairness_constraints: Vec<_> = self
             .refinement
+            .facts()
             .abstract_operation_fairness()
             .cloned()
             .collect();
@@ -1344,7 +1347,7 @@ impl Product<'_, '_> {
         live: &Live,
         cycle: &[usize],
     ) -> Result<Result<usize, Decided>, Halt> {
-        let count = self.refinement.abstract_operation_fairness().count();
+        let count = self.refinement.facts().abstract_operation_fairness().count();
         for index in 0..count {
             match self.candidate_loop_has_fair_run(run, live, cycle, FairScope::Only(index))? {
                 Ok(false) => return Ok(Ok(index)),
@@ -1382,7 +1385,7 @@ impl Product<'_, '_> {
             .refinement
             .objects()
             .iter()
-            .any(|object| !object.hidden.is_empty());
+            .any(|object| !object.hidden().is_empty());
         let mut transitions: Vec<ModelTransition> = Vec::new();
         let mut number = |transition: &ModelTransition| -> Identity {
             let index = match transitions.iter().position(|held| held == transition) {
@@ -1449,6 +1452,7 @@ impl Product<'_, '_> {
         }
         let constraint = self
             .refinement
+            .facts()
             .abstract_operation_fairness()
             .nth(class.constraint())
             .ok_or(ZoneCheckRefusal::Fault("class-constraint"))?;
@@ -1471,6 +1475,7 @@ impl Product<'_, '_> {
         };
         let concrete_fairness: Vec<_> = self
             .refinement
+            .facts()
             .concrete_operation_fairness()
             .cloned()
             .collect();
@@ -1515,6 +1520,7 @@ impl Product<'_, '_> {
         });
         let constraint = self
             .refinement
+            .facts()
             .abstract_operation_fairness()
             .nth(named)
             .ok_or(ZoneCheckRefusal::Fault("class-constraint"))?
@@ -1523,7 +1529,7 @@ impl Product<'_, '_> {
             .refinement
             .objects()
             .iter()
-            .any(|object| !object.hidden.is_empty());
+            .any(|object| !object.hidden().is_empty());
         let failure = if hidden {
             RefinementFailure::HiddenUnfair {
                 constraint: constraint.clone(),
@@ -1542,6 +1548,7 @@ impl Product<'_, '_> {
             over_binding: None,
             fairness: self
                 .refinement
+                .facts()
                 .concrete_operation_fairness()
                 .cloned()
                 .collect(),

@@ -4,11 +4,12 @@
 
 #[cfg(feature = "filament-extraction")]
 use crate::config_version_spine::{spine, Case};
+use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use fsl_command::command::{self, CommandRunLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{self as workflow, DependencyInput, ParseRequest, SpineLimits};
-use fsl_semantics::check::{BodyTerm, Capability, LeafTerm, MemberTerm};
+use fsl_semantics::check::{BodyTerm, LeafTerm, MemberTerm};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};

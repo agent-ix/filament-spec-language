@@ -6,7 +6,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 
-use crate::check::FslCheckedGraph;
+use crate::check::SourceCheckedGraph;
 
 #[trace("FR-226-AC-13")]
 #[test]
@@ -71,7 +71,7 @@ fn funded_diagnostic_visitation_keeps_canonical_order_and_first_denial() {
         result_units: 4096,
         projection_bytes: 1_000_000,
     };
-    let visit = |graph: &FslCheckedGraph, work| {
+    let visit = |graph: &SourceCheckedGraph, work| {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(1_000_000, limits(work), &request);
         let mut admission = Admission {

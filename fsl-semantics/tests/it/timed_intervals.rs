@@ -9,15 +9,19 @@
 //! [`PackageDeclarations::time_sources`]. The family check does not type
 //! `holds` conditions (the package check does, FR-337), so atoms are text.
 
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::TimedPropertyForm;
+use filament_checked::model::temporal::{ModelTimeBinding, TimeSourceKind};
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::{InvalidTimedInterval, TimedInterval};
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::Span;
 use fsl_semantics::check::{
-    check_clauses, CheckCause, CheckedInterval, CheckedTemporalClause, ModelTimeBinding,
-    ModelTimeSource, PackageDeclarations, SemanticCheckRefusal, TemporalCause, TemporalProfile,
-    TemporalTraceFamily, TimeSourceKind, TimeUnitCause, TimedPropertyForm,
+    check_clauses, claim_requirements, interval_key, model_time_binding, timed_interval_key,
+    CheckCause, ClauseCheck, ModelTimeSource, PackageDeclarations, SemanticCheckRefusal,
+    TemporalCause, TemporalTraceFamily, TimeUnitCause,
 };
 use fsl_semantics::family::{FamilyContract, UnsupportedItem};
 use ix_trace_rs::trace;
@@ -46,7 +50,7 @@ const UNITS: &str = "dimension Time;\n\
      unit ms : Time = rational(1, 1000) * s;\n\
      unit m : Length = rational(1, 1);\n";
 
-type Outcome = Result<CheckedTemporalClause, StageFailure<SemanticCheckRefusal>>;
+type Outcome = Result<ClauseCheck, StageFailure<SemanticCheckRefusal>>;
 
 fn document() -> Vec<u8> {
     config_version_document(
@@ -109,7 +113,7 @@ fn check_with(
     (text, package, outcome)
 }
 
-fn checked(body: &str) -> (String, CheckedTemporalClause) {
+fn checked(body: &str) -> (String, ClauseCheck) {
     match check_with(UNITS, OVER, "model-time", body, vec![dense_ms()]) {
         (text, _, Ok(clause)) => (text, clause),
         (_, _, Err(failure)) => panic!("{body}: the clause checks, not {failure:?}"),
@@ -208,18 +212,11 @@ fn model_clock_defaults_equal_explicit_bindings_and_refuse_untimed_time() {
     };
     let defaulted = settles("");
     let explicit = settles("clock \"model-time\" ");
-    let binding = ModelTimeBinding {
-        model: "Rpc".to_owned(),
-        source: TimeSourceKind::Dense,
-        unit: "ms".to_owned(),
-    };
-    assert_eq!(defaulted.clock(), "model-time");
-    assert_eq!(defaulted.time_binding(), Some(&binding));
-    assert_eq!(defaulted.time_binding(), explicit.time_binding());
-    assert_eq!(
-        defaulted.evaluator_view().clock_binding(),
-        explicit.evaluator_view().clock_binding()
-    );
+    let binding = model_time_binding("Rpc".to_owned(), TimeSourceKind::Dense, "ms".to_owned());
+    assert_eq!(defaulted.0.clock(), "model-time");
+    assert_eq!(defaulted.1.time_binding(), Some(&binding));
+    assert_eq!(defaulted.1.time_binding(), explicit.1.time_binding());
+    assert_eq!(defaulted.0.clock_binding(), explicit.0.clock_binding());
     let (_, no_late_reply) = model_clause(
         &rpc_document,
         &profiles,
@@ -230,8 +227,8 @@ fn model_clock_defaults_equal_explicit_bindings_and_refuse_untimed_time() {
         vec![rpc_time(TimeSourceKind::Dense)],
     );
     let no_late_reply = no_late_reply.expect("NoLateReply checks under model steps");
-    assert_eq!(no_late_reply.clock(), "model-steps");
-    assert_eq!(no_late_reply.time_binding(), None);
+    assert_eq!(no_late_reply.0.clock(), "model-steps");
+    assert_eq!(no_late_reply.1.time_binding(), None);
 
     let counter_profiles = format!(
         "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
@@ -251,14 +248,14 @@ fn model_clock_defaults_equal_explicit_bindings_and_refuse_untimed_time() {
     };
     let (_, defaulted) = counter("inf", "");
     let defaulted = defaulted.expect("the untimed Counter defaults to model steps");
-    assert_eq!(defaulted.clock(), "model-steps");
-    assert_eq!(defaulted.time_binding(), None);
+    assert_eq!(defaulted.0.clock(), "model-steps");
+    assert_eq!(defaulted.1.time_binding(), None);
     let (_, explicit) = counter("inf", "clock \"model-steps\" ");
     assert_eq!(
-        defaulted.evaluator_view().clock_binding(),
+        defaulted.0.clock_binding(),
         explicit
             .expect("explicit Counter steps check")
-            .evaluator_view()
+            .0
             .clock_binding()
     );
     let (text, refusal) = counter("t", "clock \"model-time\" ");
@@ -304,30 +301,26 @@ fn model_time_source_and_period_change_binding_keys_and_time_differs_from_steps(
     };
     let tick_one = clause(tick(1), "t", "model-time", "[0 ms, 3 ms]");
     let tick_two = clause(tick(2), "t", "model-time", "[0 ms, 3 ms]");
-    let expected = |source| ModelTimeBinding {
-        model: "Rpc".to_owned(),
-        source,
-        unit: "ms".to_owned(),
-    };
-    assert_eq!(dense.profile(), TemporalProfile::Timed);
-    assert_eq!(tick_one.profile(), dense.profile());
-    assert_eq!(tick_two.profile(), dense.profile());
-    assert_eq!(dense.time_binding(), Some(&expected(TimeSourceKind::Dense)));
-    assert_eq!(tick_one.time_binding(), Some(&expected(tick(1))));
-    assert_eq!(tick_two.time_binding(), Some(&expected(tick(2))));
-    assert_ne!(dense.time_binding(), tick_one.time_binding());
-    assert_ne!(tick_one.time_binding(), tick_two.time_binding());
+    let expected = |source| model_time_binding("Rpc".to_owned(), source, "ms".to_owned());
+    assert_eq!(dense.0.profile(), TemporalProfile::Timed);
+    assert_eq!(tick_one.0.profile(), dense.0.profile());
+    assert_eq!(tick_two.0.profile(), dense.0.profile());
+    assert_eq!(
+        dense.1.time_binding(),
+        Some(&expected(TimeSourceKind::Dense))
+    );
+    assert_eq!(tick_one.1.time_binding(), Some(&expected(tick(1))));
+    assert_eq!(tick_two.1.time_binding(), Some(&expected(tick(2))));
+    assert_ne!(dense.1.time_binding(), tick_one.1.time_binding());
+    assert_ne!(tick_one.1.time_binding(), tick_two.1.time_binding());
     let steps = clause(TimeSourceKind::Dense, "ev", "model-steps", "[0,3]");
-    let step_node = steps.operators()[0].node;
-    let time_node = dense.operators()[0].node;
-    assert_eq!(steps.timed_interval_key(step_node), None);
-    assert_eq!(dense.interval_key(time_node), None);
-    let step_key = steps
-        .interval_key(step_node)
-        .expect("a typed step interval key");
-    let time_key = dense
-        .timed_interval_key(time_node)
-        .expect("a typed timed interval key");
+    let step_node = steps.1.operators()[0].node;
+    let time_node = dense.1.operators()[0].node;
+    assert_eq!(timed_interval_key(&steps.0, &steps.1, step_node), None);
+    assert_eq!(interval_key(&dense.0, &dense.1, time_node), None);
+    let step_key = interval_key(&steps.0, &steps.1, step_node).expect("a typed step interval key");
+    let time_key =
+        timed_interval_key(&dense.0, &dense.1, time_node).expect("a typed timed interval key");
     assert_eq!((step_key.lower(), step_key.upper()), (0, 3));
     assert_eq!(
         (time_key.interval().lower(), time_key.interval().upper()),
@@ -340,8 +333,9 @@ fn model_time_source_and_period_change_binding_keys_and_time_differs_from_steps(
 }
 
 /// The timed interval of the clause's only interval operator.
-fn only_interval(clause: &CheckedTemporalClause) -> &TimedInterval {
+fn only_interval(clause: &ClauseCheck) -> &TimedInterval {
     let timed: Vec<&TimedInterval> = clause
+        .1
         .operators()
         .iter()
         .filter_map(|operator| match &operator.interval {
@@ -400,20 +394,20 @@ fn timed_clauses_classify_in_fr234_order() {
         ),
     ] {
         let (_, clause) = checked(body);
-        assert_eq!(clause.profile(), TemporalProfile::Timed, "{body}");
-        assert_eq!(clause.timed_form(), Some(&form), "{body}");
-        assert_eq!(clause.property_form(), None, "{body}");
-        assert_eq!(clause.horizon(), None, "{body}");
+        assert_eq!(clause.0.profile(), TemporalProfile::Timed, "{body}");
+        assert_eq!(clause.0.timed_form(), Some(&form), "{body}");
+        assert_eq!(clause.0.property_form(), None, "{body}");
+        assert_eq!(clause.0.horizon(), None, "{body}");
         assert_eq!(
-            clause.time_binding(),
-            Some(&ModelTimeBinding {
-                model: "Config".to_owned(),
-                source: TimeSourceKind::Dense,
-                unit: "ms".to_owned(),
-            }),
+            clause.1.time_binding(),
+            Some(&model_time_binding(
+                "Config".to_owned(),
+                TimeSourceKind::Dense,
+                "ms".to_owned(),
+            )),
             "{body}"
         );
-        assert_eq!(clause.unsupported_punctual(), None, "{body}");
+        assert_eq!(clause.1.unsupported_punctual(), None, "{body}");
     }
 }
 
@@ -427,11 +421,9 @@ fn timed_clauses_classify_in_fr234_order() {
 fn timed_intervals_keep_their_openness_and_refuse_empty_or_inverted_bounds() {
     let key = |body: &str| {
         let (_, clause) = checked(body);
-        let operator = clause.operators()[0].node;
-        assert_eq!(clause.interval_key(operator), None, "{body}");
-        let key = clause
-            .timed_interval_key(operator)
-            .expect("a timed interval key");
+        let operator = clause.1.operators()[0].node;
+        assert_eq!(interval_key(&clause.0, &clause.1, operator), None, "{body}");
+        let key = timed_interval_key(&clause.0, &clause.1, operator).expect("a timed interval key");
         (only_interval(&clause).clone(), key)
     };
     let (closed, closed_key) = key("eventually[0 ms, 3 ms] holds(c.healthy)");
@@ -497,21 +489,22 @@ fn a_punctual_interval_is_unsupported_outside_a_bounded_window() {
         checked("always (holds(c.healthy) implies eventually[2 ms, 2 ms] holds(not c.healthy))");
     let span = first(&text, "[2 ms, 2 ms]");
     assert!(only_interval(&unbounded).is_punctual());
-    assert_eq!(unbounded.unsupported_punctual(), Some(span));
+    assert_eq!(unbounded.1.unsupported_punctual(), Some(span));
     let [claim] = TemporalTraceFamily::requirements(&unbounded)
         .try_into()
         .expect("one claim");
-    let requirements = claim
-        .requirements(
-            fixture_key(1),
-            &[fixture_key(2)],
-            &[filament_semantic_value::bound::DomainKey::Population {
-                member_type: fixture_key(3),
-                ordinal: 0,
-            }],
-            &[],
-        )
-        .expect("the record is keyed");
+    let requirements = claim_requirements(
+        &claim,
+        unbounded.1.unsupported_punctual(),
+        fixture_key(1),
+        &[fixture_key(2)],
+        &[filament_semantic_value::bound::DomainKey::Population {
+            member_type: fixture_key(3),
+            ordinal: 0,
+        }],
+        &[],
+    )
+    .expect("the record is keyed");
     assert_eq!(
         requirements.unsupported(),
         Some(&UnsupportedItem::PunctualInterval { span })
@@ -519,11 +512,11 @@ fn a_punctual_interval_is_unsupported_outside_a_bounded_window() {
 
     let (_, bounded) = checked("eventually[2 ms, 2 ms] holds(not c.healthy)");
     assert_eq!(
-        bounded.timed_form(),
+        bounded.0.timed_form(),
         Some(&TimedPropertyForm::BoundedWindow { horizon: whole(2) })
     );
     assert!(only_interval(&bounded).is_punctual());
-    assert_eq!(bounded.unsupported_punctual(), None);
+    assert_eq!(bounded.1.unsupported_punctual(), None);
 }
 
 /// FR-233 as the requirement reads it: `model-time` over a model with no time source

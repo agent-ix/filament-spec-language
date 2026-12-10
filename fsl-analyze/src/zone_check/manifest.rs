@@ -11,13 +11,14 @@
 //! decides under weak and strong fairness read over time (FR-240), and
 //! applies symmetry and no other reduction (FSpec FR-430).
 
+use filament_checked::model::capability::Capability;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::ReductionKind;
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, FairnessKindsMember, FairnessLabel,
     ManifestMembers, Mode, ProviderOrigin, RegistrationRefusal,
 };
-use fsl_semantics::check::Capability;
+use fsl_semantics::check::capability_wire;
 
 /// EN-6's backend identity, the identity its terminal records name.
 pub const BACKEND_ID: &str = "en-6";
@@ -26,15 +27,15 @@ pub const BACKEND_ID: &str = "en-6";
 /// release-backed schedulability over task products.
 pub const ADVERTISED: [(Option<&str>, Option<&str>); 3] = [
     (
-        Some(Capability::TemporalSatisfaction.to_wire()),
+        Some(capability_wire(Capability::TemporalSatisfaction)),
         Some(Mode::Bounded.to_wire()),
     ),
     (
-        Some(Capability::TemporalSatisfaction.to_wire()),
+        Some(capability_wire(Capability::TemporalSatisfaction)),
         Some(Mode::Unbounded.to_wire()),
     ),
     (
-        Some(Capability::Schedulability.to_wire()),
+        Some(capability_wire(Capability::Schedulability)),
         Some(Mode::Bounded.to_wire()),
     ),
 ];

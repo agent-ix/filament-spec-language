@@ -9,7 +9,7 @@ use filament_contract_model::{
 
 use super::graph::Graph;
 use super::subject::{
-    subject_in, Activation, ClauseOccurrence, TemporalSubjectView, FORMULA_VISITS,
+    subject_in, ActivationArgument, ClauseOccurrence, TemporalSubjectView, FORMULA_VISITS,
 };
 use super::ViewRefusal;
 
@@ -189,8 +189,8 @@ pub(crate) fn read_predicate<'p>(
         .ok_or(ViewRefusal::UnresolvedClause)?;
 
     let guard = match subject.activation() {
-        Activation::Each { guard, .. } => guard.as_ref(),
-        Activation::Origin => None,
+        ActivationArgument::Each { guard, .. } => guard.as_ref(),
+        ActivationArgument::Origin => None,
     };
     let formula_root = graph
         .arguments(clause_at)

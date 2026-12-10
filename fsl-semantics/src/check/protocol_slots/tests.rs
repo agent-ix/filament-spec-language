@@ -11,9 +11,9 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use super::{CheckedLifetime, CheckedTerminalMember};
-use crate::check::protocol_clause::ProtocolNodeId;
 use crate::check::refusal::{ProtocolAnchorCause, ProtocolReferenceCause, SlotKind};
-use crate::check::{CheckCause, FslCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use crate::check::{CheckCause, SourceCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use filament_checked::model::protocol::ProtocolNodeId;
 
 mod fixture {
     use crate as semantics;
@@ -96,7 +96,7 @@ fn assembled(text: &str) -> PackageDeclarations {
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
 }
 
-fn check(text: &str) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(text: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     assembled(text).check(
         CheckMode::Linked,
         CheckingLimits::default(),
@@ -107,7 +107,7 @@ fn check(text: &str) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
 /// The checked graph of `text`, which must raise no refusal other than an
 /// emission refusal (`NotEmitted`): these tests read the S3 check of the
 /// protocol's slots, and what the lowering stage emits is its own contract.
-fn checks(text: &str) -> FslCheckedGraph {
+fn checks(text: &str) -> SourceCheckedGraph {
     let graph = assembled(text)
         .check_with_protocol_results(
             CheckMode::Linked,
@@ -160,12 +160,11 @@ impl std::ops::Deref for AnchorRefusal {
     }
 }
 
-fn terminal(graph: &FslCheckedGraph) -> &CheckedTerminalMember {
+fn terminal(graph: &SourceCheckedGraph) -> &CheckedTerminalMember {
     &graph
         .protocol("Fill")
         .expect("the checked protocol")
-        .slots
-        .terminal
+        .terminal()
 }
 
 fn decision(construct: &str, visible: &str) -> String {
@@ -233,8 +232,8 @@ fn visible_entries_are_expressions_for_choices_and_repeats() {
         let graph = checks(&decision(construct, "got.ready, true and lim >= 0"));
         let checked = graph.protocol("Decisions").expect("checked protocol");
         let visible = match construct {
-            "choice" => &checked.slots.choices[0].visible,
-            "repeat" => &checked.slots.repeats[0].visible,
+            "choice" => &checked.slots().choices()[0].visible(),
+            "repeat" => &checked.slots().repeats()[0].visible(),
             _ => unreachable!(),
         };
         assert_eq!(visible.len(), 2, "{construct} retains two entries");
@@ -369,7 +368,7 @@ fn node_id(text: &str, name: &str) -> ProtocolNodeId {
         .iter()
         .position(|declaration| declaration.name.name == name)
         .unwrap_or_else(|| panic!("a node {name}"));
-    ProtocolNodeId(index)
+    ProtocolNodeId::new(index)
 }
 
 /// FR-218 "Scopes" and FSpec FR-465 "Role": FR-208-AC-1's replicated role
@@ -385,24 +384,29 @@ fn node_id(text: &str, name: &str) -> ProtocolNodeId {
 fn a_replicated_role_records_its_population_maximum_and_lifetime() {
     let graph = checks(&workers("until(r.total > 0 and k.total >= start)"));
     let protocol = graph.protocol("Workers").expect("checked");
-    let [role] = protocol.slots.roles.as_slice() else {
+    let [role] = protocol.slots().replicated_roles() else {
         panic!("one replicated role");
     };
     assert_eq!(
-        (role.role, role.population.node.as_str(), role.max),
+        (role.role(), role.population().node.as_str(), role.max()),
         (1, "ix://example/protocol-obligations/nodes", 1)
     );
     let CheckedLifetime::Until {
         predicate: until, ..
-    } = &role.lifetime
+    } = &role.lifetime()
     else {
-        panic!("an until lifetime, got {:?}", role.lifetime);
+        panic!("an until lifetime, got {:?}", role.lifetime());
     };
     assert_eq!(until.root().value_type(), &ValueType::Boolean);
     let graph = checks(&workers("workflow"));
     assert_eq!(
-        graph.protocol("Workers").expect("checked").slots.roles[0].lifetime,
-        CheckedLifetime::Workflow
+        graph
+            .protocol("Workers")
+            .expect("checked")
+            .slots()
+            .replicated_roles()[0]
+            .lifetime(),
+        &CheckedLifetime::Workflow
     );
 
     let text = workers("until(worked.ready)");
@@ -448,12 +452,17 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
         1,
     );
     let graph = checks(&read_after);
-    let readers = &graph.protocol("Fill").expect("checked").slots.readers;
+    let readers = &graph
+        .protocol("Fill")
+        .expect("checked")
+        .slots()
+        .scopes()
+        .readers();
     let a = readers
         .iter()
-        .find(|readers| readers.binder == "a")
+        .find(|(binder, _)| binder == "a")
         .expect("a's readers");
-    assert_eq!(a.readers, [node_id(&read_after, "Read")]);
+    assert_eq!(a.1, [node_id(&read_after, "Read")]);
 
     let text =
         fill(ORIGIN, "").replacen("as (b: M::Flag) { true }", "as (b: M::Flag) { a.ready }", 1);
@@ -469,8 +478,13 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
     let text = workers("scope");
     let graph = checks(&text);
     assert_eq!(
-        graph.protocol("Workers").expect("checked").slots.roles[0].lifetime,
-        CheckedLifetime::Scope(Some(node_id(&text, "S")))
+        graph
+            .protocol("Workers")
+            .expect("checked")
+            .slots()
+            .replicated_roles()[0]
+            .lifetime(),
+        &CheckedLifetime::Scope(Some(node_id(&text, "S")))
     );
     let text = workers("scope").replacen(
         "check After using v { true };",
@@ -479,8 +493,13 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
     );
     let graph = checks(&text);
     assert_eq!(
-        graph.protocol("Workers").expect("checked").slots.roles[0].lifetime,
-        CheckedLifetime::Scope(Some(node_id(&text, "Main")))
+        graph
+            .protocol("Workers")
+            .expect("checked")
+            .slots()
+            .replicated_roles()[0]
+            .lifetime(),
+        &CheckedLifetime::Scope(Some(node_id(&text, "Main")))
     );
 }
 
@@ -496,14 +515,13 @@ fn a_replicated_roles_population_resolves_in_the_package_of_its_type() {
     let [role] = graph
         .protocol("Workers")
         .expect("checked")
-        .slots
-        .roles
-        .as_slice()
+        .slots()
+        .replicated_roles()
     else {
         panic!("one replicated role");
     };
     assert_eq!(
-        role.population.node,
+        role.population().node,
         "ix://example/protocol-obligations/nodes"
     );
 
@@ -569,10 +587,10 @@ fn send_and_receive_are_owned_by_their_channel_roles_and_count_in_the_region() {
     let owner = |node: &str| {
         let node = node_id(&text, node);
         protocol
-            .owners
+            .owners()
             .iter()
-            .find(|owner| owner.node == node)
-            .map(|owner| protocol.roles[owner.role].name.as_str())
+            .find(|owner| owner.node() == node)
+            .map(|owner| protocol.roles()[owner.role()].name())
     };
     assert_eq!(
         [owner("Tx"), owner("Rx"), owner("Ty"), owner("Ry")],
@@ -593,8 +611,13 @@ fn send_and_receive_are_owned_by_their_channel_roles_and_count_in_the_region() {
         );
     let graph = checks(&scoped);
     assert_eq!(
-        graph.protocol("Workers").expect("checked").slots.roles[0].lifetime,
-        CheckedLifetime::Scope(Some(node_id(&scoped, "Main")))
+        graph
+            .protocol("Workers")
+            .expect("checked")
+            .slots()
+            .replicated_roles()[0]
+            .lifetime(),
+        &CheckedLifetime::Scope(Some(node_id(&scoped, "Main")))
     );
 }
 
@@ -752,8 +775,13 @@ fn a_commit_by_a_scope_role_counts_in_its_region() {
     );
     let graph = checks(&text);
     assert_eq!(
-        graph.protocol("Workers").expect("checked").slots.roles[0].lifetime,
-        CheckedLifetime::Scope(Some(node_id(&text, "Main")))
+        graph
+            .protocol("Workers")
+            .expect("checked")
+            .slots()
+            .replicated_roles()[0]
+            .lifetime(),
+        &CheckedLifetime::Scope(Some(node_id(&text, "Main")))
     );
 }
 
@@ -767,14 +795,14 @@ fn a_node_records_the_role_that_owns_it() {
     let graph = checks(&text);
     let protocol = graph.protocol("Workers").expect("checked");
     assert_eq!(
-        protocol.owners,
-        [crate::check::CheckedOwner {
-            node: node_id(&text, "Work"),
-            role: 1,
-        }]
+        protocol.owners(),
+        [filament_checked::construct::checked_owner(
+            node_id(&text, "Work"),
+            1,
+        )]
     );
-    assert_eq!(protocol.roles[1].name, "r");
-    assert!(protocol.roles[1].replicated);
+    assert_eq!(protocol.roles()[1].name(), "r");
+    assert!(protocol.roles()[1].replicated());
 }
 
 /// ADR-027 §7.1's `Pay` over fixture R: an attempt, its effect with a
@@ -821,25 +849,26 @@ const CHATTER: &str = "protocol Chatter using p over (k: M::Node) on origin {\n\
 #[trace("TC-663", "FR-218-AC-1")]
 #[test]
 fn the_reference_protocols_check_with_their_edges() {
-    use crate::check::protocol_clause::{CausalEdge, EdgeKind, Port, PortRef};
-    let port = |node, port| PortRef { node, port };
+    use filament_checked::construct;
+    use filament_checked::model::protocol::{CausalEdge, EdgeKind, Port, PortRef};
+    let port = |node, port| construct::protocol_port(node, port);
 
     let fill_text = fill(ORIGIN, "");
     let graph = checks(&fill_text);
     let both = node_id(&fill_text, "Both");
-    let edges = &graph.protocol("Fill").expect("checked").edges;
+    let edges = &graph.protocol("Fill").expect("checked").edges();
     for leaf in ["A", "B"] {
         let leaf = node_id(&fill_text, leaf);
-        assert!(edges.contains(&CausalEdge {
-            kind: EdgeKind::Branch,
-            from: port(both, Port::Enter),
-            to: port(leaf, Port::Enter),
-        }));
-        assert!(edges.contains(&CausalEdge {
-            kind: EdgeKind::Join,
-            from: port(leaf, Port::Exit),
-            to: port(both, Port::Exit),
-        }));
+        assert!(edges.contains(&filament_checked::construct::causal_edge(
+            EdgeKind::Branch,
+            port(both, Port::Enter),
+            port(leaf, Port::Enter)
+        )));
+        assert!(edges.contains(&filament_checked::construct::causal_edge(
+            EdgeKind::Join,
+            port(leaf, Port::Exit),
+            port(both, Port::Exit)
+        )));
     }
 
     let pay = format!("{HEADER}{PAY}");
@@ -848,8 +877,8 @@ fn the_reference_protocols_check_with_their_edges() {
         graph
             .protocol("Pay")
             .expect("checked")
-            .obligations
-            .compensations
+            .obligations()
+            .compensations()
             .len(),
         1
     );
@@ -859,20 +888,20 @@ fn the_reference_protocols_check_with_their_edges() {
     assert!(graph
         .protocol("Chatter")
         .expect("checked")
-        .edges
-        .contains(&CausalEdge {
-            kind: EdgeKind::Message,
-            from: port(node_id(&chatter, "Tx"), Port::Exit),
-            to: port(node_id(&chatter, "Rx"), Port::Enter),
-        }));
+        .edges()
+        .contains(&filament_checked::construct::causal_edge(
+            EdgeKind::Message,
+            port(node_id(&chatter, "Tx"), Port::Exit),
+            port(node_id(&chatter, "Rx"), Port::Enter)
+        )));
 
     let graph = checks(&workers("until(r.total > 0)"));
     assert_eq!(
         graph
             .protocol("Workers")
             .expect("checked")
-            .slots
-            .roles
+            .slots()
+            .replicated_roles()
             .len(),
         1
     );

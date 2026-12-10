@@ -17,7 +17,7 @@ use fsl_eval::simulation::{
 };
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{Setting, SettingLimits};
-use fsl_semantics::check::CheckedProtocol;
+use filament_checked::model::protocol::CheckedProtocol;
 use ix_trace_rs::implements;
 
 use crate::certificate::protocol_fairness::{fairness_set, FairnessInputs};
@@ -207,8 +207,8 @@ impl<'a> AbstractProtocolSystem<'a> {
                 ),
             ))?;
         let mut required_temporal_fairness = Vec::new();
-        for requirement in &checked_protocol.requirements {
-            let Some(clause) = package.graph().temporal_clauses().get(requirement.temporal) else {
+        for requirement in checked_protocol.requirements() {
+            let Some(clause) = package.graph().temporal_clauses().get(requirement.temporal()) else {
                 return Err(ProtocolRefusal::Fault(
                     filament_semantic_value::catalog::InternalFault::new(
                         "protocol-refinement",
@@ -218,7 +218,7 @@ impl<'a> AbstractProtocolSystem<'a> {
             };
             required_temporal_fairness.extend(clause.clause().fairness().iter().cloned().map(
                 |constraint| RequiredTemporalFairness {
-                    clause: clause.identity(),
+                    clause: clause.identity().clone(),
                     constraint,
                 },
             ));

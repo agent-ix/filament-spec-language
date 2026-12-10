@@ -10,19 +10,20 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use crate::check::{
-    AccessClass, CheckCause, CheckedAccess, FslCheckedGraph, PackageDeclarations,
-    ProtocolAnchorCause, SemanticCheckRefusal,
+    CheckCause, SourceCheckedGraph, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal,
 };
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType,
-    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord,
-    PopulationRecord, ValueTypeRef,
+    ObjectTypeRecord, OperationMemberRecord, OperationParameterRecord, PopulationRecord,
+    ValueTypeRef,
 };
 use crate::model::intake::SelectedModel;
 use crate::model::normalize::{normalize, NormalizeOutcome};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
+use filament_checked::model::protocol::{AccessClass, CheckedAccess};
 
 #[allow(dead_code)]
 mod attempt_fixture {
@@ -82,7 +83,7 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
     (text, assembled)
 }
 
-fn checks(declarations: &str) -> FslCheckedGraph {
+fn checks(declarations: &str) -> SourceCheckedGraph {
     let (_, assembled) = assemble(declarations);
     assembled
         .check(
@@ -121,14 +122,14 @@ fn located<'t>(text: &'t str, cause: &ProtocolAnchorCause) -> &'t str {
     &text[span.start..span.end]
 }
 
-fn models(graph: &FslCheckedGraph) -> Vec<MemoryModelName> {
+fn models(graph: &SourceCheckedGraph) -> Vec<MemoryModelName> {
     graph
         .protocol("Flow")
         .expect("the checked protocol")
-        .memory
-        .parallels
+        .memory()
+        .parallels()
         .iter()
-        .map(|parallel| parallel.memory)
+        .map(|parallel| parallel.memory())
         .collect()
 }
 
@@ -327,11 +328,11 @@ fn each_fence_ordering_is_recorded() {
         let graph = checks(&protocol(&format!(
             "sequence Main {{ fence Barrier ordering {written}; }}"
         )));
-        let memory = &graph.protocol("Flow").expect("checked").memory;
-        let [fence] = &memory.fences[..] else {
+        let memory = &graph.protocol("Flow").expect("checked").memory();
+        let [fence] = &memory.fences()[..] else {
             panic!("one fence: {memory:?}");
         };
-        assert_eq!(fence.ordering, expected, "{written}");
+        assert_eq!(fence.ordering(), expected, "{written}");
     }
 }
 
@@ -532,12 +533,15 @@ fn classes(source: &str) -> Vec<(String, Option<AccessClass>, Option<AccessOrder
         .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
     let checked = graph.protocol("Flow").expect("the checked protocol");
     checked
-        .memory
-        .accesses
+        .memory()
+        .accesses()
         .iter()
         .map(|access| {
-            let control = checked.controls.control(access.node).expect("in the tree");
-            (control.name.clone(), access.class, access.ordering)
+            let control = checked
+                .controls()
+                .control(access.node())
+                .expect("in the tree");
+            (control.name().to_owned(), access.class(), access.ordering())
         })
         .collect()
 }
@@ -663,14 +667,19 @@ fn store_buffering_checks_under_every_memory_model() {
             graph
                 .protocol("Flow")
                 .expect("checked")
-                .memory
-                .accesses
+                .memory()
+                .accesses()
                 .iter()
-                .all(CheckedAccess::is_atomic),
+                .all(|access| access.ordering().is_some()),
             "{memory}: every attempt is atomic"
         );
         assert_eq!(
-            graph.protocol("Flow").expect("checked").memory.parallels[0].memory,
+            graph
+                .protocol("Flow")
+                .expect("checked")
+                .memory()
+                .parallels()[0]
+                .memory(),
             model
         );
     }
@@ -859,12 +868,19 @@ fn atomicity_follows_the_written_ordering() {
             .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
         let checked = graph.protocol("Flow").expect("the checked protocol");
         checked
-            .memory
-            .accesses
+            .memory()
+            .accesses()
             .iter()
             .map(|access| {
-                let control = checked.controls.control(access.node).expect("in the tree");
-                (control.name.clone(), access.is_atomic(), access.class)
+                let control = checked
+                    .controls()
+                    .control(access.node())
+                    .expect("in the tree");
+                (
+                    control.name().to_owned(),
+                    access.ordering().is_some(),
+                    access.class(),
+                )
             })
             .collect()
     };

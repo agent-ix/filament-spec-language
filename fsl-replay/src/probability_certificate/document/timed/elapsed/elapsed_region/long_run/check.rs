@@ -8,7 +8,7 @@ use crate::probability_certificate::{
     ExactProbabilityCertificateCheck,
 };
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_semantics::check::Bound;
+use filament_checked::model::probabilistic::Bound;
 
 #[path = "conditional.rs"]
 pub(super) mod conditional;
@@ -44,7 +44,7 @@ fn checked_subject(
     {
         return Err(Error::IdentityMismatch);
     }
-    let original = document::bind_claim(claims, item, budget.cancel)?;
+    let original = document::bind_claim(claims, crate::probability_certificate::claim_facts(system), item, budget.cancel)?;
     let worker = system
         .scoped_probability_worker(scope.clone(), budget.cancel)
         .map_err(|failure| reset_long_run::worker_failure(failure, budget.cancel))?;
@@ -55,11 +55,11 @@ fn checked_subject(
         predicate: _,
         bound,
         weight: Some(Weighting::Delay),
-    } = &original.form
+    } = &original.form()
     else {
         return Err(Error::ObjectiveMismatch);
     };
-    let timed = TimedSystem::for_subject(&worker, &original.subject).map_err(|_| unavailable())?;
+    let timed = TimedSystem::for_subject(&worker, &original.subject()).map_err(|_| unavailable())?;
     let grid = grid::reconstruct(&timed, original, budget)?;
     let minimum = matches!(bound, Bound::AtLeast(_));
     let expected_reading = if minimum {
@@ -68,7 +68,7 @@ fn checked_subject(
         crate::ProbabilityLimitReading::Limsup
     };
     let graph = enumerate_every(&timed, original, grid.scale, &grid.caps, budget)?;
-    let expected_optimization = match (&original.scheduler, graph.residual_choice, minimum) {
+    let expected_optimization = match (&original.scheduler(), graph.residual_choice, minimum) {
         (ProbScheduler::Every, _, true) => crate::LongRunOptimization::Minimum,
         (ProbScheduler::Every, _, false) => crate::LongRunOptimization::Maximum,
         (ProbScheduler::Workload(_), false, _) => crate::LongRunOptimization::Workload,
@@ -97,7 +97,7 @@ fn checked_subject(
             Ok(())
         },
     )?;
-    if matches!(original.activation, ClaimActivation::Origin) && offered.conditional.is_some() {
+    if !original.activation().is_each() && offered.conditional.is_some() {
         return Err(unavailable());
     }
     let fair = fairness::records(
@@ -127,7 +127,7 @@ fn checked_subject(
             return Err(unavailable());
         }
     }
-    let rejection = if matches!(original.activation, ClaimActivation::Each { .. }) {
+    let rejection = if original.activation().is_each() {
         conditional::check(&graph, &timed, original, &offered, budget)?
     } else {
         check_graph(&graph, &timed, original, &offered, minimum, budget)?
@@ -250,9 +250,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Lower")
+            .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = document::tests::limits();
         limits.states = 16384;

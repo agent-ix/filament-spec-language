@@ -2,7 +2,8 @@
 // The model fixture of the protocol obligation tests (FR-381, TC-1057,
 // TC-1058), owned by those tests.
 use semantics::model::accounting::ModelNormalizationLimits;
-use semantics::model::domain_package::{DomainPackage, DomainPackageRecord, EventTypeRecord, FieldMemberRecord, EnumRecord, Multiplicity, NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord, RecordValueTypeRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef, VariantRecord};
+use filament_checked::model::domain_package::OperationEffect;
+use semantics::model::domain_package::{DomainPackage, DomainPackageRecord, EventTypeRecord, FieldMemberRecord, EnumRecord, Multiplicity, NativeValueType, ObjectTypeRecord, OperationMemberRecord, RecordValueTypeRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef, VariantRecord};
 use filament_checked::model::domain_package::DomainPackageRef;
 use semantics::model::intake::SelectedModel;
 use filament_checked::key::DeclarationKey;

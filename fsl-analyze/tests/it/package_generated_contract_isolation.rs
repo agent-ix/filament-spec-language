@@ -2,6 +2,7 @@
 //! FR-940-AC-55/56: generated operation-contract package items settle in
 //! isolation, retaining siblings and typed owner-form refusals.
 
+use fsl_semantics::check::capability_wire;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -142,8 +143,8 @@ impl ExternalProvider for CheckerCalls {
 }
 
 fn operation_contract_provider(calls: Arc<AtomicUsize>) -> Engine {
+    use filament_checked::model::capability::Capability;
     use fsl_route::{Candidate, ManifestMembers, Mode, ProviderOrigin};
-    use fsl_semantics::check::Capability;
 
     let members = ManifestMembers {
         domains: Some(&[fsl_foundation::bound::DomainKind::Integer.to_wire()]),
@@ -156,7 +157,7 @@ fn operation_contract_provider(calls: Arc<AtomicUsize>) -> Engine {
         Candidate::new(BackendId::new("fsl.test-contract")),
         ProviderOrigin::Linked,
         [(
-            Some(Capability::OperationContract.to_wire()),
+            Some(capability_wire(Capability::OperationContract)),
             Some(Mode::Unbounded.to_wire()),
         )],
         members,

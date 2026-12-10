@@ -7,13 +7,15 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNode;
 use filament_exact::{Integer, Meter, Rational};
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::temporal::{
     evaluate_at, TemporalOutcome, TemporalPosition, TickBound, TickMonitorReference,
     TickMonitorSpec, TickOutcome, TickStep,
 };
-use fsl_semantics::check::{CheckedInterval, FormulaNode, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{counter, counters, finite, Fixture, Letters, INFINITE};
@@ -23,10 +25,11 @@ fn int(value: i64) -> Rational {
 }
 
 /// The level an atom `holds(c.level = k)` reads.
-fn atom_level(fixture: &Fixture, node: &FormulaNode) -> i64 {
-    let FormulaNode::Holds { span } = node else {
+fn atom_level(fixture: &Fixture, index: usize, node: &FormulaNode) -> i64 {
+    let FormulaNode::Holds = node else {
         panic!("a holds atom");
     };
+    let span = fixture.facts.atom_span(index).expect("a holds atom has its source span");
     let text = &fixture.text[span.start..span.end];
     let digits: String = text.chars().filter(char::is_ascii_digit).collect();
     digits.parse().expect("a level")
@@ -39,7 +42,7 @@ fn agree(body: &str, levels: &[i64]) {
     let evaluator_clause = fixture.clause.clone();
     let formula = evaluator_clause.formula();
     let mut bounds = BTreeMap::new();
-    for operator in fixture.source_clause.operators() {
+    for operator in fixture.facts.operators() {
         if let Some(CheckedInterval::Steps(interval)) = &operator.interval {
             if let TemporalUpper::Open = interval.upper() {
                 bounds.insert(
@@ -74,7 +77,7 @@ fn agree(body: &str, levels: &[i64]) {
         .iter()
         .enumerate()
         .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
-        .map(|(index, node)| (index, atom_level(&fixture, node)))
+        .map(|(index, node)| (index, atom_level(&fixture, index, node)))
         .collect();
     let mut definite = Vec::new();
     for (position, level) in levels.iter().enumerate() {
@@ -195,7 +198,10 @@ fn monitor_and_batch(
         .iter()
         .enumerate()
         .filter_map(|(index, node)| match node {
-            FormulaNode::Holds { span } => Some((index, &fixture.text[span.start..span.end])),
+            FormulaNode::Holds => {
+                let span = fixture.facts.atom_span(index).expect("a holds atom has its source span");
+                Some((index, &fixture.text[span.start..span.end]))
+            }
             _ => None,
         })
         .collect();

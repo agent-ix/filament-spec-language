@@ -12,7 +12,7 @@
 //! makes `map` no function of the concrete step.
 //!
 //! A record's members are the refinement node, the obligation and the
-//! hypotheses. Each record is written into `FslCheckedGraph::requirements()` as
+//! hypotheses. Each record is written into `SourceCheckedGraph::requirements()` as
 //! an `operation-contract` record keyed by its occurrence (ADR-013 O-07):
 //! the refinement node, role `generated`, and ordinal 0 for `Initial` or row
 //! position + 1 for a `Step`. The hypotheses are sorted ascending by node
@@ -33,6 +33,7 @@
 //! population a `reaches` in the state mapping walks. Every record reads
 //! its hypotheses, so the populations they range over enter every record.
 
+use filament_checked::model::state_clause::CheckedStateClause;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
@@ -48,8 +49,9 @@ use super::references::ModelReferences;
 use super::refinement::RowRoots;
 use super::refusal::internal::semantic_key as build_fault;
 use super::refusal::{KeyFault, SemanticCheckRefusal};
-use super::state_clause::{classify_refusal, record, PopulationDomain};
-use super::{CheckedRefinement, CheckedStateClause};
+use super::state_clause::{classify_refusal, record};
+use super::RefinementDraft;
+use filament_checked::model::population::PopulationDomain;
 
 /// One per-step simulation record with its ADR-013 O-07 occurrence key.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -100,11 +102,11 @@ pub(crate) struct ExtentInputs<'a> {
 
 /// The per-step simulation records of `refinement`, each with its
 /// `operation-contract` requirement record; empty when the refinement
-/// writes none (it has no [`CheckedRefinement::simulation`] roots). The
+/// writes none (it has no [`RefinementDraft::simulation`] roots). The
 /// hypotheses are the invariants among `clauses` whose context is a
 /// concrete-model object type.
 pub(crate) fn simulation_records(
-    refinement: &CheckedRefinement,
+    refinement: &RefinementDraft,
     clauses: &[CheckedStateClause],
     inputs: &ExtentInputs<'_>,
 ) -> Result<Vec<(StepSimulationEntry, RequirementRecord)>, SemanticCheckRefusal> {
@@ -120,7 +122,7 @@ pub(crate) fn simulation_records(
                     .concrete_object_types()
                     .contains(&clause.context())
         })
-        .map(CheckedStateClause::identity)
+        .map(|clause| clause.identity().clone())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -224,7 +226,7 @@ fn extent_record(
     let populations: Vec<(PopulationDomain, NodeKey)> = populations
         .iter()
         .map(|domain| {
-            (inputs.object_node)(domain.object.clone()).map(|object| (domain.clone(), object))
+            (inputs.object_node)(domain.object().clone()).map(|object| (domain.clone(), object))
         })
         .collect::<Option<_>>()
         .ok_or_else(|| build_fault(location, KeyFault::UnkeyableRequirements))?;

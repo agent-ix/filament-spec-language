@@ -7,6 +7,7 @@
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
+use filament_checked::model::protocol::{EdgeKind, Port};
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, LiteralKind,
 };
@@ -14,7 +15,7 @@ use filament_exact::{Cancel, CancelCause};
 use fsl_package::protocol_view::{
     causal_relation, channel_endpoints, channel_ordering, control_body, control_operation,
     decision_reads, fifo_key_reads_message, protocol_view, repeat_decision_reads,
-    role_replication_maximum, ChannelOrdering, ControlBody, EdgeKind, Port, PortRef, ViewRefusal,
+    role_replication_maximum, ChannelOrdering, ControlBody, PortRef, ViewRefusal,
 };
 
 use crate::protocol_analysis::{

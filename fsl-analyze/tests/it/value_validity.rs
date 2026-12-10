@@ -17,9 +17,11 @@
 use crate::provider_test_support::answers;
 use crate::value_validity_support::{package_of, package_with_source_mode};
 use filament_semantic_value::checking::CheckMode;
+use fsl_semantics::check::capability_wire;
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{Cancel, Integer, IntegerInterval, Origin, Role, Value};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as LocationOrigin,
@@ -40,7 +42,7 @@ use fsl_replay::{
     OccurrenceKey, ProofBasis, TerminalValue,
 };
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, NodeTag};
+use fsl_semantics::check::NodeTag;
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
 
@@ -370,7 +372,7 @@ fn wire_of(package: &CheckedPackage, function: &str) -> filament_exact::NodeKey 
     package
         .graph()
         .semantic_graph()
-        .node(callable.identity.clone())
+        .node(callable.identity().clone())
         .and_then(|node| node.function_body())
         .expect("the function node holds its body expression")
 }
@@ -1668,7 +1670,7 @@ fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
         FslCandidate::new(fsl_foundation::BackendId::new(backend)),
         ProviderOrigin::Linked,
         [(
-            fsl_semantics::check::Capability::ValueValidity,
+            filament_checked::model::capability::Capability::ValueValidity,
             Mode::Bounded,
         )],
         Some(BTreeSet::from([DomainKind::Integer])),
@@ -1696,7 +1698,7 @@ fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
         .expect("the division requirement carries both Integer parameter domains");
     assert_eq!(
         division.kind(),
-        fsl_semantics::check::Capability::ValueValidity
+        filament_checked::model::capability::Capability::ValueValidity
     );
     assert_eq!(
         division.extent(),
@@ -2073,7 +2075,7 @@ fn smt_descriptor_of(
         reductions: None,
     };
     let advertised = [(
-        Some(Capability::ValueValidity.to_wire()),
+        Some(capability_wire(Capability::ValueValidity)),
         Some(mode.to_wire()),
     )];
     let candidate = fsl_route::Candidate::new(fsl_foundation::BackendId::new(SMT));
