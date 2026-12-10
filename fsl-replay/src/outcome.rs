@@ -7202,6 +7202,7 @@ pub fn read_outcome_document_owned(
     read_outcome_document_owned_in_context(wire, None)
 }
 
+#[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81")]
 fn read_outcome_document_owned_in_context(
     wire: serde_json::Value,
     context: Option<&crate::DiagnosticReadContext<'_>>,
