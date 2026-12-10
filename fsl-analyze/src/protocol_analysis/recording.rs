@@ -3453,8 +3453,6 @@ struct DuplicateDeliveryEvidence {
     channel: String,
     message: serde_json::Value,
     delivery_keys: Vec<serde_json::Value>,
-    receive_positions: Vec<usize>,
-    policy: ChannelDelivery,
 }
 
 fn duplicate_deliveries(
@@ -3463,10 +3461,7 @@ fn duplicate_deliveries(
 ) -> Vec<DuplicateDeliveryEvidence> {
     let mut received = BTreeMap::<
         (String, String),
-        (
-            serde_json::Value,
-            BTreeMap<String, (serde_json::Value, Vec<usize>)>,
-        ),
+        (serde_json::Value, BTreeMap<String, serde_json::Value>),
     >::new();
     for pair in &document.correlations {
         let send = &document.observations[pair.send];
@@ -3490,33 +3485,23 @@ fn duplicate_deliveries(
         deliveries
             .1
             .entry(delivery.to_string())
-            .or_insert_with(|| (delivery.clone(), Vec::new()))
-            .1
-            .push(pair.receive);
+            .or_insert_with(|| delivery.clone());
     }
 
     received
         .into_iter()
         .filter_map(|((channel_name, _), (message, deliveries))| {
-            if deliveries.len() < 2 {
-                return None;
-            }
-            let channel = protocol
+            let declared = protocol
                 .channels
                 .iter()
-                .find(|entry| entry.name == channel_name)?;
+                .any(|entry| entry.name == channel_name);
+            if deliveries.len() < 2 || !declared {
+                return None;
+            }
             Some(DuplicateDeliveryEvidence {
                 channel: channel_name,
                 message,
-                delivery_keys: deliveries
-                    .values()
-                    .map(|(identity, _)| identity.clone())
-                    .collect(),
-                receive_positions: deliveries
-                    .values()
-                    .flat_map(|(_, positions)| positions.iter().copied())
-                    .collect(),
-                policy: channel.delivery,
+                delivery_keys: deliveries.into_values().collect(),
             })
         })
         .collect()

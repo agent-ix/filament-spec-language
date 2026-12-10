@@ -3115,19 +3115,6 @@ impl ConformanceReplayRefusal {
         }
     }
 
-    /// The subject is over a package read from its bytes, whose recording
-    /// assessment reads source forms the package route does not carry yet.
-    fn package_route() -> Self {
-        Self {
-            code: CatalogCode::new("unknown_required_feature", "unsupported-feature"),
-            cause: "unsupported-feature".to_owned(),
-            position: None,
-            detail: "the recording assessment reads source checked forms".to_owned(),
-            bound: None,
-            recording: None,
-        }
-    }
-
     #[implements("FR-255-AC-4")]
     fn limit(bound: fsl_replay::BoundExceeded) -> Self {
         let code = bound.catalog_code();

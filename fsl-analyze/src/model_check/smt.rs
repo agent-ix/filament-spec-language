@@ -173,13 +173,6 @@ impl TemporalSmtOutcomeEvidence {
         &self.smt_encoding
     }
 
-    pub(crate) fn settlement(&self) -> Option<&SmtProofSettlement> {
-        match &self.value {
-            TemporalSmtEvidenceValue::Proof(settlement) => Some(&**settlement),
-            TemporalSmtEvidenceValue::NonProof(_) => None,
-        }
-    }
-
     pub(crate) fn non_proof_status(&self) -> Option<SolverStatus> {
         match &self.value {
             TemporalSmtEvidenceValue::Proof(_) => None,
