@@ -1335,9 +1335,7 @@ pub fn checked_dispatch_selected_operation(
         entries,
         versions,
         mut meter,
-        exact_declarations,
-        exact_fields,
-        tuple_declarations,
+        rows,
     } = selected.into_parts();
     let Some(ordinal) = entries
         .iter()
@@ -1363,8 +1361,7 @@ pub fn checked_dispatch_selected_operation(
         }
     }
     declarations.model_inputs = Some((entries, versions, meter));
-    declarations.selected_exact_identity_rows = (exact_declarations, exact_fields);
-    declarations.selected_tuple_declaration_rows = tuple_declarations;
+    declarations.selected_rows = rows;
     Ok(declarations)
 }
 

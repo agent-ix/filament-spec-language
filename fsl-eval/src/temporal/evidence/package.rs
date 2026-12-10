@@ -401,7 +401,8 @@ impl<'p> EvidencePackage<'p> {
             held.read
                 .source()
                 .graph()
-                .selected_exact_identities(held.read.admitted(), budget)
+                .selected_rows()
+                .exact_identities(held.read.admitted(), budget)
         }) {
             Some(Ok(identities)) => identities,
             Some(Err(refusal))

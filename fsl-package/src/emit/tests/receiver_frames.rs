@@ -502,7 +502,8 @@ fn ledger_operation_effects_read_back_with_selected_type_projection() {
 
     let identities = checked
         .graph()
-        .selected_exact_identities(
+        .selected_rows()
+        .exact_identities(
             &admitted,
             &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
         )

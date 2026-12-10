@@ -9612,8 +9612,8 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::SourceRequirementOperand,
     ));
-    let selected_exact_declaration_rows = graph.selected_exact_declaration_rows().to_vec();
-    let selected_exact_field_rows = graph.selected_exact_field_rows().to_vec();
+    let selected_exact_declaration_rows = graph.selected_rows().declarations().to_vec();
+    let selected_exact_field_rows = graph.selected_rows().fields().to_vec();
     let TypedGraph {
         semantic_graph,
         document_node_graph,
@@ -10465,7 +10465,8 @@ impl SelectedRowDrafts {
                 })
                 .collect();
         let tuple_declarations: Vec<filament_contract_model::SelectedTupleDeclarationRow> = graph
-            .selected_tuple_declaration_rows()
+            .selected_rows()
+            .tuples()
             .iter()
             .filter(|row| emitted_keys.contains(&row.node_key))
             .cloned()
@@ -14339,7 +14340,7 @@ fn supply_extension_definitions(
     for (selection, definition) in graph
         .extension_selections()
         .iter()
-        .zip(graph.extension_definitions())
+        .zip(graph.extension_definitions().checked())
     {
         let named = order.iter().any(|candidate| {
             matches!(

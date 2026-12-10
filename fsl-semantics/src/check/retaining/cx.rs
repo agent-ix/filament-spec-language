@@ -23,10 +23,6 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchOperation;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::operation::OperationTable;
-use filament_contract_model::CheckedExtensionDefinition;
-use filament_contract_model::{
-    SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedTupleDeclarationRow,
-};
 use filament_exact::EffectiveId;
 use filament_exact::{Meter, NodeKey, ScalarLimits};
 use filament_semantic_value::declaration::PendingTypeEnvironment;
@@ -159,10 +155,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) self_refinements: Late<Vec<RefinementDeclaration>>,
     pub(in crate::check) self_relationships: Late<Relationships>,
     pub(in crate::check) self_resolved_signatures: Late<ResolvedSignatures>,
-    pub(in crate::check) self_selected_exact_identity_rows:
-        Late<(Vec<SelectedExactDeclarationRow>, Vec<SelectedExactFieldRow>)>,
-    pub(in crate::check) self_selected_tuple_declaration_rows:
-        Late<Vec<SelectedTupleDeclarationRow>>,
+    pub(in crate::check) self_selected_rows: Late<crate::model::intake::SelectedExactRows>,
     pub(in crate::check) self_selected_views: Late<BTreeMap<String, EffectiveView>>,
     pub(in crate::check) self_source: Late<RawSourceRef>,
     pub(in crate::check) self_source_object_identity_fields:
@@ -201,7 +194,8 @@ pub(in crate::check) struct Cx<'a> {
         )>,
     >,
     pub(in crate::check) embedding: Late<Option<Arc<SourceMap>>>,
-    pub(in crate::check) extension_definitions: Late<Vec<CheckedExtensionDefinition>>,
+    pub(in crate::check) extension_definitions:
+        Late<crate::library::extension::SelectedDefinitions>,
     pub(in crate::check) extension_selections: Late<Vec<DefinitionRef>>,
     pub(in crate::check) form_spans: Late<Vec<Option<fsl_forms::DeclarationSpans>>>,
     pub(in crate::check) function_parameter_spans: Late<Vec<Option<Vec<Span>>>>,
@@ -447,8 +441,7 @@ impl<'a> Cx<'a> {
             refinements: self_refinements,
             relationships: self_relationships,
             resolved_signatures: self_resolved_signatures,
-            selected_exact_identity_rows: self_selected_exact_identity_rows,
-            selected_tuple_declaration_rows: self_selected_tuple_declaration_rows,
+            selected_rows: self_selected_rows,
             selected_views: self_selected_views,
             source: self_source,
             source_object_identity_fields: self_source_object_identity_fields,
@@ -537,8 +530,7 @@ impl<'a> Cx<'a> {
             self_refinements: Late::new(self_refinements),
             self_relationships: Late::new(self_relationships),
             self_resolved_signatures: Late::new(self_resolved_signatures),
-            self_selected_exact_identity_rows: Late::new(self_selected_exact_identity_rows),
-            self_selected_tuple_declaration_rows: Late::new(self_selected_tuple_declaration_rows),
+            self_selected_rows: Late::new(self_selected_rows),
             self_selected_views: Late::new(self_selected_views),
             self_source: Late::new(self_source),
             self_source_object_identity_fields: Late::new(self_source_object_identity_fields),

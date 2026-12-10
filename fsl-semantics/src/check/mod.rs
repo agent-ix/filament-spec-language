@@ -1220,12 +1220,7 @@ pub struct SourceCheckedGraph {
     selected_views: BTreeMap<String, crate::model::normalize::EffectiveView>,
     /// Exact identity rows issued by model intake for the same selected
     /// documents, carried to the package's IR projection boundary.
-    selected_exact_identity_rows: (
-        Vec<filament_contract_model::SelectedExactDeclarationRow>,
-        Vec<filament_contract_model::SelectedExactFieldRow>,
-    ),
-    /// Selected tuple declaration rows retained from model intake.
-    selected_tuple_declaration_rows: Vec<filament_contract_model::SelectedTupleDeclarationRow>,
+    selected_rows: crate::model::intake::SelectedExactRows,
     /// FR-496: the complete operation frame lift for each selected model
     /// operation. `None` means there are no rows or the producer could not
     /// form a complete carrier; empty effects remain rows when an operation exists.
@@ -1263,7 +1258,7 @@ pub struct SourceCheckedGraph {
     extension_selections: Vec<filament_semantic_value::selection::DefinitionRef>,
     /// The selected extensions' definitions as IR's reader holds them, in
     /// the order of `extension_selections`.
-    extension_definitions: Vec<filament_contract_model::CheckedExtensionDefinition>,
+    extension_definitions: crate::library::extension::SelectedDefinitions,
     /// FR-230: checked time sources, in source declaration order.
     time_sources: Vec<ModelTimeSource>,
     /// FR-230/FR-251: exact checked time-unit scales used for timed clauses.
@@ -1521,8 +1516,7 @@ impl DebugWith for SourceCheckedGraph {
             embedding,
             model_selections,
             selected_views,
-            selected_exact_identity_rows,
-            selected_tuple_declaration_rows,
+            selected_rows,
             operation_effects,
             operation_bodies,
             protocol_population_types,
@@ -1665,12 +1659,9 @@ impl DebugWith for SourceCheckedGraph {
             .field("selected_views", &selected_views)
             .field(
                 "selected_exact_identity_rows",
-                &selected_exact_identity_rows,
+                &(selected_rows.declarations(), selected_rows.fields()),
             )
-            .field(
-                "selected_tuple_declaration_rows",
-                &selected_tuple_declaration_rows,
-            )
+            .field("selected_tuple_declaration_rows", &selected_rows.tuples())
             .field("operation_effects", &operation_effects)
             .field("operation_bodies", &operation_bodies)
             .field(
@@ -1687,7 +1678,7 @@ impl DebugWith for SourceCheckedGraph {
                 &source_object_identity_fields,
             )
             .field("extension_selections", &extension_selections)
-            .field("extension_definitions", &extension_definitions)
+            .field("extension_definitions", &extension_definitions.checked())
             .field("time_sources", &Seq(time_sources, table))
             .field("time_units", &With(time_units, table))
             .field("state_clauses", &Seq(state_clauses, table))
@@ -3391,42 +3382,10 @@ impl SourceCheckedGraph {
         &self.selected_views
     }
 
-    /// The model-intake declaration and field rows, validated against the
-    /// IR package admitted from this checked graph's selected documents,
-    /// charged to the caller's `budget`.
-    pub fn selected_exact_identities(
-        &self,
-        package: &filament_contract_model::CheckedPackageV2,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<
-        filament_contract_model::SelectedExactIdentities,
-        filament_contract_model::ExactTypeProjectionError,
-    > {
-        crate::model::intake::selected_exact_identities_from_rows(
-            package,
-            &self.selected_exact_identity_rows.0,
-            &self.selected_exact_identity_rows.1,
-            budget,
-        )
-    }
-
-    /// The FSL model-intake declaration rows carried by this checked graph.
-    pub fn selected_exact_declaration_rows(
-        &self,
-    ) -> &[filament_contract_model::SelectedExactDeclarationRow] {
-        &self.selected_exact_identity_rows.0
-    }
-
-    /// The FSL model-intake record-field rows carried by this checked graph.
-    pub fn selected_exact_field_rows(&self) -> &[filament_contract_model::SelectedExactFieldRow] {
-        &self.selected_exact_identity_rows.1
-    }
-
-    /// The selected tuple identities minted from the admitted domain packages.
-    pub fn selected_tuple_declaration_rows(
-        &self,
-    ) -> &[filament_contract_model::SelectedTupleDeclarationRow] {
-        &self.selected_tuple_declaration_rows
+    /// The exact identity rows model intake issued for the selected
+    /// documents, carried to the package's IR projection boundary.
+    pub fn selected_rows(&self) -> &crate::model::intake::SelectedExactRows {
+        &self.selected_rows
     }
 
     /// FR-496: the complete selected-document operation effect carrier,
@@ -3528,7 +3487,7 @@ impl SourceCheckedGraph {
 
     /// The selected extensions' definitions as IR's reader holds them, in
     /// the order of [`Self::extension_selections`].
-    pub fn extension_definitions(&self) -> &[filament_contract_model::CheckedExtensionDefinition] {
+    pub fn extension_definitions(&self) -> &crate::library::extension::SelectedDefinitions {
         &self.extension_definitions
     }
 

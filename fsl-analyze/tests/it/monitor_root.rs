@@ -874,14 +874,14 @@ fn the_plan_root_retains_the_acquisitions_witness_rows() {
     .expect("the stage succeeds")
     .into_value();
     let graph = acquisition.package().graph();
-    assert!(!graph.selected_exact_declaration_rows().is_empty());
+    assert!(!graph.selected_rows().declarations().is_empty());
     assert_eq!(
         emission.selected_exact_declaration_rows(),
-        graph.selected_exact_declaration_rows()
+        graph.selected_rows().declarations()
     );
     assert_eq!(
         emission.selected_exact_field_rows(),
-        graph.selected_exact_field_rows()
+        graph.selected_rows().fields()
     );
     assert!(!emission.selected_source_unit_rows().is_empty());
     assert!(!emission.equality_producer_identity_rows().is_empty());

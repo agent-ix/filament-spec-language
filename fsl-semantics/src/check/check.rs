@@ -204,12 +204,7 @@ pub struct PackageDeclarations {
     )>,
     /// Exact identity rows minted by model intake, kept alongside this
     /// package's checked declarations for IR projection after admission.
-    pub selected_exact_identity_rows: (
-        Vec<filament_contract_model::SelectedExactDeclarationRow>,
-        Vec<filament_contract_model::SelectedExactFieldRow>,
-    ),
-    /// Selected tuple declaration rows retained from model intake.
-    pub selected_tuple_declaration_rows: Vec<filament_contract_model::SelectedTupleDeclarationRow>,
+    pub selected_rows: crate::model::intake::SelectedExactRows,
     /// The declaring source unit's `RawSourceRef` (FR-001), the reference
     /// its caller named and S0 minted. Its authority and identity are the
     /// unit's owner (ADR-013 O-04, FR-091), carried by every declared
@@ -627,9 +622,7 @@ impl PackageDeclarations {
             entries,
             versions,
             meter,
-            exact_declarations,
-            exact_fields,
-            tuple_declarations,
+            rows,
         } = selected.into_parts();
         let mut declarations = Self::new(source, package_name, identity);
         declarations.models = entries
@@ -637,8 +630,7 @@ impl PackageDeclarations {
             .map(|entry| super::AdmittedModel::from_view(&entry.view))
             .collect();
         declarations.model_inputs = Some((entries, versions, meter));
-        declarations.selected_exact_identity_rows = (exact_declarations, exact_fields);
-        declarations.selected_tuple_declaration_rows = tuple_declarations;
+        declarations.selected_rows = rows;
         declarations
     }
 
@@ -652,8 +644,7 @@ impl PackageDeclarations {
     ) -> Self {
         Self {
             model_inputs: None,
-            selected_exact_identity_rows: (Vec::new(), Vec::new()),
-            selected_tuple_declaration_rows: Vec::new(),
+            selected_rows: Default::default(),
             pending_types: None,
             source: source.clone(),
             sources: vec![source],
