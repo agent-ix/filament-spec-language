@@ -3099,7 +3099,7 @@ pub(super) fn product_settlement_refusal(
     original: fsl_replay::ProductClosureRefusal,
 ) -> Result<Refusal, AnalyzeRefusal> {
     if let fsl_replay::ProductClosureRefusal::Settlement(original) = original {
-        return model_settlement_refusal(original);
+        return model_settlement_refusal(*original);
     }
     if let fsl_replay::ProductClosureRefusal::OutputAdmission { rejection, failure } = original {
         return Err(AnalyzeRefusal::CertificateRetention { rejection, failure });
