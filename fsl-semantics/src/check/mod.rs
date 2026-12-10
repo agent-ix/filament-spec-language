@@ -2589,14 +2589,31 @@ impl PackageDeclarations {
             &run,
             protocol_check_refusals,
         )?;
+        let (value_claims, functions) = functions.split_claims();
+        let recorded = retaining::records::check(
+            retaining::records::Earlier {
+                unit: &remaining.declarations,
+                time_sources: &lowered.time_sources,
+                environment: &claimed.environment,
+                lowered: &lowered.lowered,
+                spans: &mut spans,
+            },
+            retaining::records::Rewritten {
+                value_claims,
+                inputs: lowered.record_inputs,
+                clauses: lowered.clauses,
+                protocols: lowered.protocols,
+                claims: lowered.claims,
+            },
+            &run,
+        )?;
         let mut cx = Cx::new(remaining, run, protocol_check_refusals);
         cx.take_environment(claimed.environment, spans);
         cx.take_functions(functions, budget);
-        cx.take_protocols(lowered.protocols, lowered.clauses, checked.unit_refusals);
-        cx.take_claims(lowered.claims, claimed.task_sets);
+        cx.take_protocols(recorded.protocols, recorded.clauses, checked.unit_refusals);
+        cx.take_claims(recorded.claims, claimed.task_sets);
         cx.take_lowered(lowered.lowered, lowered.time_sources);
-        retaining::stage_claim_records(&mut cx)?;
-        retaining::stage_hybrid_and_requirement_records(&mut cx)?;
+        cx.take_records(recorded.records);
         retaining::stage_assemble_graph(&mut cx)
     }
 }

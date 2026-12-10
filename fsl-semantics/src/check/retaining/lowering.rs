@@ -29,7 +29,6 @@ pub(in crate::check) struct Lowered {
     pub(in crate::check) evaluation_units: FormedUnits,
     pub(in crate::check) function_formed: Vec<FormedUnits>,
     pub(in crate::check) semantic_graph: SemanticGraph,
-    pub(in crate::check) binders: BTreeMap<claims::BinderSite, NodeKey>,
     pub(in crate::check) checked_node_keys:
         BTreeMap<filament_checked::BodyLookupKey, lowering::CheckedNodeKeys>,
     pub(in crate::check) parameter_spans: BTreeMap<(NodeKey, filament_exact::Origin), Span>,
@@ -46,6 +45,13 @@ pub(in crate::check) struct Lowered {
     pub(in crate::check) operation_frames: Vec<CheckedOperationFrame>,
     pub(in crate::check) lowered_protocol_members:
         BTreeMap<String, lowering::AdmittedProtocolMembers>,
+    pub(in crate::check) lowered_relations: Vec<lowering::LoweredStepRelation>,
+    pub(in crate::check) lowered_syntheses: Vec<NodeKey>,
+}
+
+/// The lowered nodes only the Records stage reads, which it consumes.
+pub(in crate::check) struct RecordInputs {
+    pub(in crate::check) binders: BTreeMap<claims::BinderSite, NodeKey>,
     pub(in crate::check) lowered_clause_keys: Vec<NodeKey>,
     pub(in crate::check) settled_clauses: Vec<lowering::LoweredClause>,
     pub(in crate::check) settled_attempts: Vec<Vec<lowering::LoweredAttempt>>,
@@ -54,11 +60,9 @@ pub(in crate::check) struct Lowered {
     pub(in crate::check) attempt_locations: Vec<Vec<Location>>,
     pub(in crate::check) template_locations: Vec<Vec<Location>>,
     pub(in crate::check) lowered_temporal: Vec<Option<lowering::LoweredTemporalClause>>,
-    pub(in crate::check) lowered_relations: Vec<lowering::LoweredStepRelation>,
     pub(in crate::check) lowered_hyper: Vec<lowering::LoweredHyperClause>,
     pub(in crate::check) lowered_finite_hyper: Vec<lowering::LoweredFiniteHyperClause>,
     pub(in crate::check) lowered_state_graph: Vec<lowering::LoweredStateGraphClaim>,
-    pub(in crate::check) lowered_syntheses: Vec<NodeKey>,
     pub(in crate::check) lowered_rewards: Vec<Option<lowering::LoweredReward>>,
     pub(in crate::check) lowered_probabilistic: Option<Vec<LoweredProbabilisticClaim>>,
     pub(in crate::check) lowered_hybrid_claims: Vec<(usize, lowering::LoweredHybridClaim)>,
@@ -99,6 +103,10 @@ impl LoweredClaimDrafts {
 pub(in crate::check) struct AnchoredTimeSources(Vec<ModelTimeSource>);
 
 impl AnchoredTimeSources {
+    pub(in crate::check) fn time_sources(&self) -> &[ModelTimeSource] {
+        &self.0
+    }
+
     pub(in crate::check) fn into_time_sources(self) -> Vec<ModelTimeSource> {
         self.0
     }
@@ -107,6 +115,7 @@ impl AnchoredTimeSources {
 /// The stage's output, with the hand-overs it made.
 pub(in crate::check) struct LoweredStage {
     pub(in crate::check) lowered: Lowered,
+    pub(in crate::check) record_inputs: RecordInputs,
     pub(in crate::check) clauses: LoweredClauses,
     pub(in crate::check) protocols: LoweredProtocols,
     pub(in crate::check) claims: LoweredClaimDrafts,
@@ -304,7 +313,7 @@ pub(in crate::check) fn check(
     let finished = lowering
         .finish(&generated)
         .map_err(|refusal| vec![refusal])?;
-    let lowered = settle(
+    let (lowered, record_inputs) = settle(
         &mut work,
         regions,
         finished,
@@ -314,6 +323,7 @@ pub(in crate::check) fn check(
     )?;
     Ok(LoweredStage {
         lowered,
+        record_inputs,
         clauses: LoweredClauses(work.clauses),
         protocols: LoweredProtocols(work.protocols),
         claims: LoweredClaimDrafts(work.claims),
@@ -2420,7 +2430,7 @@ fn settle(
     mut occurrences: family::DeclarationOccurrences<Location>,
     nodes: Nodes,
     (evaluation_units, function_formed): (FormedUnits, Vec<FormedUnits>),
-) -> Result<Lowered, Vec<SemanticCheckRefusal>> {
+) -> Result<(Lowered, RecordInputs), Vec<SemanticCheckRefusal>> {
     let Work {
         environment,
         spans,
@@ -2621,12 +2631,11 @@ fn settle(
         }
     }
     bind_predicate_joins(checked_protocols, protocol_places, &identities)?;
-    Ok(Lowered {
+    let lowered = Lowered {
         occurrences,
         evaluation_units,
         function_formed,
         semantic_graph,
-        binders,
         checked_node_keys,
         parameter_spans,
         source_parameter_nodes,
@@ -2638,6 +2647,11 @@ fn settle(
         identities,
         operation_frames,
         lowered_protocol_members,
+        lowered_relations,
+        lowered_syntheses: claims.lowered_syntheses,
+    };
+    let record_inputs = RecordInputs {
+        binders,
         lowered_clause_keys,
         settled_clauses,
         settled_attempts,
@@ -2646,17 +2660,16 @@ fn settle(
         attempt_locations: sites.attempt_locations,
         template_locations: sites.template_locations,
         lowered_temporal,
-        lowered_relations,
         lowered_hyper: claims.lowered_hyper,
         lowered_finite_hyper: claims.lowered_finite_hyper,
         lowered_state_graph: claims.lowered_state_graph,
-        lowered_syntheses: claims.lowered_syntheses,
         lowered_rewards: claims.lowered_rewards,
         lowered_probabilistic: claims.lowered_probabilistic,
         lowered_hybrid_claims: claims.lowered_hybrid_claims,
         lowered_terminals,
         refinement_booleans,
-    })
+    };
+    Ok((lowered, record_inputs))
 }
 
 /// Give each `related` slot its position in the emitted record array and each
