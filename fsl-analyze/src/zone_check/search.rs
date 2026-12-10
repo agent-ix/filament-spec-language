@@ -50,9 +50,9 @@ use fsl_eval::temporal::AtomReading;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{ReductionKind, Setting, SettingLimits};
 use fsl_replay::{
-    AppliedReduction, Combined, CounterexampleKind, InstanceFold, InstanceRecordStep, InstanceVerdict, Lasso,
-    NonZeno, ReductionCause, SymmetryRefusal, TemporalCounterexample, TimedPoint,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    AppliedReduction, Combined, CounterexampleKind, InstanceFold, InstanceRecordStep,
+    InstanceVerdict, Lasso, NonZeno, ReductionCause, SymmetryRefusal, TemporalCounterexample,
+    TimedPoint, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{
     CheckedTemporalClause, ClockOp, FormulaNodeId, TemporalProfile, TimedPropertyForm,
@@ -60,7 +60,7 @@ use fsl_semantics::check::{
 use fsl_semantics::family::ClassifyFailure;
 use num_bigint::BigInt;
 
-pub use fsl_replay::outcome::zone::{
+pub use fsl_replay::outcome::engine::zone::{
     ZoneCheckLimit, ZoneCheckOutcome, ZoneCheckRefusal, ZoneReduction, ZoneStats, ZoneStop,
     ZoneUndecided,
 };
@@ -68,7 +68,9 @@ pub use fsl_replay::outcome::zone::{
 fn plus_stats(left: ZoneStats, right: ZoneStats) -> ZoneStats {
     ZoneStats {
         symbolic_states: left.symbolic_states.saturating_add(right.symbolic_states),
-        divergence_states: left.divergence_states.saturating_add(right.divergence_states),
+        divergence_states: left
+            .divergence_states
+            .saturating_add(right.divergence_states),
         retained_edges: left.retained_edges.saturating_add(right.retained_edges),
         automaton_states: left.automaton_states.saturating_add(right.automaton_states),
         zone_bytes: left.zone_bytes.saturating_add(right.zone_bytes),
@@ -3178,9 +3180,7 @@ pub(super) fn subtract<E>(
                 } else {
                     Bound::lt(-value)
                 };
-                outside
-                    .constrain(j, i, negation)
-                    .map_err(&dbm_fault)?;
+                outside.constrain(j, i, negation).map_err(&dbm_fault)?;
                 if outside.is_empty() {
                     continue;
                 }

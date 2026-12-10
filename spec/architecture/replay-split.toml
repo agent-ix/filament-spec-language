@@ -64,7 +64,7 @@ name = "engine"
 rank = 3
 paths = [
     "refinement_query",
-    "composite", "contract_check", "execute", "instance_records", "outcome::zone",
+    "composite", "contract_check", "execute", "instance_records", "outcome::engine::zone",
     "model_check", "monitor_plan", "not_digitisable", "protocol_analysis",
     "refinement", "scalar", "scalar_smt", "statistical", "value_check",
     "spine::protocol_premises", "spine::protocol_proof", "spine::protocol_structure",

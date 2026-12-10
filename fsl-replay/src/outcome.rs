@@ -26,7 +26,6 @@
 pub use crate::proof_result::RecordingObservationStorage;
 pub mod accounting;
 pub mod engine;
-pub mod zone;
 
 /// Why a value-validity evaluation stopped.
 #[derive(Clone, Debug, Eq, PartialEq)]
