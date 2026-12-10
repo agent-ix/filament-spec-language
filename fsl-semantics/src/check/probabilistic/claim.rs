@@ -406,7 +406,7 @@ pub fn weighting_reward(weighting: &Weighting) -> Option<&Identifier> {
 
 /// The name of the reward `weighting` reads.
 #[must_use]
-pub fn weighting_reward_name(weighting: &Weighting) -> Option<&str> {
+pub(crate) fn weighting_reward_name(weighting: &Weighting) -> Option<&str> {
     weighting_reward(weighting).map(Identifier::as_str)
 }
 

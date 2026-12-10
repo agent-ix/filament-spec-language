@@ -53,7 +53,7 @@ impl RowFacts {
 
     /// The span of each population use of the row, beside
     /// `CheckedRow::population_uses`.
-    pub fn use_spans(&self) -> &[Span] {
+    pub(crate) fn use_spans(&self) -> &[Span] {
         &self.use_spans
     }
 }

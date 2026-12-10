@@ -2,6 +2,7 @@
 //! Producer-retained expression identities read by execution backends.
 
 use super::*;
+use crate::check::node_walk::NodeWalk;
 use filament_checked::CheckedNode;
 use filament_semantic_value::checking::CheckMode;
 
@@ -118,20 +119,23 @@ fn checked_operation_keys_are_the_graphs_shared_structural_identities() {
     assert_ne!(graph.node_key(root), graph.node_key(left));
     let other = graph_body(&graph, "other");
     assert_eq!(
-        graph.node_key(graph.function_state(1).expect("other").body),
+        graph.node_key(graph.function_state(1).expect("other").body()),
         Some(&other)
     );
     assert_ne!(other, root_key);
     assert_ne!(Some(&other), graph.node_key(left));
 
-    let mut relocated = root.body().clone();
+    let cloned = root.body().clone();
     assert_eq!(
-        &relocated,
+        &cloned,
         root.body(),
         "key retention preserves body equality"
     );
     let location = root.location().clone();
-    relocated.relocate(|_| Some(location.clone()));
+    let relocated = graph
+        .scope
+        .facts
+        .relocate(&cloned, |_| Some(location.clone()));
     let moved = relocated.root();
     let [moved_left, moved_right] = children(moved);
     assert_eq!(moved.location(), moved_left.location());
@@ -192,7 +196,7 @@ fn inline_literals_have_no_expression_key_and_locals_name_their_parameter() {
 #[test]
 fn a_cloned_body_keeps_its_owning_graph_context_without_shared_mutation() {
     let graph = source("function f using v(): Boolean pure { true and false }");
-    let body = graph.function_state(0).expect("f").body.body().clone();
+    let body = graph.function_state(0).expect("f").body().body().clone();
     let original = graph
         .node_key(body.root())
         .expect("the admitted body has a key")
@@ -225,12 +229,12 @@ fn a_cloned_body_keeps_its_owning_graph_context_without_shared_mutation() {
     let lowered = lowering
         .finish(body.root().location())
         .expect("the second context owns its keys");
-    let identity = std::sync::Arc::as_ptr(body.identity()) as usize;
+    let identity = body.identity().lookup_key();
     let retained = lowered
         .checked_node_keys
         .get(&identity)
         .expect("the body is retained");
-    assert!(std::sync::Arc::ptr_eq(body.identity(), &retained.owner));
+    assert!(body.identity().ptr_eq(&retained.owner));
     assert_eq!(
         retained.keys[body.root().id().index()].as_ref(),
         changed.key().as_ref()
