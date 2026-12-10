@@ -20,6 +20,7 @@ use crate::value::layer::HeaderLayer;
 use crate::value::member::TypeArgumentAlias;
 use filament_checked::integer_division::AdmittedIntegerDivision;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::dispatch::DispatchOperation;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::operation::OperationTable;
 use filament_contract_model::{CheckedExtensionDefinition, CheckedOperationEffectRow};
@@ -212,7 +213,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) model_objects: Late<ModelTypeTable>,
     pub(in crate::check) model_owners: Late<ModelTypeTable>,
     pub(in crate::check) model_populations:
-        Late<PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>>>,
+        Late<PackageTable<BTreeMap<Identifier, PopulationDomain>>>,
     pub(in crate::check) model_root_locations: Late<Vec<Location>>,
     pub(in crate::check) model_roots: Late<Vec<NodeKey>>,
     pub(in crate::check) model_selections: Late<Vec<DomainPackageRef>>,
@@ -228,8 +229,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) pending_types:
         Late<Option<std::cell::RefCell<PendingTypeEnvironment<'static>>>>,
     pub(in crate::check) population_bounds: Late<Vec<CheckedPopulationBound>>,
-    pub(in crate::check) population_keys:
-        Late<BTreeMap<DeclarationKey, state_clause::PopulationDomain>>,
+    pub(in crate::check) population_keys: Late<BTreeMap<DeclarationKey, PopulationDomain>>,
     pub(in crate::check) population_targets: Late<Vec<Vec<Option<EffectiveId>>>>,
     pub(in crate::check) predicate_names: Late<BTreeSet<String>>,
     pub(in crate::check) protocol_population_types:
@@ -249,13 +249,12 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) claims: Late<Vec<claims::ValueClaim>>,
     pub(in crate::check) time_units: Late<crate::check::time_units::TimeUnits>,
     pub(in crate::check) hybrid_claim_sites: Late<Vec<crate::check::ClauseSite>>,
-    pub(in crate::check) clause_populations: Late<
-        BTreeMap<NodeKey, std::collections::BTreeSet<crate::check::state_clause::PopulationDomain>>,
-    >,
+    pub(in crate::check) clause_populations:
+        Late<BTreeMap<NodeKey, std::collections::BTreeSet<PopulationDomain>>>,
     pub(in crate::check) contract_populations: Late<
         BTreeMap<
             (filament_exact::EffectiveId, String),
-            std::collections::BTreeSet<crate::check::state_clause::PopulationDomain>,
+            std::collections::BTreeSet<PopulationDomain>,
         >,
     >,
     pub(in crate::check) finite_hyper_nodes:
@@ -372,7 +371,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) function_kinds: Late<Vec<(String, fsl_forms::DeclarationKind)>>,
     pub(in crate::check) hybrid_bodies: Late<Vec<fsl_forms::Expression>>,
     pub(in crate::check) nodes_used: Late<u64>,
-    pub(in crate::check) type_nodes: Late<Vec<(NodeKey, identity::CheckedTypeNode)>>,
+    pub(in crate::check) type_nodes: Late<Vec<(NodeKey, CheckedTypeNode)>>,
 }
 
 impl<'a> Cx<'a> {

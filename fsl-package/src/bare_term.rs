@@ -705,7 +705,7 @@ impl<'p> BarePackage<'p> {
                     _ => return Err(malformed().into()),
                 };
                 protocols.push((
-                    filament_checked::construct::checked_protocol_fairness(
+                    fsl_semantics::check::package_protocol_fairness(
                         resolved.protocol().to_owned(),
                         checked_target,
                         match fairness_kind {

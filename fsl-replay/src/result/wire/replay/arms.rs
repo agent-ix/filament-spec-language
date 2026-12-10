@@ -2,8 +2,9 @@
 //! FSpec FR-323 "Replay result rows" for the replay arms beyond a function
 //! replay: the observed-temporal, model-graph and protocol-analysis rows.
 
+use filament_checked::model::protocol::Port;
 use fsl_eval::temporal::TemporalOutcome;
-use fsl_package::protocol_view::{Port, PortRef};
+use fsl_package::protocol_view::PortRef;
 use fsl_semantics::check::PredicateRole;
 use serde::Serialize;
 use serde_json::value::RawValue;

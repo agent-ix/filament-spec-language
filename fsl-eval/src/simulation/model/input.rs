@@ -12,12 +12,17 @@
 //! a node whose package form is not read yet refuses the input with a typed
 //! [`PendingPackageForm`] rather than being left out.
 
+use filament_checked::model::probabilistic::{
+    CheckedProbabilisticModel as SourceProbabilisticModel, CheckedReward,
+};
 use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys};
-use filament_checked::model::probabilistic::{CheckedProbabilisticModel as SourceProbabilisticModel, CheckedReward};
 use std::collections::BTreeSet;
 
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::observation::Observation;
+use filament_checked::model::operation::OperationDeclaration;
+use filament_checked::model::operation::OperationTable;
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
@@ -30,12 +35,9 @@ use fsl_package::{
     BarePackage, CheckedNodeId, CheckedPackage, ClauseBinder, PackageTerminalDeclaration,
     TerminalResolveRefusal, UnreadModelForm,
 };
-use filament_checked::model::observation::Observation;
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedObservations, ModelSelections};
-use filament_checked::model::operation::OperationDeclaration;
-use filament_checked::model::operation::OperationTable;
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::footprint::{
     derive_atom_reads, derive_attempt_footprint_fallback_with_reference_literals,
@@ -44,17 +46,19 @@ use fsl_semantics::source::footprint::{
     FootprintRefusal, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
 };
 
+use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::CheckedBody;
 use filament_checked::CheckedNode;
-use filament_checked::model::state_graph::StatePredicate;
 // Remaining evaluator families are migrated in their own batches; their FSL
 // source adapters stay checker-owned until those projections are wired.
-use fsl_semantics::check::package_probabilistic_model;
-use fsl_semantics::source::{EnumBinding, ModelTimeSource, PredicateRole, VariantTypeDeclaration};
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::model::terminal::CheckedTerminalPredicate;
-use filament_checked::model::timed::CheckedTimedModel;
 use filament_checked::model::timed::CheckedClockWritten;
+use filament_checked::model::timed::CheckedTimedModel;
+use fsl_semantics::source::{
+    package_probabilistic_model, EnumBinding, ModelTimeSource, PredicateRole,
+    VariantTypeDeclaration,
+};
 use ix_trace_rs::implements;
 
 use crate::value::{
@@ -262,7 +266,9 @@ pub type ReferenceBudget = (
 
 impl<'a> ModelCheckInput<'a> {
     /// The facts beside the claims of the probabilistic model, when the route has one.
-    pub fn probabilistic_facts(&self) -> Option<&'a fsl_semantics::source::ProbabilisticModelFacts> {
+    pub fn probabilistic_facts(
+        &self,
+    ) -> Option<&'a fsl_semantics::source::ProbabilisticModelFacts> {
         self.probabilistic_facts
     }
 
@@ -683,7 +689,7 @@ struct ProbabilisticParts {
     model_selections: Vec<DomainPackageRef>,
     operations: OperationTable,
     probabilistic: SourceProbabilisticModel,
-    nodes: fsl_semantics::check::PackageProbabilistic,
+    nodes: fsl_semantics::source::PackageProbabilistic,
     unit_names: std::collections::BTreeMap<String, filament_exact::UnitId>,
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
@@ -793,8 +799,9 @@ impl ProbabilisticParts {
                 },
             ));
         }
-        let (probabilistic, _) = package_probabilistic_model(&model, &operations, &nodes, Vec::new())
-            .map_err(PendingPackageForm::Probabilistic)?;
+        let (probabilistic, _) =
+            package_probabilistic_model(&model, &operations, &nodes, Vec::new())
+                .map_err(PendingPackageForm::Probabilistic)?;
         Ok(Self {
             world,
             model,
@@ -1573,12 +1580,9 @@ impl<'p> PackageModelInput<'p> {
         if let ValueType::Reference(object) = &form.over.1 {
             form.populations = self.model.overlapping_populations(object.clone());
         }
-        let source = fsl_semantics::source::package_run_clause(
-            form,
-            self.world.types(),
-            position_limit,
-        )
-        .map_err(PendingClauseForm::Build)?;
+        let source =
+            fsl_semantics::source::package_run_clause(form, self.world.types(), position_limit)
+                .map_err(PendingClauseForm::Build)?;
         Ok(source)
     }
 
@@ -1606,7 +1610,7 @@ impl<'p> PackageModelInput<'p> {
         form.bind_populations(&self.model);
         fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
             .map(|(clause, _facts)| clause)
-        .map_err(PendingClauseForm::Build)
+            .map_err(PendingClauseForm::Build)
     }
 
     /// Rebuild a package hyper clause as a paired provider evaluator value
@@ -1650,7 +1654,8 @@ impl<'p> PackageModelInput<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         position_limit: u64,
-    ) -> Result<filament_checked::model::state_graph::CheckedStateGraphClaim, PendingClauseForm> {
+    ) -> Result<filament_checked::model::state_graph::CheckedStateGraphClaim, PendingClauseForm>
+    {
         let form = if self.time_sources.is_empty() {
             self.package.state_graph_claim_form(claim)
         } else {
@@ -3220,8 +3225,10 @@ impl ModelEvaluator for CheckedPackage {
                     formula,
                     filament_checked::model::temporal::FormulaNode::Holds
                 ) {
-                    if let Some((condition, _)) =
-                        node.conditions().get(&index).map(|(body, slots)| (body.root(), *slots))
+                    if let Some((condition, _)) = node
+                        .conditions()
+                        .get(&index)
+                        .map(|(body, slots)| (body.root(), *slots))
                     {
                         super::reference_bindings::collect_literals(
                             self.graph(),

@@ -36,7 +36,7 @@
 use std::cmp::Ordering;
 
 use filament_checked::model::task::ClockOp;
-pub use filament_checked::model::temporal::AggregateKind;
+use filament_checked::model::temporal::AggregateKind;
 use filament_checked::model::temporal::AggregateWindow;
 use filament_checked::model::temporal::CheckedAggregate;
 use filament_exact::{Charge, ChargePoint, ComparisonOperator, Integer, Meter, Rational};

@@ -39,8 +39,8 @@ use crate::check::refusal::{
 use crate::check::source_facts::NodeDraft;
 use crate::check::sum_case::{ArmHead, CaseBuilder, UnionMember, UnionRef};
 use crate::check::type_form::{IntegerOutsideI128, IntegerSite};
-use crate::check::DispatchOperation;
 use crate::model::state::MemberBound;
+use filament_checked::model::dispatch::DispatchOperation;
 use filament_checked::node::NodeId;
 use filament_checked::node::Slot;
 use filament_checked::CheckedBody;

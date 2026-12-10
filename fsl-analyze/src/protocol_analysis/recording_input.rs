@@ -12,7 +12,10 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::value::ProtocolSlot;
 use fsl_package::protocol_view::{self, ControlBody, ControlOperation};
 use fsl_semantics::check::{self};
-use filament_checked::model::protocol::CheckedControl;
+use fsl_semantics::source::{
+    package_deadline, package_recording_terms, recording_fifo_binder, PackageRecordingBinder,
+    PackageRecordingControl, PackageRecordingEdge, PackageRecordingFacts,
+};
 use filament_checked::model::protocol::CheckedControlTree;
 use filament_checked::CheckedBody;
 
@@ -502,10 +505,7 @@ impl<'a> Protocol<'a> {
                     ordering: match &channel.ordering() {
                         filament_checked::model::protocol::CheckedOrdering::Unordered => Ordering::Unordered,
                         filament_checked::model::protocol::CheckedOrdering::Fifo(fifo) => Ordering::Fifo {
-                            binder: filament_checked::construct::checked_binder(
-                                fifo.binder().to_owned(),
-                                fifo.value_type().clone(),
-                            ),
+                            binder: recording_fifo_binder(fifo),
                             key: Body::Source(fifo.key()),
                         },
                     },
@@ -625,7 +625,7 @@ impl<'a> Protocol<'a> {
             let mut bodies = Vec::new();
             let mut choices = Vec::new();
             let mut owners = Vec::new();
-            let mut binders = vec![filament_checked::construct::checked_slot_binder("over".to_owned(), program.over_type.clone(), None, false)];
+            let mut binders = Vec::new();
             let mut package_binders = vec![program.over.clone()];
             let mut pending: Vec<(ProtocolNodeId, Option<DeclaringCase>)> =
                 vec![(program.root, None)];
@@ -634,7 +634,12 @@ impl<'a> Protocol<'a> {
                 if let Some(DeclaringCase { path, subject }) = parent_case {
                     let case_id = ProtocolNodeId::new(controls.len());
                     order_keys.controls.insert(case_id, subject);
-                    controls.push(filament_checked::construct::checked_control(case_id, filament_semantic_value::protocol::ProtocolNodeKind::Case, path.last()?.clone(), path, vec![ProtocolNodeId::new(controls.len() + 1)], false));
+                    controls.push(PackageRecordingControl {
+                        kind: filament_semantic_value::protocol::ProtocolNodeKind::Case,
+                        name: path.last()?.clone(),
+                        path,
+                        children: vec![ProtocolNodeId::new(controls.len() + 1)],
+                    });
                 }
                 let node = ProtocolNodeId::new(controls.len());
                 ids.insert(id, node);
@@ -684,7 +689,12 @@ impl<'a> Protocol<'a> {
                     }
                     _ => return None,
                 };
-                controls.push(filament_checked::construct::checked_control(node, kind, control.name.clone(), control.path.clone(), Vec::new(), false));
+                controls.push(PackageRecordingControl {
+                    kind,
+                    name: control.name.clone(),
+                    path: control.path.clone(),
+                    children: Vec::new(),
+                });
                 // Repeat's original slot is its decision guard, retained by
                 // PackageProtocolProgram; source also keeps that guard outside
                 // the observation-required node-body constraints.
@@ -698,7 +708,11 @@ impl<'a> Protocol<'a> {
                 }
                 if let (Some(binder), Some(value_type)) = (&control.binder, &control.binder_type) {
                     package_binders.push(binder.clone());
-                    binders.push(filament_checked::construct::checked_slot_binder(control.name.clone(), value_type.clone(), Some(node), true));
+                    binders.push(PackageRecordingBinder {
+                        node,
+                        name: control.name.clone(),
+                        value_type: value_type.clone(),
+                    });
                 }
                 let source_control = program
                     .form
@@ -707,7 +721,7 @@ impl<'a> Protocol<'a> {
                     .find(|candidate| candidate.id == id)?;
                 if let ControlBody::Choice { owner, cases } = &source_control.body {
                     let role = program.roles.iter().position(|role| &role.node == *owner)?;
-                    owners.push(filament_checked::construct::checked_owner(node, role));
+                    owners.push((node, role));
                     choices.push(Choice {
                         node,
                         cases: cases
@@ -766,14 +780,16 @@ impl<'a> Protocol<'a> {
             }
             let children = controls
                 .iter()
-                .map(|control| {
-                    if control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Case {
-                        return Some(control.children().to_vec());
+                .enumerate()
+                .map(|(index, control)| {
+                    if control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Case {
+                        return Some(control.children.clone());
                     }
+                    let node = ProtocolNodeId::new(index);
                     let candidate = program
                         .controls
                         .values()
-                        .find(|candidate| ids.get(&candidate.id) == Some(&control.node()))?;
+                        .find(|candidate| ids.get(&candidate.id) == Some(&node))?;
                     if candidate.operation == ControlOperation::Choice {
                         candidate
                             .branches
@@ -783,8 +799,8 @@ impl<'a> Protocol<'a> {
                                 path.push(label.clone());
                                 controls
                                     .iter()
-                                    .find(|control| control.path() == path)
-                                    .map(|control| control.node())
+                                    .position(|control| control.path == path)
+                                    .map(ProtocolNodeId::new)
                             })
                             .collect()
                     } else {
@@ -796,20 +812,9 @@ impl<'a> Protocol<'a> {
                     }
                 })
                 .collect::<Option<Vec<Vec<ProtocolNodeId>>>>()?;
-            let controls: Vec<CheckedControl> = controls
-                .into_iter()
-                .zip(children)
-                .map(|(control, children)| {
-                    filament_checked::construct::checked_control(
-                        control.node(),
-                        control.kind(),
-                        control.name().to_owned(),
-                        control.path().to_vec(),
-                        children,
-                        control.observe_only(),
-                    )
-                })
-                .collect();
+            for (control, children) in controls.iter_mut().zip(children) {
+                control.children = children;
+            }
             let finish_id = ProtocolNodeId::new(controls.len());
             order_keys.controls.insert(
                 finish_id,
@@ -825,7 +830,6 @@ impl<'a> Protocol<'a> {
                 });
             }
             package_binders.push(program.finish_binder.clone());
-            binders.push(filament_checked::construct::checked_slot_binder("finish".to_owned(), program.finish_binder_type.clone(), Some(finish_id), true));
             let mut vias = Vec::new();
             let held = program
                 .form
@@ -839,14 +843,18 @@ impl<'a> Protocol<'a> {
                 .edges()
                 .iter()
                 .map(|edge| {
-                    Some(filament_checked::construct::causal_edge(edge.kind, filament_checked::construct::protocol_port(*held.get(&edge.from.node)?, edge.from.port), filament_checked::construct::protocol_port(*held.get(&edge.to.node)?, edge.to.port)))
+                    Some(PackageRecordingEdge {
+                        kind: edge.kind,
+                        from: (*held.get(&edge.from.node)?, edge.from.port),
+                        to: (*held.get(&edge.to.node)?, edge.to.port),
+                    })
                 })
                 .collect::<Option<Vec<_>>>()?;
             for control in &program.form.controls {
                 let node = *ids.get(&control.id)?;
                 if control.operation == ControlOperation::Repeat {
                     let owner = protocol_view::repeat_owner(control.node).ok()?;
-                    owners.push(filament_checked::construct::checked_owner(node, program.roles.iter().position(|role| &role.node == owner)?));
+                    owners.push((node, program.roles.iter().position(|role| &role.node == owner)?));
                 }
                 match &control.body {
                     ControlBody::Send { channel, .. } | ControlBody::Receive { channel, .. } => {
@@ -855,21 +863,24 @@ impl<'a> Protocol<'a> {
                             .channels
                             .iter()
                             .find(|candidate| &candidate.node_id == *channel)?;
-                        vias.push(filament_checked::construct::checked_via(node, channel_name(channel_node)?));
+                        vias.push((node, channel_name(channel_node)?));
                         let endpoints = protocol_view::channel_endpoints(channel_node).ok()?;
                         let owner = if matches!(control.body, ControlBody::Send { .. }) {
                             endpoints.sender
                         } else {
                             endpoints.receiver
                         };
-                        owners.push(filament_checked::construct::checked_owner(node, program.roles.iter().position(|role| &role.node == owner)?));
+                        owners.push((node, program.roles.iter().position(|role| &role.node == owner)?));
                     }
                     _ => {
                         if let Some(role) = program.controls.get(&control.id)?.role.as_ref() {
-                            owners.push(filament_checked::construct::checked_owner(node, program
+                            owners.push((
+                                node,
+                                program
                                     .roles
                                     .iter()
-                                    .position(|candidate| &candidate.node == role)?));
+                                    .position(|candidate| &candidate.node == role)?,
+                            ));
                         }
                     }
                 }
@@ -905,7 +916,7 @@ impl<'a> Protocol<'a> {
                     effect,
                     commit,
                     clock,
-                    within: filament_checked::construct::checked_deadline(lower, upper),
+                    within: package_deadline(lower, upper),
                 });
             }
             let mut awaits = Vec::new();
@@ -922,7 +933,7 @@ impl<'a> Protocol<'a> {
                 awaits.push(Await::Package {
                     node: *ids.get(&control.id)?,
                     clock: protocol_view::clock_name(control.node).ok()?,
-                    within: filament_checked::construct::checked_deadline(lower, upper),
+                    within: package_deadline(lower, upper),
                 });
             }
             let mut channels = Vec::new();
@@ -992,11 +1003,20 @@ impl<'a> Protocol<'a> {
                     })
                 })
                 .collect::<Option<Vec<_>>>()?;
+            let terms = package_recording_terms(PackageRecordingFacts {
+                controls,
+                over_type: program.over_type.clone(),
+                binders,
+                finish_binder_type: program.finish_binder_type.clone(),
+                owners,
+                vias,
+                edges,
+            });
             Some(Ok(Self {
                 order_keys,
                 name: name.to_owned(),
                 on_each: program.recording_on_each(),
-                controls: filament_checked::construct::checked_control_tree(controls),
+                controls: terms.controls,
                 package_control_nodes: Some(ids),
                 roles: program
                     .roles
@@ -1006,9 +1026,9 @@ impl<'a> Protocol<'a> {
                         replicated: role.replicated,
                     })
                     .collect(),
-                owners,
-                vias,
-                edges,
+                owners: terms.owners,
+                vias: terms.vias,
+                edges: terms.edges,
                 finish: Some((
                     finish_id,
                     protocol_view::declaration(program.form.finish.node)
@@ -1021,7 +1041,7 @@ impl<'a> Protocol<'a> {
                     bodies,
                     choices,
                     repeats,
-                    binders,
+                    binders: terms.binders,
                     package_binders,
                 },
                 channels,

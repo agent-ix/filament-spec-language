@@ -302,13 +302,13 @@ fn verify_protocol_facts() {
     let anchor_edge = fsl_package::protocol_view::ProtocolCausalEdge {
         from: fsl_package::protocol_view::PortRef {
             node: applied.node_id.clone(),
-            port: fsl_package::protocol_view::Port::Exit,
+            port: filament_checked::model::protocol::Port::Exit,
         },
         to: fsl_package::protocol_view::PortRef {
             node: await_node.node_id.clone(),
-            port: fsl_package::protocol_view::Port::Enter,
+            port: filament_checked::model::protocol::Port::Enter,
         },
-        kind: fsl_package::protocol_view::EdgeKind::AwaitAnchor,
+        kind: filament_checked::model::protocol::EdgeKind::AwaitAnchor,
     };
     assert!(relation.edges().contains(&anchor_edge));
 

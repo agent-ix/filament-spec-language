@@ -491,7 +491,7 @@ impl BarePackage<'_> {
                     if slots
                         .insert(
                             level,
-                            filament_checked::construct::atom_slot(trace, parameter),
+                            fsl_semantics::check::package_atom_slot(trace, parameter),
                         )
                         .is_some()
                     {

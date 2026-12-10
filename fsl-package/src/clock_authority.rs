@@ -147,7 +147,7 @@ fn clock_rows(
                         "map" => (false, true, true),
                         _ => return Err(projection_fault("admitted-clock-slot-has-checked-kind")),
                     };
-                    PlaceStep::Slot(filament_checked::construct::clock_collection_shape(
+                    PlaceStep::Slot(fsl_semantics::check::package_clock_collection_shape(
                         ordered, unique, *minimum, *maximum, map,
                     ))
                 }

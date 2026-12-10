@@ -118,7 +118,7 @@ fn duration_window<W: FormWork>(
         return Err(malformed().into());
     }
     Ok(AggregateWindow::Duration(Box::new(
-        filament_checked::construct::duration_window(lower, upper, unit),
+        fsl_semantics::check::package_duration_window(lower, upper, unit),
     )))
 }
 
@@ -168,7 +168,7 @@ pub(super) fn read<W: FormWork>(
         ">" => Comparison::Greater,
         _ => return Err(malformed().into()),
     };
-    Ok(filament_checked::construct::checked_aggregate(
+    Ok(fsl_semantics::check::package_aggregate(
         kind, window, min_count, comparison,
     ))
 }

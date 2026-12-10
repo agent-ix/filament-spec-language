@@ -49,8 +49,9 @@ use super::references::ModelReferences;
 use super::refinement::RowRoots;
 use super::refusal::internal::semantic_key as build_fault;
 use super::refusal::{KeyFault, SemanticCheckRefusal};
-use super::state_clause::{classify_refusal, record, PopulationDomain};
+use super::state_clause::{classify_refusal, record};
 use super::RefinementDraft;
+use filament_checked::model::population::PopulationDomain;
 
 /// One per-step simulation record with its ADR-013 O-07 occurrence key.
 #[derive(Clone, Debug, Eq, PartialEq)]

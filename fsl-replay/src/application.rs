@@ -364,7 +364,7 @@ impl CheckedClosureHandle {
                 Err(NominalDeclarationRefusal::WrongKind)
             };
         };
-        let fsl_semantics::check::CheckedTypeNode::Composite {
+        let filament_checked::model::type_node::CheckedTypeNode::Composite {
             node: checked_node,
             declaration: key,
             form,
@@ -565,10 +565,10 @@ fn reachable_composites(
                 let checked = graph
                     .checked_type_nodes()
                     .find(|type_node| {
-                        matches!(type_node, fsl_semantics::check::CheckedTypeNode::Composite { declaration, .. } if declaration == key)
+                        matches!(type_node, filament_checked::model::type_node::CheckedTypeNode::Composite { declaration, .. } if declaration == key)
                     })
                     .ok_or(())?;
-                let fsl_semantics::check::CheckedTypeNode::Composite {
+                let filament_checked::model::type_node::CheckedTypeNode::Composite {
                     node,
                     declaration,
                     form,
@@ -632,21 +632,21 @@ fn reachable_composites(
 }
 
 fn nominal_declaration_form(
-    form: fsl_semantics::check::CompositeForm,
+    form: filament_checked::model::type_node::CompositeForm,
     shape: &CompositeShape,
 ) -> Result<NominalDeclarationForm, NominalDeclarationRefusal> {
     let shape_form = match shape {
-        CompositeShape::Record(_) => fsl_semantics::check::CompositeForm::Record,
-        CompositeShape::Tuple(_) => fsl_semantics::check::CompositeForm::Tuple,
-        CompositeShape::Union(_) => fsl_semantics::check::CompositeForm::Union,
+        CompositeShape::Record(_) => filament_checked::model::type_node::CompositeForm::Record,
+        CompositeShape::Tuple(_) => filament_checked::model::type_node::CompositeForm::Tuple,
+        CompositeShape::Union(_) => filament_checked::model::type_node::CompositeForm::Union,
     };
     if shape_form != form {
         return Err(NominalDeclarationRefusal::Inconsistent);
     }
     Ok(match form {
-        fsl_semantics::check::CompositeForm::Record => NominalDeclarationForm::Record,
-        fsl_semantics::check::CompositeForm::Tuple => NominalDeclarationForm::Tuple,
-        fsl_semantics::check::CompositeForm::Union => NominalDeclarationForm::Union,
+        filament_checked::model::type_node::CompositeForm::Record => NominalDeclarationForm::Record,
+        filament_checked::model::type_node::CompositeForm::Tuple => NominalDeclarationForm::Tuple,
+        filament_checked::model::type_node::CompositeForm::Union => NominalDeclarationForm::Union,
     })
 }
 
@@ -2415,9 +2415,10 @@ mod tests {
         let pair = graph
             .checked_type_nodes()
             .find_map(|type_node| match type_node {
-                fsl_semantics::check::CheckedTypeNode::Composite { declaration, .. } => {
-                    Some(declaration.clone())
-                }
+                filament_checked::model::type_node::CheckedTypeNode::Composite {
+                    declaration,
+                    ..
+                } => Some(declaration.clone()),
                 _ => None,
             })
             .expect("the Pair composite declaration");
@@ -2919,21 +2920,21 @@ mod tests {
     fn nominal_declaration_rejects_inconsistent_checked_form() {
         assert_eq!(
             nominal_declaration_form(
-                fsl_semantics::check::CompositeForm::Union,
+                filament_checked::model::type_node::CompositeForm::Union,
                 &CompositeShape::Record(vec![]),
             ),
             Err(NominalDeclarationRefusal::Inconsistent)
         );
         assert_eq!(
             nominal_declaration_form(
-                fsl_semantics::check::CompositeForm::Record,
+                filament_checked::model::type_node::CompositeForm::Record,
                 &CompositeShape::Tuple(vec![]),
             ),
             Err(NominalDeclarationRefusal::Inconsistent)
         );
         assert_eq!(
             nominal_declaration_form(
-                fsl_semantics::check::CompositeForm::Tuple,
+                filament_checked::model::type_node::CompositeForm::Tuple,
                 &CompositeShape::Union(vec![]),
             ),
             Err(NominalDeclarationRefusal::Inconsistent)

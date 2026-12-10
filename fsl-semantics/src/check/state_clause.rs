@@ -21,6 +21,7 @@
 use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
 use filament_checked::model::operation::ClauseOperation;
+use filament_checked::model::population::PopulationDomain;
 use filament_checked::node::{AuthoredBound, NodeKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -501,10 +502,6 @@ impl<'a> ClauseDeclarations<'a> {
         }
     }
 }
-
-/// A population domain of a requested item (FR-104 "Requirements") is the
-/// provider's.
-pub use filament_checked::model::population::PopulationDomain;
 
 /// What an `operation-contract` claim is about.
 ///

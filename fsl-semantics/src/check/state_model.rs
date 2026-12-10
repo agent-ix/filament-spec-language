@@ -685,7 +685,7 @@ pub(crate) fn fault(location: &Location) -> SemanticCheckRefusal {
 mod tests {
     use super::*;
     use crate::check::family::fixtures::{empty_scope, root_location};
-    use crate::check::DispatchOperation;
+    use filament_checked::model::dispatch::DispatchOperation;
     use crate::family::{DiagnosticSink, ScopeStack, FamilyContractStageLimits};
     use ix_trace_rs::trace;
 

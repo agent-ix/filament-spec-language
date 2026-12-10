@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Projection through the admitted package formula constructor.
 use super::*;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedTemporalFormula;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::{bound::TimedInterval, provenance::OccurrenceKey};
-use fsl_semantics::check::{PackageFormulaNode};
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedTemporalFormula;
+use fsl_semantics::check::PackageFormulaNode;
 use ix_trace_rs::trace;
 
 // Retained parent body; only its name and recursive call are renamed.
@@ -31,9 +31,9 @@ fn prior_window_written<'a>(
         })
     };
     let sub = |at: filament_checked::model::temporal::FormulaNodeId,
-               predicates: &mut Vec<&'a filament_checked::model::probabilistic::CheckedPredicate>| {
-        prior_window_written(formula, at.index(), base, predicates).map(Box::new)
-    };
+               predicates: &mut Vec<
+        &'a filament_checked::model::probabilistic::CheckedPredicate,
+    >| { prior_window_written(formula, at.index(), base, predicates).map(Box::new) };
     Some(match formula.formula().nodes().get(index)? {
         FormulaNode::Constant(value) => Written::Truth(*value),
         FormulaNode::Holds { .. } => {
@@ -122,9 +122,9 @@ fn checked(nodes: &[PackageFormulaNode]) -> CheckedTemporalFormula {
         .map(|(index, _)| {
             (
                 index,
-                filament_checked::construct::checked_probabilistic_predicate(
-                    None,
-                    Some((owner.clone(), crate::fixture_node(index as u8))),
+                fsl_semantics::check::package_probabilistic_predicate(
+                    owner.clone(),
+                    crate::fixture_node(index as u8),
                     index,
                 ),
             )
@@ -264,7 +264,8 @@ fn window_written_reads_a_valid_deep_checked_arena() {
             }
             nodes.push(PackageFormulaNode::Constant(true));
             let (formula, step_horizon) =
-                fsl_semantics::check::package_temporal_formula(&owner(), &nodes, BTreeMap::new()).unwrap();
+                fsl_semantics::check::package_temporal_formula(&owner(), &nodes, BTreeMap::new())
+                    .unwrap();
             assert_eq!(step_horizon, 0);
             let mut predicates = vec![];
             let written = window_written(&formula, 0, 1, &mut predicates).unwrap();

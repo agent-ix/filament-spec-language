@@ -174,6 +174,7 @@ pub mod node_path;
 pub(crate) mod observation;
 mod operation_body;
 mod operation_clause;
+mod package_terms;
 mod probabilistic;
 mod profile;
 mod reward_evaluator;
@@ -182,6 +183,7 @@ mod protocol_clause;
 mod protocol_controls;
 mod protocol_memory;
 mod protocol_obligation;
+pub(crate) mod recording_terms;
 mod protocol_reference;
 mod protocol_relationship;
 mod protocol_requirement;
@@ -688,7 +690,7 @@ pub use capability::{
     ALL_CAPABILITIES,
 };
 pub use check::{
-    DecimalLiteralLimits, DispatchOperation, EnumBinding, ModelRecords, PackageDeclarations,
+    DecimalLiteralLimits, EnumBinding, ModelRecords, PackageDeclarations,
     ResolvedSignatures, VariantCaseDeclaration, VariantTypeDeclaration,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -698,6 +700,8 @@ pub use checked_dispatch::{
     MissingClauseField, OperationClauses,
 };
 use filament_checked::model::operation_clause::CheckedOperationClause;
+use filament_checked::model::population::{CheckedPopulationBound, PopulationDomain};
+use filament_checked::model::type_node::CheckedTypeNode;
 /// A clock role's configuration, as a request's `clocks` member writes it and
 /// [`PackageDeclarations::with_clock_configurations`] takes it (FR-640).
 pub use filament_contract_model::ClockConfiguration;
@@ -714,7 +718,7 @@ pub use settings::{
     checking_bounds, environment_bounds, set_checking_bound, set_environment_bound,
 };
 pub use state_clause::{
-    state_clause_named_reads, AttemptDeclaration, PopulationDomain, ProtocolClauseFamily,
+    state_clause_named_reads, AttemptDeclaration, ProtocolClauseFamily,
     StateClauseDeclaration,
 };
 pub use step_simulation::StepSimulationEntry;
@@ -752,9 +756,8 @@ pub use hyper_clause::{
     PackageHyperQuantifier, PackageMatchConjunct, STUTTER_TEXT,
 };
 pub use identity::{
-    to_kernel_value_type, CheckedClauseKind, CheckedTypeNode, CompositeForm,
-    CorrespondenceConflict, admit_sum_variants, InvalidSumVariants, ModelCorrespondence, ScalarShape, SumVariant,
-    SumVariants,
+    admit_sum_variants, to_kernel_value_type, CheckedClauseKind, CorrespondenceConflict,
+    InvalidSumVariants, ModelCorrespondence,
 };
 pub use ir::DispatchProducerDecision;
 pub use model_conformance::ModelConformanceFailure;
@@ -812,6 +815,11 @@ pub use temporal_clause::{
 pub use temporal_clause::{
     PackageClauseForm, PackageClauseRefusal, PackageFairnessMember, PackageFormulaNode,
     PackagePropertyRefusal,
+};
+pub use package_terms::{
+    package_aggregate, package_atom_slot, package_clause_operation, package_clock_collection_shape,
+    package_copy_generator, package_copy_group, package_duration_window, package_fraction_measure,
+    package_predicate_node, package_probabilistic_predicate, package_protocol_fairness,
 };
 pub use timed_model::{
     guard_covered, invariant_site, package_alternative, package_constraint, package_guard,
@@ -1134,10 +1142,10 @@ pub struct SourceCheckedGraph {
     /// ADR-013 O-14/C-26 (PR #300 review finding 1): every admitted
     /// composite and enum type declaration this package's `TypeEnvironment`
     /// and `enums` carried, converted once at `check` into a real
-    /// [`identity::CheckedTypeNode`] and keyed by its own checked node id --
+    /// [`CheckedTypeNode`] and keyed by its own checked node id --
     /// read only through [`Self::checked_type_node`], node-id-keyed like
     /// every other accessor here (R-06).
-    type_nodes: BTreeMap<filament_exact::NodeKey, identity::CheckedTypeNode>,
+    type_nodes: BTreeMap<filament_exact::NodeKey, CheckedTypeNode>,
     /// FR-092/FR-093: every lowered, keyed node of this
     /// package's functions.
     semantic_graph: lowering::SemanticGraph,
@@ -1438,13 +1446,13 @@ pub struct SourceCheckedGraph {
     /// artifact id, each with its canonical member type and ordinal, as
     /// [`AdmittedModel::population_domains`] orders them: the table
     /// [`Self::population_domain`] resolves a population in.
-    model_populations: PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>>,
+    model_populations: PackageTable<BTreeMap<Identifier, PopulationDomain>>,
     /// FR-380: every `bound` declaration, ascending by label.
     population_bounds: Vec<CheckedPopulationBound>,
     /// FR-304: every admitted population's declaration key, with its
     /// population domain.
     population_keys:
-        BTreeMap<filament_checked::key::DeclarationKey, state_clause::PopulationDomain>,
+        BTreeMap<filament_checked::key::DeclarationKey, PopulationDomain>,
     /// FR-304: the key of every declaration of every admitted domain
     /// package, of any kind, so a binding keyed by a declaration of the wrong
     /// kind refuses as malformed rather than missing.
@@ -3012,8 +3020,8 @@ fn model_non_owner_tables(
 /// iterator a requirement record's population domain comes from.
 fn model_population_tables(
     models: &[AdmittedModel],
-) -> PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>> {
-    let mut table: PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>> =
+) -> PackageTable<BTreeMap<Identifier, PopulationDomain>> {
+    let mut table: PackageTable<BTreeMap<Identifier, PopulationDomain>> =
         PackageTable::default();
     for model in models {
         let Some(alias) = model.alias() else {
@@ -3041,9 +3049,6 @@ fn model_population_tables(
     }
     table
 }
-
-/// One `bound` declaration as checked (FR-380) is the provider's.
-pub use filament_checked::model::population::CheckedPopulationBound;
 
 /// Build the FSpec FR-322 operation-effect projection from the exact
 /// admitted declaration records. Any missing source identity makes the whole
@@ -3316,7 +3321,7 @@ fn checked_population_bounds(models: &[AdmittedModel]) -> Vec<CheckedPopulationB
 /// domain [`AdmittedModel::population_domains`] gives it.
 fn population_key_table(
     models: &[AdmittedModel],
-) -> BTreeMap<filament_checked::key::DeclarationKey, state_clause::PopulationDomain> {
+) -> BTreeMap<filament_checked::key::DeclarationKey, PopulationDomain> {
     models
         .iter()
         .flat_map(|model| {
@@ -3355,7 +3360,7 @@ fn object_node_of(
 fn population_domain_key(
     object_types: &BTreeMap<filament_checked::key::DeclarationKey, filament_exact::EffectiveId>,
     object_nodes: &BTreeMap<filament_checked::key::DeclarationKey, filament_exact::NodeKey>,
-    domain: state_clause::PopulationDomain,
+    domain: PopulationDomain,
 ) -> Result<
     filament_semantic_value::bound::DomainKey,
     filament_semantic_value::catalog::InternalFault,
@@ -4902,7 +4907,7 @@ impl SourceCheckedGraph {
     /// [`Self::population_domain`] and a requirement record build.
     pub fn population_key(
         &self,
-        domain: state_clause::PopulationDomain,
+        domain: PopulationDomain,
     ) -> Result<
         filament_semantic_value::bound::DomainKey,
         filament_semantic_value::catalog::InternalFault,

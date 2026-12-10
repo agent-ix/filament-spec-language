@@ -464,7 +464,7 @@ fn operation_name(owner: &str, name: &str) -> String {
 /// Every dispatched call under `node`: its member name and the table it names.
 fn calls(
     node: CheckedNode<'_>,
-    operations: &[fsl_semantics::check::DispatchOperation],
+    operations: &[filament_checked::model::dispatch::DispatchOperation],
     found: &mut Vec<(String, usize)>,
 ) {
     if let NodeKind::Dispatch {

@@ -19,8 +19,8 @@ use fsl_forms::{ExprId, Expression, ExpressionSpans};
 use fsl_foundation::Span;
 
 use crate::check::hyper_clause::MatchPart;
-use crate::check::state_clause::PopulationDomain;
 use crate::check::temporal_clause::CheckedOperator;
+use filament_checked::model::population::PopulationDomain;
 
 /// The source facts of one top-level conjunct of a `match` block.
 #[derive(Clone, Debug, Eq, PartialEq)]

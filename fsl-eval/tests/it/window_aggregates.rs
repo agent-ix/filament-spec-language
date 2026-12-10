@@ -3,6 +3,7 @@
 //! under both trace profiles, and hand the temporal evaluator a Boolean per
 //! position.
 
+use filament_checked::model::temporal::AggregateKind;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{
     Charge, ChargePoint, ComparisonOperator, EffectiveId, FieldValue, Integer, IntegerInterval,
@@ -16,10 +17,10 @@ use filament_semantic_value::declaration::{
 };
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::temporal::{
-    evaluate, AggregateAtom, AggregateKind, AggregateTerm, AtomReading, HoldsStop,
-    InsufficientData, LetterStop, ObservedWindowExpressions, ObservedWindowSource, PastWindow,
-    TemporalLetters, TemporalOutcome, TemporalPosition, TemporalTrace, TermRefusal, UndefinedCause,
-    UndefinedEvaluation, WindowLimitReached, WindowRead, WindowRefusal, WindowSource, WindowTrace,
+    evaluate, AggregateAtom, AggregateTerm, AtomReading, HoldsStop, InsufficientData, LetterStop,
+    ObservedWindowExpressions, ObservedWindowSource, PastWindow, TemporalLetters, TemporalOutcome,
+    TemporalPosition, TemporalTrace, TermRefusal, UndefinedCause, UndefinedEvaluation,
+    WindowLimitReached, WindowRead, WindowRefusal, WindowSource, WindowTrace,
     DEFAULT_MAX_WINDOW_VALUES, MAX_WINDOW_VALUES_SETTING,
 };
 use fsl_forms::{BinaryOperator, Expression};

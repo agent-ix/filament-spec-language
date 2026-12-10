@@ -419,7 +419,7 @@ pub enum InvalidSumVariants {
 
 /// The checked type nodes are the provider's; this module only admits their
 /// parts and converts them.
-pub use filament_checked::model::type_node::{
+use filament_checked::model::type_node::{
     CheckedTypeNode, CompositeForm, ScalarShape, SumVariant, SumVariants,
 };
 

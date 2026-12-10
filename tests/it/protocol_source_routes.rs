@@ -341,7 +341,7 @@ fn source_projection_preserves_send_receive_direction_and_local_order() {
         let mapped = |name| {
             let port = fsl_package::protocol_view::PortRef {
                 node: node(name).node_id.clone(),
-                port: fsl_package::protocol_view::Port::Enter,
+                port: filament_checked::model::protocol::Port::Enter,
             };
             *witness
                 .correspondence

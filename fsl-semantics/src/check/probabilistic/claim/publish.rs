@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use filament_checked::construct;
 use filament_checked::model::probabilistic as provider;
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use super::{
     ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
@@ -333,7 +334,7 @@ impl ClaimDraft {
 /// normal form, content, statement, guard slot names, guard normal form,
 /// predicate facts and formula normal form stay empty, and the `elapsed`
 /// measure's span is the one the form names.
-#[ix_trace_rs::implements("FR-940-AC-39", "FR-940-AC-58", "FR-531-AC-80")]
+#[implements("FR-940-AC-39", "FR-940-AC-58", "FR-531-AC-80")]
 pub fn package_claim(
     form: PackageProbabilityClaimForm,
 ) -> (provider::CheckedProbabilisticClaim, ClaimFacts) {
@@ -475,7 +476,7 @@ pub fn package_claim(
 /// # Errors
 /// The package arena or horizon refusal, or `Shape` for a missing, extra,
 /// source-backed or foreign-claim predicate.
-#[ix_trace_rs::implements("FR-940-AC-39", "FR-940-AC-58")]
+#[implements("FR-940-AC-39", "FR-940-AC-58")]
 pub fn package_temporal_formula(
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     nodes: &[crate::check::temporal_clause::PackageFormulaNode],

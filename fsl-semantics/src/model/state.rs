@@ -1595,8 +1595,10 @@ impl StateModel {
     pub fn covering_population(
         &self,
         object: filament_exact::EffectiveId,
-    ) -> Result<Option<crate::check::PopulationDomain>, Vec<filament_checked::key::DeclarationKey>>
-    {
+    ) -> Result<
+        Option<filament_checked::model::population::PopulationDomain>,
+        Vec<filament_checked::key::DeclarationKey>,
+    > {
         let models: Vec<crate::check::lowering::AdmittedModel> = self
             .views
             .iter()
@@ -1610,7 +1612,7 @@ impl StateModel {
     #[implements("FR-940-AC-54")]
     pub fn population_domain_key(
         &self,
-        population: &crate::check::PopulationDomain,
+        population: &filament_checked::model::population::PopulationDomain,
     ) -> Option<filament_semantic_value::bound::DomainKey> {
         let member = self.type_key(population.object())?;
         let member_type = self.views.iter().find_map(|view| {
@@ -1630,7 +1632,7 @@ impl StateModel {
     pub fn overlapping_populations(
         &self,
         object: filament_exact::EffectiveId,
-    ) -> Vec<crate::check::PopulationDomain> {
+    ) -> Vec<filament_checked::model::population::PopulationDomain> {
         let models: Vec<crate::check::lowering::AdmittedModel> = self
             .views
             .iter()
