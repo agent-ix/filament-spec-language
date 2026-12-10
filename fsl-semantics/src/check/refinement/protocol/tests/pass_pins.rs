@@ -42,16 +42,17 @@ enum Entry {
 fn checked_through(
     package: PackageDeclarations,
     entry: Entry,
+    cancel: &Cancel,
 ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
-    let (mode, limits, cancel) = (CheckMode::Linked, CheckingLimits::default(), Cancel::new());
+    let (mode, limits) = (CheckMode::Linked, CheckingLimits::default());
     let evaluator = &crate::check::test_support::ZeroRewardEvaluator;
     match entry {
-        Entry::Strict => package.check_with_cancel(mode, limits, evaluator, &cancel),
+        Entry::Strict => package.check_with_cancel(mode, limits, evaluator, cancel),
         Entry::ProtocolResults => {
-            package.check_with_protocol_results_and_cancel(mode, limits, evaluator, &cancel)
+            package.check_with_protocol_results_and_cancel(mode, limits, evaluator, cancel)
         }
         Entry::Continuation => {
-            package.check_with_protocol_continuation_and_cancel(mode, limits, evaluator, &cancel)
+            package.check_with_protocol_continuation_and_cancel(mode, limits, evaluator, cancel)
         }
     }
 }
@@ -76,7 +77,7 @@ fn reported(text: &str, entry: Entry) -> Vec<String> {
             &text[start..end],
         )
     };
-    match checked_through(package, entry) {
+    match checked_through(package, entry, &Cancel::new()) {
         Err(refusals) => refusals
             .iter()
             .map(|refusal| line("error", refusal))
@@ -151,7 +152,6 @@ fn whole_unit() -> String {
 /// The pass over one unit makes a fixed number of charges, and the smallest
 /// `s3.work_units` budget that admits the unit is fixed: one unit less stops
 /// it at the work budget and gives no graph.
-#[trace("TC-160", "FR-062-AC-5")]
 #[test]
 fn the_whole_pass_makes_a_fixed_number_of_charges() {
     const CHARGES: u32 = 208;
@@ -192,6 +192,35 @@ fn the_whole_pass_makes_a_fixed_number_of_charges() {
         ),
         "{refusals:?}"
     );
+}
+
+/// Each policy makes a fixed number of charges, on a clean unit and on units
+/// where the policies take different paths past a refused protocol or state
+/// clause.
+#[test]
+fn each_policy_makes_a_fixed_number_of_charges() {
+    let protocols = broken_fill() + SOLO;
+    // The unit, then its charges under the strict, protocol-results and
+    // continuation policies.
+    let cases: [(String, [u32; 3]); 3] = [
+        (whole_unit(), [208, 208, 208]),
+        (
+            header(true) + BAD_INVARIANT + &protocols + TEMPORAL,
+            [2, 2, 70],
+        ),
+        (header(true) + &protocols + TEMPORAL, [6, 68, 68]),
+    ];
+    let counted = cases.clone().map(|(text, _)| {
+        let counts = [Entry::Strict, Entry::ProtocolResults, Entry::Continuation].map(|entry| {
+            let cancel = Cancel::new();
+            let _counting = cancel.count_charges();
+            // A refused unit is counted up to its refusal.
+            let _ = checked_through(assembled(&text), entry, &cancel);
+            cancel.charges()
+        });
+        (text, counts)
+    });
+    assert_eq!(counted, cases);
 }
 
 /// Units with defects in different stages: each of the three policies
@@ -258,7 +287,7 @@ fn the_continuation_past_a_refused_state_clause_carries_no_state_clause() {
     let rest = INVARIANT.to_owned() + PRECONDITION + SOLO + TEMPORAL;
     let held = |declarations: &str| {
         let text = header(true) + declarations;
-        let graph = checked_through(assembled(&text), Entry::Continuation)
+        let graph = checked_through(assembled(&text), Entry::Continuation, &Cancel::new())
             .unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"));
         (
             graph.unit_refusals().len(),
