@@ -27,6 +27,7 @@ pub mod index;
 pub mod intake;
 pub mod key;
 pub mod links;
+pub mod model_query;
 mod meaning_dispatch;
 mod namespace;
 pub mod normalize;

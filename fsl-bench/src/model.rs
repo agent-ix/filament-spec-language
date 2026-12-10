@@ -53,7 +53,7 @@ use fsl_semantics::model::population::{
     admit_binding, admit_invocation, AdmissionMeter, AdmissionOutcome, InvocationContext,
     InvocationDelta, PopulationAdmissionLimits, PopulationDocument, PopulationMember,
 };
-use fsl_semantics::value::model_query::{evaluate_all_instances, ModelQueryHalt};
+use fsl_semantics::model::model_query::{evaluate_all_instances, ModelQueryHalt};
 use serde_json::{json, Value};
 
 /// Package sizes in the widening-redefinition benchmark and probe.
@@ -478,7 +478,7 @@ pub fn admitted(shape: ModelShape, members: usize) -> (Arc<DomainPackage>, Popul
 }
 
 /// `allInstances<C0>` through the evaluator-facing bridge
-/// (`value::model_query::evaluate_all_instances`), which resolves `C0`'s
+/// (`model::model_query::evaluate_all_instances`), which resolves `C0`'s
 /// effective identity through the binding's reverse type catalog.
 ///
 /// # Panics
