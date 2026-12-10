@@ -160,11 +160,13 @@ fn consuming_wire_refusal_keeps_adverse_original_leaf_and_exact_codec_error_sepa
     // this consuming owner must preserve the exact leaf rather than relabel it.
     let original = LimitExceeded::new(fsl_foundation::Setting::S3WorkUnits, 17, 19);
     let production: Production<()> = Err((
-        SetupStop::Native(native::Stop::Evaluation(DiagnosticEvaluation::Stopped {
-            cause: DiagnosticStop::NativeLimit(original),
-            location: None,
-            locus: None,
-        })),
+        Box::new(SetupStop::native(native::Stop::evaluation(
+            DiagnosticEvaluation::Stopped {
+                cause: DiagnosticStop::NativeLimit(original),
+                location: None,
+                locus: None,
+            },
+        ))),
         None,
         None,
     ));
@@ -270,8 +272,8 @@ fn consuming_adverse_budget_records_restore_exact_driver_wrapper_and_point() {
         owner.cancel(CancelCause::Deadline);
         let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
         let production = Err((
-            SetupStop::Driver(driver::Stop::Control(ControlStop::Admission(
-                ProjectionStop::Owned(stop),
+            Box::new(SetupStop::driver(driver::Stop::Control(
+                ControlStop::Admission(ProjectionStop::Owned(stop)),
             ))),
             None,
             Some(()),
@@ -286,11 +288,9 @@ fn consuming_adverse_budget_records_restore_exact_driver_wrapper_and_point() {
         assert!(matches!(
             &stream.stream,
             DiagnosticWarningStream::Incomplete {
-                cause: SetupStop::Driver(driver::Stop::Control(ControlStop::Admission(
-                    ProjectionStop::Owned(_)
-                ))),
+                cause: SetupStop::Driver(driver),
                 ..
-            }
+            } if matches!(driver.as_ref(), driver::Stop::Control(ControlStop::Admission(ProjectionStop::Owned(_))))
         ));
         assert_eq!(stream.point(), Some(&()));
         match stream.budget_stop().expect("same original budget owner") {

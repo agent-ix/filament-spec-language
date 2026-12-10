@@ -143,13 +143,15 @@ fn attempt_model(
     let mut candidates = diagnostic.budget();
     let mut invoke = || {
         diagnostic.visit_diagnostic_values(
-            observed,
-            &observation,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &value_type,
-            &mut candidates,
-            &construct_origins,
-            &construct_value,
+            crate::simulation::model::DiagnosticValueInputs {
+                observed,
+                observation: &observation,
+                identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
+                value_type: &value_type,
+                candidates: &mut candidates,
+                construct_origins: &construct_origins,
+                construct_value: &construct_value,
+            },
             &visitor,
         )
     };

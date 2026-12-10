@@ -1273,7 +1273,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .flatten()
             .map(|slot| {
                 protocol
-                    .slots().scopes().binders()
+                    .slots()
+                    .scopes()
+                    .binders()
                     .get(*slot)
                     .map(|binder| (binder.name().to_owned(), binder.value_type().clone()))
                     .ok_or_else(|| ProtocolRefusal::fault("a-root-binder-has-a-slot"))

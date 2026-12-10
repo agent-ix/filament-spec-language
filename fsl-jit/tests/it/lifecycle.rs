@@ -5,7 +5,9 @@
 use filament_eval::CallFailure;
 use filament_exact::{Cancel, CancelCause, Integer, Value};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
-use fsl_eval::execution::{ExecutionBackend, PrepareFailure, PrepareLimits, PreparedEntries};
+use fsl_eval::execution::{
+    ExecutionBackend, PrepareFailure, PrepareLimits, PreparedCall, PreparedEntries,
+};
 use fsl_jit::Jit;
 use ix_trace_rs::trace;
 
@@ -38,17 +40,25 @@ fn a_call_with_a_cancelled_handle_returns_cancelled_requested() {
     let prepared = prepare(&package, &["id"]);
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let entry = crate::common::name("id");
+    let arguments = [int(1)];
+    let environment = Default::default();
+    let limits = fsl_eval::execution::CallLimits {
+        session: Default::default(),
+    };
+    let mut meter = filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
     let result = fsl_eval::execution::PreparedEntries::call(
         &prepared,
-        &crate::common::name("id"),
-        &[int(1)],
-        &Default::default(),
-        &fsl_eval::execution::CallLimits {
-            session: Default::default(),
+        PreparedCall {
+            entry: &entry,
+            arguments: &arguments,
+            environment: &environment,
+            limits: &limits,
+            meter: &mut meter,
+            run: &mut run,
+            cancel: &cancel,
         },
-        &mut filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone()),
-        &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run"),
-        &cancel,
     );
     assert!(matches!(
         result,

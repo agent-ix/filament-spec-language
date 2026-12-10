@@ -69,7 +69,7 @@ pub trait WindowCharge {
 /// Why a run stopped before it finished every activation.
 enum Stop {
     Incomplete(Incomplete),
-    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     WindowLimit(WindowLimitReached),
     /// An `on each` guard that is undefined at a position.
     GuardUndefined(UndefinedEvaluation),
@@ -227,7 +227,7 @@ pub(super) enum Tail {
     GuardUndefined(UndefinedEvaluation),
     Undefined(UndefinedEvaluation, Option<FormulaNodeId>),
     Incomplete(Incomplete),
-    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     WindowLimit(WindowLimitReached),
 }
 

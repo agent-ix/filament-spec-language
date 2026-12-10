@@ -594,7 +594,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                 }
                 None
             };
-            let (place, slots) = selected_place(&original, true)
+            let (_place, slots) = selected_place(&original, true)
                 .expect("the actual declared selected Clock place is reached");
             assert_eq!(
                 slots.len(),

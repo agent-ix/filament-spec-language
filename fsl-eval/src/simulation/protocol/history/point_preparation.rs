@@ -21,7 +21,6 @@ pub(super) fn prepare_source_points<'a>(
     producers: &mut Producers<'_>,
     session: filament_eval::SessionLimits,
 ) -> Result<crate::value::PreparedDiagnosticPoints<'a>, super::native::Stop> {
-
     if !producers.shares_owner_with(owner) {
         return Err(point_fault(
             "point-preparation-shares-the-request-producer-owner",

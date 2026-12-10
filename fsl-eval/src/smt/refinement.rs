@@ -171,7 +171,7 @@ pub fn encode_refinement_query(
         return Err(out_of_fragment(&hidden.node, "a hidden field"));
     }
     if let Some(history) = refinement.history().first() {
-        return Err(out_of_fragment(&history.field(), "a history field"));
+        return Err(out_of_fragment(history.field(), "a history field"));
     }
     // Refusals 2 to 5, for the row of a step query.
     let operation = match row {
@@ -468,7 +468,7 @@ impl Sides<'_, '_> {
                     })?;
                 let site = format!("{}.{}", object.key, declared.name);
                 let encoded = self.read_row(
-                    &mapping.expression(),
+                    mapping.expression(),
                     &site,
                     copy,
                     vec![Some(Sym::Object(preimage))],
@@ -503,7 +503,7 @@ impl Sides<'_, '_> {
                     && self
                         .refinement
                         .concrete_object_types()
-                        .contains(&clause.context())
+                        .contains(clause.context())
             })
             .collect();
         // Stable, so two clauses of one name keep their package order.

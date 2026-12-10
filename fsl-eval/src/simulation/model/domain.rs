@@ -2949,6 +2949,7 @@ pub(super) fn composite_values_with_clock_references<E>(
 }
 
 /// A product's component indices, the last component moving fastest.
+#[cfg(test)]
 fn product_digits(
     index: u128,
     radices: impl DoubleEndedIterator<Item = u128>,
@@ -3159,6 +3160,7 @@ impl Domain {
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     #[implements("FR-226-AC-9")]
+
     pub(super) fn of_attributed(
         value_type: &ValueType,
         references: &ReferenceDomains<'_>,
@@ -3167,9 +3169,6 @@ impl Domain {
         max_value_bits: Option<u8>,
         construct: &super::walk::DiagnosticValueConstructor<'_>,
         record: &dyn Fn(fsl_foundation::budget::DiagnosticStop),
-        _origin_failure: &dyn Fn(
-            ReferenceOriginProjectionError,
-        ) -> crate::simulation::expansion::ExpansionStop,
     ) -> Result<Option<Self>, crate::simulation::expansion::ExpansionStop> {
         let mut domain = None;
         construct(&mut |meter, _session, budget| {
@@ -3400,7 +3399,7 @@ impl Domain {
 
     /// The exact number of values when this domain has a supported exact
     /// count. Text counts may exceed the machine integer used by iteration.
-
+    ///
     #[implements("FR-752-AC-9", "FR-752-AC-10")]
     pub(super) fn exact_len_with_cache(&self, cache: &mut TextCache) -> Option<Integer> {
         match self {
@@ -3411,7 +3410,7 @@ impl Domain {
 
     /// The value at an exact integer index, including Text domains wider than
     /// the machine index used by finite graph enumeration.
-
+    ///
     #[implements("FR-752-AC-9", "FR-752-AC-10")]
     pub(super) fn nth_exact_with_cache(
         &self,
@@ -4076,10 +4075,7 @@ fn nfd_suffix_counts(
     }
     value_payload(&mut origins)?;
     let counts = Arc::new(counts);
-    if let Some(mut values) = origins
-        .as_deref_mut()
-        .map(|origins| origins.values.borrow_mut())
-    {
+    if let Some(mut values) = origins.map(|origins| origins.values.borrow_mut()) {
         values.storage(256)?;
     }
     cache.decomposed_counts[slot].insert(max, Arc::clone(&counts));
@@ -4398,10 +4394,7 @@ fn composed_suffix_counts(
     }
     value_payload(&mut origins)?;
     let counts = Arc::new(counts);
-    if let Some(mut values) = origins
-        .as_deref_mut()
-        .map(|origins| origins.values.borrow_mut())
-    {
+    if let Some(mut values) = origins.map(|origins| origins.values.borrow_mut()) {
         values.storage(256)?;
     }
     cache.composed_counts[slot].insert(max, Arc::clone(&counts));
@@ -4620,6 +4613,7 @@ fn combinations_selected(
 }
 
 /// `base` to the `exponent`, saturating at `u128::MAX`.
+#[cfg(test)]
 fn power(base: u128, exponent: u64) -> u128 {
     match power_selected(base, exponent, &mut None) {
         Some(value) => value,

@@ -170,7 +170,7 @@ fn deferred_actual_source_dependency_restores_its_point_after_another_native_inv
         ));
         let original_index = points.selected_index().expect("genuine first read point");
         let deferred = (
-            Stop::Native(super::super::native::Stop::Evaluation(original)),
+            Stop::native(super::super::native::Stop::evaluation(original)),
             points.take_selection(),
         );
         let other = native
@@ -194,15 +194,17 @@ fn deferred_actual_source_dependency_restores_its_point_after_another_native_inv
         assert_eq!(points.selected_index(), Some(original_index));
         assert!(matches!(
             stopped,
-            Err(Stop::Native(super::super::native::Stop::Evaluation(
-                DiagnosticEvaluation::Stopped {
+            Err(Stop::Native(native))
+                if matches!(
+                    native.as_ref(),
+                    super::super::native::Stop::Evaluation(evaluation) if matches!(evaluation.as_ref(), DiagnosticEvaluation::Stopped {
                     cause: DiagnosticStop::ContextUnavailable(
                         DiagnosticContextUnavailable::DependencyUnvisited
                     ),
                     location: Some(_),
                     ..
-                }
-            )))
+                })
+                )
         ));
     });
 }

@@ -225,10 +225,9 @@ pub(super) fn check<'a>(
             request.temporal_clock_selections,
             cancel,
         ),
-        (None, Some(admitted)) => ClauseIdentity::of_admitted(
-            &fsl_package::BarePackage::new(admitted),
-            &clause,
-        ),
+        (None, Some(admitted)) => {
+            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), &clause)
+        }
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
     let root_cancelled = match identity {
@@ -417,10 +416,9 @@ where
             temporal_clock_selections,
             cancel,
         ),
-        (None, Some(admitted)) => ClauseIdentity::of_admitted(
-            &fsl_package::BarePackage::new(admitted),
-            &clause,
-        ),
+        (None, Some(admitted)) => {
+            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), &clause)
+        }
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
     let root_cancelled = match identity {
@@ -2671,7 +2669,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                     });
                 }
                 Ok(ConstraintValue::FamilyIncomplete(cause)) => {
-                    return Err(self.record(Halt::FamilyIncomplete(cause)));
+                    return Err(self.record(Halt::FamilyIncomplete(*cause)));
                 }
                 Err(stop) => return Err(self.record(Halt::Expansion(stop))),
             }
@@ -4462,7 +4460,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                         constraint_undefined = Some((name, cause));
                     }
                     Ok(ConstraintValue::FamilyIncomplete(cause)) => {
-                        run.product.record(Halt::FamilyIncomplete(cause));
+                        run.product.record(Halt::FamilyIncomplete(*cause));
                         stop(&mut phase)?;
                         return Ok(phase);
                     }

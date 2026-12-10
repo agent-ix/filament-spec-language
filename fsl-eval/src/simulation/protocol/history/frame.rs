@@ -64,28 +64,6 @@ impl Frame<'_> {
         }
         Ok(frame)
     }
-
-    /// Ordered captures receive only the actual start roots and earlier
-    /// completed captures. Package selection can extend these slots as the
-    /// native start implementation does, without manufacturing future values.
-    pub(super) fn capture_prefix(
-        &self,
-        program: &Program<'_>,
-        owner: &DiagnosticBudget,
-    ) -> Result<Vec<Binding>, ProjectionStop> {
-        let roots = 1usize
-            .checked_add(usize::from(program.activation_slot.is_some()))
-            .and_then(|n| n.checked_add(self.captures.len()))
-            .ok_or_else(size_overflow)?;
-        let mut frame = reserve_frame(roots, owner)?;
-        charge_work(owner, roots)?;
-        frame.push(Binding::Produced(self.over));
-        if program.activation_slot.is_some() {
-            frame.push(self.trigger.unwrap_or(Binding::Unvisited));
-        }
-        frame.extend_from_slice(self.captures);
-        Ok(frame)
-    }
 }
 
 fn reserve_frame(slots: usize, owner: &DiagnosticBudget) -> Result<Vec<Binding>, ProjectionStop> {

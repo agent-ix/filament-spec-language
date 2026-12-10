@@ -136,7 +136,7 @@ fn actual_native_first_read_precedes_later_ready_slot_denial_and_cancellation() 
                         )
                     };
                     assert_eq!(owner.usage().retained_bytes, prefix.retained_bytes);
-                    original
+                    *original
                 }
             };
             assert!(matches!(stopped, DiagnosticEvaluation::Stopped {
@@ -680,7 +680,7 @@ fn native_clause_point_moves_across_later_true_and_is_discarded_after_native_fal
                 ..
             }
         ));
-        let selection = points.take_selection();
+        let _selection = points.take_selection();
         let flag = producers
             .promote(
                 Site::Capture(1),
@@ -704,7 +704,7 @@ fn native_clause_point_moves_across_later_true_and_is_discarded_after_native_fal
                 ..
             }
         ));
-        drop(selection); // Original false dominates: never restore a suppressed native point.
+        // Original false dominates: never restore a suppressed native point.
         assert_eq!(points.selected_index(), None);
         assert!(
             owner.retain(100_000_000).is_err(),

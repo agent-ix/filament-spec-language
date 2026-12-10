@@ -242,13 +242,6 @@ impl<'owner> Producers<'owner> {
         self.values.with_copy_inputs(build)
     }
 
-    pub(super) fn retain_prepared_enum_members(
-        &mut self,
-        index: &filament_semantic_value::enumeration::EnumMemberIndex,
-    ) -> Result<(), ProjectionStop> {
-        self.values.retain_prepared_enum_members(index)
-    }
-
     #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
     pub(super) fn types_equal(
         &self,
@@ -277,6 +270,7 @@ impl<'owner> Producers<'owner> {
         self.values.retain_state_fields(fields)
     }
 
+    #[cfg(test)]
     pub(super) fn admit_value_copy(&mut self, value: &Value) -> Result<(), ProjectionStop> {
         self.values.admit_value_copy(value)
     }
@@ -284,6 +278,7 @@ impl<'owner> Producers<'owner> {
     /// Copy the caller's actual origin view, backing and locus after SAME
     /// owner admission. No population is inferred or replaced by this copy.
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    #[cfg(test)]
     pub(super) fn copy_origins(
         &mut self,
         origins: &ReferenceOrigins,
@@ -633,6 +628,7 @@ impl<'owner> Producers<'owner> {
     /// The actual ancestry is borrowed. No union, value equality or ordinal
     /// reuse can add a parent that this production did not read.
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    #[cfg(test)]
     pub(super) fn parents(
         &self,
         index: ProducerIndex,
@@ -646,6 +642,7 @@ impl<'owner> Producers<'owner> {
     }
 
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    #[cfg(test)]
     pub(super) fn site(&self, index: ProducerIndex) -> Result<Option<Site>, ProjectionStop> {
         work(self.owner)?;
         Ok(self

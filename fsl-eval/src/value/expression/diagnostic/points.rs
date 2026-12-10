@@ -374,9 +374,10 @@ impl<'a> PreparedDiagnosticPoints<'a> {
             // Admit the original native equality algorithm for the worst case
             // of matching this row. This original owner helper never builds a
             // path or invokes ExpressionLocation::Ord.
-            fsl_semantics::model::footprint::admit_location_match_with_work(row.location, &mut |units| {
-                work(budget, units)
-            })?;
+            fsl_semantics::model::footprint::admit_location_match_with_work(
+                row.location,
+                &mut |units| work(budget, units),
+            )?;
         }
         self.lookup_admitted.set(true);
         Ok(())
