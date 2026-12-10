@@ -2539,7 +2539,7 @@ impl PackageDeclarations {
             retaining::environment::build(admitted, &run)?;
         let (functions, mut budget) =
             retaining::functions::check(function_inputs, &remaining, &mut environment, &run)?;
-        let (clauses, refusals) = retaining::clauses::check(
+        let clauses = retaining::clauses::check(
             clause_inputs,
             &remaining,
             &environment,
@@ -2548,11 +2548,19 @@ impl PackageDeclarations {
             &mut budget,
             &run,
         )?;
+        let checked = retaining::protocols::check(
+            clauses,
+            &remaining,
+            &mut environment,
+            &functions,
+            &mut budget,
+            &run,
+            protocol_check_refusals,
+        )?;
         let mut cx = Cx::new(remaining, run, protocol_check_refusals);
         cx.take_environment(environment, spans);
         cx.take_functions(functions, budget);
-        cx.take_clauses(clauses, refusals);
-        retaining::stage_refinements_and_protocols(&mut cx)?;
+        cx.take_protocols(checked);
         retaining::stage_temporal_and_claims(&mut cx)?;
         retaining::stage_lowering_inputs(&mut cx)?;
         retaining::stage_lowering(&mut cx)?;
