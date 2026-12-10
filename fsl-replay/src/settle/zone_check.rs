@@ -31,27 +31,22 @@ use crate::outcome::engine::zone::{
 /// The settlement method of an EN-6 record (FR-235).
 pub(crate) const ZONE_CERTIFIED: &str = "zone-certified";
 
-test_support_public!(
-    pub(crate),
-    /// What FR-235 settles for one item over a timed subject: the request
-    /// writer's disposition of an item it routed to no engine, or EN-6's
-    /// outcome.
-    #[derive(Clone, Copy, Debug)]
-    enum ZoneItem<'o, S> {
+/// What FR-235 settles for one item over a timed subject: the request
+/// writer's disposition of an item it routed to no engine, or EN-6's
+/// outcome.
+#[derive(Clone, Copy, Debug)]
+pub enum ZoneItem<'o, S> {
     /// V-8: the request writer disposed the item `Unsupported`, and it ran
     /// on no engine.
     Unsupported(&'o UnsupportedItem),
     /// EN-6's outcome.
     Outcome(&'o ZoneCheckOutcome<S>),
-    }
-);
+}
 
-test_support_public!(
-    pub(crate),
-    /// One EN-6 item's terminal record (FR-235 Outputs).
-    #[derive(Debug)]
-    #[non_exhaustive]
-    struct ZoneCheckRecord {
+/// One EN-6 item's terminal record (FR-235 Outputs).
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct ZoneCheckRecord {
     /// The terminal value.
     pub value: TerminalValue,
     /// Its FSpec FR-360 label.
@@ -72,8 +67,7 @@ test_support_public!(
     /// The counterexample a `refuted` record carries, which replay
     /// reproduced.
     pub counterexample: Option<TemporalCounterexample>,
-    }
-);
+}
 
 impl ZoneCheckRecord {
     fn row(
@@ -147,9 +141,7 @@ impl ZoneCheckRecord {
     }
 }
 
-test_support_public!(
-    pub(crate),
-    /// FR-235: settle `item` as one terminal record. The map is exhaustive with
+/// FR-235: settle `item` as one terminal record. The map is exhaustive with
 /// no `_` arm:
 ///
 /// - V-1: `Holds` whose certificate `check` accepts is
@@ -175,8 +167,8 @@ test_support_public!(
 ///   and a reduction EN-6 does not apply is `UnsupportedReduction`;
 /// - FR-160: a symmetry-reduced `Holds` is `Proved{Reduced, Uncertified}`,
 ///   and `SymmetryBroken` is `Inconclusive`.
-    #[implements("FSpec-FR-331-AC-87")]
-    fn settle_zone_check<S>(
+#[implements("FSpec-FR-331-AC-87")]
+pub fn settle_zone_check<S>(
     item: ZoneItem<'_, S>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
@@ -303,8 +295,7 @@ test_support_public!(
             Err(refusal) => return replay_refusal(refusal),
         },
     })
-    }
-);
+}
 
 /// The V-6 cause of an undecided EN-6 run.
 pub fn undecided_cause(cause: &ZoneUndecided) -> InconclusiveCause {
@@ -431,9 +422,7 @@ fn certified<O>(
     Ok(record)
 }
 
-test_support_public!(
-    pub(crate),
-    /// FR-144 and FSpec FR-430: settle EN-6's timed refinement item as one
+/// FR-144 and FSpec FR-430: settle EN-6's timed refinement item as one
 /// terminal record. Its safety half settles by FR-144's rows over EN-6's
 /// causes:
 ///
@@ -457,8 +446,8 @@ test_support_public!(
 /// (ADR-020 CT-4); a `Violated` one is `refuted` only through `replay` of its
 /// lasso; an `Unsupported` one is V-8 with its cause (ADR-020 AX-5); and
 /// otherwise it takes the safety half's rows.
-    #[implements("FSpec-FR-331-AC-87")]
-    fn settle_timed_refinement<S>(
+#[implements("FSpec-FR-331-AC-87")]
+pub fn settle_timed_refinement<S>(
     outcome: &TimedRefinementOutcome<S>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
@@ -509,8 +498,7 @@ test_support_public!(
         }
         TimedLivenessHalf::Refused(_) => ZoneCheckRecord::failed(),
     })
-    }
-);
+}
 
 /// The safety half's record, by FR-144's rows over EN-6's causes.
 fn timed_safety<S>(
