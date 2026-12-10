@@ -792,7 +792,7 @@ fn kernel_package_replay(protocol: &str, identity: &str, trace: &Value) -> Run {
 #[test]
 fn two_refuting_requirements_select_the_same_canonical_evidence_in_either_source_order() {
     use crate::protocol_composition::{kernel_replay_items, order_requiring, order_steps_over};
-    use fsl_semantics::check::wire_id::structural_id;
+    use fsl_package::wire_id::structural_id;
     let mut witnessed_orders = [false; 2];
     for (fails_formula, undefined_formula) in [
         (

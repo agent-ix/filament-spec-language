@@ -378,7 +378,6 @@ name = "fsl-semantics"
 layer = "3"
 core = true
 normal = [
-    # check/ half is temporary, one row per import in the ADR-011 §6.1.1 table (QSL-4181 scope); see §6.1 row 3
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
@@ -727,7 +726,6 @@ name = "fsl-definitional-reference"
 layer = "acceptance-support"
 core = false
 normal = [
-    "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
     "fsl-foundation",

@@ -48,7 +48,7 @@ pub enum CompositionViewRefusal {
     Source(#[from] OccurrenceSourceRefusal),
     /// A requested structural identity violates the existing key policy.
     #[error(transparent)]
-    StructuralKey(#[from] fsl_semantics::check::wire_id::WireIdError),
+    StructuralKey(#[from] crate::wire_id::WireIdError),
     /// A prepaid key container could not reserve its storage.
     #[error("composition structural-key allocation failed")]
     Allocation,
@@ -679,22 +679,18 @@ fn composition_view_with_work<'p>(
             .as_deref_mut()
             .ok_or(CompositionViewRefusal::NotComposition)?;
         let locus = work.locus.ok_or(CompositionViewRefusal::NotComposition)?;
-        let key = match fsl_semantics::check::wire_id::StructuralKeys::default()
-            .try_key(structural, budget, locus)
+        let key = match crate::wire_id::StructuralKeys::default().try_key(structural, budget, locus)
         {
             Ok(key) => key,
-            Err(fsl_semantics::check::wire_id::StructuralKeyMaterializationError::Wire(
-                refusal,
-            )) => return Err(refusal.into()),
-            Err(fsl_semantics::check::wire_id::StructuralKeyMaterializationError::Budget {
-                denied,
-                ..
-            }) => {
+            Err(crate::wire_id::StructuralKeyMaterializationError::Wire(refusal)) => {
+                return Err(refusal.into())
+            }
+            Err(crate::wire_id::StructuralKeyMaterializationError::Budget { denied, .. }) => {
                 return Err(NativeRowError::exhausted(denied, budget).into());
             }
-            Err(fsl_semantics::check::wire_id::StructuralKeyMaterializationError::Allocation(
-                _,
-            )) => return Err(CompositionViewRefusal::Allocation),
+            Err(crate::wire_id::StructuralKeyMaterializationError::Allocation(_)) => {
+                return Err(CompositionViewRefusal::Allocation)
+            }
         };
         occurrence_source::composition_occurrence_source(
             package,

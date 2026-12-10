@@ -454,8 +454,7 @@ pub fn validate_final_mode_candidate(
     else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
-    let Ok(wire) = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(package_bytes)
-    else {
+    let Ok(wire) = fsl_package::wire_id::WireGraph::read_package_bytes(package_bytes) else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
     let checked_schedule = fsl_replay::HybridPlanSchedule {
@@ -587,7 +586,7 @@ pub fn execute_hybrid_plan(
     checked: &CheckedSynthesis,
     engines: &crate::analyze::Engines,
     cancel: &filament_exact::Cancel,
-    wire: &fsl_semantics::check::wire_id::WireGraph,
+    wire: &fsl_package::wire_id::WireGraph,
     synthesis_node: &filament_exact::NodeKey,
     grid: &Rational,
     deadline_ms: Option<u64>,

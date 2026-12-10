@@ -1967,7 +1967,7 @@ fn resolved_constraint(
 ) -> Option<fsl_package::CheckedNodeId> {
     let name = read.form.reductions.constraint.as_deref()?;
     let key = system.constraint_node(name)?;
-    Some(fsl_semantics::check::wire_id::structural_id(&key))
+    Some(fsl_package::wire_id::structural_id(&key))
 }
 
 /// The FSpec FR-393 document of `evidence`: the one writer both the record and

@@ -5,13 +5,13 @@
 use std::collections::BTreeMap;
 
 use crate::emit::{order_metadata, reserve_metadata_slot, UseProducerBudget};
+use crate::wire_id::WireGraph;
 use filament_contract_model::{
     CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, CheckedSemanticNodeV2, ClaimForm,
     NativeJoinChargeKind,
 };
 use filament_exact::{Cancel, NodeKey, Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::SourceUseLocus;
 use ix_trace_rs::implements;
 

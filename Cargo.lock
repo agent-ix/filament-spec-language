@@ -1392,7 +1392,6 @@ name = "fsl-definitional-reference"
 version = "0.2.4"
 dependencies = [
  "filament-checked",
- "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "fsl-foundation",

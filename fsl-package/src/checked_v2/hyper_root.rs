@@ -13,7 +13,7 @@
 //! `claim`/`hyperproperty` node, or an occurrence the node does not carry
 //! is [`HyperRootUnresolved`]: a lookup result, not an FR-370 refusal.
 
-use fsl_semantics::check::wire_id::WireGraph;
+use crate::wire_id::WireGraph;
 use ix_trace_rs::implements;
 
 use std::collections::BTreeSet;

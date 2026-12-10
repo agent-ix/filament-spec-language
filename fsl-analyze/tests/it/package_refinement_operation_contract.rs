@@ -527,10 +527,8 @@ fn refinement_operation_contract_selection_matches_generated_source_occurrences(
 
     let refinement_node = world
         .refinement()
-        .facts()
-        .v2_emission()
+        .identity()
         .expect("the refinement has a V2 package node")
-        .identity
         .clone();
     let generated = generated_operation_contract_ordinals(&world, &refinement_node);
     assert_eq!(
@@ -601,10 +599,8 @@ fn package_refinement_operation_contract_open_argument_matches_source_extent() {
     let (members, _bytes) = package_selection(&ws, &request["request"]);
     let node = world
         .refinement()
-        .facts()
-        .v2_emission()
+        .identity()
         .expect("the refinement has a V2 package node")
-        .identity
         .clone();
     let generated = generated_operation_contract_ordinals(&world, &node);
     let owner = refinement_owner(&source);
@@ -774,10 +770,8 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
     let package = package_analyze(&ws, &members);
     let node = world
         .refinement()
-        .facts()
-        .v2_emission()
+        .identity()
         .expect("the refinement has a V2 package node")
-        .identity
         .clone();
     let generated = generated_operation_contract_ordinals(&world, &node);
     assert!(
@@ -933,10 +927,8 @@ fn refinement_operation_contract_expansion_preserves_sibling_order_and_indices()
     );
     let refinement_node = world
         .refinement()
-        .facts()
-        .v2_emission()
+        .identity()
         .expect("the refinement has a V2 package node")
-        .identity
         .clone();
     let ordinals = generated_operation_contract_ordinals(&world, &refinement_node);
     let expected: Vec<_> = ordinals.iter().chain(&ordinals).copied().collect();
@@ -1001,10 +993,8 @@ fn package_refinement_operation_contract_expansion_preserves_sibling_indices() {
         &world,
         &world
             .refinement()
-            .facts()
-            .v2_emission()
-            .expect("the refinement has a V2 package node")
-            .identity,
+            .identity()
+            .expect("the refinement has a V2 package node"),
     );
     let expected: Vec<_> = generated.iter().chain(&generated).copied().collect();
 

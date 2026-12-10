@@ -67,7 +67,7 @@ fn plan(world: &World, steps: &[(&str, &str)], edges: &[(&str, &str)]) -> Verifi
             json!({
                 "name": name,
                 "claim": {
-                    "node": fsl_semantics::check::wire_id::structural_id(&clause.identity()),
+                    "node": fsl_package::wire_id::structural_id(&clause.identity()),
                     "occurrence": {"role": "claim", "ordinal": clause.claim().ordinal()},
                 },
                 "method": {"name": method, "kind": "temporal-satisfaction", "extent": "bounded",
@@ -275,7 +275,7 @@ fn select_value_claim(
         .find(|(key, origin, _)| *key == body && origin.role().as_str() == "declaration")
         .expect("value declaration occurrence");
     node.claim.node = serde_json::from_value(
-        serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&key))
+        serde_json::to_value(fsl_package::wire_id::structural_id(&key))
             .expect("structural identity"),
     )
     .expect("plan identity");
@@ -1002,10 +1002,8 @@ fn contract_method_negotiates_an_operation_contract_item() {
         .find(|clause| clause.name() == "Inc")
         .expect("postcondition");
     plan.nodes[0].claim.node = serde_json::from_value(
-        serde_json::to_value(fsl_semantics::check::wire_id::structural_id(
-            &clause.identity(),
-        ))
-        .expect("identity"),
+        serde_json::to_value(fsl_package::wire_id::structural_id(&clause.identity()))
+            .expect("identity"),
     )
     .expect("plan identity");
     plan.nodes[0].claim.occurrence.ordinal = clause.claim().ordinal();
@@ -1067,7 +1065,7 @@ fn probability_methods_keep_their_evidence_and_only_statistical_consumes_seed() 
         .expect("claim occurrence");
     for (node, evidence) in plan.nodes.iter_mut().zip(["exact", "statistical"]) {
         node.claim.node = serde_json::from_value(
-            serde_json::to_value(fsl_semantics::check::wire_id::structural_id(claim.node()))
+            serde_json::to_value(fsl_package::wire_id::structural_id(claim.node()))
                 .expect("identity"),
         )
         .expect("plan identity");
@@ -1278,10 +1276,8 @@ fn select_invariant(
         .state_clause("AtMostThree")
         .expect("the invariant");
     node.claim.node = serde_json::from_value(
-        serde_json::to_value(fsl_semantics::check::wire_id::structural_id(
-            &clause.identity(),
-        ))
-        .expect("structural identity"),
+        serde_json::to_value(fsl_package::wire_id::structural_id(&clause.identity()))
+            .expect("structural identity"),
     )
     .expect("plan identity");
     node.claim.occurrence.ordinal = clause.claim().ordinal();

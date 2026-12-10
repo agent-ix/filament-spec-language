@@ -19,6 +19,7 @@ use super::{
 };
 use std::collections::BTreeMap;
 
+use crate::wire_id::WireGraph;
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -26,7 +27,6 @@ use fsl_foundation::diagnostic::{Code, LimitExceeded, LimitKind, Locus};
 use fsl_foundation::node_wire::node_key_from_json;
 use fsl_foundation::Setting;
 use fsl_semantics::check::test_support::ImportedNames;
-use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::CheckCause;
 use fsl_semantics::library::{ImportView, LibraryName};
 
@@ -128,7 +128,7 @@ fn diagnostics() -> Value {
 /// inside nodes): FR-322 operand slots and rows are written for it.
 fn jcs(value: &Value) -> Vec<u8> {
     let mut wire = value.clone();
-    fsl_semantics::check::wire_id::write_operand_rows(&mut wire);
+    crate::wire_id::write_operand_rows(&mut wire);
     serde_json::to_vec(&wire).unwrap()
 }
 
@@ -909,7 +909,7 @@ fn a_source_map_the_provenance_types_refuse_is_invalid_source_map() {
         .unwrap()
     };
     let reversed = super::package_source_map(
-        &fsl_semantics::check::wire_id::WireGraph::default(),
+        &crate::wire_id::WireGraph::default(),
         &[entry(node_ref("pkg::A"), 9, 3)],
     )
     .unwrap_err();
@@ -923,7 +923,7 @@ fn a_source_map_the_provenance_types_refuse_is_invalid_source_map() {
         )
     );
     let node = super::package_source_map(
-        &fsl_semantics::check::wire_id::WireGraph::default(),
+        &crate::wire_id::WireGraph::default(),
         &[entry(
             json!({"package": "pkg", "path": [], "ordinal": 0}),
             0,
@@ -1013,7 +1013,7 @@ fn read_fixture(path: &std::path::Path) -> Value {
 /// mutations must continue through `read_fixture_wire` without this conversion.
 fn resolved_fixture(value: &Value) -> Value {
     let mut resolved = value.clone();
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut resolved)
+    crate::wire_id::resolve_operand_slots(&mut resolved)
         .expect("valid fixture operand rows resolve in their holders");
     resolved
 }

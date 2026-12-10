@@ -18,6 +18,7 @@ paths = [
     "number",
     "obligation_identity",
     "term_scan",
+    "wire_id",
 ]
 
 [[crates]]
@@ -80,5 +81,7 @@ paths = [
     "analysis_emission",
     "emit",
     "emit_own_evidence",
+    "operation_rows",
+    "refinement_body",
     "source_supply",
 ]

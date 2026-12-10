@@ -35,8 +35,8 @@ use filament_contract_model::{
     CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedRational,
     CheckedRefinementStepRowRegion, CheckedScopedDeletion, CheckedSelection, CheckedSelectionRole,
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
-    CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, NominalBody, OperationBody,
-    OperationBodyRow, ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm,
+    CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, ModelForm, NominalBody,
+    ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm,
     ScalarTypeForm, StateForm, ValueForm,
 };
 
@@ -56,9 +56,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
 use fsl_semantics::check::quantity_spelling;
-use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
+use crate::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm,
+    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm, DeclaringForm,
     FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole,
     LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Operator,
     Owner, SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
@@ -74,6 +74,8 @@ use ix_trace_rs::string_edge;
 
 use super::{CheckedPackage, EmittedPackage};
 use crate::checked::EmitLimits;
+use crate::operation_rows::{operation_body_rows, operation_effect_rows};
+use crate::refinement_body::refinement_body;
 use crate::checked_v2::{
     CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedResetTarget,
     ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPlaces, ClockResetNode,
@@ -2083,7 +2085,7 @@ fn admitted(reference: &NodeRef) -> Result<NodeKey, EmitRefusal> {
 /// The structural kernel key of an id this emitter built, which holds no
 /// index segment, read through the task's key memo. An id read from a
 /// package resolves against that package's graph instead
-/// ([`fsl_semantics::check::wire_id::WireGraph::key`]).
+/// ([`crate::wire_id::WireGraph::key`]).
 fn admitted_key(keys: &mut StructuralKeys, id: &CheckedNodeId) -> Result<NodeKey, EmitRefusal> {
     keys.key(id).map_err(|_| EmitRefusal::SourceMapInvariant)
 }
@@ -3395,66 +3397,6 @@ fn member_value(
         },
     };
     Ok((typed, point))
-}
-
-/// FR-576: the `operation_bodies` rows of `graph`, sourced from the checked
-/// body function of each operation. A body node or declaring node the package
-/// does not carry makes the whole member unavailable, as for
-/// [`operation_effects_are_carried`]; the rows are never partial.
-fn operation_body_rows(
-    graph: &CheckedGraph,
-    emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
-    nodes: &[CheckedSemanticNodeV2],
-) -> Option<Vec<OperationBodyRow>> {
-    let carried: BTreeSet<&CheckedNodeId> = nodes.iter().map(|node| &node.node_id).collect();
-    graph
-        .operation_bodies()?
-        .iter()
-        .map(|row| {
-            let body = match row.body {
-                None => OperationBody::NoBody,
-                Some(index) => {
-                    let identity = graph.function_identity_at(index)?;
-                    OperationBody::Function {
-                        node: emitted_node_ids.get(&identity)?.clone(),
-                    }
-                }
-            };
-            let named = match &body {
-                OperationBody::Function { node } => carried.contains(node),
-                OperationBody::NoBody => true,
-            };
-            (named && carried.contains(&row.declaring)).then(|| OperationBodyRow {
-                document: row.document.as_str().into(),
-                declaring: row.declaring.clone(),
-                operation: row.operation.as_str().into(),
-                body,
-            })
-        })
-        .collect()
-}
-
-/// Whether every node an `operation_effects` row names is a node of the
-/// package. An omitted node (an unsupported form, or a node naming one) makes
-/// the effect unavailable, and a present member must cover every operation, so
-/// the whole member is then left out rather than refused by the reader
-/// (FR-496).
-fn operation_effects_are_carried(
-    rows: &[filament_contract_model::CheckedOperationEffectRow],
-    nodes: &[CheckedSemanticNodeV2],
-) -> bool {
-    let carried: BTreeSet<&CheckedNodeId> = nodes.iter().map(|node| &node.node_id).collect();
-    rows.iter().all(|row| {
-        let modified = row.effect.modifies.iter().map(|entry| match entry {
-            CheckedFrameModification::Field { declaration, .. }
-            | CheckedFrameModification::Relationship { declaration } => declaration,
-        });
-        std::iter::once(&row.declaring)
-            .chain(modified)
-            .chain(&row.effect.creates)
-            .chain(&row.effect.deletes)
-            .all(|id| carried.contains(id))
-    })
 }
 
 fn frame_term(ids: &StructuralIds, frame: &FrameTerm) -> Result<CheckedTerm, EmitRefusal> {
@@ -6364,18 +6306,7 @@ fn refinement_node(
     ),
     EmitRefusal,
 > {
-    let emission = facts.v2_emission().map_err(|error| match error {
-        fsl_semantics::check::RefinementV2EncodingError::MissingSubject
-        | fsl_semantics::check::RefinementV2EncodingError::MissingRows => {
-            EmitRefusal::RefinementSubjectNotEmitted
-        }
-        fsl_semantics::check::RefinementV2EncodingError::Body(_)
-        | fsl_semantics::check::RefinementV2EncodingError::Term(_)
-        | fsl_semantics::check::RefinementV2EncodingError::Identity(_) => {
-            EmitRefusal::RefinementIdentityEncoding
-        }
-        fsl_semantics::check::RefinementV2EncodingError::Literal(_) => EmitRefusal::LiteralEncoding,
-    })?;
+    let emission = refinement_body(refinement, facts)?;
     let concrete_node = node_id(
         ids,
         refinement
@@ -7944,7 +7875,7 @@ fn order_dependencies(
     invariant: fn(&'static str) -> EmitRefusal,
 ) -> Result<(), EmitRefusal> {
     let graph =
-        fsl_semantics::check::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+        crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
             .map_err(|_| invariant("the writer's graph ids resolve"))?;
     for node in nodes.iter_mut() {
         let Ok(mut keyed) = node
@@ -8732,7 +8663,7 @@ fn emit_package_decoding(
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn checked_node_id_of(key: &NodeKey) -> CheckedNodeId {
-    fsl_semantics::check::wire_id::structural_id(key)
+    crate::wire_id::structural_id(key)
 }
 
 /// Whether IR's v2 vocabulary has the form `semantic_form` under `tag`.
@@ -9667,7 +9598,7 @@ fn emit_package_nodes(
     let selected_source_collection_rows = source_collection_rows(graph, &emitted_node_ids)?;
     let operation_effects = graph
         .operation_effects()
-        .filter(|rows| operation_effects_are_carried(rows, &nodes));
+        .and_then(|frames| operation_effect_rows(frames, &nodes));
     let operation_body_rows = operation_body_rows(graph, &emitted_node_ids, &nodes);
     let correlation_rows = protocol_correlation_rows(graph, &producer_node_ids, &source_map)?;
     let streaming_views = nodes
@@ -9694,8 +9625,8 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::SourceRequirementOperand,
     ));
-    let selected_exact_declaration_rows = graph.selected_exact_declaration_rows().to_vec();
-    let selected_exact_field_rows = graph.selected_exact_field_rows().to_vec();
+    let selected_exact_declaration_rows = graph.selected_rows().declarations().to_vec();
+    let selected_exact_field_rows = graph.selected_rows().fields().to_vec();
     let TypedGraph {
         semantic_graph,
         document_node_graph,
@@ -9756,7 +9687,7 @@ fn emit_package_nodes(
                 temporal_clause_names: (!temporal_clause_names.is_empty())
                     .then_some(temporal_clause_names.as_slice()),
                 claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
-                operation_effects,
+                operation_effects: operation_effects.as_deref(),
                 operation_bodies: operation_body_rows.as_deref(),
                 schedulability_claims: (!schedulability_claim_rows.is_empty())
                     .then_some(schedulability_claim_rows.as_slice()),
@@ -9956,7 +9887,7 @@ fn retain_refused_graph(
         .iter()
         .map(|node| node.node_id.clone())
         .collect::<Vec<_>>();
-    let wire = fsl_semantics::check::wire_id::WireGraph::with_operand_rows(&node_ids, operand_rows)
+    let wire = crate::wire_id::WireGraph::with_operand_rows(&node_ids, operand_rows)
         .map_err(|_| EmitRefusal::SourceMapInvariant)?;
     let mut final_unavailable = BTreeMap::new();
     for (key, cause) in std::mem::take(&mut retained.unavailable) {
@@ -10538,16 +10469,26 @@ impl SelectedRowDrafts {
                         filament_contract_model::SelectedOperationMemberRow {
                             anchor: node_id(ids, anchor),
                             selected_document: member.selected_document.clone(),
-                            declaring_form: member.declaring_form,
+                            declaring_form: match member.declaring_form {
+                                DeclaringForm::ObjectType => ModelForm::ObjectType,
+                                DeclaringForm::SystemsInterface => ModelForm::SystemsInterface,
+                                DeclaringForm::StateMachine => ModelForm::StateMachine,
+                                DeclaringForm::Process => ModelForm::Process,
+                            },
                             original_model_identity: member.original_model_identity.clone(),
                             original_operation_identity: member.original_operation_identity.clone(),
-                            selected_operation_identity: member.selected_operation_identity.clone(),
+                            selected_operation_identity:
+                                filament_contract_model::SelectedOperationIdentity::new(
+                                    member.declaring.clone(),
+                                    member.operation.clone(),
+                                ),
                         },
                     )
                 })
                 .collect();
         let tuple_declarations: Vec<filament_contract_model::SelectedTupleDeclarationRow> = graph
-            .selected_tuple_declaration_rows()
+            .selected_rows()
+            .tuples()
             .iter()
             .filter(|row| emitted_keys.contains(&row.node_key))
             .cloned()
@@ -13332,7 +13273,7 @@ fn operand_entries(
     bytes: &[u8],
     limits: EmitLimits,
 ) -> Result<Vec<CheckedOperandEntry>, EmitRefusal> {
-    fsl_semantics::check::wire_id::canonical_operand_entries(bytes, limits.output_bytes)
+    crate::wire_id::canonical_operand_entries(bytes, limits.output_bytes)
         .map_err(|_| EmitRefusal::SourceMapInvariant)
 }
 
@@ -13534,7 +13475,7 @@ const MAX_FOREIGN_WIRE_GRAPH_CACHE_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Default)]
 struct ForeignNodes {
     positions: HashMap<NodeKey, Vec<(Box<str>, u64)>>,
-    graphs: BTreeMap<fsl_semantics::library::LibraryName, fsl_semantics::check::wire_id::WireGraph>,
+    graphs: BTreeMap<fsl_semantics::library::LibraryName, crate::wire_id::WireGraph>,
     graph_source_bytes: u64,
     graph_cache_limit: u64,
 }
@@ -13545,7 +13486,7 @@ impl ForeignNodes {
     fn retain_graph(
         &mut self,
         identity: fsl_semantics::library::LibraryName,
-        graph: fsl_semantics::check::wire_id::WireGraph,
+        graph: crate::wire_id::WireGraph,
         graph_source_bytes: u64,
     ) -> bool {
         if graph_source_bytes
@@ -13579,7 +13520,7 @@ impl ForeignNodes {
             // Read the dependency's wire order from its own bytes, held by the
             // link-time emission to `limits.output_bytes`.
             // Retain only the positions needed by composition operands.
-            let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
+            let graph = crate::wire_id::WireGraph::read_package_bytes(
                 emission.package().bytes(),
             )
             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
@@ -13646,7 +13587,7 @@ impl ForeignNodes {
             let graph_bytes = emission.package().bytes();
             let graph_source_bytes =
                 u64::try_from(graph_bytes.len()).map_err(|_| EmitRefusal::SourceMapInvariant)?;
-            let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(graph_bytes)
+            let graph = crate::wire_id::WireGraph::read_package_bytes(graph_bytes)
                 .map_err(|_| EmitRefusal::SourceMapInvariant)?;
             let wire_id = graph
                 .wire_id(key)
@@ -13979,7 +13920,7 @@ struct IndexSegmentInput<'a> {
 /// id written by a composition node.
 #[implements("FSpec-FR-322-AC-137")]
 fn component_target_packages(
-    ids: &mut fsl_semantics::check::wire_id::StructuralKeys,
+    ids: &mut crate::wire_id::StructuralKeys,
     node: &CheckedSemanticNodeV2,
 ) -> Result<HashMap<NodeKey, Box<str>>, EmitRefusal> {
     let CheckedTerm::ComponentComposition {
@@ -14036,7 +13977,7 @@ fn component_target_packages(
 /// substituted by one pass over the typed node. Original-root guards inspect
 /// direct fields only; no comparison walks two shared operand chains.
 ///
-/// [`StructuralKeys`]: fsl_semantics::check::wire_id::StructuralKeys
+/// [`StructuralKeys`]: crate::wire_id::StructuralKeys
 #[implements(
     "FSpec-FR-322-AC-278",
     "FR-869-AC-11",
@@ -14103,7 +14044,7 @@ fn write_index_segments(
         .enumerate()
         .map(|(at, key)| (key, at as u64))
         .collect();
-    let wire_of = |keys: &mut fsl_semantics::check::wire_id::StructuralKeys,
+    let wire_of = |keys: &mut crate::wire_id::StructuralKeys,
                    holder: &CheckedNodeId,
                    id: &CheckedNodeId,
                    preferred_package: Option<&str>,
@@ -14347,7 +14288,7 @@ fn read_index_segments(
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let is_index = |segment: &Segment| matches!(segment, Segment::Index(_));
     let graph =
-        fsl_semantics::check::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+        crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
     let structural = |id: &CheckedNodeId| {
         graph
@@ -14422,7 +14363,7 @@ fn supply_extension_definitions(
     for (selection, definition) in graph
         .extension_selections()
         .iter()
-        .zip(graph.extension_definitions())
+        .zip(graph.extension_definitions().checked())
     {
         let named = order.iter().any(|candidate| {
             matches!(

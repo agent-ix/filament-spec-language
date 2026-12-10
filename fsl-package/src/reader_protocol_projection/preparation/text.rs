@@ -3,11 +3,11 @@
 
 use ix_trace_rs::implements;
 
+use crate::wire_id::WireGraphPreparationError;
 use filament_exact::{
     admit_text_reserved, Meter, Reservation, ReservationDenied, Text, TextPayload,
     TextPayloadError, TextReservationError, TextType,
 };
-use fsl_semantics::check::wire_id::WireGraphPreparationError;
 
 use super::caller::{AdmissionStopped, ReaderProvision};
 

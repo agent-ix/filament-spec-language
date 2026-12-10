@@ -22,11 +22,11 @@ use filament_contract_model::{
     CheckedSemanticNodeV2, CheckedTerm, ClaimForm,
 };
 
+use crate::wire_id::{WireGraph, WireIdError};
 use filament_contract_model::CheckedNodeId;
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
 
 use super::ClauseRootUnresolved;
 

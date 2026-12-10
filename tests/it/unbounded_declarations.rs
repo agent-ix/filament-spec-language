@@ -93,7 +93,7 @@ fn emitted(graph: CheckedGraph) -> serde_json::Value {
     .expect("the checked unit emits");
     assert!(emission.omitted().is_empty(), "every fixture node emits");
     let mut wire = serde_json::from_slice(emission.package().bytes()).expect("a v2 document");
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
+    fsl_package::wire_id::resolve_operand_slots(&mut wire)
         .expect("every operand slot names a row entry");
     wire
 }
@@ -184,7 +184,7 @@ fn assert_emitted_vector_key(
     // FR-322 "Operand index segments": an emitted id names each operand node
     // by its index in the node table, so the document supplies the context
     // that resolves it back to the structural key the vector publishes.
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(document)
+    let graph = fsl_package::wire_id::WireGraph::of_package_value(document)
         .expect("the emitted document supplies its operand-index context");
     let matches: Vec<_> = document["semantic_graph"]["nodes"]
         .as_array()
@@ -301,7 +301,7 @@ fn a_collection_bound_adds_minimum_and_maximum_to_the_type_node() {
     let unbounded = emitted(unbounded_graph);
     let bounded = emitted(bounded_graph);
     let key = |document: &serde_json::Value, node: &serde_json::Value| {
-        fsl_semantics::check::wire_id::WireGraph::of_package_value(document)
+        fsl_package::wire_id::WireGraph::of_package_value(document)
             .expect("the emitted document supplies its operand-index context")
             .key_of_value(&node["node_id"])
             .expect("an emitted structural node id")

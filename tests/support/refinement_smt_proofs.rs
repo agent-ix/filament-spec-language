@@ -36,10 +36,8 @@ pub(crate) fn with_request<T>(
         package: world.package(),
         refinement: world
             .refinement()
-            .facts()
-            .v2_emission()
+            .identity()
             .expect("the refinement emits")
-            .identity
             .clone(),
         concrete: &concrete,
         abstract_: &abstract_,

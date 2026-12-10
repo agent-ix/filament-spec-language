@@ -29,7 +29,7 @@
 //! writer disposes its item `Unsupported`, `PunctualInterval` (DF-5).
 
 use filament_checked::model::temporal::{ModelTimeBinding, TimeSourceKind, TimedPropertyForm};
-use filament_contract_model::ClockConfiguration;
+use crate::model::carried::ClockFact;
 use filament_exact::{Integer, Rational, ValueType};
 use filament_semantic_value::bound::TimedInterval;
 use filament_semantic_value::node_table::{
@@ -419,10 +419,10 @@ fn role_binding(
     };
     let unit = match selection {
         None => return Err(fault(ClockSelectionFault::MissingClockSelection)),
-        Some(ClockConfiguration::Timed { unit }) => unit.to_string(),
+        Some(ClockFact::Timed { unit }) => unit.clone(),
         Some(other) => {
             return Err(fault(ClockSelectionFault::ClockKindMismatch {
-                supplied: configuration_kind(other),
+                supplied: other.kind(),
             }));
         }
     };
@@ -437,16 +437,6 @@ fn role_binding(
             | TimeUnitCause::AffineUnit { .. }
             | TimeUnitCause::OtherTimeDimension { .. },
         ) => Err(fault(ClockSelectionFault::ClockUnitDimension { unit })),
-    }
-}
-
-/// The `kind` tag of `clock`'s wire form (FR-640).
-fn configuration_kind(clock: &ClockConfiguration) -> &'static str {
-    match clock {
-        ClockConfiguration::EventPosition { .. } => "event_position",
-        ClockConfiguration::FixedSample { .. } => "fixed_sample",
-        ClockConfiguration::TimestampedEvent { .. } => "timestamped_event",
-        ClockConfiguration::Timed { .. } => "timed",
     }
 }
 

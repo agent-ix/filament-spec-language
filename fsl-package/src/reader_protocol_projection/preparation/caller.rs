@@ -5,13 +5,13 @@ use ix_trace_rs::implements;
 
 use std::cell::RefCell;
 
+use crate::wire_id::{WireGraph, WireGraphPreparationError};
 use filament_contract_model::CheckedNodeId;
 use filament_exact::{
     EffectiveId, IntegerDecimalBudget, Meter, NodeKey, Reservation, ReservationDenied, UnitId,
     ValueType,
 };
 use fsl_foundation::budget::DiagnosticPreparationBudget;
-use fsl_semantics::check::wire_id::{WireGraph, WireGraphPreparationError};
 
 use crate::bare_slot::BareProtocolPreparationError;
 
@@ -498,18 +498,14 @@ impl ReaderProvision for PreparationCaller<'_> {
     ) -> Result<Vec<&'a CheckedNodeId>, AdmissionStopped> {
         self.admitted(|budget| {
             let mut references = Vec::new();
-            fsl_semantics::check::wire_id::visit_node_references_with(
-                term,
-                budget,
-                &mut |id, budget| {
-                    budget
-                        .reserve(std::mem::size_of::<&CheckedNodeId>())
-                        .map_err(|_| WireGraphPreparationError::Denied)?;
-                    references.try_reserve_exact(1)?;
-                    references.push(id);
-                    Ok(())
-                },
-            )?;
+            crate::wire_id::visit_node_references_with(term, budget, &mut |id, budget| {
+                budget
+                    .reserve(std::mem::size_of::<&CheckedNodeId>())
+                    .map_err(|_| WireGraphPreparationError::Denied)?;
+                references.try_reserve_exact(1)?;
+                references.push(id);
+                Ok(())
+            })?;
             Ok(references)
         })
     }
@@ -593,11 +589,7 @@ impl ReaderProvision for PreparationCaller<'_> {
     }
     #[implements("FR-226-AC-13")]
     fn copy_id(&self, id: &CheckedNodeId) -> Result<CheckedNodeId, AdmissionStopped> {
-        self.admitted(|budget| {
-            Ok(fsl_semantics::check::wire_id::try_clone_node_id_with(
-                id, budget,
-            )?)
-        })
+        self.admitted(|budget| Ok(crate::wire_id::try_clone_node_id_with(id, budget)?))
     }
     #[implements("FR-226-AC-13")]
     fn compare_ids(
@@ -618,19 +610,17 @@ impl ReaderProvision for PreparationCaller<'_> {
         right: &NodeKey,
     ) -> Result<std::cmp::Ordering, AdmissionStopped> {
         self.admitted(|budget| {
-            fsl_semantics::check::wire_id::admit_node_key_comparisons_with(left, 1, budget)?;
-            fsl_semantics::check::wire_id::admit_node_key_comparisons_with(right, 1, budget)?;
+            crate::wire_id::admit_node_key_comparisons_with(left, 1, budget)?;
+            crate::wire_id::admit_node_key_comparisons_with(right, 1, budget)?;
             Ok(left.cmp(right))
         })
     }
     #[implements("FR-226-AC-13")]
     fn admit_key_index(&self, key: &NodeKey, entries: usize) -> Result<(), AdmissionStopped> {
         self.admitted(|budget| {
-            Ok(
-                fsl_semantics::check::wire_id::admit_node_key_comparisons_with(
-                    key, entries, budget,
-                )?,
-            )
+            Ok(crate::wire_id::admit_node_key_comparisons_with(
+                key, entries, budget,
+            )?)
         })
     }
     #[implements("FR-226-AC-13")]

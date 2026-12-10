@@ -62,7 +62,7 @@ pub(crate) mod deep {
             ordinal,
         )
         .expect("a valid node key");
-        fsl_semantics::check::wire_id::structural_id(&key)
+        crate::wire_id::structural_id(&key)
     }
 
     /// `depth` bindings, each named `name`, around `leaf`.
@@ -175,5 +175,19 @@ mod tests {
             assert_eq!(first_literal_type(&term, "rational"), None);
             dismantle(term);
         });
+    }
+}
+
+/// The checker's step identity for the package's `kind`.
+#[ix_trace_rs::implements("FSpec-FR-828-AC-1")]
+pub(crate) fn step_identity_field(
+    kind: filament_contract_model::StepIdentityKind,
+) -> filament_checked::node::StepIdentityField {
+    use filament_checked::node::StepIdentityField;
+    use filament_contract_model::StepIdentityKind;
+    match kind {
+        StepIdentityKind::Message => StepIdentityField::Message,
+        StepIdentityKind::Delivery => StepIdentityField::Delivery,
+        StepIdentityKind::EffectOccurrence => StepIdentityField::Effect,
     }
 }
