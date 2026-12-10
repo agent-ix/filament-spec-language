@@ -8,7 +8,7 @@ use base64::Engine as _;
 use filament_canonical::Limits;
 use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedPackageReadLimits, CheckedPackageV2, TemporalForm,
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{read_hybrids, HybridRead, ReadHybridClaim};
@@ -689,7 +689,7 @@ fn claim_position(
         .as_array()
         .and_then(|nodes| nodes.get(position))
         .ok_or(HybridProcessRequestRefusal::ClaimMismatch)?;
-    if node["semantic_form"] != "temporal_clause"
+    if node["semantic_form"] != TemporalForm::TemporalClause.as_wire()
         || graph
             .wire_value(&key)
             .map_err(|_| HybridProcessRequestRefusal::MalformedRequest)?

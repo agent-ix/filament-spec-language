@@ -273,8 +273,9 @@ pub fn select_contract(
     claim: &OccurrenceKey,
 ) -> Result<ContractClaim, ContractSelection> {
     let graph = package.graph();
-    let role = fsl_package::occurrence_role(claim.origin().role().as_str())
-        .ok_or(ContractSelection::NoForm)?;
+    let role =
+        filament_contract_model::CheckedOccurrenceRole::from_wire(claim.origin().role().as_str())
+            .ok_or(ContractSelection::NoForm)?;
     // A refinement node is minted beside the semantic graph (FR-375), so a
     // `generated` claim is matched by occurrence, not resolved.
     let refinement = graph.refinement_emitting(claim.node());
