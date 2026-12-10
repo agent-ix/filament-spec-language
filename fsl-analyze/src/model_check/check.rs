@@ -924,26 +924,6 @@ fn published_budget(subject: &ModelSubject<'_>, cancel: &Cancel) -> Budget {
     published_item_budget(subject.simulation.meter, cancel)
 }
 
-/// Decide one model item, optionally adding the unfair self-loop at every
-/// state required by FR-380's liveness premise form.
-pub(crate) fn check_model_with_stutter_closure(
-    request: ModelCheckRequest<'_>,
-    cancel: &Cancel,
-    stutter_closure: bool,
-    retained: &Budget,
-) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    check_model_with_probe(
-        request,
-        cancel,
-        stutter_closure,
-        retained,
-        #[cfg(feature = "engine-probe")]
-        None,
-        None,
-    )
-    .map(|run| run.outcome)
-}
-
 /// A model outcome paired with the actual runtime selected by the instance
 /// fold. An earlier retry that does not replace a refutation retains its owner.
 pub(crate) struct ModelCheckRun<'a> {
@@ -958,25 +938,6 @@ impl ModelCheckRun<'_> {
             system: None,
         }
     }
-}
-
-/// The analysis adapter keeps the chosen native runtime through spelling.
-#[implements("FR-940-AC-61")]
-pub(crate) fn check_model_retaining_system<'a>(
-    request: ModelCheckRequest<'a>,
-    cancel: &Cancel,
-    stutter_closure: bool,
-    retained: &Budget,
-) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
-    check_model_with_probe(
-        request,
-        cancel,
-        stutter_closure,
-        retained,
-        #[cfg(feature = "engine-probe")]
-        None,
-        None,
-    )
 }
 
 /// Retain the original model runtime and actual search accounting through native failures.
@@ -1670,27 +1631,6 @@ pub(crate) fn check_protocol_retaining(
     )
 }
 
-/// Decide a protocol while retaining actual entered-search metadata through native failures.
-#[implements("FR-621-AC-37")]
-pub(crate) fn check_protocol_retaining_with_accounting(
-    request: ProtocolCheckRequest<'_>,
-    reductions: &Reductions,
-    cancel: &Cancel,
-    retained: &Budget,
-    accounting: &mut Result<ItemAccounting, AccountingError>,
-) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
-    let constraint = request.constraint;
-    check_protocol_finalizing_with_accounting(
-        request,
-        constraint,
-        reductions,
-        cancel,
-        retained,
-        &mut OutcomeOnly,
-        Some(accounting),
-    )
-}
-
 /// [`check_protocol`] with the item's identity reads supplied rather than
 /// derived from the item, for a test that holds a read set the item does not
 /// yet express. Test-support only: a read set narrower than the item's true
@@ -1864,7 +1804,7 @@ pub(crate) fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
 #[implements("FR-226-AC-9", "FSpec-FR-828-AC-6")]
 fn check_protocol_prepared<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
-    constraint: Option<&str>,
+    _constraint: Option<&str>,
     reductions: &Reductions,
     reads: &StepReads,
     cancel: &Cancel,
@@ -4153,13 +4093,17 @@ where
             .map(|((position, state), result)| {
                 #[cfg(test)]
                 let result = match result {
-                    Ok(value) => {
-                        super::scripted::apply(system.atom_state(&state).as_ref(), Ok(value))
-                            .map_err(Into::into)
-                    }
+                    Ok(value) => super::scripted::apply_for_test(
+                        system.atom_state(&state).as_ref(),
+                        Ok(value),
+                    )
+                    .map_err(Into::into),
                     Err(ModelKeyExpansionError::Expansion(stop)) => {
-                        super::scripted::apply(system.atom_state(&state).as_ref(), Err(stop))
-                            .map_err(Into::into)
+                        super::scripted::apply_for_test(
+                            system.atom_state(&state).as_ref(),
+                            Err(stop),
+                        )
+                        .map_err(Into::into)
                     }
                     Err(error) => Err(error),
                 };
@@ -5623,7 +5567,6 @@ where
             graph,
             constraints,
             component,
-            fair_vertices: _,
             removed,
             entry,
             transitions,

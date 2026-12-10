@@ -674,7 +674,7 @@ pub(in crate::probability_certificate) mod tests {
             );
             let system = world.system();
             let claim = &world.package.checked().probabilistic_model().claims()[0];
-            let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+            let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.accounting = system.meter_limits();
@@ -904,7 +904,7 @@ pub(in crate::probability_certificate) mod tests {
         );
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -1086,7 +1086,7 @@ pub(in crate::probability_certificate) mod tests {
             .iter()
             .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -1253,7 +1253,7 @@ pub(in crate::probability_certificate) mod tests {
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -1446,7 +1446,7 @@ pub(in crate::probability_certificate) mod tests {
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -1525,7 +1525,7 @@ pub(in crate::probability_certificate) mod tests {
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -1648,7 +1648,7 @@ pub(in crate::probability_certificate) mod tests {
             .iter()
             .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -1765,7 +1765,7 @@ pub(in crate::probability_certificate) mod tests {
                 .iter()
                 .find(|claim| claim.name() == "Lower")
                 .unwrap();
-            let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
+            let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.accounting = system.meter_limits();

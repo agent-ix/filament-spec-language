@@ -237,9 +237,8 @@ pub(super) fn project_accounted(
                     let merge = structure
                         .merge_with_cancel(
                             role,
-                            &event.at,
-                            case_first,
-                            case_second,
+                            event,
+                            [case_first, case_second],
                             max_depth,
                             &mut merge_calls,
                             cancel,

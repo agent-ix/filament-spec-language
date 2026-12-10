@@ -457,7 +457,7 @@ fn admit<'a>(
         || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject()),
+            TimedSystem::for_subject(system, claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {

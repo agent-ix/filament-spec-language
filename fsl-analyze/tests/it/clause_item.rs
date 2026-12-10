@@ -1619,7 +1619,7 @@ fn the_callers_i2_work_units_bounds_the_replay_re_read_and_a_refusal_names_it() 
 
     let refusal = replay_under_work(&world, &cx, 1000).expect_err("1000 units cannot re-read");
     let InconclusiveCause::ReplayRefusedAtLimit { code, limit } =
-        fsl_replay::InconclusiveCause::from_replay_refusal(&refusal)
+        fsl_replay::InconclusiveCause::from(&refusal)
     else {
         panic!("a limit refusal names its limit: {refusal:?}");
     };

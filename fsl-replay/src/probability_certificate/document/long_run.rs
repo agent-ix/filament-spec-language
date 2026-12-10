@@ -863,7 +863,7 @@ fn subject(
                 | filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         )
     ) || !matches!(
-        TimedSystem::for_subject(system, &claim.subject()),
+        TimedSystem::for_subject(system, claim.subject()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -872,7 +872,7 @@ fn subject(
     let reference = binding.as_ref().map(|b| &b.reference);
     // `None` is `under every scheduler`: the graph keeps every action as a choice.
     let workload = claim_workload(system, claim)?;
-    let optimization = LongRunOptimization::of(&claim.scheduler(), bound);
+    let optimization = LongRunOptimization::of(claim.scheduler(), bound);
     let fairness = if claim.fairness().is_empty() {
         Vec::new()
     } else {

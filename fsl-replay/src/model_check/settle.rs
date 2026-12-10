@@ -1767,7 +1767,7 @@ impl Row {
         }
         Ok(match &refusal {
             ReplayRefusal::Fault(_) => Self::failed(),
-            refusal => Self::inconclusive(InconclusiveCause::from_replay_refusal(refusal)),
+            refusal => Self::inconclusive(InconclusiveCause::from(refusal)),
         })
     }
 

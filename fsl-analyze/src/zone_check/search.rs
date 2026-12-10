@@ -34,7 +34,6 @@ use filament_checked::model::temporal::CheckedTemporalClause;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
 
-use filament_checked::key::DeclarationKey;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
@@ -49,18 +48,17 @@ use fsl_eval::simulation::model::{
     UndecidedReading,
 };
 use fsl_eval::simulation::{
-    ExpansionStop, NotSimulated, Permutation, RequiresBound, SymmetryGroup, TransitionSystem,
+    ExpansionStop, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{ReductionKind, Setting, SettingLimits};
 use fsl_replay::{
     AppliedReduction, Combined, CounterexampleKind, InstanceFold, InstanceRecordStep,
-    InstanceVerdict, Lasso, NonZeno, ReductionCause, SymmetryRefusal, TemporalCounterexample,
+    InstanceVerdict, Lasso, NonZeno, ReductionCause, TemporalCounterexample,
     TimedPoint, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 
-use fsl_semantics::family::ClassifyFailure;
 use num_bigint::BigInt;
 
 pub use fsl_replay::outcome::engine::zone::{
@@ -991,7 +989,7 @@ fn reduced<S>(cause: ZoneReduction) -> ZoneCheckOutcome<S> {
 fn judge_plan<'r, S>(
     request: &ZoneCheckRequest<'r, '_, '_, S>,
     instances: Vec<ModelInstance>,
-    cancel: &Cancel,
+    _cancel: &Cancel,
     budget: &Budget,
 ) -> Result<(Judged<'r>, Option<WindowClaim>, Option<PositionAutomaton>), ZoneCheckRefusal> {
     let mut window = None;
@@ -2068,7 +2066,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         }
         let steps = self.timed(self.timed.guarded_expansion(state))?;
         #[cfg(test)]
-        let steps = crate::model_check::scripted::apply_guarded(state, steps);
+        let steps = crate::model_check::scripted::apply_guarded_for_test(state, steps);
         let mut steps = steps;
         if matches!(self.judged, Judged::StateGraph) {
             // The state-graph route retains the undefined guard and

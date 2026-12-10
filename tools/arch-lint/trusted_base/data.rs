@@ -304,6 +304,7 @@ const CLASSES: Classes = Classes {
     ],
     producer_crates: &[
         "fsl-analyze",
+        "fsl-engine-kernel",
         "fsl-engine-plan",
         "fsl-hybrid-reference",
         "fsl-command",
@@ -409,7 +410,7 @@ const BASE: &[BaseRow] = &[
     module("B-8", &["fsl_eval::model_subject"], &[]),
     BaseRow {
         id: "B-9",
-        modules: &["fsl_eval::automaton"],
+        modules: &["fsl_eval_kernel::automaton"],
         prefix: "",
         extent: Extent::Recorded,
         except: &[],

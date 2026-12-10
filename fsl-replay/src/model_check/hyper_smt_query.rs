@@ -229,18 +229,18 @@ fn check_instance(
             .position(|alias| *alias == parameter.alias())
             .ok_or_else(|| SmtEncodingRefusal::fault("a parameter names an alias of the clause"))?;
         let Some(subject) = subjects.get(slot) else {
-            return Err(binding(&parameter.name()).into());
+            return Err(binding(parameter.name()).into());
         };
         let Some((name, key)) = instance.get(index) else {
-            return Err(binding(&parameter.name()).into());
+            return Err(binding(parameter.name()).into());
         };
         if *name != parameter.name() {
-            return Err(binding(&parameter.name()).into());
+            return Err(binding(parameter.name()).into());
         }
         let listed = match ModelSystem::new(subject.simulation.clone()) {
             Ok(system) => system
                 .hyper_bindable(parameter.object())
-                .map_err(|_| binding(&parameter.name()))?
+                .map_err(|_| binding(parameter.name()))?
                 .into_iter()
                 .map(|instance| instance.key)
                 .collect::<BTreeSet<_>>(),
@@ -252,7 +252,7 @@ fn check_instance(
                 .collect(),
         };
         if !listed.contains(key) {
-            return Err(binding(&parameter.name()).into());
+            return Err(binding(parameter.name()).into());
         }
     }
     if instance.len() > clause.parameters().len() {
@@ -287,7 +287,7 @@ pub fn encode_hyper_query(
     } = request;
     let evaluator_clause = clause;
     let script = encode_hyper_script(HyperScriptRequest {
-        clause: &evaluator_clause,
+        clause: evaluator_clause,
         subjects,
         instance,
         meter,

@@ -24,8 +24,8 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::Span;
 
 /// What the later stages type against.
-pub(in crate::check) struct Environment {
-    pub(in crate::check) scope: Scope,
+pub(in crate::check) struct Environment<S = Scope> {
+    pub(in crate::check) scope: S,
     pub(in crate::check) signatures: Signatures,
     /// By function index, whether its body is typed in model context.
     pub(in crate::check) model_function_bodies: Vec<bool>,
@@ -72,9 +72,94 @@ pub(in crate::check) struct Environment {
     pub(in crate::check) extension_definitions: crate::library::extension::SelectedDefinitions,
 }
 
+impl<S> Environment<S> {
+    /// This environment with its scope handed to `map` and replaced by what
+    /// it returns.
+    pub(in crate::check) fn try_map_scope<T, E>(
+        self,
+        map: impl FnOnce(S) -> Result<T, E>,
+    ) -> Result<Environment<T>, E> {
+        let Environment {
+            scope,
+            signatures,
+            model_function_bodies,
+            package_unit_ids,
+            models,
+            model_tables,
+            model_roots,
+            model_clauses,
+            model_inputs,
+            model_versions,
+            dispatch_tables,
+            pending_types,
+            checked_syntheses,
+            synthesis_nodes,
+            operation_bodies,
+            operation_effects,
+            population_targets,
+            result_population_targets,
+            predicate_names,
+            temporal_subject_aliases,
+            source,
+            owner,
+            source_owners,
+            source_packages,
+            source_object_identity_fields,
+            package_name,
+            embedding,
+            form_spans,
+            function_parameter_spans,
+            synthesized_spans,
+            clause_declaration_spans,
+            protocol_profile,
+            header_layers,
+            extension_selections,
+            extension_definitions,
+        } = self;
+        Ok(Environment {
+            scope: map(scope)?,
+            signatures,
+            model_function_bodies,
+            package_unit_ids,
+            models,
+            model_tables,
+            model_roots,
+            model_clauses,
+            model_inputs,
+            model_versions,
+            dispatch_tables,
+            pending_types,
+            checked_syntheses,
+            synthesis_nodes,
+            operation_bodies,
+            operation_effects,
+            population_targets,
+            result_population_targets,
+            predicate_names,
+            temporal_subject_aliases,
+            source,
+            owner,
+            source_owners,
+            source_packages,
+            source_object_identity_fields,
+            package_name,
+            embedding,
+            form_spans,
+            function_parameter_spans,
+            synthesized_spans,
+            clause_declaration_spans,
+            protocol_profile,
+            header_layers,
+            extension_selections,
+            extension_definitions,
+        })
+    }
+}
+
 /// The declarations the stages after Environment read. [`build`] consumes the
-/// others, so a later stage cannot name them.
-pub(in crate::check) struct Declarations {
+/// others, so a later stage cannot name them. `T` is the time sources, which
+/// [`Remaining::hand_over_time_sources`] moves out.
+pub(in crate::check) struct Declarations<T = Vec<ModelTimeSource>> {
     pub(in crate::check) abstractions: Vec<AbstractionDeclarationForm>,
     pub(in crate::check) alias_names: BTreeMap<String, AliasKind>,
     pub(in crate::check) clock_reading: Vec<ClockReadingDeclaration>,
@@ -111,7 +196,7 @@ pub(in crate::check) struct Declarations {
     pub(in crate::check) temporal_clauses: Vec<TemporalDeclaration>,
     pub(in crate::check) temporal_selections: Vec<TemporalSelection>,
     pub(in crate::check) terminals: Vec<TerminalClauseDeclaration>,
-    pub(in crate::check) time_sources: Vec<ModelTimeSource>,
+    pub(in crate::check) time_sources: T,
     pub(in crate::check) unit_alias_names: BTreeSet<String>,
     pub(in crate::check) units: UnitGraph,
     pub(in crate::check) verification_plans: Vec<VerificationPlanForm>,
@@ -135,11 +220,118 @@ pub(in crate::check) struct ClauseInputs {
 }
 
 /// The rest of the admitted unit, for the stages from Functions on.
-pub(in crate::check) struct Remaining {
-    pub(in crate::check) declarations: Declarations,
+pub(in crate::check) struct Remaining<T = Vec<ModelTimeSource>> {
+    pub(in crate::check) declarations: Declarations<T>,
     pub(in crate::check) regions: DeclarationRegions,
-    pub(in crate::check) checked_task_sets: task_set::TaskSetsDraft,
-    pub(in crate::check) task_sets_admitted: bool,
+}
+
+impl Remaining {
+    /// Move the time sources out, for the Lowering stage to anchor. What is
+    /// left has no list to read them from.
+    pub(in crate::check) fn hand_over_time_sources(self) -> (Remaining<()>, Vec<ModelTimeSource>) {
+        let Remaining {
+            declarations,
+            regions,
+        } = self;
+        let Declarations {
+            abstractions,
+            alias_names,
+            clock_reading,
+            clock_units,
+            compositions,
+            dimension_equivalences,
+            emit_unwritten_protocols,
+            emit_unwritten_refinements,
+            emit_unwritten_timed_members,
+            extension_forms,
+            function_sources,
+            guarantees,
+            inductions,
+            held_extensions,
+            hybrid_claims,
+            hybrids,
+            hyper_clauses,
+            native_names,
+            nominal_spans,
+            probabilistic,
+            profile_selections,
+            protocol_attempts,
+            protocols,
+            refinement_internals,
+            refinement_support,
+            refinements,
+            selected_rows,
+            selected_views,
+            source_owners,
+            sources,
+            state_graph_claims,
+            synthesis_forms,
+            task_set_forms,
+            temporal_clauses,
+            temporal_selections,
+            terminals,
+            time_sources,
+            unit_alias_names,
+            units,
+            verification_plans,
+        } = declarations;
+        let declarations = Declarations {
+            abstractions,
+            alias_names,
+            clock_reading,
+            clock_units,
+            compositions,
+            dimension_equivalences,
+            emit_unwritten_protocols,
+            emit_unwritten_refinements,
+            emit_unwritten_timed_members,
+            extension_forms,
+            function_sources,
+            guarantees,
+            inductions,
+            held_extensions,
+            hybrid_claims,
+            hybrids,
+            hyper_clauses,
+            native_names,
+            nominal_spans,
+            probabilistic,
+            profile_selections,
+            protocol_attempts,
+            protocols,
+            refinement_internals,
+            refinement_support,
+            refinements,
+            selected_rows,
+            selected_views,
+            source_owners,
+            sources,
+            state_graph_claims,
+            synthesis_forms,
+            task_set_forms,
+            temporal_clauses,
+            temporal_selections,
+            terminals,
+            time_sources: (),
+            unit_alias_names,
+            units,
+            verification_plans,
+        };
+        let remaining = Remaining {
+            declarations,
+            regions,
+        };
+        (remaining, time_sources)
+    }
+}
+
+/// The task sets as admission built them, which the Claim families stage
+/// takes.
+pub(in crate::check) struct AdmittedTaskSets {
+    /// The task sets and the claims over them.
+    pub(in crate::check) drafts: task_set::TaskSetsDraft,
+    /// Whether the unit's header admits its task sets.
+    pub(in crate::check) admitted: bool,
 }
 
 /// The source spans that later stages read and add to.
@@ -176,13 +368,21 @@ pub(in crate::check) struct ModelRoots {
 type PopulationTargets = (Vec<Vec<Option<EffectiveId>>>, Vec<Option<EffectiveId>>);
 
 /// The environment, its spans, and what the later stages take.
-type BuiltEnvironment = (Environment, Spans, FunctionInputs, ClauseInputs, Remaining);
+type BuiltEnvironment = (
+    Environment,
+    Spans,
+    FunctionInputs,
+    ClauseInputs,
+    AdmittedTaskSets,
+    Remaining,
+);
 
 /// Build the environment of `admitted`'s declarations.
 ///
 /// This consumes `admitted`. Later stages read what it takes from the
 /// declarations in the [`Environment`] and [`Spans`], and the rest in
-/// [`FunctionInputs`], [`ClauseInputs`] and [`Remaining`].
+/// [`FunctionInputs`], [`ClauseInputs`], [`AdmittedTaskSets`] and
+/// [`Remaining`].
 ///
 /// # Errors
 ///
@@ -343,14 +543,17 @@ pub(in crate::check) fn build(
     let remaining = Remaining {
         declarations,
         regions,
-        checked_task_sets,
-        task_sets_admitted,
+    };
+    let task_sets = AdmittedTaskSets {
+        drafts: checked_task_sets,
+        admitted: task_sets_admitted,
     };
     Ok((
         environment,
         spans,
         function_inputs,
         clause_inputs,
+        task_sets,
         remaining,
     ))
 }

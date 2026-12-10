@@ -245,11 +245,11 @@ pub(super) fn plan<'a>(
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity());
     let timed_profile = profile == Some(filament_checked::model::temporal::TemporalProfile::Timed)
-        && TimedSystem::for_subject(system, &claim.subject()).is_ok();
+        && TimedSystem::for_subject(system, claim.subject()).is_ok();
     let untimed_profile = profile
         == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
         && matches!(
-            TimedSystem::for_subject(system, &claim.subject()),
+            TimedSystem::for_subject(system, claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         );
     if !timed_profile && !untimed_profile {
@@ -2493,7 +2493,7 @@ pub(super) fn check(
             admit_value_keys(
                 system,
                 claim,
-                &part_plan,
+                part_plan,
                 graph,
                 part,
                 limits,

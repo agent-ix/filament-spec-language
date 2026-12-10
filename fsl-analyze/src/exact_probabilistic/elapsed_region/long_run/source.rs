@@ -10,7 +10,6 @@ use std::rc::Rc;
 use ix_trace_rs::implements;
 
 use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::ClaimActivation;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;

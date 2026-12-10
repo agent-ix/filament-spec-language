@@ -17,7 +17,6 @@ use fsl_replay::{
     ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityDocumentLimit,
     ProbabilityDocumentLimits, ProbabilityProofDocument, ProofProfile,
 };
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::ReachTarget;

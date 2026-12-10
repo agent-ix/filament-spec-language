@@ -374,7 +374,7 @@ pub(crate) fn read_subject_letter(
     for (index, formula_node) in formula.nodes().iter().enumerate() {
         if matches!(
             formula_node,
-            FormulaNode::Holds { .. } | FormulaNode::Aggregate { .. }
+            FormulaNode::Holds | FormulaNode::Aggregate
         ) {
             let id = formula.node_id(index)?;
             let reading = letters.read_atom(id, at, meter).ok()?;
@@ -475,7 +475,7 @@ pub(super) fn run_subject_observing(
     };
     let evaluator_clause = node.clause();
     let (result, inactive) = fsl_eval::temporal::evaluate_reporting_inactive(
-        &evaluator_clause,
+        evaluator_clause,
         TemporalTrace::Finite { len },
         &mut letters,
         &mut meter,
@@ -670,7 +670,7 @@ pub(crate) fn push_subject_sample(
     );
     let evaluator_clause = node.clause();
     stream.push(
-        &evaluator_clause,
+        evaluator_clause,
         &mut letters,
         TemporalPosition::new(position),
         meter,
@@ -710,7 +710,7 @@ pub(crate) fn reread_subject_stop(
     );
     let evaluator_clause = node.clause();
     stream.reread_stop(
-        &evaluator_clause,
+        evaluator_clause,
         &mut letters,
         TemporalPosition::new(position),
         meter,
@@ -732,12 +732,12 @@ pub(crate) fn decisive_reach(node: &CheckedTemporalClauseNode) -> Option<(u64, u
     if !formula
         .nodes()
         .iter()
-        .any(|formula_node| matches!(formula_node, FormulaNode::Aggregate { .. }))
+        .any(|formula_node| matches!(formula_node, FormulaNode::Aggregate))
     {
         return None;
     }
     match formula.nodes().get(formula.root().index())? {
-        FormulaNode::Aggregate { .. } => Some((0, 0)),
+        FormulaNode::Aggregate => Some((0, 0)),
         FormulaNode::Unary {
             operator: UnaryTemporal::Always,
             interval: Some(CheckedInterval::Steps(interval)),
@@ -763,7 +763,7 @@ fn decisive_aggregate(
     let formula = node.clause().formula();
     let root = formula.nodes().get(formula.root().index())?;
     let (formula_node, start, end) = match root {
-        FormulaNode::Aggregate { .. } => (formula.root(), at.index(), at.index()),
+        FormulaNode::Aggregate => (formula.root(), at.index(), at.index()),
         FormulaNode::Unary {
             operator: UnaryTemporal::Always,
             interval: Some(CheckedInterval::Steps(interval)),
@@ -868,11 +868,11 @@ fn descend_false_formula(
                     continue;
                 };
                 match formula {
-                    FormulaNode::Aggregate { .. } | FormulaNode::Holds { .. } => {
+                    FormulaNode::Aggregate | FormulaNode::Holds => {
                         decisions.push(match atom_values.get(&(id.index(), position)) {
                             Some(Some(true)) => FormulaDecision::True,
                             Some(Some(false)) => FormulaDecision::False(
-                                matches!(formula, FormulaNode::Aggregate { .. })
+                                matches!(formula, FormulaNode::Aggregate)
                                     .then_some((id.index(), position)),
                             ),
                             Some(None) | None => FormulaDecision::Unknown,
@@ -1059,7 +1059,9 @@ fn map_outcome(outcome: TemporalOutcome, undefined_atom: Option<usize>) -> super
             TemporalVerdict::MissingFairnessPremise { constraint }
         }
         TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
-        TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(*cause),
+        TemporalOutcome::FamilyIncomplete(cause) => {
+            TemporalVerdict::FamilyIncomplete(Box::new(*cause))
+        }
         TemporalOutcome::FamilyIncompleteShared(cause) => {
             TemporalVerdict::SharedFamilyIncomplete(cause)
         }

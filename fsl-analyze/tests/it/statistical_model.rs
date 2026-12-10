@@ -128,7 +128,7 @@ fn assert_statistical_stop_fields(
         stop: &StatisticalStop,
     ) -> Option<&fsl_foundation::semantic_incomplete::SemanticIncomplete> {
         match stop {
-            StatisticalStop::FamilyIncomplete(cause) => Some(cause),
+            StatisticalStop::FamilyIncomplete(cause) => Some(cause.as_ref()),
             StatisticalStop::FamilyIncompleteShared(cause) => Some(cause.as_ref()),
             _ => None,
         }

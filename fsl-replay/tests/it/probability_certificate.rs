@@ -75,7 +75,7 @@ fn by_form(world: &World, wanted: impl Fn(&ProbForm) -> bool) -> fsl_replay::Cla
         .claims()
         .iter()
         .zip(graph.probabilistic_facts().claims())
-        .find(|(claim, _)| wanted(&claim.form()))
+        .find(|(claim, _)| wanted(claim.form()))
         .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
         .expect("the claim with that form")
 }

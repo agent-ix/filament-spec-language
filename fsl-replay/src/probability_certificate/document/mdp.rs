@@ -310,7 +310,7 @@ pub(super) fn fair_scheduler_is_fair(
             graph,
             reference,
             rows,
-            &claim.fairness(),
+            claim.fairness(),
             limits,
             cancel,
         )?,
@@ -471,7 +471,7 @@ fn reward_subject(
         || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject()),
+            TimedSystem::for_subject(system, claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -500,7 +500,7 @@ fn reward_subject(
     )?;
     Ok((
         graph,
-        claim_objective(&claim.scheduler(), bound),
+        claim_objective(claim.scheduler(), bound),
         bound.clone(),
         Some(reward),
     ))
@@ -623,7 +623,7 @@ fn subject(
         || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject()),
+            TimedSystem::for_subject(system, claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -691,7 +691,7 @@ fn subject(
     )?;
     Ok((
         graph,
-        claim_objective(&claim.scheduler(), bound),
+        claim_objective(claim.scheduler(), bound),
         bound.clone(),
         None,
         None,

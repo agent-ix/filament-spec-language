@@ -335,7 +335,7 @@ fn check_recompiled(
     if !parsed.unit().selections().imports.is_empty() {
         return Err(ProbabilityDocumentError::Unsupported.into());
     }
-    let models = spine::select(&parsed, &packages, limits.spine.model, cancel)
+    let models = spine::select(&parsed, packages, limits.spine.model, cancel)
         .map_err(|failure| ProbabilitySourceError::Compile(Box::new(failure)))?
         .into_value();
     let checked = spine::check(
@@ -391,7 +391,7 @@ fn check_recompiled(
     let subject = ProbabilityCheckSubject::from_checked(
         checked.package(),
         ProbabilitySubjectInput {
-            packages: &packages,
+            packages: packages,
             normalization: limits.spine.model,
             snapshots: &snapshots,
             initial: request.initial,

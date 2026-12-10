@@ -895,7 +895,7 @@ fn run_relation(
                     failure,
                 });
             }
-            Err(refusal) => EngineReport::Refused(Refusal::Failed(BROKEN)),
+            Err(_refusal) => EngineReport::Refused(Refusal::Failed(BROKEN)),
         })
     })();
     report.map(|report| report.with_accounting(accounting))

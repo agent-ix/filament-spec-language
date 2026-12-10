@@ -1251,7 +1251,7 @@ fn an_admission_fault_stays_a_fault() {
         ReplayRefusal::Admission(AdmissionFailure::Fault(_))
     ));
     assert!(matches!(
-        TerminalValue::from_replay_refusal(&refusal),
+        TerminalValue::from(&refusal),
         TerminalValue::Failed
     ));
     let refused = environment_refusal(AdmissionFailure::Refused(Box::new(AdmissionRecord {

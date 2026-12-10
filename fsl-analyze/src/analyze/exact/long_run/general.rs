@@ -10,7 +10,6 @@ use crate::exact_probabilistic::{
     UnboundedObjective,
 };
 use crate::exact_probabilistic::{ProbProduct, ProductAction};
-use filament_checked::model::probabilistic::ClaimActivation;
 use filament_checked::model::temporal::TemporalProfile;
 use fsl_eval::simulation::model::RegionCause;
 use fsl_replay::{write_general_long_run_probability_certificate, ProbabilitySubsystemCertificate};

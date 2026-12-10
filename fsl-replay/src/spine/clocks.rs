@@ -623,9 +623,9 @@ fn declarations(
                 continue;
             };
             declarations.push(Declaration {
-                name: &await_form.name(),
+                name: await_form.name(),
                 profile,
-                clock: &await_form.clock(),
+                clock: await_form.clock(),
                 model: None,
                 trace_aliases: None,
                 source: graph.source().clone(),
@@ -640,9 +640,9 @@ fn declarations(
                 continue;
             };
             declarations.push(Declaration {
-                name: &template.name(),
+                name: template.name(),
                 profile,
-                clock: &template.clock(),
+                clock: template.clock(),
                 model: None,
                 trace_aliases: None,
                 source: graph.source().clone(),

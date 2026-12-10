@@ -2164,7 +2164,7 @@ fn subject_graph_with_identity(
     }
     if (!claim.fairness().is_empty() && !allow_fair)
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject()),
+            TimedSystem::for_subject(system, claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -2422,7 +2422,7 @@ fn subject_graph_with_identity(
         topological_order(&graph, cancel)?;
     }
     let (objective, bound) =
-        violated.unwrap_or_else(|| (claim_objective(&claim.scheduler(), bound), bound.clone()));
+        violated.unwrap_or_else(|| (claim_objective(claim.scheduler(), bound), bound.clone()));
     Ok((
         graph,
         objective,

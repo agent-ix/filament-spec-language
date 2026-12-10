@@ -196,33 +196,6 @@ const RETAINED_STOP: CatalogCode = CatalogCode::new("resource_exhausted", "limit
 
 type HyperGraph = RetainedGraph<HyperState, HyperTransition, HyperFinding, HyperReconstruction>;
 
-macro_rules! retained_hyper_product {
-    ($product:ty) => {
-        impl RetainedTransitionSystem for $product {
-            type Reconstruction = HyperReconstruction;
-
-            fn reconstruction(
-                &self,
-                state: &Self::State,
-            ) -> Result<Self::Reconstruction, filament_canonical::Error> {
-                self.reconstruction_data(state)
-            }
-
-            fn restore(
-                &self,
-                reconstruction: &Self::Reconstruction,
-            ) -> Result<Self::State, StateRebuildError> {
-                self.restore_reconstruction(reconstruction)
-                    .map_err(|error| StateRebuildError::Restore(error.to_string()))
-            }
-        }
-    };
-}
-
-retained_hyper_product!(HyperProduct<'_, '_>);
-retained_hyper_product!(WitnessProduct<'_, '_>);
-retained_hyper_product!(ProjectedProduct<'_, '_>);
-
 /// One EN-1 run over an HP-2, HP-3 or HP-6 item (FR-176, FR-177, FR-178
 /// Inputs).
 pub struct HyperCheckRequest<'a> {

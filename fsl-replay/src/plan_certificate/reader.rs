@@ -259,8 +259,8 @@ impl<'a> CheckedPlanReader<'a> {
                 if !system
                     .has_complete_native_result_domain(
                         package,
-                        &operation.declaring(),
-                        &operation.name(),
+                        operation.declaring(),
+                        operation.name(),
                         result,
                     )
                     .map_err(PlanReaderError::Native)?
@@ -284,8 +284,8 @@ impl<'a> CheckedPlanReader<'a> {
                             system
                                 .native_result_contract_locus(
                                     package,
-                                    &operation.declaring(),
-                                    &operation.name(),
+                                    operation.declaring(),
+                                    operation.name(),
                                 )
                                 .unwrap_or_else(|| synthesis.satisfies().root().location().clone()),
                         ),
@@ -328,7 +328,7 @@ impl<'a> CheckedPlanReader<'a> {
             shape
                 .inline()
                 .iter()
-                .any(|name| reads_field(body, &shape.state(), name))
+                .any(|name| reads_field(body, shape.state(), name))
         };
         let goal_reads_final_attributes = attributes(synthesis.satisfies());
         let objective_reads_final_attributes = synthesis.objective().is_some_and(attributes);
@@ -902,11 +902,11 @@ impl<'a> CheckedPlanReader<'a> {
                 .find(|population| population.field() == field.name());
             let slot = match population {
                 Some(population) => {
-                    let record = shape.objects().get(&population.object())?;
+                    let record = shape.objects().get(population.object())?;
                     let elements = state
                         .state()
                         .populations
-                        .get(&population.key())
+                        .get(population.key())
                         .map(|objects| {
                             objects
                                 .values()

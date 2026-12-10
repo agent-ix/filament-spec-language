@@ -47,13 +47,6 @@ use crate::claim_family::claim_family;
 use crate::model_check::{manifest as en1, ProtocolCheckRequest};
 use crate::protocol_analysis::{protocol_subject, SubjectBindings, SubjectPackage, SubjectRefusal};
 
-/// The witness transcript of a derived `race-freedom` counterexample: it
-/// carries no values, the payload being the racing prefix (FR-128).
-const RACE_TRANSCRIPT: &str = "<<<assertion|model_check|race|>>>";
-
-/// The witness transcript of a derived `deadlock-freedom` counterexample.
-const DEADLOCK_TRANSCRIPT: &str = "<<<assertion|model_check|deadlock|>>>";
-
 /// The object `over` binds, as the model's population key and object key; the
 /// population's declaration key is the universe's when the request supplied
 /// one, else the key its identity spells.

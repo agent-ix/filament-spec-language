@@ -72,7 +72,7 @@ use super::{
     UnitFraction, WalkStep, Weight,
 };
 use crate::engine_kernel::formula_monitor::{read_letter, PlanFault};
-use crate::model_check::admit;
+use fsl_engine_kernel::model_check::reduce::admit;
 use crate::model_check::false_extension::false_extension_rejects;
 use fsl_eval::probabilistic::{FormulaState, MonitorVerdict};
 use fsl_route::reductions::SymmetryDeclaration;

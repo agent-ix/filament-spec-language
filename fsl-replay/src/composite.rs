@@ -305,7 +305,7 @@ impl CompositeParityResult {
             Self::Agrees { agreement, .. } => {
                 TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(agreement.clone()))
             }
-            Self::Refused(refusal) => TerminalValue::from_replay_refusal(refusal),
+            Self::Refused(refusal) => TerminalValue::from(&**refusal),
         }
     }
 }
@@ -392,7 +392,7 @@ impl VerifiedShadowResult {
                 certification: Certification::Certified,
             },
             Self::Tested => TerminalValue::Tested,
-            Self::Refused(refusal) => TerminalValue::from_replay_refusal(refusal),
+            Self::Refused(refusal) => TerminalValue::from(&**refusal),
         }
     }
 }

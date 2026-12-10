@@ -55,7 +55,7 @@ pub(super) fn replay(
             },
         );
     }
-    let timed = TimedSystem::for_subject(system, &claim.subject())
+    let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ExactProbabilityGraphError::UnsupportedClaimForm)?;
     let mut meter = work
         .map_or_else(
@@ -1047,7 +1047,7 @@ fn timed_formula<'a>(
         }) if atom == operand
             && matches!(
                 formula.formula().nodes().get(operand.index()),
-                Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
+                Some(filament_checked::model::temporal::FormulaNode::Holds)
             ) =>
         {
             let predicate = formula
@@ -1068,11 +1068,11 @@ fn timed_formula<'a>(
         }) if (atom == left || atom == right)
             && matches!(
                 formula.formula().nodes().get(left.index()),
-                Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
+                Some(filament_checked::model::temporal::FormulaNode::Holds)
             )
             && matches!(
                 formula.formula().nodes().get(right.index()),
-                Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
+                Some(filament_checked::model::temporal::FormulaNode::Holds)
             ) =>
         {
             let from = formula
@@ -1280,7 +1280,7 @@ fn key_matches_timed_state(
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     let discrete: serde_json::Value =
         serde_json::from_slice(&raw).map_err(|_| ProbabilityWitnessError::Refused)?;
-    let timed = TimedSystem::for_subject(system, &claim.subject())
+    let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ProbabilityWitnessError::Refused)?;
     let unit = serde_json::json!([
         "declared",
@@ -1460,7 +1460,7 @@ fn region_clocks_match(
         .get(4)
         .and_then(serde_json::Value::as_array)
         .ok_or(ProbabilityWitnessError::Refused)?;
-    let timed = TimedSystem::for_subject(system, &claim.subject())
+    let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ProbabilityWitnessError::Refused)?;
     if timed.places().len() != entries.len()
         || timed.places().len() != state.clocks().values().len()

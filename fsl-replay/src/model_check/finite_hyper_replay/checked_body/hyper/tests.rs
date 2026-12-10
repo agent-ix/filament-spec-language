@@ -80,7 +80,7 @@ fn reference(unit: &ComposedUnit, clause: &CheckedHyperClause) -> ObjectReferenc
         .checked()
         .object_type_key(&object_type.clone())
         .expect("the actual checked object type resolves");
-    let universe = fsl_semantics::model::key::object_type_node_key(&key)
+    let universe = fsl_semantics::model::key::object_type_node_key(key)
         .expect("the domain declaration has its structural universe key");
     ObjectReference::new(
         UniverseId::new(universe),
@@ -122,7 +122,7 @@ fn truth(evaluation: Evaluation, expected: bool) {
 fn source_atom_reads_each_actual_component_with_one_shared_reference() {
     let (unit, _) = fixture("v.versionNumber @ a = v.versionNumber @ b", "");
     let clause = clause(&unit);
-    let reference = reference(&unit, &clause);
+    let reference = reference(&unit, clause);
     let zero = environment(&unit, &reference, 0);
     let one = environment(&unit, &reference, 1);
     let cancel = Cancel::new();
@@ -135,9 +135,9 @@ fn source_atom_reads_each_actual_component_with_one_shared_reference() {
         truth(
             evaluate_hyper_atom(
                 &package,
-                &clause,
-                atom(&clause),
-                bindings(&clause, &reference),
+                clause,
+                atom(clause),
+                bindings(clause, &reference),
                 &components,
                 None,
                 &mut meter,
@@ -154,7 +154,7 @@ fn source_atom_reads_each_actual_component_with_one_shared_reference() {
 fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
     let (unit, _) = fixture("read(v @ a) = 0", READ_HELPER);
     let clause = clause(&unit);
-    let reference = reference(&unit, &clause);
+    let reference = reference(&unit, clause);
     let present = environment(&unit, &reference, 1);
     let absent = ObjectEnvironment::default();
     let slots = clause
@@ -180,8 +180,8 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
             package: &unit.package,
             read: None,
         },
-        &clause,
-        atom(&clause),
+        clause,
+        atom(clause),
         slots,
         &[&absent, &present],
         None,
@@ -215,7 +215,7 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
 fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
     let (unit, packages) = fixture("v.versionNumber @ a = v.versionNumber @ b", "");
     let source_clause = clause(&unit);
-    let reference = reference(&unit, &source_clause);
+    let reference = reference(&unit, source_clause);
     let zero = environment(&unit, &reference, 0);
     let one = environment(&unit, &reference, 1);
     let read_limits = fsl_package::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
@@ -282,7 +282,7 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
 fn an_absent_reference_naming_no_absent_parameter_faults_instead_of_naming_another() {
     let (unit, _) = fixture("v.versionNumber @ a = v.versionNumber @ b", "");
     let clause = clause(&unit);
-    let named = reference(&unit, &clause);
+    let named = reference(&unit, clause);
     let other = ObjectReference::new(
         named.universe().clone(),
         named.object_type().clone(),
@@ -316,11 +316,11 @@ fn an_absent_reference_naming_no_absent_parameter_faults_instead_of_naming_anoth
 fn a_node_naming_no_component_faults_with_two_environments_and_reads_the_only_one() {
     let (unit, _) = fixture("v.versionNumber @ a = v.versionNumber @ b", "");
     let clause = clause(&unit);
-    let reference = reference(&unit, &clause);
+    let reference = reference(&unit, clause);
     let zero = environment(&unit, &reference, 0);
     let one = environment(&unit, &reference, 1);
     let condition = clause
-        .condition(atom(&clause))
+        .condition(atom(clause))
         .expect("the actual atom resolves");
     let node = condition.body().root();
     let reads = BTreeMap::new();

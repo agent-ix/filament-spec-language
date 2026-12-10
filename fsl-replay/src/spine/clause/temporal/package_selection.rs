@@ -135,7 +135,7 @@ fn named_populations(
         }
     };
     for (index, node) in clause.formula().nodes().iter().enumerate() {
-        if matches!(node, FormulaNode::Holds { .. }) {
+        if matches!(node, FormulaNode::Holds) {
             let term = context.project_holds(index)?;
             collect(term.projection());
         }
@@ -385,7 +385,7 @@ fn evaluate_snapshots(
         match context.native_join_budget.as_ref() {
             Some(shared) => fsl_eval::temporal::evaluate_package_timed_for_use(
                 input.evaluator,
-                &evaluator_clause,
+                evaluator_clause,
                 key,
                 positions,
                 timing,
@@ -395,7 +395,7 @@ fn evaluate_snapshots(
             ),
             None => fsl_eval::temporal::evaluate_package_timed(
                 input.evaluator,
-                &evaluator_clause,
+                evaluator_clause,
                 key,
                 positions,
                 timing,
@@ -408,7 +408,7 @@ fn evaluate_snapshots(
             Some(shared) => evaluate_package_positions_decisive_for_use(
                 fsl_eval::temporal::PackagePositionsInput {
                     evaluator: input.evaluator,
-                    clause: &evaluator_clause,
+                    clause: evaluator_clause,
                     key,
                     positions,
                     trace: shape,
@@ -421,7 +421,7 @@ fn evaluate_snapshots(
             ),
             None => fsl_eval::temporal::evaluate_package_positions_decisive(
                 input.evaluator,
-                &evaluator_clause,
+                evaluator_clause,
                 key,
                 positions,
                 shape,
@@ -675,7 +675,7 @@ fn run_model(
     let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
     let evaluator_clause = clause;
     let evaluated =
-        match evaluate_model_trace(&system, &payload, &evaluator_clause, &letters, accounting) {
+        match evaluate_model_trace(&system, &payload, evaluator_clause, &letters, accounting) {
             Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
             Ok(ModelTraceEnd::Stopped(stop)) => {
                 return stopped(expansion_stop(&stop, accounting, *max_candidates), admitted);
@@ -782,7 +782,7 @@ pub(super) fn decisive_over(
     use filament_exact::{Outcome, Value};
     if !matches!(
         context.clause.formula().nodes().get(atom.atom.index()),
-        Some(FormulaNode::Holds { .. })
+        Some(FormulaNode::Holds)
     ) {
         return Ok(None);
     }

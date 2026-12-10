@@ -4,24 +4,21 @@
 use crate::{
     check_probability_certificate_package, CertificateRole, ExactProbabilityCertificateCheck,
     ModelTraceSubject, ProbabilityPackageRequest, ProbabilitySourceError, ProbabilitySourceLimits,
-    ReplayLimits, ReplayRequest, ReplayRequestRefusal, ReplayRequestWire,
+    ReplayRequest,
 };
 use filament_exact::Cancel;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
-/// The result of checking a probability certificate supplied at the wire boundary.
+/// The result of checking a probability certificate for an admitted request.
 ///
 /// This is the same result type as the checker core, including the typed
 /// `NoInitialState` and `NoInstance` outcomes.
 pub type CertificateCheck = ExactProbabilityCertificateCheck;
 
-/// A wire request could not be decoded, or its certificate could not be checked.
+/// Source recompile, subject admission, or certificate checking refused.
 #[derive(Debug, thiserror::Error)]
 pub enum ProbabilityCertificateWireError {
-    /// The replay request did not satisfy FR-098 admission.
-    #[error(transparent)]
-    Request(#[from] ReplayRequestRefusal),
     /// Source recompile, subject admission, or certificate checking refused.
     #[error(transparent)]
     Check(#[from] ProbabilitySourceError),
@@ -37,21 +34,18 @@ pub enum ProbabilityCertificateWireError {
 ///
 /// # Errors
 ///
-/// [`ProbabilityCertificateWireError::Request`] preserves FR-098 request
-/// admission failures. [`ProbabilityCertificateWireError::Check`] preserves
+/// The caller supplies a decoded replay request. The `Check` error preserves
 /// source, subject and checker refusals, including `RequiresBound` and
 /// conflicting identity.
 #[implements("FR-201-AC-85", "FR-201-AC-86")]
 pub fn check_probability_certificate(
-    wire: ReplayRequestWire,
+    request: ReplayRequest,
     packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
     certificate: &[u8],
-    replay_limits: ReplayLimits,
     mut limits: ProbabilitySourceLimits,
     cancel: &Cancel,
 ) -> Result<CertificateCheck, ProbabilityCertificateWireError> {
-    let request = ReplayRequest::decode(wire, replay_limits)?;
     limits.expansion = subject.expansion;
     let item = request.obligation_identity();
     let checked = check_probability_certificate_package(

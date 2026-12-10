@@ -300,7 +300,7 @@ fn single_event(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, SingleEv
     };
     if !operands
         .iter()
-        .all(|id| matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. })))
+        .all(|id| matches!(nodes.get(id.index()), Some(FormulaNode::Holds)))
     {
         return None;
     }
@@ -360,7 +360,7 @@ fn nested_window(formula: &CheckedTemporalFormula) -> bool {
                 depth += 1;
                 at = operand.index();
             }
-            Some(FormulaNode::Holds { .. }) => return depth >= 2,
+            Some(FormulaNode::Holds) => return depth >= 2,
             _ => return false,
         }
     }
@@ -380,7 +380,7 @@ fn window_combination(formula: &CheckedTemporalFormula) -> bool {
     let mut windows = 0_usize;
     while let Some(at) = pending.pop() {
         match nodes.get(at) {
-            Some(FormulaNode::Holds { .. } | FormulaNode::Constant(_)) => {}
+            Some(FormulaNode::Holds | FormulaNode::Constant(_)) => {}
             Some(FormulaNode::Not(inner)) => pending.push(inner.index()),
             Some(
                 FormulaNode::And(left, right)
@@ -750,7 +750,7 @@ pub(crate) fn timed_certificate_route(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
-    let timed = TimedSystem::for_subject(system, &claim.subject())
+    let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     certificate_route(system, &timed, claim, limits, cancel)
 }

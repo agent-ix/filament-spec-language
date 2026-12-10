@@ -1942,6 +1942,7 @@ pub(crate) fn admission(failure: &AdmissionFailure) -> Refusal {
 /// Preserve the native snapshot refusal as an item-level diagnostic while
 /// retaining the existing terminal refusal and its FR-272 detail.
 #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
+#[cfg(test)]
 pub(crate) fn selected_snapshot_admission(
     failure: &AdmissionFailure,
     document: &fsl_semantics::model::observation::DocumentRef,

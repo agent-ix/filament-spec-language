@@ -238,11 +238,9 @@ pub fn settle_statistical(
                 value,
                 required: Some(required),
             })),
-            StatisticalStop::FamilyIncomplete(cause) => {
-                StatisticalRecord::of(TerminalValue::Incomplete(
-                    IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
-                ))
-            }
+            StatisticalStop::FamilyIncomplete(cause) => StatisticalRecord::of(
+                TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
+            ),
             StatisticalStop::FamilyIncompleteShared(cause) => StatisticalRecord::of(
                 TerminalValue::Incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause)),
             ),

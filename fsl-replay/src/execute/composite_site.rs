@@ -80,7 +80,7 @@ pub(super) fn locate(
             package: package_name.clone(),
         })
     })?;
-    if !in_body(graph, &callable.identity(), semantic.key()) {
+    if !in_body(graph, callable.identity(), semantic.key()) {
         return Err(mismatch(ScalarIdentityMismatch::Function {
             node: node.clone(),
             function: function.clone(),

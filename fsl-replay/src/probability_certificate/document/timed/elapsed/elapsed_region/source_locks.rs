@@ -961,7 +961,7 @@ pub(super) mod tests {
             .iter()
             .find(|claim| claim.name() == "Upper")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
@@ -1068,7 +1068,7 @@ pub(super) mod tests {
             .iter()
             .find(|claim| claim.name() == "Upper")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),

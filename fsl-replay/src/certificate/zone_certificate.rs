@@ -1379,7 +1379,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             // A clause declaring a fairness is read on the liveness
             // product, which alone reads one (FR-240).
             let fair = !clause.fairness().is_empty();
-            let atom = super::automaton::shape::invariant_atom(&evaluator_clause).filter(|_| !fair);
+            let atom = super::automaton::shape::invariant_atom(evaluator_clause).filter(|_| !fair);
             // A TT-2 window nesting no interval operator under another has
             // FR-242's horizon automaton; any other clause is read on the
             // liveness product.
@@ -1416,7 +1416,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             } else {
                 // FR-240: any other clause, on the liveness product.
                 let mut automaton = match position_automaton(
-                    &evaluator_clause,
+                    evaluator_clause,
                     limits.max_automaton_states,
                     Meter::new(crate::spine::default_accounting(u64::MAX))
                         .with_cancel(cancel.clone()),

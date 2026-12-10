@@ -516,22 +516,22 @@ mod tests {
         let cancel = Cancel::new();
         let evaluator = package.input().evaluator;
         let letters =
-            ReplayLetters::new(&package, evaluator, &clause, vec![&first, &second], &cancel)
+            ReplayLetters::new(&package, evaluator, clause, vec![&first, &second], &cancel)
                 .expect("the letters admit");
-        let bound = [instance(&first, &clause, "a")];
+        let bound = [instance(&first, clause, "a")];
         let initial = |system: &ModelSystem<'_>| {
             system.initial_states().expect("the initial state")[0].clone()
         };
         let (left, right) = (initial(&first), initial(&second));
         let mut spent = meter(&cancel);
         assert!(matches!(
-            letters.atom(atom_of(&clause), &bound, &[&left, &left], &mut spent),
+            letters.atom(atom_of(clause), &bound, &[&left, &left], &mut spent),
             Ok(AtomReading::True)
         ));
         assert!(spent.consumed(LimitKind::WorkUnits) > 0);
         assert!(matches!(
             letters.atom(
-                atom_of(&clause),
+                atom_of(clause),
                 &bound,
                 &[&left, &right],
                 &mut meter(&cancel)
@@ -557,15 +557,15 @@ mod tests {
         let letters = ReplayLetters::new(
             &package,
             package.input().evaluator,
-            &clause,
+            clause,
             vec![&only, &only],
             &cancel,
         )
         .expect("the letters admit");
         let state = only.initial_states().expect("the initial state")[0].clone();
         let reading = letters.atom(
-            atom_of(&clause),
-            &[instance(&with_b, &clause, "b")],
+            atom_of(clause),
+            &[instance(&with_b, clause, "b")],
             &[&state, &state],
             &mut meter(&cancel),
         );
@@ -593,15 +593,15 @@ mod tests {
         let letters = ReplayLetters::new(
             &package,
             package.input().evaluator,
-            &clause,
+            clause,
             vec![&own, &own],
             &cancel,
         )
         .expect("the letters admit");
         let foreign = other.initial_states().expect("the initial state")[0].clone();
         let reading = letters.atom(
-            atom_of(&clause),
-            &[instance(&own, &clause, "a")],
+            atom_of(clause),
+            &[instance(&own, clause, "a")],
             &[&foreign, &foreign],
             &mut meter(&cancel),
         );
@@ -626,7 +626,7 @@ mod tests {
         let letters = ReplayLetters::new(
             &package,
             package.input().evaluator,
-            &clause,
+            clause,
             vec![&only, &only],
             &cancel,
         )
@@ -636,8 +636,8 @@ mod tests {
         limits.work_units = 0;
         let mut empty = Meter::new(limits).with_cancel(cancel.clone());
         let reading = letters.atom(
-            atom_of(&clause),
-            &[instance(&only, &clause, "a")],
+            atom_of(clause),
+            &[instance(&only, clause, "a")],
             &[&state, &state],
             &mut empty,
         );
@@ -669,7 +669,7 @@ mod tests {
         let refusal = ReplayLetters::new(
             &package,
             evaluator,
-            &clause,
+            clause,
             vec![&fixed_system, &created_system],
             &cancel,
         )
@@ -687,7 +687,7 @@ mod tests {
         assert!(ReplayLetters::new(
             &package,
             evaluator,
-            &clause,
+            clause,
             vec![&fixed_system, &fixed_system],
             &cancel,
         )

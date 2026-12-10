@@ -1004,10 +1004,10 @@ fn project_clause_incomplete(
     let cause = match &mut report.disposition {
         fsl_replay::spine::ClauseDisposition::Evaluate(
             fsl_replay::spine::CallOutcome::FamilyIncomplete(cause),
-        )
-        | fsl_replay::spine::ClauseDisposition::Temporal(
-            fsl_replay::spine::TemporalVerdict::FamilyIncomplete(cause),
         ) => Some(cause),
+        fsl_replay::spine::ClauseDisposition::Temporal(
+            fsl_replay::spine::TemporalVerdict::FamilyIncomplete(cause),
+        ) => Some(cause.as_mut()),
         _ => None,
     };
     if let Some(cause) = cause {

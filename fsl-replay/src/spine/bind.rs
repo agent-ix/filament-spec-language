@@ -427,7 +427,7 @@ fn locate(
         .functions()
         .callable(&call.function)
         .ok_or_else(not_a_node)?;
-    if !in_body(graph, &callable.identity(), semantic.key()) {
+    if !in_body(graph, callable.identity(), semantic.key()) {
         return Err(not_a_node());
     }
     if !ScalarOperator::ALL

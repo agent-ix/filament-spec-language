@@ -115,7 +115,7 @@ impl StepSimulationRecords {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let safety = match self.safety {
-            StepSafety::Settlement(settlement) => settlement,
+            StepSafety::Settlement(settlement) => *settlement,
             StepSafety::Record(index) => StepSimulationSettlement {
                 value: self
                     .records

@@ -350,8 +350,7 @@ fn frame_operation(object: &str, operation: &str) -> FrameOperation {
 
 /// `refusal` settles `Declined` with cause `InvalidInput` and its own code.
 fn assert_declined_with_code(refusal: &CallSiteRefusal, what: &str) {
-    let TerminalValue::Declined { cause, code } = TerminalValue::from_call_site_refusal(refusal)
-    else {
+    let TerminalValue::Declined { cause, code } = TerminalValue::from(refusal) else {
         panic!("{what}: expected the declined settlement");
     };
     assert_eq!(cause, ProofRefusalCause::InvalidInput, "{what}");

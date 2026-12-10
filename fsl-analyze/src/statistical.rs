@@ -715,7 +715,7 @@ fn halted(halt: SampleHalt) -> Result<TestEnd, StatisticalRefusal> {
         }
         SampleHalt::Expansion(stop) => TestEnd::Stopped(StatisticalStop::Expansion(stop)),
         SampleHalt::FamilyIncomplete(cause) => {
-            TestEnd::Stopped(StatisticalStop::FamilyIncomplete(*cause))
+            TestEnd::Stopped(StatisticalStop::FamilyIncomplete(cause))
         }
         SampleHalt::FamilyIncompleteShared(cause) => {
             TestEnd::Stopped(StatisticalStop::FamilyIncompleteShared(cause))
@@ -1190,7 +1190,6 @@ impl Plan<'_> {
     ) -> Result<TestEnd, StatisticalRefusal> {
         let claim = self.request.claim;
         let iota = claim.confidence().indifference();
-        let limits = self.request.limits;
         let budget = self.budget();
         let trace = u64::from(index);
         let mut walk = sampler.walk(subject, self.request.seed, trace);

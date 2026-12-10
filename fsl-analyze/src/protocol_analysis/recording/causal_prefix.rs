@@ -5,7 +5,6 @@ use super::{
     AdmittedRecording, Observation, RecordingAssessment, RecordingClosure, RecordingRefusal,
 };
 use ix_trace_rs::implements;
-use serde::Serialize;
 
 // This sibling consumes the existing retained admission. It neither reparses a
 // document nor chooses a separating-witness root or claims semantic replay.
@@ -351,42 +350,6 @@ pub(super) fn causal_prefix_order_core(
         }
     }
     Ok(ordered)
-}
-
-/// Semantic FR-737 encoding from the actual admitted owner. The kept-index
-/// vector remains private original-to-compact correspondence, never a wire field.
-#[implements("FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
-pub(crate) fn recording_counterexample_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
-    assessment: &RecordingAssessment,
-    admitted: &AdmittedRecording,
-    deciding_key: Option<&filament_exact::NodeKey>,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<(Vec<u8>, Vec<usize>, Option<usize>), RecordingRefusal> {
-    let (mut kept, position) = recording_counterexample_indices_funded(
-        assessment,
-        admitted,
-        deciding_key,
-        system,
-        original,
-        cancel,
-        locus,
-        0,
-    )?;
-    let output = recording_prefix_bytes_funded(
-        assessment, admitted, &kept, system, original, cancel, locus,
-    )?;
-    // Serialize LOCAL -> compact above, then MOVE the same funded vector into
-    // original ownership scope. Never expose or use this map as public authority.
-    causal_original_indices(&mut kept, admitted, &mut |kind, amount| {
-        fsl_replay::protocol_analysis::admit_native_protocol_charge(
-            system, original, cancel, kind, amount, locus,
-        )
-        .map_err(RecordingRefusal::native_prefix_failure)
-    })?;
-    Ok((output, kept, position))
 }
 
 /// Serialize a genuine selected causal subset for the original incremental owner.

@@ -269,7 +269,7 @@ mod tests {
             read: None,
         };
         let cancel = Cancel::new();
-        let reader = MatchReader::new(&package, &clause, &cancel);
+        let reader = MatchReader::new(&package, clause, &cancel);
         let mut meter =
             Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
         assert!(matches!(
@@ -319,7 +319,7 @@ mod tests {
                 read: None,
             };
             let cancel = Cancel::new();
-            let reader = MatchReader::new(&package, &clause, &cancel);
+            let reader = MatchReader::new(&package, clause, &cancel);
             let mut meter =
                 Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
             assert!(matches!(
@@ -425,7 +425,7 @@ mod tests {
             package: &unit.package,
             read: None,
         };
-        let source_reader = MatchReader::new(&source, &clause, &cancel);
+        let source_reader = MatchReader::new(&source, clause, &cancel);
         let mut source_meter =
             Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
         let expected = source_reader

@@ -222,7 +222,7 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     let admitted = window_claim(&system, data, 1, limits, &cancel, &mut storage)
         .unwrap()
         .unwrap();
-    let timed = TimedSystem::for_subject(&system, &data.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, data.subject()).unwrap();
     let initial = timed
         .initial()
         .expect("the timed initial states construct")

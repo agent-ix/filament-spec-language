@@ -56,7 +56,7 @@ pub(super) fn protocol_classes(
     protocol_places: &[Option<usize>],
     protocol_bindings: &[Vec<protocol_clause::BoundAttempt>],
     checked_protocols: &[protocol_clause::ProtocolDraft],
-    lowered_protocol_members: &BTreeMap<String, lowering::AdmittedProtocolMembers>,
+    lowered_protocol_members: &BTreeMap<String, crate::check::lowering::AdmittedProtocolMembers>,
     types: &TypeEnvironment,
 ) -> BTreeMap<String, refinement::ImportedProtocolClasses> {
     self_protocols
@@ -182,7 +182,7 @@ pub(super) fn record_hyper_spans(
 /// node references (FR-230, FSpec FR-322 "Timed-model nodes"). Whether the
 /// check was cancelled meanwhile.
 pub(super) fn lower_urgency_predicates(
-    lowering: &mut lowering::Lowering<'_>,
+    lowering: &mut crate::check::lowering::Lowering<'_>,
     timed_models: &mut [timed_model::TimedModelDraft],
     refusals: &mut Vec<SemanticCheckRefusal>,
     cancel: &Cancel,

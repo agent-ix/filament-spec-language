@@ -26,14 +26,13 @@
 
 mod derive;
 pub mod manifest;
-pub(crate) mod selection;
 pub use derive::ContractTarget;
+pub(crate) use fsl_engine_kernel::contract_check::selection;
 pub use fsl_replay::contract_check::ContractRefusal;
 pub use selection::select_contract;
 
 use std::num::NonZeroU64;
 
-use filament_exact::{CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::ExpansionStop;

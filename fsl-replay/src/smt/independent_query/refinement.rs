@@ -442,7 +442,7 @@ impl Sides<'_, '_> {
                     .ok_or_else(|| fault("a refinement with no hidden field maps every field"))?;
                 let site = format!("{}.{}", object.key, declared.name);
                 let encoded = self.read_row(
-                    &mapping.expression(),
+                    mapping.expression(),
                     &site,
                     copy,
                     vec![Some(Sym::Object(preimage))],
@@ -478,7 +478,7 @@ impl Sides<'_, '_> {
                     && self
                         .refinement
                         .concrete_object_types()
-                        .contains(&clause.context())
+                        .contains(clause.context())
             })
             .collect();
         // Stable, so two clauses of one name keep their package order.

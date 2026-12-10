@@ -2358,7 +2358,7 @@ pub(super) fn fairness_premises_hold(
     let worker = system
         .scoped_probability_worker(cx.scope.clone(), cx.cancel)
         .map_err(|failure| worker_failure(failure, cx.cancel))?;
-    let Ok(timed) = TimedSystem::for_subject(&worker, &claim.subject()) else {
+    let Ok(timed) = TimedSystem::for_subject(&worker, claim.subject()) else {
         return Ok(false);
     };
     let graph = match source_graph(
@@ -3213,7 +3213,7 @@ fn checked_subject(
     let worker = system
         .scoped_probability_worker(cx.scope.clone(), cx.cancel)
         .map_err(|failure| worker_failure(failure, cx.cancel))?;
-    let timed = TimedSystem::for_subject(&worker, &claim.subject()).map_err(|_| general_route())?;
+    let timed = TimedSystem::for_subject(&worker, claim.subject()).map_err(|_| general_route())?;
     let graph = source_graph(
         &worker,
         &timed,

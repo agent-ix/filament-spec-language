@@ -59,8 +59,7 @@ fn checked_subject(
     else {
         return Err(Error::ObjectiveMismatch);
     };
-    let timed =
-        TimedSystem::for_subject(&worker, &original.subject()).map_err(|_| unavailable())?;
+    let timed = TimedSystem::for_subject(&worker, original.subject()).map_err(|_| unavailable())?;
     let grid = grid::reconstruct(&timed, original, budget)?;
     let minimum = matches!(bound, Bound::AtLeast(_));
     let expected_reading = if minimum {
@@ -253,7 +252,7 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = document::tests::limits();
         limits.states = 16384;

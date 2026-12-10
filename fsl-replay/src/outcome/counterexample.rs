@@ -271,7 +271,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         max_clocks,
     )?;
     let product =
-        fsl_eval::simulation::model::TaskProductSystem::new(timed, &checked_claim.name())?;
+        fsl_eval::simulation::model::TaskProductSystem::new(timed, checked_claim.name())?;
     let mut steps = Vec::with_capacity(counterexample.prefix.len());
     for (index, step) in counterexample.prefix.iter().enumerate() {
         let Some(delay) = step.delay.clone() else {

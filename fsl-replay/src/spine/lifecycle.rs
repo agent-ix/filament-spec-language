@@ -1273,7 +1273,7 @@ fn type_report(
             };
             let key = temporal.identity();
             let claim_origin = temporal.claim().clone();
-            if occurrence_span(&key, &claim_origin).is_none() {
+            if occurrence_span(key, &claim_origin).is_none() {
                 continue;
             }
             let occurrence =
@@ -1324,7 +1324,7 @@ fn protocol_check_sites(
                 return None;
             };
             let protocol = graph.checked().protocol(&protocol_form.name.name)?;
-            let keys = graph.checked().protocol_node_keys(&protocol.name())?;
+            let keys = graph.checked().protocol_node_keys(protocol.name())?;
             Some(
                 protocol
                     .controls()
@@ -3062,7 +3062,7 @@ fn protocol_check_outcome(
                     .unwrap_or(declaration_span);
                     region(parsed.source().reference(), subject_span)
                 };
-                let subject_region = subject_region_of(&primary);
+                let subject_region = subject_region_of(primary);
                 if first_failure.is_none() {
                     // Each refusal keeps the region of its own subject.
                     first_failure =

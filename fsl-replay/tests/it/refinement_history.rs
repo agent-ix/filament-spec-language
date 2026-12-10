@@ -121,7 +121,7 @@ fn a_register_with_a_history_row_checks_to_one_history_row() {
             filament_exact::IntegerInterval::new(0_i64.into(), 1_i64.into()).expect("a range")
         )
     );
-    assert_eq!(integer(Some(&row.initial())), "0");
+    assert_eq!(integer(Some(row.initial())), "0");
     let [update] = row.updates() else {
         panic!("one update");
     };
