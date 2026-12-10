@@ -156,7 +156,7 @@ pub mod zone_check;
 pub(crate) mod test_ids;
 
 #[cfg(test)]
-#[path = "../tests/it/letters.rs"]
+#[path = "../tests/support/letters.rs"]
 pub(crate) mod letters;
 
 #[cfg(test)]
@@ -164,15 +164,15 @@ pub(crate) mod letters;
     dead_code,
     reason = "shared fixture helpers are used by integration targets"
 )]
-#[path = "../tests/it/counter.rs"]
+#[path = "../tests/support/counter.rs"]
 pub(crate) mod counter;
 
 #[cfg(test)]
-#[path = "../tests/it/units.rs"]
+#[path = "../tests/support/units.rs"]
 pub(crate) mod units;
 
 #[cfg(test)]
-#[path = "../tests/it/timed_world.rs"]
+#[path = "../tests/support/timed_world.rs"]
 pub(crate) mod timed_world;
 
 #[cfg(test)]
@@ -180,11 +180,11 @@ pub(crate) mod timed_world;
     dead_code,
     reason = "private solver tests reuse the concrete timed hand models"
 )]
-#[path = "../tests/it/timed_oracle/models.rs"]
+#[path = "../tests/support/timed_hand_models.rs"]
 pub(crate) mod timed_hand_models;
 
 #[cfg(test)]
-#[path = "../tests/it/zone_orbit_support.rs"]
+#[path = "../tests/support/zone_search.rs"]
 pub(crate) mod zone_search;
 
 #[cfg(test)]

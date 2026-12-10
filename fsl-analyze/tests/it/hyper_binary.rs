@@ -11,6 +11,7 @@ mod analyze_cli_support;
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
 )]
+#[path = "../support/counter.rs"]
 mod counter;
 mod fill;
 mod finite_hyper_request;
@@ -31,6 +32,7 @@ mod hyper_ue6;
 mod hyper_wire;
 mod hyper_witness;
 mod hyper_world;
+#[path = "../support/letters.rs"]
 mod letters;
 mod litmus;
 mod package_hyper_analysis;
