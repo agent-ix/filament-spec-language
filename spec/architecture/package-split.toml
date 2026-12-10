@@ -13,6 +13,7 @@ scc_modules = 28
 name = "fsl-package-base"
 rank = 0
 paths = [
+    "base",
     "checked",
     "native_row",
     "number",

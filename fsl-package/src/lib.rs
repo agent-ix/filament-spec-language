@@ -53,12 +53,18 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 #[cfg(feature = "std")]
 mod abstraction_bindings;
 #[cfg(feature = "std")]
+mod base;
+#[cfg(feature = "std")]
 mod analysis_emission;
 #[cfg(feature = "std")]
 mod analysis_view;
 #[cfg(feature = "std")]
 pub use analysis_emission::{
-    AnalysisEmission, EmissionGraph, EmissionIdentity, EmissionIdentityKind,
+    AnalysisEmission, EmissionGraph,
+};
+#[cfg(feature = "std")]
+pub use base::{
+    EmissionIdentity, EmissionIdentityKind, SourceObjectMemberFacts, SourceObjectOperationFacts,
 };
 #[cfg(feature = "std")]
 mod composition_context;
@@ -234,8 +240,7 @@ pub use emit::{
     EmitPurpose, EmitRefusal, EmitRequest, Linked, MonitorPlanWire, OmissionCause, OmittedNode,
     Package, ProtocolEmission, ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolResults,
     RegionResolver, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
-    SelectedSourceRecordRow, SourceEmissionOperation, SourceObjectMemberFacts,
-    SourceObjectOperationFacts, TemporalBindingRows, TemporalClauseRef, TemporalClockSelection,
+    SelectedSourceRecordRow, SourceEmissionOperation, TemporalBindingRows, TemporalClauseRef, TemporalClockSelection,
     TemporalRows, TimedOrderFault, UseEmissionBudget,
 };
 #[cfg(feature = "std")]

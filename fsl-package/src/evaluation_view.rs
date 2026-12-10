@@ -21,6 +21,13 @@ use fsl_semantics::model::observation::{
 use crate::protocol_selection::{self, ProtocolSlotDescriptor, Selected, SlotSelectionFailure};
 use crate::CheckedPackage;
 
+impl CheckedPackage {
+    /// The in-process evaluation view tied to this linked package.
+    pub fn evaluation_view(&self) -> AdmittedEvaluationView<'_> {
+        AdmittedEvaluationView::in_process(self)
+    }
+}
+
 #[cfg(feature = "std")]
 use crate::read::AdmittedPackageRead;
 #[cfg(feature = "std")]
