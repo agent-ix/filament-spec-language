@@ -56787,9 +56787,9 @@ baseline	fsl-replay	variant	model_check::refinement_replay::ProtocolAssumptionRe
 origin	fsl-replay	variant	model_check::refinement_replay::ProtocolAssumptionReplaySettlement::Stopped
 baseline	fsl-replay	variant	model_check::refinement_replay::ProtocolAssumptionReplaySettlement::Stopped
 origin	fsl-replay	variant	model_check::refinement_replay::RefinementTraceSettlement::Inconclusive
-baseline	fsl-replay	variant	model_check::refinement_replay::RefinementTraceSettlement::Inconclusive
+baseline	fsl-replay	variant	proof_result::refinement_values::RefinementTraceSettlement::Inconclusive	replaces	fsl-replay	variant	model_check::refinement_replay::RefinementTraceSettlement::Inconclusive
 origin	fsl-replay	variant	model_check::refinement_replay::RefinementTraceSettlement::Stopped
-baseline	fsl-replay	variant	model_check::refinement_replay::RefinementTraceSettlement::Stopped
+baseline	fsl-replay	variant	proof_result::refinement_values::RefinementTraceSettlement::Stopped	replaces	fsl-replay	variant	model_check::refinement_replay::RefinementTraceSettlement::Stopped
 origin	fsl-replay	variant	model_check::refinement_settle::RefinementHalfValue::InRecord
 baseline	fsl-replay	variant	model_check::refinement_settle::RefinementHalfValue::InRecord
 origin	fsl-replay	variant	model_check::refinement_settle::RefinementHalfValue::Value
