@@ -284,7 +284,6 @@ impl ReplayLetters<'_, '_, '_> {
             &environments,
             Some(bindings.as_slice()),
             meter,
-            self.cancel,
         )
         .map_err(|failure| match failure {
             CallFailure::Fault(internal) => AtomStop::Fault(internal),

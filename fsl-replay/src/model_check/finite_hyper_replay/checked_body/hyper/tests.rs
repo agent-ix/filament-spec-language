@@ -141,7 +141,6 @@ fn source_atom_reads_each_actual_component_with_one_shared_reference() {
                 &components,
                 None,
                 &mut meter,
-                &cancel,
             )
             .expect("the real source atom evaluates"),
             expected,
@@ -186,7 +185,6 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
         &[&absent, &present],
         None,
         &mut meter,
-        &cancel,
     )
     .expect("absence is a typed evaluation result");
     let FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) = result.outcome else {
@@ -270,7 +268,6 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
             &[&zero, &one],
             None,
             &mut meter,
-            &cancel,
         )
         .expect("the actual bytes-only atom evaluates"),
         false,
