@@ -228,14 +228,14 @@ use crate::emit::{Emission, EmitRefusal};
 /// filament:canonical
 pub struct CheckedPackage {
     graph: Arc<SourceCheckedGraph>,
-    /// The exact declaration rows model intake issued for this package's
-    /// selected documents (FR-400): Contract IR rows, so no part of the
-    /// checked graph.
+    /// The exact declaration and record-field rows model intake issued for
+    /// this package's selected documents (FR-400): Contract IR rows, so no
+    /// part of the checked graph.
     #[cfg(feature = "std")]
-    selected_exact_declaration_rows: Vec<filament_contract_model::SelectedExactDeclarationRow>,
-    /// The record-field rows issued beside the declaration rows.
-    #[cfg(feature = "std")]
-    selected_exact_field_rows: Vec<filament_contract_model::SelectedExactFieldRow>,
+    selected_exact_identity_rows: Arc<(
+        Vec<filament_contract_model::SelectedExactDeclarationRow>,
+        Vec<filament_contract_model::SelectedExactFieldRow>,
+    )>,
     #[cfg(feature = "std")]
     source_use_owner: Option<Arc<std::sync::Mutex<crate::UseEmissionBudget>>>,
     /// E4's checked dependency closure: each directly imported package's
@@ -443,10 +443,9 @@ impl DebugWith for CheckedPackage {
     fn fmt_with(&self, f: &mut core::fmt::Formatter<'_>, table: &DebugTable) -> core::fmt::Result {
         let CheckedPackage {
             graph,
+            // The graph writes the same rows.
             #[cfg(feature = "std")]
-            selected_exact_declaration_rows,
-            #[cfg(feature = "std")]
-            selected_exact_field_rows,
+                selected_exact_identity_rows: _,
             dependencies,
             selections,
             // Each is an emission of a dependency written above.
@@ -468,12 +467,7 @@ impl DebugWith for CheckedPackage {
             .field("dependencies", &dependencies)
             .field("selections", selections);
         #[cfg(feature = "std")]
-        out.field(
-            "selected_exact_declaration_rows",
-            selected_exact_declaration_rows,
-        )
-        .field("selected_exact_field_rows", selected_exact_field_rows)
-        .field("direct_imports", direct_imports);
+        out.field("direct_imports", direct_imports);
         #[cfg(feature = "std")]
         out.field(
             "emission",
@@ -620,18 +614,11 @@ impl CheckedPackage {
     ///     CheckedPackage::link(graph)
     /// }
     /// ```
-    pub fn link(
-        #[cfg_attr(not(feature = "std"), expect(unused_mut))] mut graph: SourceCheckedGraph,
-    ) -> Self {
-        #[cfg(feature = "std")]
-        let (selected_exact_declaration_rows, selected_exact_field_rows) =
-            graph.take_selected_exact_identity_rows();
+    pub fn link(graph: SourceCheckedGraph) -> Self {
         Self {
+            #[cfg(feature = "std")]
+            selected_exact_identity_rows: graph.selected_exact_identity_handoff(),
             graph: Arc::new(graph),
-            #[cfg(feature = "std")]
-            selected_exact_declaration_rows,
-            #[cfg(feature = "std")]
-            selected_exact_field_rows,
             #[cfg(feature = "std")]
             source_use_owner: None,
             dependencies: BTreeMap::new(),
@@ -724,7 +711,7 @@ impl CheckedPackage {
     #[cfg(feature = "std")]
     #[implements("FR-640-AC-17")]
     pub fn link_with(
-        mut graph: SourceCheckedGraph,
+        graph: SourceCheckedGraph,
         imports: Vec<Import>,
         emit: EmitLimits,
     ) -> Result<Self, LinkRefusal> {
@@ -772,12 +759,9 @@ impl CheckedPackage {
             }
             dependencies.insert(import.identity, import.package);
         }
-        let (selected_exact_declaration_rows, selected_exact_field_rows) =
-            graph.take_selected_exact_identity_rows();
         Ok(Self {
+            selected_exact_identity_rows: graph.selected_exact_identity_handoff(),
             graph: Arc::new(graph),
-            selected_exact_declaration_rows,
-            selected_exact_field_rows,
             source_use_owner: None,
             dependencies,
             selections,
@@ -969,8 +953,8 @@ impl CheckedPackage {
     > {
         fsl_semantics::model::intake::selected_exact_identities_from_rows(
             package,
-            &self.selected_exact_declaration_rows,
-            &self.selected_exact_field_rows,
+            &self.selected_exact_identity_rows.0,
+            &self.selected_exact_identity_rows.1,
             budget,
         )
     }
@@ -980,13 +964,13 @@ impl CheckedPackage {
     pub fn selected_exact_declaration_rows(
         &self,
     ) -> &[filament_contract_model::SelectedExactDeclarationRow] {
-        &self.selected_exact_declaration_rows
+        &self.selected_exact_identity_rows.0
     }
 
     /// The model-intake record-field rows this package holds.
     #[cfg(feature = "std")]
     pub fn selected_exact_field_rows(&self) -> &[filament_contract_model::SelectedExactFieldRow] {
-        &self.selected_exact_field_rows
+        &self.selected_exact_identity_rows.1
     }
 
     /// The in-process evaluation view tied to this linked package.
@@ -1226,8 +1210,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
     (0..length).fold(
         CheckedPackage {
             graph: Arc::clone(&graph),
-            selected_exact_declaration_rows: Vec::new(),
-            selected_exact_field_rows: Vec::new(),
+            selected_exact_identity_rows: graph.selected_exact_identity_handoff(),
             source_use_owner: None,
             dependencies: BTreeMap::new(),
             selections: BTreeMap::new(),
@@ -1237,8 +1220,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
         },
         |dependency, link| CheckedPackage {
             graph: Arc::clone(&graph),
-            selected_exact_declaration_rows: Vec::new(),
-            selected_exact_field_rows: Vec::new(),
+            selected_exact_identity_rows: graph.selected_exact_identity_handoff(),
             source_use_owner: None,
             dependencies: BTreeMap::from([(
                 LibraryName::new(format!("test/chain-{link}")).expect("a library identity"),

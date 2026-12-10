@@ -1133,11 +1133,11 @@ pub struct SourceCheckedGraph {
     /// model aliases so package emission uses admitted facts directly.
     selected_views: BTreeMap<String, crate::model::normalize::EffectiveView>,
     /// Exact identity rows issued by model intake for the same selected
-    /// documents, held until the S4 link step takes them.
-    selected_exact_identity_rows: (
+    /// documents, carried to the S4 link step.
+    selected_exact_identity_rows: std::sync::Arc<(
         Vec<filament_contract_model::SelectedExactDeclarationRow>,
         Vec<filament_contract_model::SelectedExactFieldRow>,
-    ),
+    )>,
     /// Selected tuple declaration rows retained from model intake.
     selected_tuple_declaration_rows: Vec<filament_contract_model::SelectedTupleDeclarationRow>,
     /// FR-496: the complete operation frame lift for each selected model
@@ -3329,17 +3329,18 @@ impl SourceCheckedGraph {
         &self.selected_views
     }
 
-    /// Moves the exact declaration and field rows model intake issued out of
-    /// this record. The S4 link step takes them: the checked package owns
-    /// them from then on, at its Contract IR projection boundary (FR-400).
+    /// The S4 link handoff of the exact declaration and field rows model
+    /// intake issued. The checked package holds them from the link on, at
+    /// its Contract IR projection boundary (FR-400); nothing reads them
+    /// from this record.
     #[must_use]
-    pub fn take_selected_exact_identity_rows(
-        &mut self,
-    ) -> (
+    pub fn selected_exact_identity_handoff(
+        &self,
+    ) -> std::sync::Arc<(
         Vec<filament_contract_model::SelectedExactDeclarationRow>,
         Vec<filament_contract_model::SelectedExactFieldRow>,
-    ) {
-        core::mem::take(&mut self.selected_exact_identity_rows)
+    )> {
+        std::sync::Arc::clone(&self.selected_exact_identity_rows)
     }
 
     /// The selected tuple identities minted from the admitted domain packages.

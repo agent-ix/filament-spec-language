@@ -6706,7 +6706,7 @@ pub(super) fn stage_assemble_graph(
         clause_declaration_spans,
         embedding,
         selected_views: self_selected_views,
-        selected_exact_identity_rows: self_selected_exact_identity_rows,
+        selected_exact_identity_rows: std::sync::Arc::new(self_selected_exact_identity_rows),
         selected_tuple_declaration_rows: self_selected_tuple_declaration_rows,
         operation_effects,
         operation_bodies,
