@@ -3,7 +3,10 @@
 //! cross-check, row for row with FSpec FR-349's cross-check table. The
 //! backend runs both solvers; this module settles what they reported.
 
-pub use super::cross_check_vocabulary::{CrossCheckRefusal, CrossCheckVerdict, SmtCrossCheckTool};
+use super::cross_check_vocabulary::{
+    CrossCheck, CrossCheckRefusal, CrossCheckRun, CrossCheckVerdict, SmtCrossCheckTool,
+};
+use super::cross_check_vocabulary::tool_name;
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -12,30 +15,6 @@ use serde_json::Value;
 use super::{Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue};
 use crate::shared_wire::TransitionIdentity;
 use crate::SmtProofSettlement;
-
-/// The independent solver's run on the same query: FSpec FR-331's
-/// `cross_check` member of a `proved` result.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CrossCheck {
-    /// The cross-checking tool, for example `z3`.
-    #[serde(deserialize_with = "tool_name")]
-    pub tool: String,
-    /// The result the tool's run alone settles.
-    pub verdict: CrossCheckVerdict,
-}
-
-/// What the SMT backend reports about its cross-check.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum CrossCheckRun {
-    /// The cross-check ran.
-    Ran(CrossCheck),
-    /// No cross-check ran: FSpec FR-349's `cross-check-absent{tool}` warning.
-    Absent {
-        /// The cross-checking tool that did not run.
-        tool: String,
-    },
-}
 
 /// A warning a terminal record keeps, in FSpec FR-331's `Warning` spelling.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -199,14 +178,6 @@ pub struct CrossCheckRefused {
     pub refusal: CrossCheckRefusal,
     /// The record as it was before the refusal.
     pub record: TerminalRecord,
-}
-
-fn tool_name<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    let tool = String::deserialize(deserializer)?;
-    if tool.is_empty() {
-        return Err(serde::de::Error::custom("the cross-check names no tool"));
-    }
-    Ok(tool)
 }
 
 impl InconclusiveCause {

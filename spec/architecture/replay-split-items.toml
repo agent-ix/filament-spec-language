@@ -534,20 +534,8 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
 
 [[item]]
-item = "proof_result::cross_check::CrossCheck"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
 item = "proof_result::cross_check::CrossCheckRefused"
 class = "invert"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "proof_result::cross_check::CrossCheckRun"
-class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> settle"
 
@@ -1872,12 +1860,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "spine::FenceCheckCause"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
 item = "spine::filament_fences::FenceReport"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -1915,18 +1897,6 @@ note = "envelopes -> spine"
 
 [[item]]
 item = "spine::lifecycle::ParsedUnitSource"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::lifecycle::ParseReport"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::native_fences::FenceCheckCause"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"

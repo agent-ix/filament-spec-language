@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-662, FR-767: check verified native fences under one caller selection.
 
+pub use crate::outcome::front_end_values::FenceCheckCause;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::{StageFailure, StageWork, Staged};
@@ -116,23 +117,6 @@ impl NativeFenceResult {
 pub struct NativeFenceReport {
     /// One result per native fence; other languages are absent.
     pub fences: Vec<NativeFenceResult>,
-}
-
-/// A failure of the original document before independent fence checking.
-#[derive(Debug, thiserror::Error)]
-pub enum FenceCheckCause {
-    /// Quire extraction or source-map verification refused the document.
-    #[error("{0}")]
-    Extraction(Box<Diagnostic>),
-}
-
-impl FenceCheckCause {
-    /// Stable catalog code of the document's extraction failure.
-    pub fn code(&self) -> Code {
-        match self {
-            Self::Extraction(diagnostic) => diagnostic.code,
-        }
-    }
 }
 
 /// Check every native fence with the request's caller law (FR-767-AC-11).

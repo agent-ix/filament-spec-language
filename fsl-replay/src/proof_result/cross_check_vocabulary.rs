@@ -55,3 +55,35 @@ pub enum CrossCheckRefusal {
     #[error("the cross-check table has no row for this result")]
     NoTableRow,
 }
+
+/// The independent solver's run on the same query: FSpec FR-331's
+/// `cross_check` member of a `proved` result.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CrossCheck {
+    /// The cross-checking tool, for example `z3`.
+    #[serde(deserialize_with = "tool_name")]
+    pub tool: String,
+    /// The result the tool's run alone settles.
+    pub verdict: CrossCheckVerdict,
+}
+
+/// What the SMT backend reports about its cross-check.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CrossCheckRun {
+    /// The cross-check ran.
+    Ran(CrossCheck),
+    /// No cross-check ran: FSpec FR-349's `cross-check-absent{tool}` warning.
+    Absent {
+        /// The cross-checking tool that did not run.
+        tool: String,
+    },
+}
+
+pub(super) fn tool_name<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let tool = String::deserialize(deserializer)?;
+    if tool.is_empty() {
+        return Err(serde::de::Error::custom("the cross-check names no tool"));
+    }
+    Ok(tool)
+}

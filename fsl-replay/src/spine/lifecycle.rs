@@ -87,6 +87,7 @@
 //! }
 //! ```
 
+pub use crate::outcome::front_end_values::ParseReport;
 pub(crate) use crate::limits::spine_limits::PackageEmissionLimits;
 use filament_semantic_value::checking::CheckMode;
 use fsl_semantics::check::capability_wire;
@@ -136,39 +137,6 @@ pub struct FrontEndFailurePayload {
     pub protocol_results: Vec<super::ProtocolResult>,
     /// Parse report retained when S1 and S2 completed before an S2 refusal.
     pub parsed: Option<Box<ParseReport>>,
-}
-
-/// FR-663's report of a completed S1 parse, including a later S2 refusal.
-#[derive(Clone, Debug)]
-pub struct ParseReport {
-    /// The source identity labels.
-    pub source: fsl_foundation::source::provenance::RawSourceRef,
-    /// The display path supplied to the parse operation.
-    pub path: String,
-    /// Source byte count.
-    pub bytes: usize,
-    /// Effective limits under which S1 ran.
-    pub limits: fsl_cst::SyntaxLimits,
-    /// S1 token count.
-    pub tokens: usize,
-    /// S1 CST node count.
-    pub nodes: usize,
-    /// S1 work units charged.
-    pub work_units: u64,
-}
-
-impl ParseReport {
-    fn from_parsed(parsed: &fsl_cst::ParsedSource, work_units: u64) -> Self {
-        Self {
-            source: parsed.source().reference().clone(),
-            path: parsed.source().path().to_owned(),
-            bytes: parsed.source().text().len(),
-            limits: parsed.effective_limits(),
-            tokens: parsed.cst().tokens().len(),
-            nodes: parsed.cst().nodes().len(),
-            work_units,
-        }
-    }
 }
 
 /// A profile-aware check failure. Profile closure outcomes are retained even

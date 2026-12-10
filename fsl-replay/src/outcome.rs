@@ -26,6 +26,7 @@
 pub use crate::proof_result::RecordingObservationStorage;
 pub mod accounting;
 pub mod engine;
+pub(crate) mod front_end_values;
 use filament_semantic_value::catalog::CatalogCoded;
 mod attempt_outcome;
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
@@ -6587,8 +6588,8 @@ struct ParseUsage {
     used: String,
 }
 
-impl From<&crate::spine::ParseReport> for ParsedOutcome {
-    fn from(report: &crate::spine::ParseReport) -> Self {
+impl From<&crate::outcome::front_end_values::ParseReport> for ParsedOutcome {
+    fn from(report: &crate::outcome::front_end_values::ParseReport) -> Self {
         let count = |value: usize| value.to_string();
         Self {
             kind: "parsed",
@@ -7597,10 +7598,10 @@ impl OutcomeDocument {
     /// or an internal fault. It carries no items.
     #[cfg(feature = "filament-extraction")]
     pub fn from_native_fence_failure(
-        failure: &StageFailure<crate::spine::FenceCheckCause>,
+        failure: &StageFailure<crate::outcome::front_end_values::FenceCheckCause>,
     ) -> Self {
-        let refused = |cause: &crate::spine::FenceCheckCause| {
-            let crate::spine::FenceCheckCause::Extraction(diagnostic) = cause;
+        let refused = |cause: &crate::outcome::front_end_values::FenceCheckCause| {
+            let crate::outcome::front_end_values::FenceCheckCause::Extraction(diagnostic) = cause;
             Self::new(Operation::Check, None, cause.code().category()).with_diagnostics(vec![
                 OutcomeDiagnostic::new(None, cause.code().as_str(), None, diagnostic.to_string()),
             ])
@@ -7924,7 +7925,7 @@ impl OutcomeDocument {
     pub fn from_parse(result: &Result<Staged<ParsedUnitSource>, FrontEndFailure>) -> Self {
         match result {
             Ok(staged) => {
-                let parsed = crate::spine::ParseReport {
+                let parsed = crate::outcome::front_end_values::ParseReport {
                     source: staged.value().source().reference().clone(),
                     path: staged.value().source().path().to_owned(),
                     bytes: staged.value().source().text().len(),

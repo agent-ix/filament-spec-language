@@ -68,9 +68,9 @@ pub(crate) mod verdict_label;
 pub(crate) use warning_retention::RecordWarning;
 pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource};
 mod tool_failure;
-pub use cross_check::{
-    CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
-    RecordedWarning, RecordedWarningView, SmtCrossCheckTool,
+pub use cross_check::{CrossCheckRefused, RecordedWarning, RecordedWarningView};
+pub use cross_check_vocabulary::{
+    CrossCheck, CrossCheckRefusal, CrossCheckRun, CrossCheckVerdict, SmtCrossCheckTool,
 };
 pub use plugin::read_plugin_cause_kind;
 pub(crate) use plugin_read::{child, first_undefined, name_order};
