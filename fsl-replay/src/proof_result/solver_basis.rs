@@ -38,7 +38,7 @@ impl SolverHorizon {
     }
 
     /// The horizon in seconds.
-    pub(crate) const fn seconds(&self) -> &Rational {
+    pub const fn seconds(&self) -> &Rational {
         &self.0
     }
 }

@@ -42932,6 +42932,7 @@ origin	fsl-replay	method	outcome::counterexample::ProtocolWireStep::transition
 baseline	fsl-replay	method	outcome::counterexample::ProtocolWireStep::transition
 origin	fsl-replay	method	outcome::counterexample::SampledSpelling::new
 baseline	fsl-replay	method	outcome::counterexample::SampledSpelling::new
+baseline	fsl-replay	method	outcome::front_end_values::FenceCheckCause::code	replaces	fsl-replay	method	spine::native_fences::FenceCheckCause::code
 origin	fsl-replay	method	outcome::hint::MissingSelection::as_str
 baseline	fsl-replay	method	outcome::hint::MissingSelection::as_str
 origin	fsl-replay	method	outcome::hint::MissingSelection::of_assembly_cause
@@ -43557,6 +43558,8 @@ origin	fsl-replay	method	proof_result::plugin_replay::PluginReplayRefusal::diagn
 baseline	fsl-replay	method	proof_result::plugin_replay::PluginReplayRefusal::diagnostic
 origin	fsl-replay	method	proof_result::plugin_replay::PluginReplayRefusal::record
 baseline	fsl-replay	method	proof_result::plugin_replay::PluginReplayRefusal::record
+baseline	fsl-replay	method	proof_result::protocol_causes::InconclusiveCause::as_str	replaces	fsl-replay	method	protocol_analysis::InconclusiveCause::as_str
+baseline	fsl-replay	method	proof_result::protocol_causes::UnsupportedSlug::as_str	replaces	fsl-replay	method	protocol_analysis::UnsupportedSlug::as_str
 baseline	fsl-replay	method	proof_result::protocol_causes::UnsupportedSlug::code	replaces	fsl-replay	method	protocol_analysis::UnsupportedSlug::code
 origin	fsl-replay	method	proof_result::read_proof_cap::RetainedProofView::basis
 baseline	fsl-replay	method	proof_result::read_proof_cap::RetainedProofView::basis
@@ -43570,6 +43573,7 @@ origin	fsl-replay	method	proof_result::read_proof_cap::TerminalValue::cap_certif
 baseline	fsl-replay	method	proof_result::read_proof_cap::TerminalValue::cap_certification_from_bytes
 origin	fsl-replay	method	proof_result::read_proof_cap::TerminalValue::proof_view
 baseline	fsl-replay	method	proof_result::read_proof_cap::TerminalValue::proof_view
+baseline	fsl-replay	method	proof_result::refinement_values::RefinementFailure::position	replaces	fsl-replay	method	refinement::failure::RefinementFailure::position
 origin	fsl-replay	method	proof_result::retention::RetainedUncertifiedProof::basis
 baseline	fsl-replay	method	proof_result::retention::RetainedUncertifiedProof::basis
 origin	fsl-replay	method	proof_result::retention::RetainedUncertifiedProof::certification
@@ -43578,6 +43582,7 @@ origin	fsl-replay	method	proof_result::retention::TerminalValue::try_split_for_r
 baseline	fsl-replay	method	proof_result::retention::TerminalValue::try_split_for_retention
 baseline	fsl-replay	method	proof_result::solver_basis::ClaimHorizon::of	replaces	fsl-replay	method	hybrid::ClaimHorizon::of
 baseline	fsl-replay	method	proof_result::solver_basis::SolverCoverage::covers	replaces	fsl-replay	method	hybrid::SolverCoverage::covers
+baseline	fsl-replay	method	proof_result::solver_basis::SolverHorizon::seconds	replaces	fsl-replay	method	hybrid::SolverHorizon::seconds
 baseline	fsl-replay	method	proof_result::solver_basis::SolverMethod::as_str	replaces	fsl-replay	method	hybrid::SolverMethod::as_str
 baseline	fsl-replay	method	proof_result::solver_basis::SolverMethod::is_sound_for	replaces	fsl-replay	method	hybrid::SolverMethod::is_sound_for
 baseline	fsl-replay	method	proof_result::solver_basis::SolverOutcome::trace	replaces	fsl-replay	method	hybrid::SolverOutcome::trace
@@ -44857,6 +44862,8 @@ origin	fsl-replay	method	statistical::StatisticalConfidence::alpha
 origin	fsl-replay	method	statistical::StatisticalConfidence::beta
 origin	fsl-replay	method	statistical::StatisticalMethod::coverage
 origin	fsl-replay	method	statistical::claim::ClaimForm::bound_type
+baseline	fsl-replay	method	statistical::claim::ClaimForm::bound_type
+baseline	fsl-replay	method	statistical::claim::IdleTailReason::as_str	replaces	fsl-replay	method	statistical::IdleTailReason::as_str
 baseline	fsl-replay	method	statistical::claim::StatisticalMethod::coverage	replaces	fsl-replay	method	statistical::StatisticalMethod::coverage
 origin	fsl-replay	method	statistical::result_reader::StatisticalVerdictRead::bound
 baseline	fsl-replay	method	statistical::result_reader::StatisticalVerdictRead::bound
@@ -49688,6 +49695,7 @@ baseline	fsl-replay	reexport	SolverBudget::time_seconds
 origin	fsl-replay	reexport	SolverCoverage::covers
 baseline	fsl-replay	reexport	SolverCoverage::covers
 origin	fsl-replay	reexport	SolverHorizon::seconds
+baseline	fsl-replay	reexport	SolverHorizon::seconds
 origin	fsl-replay	reexport	SolverMethod::DeltaComplete
 baseline	fsl-replay	reexport	SolverMethod::DeltaComplete
 origin	fsl-replay	reexport	SolverMethod::FlowpipeUnrounded
@@ -74306,4 +74314,4 @@ origin	fsl-string-edge	variant	error::Error::RulesRead
 baseline	fsl-string-edge	variant	error::Error::RulesRead
 # Re-frozen once under QSL-4462, after the crate cuts moved items between crates. Shrink-only from then on.
 # origin fingerprint: 0x8a3fd75b0782e332
-# active fingerprint: 0x866e1d6365d5eb8d
+# active fingerprint: 0xf9ab6092ab10f23e

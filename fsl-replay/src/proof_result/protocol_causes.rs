@@ -35,7 +35,7 @@ pub enum UnsupportedSlug {
 impl UnsupportedSlug {
     /// The slug's kebab-case spelling.
     #[must_use]
-    pub(crate) const fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::ActivationOnEach => "activation-on-each",
             Self::DynamicRolePopulation => "dynamic-role-population",
@@ -106,7 +106,7 @@ pub enum InconclusiveCause {
 impl InconclusiveCause {
     /// The cause's FR-331 wire spelling (FR-573).
     #[must_use]
-    pub(crate) const fn as_str(&self) -> &'static str {
+    pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Horizon => "bound-reached",
             Self::PremiseNotStated { .. } => "premise-not-stated",
