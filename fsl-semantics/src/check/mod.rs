@@ -162,14 +162,14 @@ pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
 pub use temporal_source::{SourcePreparedCheckRefusal, SourceUseIdentity};
 mod layer;
 pub(crate) mod lowering;
-mod state_assembly;
 mod source_declarations;
+mod state_assembly;
 pub use lowering::type_invariant_site;
 pub use lowering::{protocol_site, write_protocol_site, ProtocolSite, RelatedSide};
-pub use state_assembly::{StateModelAssembly, StateObjectTypesFailure};
 pub use source_declarations::{
     source_declarations_from_graph, source_declarations_from_graph_with_composites,
 };
+pub use state_assembly::{StateModelAssembly, StateObjectTypesFailure};
 mod diagnostic_join;
 mod diagnostic_points;
 mod extension;
@@ -183,8 +183,8 @@ mod node_key;
 mod operation_body;
 mod operation_clause;
 mod operation_facts;
-pub use operation_facts::{CheckedOperationBody, FrameDeclaredIn, FrameWrite, OperationFrameFact};
 use operation_facts::{operation_body_facts, operation_frame_facts};
+pub use operation_facts::{CheckedOperationBody, FrameDeclaredIn, FrameWrite, OperationFrameFact};
 mod package_terms;
 mod probabilistic;
 mod profile;
@@ -194,11 +194,11 @@ mod protocol_clause;
 mod protocol_controls;
 mod protocol_memory;
 mod protocol_obligation;
-pub(crate) mod recording_terms;
 mod protocol_reference;
 mod protocol_relationship;
 mod protocol_requirement;
 mod protocol_slots;
+pub(crate) mod recording_terms;
 mod references;
 mod refinement;
 mod refusal;
@@ -213,7 +213,7 @@ pub(crate) mod step_read;
 pub mod test_support {
     use filament_exact::{Integer, Meter, Value};
 
-    use super::{SourceCheckedGraph, RewardEvaluationFailure, RewardEvaluator};
+    use super::{RewardEvaluationFailure, RewardEvaluator, SourceCheckedGraph};
     use filament_checked::model::probabilistic::CheckedReward;
 
     /// Test-only signature index used by downstream family contract tests.
@@ -345,6 +345,7 @@ mod terminal;
 mod time_units;
 pub use time_units::is_clock_unit_node;
 mod timed_model;
+pub(crate) use probabilistic::weighting_reward_name;
 pub use probabilistic::{
     admit_confidence, claim_application_location, claim_bounded_measure,
     claim_declaration_location, claim_exact_only, claim_exact_only_form, claim_interval_location,
@@ -360,7 +361,6 @@ pub use probabilistic::{
     PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
     QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason, WeightOwner,
 };
-pub(crate) use probabilistic::weighting_reward_name;
 pub(crate) use probabilistic::{
     ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
     PredicateDraft, ProbFormDraft, ProbabilisticModelDraft, ReachDraft, RewardDraft,
@@ -378,11 +378,10 @@ pub use refinement::{
     observation, AbstractSide, AbstractStepClass, AbstractStepKind, KeyedCatalogClass,
     KeyedClassCatalog, KeyedFairnessRow, KeyedHistoryRow, KeyedMemoryClass, KeyedObjectRow,
     KeyedPopulationRow, KeyedRefinementRows, KeyedStepRow, KeyedStepTarget, LabelStep, ListDefect,
-    ListDefectKind,
-    RefinementCatalogClass, RefinementCatalogNode, RefinementCause, RefinementClassCatalog,
-    RefinementDeclaration, RefinementFairness, RefinementFairnessOrigin, RefinementRefusal,
-    RefinementStepSource, RefinementSupport, RefinementThreadTarget, RowClass, RowObservation,
-    StepLabel, UnsupportedFeature,
+    ListDefectKind, RefinementCatalogClass, RefinementCatalogNode, RefinementCause,
+    RefinementClassCatalog, RefinementDeclaration, RefinementFairness, RefinementFairnessOrigin,
+    RefinementRefusal, RefinementStepSource, RefinementSupport, RefinementThreadTarget, RowClass,
+    RowObservation, StepLabel, UnsupportedFeature,
 };
 pub(crate) use refinement::{
     FieldRowDraft, HistoryRowDraft, HistoryUpdateDraft, ObjectRowDraft, RefinementDraft, RowDraft,
@@ -445,8 +444,8 @@ pub use claims::{
 };
 pub use family::{CheckedDeclaration, ValueDeclarations, ValueFunctionFamily};
 pub use lowering::{
-    model_root_key, AdmittedModel, DeclaringForm, ForeignView, ModelClause, SemanticGraph, SemanticNode,
-    SourceCollection, SourceEnumDeclaration, SourceEnumMember,
+    model_root_key, AdmittedModel, DeclaringForm, ForeignView, ModelClause, SemanticGraph,
+    SemanticNode, SourceCollection, SourceEnumDeclaration, SourceEnumMember,
 };
 pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
 pub use node_key::quantity_spelling;
@@ -688,8 +687,8 @@ pub use capability::{
     ALL_CAPABILITIES,
 };
 pub use check::{
-    DecimalLiteralLimits, EnumBinding, ModelRecords, PackageDeclarations,
-    ResolvedSignatures, VariantCaseDeclaration, VariantTypeDeclaration,
+    DecimalLiteralLimits, EnumBinding, ModelRecords, PackageDeclarations, ResolvedSignatures,
+    VariantCaseDeclaration, VariantTypeDeclaration,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use checked_dispatch::checked_dispatch_selected_operation;
@@ -713,8 +712,7 @@ pub use settings::{
     checking_bounds, environment_bounds, set_checking_bound, set_environment_bound,
 };
 pub use state_clause::{
-    state_clause_named_reads, AttemptDeclaration, ProtocolClauseFamily,
-    StateClauseDeclaration,
+    state_clause_named_reads, AttemptDeclaration, ProtocolClauseFamily, StateClauseDeclaration,
 };
 pub use step_simulation::StepSimulationEntry;
 pub use type_form::{I128Limit, IntegerOutsideI128, IntegerSite, TypeFormFault};
@@ -798,6 +796,11 @@ pub use lowering::{
     SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload, SourceClockEntry,
     SourceClockMembers,
 };
+pub use package_terms::{
+    package_aggregate, package_atom_slot, package_clause_operation, package_clock_collection_shape,
+    package_copy_generator, package_copy_group, package_duration_window, package_fraction_measure,
+    package_predicate_node, package_probabilistic_predicate, package_protocol_fairness,
+};
 pub use temporal_clause::{
     claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
     duration_window_model_nodes, duration_window_units, fsl_population, interval_key,
@@ -811,11 +814,7 @@ pub use temporal_clause::{
     PackageClauseForm, PackageClauseRefusal, PackageFairnessMember, PackageFormulaNode,
     PackagePropertyRefusal,
 };
-pub use package_terms::{
-    package_aggregate, package_atom_slot, package_clause_operation, package_clock_collection_shape,
-    package_copy_generator, package_copy_group, package_duration_window, package_fraction_measure,
-    package_predicate_node, package_probabilistic_predicate, package_protocol_fairness,
-};
+pub(crate) use timed_model::guard_covered;
 pub use timed_model::{
     invariant_site, package_alternative, package_constraint, package_guard, package_invariant,
     package_part, package_predicate, package_reset, package_resets, timed_by, written_of_pre_state,
@@ -824,7 +823,6 @@ pub use timed_model::{
     PartNodes, PredicateEntry, ResetEntry, ResetNodes, ResetTargetNodes, ResetsEntry,
     TimedClauseNodes, TimedModelDraft, TimedSite,
 };
-pub(crate) use timed_model::guard_covered;
 
 /// Every checked function with its signature, index-aligned by construction:
 /// [`Self::new`] is the only way in, and it splits one list of
@@ -1444,8 +1442,7 @@ pub struct SourceCheckedGraph {
     population_bounds: Vec<CheckedPopulationBound>,
     /// FR-304: every admitted population's declaration key, with its
     /// population domain.
-    population_keys:
-        BTreeMap<filament_checked::key::DeclarationKey, PopulationDomain>,
+    population_keys: BTreeMap<filament_checked::key::DeclarationKey, PopulationDomain>,
     /// FR-304: the key of every declaration of every admitted domain
     /// package, of any kind, so a binding keyed by a declaration of the wrong
     /// kind refuses as malformed rather than missing.
@@ -2535,15 +2532,23 @@ impl PackageDeclarations {
             policy,
         };
         let admitted = retaining::admission::admit(self, &run)?;
-        let (mut environment, spans, function_inputs, remaining) =
+        let (mut environment, mut spans, function_inputs, clause_inputs, remaining) =
             retaining::environment::build(admitted, &run)?;
-        let (functions, budget) =
+        let (functions, mut budget) =
             retaining::functions::check(function_inputs, &remaining, &mut environment, &run)?;
+        let (clauses, refusals) = retaining::clauses::check(
+            clause_inputs,
+            &remaining,
+            &environment,
+            &functions,
+            &mut spans,
+            &mut budget,
+            &run,
+        )?;
         let mut cx = Cx::new(remaining, run, protocol_check_refusals);
         cx.take_environment(environment, spans);
         cx.take_functions(functions, budget);
-        retaining::stage_state_clauses_and_contracts(&mut cx)?;
-        retaining::stage_timed_models(&mut cx)?;
+        cx.take_clauses(clauses, refusals);
         retaining::stage_refinements_and_protocols(&mut cx)?;
         retaining::stage_temporal_and_claims(&mut cx)?;
         retaining::stage_lowering_inputs(&mut cx)?;
@@ -2966,8 +2971,7 @@ fn model_non_owner_tables(
 fn model_population_tables(
     models: &[AdmittedModel],
 ) -> PackageTable<BTreeMap<Identifier, PopulationDomain>> {
-    let mut table: PackageTable<BTreeMap<Identifier, PopulationDomain>> =
-        PackageTable::default();
+    let mut table: PackageTable<BTreeMap<Identifier, PopulationDomain>> = PackageTable::default();
     for model in models {
         let Some(alias) = model.alias() else {
             continue;
@@ -3344,9 +3348,7 @@ impl SourceCheckedGraph {
 
     /// FR-496: the complete selected-document operation effect carrier,
     /// absent when no rows exist or a complete projection could not be formed.
-    pub fn operation_effects(
-        &self,
-    ) -> Option<&[OperationFrameFact]> {
+    pub fn operation_effects(&self) -> Option<&[OperationFrameFact]> {
         self.operation_effects.as_deref()
     }
 

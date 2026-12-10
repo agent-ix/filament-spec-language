@@ -5,11 +5,11 @@
 //! statements on them as locals, and puts back the ones a later stage reads.
 
 use super::super::*;
+use super::clauses::Clauses;
 use super::environment::{Declarations, Environment, ModelRoots, ModelTables, Remaining, Spans};
 use super::functions::Functions;
 use super::{Budget, CheckRun, ProtocolRefusals};
 use crate::check::abstraction::ModelNames;
-use crate::check::timed_model::TimedDrafts;
 use crate::library::extension::HeldExtensions;
 use crate::model::accounting::NormalizationMeter;
 use crate::model::domain_package::DomainPackage;
@@ -107,7 +107,6 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) self_hyper_clauses: Late<Vec<HyperDeclaration>>,
     pub(in crate::check) self_native_names: Late<BTreeSet<String>>,
     pub(in crate::check) self_nominal_spans: Late<BTreeMap<NodeKey, Span>>,
-    pub(in crate::check) self_operation_clauses: Late<Vec<OperationClauseDeclaration>>,
     pub(in crate::check) self_probabilistic: Late<Vec<ProbabilisticDeclaration>>,
     pub(in crate::check) self_profile_selections: Late<Vec<AuthoredProfileSelection>>,
     pub(in crate::check) self_protocol_attempts: Late<Vec<Vec<AttemptDeclaration>>>,
@@ -119,7 +118,6 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) self_selected_views: Late<BTreeMap<String, EffectiveView>>,
     pub(in crate::check) self_source_owners: Late<BTreeMap<String, RawSourceRef>>,
     pub(in crate::check) self_sources: Late<Vec<RawSourceRef>>,
-    pub(in crate::check) self_state_clauses: Late<Vec<StateClauseDeclaration>>,
     pub(in crate::check) self_state_graph_claims: Late<Vec<StateGraphDeclaration>>,
     pub(in crate::check) self_synthesis_forms: Late<Vec<SynthesisForm>>,
     pub(in crate::check) self_task_set_forms: Late<Vec<TaskSetDeclaration>>,
@@ -127,12 +125,10 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) self_temporal_selections: Late<Vec<TemporalSelection>>,
     pub(in crate::check) self_terminals: Late<Vec<TerminalClauseDeclaration>>,
     pub(in crate::check) self_time_sources: Late<Vec<ModelTimeSource>>,
-    pub(in crate::check) self_type_invariants: Late<Vec<TypeInvariantDeclaration>>,
     pub(in crate::check) self_unit_alias_names: Late<BTreeSet<String>>,
     pub(in crate::check) self_units: Late<UnitGraph>,
     pub(in crate::check) self_verification_plans: Late<Vec<VerificationPlanForm>>,
     pub(in crate::check) task_sets_admitted: Late<bool>,
-    pub(in crate::check) timed_drafts: Late<TimedDrafts>,
     pub(in crate::check) unit_refusals: Late<Vec<SemanticCheckRefusal>>,
     pub(in crate::check) checked_syntheses: Late<Vec<CheckedSynthesis>>,
     pub(in crate::check) clause_declaration_spans:
@@ -335,7 +331,6 @@ impl<'a> Cx<'a> {
         } = run;
         let Remaining {
             declarations,
-            timed_drafts,
             regions,
             checked_task_sets,
             task_sets_admitted,
@@ -360,7 +355,6 @@ impl<'a> Cx<'a> {
             hyper_clauses: self_hyper_clauses,
             native_names: self_native_names,
             nominal_spans: self_nominal_spans,
-            operation_clauses: self_operation_clauses,
             probabilistic: self_probabilistic,
             profile_selections: self_profile_selections,
             protocol_attempts: self_protocol_attempts,
@@ -372,7 +366,6 @@ impl<'a> Cx<'a> {
             selected_views: self_selected_views,
             source_owners: self_source_owners,
             sources: self_sources,
-            state_clauses: self_state_clauses,
             state_graph_claims: self_state_graph_claims,
             synthesis_forms: self_synthesis_forms,
             task_set_forms: self_task_set_forms,
@@ -380,7 +373,6 @@ impl<'a> Cx<'a> {
             temporal_selections: self_temporal_selections,
             terminals: self_terminals,
             time_sources: self_time_sources,
-            type_invariants: self_type_invariants,
             unit_alias_names: self_unit_alias_names,
             units: self_units,
             verification_plans: self_verification_plans,
@@ -410,7 +402,6 @@ impl<'a> Cx<'a> {
             self_hyper_clauses: Late::new(self_hyper_clauses),
             self_native_names: Late::new(self_native_names),
             self_nominal_spans: Late::new(self_nominal_spans),
-            self_operation_clauses: Late::new(self_operation_clauses),
             self_probabilistic: Late::new(self_probabilistic),
             self_profile_selections: Late::new(self_profile_selections),
             self_protocol_attempts: Late::new(self_protocol_attempts),
@@ -422,7 +413,6 @@ impl<'a> Cx<'a> {
             self_selected_views: Late::new(self_selected_views),
             self_source_owners: Late::new(self_source_owners),
             self_sources: Late::new(self_sources),
-            self_state_clauses: Late::new(self_state_clauses),
             self_state_graph_claims: Late::new(self_state_graph_claims),
             self_synthesis_forms: Late::new(self_synthesis_forms),
             self_task_set_forms: Late::new(self_task_set_forms),
@@ -430,17 +420,14 @@ impl<'a> Cx<'a> {
             self_temporal_selections: Late::new(self_temporal_selections),
             self_terminals: Late::new(self_terminals),
             self_time_sources: Late::new(self_time_sources),
-            self_type_invariants: Late::new(self_type_invariants),
             self_unit_alias_names: Late::new(self_unit_alias_names),
             self_units: Late::new(self_units),
             self_verification_plans: Late::new(self_verification_plans),
-            timed_drafts: Late::new(timed_drafts),
             regions: Late::new(regions),
             checked_task_sets: Late::new(checked_task_sets),
             task_sets_admitted: Late::new(task_sets_admitted),
-            // Admission ends the check on any refusal, so both lists start
+            // Admission ends the check on any refusal, so the list starts
             // empty.
-            refusals: Late::new(Vec::new()),
             unit_refusals: Late::new(Vec::new()),
             ..Self::default()
         }
@@ -588,5 +575,35 @@ impl<'a> Cx<'a> {
         self.contract_diagnostics = Late::new(contract_diagnostics);
         self.contract_scopes = Late::new(contract_scopes);
         self.nodes_used = Late::new(nodes_used);
+    }
+
+    /// Move the Clauses stage's output into the fields the later stages read,
+    /// with the refusals the check goes on with.
+    pub(in crate::check) fn take_clauses(
+        &mut self,
+        clauses: Clauses,
+        refusals: Vec<SemanticCheckRefusal>,
+    ) {
+        let Clauses {
+            typed_clauses,
+            state_clause_forms,
+            state_clause_names,
+            operation_clauses,
+            type_invariants,
+            type_invariant_carried,
+            terminals,
+            precondition_reads,
+            timed_models,
+        } = clauses;
+        self.typed_clauses = Late::new(typed_clauses);
+        self.state_clause_forms = Late::new(state_clause_forms);
+        self.state_clause_names = Late::new(state_clause_names);
+        self.operation_clauses = Late::new(operation_clauses);
+        self.type_invariants = Late::new(type_invariants);
+        self.type_invariant_carried = Late::new(type_invariant_carried);
+        self.terminals = Late::new(terminals);
+        self.precondition_reads = Late::new(precondition_reads);
+        self.timed_models = Late::new(timed_models);
+        self.refusals = Late::new(refusals);
     }
 }
