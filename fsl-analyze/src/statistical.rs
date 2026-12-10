@@ -1049,28 +1049,40 @@ impl Plan<'_> {
                             }
                             Err(_) => None,
                         };
+                        // Preserve a completed result in the ordered prefix
+                        // before honoring cancellation; limits still stop it.
                         if let Some(sample_steps) = sample_steps {
-                            if let Err(stop) =
-                                budget.admit_size(Setting::StatisticalMaxSampleSteps, sample_steps)
-                            {
-                                let limit = StatisticalLimit::MaxSampleSteps {
-                                    value: self.request.timed_sampling.max_sample_steps,
-                                };
-                                match self.budget_stop(stop, limit) {
+                            match budget.admit_size(
+                                Setting::StatisticalMaxSampleSteps,
+                                sample_steps,
+                            ) {
+                                Err(BudgetStop::Cancelled(_)) => {}
+                                Err(stop) => {
+                                    let limit = StatisticalLimit::MaxSampleSteps {
+                                        value: self.request.timed_sampling.max_sample_steps,
+                                    };
+                                    match self.budget_stop(stop, limit) {
+                                        Ok(stopped) => end = Some(stopped),
+                                        Err(error) => failure = Some(error),
+                                    }
+                                    return false;
+                                }
+                                Ok(()) => {}
+                            }
+                        }
+                        match budget.admit_size(
+                            Setting::StatisticalMaxDraws,
+                            tally.draws.saturating_add(1),
+                        ) {
+                            Err(BudgetStop::Cancelled(_)) => {}
+                            Err(stop) => {
+                                match self.budget_stop(stop, StatisticalLimit::MaxDraws) {
                                     Ok(stopped) => end = Some(stopped),
                                     Err(error) => failure = Some(error),
                                 }
                                 return false;
                             }
-                        }
-                        if let Err(stop) = budget
-                            .admit_size(Setting::StatisticalMaxDraws, tally.draws.saturating_add(1))
-                        {
-                            match self.budget_stop(stop, StatisticalLimit::MaxDraws) {
-                                Ok(stopped) => end = Some(stopped),
-                                Err(error) => failure = Some(error),
-                            }
-                            return false;
+                            Ok(()) => {}
                         }
                         tally.draws += 1;
                         let counted_before = tally.counted;
