@@ -15,8 +15,9 @@ use fsl_analyze::analyze::{GraphUnavailable, SourceProvision};
 use fsl_analyze::plan::{execute_plan, plan_consumers, PlanInputs, PlanRefusal};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::Code;
+use fsl_package::emit_verification_plans;
 use fsl_package::verification_plan::{
-    emit_verification_plans, write_verification_plan, VerificationPlan, VerificationPlanRefusal,
+    write_verification_plan, VerificationPlan, VerificationPlanRefusal,
 };
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;

@@ -50,6 +50,7 @@ mod inventory;
 mod selection;
 mod tree;
 
+use fsl_package::NativeJoinDenial as _;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;

@@ -26,6 +26,13 @@ use crate::checked_v2::AdmittedPackageRead;
 #[cfg(feature = "std")]
 use crate::reader_protocol_projection::{ReaderProtocolSlots, ReaderSlot};
 
+impl CheckedPackage {
+    /// The in-process evaluation view tied to this linked package.
+    pub fn evaluation_view(&self) -> AdmittedEvaluationView<'_> {
+        AdmittedEvaluationView::in_process(self)
+    }
+}
+
 /// An S4 view tied to one successfully linked in-process package.
 pub struct AdmittedEvaluationView<'package> {
     package: &'package CheckedPackage,

@@ -17,7 +17,8 @@ use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_semantics::value::{DefinitionRole, ModelRole, TemporalRole};
 use ix_trace_rs::implements;
 
-use crate::checked_v2::{ImportViewRefusal, V2ReadLimits, V2ReadRefusal};
+use crate::base::V2ReadLimits;
+use crate::checked_v2::{ImportViewRefusal, V2ReadRefusal};
 
 /// A package the strict reader refused.
 #[derive(Clone, Debug, Eq, PartialEq)]

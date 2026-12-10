@@ -935,8 +935,8 @@ pub struct ReadIdentityRows {
     source_unions: Vec<SelectedSourceUnionRow>,
     source_enums: Vec<filament_contract_model::SelectedSourceEnumRow>,
     source_objects: Vec<SelectedSourceObjectRow>,
-    source_object_member_facts: Vec<Vec<crate::emit::SourceObjectMemberFacts>>,
-    source_object_operations: Vec<Vec<crate::emit::SourceObjectOperationFacts>>,
+    source_object_member_facts: Vec<Vec<crate::SourceObjectMemberFacts>>,
+    source_object_operations: Vec<Vec<crate::SourceObjectOperationFacts>>,
     source_operations: Vec<SelectedSourceOperationRow>,
     model_enum_declarations: Vec<filament_contract_model::SelectedModelEnumDeclarationRow>,
     model_enum_members: Vec<filament_contract_model::SelectedModelEnumMemberRow>,
@@ -1201,8 +1201,8 @@ struct SourceOperationJson {
 impl SourceObjectJson {
     fn of(
         row: &SelectedSourceObjectRow,
-        member_facts: &[crate::emit::SourceObjectMemberFacts],
-        operations: &[crate::emit::SourceObjectOperationFacts],
+        member_facts: &[crate::SourceObjectMemberFacts],
+        operations: &[crate::SourceObjectOperationFacts],
     ) -> Result<Self, IdentityFileRefusal> {
         let malformed = || IdentityFileRefusal::Malformed {
             member: IdentityMember::SourceObjects,
@@ -1293,8 +1293,8 @@ impl SourceObjectJson {
     ) -> Result<
         (
             SelectedSourceObjectRow,
-            Vec<crate::emit::SourceObjectMemberFacts>,
-            Vec<crate::emit::SourceObjectOperationFacts>,
+            Vec<crate::SourceObjectMemberFacts>,
+            Vec<crate::SourceObjectOperationFacts>,
         ),
         IdentityFileRefusal,
     > {
@@ -1337,7 +1337,7 @@ impl SourceObjectJson {
                     _ => return Err(malformed()),
                 };
             members.push(entry);
-            facts.push(crate::emit::SourceObjectMemberFacts {
+            facts.push(crate::SourceObjectMemberFacts {
                 original_member_identity: member.original_member_identity.into(),
                 admitted_name: member.admitted_name.into(),
                 presence,
@@ -1388,7 +1388,7 @@ impl SourceObjectJson {
             facts,
             self.operations
                 .into_iter()
-                .map(|operation| crate::emit::SourceObjectOperationFacts {
+                .map(|operation| crate::SourceObjectOperationFacts {
                     identity: operation.identity.into(),
                     query: operation.query,
                 })

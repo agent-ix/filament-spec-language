@@ -14,7 +14,7 @@ use std::process::Command;
 use ix_trace_rs::trace;
 
 /// The criteria FR-513-AC-15 retains.
-const RETAINED: [&str; 9] = [
+const RETAINED: [&str; 8] = [
     "FR-050-AC-2",
     "FR-050-AC-3",
     "FR-054-AC-1",
@@ -23,7 +23,6 @@ const RETAINED: [&str; 9] = [
     "FR-054-AC-4",
     "FR-049-AC-2",
     "FR-049-AC-5",
-    "FR-513-AC-17",
 ];
 
 /// The binders `quire matrix` computes for each criterion of the repository.

@@ -57,9 +57,15 @@ mod analysis_emission;
 #[cfg(feature = "std")]
 mod analysis_view;
 #[cfg(feature = "std")]
-pub use analysis_emission::{
-    AnalysisEmission, EmissionGraph, EmissionIdentity, EmissionIdentityKind,
-};
+pub use analysis_emission::{AnalysisEmission, EmissionGraph};
+#[cfg(feature = "std")]
+mod base;
+#[cfg(feature = "std")]
+pub use base::emission_identity::{EmissionIdentity, EmissionIdentityKind};
+#[cfg(feature = "std")]
+pub use base::read_limits::{NativeJoinLimits, V2ReadLimits};
+#[cfg(feature = "std")]
+pub use base::source_object::{SourceObjectMemberFacts, SourceObjectOperationFacts};
 #[cfg(feature = "std")]
 mod composition_context;
 #[cfg(feature = "std")]
@@ -161,10 +167,6 @@ pub use source_model_read::{SourceModel, SourceModelFault, UnreadSourceParameter
 pub mod number;
 #[cfg(feature = "std")]
 mod protocol_activation;
-pub mod protocol_artifact_v1;
-#[cfg(feature = "std")]
-pub mod protocol_artifact_v2;
-#[cfg(feature = "std")]
 mod protocol_occurrence;
 #[cfg(feature = "std")]
 mod protocol_occurrence_key;
@@ -218,11 +220,11 @@ pub use checked_v2::{
     CheckedTimeSource, CheckedTimeSourceKind, ClauseRoot, ClauseRootUnresolved, ClockComparison,
     ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, EvaluationWitnessSupplier,
     EvaluationWitnesses, HybridRead, HybridReadError, HyperRoot, HyperRootUnresolved,
-    ImportViewRefusal, NativeJoinLimits, PackageTerminal, PackageTerminalDeclaration,
-    ReadHybridClaim, ReadHybridModel, ReadTerminal, ReadTerminalDeclaration, ResolvedClockPathStep,
+    ImportViewRefusal, PackageTerminal, PackageTerminalDeclaration, ReadHybridClaim,
+    ReadHybridModel, ReadTerminal, ReadTerminalDeclaration, ResolvedClockPathStep,
     SchedulabilityRoot, SourceMapDefect, SourceRead, SourceWitnessSupplier, StateGraphKind,
     StateGraphRoot, TerminalResolveRefusal, TimeInvariantNode, TimedLiteralTypes, TimedModelError,
-    TimedModelNodes, TimedNodeMetadata, UnsupportedWire, UrgencyNode, V2ReadLimits, V2ReadRefusal,
+    TimedModelNodes, TimedNodeMetadata, UnsupportedWire, UrgencyNode, V2ReadRefusal,
     WitnessSupplyFailure,
 };
 #[cfg(feature = "std")]
@@ -238,9 +240,8 @@ pub use emit::{
     EmitPurpose, EmitRefusal, EmitRequest, Linked, MonitorPlanWire, OmissionCause, OmittedNode,
     Package, ProtocolEmission, ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolResults,
     RegionResolver, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
-    SelectedSourceRecordRow, SourceEmissionOperation, SourceObjectMemberFacts,
-    SourceObjectOperationFacts, TemporalBindingRows, TemporalClauseRef, TemporalClockSelection,
-    TemporalRows, TimedOrderFault, UseEmissionBudget,
+    SelectedSourceRecordRow, SourceEmissionOperation, TemporalBindingRows, TemporalClauseRef,
+    TemporalClockSelection, TemporalRows, TimedOrderFault, UseEmissionBudget,
 };
 #[cfg(feature = "std")]
 pub use equality_file::{
@@ -286,12 +287,14 @@ pub use reader_protocol_projection::{
     ViewLocus,
 };
 #[cfg(feature = "std")]
+pub use verification_plan::emit::{clock_claim_unnamed, emit_verification_plans};
+#[cfg(feature = "std")]
 pub use verification_plan::{
-    clock_claim_unnamed, emit_verification_plans, read_verification_plan, VerificationPlan,
-    VerificationPlanClaim, VerificationPlanDeclarationKey, VerificationPlanEdge,
-    VerificationPlanIdentity, VerificationPlanMethod, VerificationPlanNode,
-    VerificationPlanNodeIdentity, VerificationPlanPathSegment, VerificationPlanRefusal,
-    VerificationPlanSource, VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
+    read_verification_plan, VerificationPlan, VerificationPlanClaim,
+    VerificationPlanDeclarationKey, VerificationPlanEdge, VerificationPlanIdentity,
+    VerificationPlanMethod, VerificationPlanNode, VerificationPlanNodeIdentity,
+    VerificationPlanPathSegment, VerificationPlanRefusal, VerificationPlanSource,
+    VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
 };
 
 #[cfg(feature = "std")]
@@ -740,4 +743,4 @@ pub use package_admission_test_api::{
 #[cfg(feature = "std")]
 mod native_join_failure;
 #[cfg(feature = "std")]
-pub use native_join_failure::{DependencyJoinRefusal, NativeJoinFailure};
+pub use native_join_failure::{DependencyJoinRefusal, NativeJoinDenial, NativeJoinFailure};

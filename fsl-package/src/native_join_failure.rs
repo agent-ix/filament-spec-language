@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original owner refusals from the shared native admission pass.
 
+use crate::NativeJoinLimits;
 use fsl_foundation::Code;
 use ix_trace_rs::implements;
 
@@ -83,7 +84,7 @@ impl NativeJoinFailure {
         if matches!(self, Self::Limit(_) | Self::PopulationCatalog { .. }) {
             return self;
         }
-        match crate::NativeJoinLimits::from_budget(budget).refusal(self.clone(), budget) {
+        match NativeJoinLimits::from_budget(budget).refusal(self.clone(), budget) {
             Some(error) => Self::Limit(Box::new(error)),
             None => self,
         }
@@ -156,5 +157,54 @@ impl From<crate::SourceEnumCatalogError> for NativeJoinFailure {
             crate::SourceEnumCatalogError::Native(error) => Self::Rows(error),
             other => Self::SourceEnum(other),
         }
+    }
+}
+
+/// The reader's mapping of a native join failure onto the stage limit of the
+/// pass's [`NativeJoinLimits`] record.
+pub trait NativeJoinDenial {
+    /// Map an exhausted native join using this pass's original ceilings and
+    /// the budget's first unpaid charge. A bound retained by the owner refusal
+    /// remains authoritative.
+    /// Returns `None` for a non-budget error or a budget without a recorded
+    /// unpaid charge. `native` and `budget` must come from the same pass.
+    fn refusal(
+        self,
+        native: impl Into<NativeJoinFailure>,
+        budget: &filament_contract_model::NativeJoinBudget,
+    ) -> Option<crate::NativeJoinLimitError>;
+}
+
+impl NativeJoinDenial for NativeJoinLimits {
+    fn refusal(
+        self,
+        native: impl Into<NativeJoinFailure>,
+        budget: &filament_contract_model::NativeJoinBudget,
+    ) -> Option<crate::NativeJoinLimitError> {
+        let native = native.into();
+        let setting = native.setting()?;
+        let unpaid = budget.first_unpaid()?;
+        let (bound, consumed) = match unpaid.kind {
+            filament_contract_model::NativeJoinChargeKind::Work => {
+                (self.work, budget.consumed().work)
+            }
+            filament_contract_model::NativeJoinChargeKind::Storage => {
+                (self.storage, budget.consumed().storage)
+            }
+        };
+        let bound = match native.native() {
+            crate::NativeJoinFailure::Projection(error) => error.configured_bound.unwrap_or(bound),
+            crate::NativeJoinFailure::Rows(error) => error.configured_bound().unwrap_or(bound),
+            crate::NativeJoinFailure::Equality(_)
+            | crate::NativeJoinFailure::Limit(_)
+            | crate::NativeJoinFailure::SourceEnum(_)
+            | crate::NativeJoinFailure::UnitDefinitions { .. }
+            | crate::NativeJoinFailure::PopulationCatalog { .. } => bound,
+        };
+        let actual = u128::from(consumed).saturating_add(unpaid.amount);
+        Some(crate::NativeJoinLimitError {
+            native,
+            limit: fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, actual),
+        })
     }
 }

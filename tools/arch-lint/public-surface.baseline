@@ -27993,11 +27993,8 @@ baseline	fsl-package	enum	number::ProtocolNumber
 origin	fsl-package	enum	obligation_identity::ObligationIdentityCodecErrorCode
 baseline	fsl-package	enum	obligation_identity::ObligationIdentityCodecErrorCode
 origin	fsl-package	enum	protocol_artifact_v1::ArtifactKind
-baseline	fsl-package	enum	protocol_artifact_v1::ArtifactKind
 origin	fsl-package	enum	protocol_artifact_v1::BindingKind
-baseline	fsl-package	enum	protocol_artifact_v1::BindingKind
 origin	fsl-package	enum	protocol_artifact_v2::RefusalCode
-baseline	fsl-package	enum	protocol_artifact_v2::RefusalCode
 origin	fsl-package	enum	protocol_occurrence::ControlOperator
 baseline	fsl-package	enum	protocol_occurrence::ControlOperator
 origin	fsl-package	enum	protocol_occurrence::ControlOwner
@@ -28073,21 +28070,21 @@ baseline	fsl-package	field	checked::Import::package
 origin	fsl-package	field	checked_v2::EvaluationWitnesses::identities
 baseline	fsl-package	field	checked_v2::EvaluationWitnesses::identities
 origin	fsl-package	field	checked_v2::NativeJoinLimits::storage
-baseline	fsl-package	field	checked_v2::NativeJoinLimits::storage
+baseline	fsl-package	field	base::read_limits::NativeJoinLimits::storage	replaces	fsl-package	field	checked_v2::NativeJoinLimits::storage
 origin	fsl-package	field	checked_v2::NativeJoinLimits::work
-baseline	fsl-package	field	checked_v2::NativeJoinLimits::work
+baseline	fsl-package	field	base::read_limits::NativeJoinLimits::work	replaces	fsl-package	field	checked_v2::NativeJoinLimits::work
 origin	fsl-package	field	checked_v2::UnsupportedWire::actual
 baseline	fsl-package	field	checked_v2::UnsupportedWire::actual
 origin	fsl-package	field	checked_v2::V2ReadLimits::artifact_bytes
-baseline	fsl-package	field	checked_v2::V2ReadLimits::artifact_bytes
+baseline	fsl-package	field	base::read_limits::V2ReadLimits::artifact_bytes	replaces	fsl-package	field	checked_v2::V2ReadLimits::artifact_bytes
 origin	fsl-package	field	checked_v2::V2ReadLimits::diagnostics
-baseline	fsl-package	field	checked_v2::V2ReadLimits::diagnostics
+baseline	fsl-package	field	base::read_limits::V2ReadLimits::diagnostics	replaces	fsl-package	field	checked_v2::V2ReadLimits::diagnostics
 origin	fsl-package	field	checked_v2::V2ReadLimits::edges
-baseline	fsl-package	field	checked_v2::V2ReadLimits::edges
+baseline	fsl-package	field	base::read_limits::V2ReadLimits::edges	replaces	fsl-package	field	checked_v2::V2ReadLimits::edges
 origin	fsl-package	field	checked_v2::V2ReadLimits::nodes
-baseline	fsl-package	field	checked_v2::V2ReadLimits::nodes
+baseline	fsl-package	field	base::read_limits::V2ReadLimits::nodes	replaces	fsl-package	field	checked_v2::V2ReadLimits::nodes
 origin	fsl-package	field	checked_v2::V2ReadLimits::occurrences
-baseline	fsl-package	field	checked_v2::V2ReadLimits::occurrences
+baseline	fsl-package	field	base::read_limits::V2ReadLimits::occurrences	replaces	fsl-package	field	checked_v2::V2ReadLimits::occurrences
 origin	fsl-package	field	checked_v2::clause_root::ClauseRootUnresolved::root
 baseline	fsl-package	field	checked_v2::clause_root::ClauseRootUnresolved::root
 origin	fsl-package	field	checked_v2::hybrid::HybridRead::claims
@@ -28363,17 +28360,17 @@ baseline	fsl-package	field	emit::SelectedSourceRecordRow::source_identity
 origin	fsl-package	field	emit::SelectedSourceRecordRow::structural_node
 baseline	fsl-package	field	emit::SelectedSourceRecordRow::structural_node
 origin	fsl-package	field	emit::SourceObjectMemberFacts::admitted_name
-baseline	fsl-package	field	emit::SourceObjectMemberFacts::admitted_name
+baseline	fsl-package	field	base::source_object::SourceObjectMemberFacts::admitted_name	replaces	fsl-package	field	emit::SourceObjectMemberFacts::admitted_name
 origin	fsl-package	field	emit::SourceObjectMemberFacts::original_member_identity
-baseline	fsl-package	field	emit::SourceObjectMemberFacts::original_member_identity
+baseline	fsl-package	field	base::source_object::SourceObjectMemberFacts::original_member_identity	replaces	fsl-package	field	emit::SourceObjectMemberFacts::original_member_identity
 origin	fsl-package	field	emit::SourceObjectMemberFacts::presence
-baseline	fsl-package	field	emit::SourceObjectMemberFacts::presence
+baseline	fsl-package	field	base::source_object::SourceObjectMemberFacts::presence	replaces	fsl-package	field	emit::SourceObjectMemberFacts::presence
 origin	fsl-package	field	emit::SourceObjectMemberFacts::value_type
-baseline	fsl-package	field	emit::SourceObjectMemberFacts::value_type
+baseline	fsl-package	field	base::source_object::SourceObjectMemberFacts::value_type	replaces	fsl-package	field	emit::SourceObjectMemberFacts::value_type
 origin	fsl-package	field	emit::SourceObjectOperationFacts::identity
-baseline	fsl-package	field	emit::SourceObjectOperationFacts::identity
+baseline	fsl-package	field	base::source_object::SourceObjectOperationFacts::identity	replaces	fsl-package	field	emit::SourceObjectOperationFacts::identity
 origin	fsl-package	field	emit::SourceObjectOperationFacts::query
-baseline	fsl-package	field	emit::SourceObjectOperationFacts::query
+baseline	fsl-package	field	base::source_object::SourceObjectOperationFacts::query	replaces	fsl-package	field	emit::SourceObjectOperationFacts::query
 origin	fsl-package	field	emit::TemporalClauseRef::clause
 baseline	fsl-package	field	emit::TemporalClauseRef::clause
 origin	fsl-package	field	emit::TemporalClauseRef::declaration
@@ -28855,7 +28852,7 @@ baseline	fsl-package	method	analysis_emission::EmissionGraph::into_parts
 origin	fsl-package	method	analysis_emission::EmissionGraph::unavailable
 baseline	fsl-package	method	analysis_emission::EmissionGraph::unavailable
 origin	fsl-package	method	analysis_emission::EmissionIdentity::over
-baseline	fsl-package	method	analysis_emission::EmissionIdentity::over
+baseline	fsl-package	method	base::emission_identity::EmissionIdentity::over	replaces	fsl-package	method	analysis_emission::EmissionIdentity::over
 origin	fsl-package	method	bare::BareCallRequirement::item
 baseline	fsl-package	method	bare::BareCallRequirement::item
 origin	fsl-package	method	bare::BareCallRequirement::occurrence
@@ -29171,7 +29168,7 @@ baseline	fsl-package	method	checked::CheckedPackage::direct_dependency_selection
 origin	fsl-package	method	checked::CheckedPackage::emitted_package_name
 baseline	fsl-package	method	checked::CheckedPackage::emitted_package_name
 origin	fsl-package	method	checked::CheckedPackage::evaluation_view
-baseline	fsl-package	method	checked::CheckedPackage::evaluation_view
+baseline	fsl-package	method	evaluation_view::CheckedPackage::evaluation_view	replaces	fsl-package	method	checked::CheckedPackage::evaluation_view
 origin	fsl-package	method	checked::CheckedPackage::has_original_source_operation
 baseline	fsl-package	method	checked::CheckedPackage::has_original_source_operation
 origin	fsl-package	method	checked::CheckedPackage::link_prepared
@@ -29217,25 +29214,25 @@ baseline	fsl-package	method	checked_v2::AdmittedPackages::shared_package
 origin	fsl-package	method	checked_v2::ImportViewRefusal::code
 baseline	fsl-package	method	checked_v2::ImportViewRefusal::code
 origin	fsl-package	method	checked_v2::NativeJoinLimits::budget
-baseline	fsl-package	method	checked_v2::NativeJoinLimits::budget
+baseline	fsl-package	method	base::read_limits::NativeJoinLimits::budget	replaces	fsl-package	method	checked_v2::NativeJoinLimits::budget
 origin	fsl-package	method	checked_v2::SourceRead::admitted
 baseline	fsl-package	method	checked_v2::SourceRead::admitted
 origin	fsl-package	method	checked_v2::SourceRead::admitted_for
 baseline	fsl-package	method	checked_v2::SourceRead::admitted_for
 origin	fsl-package	method	checked_v2::V2ReadLimits::for_ir
-baseline	fsl-package	method	checked_v2::V2ReadLimits::for_ir
+baseline	fsl-package	method	base::read_limits::V2ReadLimits::for_ir	replaces	fsl-package	method	checked_v2::V2ReadLimits::for_ir
 origin	fsl-package	method	checked_v2::V2ReadLimits::with_diagnostics
-baseline	fsl-package	method	checked_v2::V2ReadLimits::with_diagnostics
+baseline	fsl-package	method	base::read_limits::V2ReadLimits::with_diagnostics	replaces	fsl-package	method	checked_v2::V2ReadLimits::with_diagnostics
 origin	fsl-package	method	checked_v2::V2ReadLimits::with_edges
-baseline	fsl-package	method	checked_v2::V2ReadLimits::with_edges
+baseline	fsl-package	method	base::read_limits::V2ReadLimits::with_edges	replaces	fsl-package	method	checked_v2::V2ReadLimits::with_edges
 origin	fsl-package	method	checked_v2::V2ReadLimits::with_nodes
-baseline	fsl-package	method	checked_v2::V2ReadLimits::with_nodes
+baseline	fsl-package	method	base::read_limits::V2ReadLimits::with_nodes	replaces	fsl-package	method	checked_v2::V2ReadLimits::with_nodes
 origin	fsl-package	method	checked_v2::V2ReadLimits::with_occurrences
-baseline	fsl-package	method	checked_v2::V2ReadLimits::with_occurrences
+baseline	fsl-package	method	base::read_limits::V2ReadLimits::with_occurrences	replaces	fsl-package	method	checked_v2::V2ReadLimits::with_occurrences
 origin	fsl-package	method	checked_v2::V2ReadLimits::with_read_storage_bytes
-baseline	fsl-package	method	checked_v2::V2ReadLimits::with_read_storage_bytes
+baseline	fsl-package	method	base::read_limits::V2ReadLimits::with_read_storage_bytes	replaces	fsl-package	method	checked_v2::V2ReadLimits::with_read_storage_bytes
 origin	fsl-package	method	checked_v2::V2ReadLimits::with_storage
-baseline	fsl-package	method	checked_v2::V2ReadLimits::with_storage
+baseline	fsl-package	method	base::read_limits::V2ReadLimits::with_storage	replaces	fsl-package	method	checked_v2::V2ReadLimits::with_storage
 origin	fsl-package	method	checked_v2::V2ReadRefusal::code
 baseline	fsl-package	method	checked_v2::V2ReadRefusal::code
 origin	fsl-package	method	checked_v2::V2ReadRefusal::locus
@@ -29779,11 +29776,8 @@ baseline	fsl-package	method	probabilistic_read::BarePackage::probabilistic
 origin	fsl-package	method	protocol_activation::CheckedPackage::protocol_activation_relation
 baseline	fsl-package	method	protocol_activation::CheckedPackage::protocol_activation_relation
 origin	fsl-package	method	protocol_artifact_v1::ArtifactKind::as_str
-baseline	fsl-package	method	protocol_artifact_v1::ArtifactKind::as_str
 origin	fsl-package	method	protocol_artifact_v1::BindingKind::as_str
-baseline	fsl-package	method	protocol_artifact_v1::BindingKind::as_str
 origin	fsl-package	method	protocol_artifact_v2::RefusalCode::as_str
-baseline	fsl-package	method	protocol_artifact_v2::RefusalCode::as_str
 origin	fsl-package	method	protocol_occurrence::CheckedPackage::protocol_occurrence_schemas
 baseline	fsl-package	method	protocol_occurrence::CheckedPackage::protocol_occurrence_schemas
 origin	fsl-package	method	protocol_occurrence::PopulationName::as_str
@@ -29971,9 +29965,7 @@ baseline	fsl-package	method	verification_plan::VerificationPlanNodeIdentity::mat
 origin	fsl-package	module	evaluation_view
 baseline	fsl-package	module	evaluation_view
 origin	fsl-package	module	protocol_artifact_v1
-baseline	fsl-package	module	protocol_artifact_v1
 origin	fsl-package	module	protocol_artifact_v2
-baseline	fsl-package	module	protocol_artifact_v2
 origin	fsl-package	reexport	AbstractionBindingRefusal
 baseline	fsl-package	reexport	AbstractionBindingRefusal
 origin	fsl-package	reexport	AbstractionBindingRefusal::MalformedNode
@@ -30269,7 +30261,6 @@ baseline	fsl-package	reexport	CheckedPackage::direct_dependency_selections
 origin	fsl-package	reexport	CheckedPackage::emitted_package_name
 baseline	fsl-package	reexport	CheckedPackage::emitted_package_name
 origin	fsl-package	reexport	CheckedPackage::evaluation_view
-baseline	fsl-package	reexport	CheckedPackage::evaluation_view
 origin	fsl-package	reexport	CheckedPackage::has_original_source_operation
 baseline	fsl-package	reexport	CheckedPackage::has_original_source_operation
 origin	fsl-package	reexport	CheckedPackage::link_prepared
@@ -31969,7 +31960,6 @@ baseline	fsl-package	reexport	emit::profile_clock_kind
 origin	fsl-package	reexport	emit_timed_models
 baseline	fsl-package	reexport	emit_timed_models
 origin	fsl-package	reexport	emit_verification_plans
-baseline	fsl-package	reexport	emit_verification_plans
 origin	fsl-package	reexport	export_bindings
 baseline	fsl-package	reexport	export_bindings
 origin	fsl-package	reexport	hyper_roots
@@ -32091,9 +32081,9 @@ baseline	fsl-package	struct	emit::SelectedSourceRecordMemberRow
 origin	fsl-package	struct	emit::SelectedSourceRecordRow
 baseline	fsl-package	struct	emit::SelectedSourceRecordRow
 origin	fsl-package	struct	emit::SourceObjectMemberFacts
-baseline	fsl-package	struct	emit::SourceObjectMemberFacts
+baseline	fsl-package	struct	base::source_object::SourceObjectMemberFacts	replaces	fsl-package	struct	emit::SourceObjectMemberFacts
 origin	fsl-package	struct	emit::SourceObjectOperationFacts
-baseline	fsl-package	struct	emit::SourceObjectOperationFacts
+baseline	fsl-package	struct	base::source_object::SourceObjectOperationFacts	replaces	fsl-package	struct	emit::SourceObjectOperationFacts
 origin	fsl-package	struct	emit::TemporalRows
 baseline	fsl-package	struct	emit::TemporalRows
 origin	fsl-package	struct	emit::clock_selection::ClockSelectionDeclaration
@@ -32855,63 +32845,34 @@ baseline	fsl-package	variant	occurrence_source::UseSourceRefusal::Key
 origin	fsl-package	variant	occurrence_source::UseSourceRefusal::SetupAccountingUnavailable
 baseline	fsl-package	variant	occurrence_source::UseSourceRefusal::SetupAccountingUnavailable
 origin	fsl-package	variant	protocol_artifact_v1::ArtifactKind::Population
-baseline	fsl-package	variant	protocol_artifact_v1::ArtifactKind::Population
 origin	fsl-package	variant	protocol_artifact_v1::ArtifactKind::Window
-baseline	fsl-package	variant	protocol_artifact_v1::ArtifactKind::Window
 origin	fsl-package	variant	protocol_artifact_v1::BindingKind::Clock
-baseline	fsl-package	variant	protocol_artifact_v1::BindingKind::Clock
 origin	fsl-package	variant	protocol_artifact_v1::BindingKind::Population
-baseline	fsl-package	variant	protocol_artifact_v1::BindingKind::Population
 origin	fsl-package	variant	protocol_artifact_v1::BindingKind::Window
-baseline	fsl-package	variant	protocol_artifact_v1::BindingKind::Window
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingExpectedDuplicate
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingExpectedDuplicate
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingExpectedForeignOwner
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingExpectedForeignOwner
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingExpectedMissing
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingExpectedMissing
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingExpectedSurplus
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingExpectedSurplus
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingOfferClockName
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingOfferClockName
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingOfferDeclarationIndex
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingOfferDeclarationIndex
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingOfferDefinitionIndex
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingOfferDefinitionIndex
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingOfferDuplicate
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingOfferDuplicate
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingOfferMissing
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingOfferMissing
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingOfferOrder
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingOfferOrder
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingOfferSurplus
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingOfferSurplus
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingProducerDuplicate
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingProducerDuplicate
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingProducerForeignOwner
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingProducerForeignOwner
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingProducerMissing
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingProducerMissing
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingProducerSurplus
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::BindingProducerSurplus
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderArtifactKind
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderArtifactKind
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderArtifactVersion
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderArtifactVersion
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderArtifactWire
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderArtifactWire
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderEncoding
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderEncoding
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderMedia
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderMedia
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderNumeric
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderNumeric
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderPackageType
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderPackageType
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderSchema
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderSchema
 origin	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderWire
-baseline	fsl-package	variant	protocol_artifact_v2::RefusalCode::HeaderWire
 origin	fsl-package	variant	protocol_occurrence::ControlOperator::Attempt
 baseline	fsl-package	variant	protocol_occurrence::ControlOperator::Attempt
 origin	fsl-package	variant	protocol_occurrence::ControlOperator::Await
@@ -74733,4 +74694,4 @@ baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 origin	fsl-string-edge	variant	error::Error::RulesRead
 baseline	fsl-string-edge	variant	error::Error::RulesRead
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x20161099d3d2a786
+# active fingerprint: 0x143ee0a846dbf1ec

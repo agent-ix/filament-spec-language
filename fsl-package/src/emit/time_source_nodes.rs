@@ -325,3 +325,9 @@ fn time_source_root_id(
     .map(|key| node_id(ids, key))
     .map_err(encoding)
 }
+
+impl From<crate::TimedModelError> for super::EmitRefusal {
+    fn from(error: crate::TimedModelError) -> Self {
+        Self::TimedModelWriterInvariant(error.invariant())
+    }
+}
