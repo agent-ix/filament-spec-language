@@ -26,6 +26,17 @@
 pub use crate::proof_result::RecordingObservationStorage;
 pub mod accounting;
 pub mod engine;
+
+/// Why a value-validity evaluation stopped.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Stop {
+    /// A setting's configured bound was exceeded.
+    Limit(fsl_foundation::diagnostic::LimitExceeded),
+    /// A scalar accounting counter was denied.
+    Meter(filament_exact::Incomplete),
+    /// The caller cancelled, or its deadline ended the run.
+    Cancelled(filament_exact::CancelCause),
+}
 use filament_semantic_value::catalog::CatalogCoded;
 mod attempt_outcome;
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;

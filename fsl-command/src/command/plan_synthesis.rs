@@ -643,17 +643,18 @@ fn source_failure(
 #[implements("FR-262-AC-14", "FR-286-AC-43")]
 fn plan_failure(error: PlanSearchError) -> RunCause {
     let error = match error {
-        PlanSearchError::NativeEvaluation(
+        PlanSearchError::NativeEvaluation(outcome) => match *outcome {
             fsl_eval::simulation::model::ClauseOutcome::Allocation {
                 requested,
                 location,
-            },
-        ) => {
-            return RunCause::NativeConstruction {
-                requested,
-                location,
+            } => {
+                return RunCause::NativeConstruction {
+                    requested,
+                    location,
+                }
             }
-        }
+            other => PlanSearchError::NativeEvaluation(Box::new(other)),
+        },
         PlanSearchError::RetainedNativeEvaluation(original)
             if matches!(
                 &*original,
@@ -664,15 +665,14 @@ fn plan_failure(error: PlanSearchError) -> RunCause {
         }
         other => other,
     };
-    if let PlanSearchError::RuleStopped(fsl_analyze::plan_search::RuleStop::NativeConstruction(
-        stop,
-    )) = &error
-    {
-        if let Some(requested) = stop.allocation_requested {
-            return RunCause::NativeConstruction {
-                requested,
-                location: None,
-            };
+    if let PlanSearchError::RuleStopped(stop) = &error {
+        if let fsl_analyze::plan_search::RuleStop::NativeConstruction(stop) = stop.as_ref() {
+            if let Some(requested) = stop.allocation_requested {
+                return RunCause::NativeConstruction {
+                    requested,
+                    location: None,
+                };
+            }
         }
     }
     if let PlanSearchError::Expansion(stop) = &error {
@@ -718,8 +718,7 @@ fn render(
             let operation = rules
                 .operation(step)
                 .ok_or_else(|| method_failure("a reported step has no admitted operation"))?;
-            if operation.name().is_empty()
-                || operation.parameters().len() != step.arguments().len()
+            if operation.name().is_empty() || operation.parameters().len() != step.arguments().len()
             {
                 return Err(method_failure(
                     "a reported step violates its admitted operation signature",
@@ -846,7 +845,7 @@ mod tests {
             requested: usize::MAX,
             location: Some(point.clone()),
         };
-        match plan_failure(PlanSearchError::NativeEvaluation(original)) {
+        match plan_failure(PlanSearchError::NativeEvaluation(Box::new(original))) {
             RunCause::NativeConstruction {
                 requested,
                 location: Some(location),
@@ -859,8 +858,8 @@ mod tests {
         }
         let stop = fsl_eval::simulation::ExpansionStop::allocation(17);
         for original in [
-            PlanSearchError::Expansion(stop),
-            PlanSearchError::RuleStopped(RuleStop::NativeConstruction(stop)),
+            PlanSearchError::Expansion(Box::new(stop)),
+            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeConstruction(Box::new(stop)))),
         ] {
             assert!(matches!(
                 plan_failure(original),
@@ -936,7 +935,7 @@ mod tests {
                 ..
             }
         ));
-        let owned = PlanSearchError::NativeEvaluation(ClauseOutcome::NotBoolean);
+        let owned = PlanSearchError::NativeEvaluation(Box::new(ClauseOutcome::NotBoolean));
         assert!(matches!(
             plan_failure(owned),
             RunCause::SynthesisRequest {
@@ -969,12 +968,12 @@ mod tests {
             } else {
                 let location = ExpressionLocation::at(ExpressionOwner::Expression, &[4, 1]);
                 let original_chain = location.chain_address();
-                let cause = plan_failure(PlanSearchError::NativeEvaluation(
+                let cause = plan_failure(PlanSearchError::NativeEvaluation(Box::new(
                     ClauseOutcome::Allocation {
                         requested: 4096,
                         location: Some(location),
                     },
-                ));
+                )));
                 let RunCause::NativeConstruction {
                     requested: 4096,
                     location: Some(location),

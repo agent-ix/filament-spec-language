@@ -32,6 +32,7 @@ relationships:
 | SMT proof checker | bounded-complete and inductive temporal model-check certificates | FR-314 | `smt-proof` |
 | Simulation-relation checker | refinement: the mapping is a simulation of the abstract model | ADR-020 | none yet |
 | Product-closure checker | hyperproperties and state-graph claims | ADR-023 HX-7 | none yet |
+| Plan certificate checker | FR-650 plan optimality and infeasibility certificates | ADR-040 D-9 | `plan-certificate` |
 
 A trap refutation (ADR-022 GV-2) carries no certificate and is settled by
 no checker in this table. Its closure check is FR-170's trap replay, also a

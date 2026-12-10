@@ -144,6 +144,11 @@ fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) 
             "#### Native interface data (B-12)",
             "B-12 native interface type items",
         ),
+        (
+            "B-13",
+            "#### Plan certificate evaluator types (B-13)",
+            "B-13 plan certificate evaluator type items",
+        ),
     ] {
         let types = policy
             .base
@@ -154,10 +159,38 @@ fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) 
         let rows = section(text, heading)
             .lines()
             .filter(|line| line.starts_with("- "))
-            .collect::<Vec<_>>()
-            .join("\n");
+            .collect::<Vec<_>>();
+        let rows = if id == "B-12" {
+            rows.into_iter()
+                .chain(
+                    section(text, "#### Plan certificate transport data (B-12)")
+                        .lines()
+                        .filter(|line| line.starts_with("- ")),
+                )
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            rows.join("\n")
+        };
         compare(differences, subject, &names(&rows), &owned(types));
     }
+    let plan_evaluator_items = policy
+        .base
+        .iter()
+        .find(|row| row.id == "B-13")
+        .map(|row| row.recorded)
+        .unwrap_or_default();
+    let plan_evaluator_rows = section(text, "#### Plan certificate evaluation functions (B-13)")
+        .lines()
+        .filter(|line| line.starts_with("- "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    compare(
+        differences,
+        "B-13 plan certificate evaluator function items",
+        &names(&plan_evaluator_rows),
+        &owned(plan_evaluator_items),
+    );
     let mut seen = BTreeSet::new();
     for row in rows(section(text, "### Trusted base")) {
         let [id, _, modules, extent] = row.as_slice() else {

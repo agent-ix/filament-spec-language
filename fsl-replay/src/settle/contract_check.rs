@@ -2,15 +2,27 @@
 //! FR-286's mapping from operation-contract outcomes to terminal records.
 
 use crate::contract_check::{ContractCounterexample, ReadDocument};
-use crate::outcome::engine::{ContractOutcome, ContractWire};
+use crate::contract_check::{ContractCheckUnsupported, ContractForm, ReproducedContractViolation};
+use crate::outcome::engine::ContractOutcome;
 use crate::{IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord};
 use fsl_eval::simulation::ExpansionLimit;
+
+type ContractWire = Result<serde_json::Value, crate::CounterexampleWireError>;
+type ContractOutcomeInput = ContractOutcome<
+    Box<ReproducedContractViolation>,
+    Box<ContractWire>,
+    ContractForm,
+    ContractCheckUnsupported,
+    filament_exact::CancelCause,
+    fsl_eval::simulation::ExpansionStop,
+    filament_exact::ScalarLimits,
+>;
 
 /// Settle one operation-contract outcome as its FR-331 terminal record.
 pub(super) fn settle_contract_outcome(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
-    outcome: ContractOutcome,
+    outcome: ContractOutcomeInput,
 ) -> (
     TerminalRecord,
     Option<(ContractCounterexample, ContractWire)>,

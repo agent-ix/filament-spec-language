@@ -82,7 +82,7 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::spine::lifecycle::parse_with_context",
     "fsl_replay::spine::lifecycle::select",
 ];
-pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
+pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_eval::automaton::capture_vector::CaptureBound",
     "fsl_eval::automaton::capture_vector::CaptureVector",
     "fsl_eval::automaton::capture_vector::CapturedLane",
@@ -214,6 +214,15 @@ pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
     "fsl_eval::value::expression::causes::HistoryUnresolved",
     "fsl_eval::value::expression::causes::NavigationRefusal",
     "fsl_eval::value::expression::causes::ClockOriginUnavailable",
+    "fsl_replay::plan_certificate_transport::CertificateKind",
+    "fsl_replay::plan_certificate_transport::CertificateObjective",
+    "fsl_replay::plan_certificate_transport::CertificateNodeKey",
+    "fsl_replay::plan_certificate_transport::CertificateStep",
+    "fsl_replay::plan_certificate_transport::CertificateOutcomeState",
+    "fsl_replay::plan_certificate_transport::CertificateScenario",
+    "fsl_replay::plan_certificate_transport::PlanCertificateEntry",
+    "fsl_replay::plan_certificate_transport::PlanCertificateCheckConfig",
+    "fsl_replay::plan_certificate_transport::PlanCertificateTransport",
 ];
 
 pub(super) const B12: &[&str] = &[
@@ -256,6 +265,24 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::shared_wire::transition::TransitionIdentity::read_within",
     "fsl_replay::written_operation::WrittenOperation::from_wire",
     "fsl_replay::written_operation::OperationIdentities::from_identity_texts",
+];
+
+pub(super) const B13: &[&str] = &[
+    "fsl_eval::automaton::policy::StepPolicy::new",
+    "fsl_eval::automaton::policy::StepPolicy::compare_states",
+    "fsl_eval::automaton::policy::StepPolicy::copy_states",
+    "fsl_eval::semantic_incomplete::snapshot",
+    "fsl_eval::value::collections::ValueCollectionHalt::from",
+    "fsl_eval::value::collections::retain_accumulator",
+    "fsl_eval::value::collections::sum_exact",
+    "fsl_eval::value::expression::evaluate_plan_node",
+];
+
+pub(super) const B13_TYPE_ITEMS: &[&str] = &[
+    "fsl_eval::automaton::policy::PolicyContext",
+    "fsl_eval::automaton::policy::PolicyState",
+    "fsl_eval::automaton::policy::PolicyStateError",
+    "fsl_eval::automaton::policy::StepPolicy",
 ];
 
 /// The loop-proof types of `fsl_eval::simulation::protocol` (row S-9).
@@ -320,6 +347,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     (
         "fsl_replay::certificate::zone_certificate::check_free_delay_zone_certificate",
         &["R-30"],
+    ),
+    (
+        "fsl_replay::certificate::plan::checker::check_plan_certificate",
+        &["R-64"],
     ),
     (
         "fsl_replay::certificate::state_graph::check_state_graph",

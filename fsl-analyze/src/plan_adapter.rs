@@ -13,7 +13,8 @@ use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 use crate::plan_search::{
-    self, Direction, PlanLengths, PlanResult, PlanSearchError, PlanSearchLimits,
+    self, Direction, PlanCertificateChecker, PlanLengths, PlanResult, PlanSearchError,
+    PlanSearchLimits,
 };
 use crate::plan_source::{PlanSourceError, SourcePlan};
 
@@ -210,10 +211,9 @@ pub fn admit_plan_model<'a>(
             .ok_or(PlanModelError::InvalidCheckedPlan(
                 "the checked population bound has no admitted plan population",
             ))?;
-        for state in system
-            .try_initial()
-            .map_err(|stop| PlanModelError::InitialExpansion(PlanSearchError::Expansion(stop)))?
-        {
+        for state in system.try_initial().map_err(|stop| {
+            PlanModelError::InitialExpansion(PlanSearchError::Expansion(Box::new(stop)))
+        })? {
             let count = state
                 .state()
                 .populations
@@ -468,9 +468,10 @@ impl<'a> PlanAdapterInput<'a> {
 
 /// Build the checked source rules and run native plan search.
 #[implements("FSpec-FR-801", "FSpec-FR-804", "FR-1011-AC-1")]
-pub fn search_plan(
-    input: PlanAdapterInput<'_>,
-) -> Result<(SourcePlan<'_>, PlanResult), PlanAdapterError> {
+pub fn search_plan<'a>(
+    input: PlanAdapterInput<'a>,
+    checker: &mut impl PlanCertificateChecker,
+) -> Result<(SourcePlan<'a>, PlanResult), PlanAdapterError> {
     let PlanAdapterInput {
         package,
         synthesis,
@@ -486,6 +487,7 @@ pub fn search_plan(
     let result = plan_search::search(
         system,
         &mut rules,
+        checker,
         plan_search::PlanSearchRequest {
             lengths,
             limits: search_limits,
@@ -612,6 +614,16 @@ pub fn execute_plan_with<T, E>(
         cancel,
         fault,
     } = input;
+    let checker_binding = fsl_replay::PlanCertificateBinding {
+        packages: model.packages,
+        normalization: model.normalization,
+        snapshots: model.snapshots,
+        initial: model.initial.clone(),
+        universes: model.universes.clone(),
+        expansion: model.expansion,
+        observation: model.observation,
+        emit: model.emit.clone(),
+    };
     let system = admit_plan_model(package, synthesis, model)
         .map_err(PlanExecutionError::from)
         .map_err(PlanRenderFailure::Analysis)?;
@@ -629,18 +641,28 @@ pub fn execute_plan_with<T, E>(
     check_plan_policy_populations(&system, &policies)
         .map_err(PlanExecutionError::PolicyPopulation)
         .map_err(PlanRenderFailure::Analysis)?;
-    system.cancel_plan_with(cancel);
-    let (rules, result) = search_plan(PlanAdapterInput::new(
+    let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(
         package,
         synthesis,
-        &system,
-        policies,
-        lengths,
+        checker_binding,
+        policies.clone(),
         scalar_limits,
-        search_limits,
-        cancel,
-        fault,
-    ))
+    );
+    system.cancel_plan_with(cancel);
+    let (rules, result) = search_plan(
+        PlanAdapterInput::new(
+            package,
+            synthesis,
+            &system,
+            policies,
+            lengths,
+            scalar_limits,
+            search_limits,
+            cancel,
+            fault,
+        ),
+        &mut checker,
+    )
     .map_err(PlanExecutionError::from)
     .map_err(PlanRenderFailure::Analysis)?;
     let rendered = render(&system, &rules, &result).map_err(PlanRenderFailure::Render)?;

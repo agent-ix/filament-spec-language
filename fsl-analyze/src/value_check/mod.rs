@@ -31,8 +31,7 @@ use fsl_foundation::budget::BudgetStop;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
-use fsl_replay::outcome::engine::Stop;
-pub use fsl_replay::outcome::engine::ValueOutcome;
+use fsl_replay::outcome::Stop;
 use fsl_replay::value_check::{
     integers, ClaimForm, ParameterDomain, ReproducedViolation, ValueCheckSelection,
     ValueCheckVerdict, ValueTarget,
@@ -40,6 +39,14 @@ use fsl_replay::value_check::{
 use fsl_replay::{
     Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause, Value, ValueCheckUnsupported,
 };
+
+/// The value-validity producer's specialization of replay's base outcome frame.
+pub type ValueOutcome = fsl_replay::outcome::engine::ValueOutcome<
+    Box<ReproducedViolation>,
+    Stop,
+    ClaimForm,
+    ValueCheckUnsupported,
+>;
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 

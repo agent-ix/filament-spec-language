@@ -46,7 +46,6 @@ use fsl_replay::contract_check::{
     ContractSelection, ContractSimulationInput, ContractSubject, ReproducedContractViolation,
 };
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
-pub use fsl_replay::outcome::engine::{ContractOutcome, ContractWire};
 use fsl_replay::{Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause, SubjectRefusal};
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
@@ -55,6 +54,20 @@ use ix_trace_rs::implements;
 
 use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
+
+/// The FR-286 wire payload carried only when replay reproduced a contract violation.
+pub type ContractWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
+
+/// The operation-contract producer's specialization of replay's base frame.
+pub type ContractOutcome = fsl_replay::outcome::engine::ContractOutcome<
+    Box<ReproducedContractViolation>,
+    Box<ContractWire>,
+    ContractForm,
+    ContractCheckUnsupported,
+    filament_exact::CancelCause,
+    ExpansionStop,
+    filament_exact::ScalarLimits,
+>;
 
 /// The abstract side of a simulation item: the package that holds the
 /// abstract model and the abstract subject's initial snapshots.
@@ -414,9 +427,7 @@ fn source_simulation<'a>(
     }
     let package = package?;
     let abstract_subject = request.abstract_subject.as_ref()?;
-    let (refinement, facts) = package
-        .graph()
-        .refinements_with_facts()
+    let (refinement, facts) = package.graph().refinements_with_facts()
         .find(|(_, facts)| {
             facts
                 .v2_emission()

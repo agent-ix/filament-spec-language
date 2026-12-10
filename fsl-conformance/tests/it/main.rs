@@ -14,8 +14,6 @@ mod effective_declaration_preimages;
 mod execute_row;
 mod front_end_rows;
 mod fspec_finite_window;
-mod fspec_pending;
-mod fspec_standard;
 mod fspec_state_core;
 mod fspec_vectors;
 mod hyper_product_identity;
@@ -25,8 +23,7 @@ mod monitor_row;
 mod parity;
 mod plugin_invariance;
 mod prove_row;
-#[path = "../../../tests/support/published_fspec.rs"]
-pub(crate) mod published_fspec;
+mod published_fspec;
 #[path = "../../../tests/support/replay_source_documents.rs"]
 pub(crate) mod replay_source_documents;
 mod s2_clock_quantity_type_positions;

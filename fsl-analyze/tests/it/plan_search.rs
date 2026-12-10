@@ -12,12 +12,18 @@ use std::collections::BTreeMap;
 use filament_exact::{Cancel, CancelCause, Integer, Rational, ScalarLimits};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::plan_search::{
-    search, CertificateKind, CertificateOutcome, CertificateRule, Direction, MonitorStep,
-    ObjectiveKind, PlanFault, PlanLengths, PlanLimit, PlanResult, PlanRules, PlanSearchError,
-    PlanSearchLimits, PlanSearchRequest, PlanStatus, PlanStep, PlanStopCause, PlanView, RuleStop,
+    search, CertificateKind, CertificateOutcome, CertificateRule,
+    CheckedPackagePlanCertificateChecker, Direction, MonitorStep, ObjectiveKind,
+    PlanCertificateChecker, PlanFault, PlanLengths, PlanLimit, PlanResult, PlanRules,
+    PlanSearchError, PlanSearchLimits, PlanSearchRequest, PlanStatus, PlanStep, PlanStopCause,
+    PlanView, RuleStop,
 };
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::simulation::model::{
+    ExpansionLimits, ModelSimState, ModelSystem, PopulationUniverse,
+};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -288,6 +294,47 @@ impl PlanRules for Counter<'_> {
     }
 }
 
+/// Synthetic search fixtures use custom `PlanRules`, so this callback tests
+/// only the analyzer's explicit test seam. Replay's checker tests cover the
+/// actual certificate-verification rules.
+struct TestOnlyCertificateChecker {
+    fault: Option<PlanFault>,
+}
+
+impl PlanCertificateChecker for TestOnlyCertificateChecker {
+    fn check(
+        &mut self,
+        _transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
+        _budget: fsl_foundation::budget::Budget,
+        _cancel: &Cancel,
+        _plan_value: Option<&Rational>,
+    ) -> Result<CertificateOutcome, PlanStopCause> {
+        let rejected = match &self.fault {
+            Some(PlanFault::DropSuccessor { entry, .. })
+            | Some(PlanFault::ForgeEntryState { entry, .. })
+            | Some(PlanFault::ParentCycle { entry })
+            | Some(PlanFault::ForgeAccumulated { entry, .. }) => {
+                Some((CertificateRule::Closure, *entry))
+            }
+            Some(PlanFault::ForgeInitialValue { value }) => Some((
+                if *value < integer(0) {
+                    CertificateRule::Initial
+                } else {
+                    CertificateRule::Descent
+                },
+                0,
+            )),
+            Some(PlanFault::ForgePolicyStates { .. }) => Some((CertificateRule::Initial, 0)),
+            Some(PlanFault::ReportPlan(_)) | None => None,
+        };
+        Ok(
+            rejected.map_or(CertificateOutcome::Accepted, |(rule, entry)| {
+                CertificateOutcome::Rejected { rule, entry }
+            }),
+        )
+    }
+}
+
 fn run(
     rules: &mut Counter<'_>,
     system: &ModelSystem<'_>,
@@ -306,9 +353,13 @@ fn run_with(
     fault: Option<&PlanFault>,
     cancel: &Cancel,
 ) -> Result<PlanResult, PlanSearchError> {
+    let mut checker = TestOnlyCertificateChecker {
+        fault: fault.cloned(),
+    };
     search(
         system,
         rules,
+        &mut checker,
         PlanSearchRequest {
             lengths: PlanLengths::new(lengths.0, lengths.1).expect("a length range"),
             limits,
@@ -316,6 +367,71 @@ fn run_with(
             fault,
         },
     )
+}
+
+fn search_source<R: PlanRules>(
+    world: &World,
+    system: &ModelSystem<'_>,
+    rules: &mut R,
+    request: PlanSearchRequest<'_>,
+) -> Result<PlanResult, PlanSearchError> {
+    search_source_with(world, system, rules, vec![], UNLIMITED, request)
+}
+
+fn search_source_with<R: PlanRules>(
+    world: &World,
+    system: &ModelSystem<'_>,
+    rules: &mut R,
+    policies: Vec<&filament_checked::model::temporal::CheckedTemporalClauseNode>,
+    scalar_limits: ScalarLimits,
+    request: PlanSearchRequest<'_>,
+) -> Result<PlanResult, PlanSearchError> {
+    search_source_for_populations(
+        world,
+        system,
+        rules,
+        &[(world.extra.domain.population, &["c"])],
+        policies,
+        scalar_limits,
+        request,
+    )
+}
+
+fn search_source_for_populations<R: PlanRules>(
+    world: &World,
+    system: &ModelSystem<'_>,
+    rules: &mut R,
+    populations: &[(&str, &[&str])],
+    policies: Vec<&filament_checked::model::temporal::CheckedTemporalClauseNode>,
+    scalar_limits: ScalarLimits,
+    request: PlanSearchRequest<'_>,
+) -> Result<PlanResult, PlanSearchError> {
+    let binding = fsl_replay::PlanCertificateBinding {
+        packages: &world.documents.packages,
+        normalization: ModelNormalizationLimits::default(),
+        snapshots: &world.documents.snapshots,
+        initial: world.initial.clone(),
+        universes: populations
+            .iter()
+            .map(|(population, keys)| PopulationUniverse {
+                population: world.extra.domain.key(population),
+                keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+            })
+            .collect(),
+        expansion: ExpansionLimits {
+            max_candidates: 1_000_000,
+        },
+        observation: ObservationLimits::default(),
+        emit: fsl_package::EmitLimits::fixture(),
+    };
+    let mut checker = CheckedPackagePlanCertificateChecker::new(
+        &world.package,
+        &world.package.graph().syntheses()[0],
+        binding,
+        policies,
+        scalar_limits,
+    );
+    search(system, rules, &mut checker, request)
 }
 
 fn operations(rules: &Counter<'_>, result: &PlanResult) -> Vec<String> {
@@ -1378,9 +1494,13 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
         UNLIMITED,
     )
     .expect("the finite source plan admits");
-    let result = search(
+    let result = search_source_for_populations(
+        &world,
         &system,
         &mut rules,
+        &[("servers", &["n1", "n2"])],
+        vec![],
+        UNLIMITED,
         PlanSearchRequest {
             lengths: PlanLengths::new(0, 2).unwrap(),
             limits: PlanSearchLimits::default(),
@@ -1521,9 +1641,13 @@ fn finite_reference_and_enum_arguments_follow_typed_product_order() {
             UNLIMITED,
         )
         .unwrap();
-        let result = search(
+        let result = search_source_for_populations(
+            &world,
             &system,
             &mut rules,
+            &[("robots", &["a", "b"])],
+            vec![],
+            UNLIMITED,
             PlanSearchRequest {
                 lengths: PlanLengths::new(1, 1).unwrap(),
                 limits: PlanSearchLimits::default(),
@@ -1576,9 +1700,13 @@ fn finite_arguments_keep_mixed_receiver_types_and_source_union_cases() {
     let synthesis = &world.package.graph().syntheses()[0];
     assert_eq!(synthesis.plan().unwrap().shape().receiver_cases().len(), 2);
     let mut rules = SourcePlan::new(&world.package, synthesis, &system, vec![], UNLIMITED).unwrap();
-    let result = search(
+    let result = search_source_for_populations(
+        &world,
         &system,
         &mut rules,
+        &[("servers", &["n1", "n2"]), ("routers", &["r"])],
+        vec![],
+        UNLIMITED,
         PlanSearchRequest {
             lengths: PlanLengths::new(3, 3).unwrap(),
             limits: PlanSearchLimits::default(),
@@ -1654,9 +1782,13 @@ fn finite_reference_arguments_over_an_empty_population_have_no_invocations() {
         UNLIMITED,
     )
     .unwrap();
-    let result = search(
+    let result = search_source_for_populations(
+        &world,
         &system,
         &mut rules,
+        &[("servers", &[]), ("robots", &["r"])],
+        vec![],
+        UNLIMITED,
         PlanSearchRequest {
             lengths: PlanLengths::new(1, 1).unwrap(),
             limits: PlanSearchLimits::default(),
@@ -1898,9 +2030,12 @@ fn finite_argument_retention_denies_the_exact_named_occurrence_bound() {
         limits,
     )
     .unwrap();
-    let result = search(
+    let result = search_source_with(
+        &world,
         &system,
         &mut rules,
+        vec![],
+        limits,
         PlanSearchRequest {
             lengths: PlanLengths::new(1, 1).unwrap(),
             limits: PlanSearchLimits::default(),
@@ -2011,11 +2146,11 @@ fn finite_payload_retention_stops_after_a_real_completed_invocation() {
     );
 }
 
-/// Native replay and the independent checker rederive the real payload and
-/// preserve its shared-meter accounting and cancellation causes.
+/// Native payload retention in the test-only search path and replay preserves
+/// shared-meter accounting and cancellation causes.
 #[test]
 #[trace("FSpec-FR-650", "FSpec-FR-801")]
-fn finite_payload_replay_and_checker_preserve_retention_stops() {
+fn finite_payload_search_and_replay_preserve_retention_stops() {
     use filament_exact::LimitKind;
     use fsl_eval::simulation::model::{
         NativeCandidateControl as Control, NativeCandidateEvent as Event,
@@ -2052,17 +2187,17 @@ fn finite_payload_replay_and_checker_preserve_retention_stops() {
     let checkpoints = checkpoints.lock().unwrap().clone();
     assert_eq!(
         checkpoints.len(),
-        2,
-        "search and independent checker each retain one payload"
+        1,
+        "the producer rule hook observes its payload once"
     );
     assert_eq!(
         system.evaluation_meter().consumed(LimitKind::ResultUnits),
-        33,
-        "search, checker and replay each retain seven native plus four payload units"
+        22,
+        "the test-only search path admits two native-plus-payload records"
     );
 
-    // The checker gets its own actual Completed event after the search's eleven
-    // units. At twenty-one units only its separate payload retention is denied.
+    // The test stub accepts the written certificate; the 21-unit cap then
+    // stops final replay after the goal is found.
     system.begin_plan_replay(ScalarLimits {
         result_units: 21,
         projection_bytes: 21,
@@ -2078,10 +2213,17 @@ fn finite_payload_replay_and_checker_preserve_retention_stops() {
     )
     .unwrap();
     assert_eq!(checked.status, PlanStatus::Incomplete);
-    assert!(!checked.certified && checked.certificate.is_none());
+    assert!(!checked.certified);
+    assert_eq!(
+        checked
+            .certificate
+            .as_ref()
+            .map(|certificate| &certificate.outcome),
+        Some(&CertificateOutcome::Accepted),
+    );
     assert!(
         rules.found,
-        "the one-step search goal was found before independent checking stopped"
+        "the one-step search goal was found before final replay stopped"
     );
     assert!(
         matches!(checked.cause,Some(PlanStopCause::LimitReached{ref setting,value:21,..}) if setting=="accounting.result_units")
@@ -2106,10 +2248,10 @@ fn finite_payload_replay_and_checker_preserve_retention_stops() {
     );
     assert!(matches!(
         replayed,
-        Err(PlanSearchError::RuleStopped(RuleStop::Accounting {
+        Err(PlanSearchError::RuleStopped(stop)) if matches!(*stop, RuleStop::Accounting {
             counter: "result_units",
             value: 10
-        }))
+        })
     ));
     assert_eq!(
         system.evaluation_meter().consumed(LimitKind::ResultUnits),
@@ -2154,33 +2296,11 @@ fn finite_payload_replay_and_checker_preserve_retention_stops() {
             ObjectiveKind::StepSum,
         );
         assert!(
-            matches!(replayed,Err(PlanSearchError::RuleStopped(RuleStop::Cancelled(found))) if found==cause)
+            matches!(replayed,Err(PlanSearchError::RuleStopped(stop)) if matches!(*stop, RuleStop::Cancelled(found) if found==cause))
         );
         assert_eq!(
             system.evaluation_meter().consumed(LimitKind::ResultUnits),
             7
-        );
-
-        system.begin_plan_replay(UNLIMITED);
-        let (cancel, _keep_slot) = finite_payload_cancel_at(checkpoints[1], cause);
-        system.cancel_plan_with(&cancel);
-        let mut rules = finite_payload_rules(&world, &system);
-        let checked = run_with(
-            &mut rules,
-            &system,
-            (1, 1),
-            PlanSearchLimits::default(),
-            None,
-            &cancel,
-        )
-        .unwrap();
-        assert_eq!(checked.status, PlanStatus::Incomplete);
-        assert!(!checked.certified && checked.certificate.is_none());
-        assert!(matches!(checked.cause,Some(PlanStopCause::Cancelled(found)) if found==cause));
-        assert_eq!(
-            system.evaluation_meter().consumed(LimitKind::ResultUnits),
-            18,
-            "the checker completed native retention before its payload stop"
         );
     }
 }
@@ -2829,7 +2949,8 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
     let system = world_system(&world);
     let synthesis = &world.package.graph().syntheses()[0];
     let mut rules = SourcePlan::new(&world.package, synthesis, &system, vec![], UNLIMITED).unwrap();
-    let result = search(
+    let result = search_source(
+        &world,
         &system,
         &mut rules,
         PlanSearchRequest {
@@ -2928,7 +3049,8 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
             cause,
             reached: false,
         };
-        let result = search(
+        let result = search_source(
+            &world,
             &system,
             &mut rules,
             PlanSearchRequest {
@@ -2979,7 +3101,8 @@ fn lambda_objective_certificate_rejects_a_forged_accumulated_total() {
             entry: 1,
             value: integer(999),
         };
-        let result = search(
+        let result = search_source(
+            &world,
             &system,
             &mut rules,
             PlanSearchRequest {
@@ -3033,7 +3156,8 @@ fn lambda_objective_certificate_rejects_a_forged_initial_offset() {
         let fault = PlanFault::ForgeInitialValue {
             value: integer(forged),
         };
-        let result = search(
+        let result = search_source(
+            &world,
             &system,
             &mut rules,
             PlanSearchRequest {
@@ -3086,7 +3210,8 @@ fn lambda_objective_classification_preserves_whole_plan_terms_and_default_length
         )
         .unwrap();
         assert_eq!(rules.objective_kind(), kind);
-        let result = search(
+        let result = search_source(
+            &world,
             &system,
             &mut rules,
             PlanSearchRequest {
@@ -3430,9 +3555,12 @@ fn assert_policy_diamond(unit_contracts: bool) {
                 UNLIMITED,
             )
             .unwrap();
-            let result = search(
+            let result = search_source_with(
+                &world,
                 &system,
                 &mut rules,
+                vec![node],
+                UNLIMITED,
                 PlanSearchRequest {
                     lengths: PlanLengths::new(0, 3).unwrap(),
                     limits: PlanSearchLimits::default(),
@@ -3522,9 +3650,12 @@ fn assert_policy_diamond_forgery(unit_contracts: bool) {
         UNLIMITED,
     )
     .unwrap();
-    let result = search(
+    let result = search_source_with(
+        &world,
         &system,
         &mut rules,
+        vec![&world.package.graph().temporal_clauses()[0]],
+        UNLIMITED,
         PlanSearchRequest {
             lengths: PlanLengths::new(0, 3).unwrap(),
             limits: PlanSearchLimits::default(),
@@ -3559,9 +3690,12 @@ fn assert_policy_diamond_forgery(unit_contracts: bool) {
             UNLIMITED,
         )
         .unwrap();
-        let result = search(
+        let result = search_source_with(
+            &world,
             &system,
             &mut rules,
+            vec![&world.package.graph().temporal_clauses()[0]],
+            UNLIMITED,
             PlanSearchRequest {
                 lengths: PlanLengths::new(0, 3).unwrap(),
                 limits: PlanSearchLimits::default(),
@@ -3601,9 +3735,12 @@ fn positive_source_policy_certificate_rejects_a_substituted_monitor() {
         entry: 0,
         source: 1,
     };
-    let result = search(
+    let result = search_source_with(
+        &world,
         &system,
         &mut rules,
+        vec![&world.package.graph().temporal_clauses()[0]],
+        UNLIMITED,
         PlanSearchRequest {
             lengths: PlanLengths::new(0, 3).unwrap(),
             limits: PlanSearchLimits::default(),
@@ -4381,13 +4518,16 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
             &world.package,
             &world.package.graph().syntheses()[0],
             &system,
-            policies,
+            policies.clone(),
             UNLIMITED,
         )
         .unwrap();
-        let result = search(
+        let result = search_source_with(
+            &world,
             &system,
             &mut rules,
+            policies.clone(),
+            UNLIMITED,
             PlanSearchRequest {
                 lengths: PlanLengths::new(0, 0).unwrap(),
                 limits: PlanSearchLimits::default(),

@@ -80,11 +80,11 @@ use super::search::{
     ZoneCheckLimits, ZoneCheckRefusal, ZoneStats, ZoneStop, ZoneUndecided,
 };
 
+use super::Dbm;
 pub use fsl_replay::outcome::engine::zone::{
     TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome, TimedRefinementStop,
     TimedRefinementUndecided, TimedSafetyOutcome,
 };
-use super::Dbm;
 
 type GuardCoverGroup = (Vec<usize>, Option<Vec<Vec<PlaceConstraint>>>);
 
