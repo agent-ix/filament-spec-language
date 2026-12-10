@@ -25,7 +25,7 @@ pub(super) fn refute(
     if request.route != TimedProbabilityRoute::Digital || !request.claim.fairness().is_empty() {
         return None;
     }
-    let [(_, _, start)] = product.initial.as_slice() else {
+    let Some((_, _, start)) = single_initial(&product.initial) else {
         return None;
     };
     let mut cx =

@@ -1121,7 +1121,7 @@ fn fair_randomized_refutation(
     };
     let mut reached = vec![false; chain.states.len()];
     let mut pending = Vec::new();
-    let [(_, _, initial)] = chain.initial.as_slice() else {
+    let Some((_, _, initial)) = single_initial(&chain.initial) else {
         return not_yet(NOT_YET);
     };
     reached[initial.index()] = true;

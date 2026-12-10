@@ -1993,7 +1993,7 @@ pub(super) fn on_each_window_document(
     let ProbBuild::Built(product) = built else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    let [(_, _, initial)] = product.initial.as_slice() else {
+    let Some((_, _, initial)) = single_initial(&product.initial) else {
         return Err(ProbabilityDocumentError::Malformed);
     };
     let window_initial = product.states[initial.index()]
