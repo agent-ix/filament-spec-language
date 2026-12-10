@@ -52,6 +52,7 @@ name = "filament-spec-language"
 layer = "root"
 core = false
 normal = [
+    "filament-canonical",
     "filament-checked",
     "filament-contract-model",
     "filament-exact",
@@ -587,6 +588,7 @@ name = "fsl-engine-kernel"
 layer = "A"
 core = false
 normal = [
+    "filament-canonical",
     "filament-checked",
     "filament-contract-model",
     "filament-exact",
@@ -607,7 +609,6 @@ normal = [
     "thiserror",
 ]
 dev = [
-    "filament-canonical",
     "filament-specification-qualification",
     "fsl-cst",
     "fsl-forms",
@@ -615,6 +616,7 @@ dev = [
 ]
 build = []
 exact_normal = [
+    "filament-canonical",
     "filament-checked",
     "filament-contract-model",
     "filament-exact",

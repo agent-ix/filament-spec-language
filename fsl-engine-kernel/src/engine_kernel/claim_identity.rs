@@ -6,7 +6,6 @@ use fsl_package::ObligationIdentity;
 use fsl_replay::ExactProbabilityGraphError;
 use ix_trace_rs::implements;
 
-test_support_public!(pub(crate),
 /// The claim's request-item identity: its occurrence node, no model, and its
 /// occurrence ordinal, which must fit a `u32`.
 ///
@@ -14,7 +13,7 @@ test_support_public!(pub(crate),
 /// `ClaimNotBound` for an unassembled claim; `ClaimIdentity` with
 /// `ClaimOrdinalOutOfRange` for an ordinal past `u32::MAX`.
 #[implements("FR-201-AC-87")]
-fn claim_identity(
+pub fn claim_identity(
     claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim
@@ -32,4 +31,3 @@ fn claim_identity(
         ordinal,
     ))
 }
-);

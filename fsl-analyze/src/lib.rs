@@ -128,10 +128,10 @@ pub mod contract_check;
 pub(crate) use fsl_engine_kernel::engine_kernel;
 pub mod exact_probabilistic;
 pub(crate) use fsl_engine_kernel::extent_failure;
+pub mod model_check;
 #[cfg(test)]
 #[path = "../tests/support/claims.rs"]
 pub(crate) mod test_claims;
-pub mod model_check;
 /// Read package refinement mappings through the producer-owned admission.
 pub use model_check::refinement_kernel::read_package_refinement;
 pub mod hybrid_plan_adapter;

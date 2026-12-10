@@ -26,17 +26,17 @@
 
 mod derive;
 pub mod manifest;
-pub(crate) use fsl_engine_kernel::contract_check::selection;
 pub use derive::ContractTarget;
+pub(crate) use fsl_engine_kernel::contract_check::selection;
 pub use fsl_replay::contract_check::ContractRefusal;
 pub use selection::select_contract;
 
 use std::num::NonZeroU64;
 
 use filament_exact::{CancelCause, ScalarLimits};
-use filament_semantic_value::catalog::{InternalFault};
+use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
-use fsl_eval::simulation::{ExpansionStop};
+use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::contract_check::{
@@ -47,7 +47,6 @@ use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::{Cancel, ModelCheckLimit, SubjectRefusal};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
-
 
 /// The FR-286 wire payload carried only when replay reproduced a contract violation.
 pub type ContractWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
@@ -421,7 +420,9 @@ fn source_simulation<'a>(
     }
     let package = package?;
     let abstract_subject = request.abstract_subject.as_ref()?;
-    let (refinement, facts) = package.graph().refinements_with_facts()
+    let (refinement, facts) = package
+        .graph()
+        .refinements_with_facts()
         .find(|(_, facts)| {
             facts
                 .v2_emission()

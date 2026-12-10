@@ -25,14 +25,14 @@ impl DocumentSelection {
         }
     }
 
-    pub(crate) fn of(reference: &DocumentRef) -> Self {
+    pub fn of(reference: &DocumentRef) -> Self {
         Self {
             authority: reference.authority.clone(),
             identity: reference.identity.clone(),
         }
     }
 
-    pub(crate) fn wire(&self) -> Value {
+    pub fn wire(&self) -> Value {
         json!({"authority": self.authority, "identity": self.identity})
     }
 }

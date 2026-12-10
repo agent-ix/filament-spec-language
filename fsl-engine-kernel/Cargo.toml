@@ -9,6 +9,7 @@ license = "AGPL-3.0-or-later"
 description = "ADR-040 layer A0: shared producer engine machinery."
 
 [dependencies]
+filament-canonical = { workspace = true }
 filament-checked = { workspace = true }
 filament-contract-model = { workspace = true }
 filament-exact = { workspace = true }
@@ -33,7 +34,6 @@ default = []
 test-support = []
 
 [dev-dependencies]
-filament-canonical = { workspace = true }
 fsl-cst = { path = "../fsl-cst" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-model-intake = { path = "../fsl-model-intake" }

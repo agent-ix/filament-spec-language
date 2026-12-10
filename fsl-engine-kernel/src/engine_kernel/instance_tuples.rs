@@ -9,13 +9,13 @@ use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
 use ix_trace_rs::implements;
 
 /// One object parameter of a hyper clause with the system of its alias.
-pub(crate) struct ParameterRequest<'a, 'm> {
+pub struct ParameterRequest<'a, 'm> {
     /// The parameter's name.
-    pub(crate) name: &'a str,
+    pub name: &'a str,
     /// The parameter's object type.
-    pub(crate) object: &'a filament_exact::EffectiveId,
+    pub object: &'a filament_exact::EffectiveId,
     /// The model system of the parameter's alias.
-    pub(crate) system: &'a ModelSystem<'m>,
+    pub system: &'a ModelSystem<'m>,
 }
 
 /// FR-125 "Instancing" over a clause's object parameters (ADR-023 HS-3): the
@@ -26,7 +26,7 @@ pub(crate) struct ParameterRequest<'a, 'm> {
 ///
 /// [`NoClaimInstances`] naming that outcome.
 #[implements("FR-125-AC-21", "FR-125-AC-22")]
-pub(crate) fn claim_instance_tuples(
+pub fn claim_instance_tuples(
     subjects: &[&ModelSystem<'_>],
     parameters: &[ParameterRequest<'_, '_>],
 ) -> Result<Vec<Vec<ParameterBinding>>, NoClaimInstances> {
@@ -46,7 +46,7 @@ pub(crate) fn claim_instance_tuples(
 ///
 /// [`NoClaimInstances`] naming the first outcome in that order.
 #[implements("FR-125-AC-13", "FR-125-AC-21", "FR-125-AC-22")]
-pub(crate) fn parameter_instances(
+pub fn parameter_instances(
     subjects: &[&ModelSystem<'_>],
     parameters: &[ParameterRequest<'_, '_>],
 ) -> Result<Vec<Vec<ParameterBinding>>, NoClaimInstances> {

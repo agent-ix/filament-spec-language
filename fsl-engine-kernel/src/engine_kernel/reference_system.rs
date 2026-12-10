@@ -7,7 +7,7 @@ use fsl_replay::{ReferenceCodecError, ReferenceOutputError, ReferenceScope};
 use ix_trace_rs::implements;
 
 /// Borrow the one shared context while preserving a writer's typed result.
-pub(crate) fn with_system_context<T>(
+pub fn with_system_context<T>(
     system: &ModelSystem<'_>,
     cancel: &Cancel,
     action: impl FnOnce(&mut ReferenceScope<'_, '_, '_, '_>) -> T,
@@ -16,7 +16,7 @@ pub(crate) fn with_system_context<T>(
 }
 
 #[implements("FR-940-AC-61", "FR-277-AC-14")]
-pub(crate) fn with_system<T>(
+pub fn with_system<T>(
     system: &ModelSystem<'_>,
     cancel: &Cancel,
     action: impl FnOnce(&mut ReferenceScope<'_, '_, '_, '_>) -> Result<T, ReferenceCodecError>,

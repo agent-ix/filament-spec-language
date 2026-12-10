@@ -9,7 +9,7 @@ use fsl_semantics::model::observation::AdmissionFailure;
 
 /// The FR-286 document of an `operation` refused by an admission `failure`:
 /// the failure's category and one diagnostic with its catalog code and cause.
-pub(crate) fn refusal_document(
+pub fn refusal_document(
     operation: Operation,
     failure: &AdmissionFailure,
     message: String,

@@ -27,6 +27,6 @@ impl SettingLimits for Published {
 }
 
 /// One analysis item's allowance under no caller bound, polling `cancel`.
-pub(crate) fn published_item_budget(accounting: ScalarLimits, cancel: &Cancel) -> Budget {
+pub fn published_item_budget(accounting: ScalarLimits, cancel: &Cancel) -> Budget {
     Budget::from_settings(&Published, accounting, cancel)
 }

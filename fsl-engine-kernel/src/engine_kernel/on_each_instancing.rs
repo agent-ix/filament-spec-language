@@ -14,7 +14,7 @@ use crate::engine_kernel::instance_tuples::{parameter_instances, ParameterReques
 
 /// What an `on each` claim's instances are (FR-125 "Instancing").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum OnEachInstances {
+pub enum OnEachInstances {
     /// The subject has an initial state and the claim has an instance.
     Some,
     /// The subject has no initial state.
@@ -26,7 +26,7 @@ pub(crate) enum OnEachInstances {
 /// The object types `claim` ranges over, its `over` parameter then its
 /// `on each` binder, as FR-125's ordering reads them (`parameter_instances`).
 /// S3 admits only object types in both places.
-pub(crate) fn claim_parameters<'a, 'm>(
+pub fn claim_parameters<'a, 'm>(
     system: &'a ModelSystem<'m>,
     claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> Vec<ParameterRequest<'a, 'm>> {
@@ -51,7 +51,7 @@ pub(crate) fn claim_parameters<'a, 'm>(
 /// The producer's own FR-125 instancing reading of an `on each` claim, over
 /// its `over` type and its activation type together. Only the populations
 /// are read.
-pub(crate) fn instancing(
+pub fn instancing(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<OnEachInstances, ProbabilityDocumentError> {
@@ -68,7 +68,7 @@ pub(crate) fn instancing(
 }
 
 /// A population that does not expand, as the document refusal it settles.
-pub(crate) fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> ProbabilityDocumentError {
+pub fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> ProbabilityDocumentError {
     ProbabilityDocumentError::from(match error {
         fsl_eval::simulation::NotSimulated::RequiresBound(_) => {
             ExactProbabilityGraphError::RequiresBound
@@ -93,7 +93,7 @@ pub(crate) fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> Probab
 /// A claim whose activation is not `on each`, a population that has no
 /// universe or does not expand, or the cancellation cause.
 #[implements("FR-875-AC-1")]
-pub(crate) fn on_each_has_instance(
+pub fn on_each_has_instance(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     cancel: &Cancel,
@@ -103,7 +103,7 @@ pub(crate) fn on_each_has_instance(
 }
 
 /// Stop with the cancellation cause, if the run is cancelled.
-pub(crate) fn poll(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
+pub fn poll(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
     if let Some(cause) = cancel.tripped() {
         return Err(ProbabilityDocumentError::Cancelled(cause));
     }

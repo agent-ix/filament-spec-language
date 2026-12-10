@@ -8,7 +8,7 @@ use fsl_foundation::Span;
 
 /// Why a plan could not advance a state.
 #[derive(Debug)]
-pub(crate) enum PlanFault {
+pub enum PlanFault {
     /// The monitor's automaton refused.
     Automaton(AutomatonError),
     /// FR-204 does not admit this timed bounded measure shape.
@@ -27,7 +27,7 @@ impl From<AutomatonError> for PlanFault {
 
 /// The monitor state after reading one letter: rejecting or settled states
 /// are decided.
-pub(crate) fn read_letter(
+pub fn read_letter(
     monitor: &mut Monitor<PropertyAutomaton>,
     from: StateId,
     truths: &[bool],
@@ -45,7 +45,7 @@ pub(crate) fn read_letter(
 /// `state` as the monitor's decided verdict, when it has one. A rejecting
 /// state is the empty subset. A subset with a settled member has nothing left
 /// to check on that run, so no letter sequence can reject it.
-pub(crate) fn decided(
+pub fn decided(
     monitor: &Monitor<PropertyAutomaton>,
     state: StateId,
 ) -> Result<FormulaState, PlanFault> {
