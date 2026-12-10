@@ -15,7 +15,7 @@ use std::{
     sync::Arc,
 };
 
-use super::use_budget::UseEmissionBudget;
+use crate::UseEmissionBudget;
 use filament_contract_model::CheckedNodePathSegment as Segment;
 use filament_contract_model::{
     CheckedNodeKind, CheckedSemanticNodeV2, CheckedTerm, CompositeTypeForm, ScalarTypeForm,

@@ -6,6 +6,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use crate::NativeJoinLimitError;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::NodeKey;
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};

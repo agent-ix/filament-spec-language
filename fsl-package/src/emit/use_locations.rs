@@ -723,7 +723,7 @@ mod tests {
     #[trace("FR-531-AC-65", "FR-531-AC-68")]
     fn only_explicit_omissions_exclude_original_roots_and_written_aliases_win() {
         let cancel = Cancel::new();
-        let mut budget = crate::emit::UseEmissionBudget::new(crate::EmitLimits::fixture(), &cancel);
+        let mut budget = crate::UseEmissionBudget::new(crate::EmitLimits::fixture(), &cancel);
         let keys = [
             ("pkg", "kept"),
             ("pkg", "gone"),

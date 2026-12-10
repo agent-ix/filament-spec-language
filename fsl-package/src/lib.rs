@@ -53,18 +53,18 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 #[cfg(feature = "std")]
 mod abstraction_bindings;
 #[cfg(feature = "std")]
-mod base;
-#[cfg(feature = "std")]
 mod analysis_emission;
 #[cfg(feature = "std")]
 mod analysis_view;
 #[cfg(feature = "std")]
-pub use analysis_emission::{
-    AnalysisEmission, EmissionGraph,
-};
+mod base;
+#[cfg(feature = "std")]
+pub use analysis_emission::{AnalysisEmission, EmissionGraph};
 #[cfg(feature = "std")]
 pub use base::{
-    EmissionIdentity, EmissionIdentityKind, SourceObjectMemberFacts, SourceObjectOperationFacts,
+    ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, EmissionIdentity,
+    EmissionIdentityKind, EmitRefusal, OmissionCause, OmittedNode, OrderFault as TimedOrderFault,
+    SourceObjectMemberFacts, SourceObjectOperationFacts, UseEmissionBudget,
 };
 #[cfg(feature = "std")]
 mod composition_context;
@@ -134,10 +134,6 @@ mod bare_world;
 pub use bare_synthesis::{is_plan_synthesis, BareSynthesis, BareSynthesisObjective};
 mod checked;
 #[cfg(feature = "std")]
-mod read;
-#[cfg(feature = "std")]
-mod read_limits;
-#[cfg(feature = "std")]
 #[cfg(feature = "std")]
 pub mod checked_views;
 #[cfg(feature = "std")]
@@ -158,6 +154,10 @@ mod native_row;
 mod obligation_identity;
 #[cfg(feature = "std")]
 mod probabilistic_read;
+#[cfg(feature = "std")]
+mod read;
+#[cfg(feature = "std")]
+mod read_limits;
 #[cfg(feature = "std")]
 mod source_model_read;
 #[cfg(feature = "std")]
@@ -209,29 +209,11 @@ pub use bare_terminal::{BareTerminal, BareTerminalDeclaration, BareTerminalPredi
 pub use bare_type_invariant::{BareFundingFailure, BareTypeInvariant, BareTypeInvariantFailure};
 #[cfg(feature = "std")]
 pub use bare_world::{BareStateObjectFailure, BareWorld};
+#[cfg(feature = "std")]
+pub use base::NativeJoinLimitError;
 pub use checked::{CheckedPackage, ResolvedDependency};
 #[cfg(feature = "std")]
 pub use checked::{EmitLimits, EmittedPackage, Import, LinkRefusal};
-#[cfg(feature = "std")]
-pub use read::{
-    checked_package_refusal_code, clause_roots, hyper_roots, read_evaluation_emission,
-    read_evaluation_package, read_hybrids, read_import_view, read_terminal, read_terminals,
-    resolve_clause_root, resolve_hyper_root, resolve_schedulability_root, resolve_state_graph_root,
-    resolve_terminals, schedulability_roots, state_graph_roots, supply_closure,
-    AdmittedPackageRead, AdmittedPackages, CheckedClockPlace, CheckedConstraintTarget,
-    CheckedGuardPart, CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource,
-    CheckedTimeSourceKind, ClauseRoot, ClauseRootUnresolved, ClockComparison, ClockConstraintNode,
-    ClockGuardNode, ClockPathStep, ClockResetNode, EvaluationWitnessSupplier, EvaluationWitnesses,
-    HybridRead, HybridReadError, HyperRoot, HyperRootUnresolved, ImportViewRefusal,
-    PackageTerminal, PackageTerminalDeclaration, ReadHybridClaim,
-    ReadHybridModel, ReadTerminal, ReadTerminalDeclaration, ResolvedClockPathStep,
-    SchedulabilityRoot, SourceMapDefect, SourceRead, SourceWitnessSupplier, StateGraphKind,
-    StateGraphRoot, TerminalResolveRefusal, TimeInvariantNode, TimedLiteralTypes, TimedModelError,
-    TimedModelNodes, TimedNodeMetadata, UnsupportedWire, UrgencyNode, V2ReadRefusal,
-    WitnessSupplyFailure,
-};
-#[cfg(feature = "std")]
-pub use read_limits::{NativeJoinLimits, V2ReadLimits};
 #[cfg(feature = "std")]
 pub use checked_views::BareHyperTerm;
 #[cfg(feature = "std")]
@@ -240,25 +222,41 @@ pub use emit::write_operand_slots;
 pub use emit::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
     declaration_less_function_id, emit, emit_monitor_plan_over, emit_timed_models,
-    hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind, Analysis,
-    ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Dependency, Emission,
-    EmitPurpose, EmitRefusal, EmitRequest, Linked, MonitorPlanWire, OmissionCause, OmittedNode,
-    Package, ProtocolEmission, ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolResults,
-    RegionResolver, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
-    SelectedSourceRecordRow, SourceEmissionOperation, TemporalBindingRows, TemporalClauseRef, TemporalClockSelection,
-    TemporalRows, TimedOrderFault, UseEmissionBudget,
+    hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind,
+    read_evaluation_package, Analysis, Dependency, Emission, EmitPurpose, EmitRequest, Linked,
+    MonitorPlanWire, Package, ProtocolEmission, ProtocolEmissionAggregate, ProtocolEmissionResult,
+    ProtocolResults, RegionResolver, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
+    SelectedSourceRecordRow, SourceEmissionOperation, TemporalBindingRows, TemporalClauseRef,
+    TemporalClockSelection, TemporalRows,
 };
 #[cfg(feature = "std")]
 pub use equality_file::{
     EqualityFileRefusal, EqualityWitnessRefusal, ReadEqualityRows, EQUALITY_FORMAT,
 };
-#[cfg(feature = "std")]
-pub use base::NativeJoinLimitError;
 pub use evaluation_view::{
     AdmittedEvaluationView, AdmittedProtocolObservation, ProtocolSource, SelectedProtocolTerm,
     TermHandle, ViewFailure,
 };
 pub use export::{export_bindings, BoundItem, ExportRefusal, UnboundElement};
+#[cfg(feature = "std")]
+pub use read::{
+    checked_package_refusal_code, clause_roots, hyper_roots, read_evaluation_emission,
+    read_hybrids, read_import_view, read_terminal, read_terminals, resolve_clause_root,
+    resolve_hyper_root, resolve_schedulability_root, resolve_state_graph_root, resolve_terminals,
+    schedulability_roots, state_graph_roots, supply_closure, AdmittedPackageRead, AdmittedPackages,
+    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedGuardQuantifier,
+    CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClauseRoot, ClauseRootUnresolved,
+    ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode,
+    EvaluationWitnessSupplier, EvaluationWitnesses, HybridRead, HybridReadError, HyperRoot,
+    HyperRootUnresolved, ImportViewRefusal, PackageTerminal, PackageTerminalDeclaration,
+    ReadHybridClaim, ReadHybridModel, ReadTerminal, ReadTerminalDeclaration, ResolvedClockPathStep,
+    SchedulabilityRoot, SourceMapDefect, SourceRead, SourceWitnessSupplier, StateGraphKind,
+    StateGraphRoot, TerminalResolveRefusal, TimeInvariantNode, TimedLiteralTypes, TimedModelError,
+    TimedModelNodes, TimedNodeMetadata, UnsupportedWire, UrgencyNode, V2ReadRefusal,
+    WitnessSupplyFailure,
+};
+#[cfg(feature = "std")]
+pub use read_limits::{NativeJoinLimits, V2ReadLimits};
 
 #[cfg(feature = "std")]
 pub use filament_contract_model::{

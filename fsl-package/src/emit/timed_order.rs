@@ -20,6 +20,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::base::OrderFault;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedTerm,
     LiteralKind, TimedModelForm,
@@ -40,23 +41,6 @@ enum Token {
     Number(Rational),
     Text(Box<str>),
     Boolean(bool),
-}
-
-/// Why an order key cannot be built.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum OrderFault {
-    /// A reference names no node of the graph.
-    #[error("an ordered timed member references a node the graph does not hold")]
-    Dangling,
-    /// A member node has no source region.
-    #[error("an ordered timed member has no source region")]
-    Unlocated,
-    /// A node's body is not the closed form its key reads.
-    #[error("an ordered timed member's body is not its closed form")]
-    Malformed,
-    /// Two members of one aggregate have one order key.
-    #[error("two members of a timed aggregate have one order key")]
-    EqualKeys,
 }
 
 /// The region triple of an order key.
@@ -219,9 +203,8 @@ impl<'g> Graph<'g> {
                 _ => return Err(OrderFault::Malformed),
             });
         }
-        let rank =
-            crate::read::ClockComparison::from_wire(text(binding(body, "comparison")?)?)
-                .ok_or(OrderFault::Malformed)? as u64;
+        let rank = crate::read::ClockComparison::from_wire(text(binding(body, "comparison")?)?)
+            .ok_or(OrderFault::Malformed)? as u64;
         Ok(ClockConstraintOrder::new(
             path,
             rank,
@@ -645,8 +628,8 @@ fn number(value: u64) -> Token {
 
 fn comparison(term: &CheckedTerm, key: &mut Vec<Token>) -> Result<(), OrderFault> {
     // The comparisons are declared in their rank.
-    let rank = crate::read::ClockComparison::from_wire(text(term)?)
-        .ok_or(OrderFault::Malformed)? as u64;
+    let rank =
+        crate::read::ClockComparison::from_wire(text(term)?).ok_or(OrderFault::Malformed)? as u64;
     key.push(number(rank));
     Ok(())
 }

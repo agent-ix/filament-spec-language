@@ -882,41 +882,6 @@ pub fn read_import_view(
     Ok(read.package)
 }
 
-/// Emit `package`, admit those bytes and its dependency closure through the
-/// I2 reader, and retain the successful read for evaluator use.
-pub fn read_evaluation_package<'package>(
-    package: &'package CheckedPackage,
-    identity: LibraryName,
-    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
-    limits: V2ReadLimits,
-    emit: EmitLimits,
-) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
-    // A package that carries its original prepared source owner is emitted by
-    // an explicit independent operation: this read supplies its own owner under
-    // `emit`, borrows the retained captures and pays its own traversal.
-    let emitted = if package.has_original_source_operation() {
-        let mut owner = crate::UseEmissionBudget::new(emit, &filament_exact::Cancel::new());
-        package
-            .source_emission_operation(&mut owner)
-            .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(emit)))
-    } else {
-        crate::emit(package, &crate::EmitRequest::new(emit))
-    };
-    let emission = emitted.map_err(|refusal| ImportViewRefusal::Emission {
-        package: identity.clone(),
-        refusal: Some(Box::new(refusal)),
-    })?;
-    read_evaluation_emission(
-        package,
-        &emission,
-        identity,
-        domain_packages,
-        limits,
-        emit,
-        SourceWitnessSupplier::new(&emission),
-    )
-}
-
 /// The native identity witness a reader-backed evaluation view projects over
 /// (FR-390 "Evaluation witness supply"). `None` is a missing witness; the
 /// reader validates a supplied one against the admitted package, so the
@@ -1325,7 +1290,7 @@ impl AdmittedPackageRead<'_> {
             let Some(keys) = graph.protocol_node_keys(protocol.name()) else {
                 continue;
             };
-            for body in crate::emit::protocol_locations::slot_bodies(protocol) {
+            for body in crate::protocol_selection::slot_bodies(protocol) {
                 let location = body.root().location();
                 let (Some(origin), Some(root)) = (
                     crate::protocol_selection::slot_origin(body),

@@ -10,7 +10,8 @@ use filament_exact::NodeKey;
 use fsl_semantics::check::{SourceUseBudget, SourceUseLocus};
 use ix_trace_rs::implements;
 
-use super::{Candidate, EmitRefusal, UseEmissionBudget};
+use super::{Candidate, EmitRefusal};
+use crate::UseEmissionBudget;
 
 #[derive(Clone, Copy)]
 struct RootSeed<'a> {
