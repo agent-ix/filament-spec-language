@@ -11,16 +11,14 @@
 //! [`Canonicalizer`] writes with a work list as well; comparing and cloning
 //! use heap work lists too.
 
-use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
-use std::fmt;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
 
-use filament_canonical::{Encode, Error, InitializedKind, Limits, Sink, WorkKind, Writer};
+use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_exact::{
-    EffectiveId, FieldValue, NodeKey, ObjectReference, OriginalDeclarationKey, PathSegmentView,
-    UniverseId, Value, ValueType,
+    EffectiveId, FieldValue, NodeKey, ObjectReference, OriginalDeclarationKey, UniverseId, Value,
+    ValueType,
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use fsl_foundation::node_wire::node_key_from_json;
@@ -36,7 +34,7 @@ pub(in crate::simulation) mod bounded;
 pub(crate) use bounded::write_value_into;
 use fsl_eval_kernel::EncCompareBudget;
 pub(crate) use fsl_eval_kernel::{
-    sort_admitted, take_children, Canonicalizer, DeclarationRecord, Enc, EncodeAdmission, SharedEnc,
+    sort_admitted, Canonicalizer, DeclarationRecord, Enc, EncodeAdmission, SharedEnc,
 };
 
 mod projection;
@@ -913,7 +911,7 @@ fn equality_pairs_room<T>(
     Ok(())
 }
 
-pub(crate) struct WalkEncCompare<'w, 's, 'a>(pub(crate) &'w super::walk::Walk<'s, 'a>);
+struct WalkEncCompare<'w, 's, 'a>(&'w super::walk::Walk<'s, 'a>);
 
 impl EncCompareBudget for WalkEncCompare<'_, '_, '_> {
     type Error = crate::simulation::ExpansionStop;

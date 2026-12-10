@@ -5,7 +5,7 @@
 use crate::simulation::expansion::ExpansionStop;
 use std::collections::BTreeMap;
 
-use filament_canonical::{Encode, Error, Limits, Sink, Writer};
+use filament_canonical::{Error, Limits, Sink, Writer};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::timed::ClockPlaceStep;
 use filament_exact::{

@@ -25,9 +25,13 @@ use ix_trace_rs::implements;
 
 /// One JSON value in FR-181's typed canonical form, before it is written.
 pub enum Enc {
+    /// JSON null.
     Null,
+    /// A boolean value.
     Bool(bool),
+    /// A string value.
     Str(String),
+    /// An ordered array of values.
     Array(Vec<Enc>),
     /// A structural node identity, written as its `{package, path, ordinal}`
     /// object.
@@ -68,11 +72,15 @@ enum Step<'a> {
 
 // The original walker is shared; strict callers reject a missing lower
 // capability before entering its unadmitted diagnostic/number operations.
+/// How unsupported encoding values are reported to the caller.
 pub enum EncodeAdmission<'a> {
+    /// Legacy callers receive the default refusal.
     Legacy,
+    /// Funded callers provide the existing diagnostic callback.
     Funded(&'a mut dyn FnMut(&'static str) -> Error),
 }
 impl EncodeAdmission<'_> {
+    /// Refuse an unsupported value through this admission's error route.
     pub fn unsupported(&mut self, reason: &'static str) -> Error {
         match self {
             Self::Legacy => unencodable(reason),
@@ -1791,6 +1799,7 @@ impl Enc {
         Self::Shared(Arc::new(SharedEnc { value, bytes }))
     }
 
+    /// Construct a text node from a string-like value.
     pub fn text(value: impl Into<String>) -> Self {
         Self::Str(value.into())
     }
