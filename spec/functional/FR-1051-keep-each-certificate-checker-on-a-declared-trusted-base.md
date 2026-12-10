@@ -223,27 +223,27 @@ for guard masks, local state addresses, bounded state variants and certificate
 key configurations. This permits their stored fields, not their derivation:
 
 - `fsl_eval::automaton::letter::Guard`
-- `fsl_eval::automaton::key::SubjectKind`
-- `fsl_eval::automaton::key::SafetyItem`
-- `fsl_eval::automaton::key::SafetyState`
-- `fsl_eval::automaton::key::KeyRefusal`
-- `fsl_eval::automaton::key::NotTranslated`
-- `fsl_eval::automaton::key::TranslationRefusal`
+- `fsl_eval_kernel::automaton::key::SubjectKind`
+- `fsl_eval_kernel::automaton::key::SafetyItem`
+- `fsl_eval_kernel::automaton::key::SafetyState`
+- `fsl_eval_kernel::automaton::key::KeyRefusal`
+- `fsl_eval_kernel::automaton::key::NotTranslated`
+- `fsl_eval_kernel::automaton::key::TranslationRefusal`
 - `fsl_eval::automaton::bounded::BoundedKind`
 - `fsl_eval::automaton::bounded::BoundedState`
 - `fsl_eval::automaton::key_buchi::BuchiPhase`
 - `fsl_eval::automaton::key_buchi::BuchiState`
-- `fsl_eval::automaton::key_state::Configuration`
-- `fsl_eval::automaton::key_state::DistanceBucket`
-- `fsl_eval::automaton::key_state::HistoryOperand`
-- `fsl_eval::automaton::key_state::Obligation`
-- `fsl_eval::automaton::key_state::Occurrence`
-- `fsl_eval::automaton::key_state::PastMemory`
-- `fsl_eval::automaton::key_state::PastOperator`
-- `fsl_eval::automaton::key_state::Polarity`
-- `fsl_eval::automaton::key_state::Window`
+- `fsl_eval_kernel::automaton::key_state::Configuration`
+- `fsl_eval_kernel::automaton::key_state::DistanceBucket`
+- `fsl_eval_kernel::automaton::key_state::HistoryOperand`
+- `fsl_eval_kernel::automaton::key_state::Obligation`
+- `fsl_eval_kernel::automaton::key_state::Occurrence`
+- `fsl_eval_kernel::automaton::key_state::PastMemory`
+- `fsl_eval_kernel::automaton::key_state::PastOperator`
+- `fsl_eval_kernel::automaton::key_state::Polarity`
+- `fsl_eval_kernel::automaton::key_state::Window`
 
-The immutable discriminator `fsl_eval::automaton::key::AUTOMATON_STATE_KEY_V1`
+The immutable discriminator `fsl_eval_kernel::automaton::key::AUTOMATON_STATE_KEY_V1`
 is literal format data. Existing `Atom::index` and `Letter::bits` read raw
 stored indices or bits; `Letter::from_bits` only wraps supplied bits. These
 exact operations compute no translation, judgement, context or state key.
@@ -257,9 +257,9 @@ B-12 additionally admits only these exact native type items, so query,
 fairness, bounded-measure and hybrid-certificate producers and checkers retain one
 interface data definition:
 
-- `fsl_eval::automaton::capture_vector::CaptureBound`
-- `fsl_eval::automaton::capture_vector::CaptureVector`
-- `fsl_eval::automaton::capture_vector::CapturedLane`
+- `fsl_eval_kernel::automaton::capture_vector::CaptureBound`
+- `fsl_eval_kernel::automaton::capture_vector::CaptureVector`
+- `fsl_eval_kernel::automaton::capture_vector::CapturedLane`
 - `fsl_replay::target::ModelSubjectTarget`
 - `fsl_replay::target::ReplayTarget`
 - `fsl_replay::hybrid_replay::certificate::wire::HybridCertificate`

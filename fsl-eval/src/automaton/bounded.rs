@@ -448,7 +448,7 @@ impl BoundedTranslation {
             return Err(KeyRefusal::ForeignContext);
         }
         let state = self.state(state)?;
-        Ok((AutomatonStateKey(octets.to_vec()), state))
+        Ok((AutomatonStateKey::imported(octets.to_vec()), state))
     }
 
     /// The bounded state `body` encodes. `#[string_edge]`: reads an imported
