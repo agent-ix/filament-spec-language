@@ -7092,3 +7092,174 @@ fn a_cancellation_during_expansion_stops_the_build_with_the_first_cause() {
         assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
     }
 }
+
+/// Two independent retry loops into `phase = 1`: from `phase = 0` the
+/// expected cost is 40, from `phase = 2` it is 10.
+fn qsl4434_world(threshold: &str, order: &[i64]) -> World {
+    let claim = [("Cost", threshold), ("High", ">= rational(15, 1)")]
+        .map(|(name, bound)| format!("probabilistic {name} using inf on M over (x: M::Item) under Even on origin {{ expected accumulate cost until holds(x.phase = 1) {bound} }}"))
+        .join("\n");
+    let model = prob_world::Model {
+        package: "test/qsl4434",
+        object: "Item",
+        population: "items",
+        key: "x",
+        integers: vec![("Phase", 0, 2)],
+        fields: vec![("phase", "ix://test/qsl4434/Phase".to_owned())],
+        operations: ["fast", "slow"]
+            .into_iter()
+            .map(|name| prob_world::Operation {
+                name,
+                parameters: vec![("done", prob_world::BOOLEAN.to_owned())],
+                modifies: vec!["phase"],
+                deletes: false,
+            })
+            .collect(),
+        body: format!(
+            "pre LiveFast using v on M::Item::fast {{ self.phase = 0 }}\n\
+             post Fasted using v on M::Item::fast {{ (done and self.phase = 1) or (not done and self.phase = 0) }}\n\
+             pre LiveSlow using v on M::Item::slow {{ self.phase = 2 }}\n\
+             post Slowed using v on M::Item::slow {{ (done and self.phase = 1) or (not done and self.phase = 2) }}\n\
+             random Item::fast(done) ~ {{ true: 1, false: 1 }};\n\
+             random Item::slow(done) ~ {{ true: 1, false: 9 }};\n\
+             terminal Done using v on M when {{ self.phase = 1 }};\n\
+             reward cost on Item::fast = 20;\n\
+             reward cost on Item::slow = 1;\n\
+             workload Even on M {{ weight Item::fast = 1; weight Item::slow = 1; }}\n{claim}\n"
+        ),
+        initial: serde_json::json!({"phase": {"integer": "0"}}),
+    };
+    let initials = order
+        .iter()
+        .map(|phase| serde_json::json!({"phase": {"integer": phase.to_string()}}))
+        .collect::<Vec<_>>();
+    World::with_initials(&model, &initials)
+}
+
+/// The public request, under a rational budget of `bits`, small enough that
+/// the exact solve gives way to interval iteration.
+fn qsl4434_run(world: &World, bits: u64) -> fsl_analyze::analyze::AnalyzeRecord {
+    let mut request = world.request("Cost", ModelCheckLimits::default());
+    request.limits.max_rational_bits = bits;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    fsl_analyze::analyze::analyze_items(
+        &fsl_analyze::analyze::Engines::fsl().expect("EN-5 registers"),
+        vec![fsl_analyze::analyze::exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            request,
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
+    )
+    .expect("the analysis output allowance admits this request")
+    .remove(0)
+}
+
+/// Two initial states, in both orders, past the rational budget. FR-203-AC-24
+/// aggregates every initial state (the minimum for `>=`) and keeps one entry
+/// per initial state; FR-198 stops the interval only when every initial state
+/// lies on one side. The claim's minimum here is 10.
+#[trace("FR-203-AC-24")]
+#[test]
+fn qsl4434_expected_reward_bounds_cover_every_initial_state() {
+    let mut wrong = Vec::new();
+    for order in [[0, 2], [2, 0]] {
+        // The two values lie on different sides of 15, so no order may prove it.
+        let split = qsl4434_run(&qsl4434_world(">= rational(15, 1)", &order), 5);
+        let split = split.terminal().expect("settles").value();
+        if matches!(split, fsl_replay::TerminalValue::Proved { .. }) {
+            wrong.push(format!("{order:?} >= 15: false claim proved: {split:?}"));
+        }
+        // Both values meet these bounds.
+        for bound in [">= rational(1, 2)", ">= rational(5, 1)"] {
+            let record = qsl4434_run(&qsl4434_world(bound, &order), 5);
+            let value = record.terminal().expect("settles").value();
+            let fsl_replay::TerminalValue::Proved {
+                basis: fsl_replay::ProofBasis::ValueBounds { lower, entries, .. },
+                ..
+            } = value
+            else {
+                wrong.push(format!(
+                    "{order:?} {bound}: true claim not proved: {value:?}"
+                ));
+                continue;
+            };
+            if lower.value() > &ratio(10, 1) || entries.len() != 2 {
+                wrong.push(format!(
+                    "{order:?} {bound}: lower {:?} (claim value 10), {} of 2 entries",
+                    lower.value(),
+                    entries.len()
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The independent checker takes a `>=` expected-reward bound at the minimum
+/// over every initial root (FR-201), so it must reject a lower document for
+/// `>= 15` when one root's lower value is 1, whichever root comes first.
+#[test]
+fn qsl4434_checker_rejects_a_bound_one_initial_root_misses() {
+    let mut wrong = Vec::new();
+    for order in [[0, 2], [2, 0]] {
+        let world = qsl4434_world(">= rational(1, 2)", &order);
+        let record = qsl4434_run(&world, 5);
+        let bytes = record
+            .terminal()
+            .expect("settles")
+            .exact_certificate_document()
+            .expect("lower document");
+        let mut limits = world.request("Cost", ModelCheckLimits::default()).limits;
+        limits.max_rational_bits = 5;
+        let limits =
+            fsl_replay::ProbabilityDocumentLimits::for_interval(&limits, prob_world::UNLIMITED);
+        let read =
+            fsl_replay::read_value_bounds_probability_proof_document(bytes, limits, &Cancel::new())
+                .expect("readable");
+        // The accepted lower rows, restated as evidence for `High` (`>= 15`).
+        let high = claim_identity(world.claim("High")).expect("identity");
+        let mut document = read.document.document().clone();
+        document.identity = high.clone();
+        let ranking = String::from_utf8_lossy(bytes).contains("\"ranking\"");
+        let restated = fsl_replay::write_value_bounds_proof_document(
+            &fsl_replay::assemble_probability_proof_document(
+                document,
+                fsl_replay::ProofProfile::Exact,
+                Vec::new(),
+            ),
+            read.side,
+            fsl_replay::BoundMembers {
+                ranking,
+                policy: false,
+            },
+            limits,
+            &Cancel::new(),
+            None,
+        )
+        .expect("rewritable");
+        let check = world
+            .checker()
+            .check_document_as(
+                world.package.graph().probabilistic_model().claims(),
+                &high,
+                &restated,
+                fsl_replay::CertificateRole::Claim,
+                limits,
+                &Cancel::new(),
+            )
+            .expect("the check completes");
+        if let fsl_replay::ExactProbabilityCertificateCheck::Accepted(accepted) = check {
+            wrong.push(format!(
+                "{order:?}: >= 15 accepted at value {:?}",
+                accepted.value()
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
