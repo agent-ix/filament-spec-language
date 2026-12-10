@@ -46,6 +46,29 @@ const LIMITS: Limits = Limits::new(u64::MAX);
 /// `crate::model::key::EffectiveId` import keeps working unchanged.
 pub use filament_exact::EffectiveId;
 
+/// The declaration-node text used to identify a population in snapshots.
+/// Its ordering is the ordering of that text, preserving map iteration and
+/// canonical snapshot bytes.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct PopulationKey(String);
+
+impl PopulationKey {
+    /// Decode the exact text accepted by the existing snapshot reader.
+    pub fn decode(text: String) -> Self {
+        Self(text)
+    }
+
+    /// Key a population by the declaration node recorded by its model.
+    pub fn from_declaration(declaration: &DeclarationKey) -> Self {
+        Self(declaration.node.clone())
+    }
+
+    /// The exact declaration-node text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// The structural key of a model declaration node: the declaring package's
 /// identity, the path `[tag, form, node]` (the IR node string is one opaque
 /// segment, never split or hashed) and ordinal 0.

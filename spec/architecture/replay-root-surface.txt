@@ -657,7 +657,7 @@ use PluginReplayRefusal
 use PluginResultRefusal
 use PopulationDocument
 use PopulationMapping
-use PopulationName
+use PopulationRef
 use PopulationSite
 use PopulationTrace
 use PremiseDefect

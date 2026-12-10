@@ -28,6 +28,7 @@ pub mod budget;
 pub mod canonical_json;
 pub mod consequent;
 pub mod diagnostic;
+pub mod ident;
 pub mod identity_limits;
 pub mod intake_limits;
 pub mod json_number;
@@ -57,6 +58,7 @@ pub mod witness;
 
 pub use backend::{BackendId, EmptyBackendIdentity};
 pub use diagnostic::{Code, Diagnostic, Phase, SyntaxLimit};
+pub use ident::{PopulationName, PopulationRef};
 pub use nonempty::{EmptyCollection, NonEmptyVec, PairedItem};
 pub use qualified_name::{InvalidQualifiedName, QualifiedName};
 /// FR-286: catalog pairs produced by this crate's typed diagnostic causes.
