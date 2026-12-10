@@ -305,7 +305,7 @@ pub enum ClauseRunNotAnItem {
     Category(Category),
     /// The run's clause-run record could not be written.
     #[error("the clause-run record could not be written: {0}")]
-    Record(Box<crate::spine::NativeRunResultError>),
+    Record(#[source] Box<crate::spine::NativeRunResultError>),
 }
 
 impl From<crate::spine::NativeRunResultError> for ClauseRunNotAnItem {
