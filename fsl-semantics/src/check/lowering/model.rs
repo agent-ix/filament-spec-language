@@ -3116,8 +3116,11 @@ impl<'a> Lowering<'a> {
             key.clone(),
             model_node_content(owner, node_tag, form),
         )?;
-        self.correspondence
-            .record(key.clone(), declaration.clone())
+        filament_checked::construct::record_correspondence(
+            &mut self.correspondence,
+            key.clone(),
+            declaration.clone(),
+        )
             .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
         Ok(key)
     }
@@ -3157,8 +3160,11 @@ impl<'a> Lowering<'a> {
             body: BodyTerm::aggregate(Vec::new()),
         };
         self.insert_declared_node(location, key.clone(), content.clone())?;
-        self.correspondence
-            .record(key.clone(), declaration.clone())
+        filament_checked::construct::record_correspondence(
+            &mut self.correspondence,
+            key.clone(),
+            declaration.clone(),
+        )
             .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
         self.record(key.clone(), OccurrenceRole::Declaration, location.clone());
 

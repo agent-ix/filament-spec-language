@@ -73,9 +73,8 @@ mod draft;
 pub(crate) mod emission;
 pub(crate) mod lowering;
 
-pub use crate::evaluator::decodable_argument;
+use filament_checked::model::hyper::decodable_argument;
 pub(crate) use draft::{AtomData, ConjunctData, HyperClauseDraft, RelationDraft};
-pub use lowering::{operation_text, STUTTER_TEXT};
 
 /// The stage name this module's faults report.
 const STAGE: &str = "check.hyper";
@@ -789,9 +788,9 @@ pub fn package_hyper_clause(
             form.profile == TemporalProfile::InfiniteTrace,
             true,
         ),
+        subject_models: Some(form.subject_models),
         facts: HyperClauseFacts {
             span: form.span,
-            subject_models: Some(form.subject_models),
             populations,
             match_expression: None,
             universal: Vec::new(),
@@ -1827,9 +1826,9 @@ fn check_behaviours<'a>(
             profile == TemporalProfile::InfiniteTrace,
             true,
         ),
+        subject_models: None,
         facts: HyperClauseFacts {
             span: form.span,
-            subject_models: None,
             populations,
             match_expression,
             universal: universal.facts,
@@ -3965,9 +3964,9 @@ fn check_relation(
         parameters: body_parameters,
         component_reads,
         claim: temporal_clause::view::claim_of(BTreeMap::new(), true, true),
+        execution_aliases,
         facts: RelationFacts {
             span: form.span,
-            execution_aliases,
             body: form.body.expression.clone(),
             body_spans: form.body.spans.clone(),
             code_domains,

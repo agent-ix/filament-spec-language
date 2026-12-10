@@ -124,7 +124,7 @@ fn located<'t>(text: &'t str, cause: &ProtocolAnchorCause) -> &'t str {
 
 fn models(graph: &SourceCheckedGraph) -> Vec<MemoryModelName> {
     graph
-        .protocol("Flow")
+        .checked().protocol("Flow")
         .expect("the checked protocol")
         .memory()
         .parallels()
@@ -328,7 +328,7 @@ fn each_fence_ordering_is_recorded() {
         let graph = checks(&protocol(&format!(
             "sequence Main {{ fence Barrier ordering {written}; }}"
         )));
-        let memory = &graph.protocol("Flow").expect("checked").memory();
+        let memory = &graph.checked().protocol("Flow").expect("checked").memory();
         let [fence] = &memory.fences()[..] else {
             panic!("one fence: {memory:?}");
         };
@@ -531,7 +531,7 @@ fn classes(source: &str) -> Vec<(String, Option<AccessClass>, Option<AccessOrder
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
-    let checked = graph.protocol("Flow").expect("the checked protocol");
+    let checked = graph.checked().protocol("Flow").expect("the checked protocol");
     checked
         .memory()
         .accesses()
@@ -665,7 +665,7 @@ fn store_buffering_checks_under_every_memory_model() {
             .expect("checks");
         assert!(
             graph
-                .protocol("Flow")
+                .checked().protocol("Flow")
                 .expect("checked")
                 .memory()
                 .accesses()
@@ -675,7 +675,7 @@ fn store_buffering_checks_under_every_memory_model() {
         );
         assert_eq!(
             graph
-                .protocol("Flow")
+                .checked().protocol("Flow")
                 .expect("checked")
                 .memory()
                 .parallels()[0]
@@ -866,7 +866,7 @@ fn atomicity_follows_the_written_ordering() {
                 &crate::check::test_support::ZeroRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
-        let checked = graph.protocol("Flow").expect("the checked protocol");
+        let checked = graph.checked().protocol("Flow").expect("the checked protocol");
         checked
             .memory()
             .accesses()

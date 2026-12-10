@@ -86,7 +86,10 @@ fn check_under(
 
 fn claim<'g>(graph: &'g CheckedGraph, name: &str) -> &'g CheckedStateGraphClaim {
     graph
-        .state_graph_claim(name)
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == name)
         .unwrap_or_else(|| panic!("`{name}` checked"))
 }
 
@@ -173,7 +176,7 @@ fn possible_checks_to_the_possible_form() {
         reference("c.versionNumber = 2"),
         reference("c.versionNumber = 3")
     );
-    assert_eq!(graph.state_graph_claims().len(), 2);
+    assert_eq!(graph.checked().state_graph_claims().len(), 2);
 }
 
 /// TC-590, the form part of FR-165 (instances and node identity are deferred): an `always possible` claim without `from` checks with `from`

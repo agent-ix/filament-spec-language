@@ -192,7 +192,7 @@ const ABS_INV: &str =
 #[test]
 fn a_concrete_invariant_is_a_hypothesis_of_every_record() {
     let graph = checked_counter(&format!("{}\n{CAS_INV}", cas_refines_counter()));
-    let [invariant] = graph.state_clauses() else {
+    let [invariant] = graph.checked().state_clauses() else {
         panic!("one invariant clause");
     };
     let found = records(&graph);
@@ -218,7 +218,7 @@ fn an_abstract_model_invariant_is_not_a_hypothesis_in_either_order() {
     let forward = checked_counter(&format!("{base}\n{CAS_INV}{ABS_INV}"));
     let backward = checked_counter(&format!("{base}\n{ABS_INV}{CAS_INV}"));
     let concrete = forward
-        .state_clauses()
+        .checked().state_clauses()
         .iter()
         .find(|clause| clause.name() == "CasInv")
         .expect("CasInv")

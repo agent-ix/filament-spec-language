@@ -207,7 +207,7 @@ fn only(found: &[Found]) -> &Found {
 fn the_refinement(graph: &CheckedGraph) -> Refinement<'_> {
     let all = refinements(graph);
     let [refinement] = all[..] else {
-        panic!("one refinement: {:?}", graph.refinements());
+        panic!("one refinement: {:?}", graph.checked().refinements());
     };
     refinement
 }
@@ -229,7 +229,7 @@ fn a_static_role_can_bind_to_a_whole_model_alias() {
             found.iter().map(|item| &item.refusal).collect::<Vec<_>>()
         )
     });
-    let roles = graph.protocol("Whole").expect("checked protocol").roles();
+    let roles = graph.checked().protocol("Whole").expect("checked protocol").roles();
     let [w, u] = roles else {
         panic!("the protocol has two roles: {roles:?}");
     };
@@ -1643,7 +1643,7 @@ fn a_node_row_argument_of_the_wrong_type_is_refused_at_the_argument() {
     // The role `w` of `Twice` is `on Spec::Counter`.
     let base = checked(&cas_twice(), None);
     let counter = base
-        .protocol("Twice")
+        .checked().protocol("Twice")
         .and_then(|twice| twice.roles().first())
         .and_then(|role| role.context().cloned())
         .expect("the role w acts on Spec::Counter");

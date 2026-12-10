@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use filament_exact::{NodeKey, Reservation, ReservationDenied};
 use filament_semantic_value::location::ExpressionLocation;
-use fsl_semantics::model::footprint::FootprintBudget;
+use fsl_semantics::model::footprint::{FootprintBudget, GraphFootprint};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
@@ -104,7 +104,11 @@ fn runs(log: &[String]) -> String {
 }
 
 fn keys(graph: &CheckedGraph) -> Vec<NodeKey> {
-    graph.semantic_graph().nodes().map(|node| node.key()).collect()
+    graph
+        .semantic_graph()
+        .nodes()
+        .map(|node| node.key())
+        .collect()
 }
 
 fn locations(graph: &CheckedGraph) -> Vec<ExpressionLocation> {
@@ -121,18 +125,22 @@ fn locations(graph: &CheckedGraph) -> Vec<ExpressionLocation> {
 fn walk(graph: &CheckedGraph, budget: &mut Recorder<'_>) -> Result<Vec<String>, ReservationDenied> {
     let keys = keys(graph);
     let mut points = Vec::new();
-    graph.try_for_each_diagnostic_point(budget, &mut |location, point, budget| {
-        budget.log.push("visit".to_owned());
-        points.push(format!(
-            "{location:?} -> {:?}",
-            point.map(|(node, origin)| (
-                keys.iter().position(|held| held == node),
-                origin.role(),
-                origin.ordinal()
-            ))
-        ));
-        Ok::<_, ReservationDenied>(())
-    })?;
+    let mut adapter = GraphFootprint(budget);
+    graph.checked().try_for_each_diagnostic_point(
+        &mut adapter,
+        &mut |location, point, budget| {
+            budget.0.log.push("visit".to_owned());
+            points.push(format!(
+                "{location:?} -> {:?}",
+                point.map(|(node, origin)| (
+                    keys.iter().position(|held| held == node),
+                    origin.role(),
+                    origin.ordinal()
+                ))
+            ));
+            Ok::<_, ReservationDenied>(())
+        },
+    )?;
     Ok(points)
 }
 
@@ -155,7 +163,8 @@ fn record(out: &mut String, name: &str, graph: &CheckedGraph) {
     for location in asked {
         let mut budget = Recorder::new(&keys);
         let point = graph
-            .diagnostic_point_at_with_budget(&location, &mut budget)
+            .checked()
+            .diagnostic_point_at_with_budget(&location, &mut GraphFootprint(&mut budget))
             .expect("an unlimited lookup")
             .map(|(node, _)| budget.name(node));
         writeln!(out, "at {location:?} = {point:?}{}", runs(&budget.log)).unwrap();
@@ -165,10 +174,11 @@ fn record(out: &mut String, name: &str, graph: &CheckedGraph) {
 /// The join-function and body-authentication lookups of every function.
 fn record_functions(out: &mut String, graph: &CheckedGraph) {
     let keys = keys(graph);
-    for function in graph.evaluator_functions().functions() {
+    for function in graph.checked().functions().functions() {
         let log = std::cell::RefCell::new(Vec::new());
         let name = |key: &NodeKey| keys.iter().position(|held| held == key);
         let body = graph
+            .checked()
             .diagnostic_join_function_with_work(
                 function.identity(),
                 &mut |units| {
@@ -192,6 +202,7 @@ fn record_functions(out: &mut String, graph: &CheckedGraph) {
         .unwrap();
         let mut log = Vec::new();
         let owned = graph
+            .checked()
             .authenticates_checked_body_with_work(function.body(), &mut |units| {
                 log.push(format!("w{units}"));
                 Ok::<_, ReservationDenied>(())
@@ -240,22 +251,23 @@ fn importer() -> CheckedGraph {
 
 fn record_imports(out: &mut String, graph: &CheckedGraph) {
     writeln!(out, "== imports").unwrap();
-    for imported in graph.imported_graphs() {
-        writeln!(out, "import marker={}", imported.declares_function("marker")).unwrap();
+    let scope = graph.checked().scope();
+    let declares_marker = |imported: &filament_checked::CheckedGraph| {
+        imported.functions().function_identity("marker").is_some()
+    };
+    for imported in scope.imported_graphs() {
+        writeln!(out, "import marker={}", declares_marker(imported)).unwrap();
     }
-    let callee = graph
+    let callee = scope
         .imported_graphs()
         .next()
-        .and_then(|imported| imported.function_identity("f"))
+        .and_then(|imported| imported.functions().function_identity("f"))
         .expect("f is exported");
-    let found = graph
-        .scope()
-        .imported_graph(&callee)
-        .map(|imported| imported.declares_function("marker"));
+    let found = scope.imported_graph(callee).map(declares_marker);
     writeln!(out, "callee f marker={found:?}").unwrap();
-    let exported = graph
+    let exported = scope
         .imported_graphs()
-        .filter(|imported| imported.function_identity("f").as_ref() == Some(&callee))
+        .filter(|imported| imported.functions().function_identity("f") == Some(callee))
         .count();
     writeln!(out, "libraries exporting the callee={exported}").unwrap();
 }
@@ -283,7 +295,8 @@ fn a_denied_lookup_stops_at_the_denied_call() {
         let last = locations(&graph).pop().expect("a location");
         let mut at = Recorder::new(&keys);
         graph
-            .diagnostic_point_at_with_budget(&last, &mut at)
+            .checked()
+            .diagnostic_point_at_with_budget(&last, &mut GraphFootprint(&mut at))
             .expect("an unlimited lookup");
         for (full, is_walk) in [(&full, true), (&at, false)] {
             for (total, compare) in [(full.works, false), (full.compares, true)] {
@@ -301,7 +314,11 @@ fn a_denied_lookup_stops_at_the_denied_call() {
                         walk(&graph, &mut budget).map(|_| ())
                     } else {
                         graph
-                            .diagnostic_point_at_with_budget(&last, &mut budget)
+                            .checked()
+                            .diagnostic_point_at_with_budget(
+                                &last,
+                                &mut GraphFootprint(&mut budget),
+                            )
                             .map(|_| ())
                     };
                     assert_eq!(denied, Err(ReservationDenied), "{name} {compare} {k}");

@@ -5,20 +5,21 @@ use filament_contract_model::NativeJoinChargeKind;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use ix_trace_rs::implements;
 
+use crate::model::reward::RewardEvaluator;
 use super::{
-    SourceCheckedGraph, PackageDeclarations, RewardEvaluator, SemanticCheckRefusal, SourceUseBudget,
+    SourceCheckedGraph, PackageDeclarations, SemanticCheckRefusal, SourceUseBudget,
     SourceUseLocus, SourceUseRefusal,
 };
 
 /// Process-local witness of the checked graph whose source captures were retained.
 #[derive(Clone, Debug)]
-pub struct SourceUseIdentity(super::CheckedGraphIdentity);
+pub struct SourceUseIdentity(filament_checked::GraphIdentity);
 
 impl SourceUseIdentity {
     /// Whether this is the same original source check, including its clones.
     #[implements("FSpec-FR-322-AC-666")]
     pub fn matches(&self, graph: &SourceCheckedGraph) -> bool {
-        self.0.matches(&graph.graph_identity)
+        self.0.ptr_eq(graph.checked.identity())
     }
 }
 
@@ -69,6 +70,6 @@ impl SourceCheckedGraph {
     /// Borrow the identity already assigned to this original source check.
     #[implements("FSpec-FR-322-AC-666")]
     pub fn source_use_identity(&self) -> SourceUseIdentity {
-        SourceUseIdentity(self.graph_identity.clone())
+        SourceUseIdentity(self.checked.identity().clone())
     }
 }

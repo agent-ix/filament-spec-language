@@ -4950,8 +4950,8 @@ fn model_population_projection_is_unique_across_package_aliases() {
         &crate::check::test_support::ZeroRewardEvaluator,
     )
     .expect("the Config alias invariant checks");
-    assert_eq!(checked.state_clauses().len(), 1);
-    assert_eq!(checked.state_clauses()[0].name(), "ConfigNonNegative");
+    assert_eq!(checked.checked().state_clauses().len(), 1);
+    assert_eq!(checked.checked().state_clauses()[0].name(), "ConfigNonNegative");
 }
 
 /// `declarations` in a unit selecting `example/config-version` as `Config`
@@ -5021,7 +5021,7 @@ fn a_second_alias_names_every_package_type_as_the_first_alias_does() {
     );
     let parameters = |name: &str| -> Vec<ValueType> {
         checked
-            .callable(name)
+            .checked().functions().callable(name)
             .unwrap_or_else(|| panic!("{name} is checked"))
             .parameters()
             .iter()
@@ -5172,7 +5172,7 @@ fn a_unit_record_keeps_its_bare_name_apart_from_both_alias_spellings() {
          d: Config::ConfigVersion): Boolean pure { r.versionNumber >= 0 and c = d }",
     );
     let parameters: Vec<ValueType> = checked
-        .callable("local")
+        .checked().functions().callable("local")
         .expect("local is checked")
         .parameters()
         .iter()
@@ -5271,7 +5271,7 @@ fn two_units_name_one_package_through_their_own_aliases() {
     .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
     let parameters = |name: &str| -> Vec<ValueType> {
         checked
-            .callable(name)
+            .checked().functions().callable(name)
             .unwrap_or_else(|| panic!("{name} is checked"))
             .parameters()
             .iter()
@@ -5376,7 +5376,7 @@ fn one_alias_two_units_bind_to_two_packages_names_each_units_own_package() {
     .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
     let a = first_parameter(&checked, "fa");
     let b = first_parameter(&checked, "fb");
-    let m = checked.callable("fa").expect("fa is checked").parameters()[1]
+    let m = checked.checked().functions().callable("fa").expect("fa is checked").parameters()[1]
         .1
         .clone();
     assert!(matches!(&a, ValueType::Reference(_)), "{a:?}");
@@ -5573,7 +5573,7 @@ fn a_whole_model_role_on_a_shared_alias_selects_its_own_units_package() {
     .unwrap_or_else(|refusals| panic!("both protocols check: {refusals:?}"));
     let selection = |name: &str| {
         let protocol = checked
-            .protocols()
+            .checked().protocols()
             .iter()
             .find(|protocol| protocol.name() == name)
             .unwrap_or_else(|| panic!("{name} is checked"));
@@ -5683,7 +5683,7 @@ fn aggregate_units_resolve_types_and_retain_the_declaring_source() {
     ]);
     let second = assemble(vec![(source_a.clone(), unit_a), (source_b.clone(), unit_b)]);
 
-    let callable = first.callable("px").expect("px is checked");
+    let callable = first.checked().functions().callable("px").expect("px is checked");
     let parameters = callable.parameters();
     assert!(matches!(&parameters[0].1, ValueType::Composite(_)));
     let region = first
@@ -5706,8 +5706,8 @@ fn aggregate_units_resolve_types_and_retain_the_declaring_source() {
         second.function_identity("px"),
         "request order does not change function identity"
     );
-    let first_point = first.checked_type_nodes().next().unwrap().node();
-    let second_point = second.checked_type_nodes().next().unwrap().node();
+    let first_point = first.checked().checked_type_nodes().next().unwrap().node();
+    let second_point = second.checked().checked_type_nodes().next().unwrap().node();
     assert_eq!(first_point, second_point);
 
     let expected_point = filament_exact::NodeKey::new(
@@ -5724,7 +5724,7 @@ fn aggregate_units_resolve_types_and_retain_the_declaring_source() {
         |authority: &str, identity: &str, unit_text: &str, variation: &str| {
             let (source, unit) = parsed_unit_as(authority, identity, unit_text);
             let graph = assemble(vec![(source.clone(), unit)]);
-            let point = graph.checked_type_nodes().next().unwrap().node();
+            let point = graph.checked().checked_type_nodes().next().unwrap().node();
             assert_eq!(point, expected_point, "{variation}");
             (graph, source)
         };

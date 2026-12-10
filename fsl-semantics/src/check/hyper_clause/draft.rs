@@ -9,6 +9,7 @@
 //! [`HyperClauseFacts`]. A draft is never public.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use filament_checked::model::hyper::{
     AtomSlot, CheckedAtomCondition, CheckedHyperClause, CheckedModelRelation, CheckedQuantifier,
@@ -23,6 +24,7 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::quantity::UnitTable;
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use crate::check::hyper_clause::MatchPart;
 use crate::check::source_facts::{HyperClauseFacts, RelationFacts};
@@ -49,6 +51,50 @@ pub(crate) struct ConjunctData {
     pub(crate) written: Vec<Option<String>>,
 }
 
+/// `group` restricted to the classes without fairness.
+///
+/// EN-1 can quotient only these classes: a fair variable must retain its own
+/// slot throughout a concrete behaviour.
+#[implements("FR-174-AC-5", "FR-400-AC-70")]
+fn fairness_preserving_copy_group(
+    quantifiers: &[CheckedQuantifier],
+    group: &CopyGroup,
+) -> CopyGroup {
+    use filament_checked::construct;
+
+    let fair = |name: &str| {
+        quantifiers
+            .iter()
+            .any(|quantifier| quantifier.variable() == name && !quantifier.fairness().is_empty())
+    };
+    let classes: Vec<Vec<String>> = group
+        .classes()
+        .iter()
+        .filter(|class| !class.iter().any(|name| fair(name)))
+        .cloned()
+        .collect();
+    let kept = |position: usize| {
+        quantifiers.get(position).is_some_and(|quantifier| {
+            classes
+                .iter()
+                .any(|class| class.contains(&quantifier.variable().to_owned()))
+        })
+    };
+    let generators = group
+        .generators()
+        .iter()
+        .filter(|generator| kept(generator.first()))
+        .map(|generator| {
+            construct::copy_generator(
+                generator.first(),
+                generator.second(),
+                generator.atoms().to_vec(),
+            )
+        })
+        .collect();
+    construct::copy_group(classes, generators)
+}
+
 /// A hyper clause over `behaviours` while checking and lowering.
 #[derive(Clone, Debug)]
 pub(crate) struct HyperClauseDraft {
@@ -67,6 +113,9 @@ pub(crate) struct HyperClauseDraft {
     pub(crate) package_atoms: BTreeMap<usize, (NodeKey, usize)>,
     pub(crate) identity: HyperIdentity,
     pub(crate) claim: TemporalClaim,
+    /// The authenticated model identity of each subject alias of a package
+    /// form; a source clause keeps none.
+    pub(crate) subject_models: Option<BTreeMap<String, Arc<str>>>,
     pub(crate) facts: HyperClauseFacts,
     pub(crate) atom_data: BTreeMap<usize, AtomData>,
     pub(crate) universal_data: Vec<ConjunctData>,
@@ -134,6 +183,8 @@ impl HyperClauseDraft {
         self,
         occurrence: Option<OccurrenceKey>,
     ) -> (CheckedHyperClause, HyperClauseFacts) {
+        let fairness_preserving =
+            fairness_preserving_copy_group(&self.quantifiers, &self.copy_group);
         (
             filament_checked::construct::checked_hyper_clause(
                 self.name,
@@ -153,6 +204,8 @@ impl HyperClauseDraft {
                 None,
                 occurrence,
                 self.claim,
+                self.subject_models,
+                fairness_preserving,
             ),
             self.facts,
         )
@@ -207,6 +260,8 @@ pub(crate) struct RelationDraft {
     pub(crate) parameters: Vec<(String, ValueType)>,
     pub(crate) component_reads: BTreeMap<Location, (usize, Observation)>,
     pub(crate) claim: TemporalClaim,
+    /// The selected model alias of each execution, in source order.
+    pub(crate) execution_aliases: Vec<String>,
     pub(crate) facts: RelationFacts,
 }
 
@@ -222,6 +277,7 @@ impl RelationDraft {
             parameters: relation.parameters().to_vec(),
             component_reads: relation.component_reads().clone(),
             claim: relation.claim().clone(),
+            execution_aliases: relation.execution_aliases().to_vec(),
             facts: facts.clone(),
         }
     }
@@ -244,6 +300,7 @@ impl RelationDraft {
                 self.claim,
                 identity,
                 occurrence,
+                self.execution_aliases,
             ),
             self.facts,
         )
@@ -256,6 +313,6 @@ impl RelationDraft {
 
     /// The selected model alias for each execution, in source order.
     pub(crate) fn execution_aliases(&self) -> &[String] {
-        &self.facts.execution_aliases
+        &self.execution_aliases
     }
 }

@@ -474,7 +474,7 @@ impl Admission {
         let (snapshot, bytes) = provision(&label("current"), &document);
         let snapshots = BTreeMap::from([(snapshot.clone(), bytes)]);
         let invocations = BTreeMap::new();
-        let clause = self.graph.state_clause("SysOk").expect("SysOk is checked");
+        let clause = self.graph.checked().state_clause("SysOk").expect("SysOk is checked");
         let facts = ClauseFacts {
             identity: clause.identity().clone(),
             kind: clause.kind(),
@@ -484,7 +484,7 @@ impl Admission {
             named_populations: fsl_semantics::source::state_clause_named_reads(clause),
         };
         let admitted = admit_observations(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &facts,
             &self.packages,
@@ -552,7 +552,7 @@ fn read(variant: &Variant, document: Value) -> Reader {
         .into_iter()
         .map(|(initial, type_name)| {
             let universe = fsl_semantics::model::observation::population_universe_for(
-                admission.graph.model_selections(),
+                admission.graph.checked().model_selections(),
                 &admission.packages,
                 ModelNormalizationLimits::default(),
                 crate::relationship_navigation::object(&admission.graph, type_name),
@@ -1255,7 +1255,7 @@ impl Admission {
     ) -> Result<AdmittedObservations, AdmissionFailure> {
         let checked_clause = self
             .graph
-            .state_clause(clause)
+            .checked().state_clause(clause)
             .expect("the clause is checked");
         let operation = checked_clause.operation().expect("an operation clause");
         let facts = ClauseFacts {
@@ -1277,7 +1277,7 @@ impl Admission {
             named_populations: fsl_semantics::source::state_clause_named_reads(checked_clause),
         };
         admit_observations(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &facts,
             &self.packages,
@@ -1341,7 +1341,7 @@ impl Admission {
             },
         };
         let admitted = admit_frame_invocation(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &facts,
             &self.packages,

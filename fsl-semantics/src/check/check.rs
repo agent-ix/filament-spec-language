@@ -2357,6 +2357,17 @@ impl Scope {
             }
         }
         let dispatch_operations = self.dispatch_operations.clone();
+        // FR-400 "Imported graphs": once per library, in qualifier order,
+        // each sharing the imported record's own checked graph.
+        let imports = self
+            .imported_packages()
+            .map(|import| {
+                construct::imported_graph(
+                    std::sync::Arc::clone(import.graph.checked()),
+                    import.view.exports().map(|(_, node)| node.clone()).collect(),
+                )
+            })
+            .collect();
         construct::checked_scope_view(
             self.types.clone(),
             variant_types,
@@ -2366,6 +2377,7 @@ impl Scope {
             self.ieee_profile.is_some(),
             self.enum_member_index().clone(),
             dispatch_operations,
+            imports,
         )
     }
 }

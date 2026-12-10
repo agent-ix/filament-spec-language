@@ -19,17 +19,17 @@ impl FootprintGraph for SourceCheckedGraph {
     fn footprint_state_clauses(
         &self,
     ) -> &[filament_checked::model::state_clause::CheckedStateClause] {
-        self.state_clauses()
+        self.checked().state_clauses()
     }
 
     #[implements("FR-155-AC-2")]
     fn footprint_function_body(&self, index: usize) -> Option<CheckedNode<'_>> {
-        self.function_state(index).map(|state| state.body())
+        self.checked().functions().function_state(index).map(|state| state.body())
     }
 
     #[implements("FR-155-AC-2")]
     fn footprint_dispatch_functions(&self, application: CheckedNode<'_>) -> Option<Vec<usize>> {
-        let application_key = self.node_key(application)?.clone();
+        let application_key = self.checked().node_key(application)?.clone();
         let decision = self
             .dispatch_producer_decisions()
             .get(&(application_key, application.location().clone()))?;
@@ -49,7 +49,7 @@ impl FootprintGraph for SourceCheckedGraph {
     ) -> Result<Option<Vec<usize>>, FootprintDerivationError> {
         let admission = FootprintAdmission::new(budget);
         admission.work(1)?;
-        let Some(application_key) = self.node_key(application) else {
+        let Some(application_key) = self.checked().node_key(application) else {
             return Ok(None);
         };
         let application_location = application.location();

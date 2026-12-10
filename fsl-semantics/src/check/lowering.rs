@@ -53,7 +53,7 @@ use filament_exact::{
 use super::check::{EnumBinding, Scope};
 use super::claims::BinderSite;
 use super::family::{DeclarationOccurrences, OccurrenceRole};
-use super::identity::ModelCorrespondence;
+use filament_checked::model::correspondence::ModelCorrespondence;
 use super::ir::DispatchProducerDecision;
 use super::ir::EqualityProducerData;
 use super::node_key::{
@@ -62,8 +62,9 @@ use super::node_key::{
 };
 use super::node_key::{
     LawRole, LeafSegment, LiteralValue, NodeKeyRefusal, NodeTag, Operation, OperationLaw,
-    OperationLeaf, OperationMode, Operator, Owner, SourceOwner,
+    OperationLeaf, OperationMode, Owner, SourceOwner,
 };
+use filament_checked::model::semantic_graph::Operator;
 use super::node_key::{NodeRef, PlaceholderId};
 use super::refusal::{
     CheckCause, CheckingLimitKind, CheckingStage, KeyFault, SemanticCheckRefusal, StageLimitCause,
@@ -794,26 +795,6 @@ impl SemanticGraph {
     /// The node keyed `key`.
     pub fn node(&self, key: NodeKey) -> Option<&SemanticNode> {
         self.nodes.get(&key)
-    }
-
-    /// The same native lookup with borrowed input and caller-funded key
-    /// comparisons, including every possible native hash collision.
-    #[implements("FR-226-AC-13")]
-    pub(super) fn node_ref_with_budget(
-        &self,
-        key: &NodeKey,
-        budget: &mut (impl crate::model::footprint::FootprintBudget + ?Sized),
-    ) -> Result<Option<&SemanticNode>, filament_exact::ReservationDenied> {
-        budget.work(1)?;
-        let mut keys = self.order.iter();
-        loop {
-            budget.work(1)?;
-            let Some(held) = keys.next() else {
-                break;
-            };
-            budget.admit_node_comparisons(held, key, 1)?;
-        }
-        Ok(self.nodes.get(key))
     }
 
     /// Every node, ascending by key.
@@ -2383,7 +2364,7 @@ impl<'a> Lowering<'a> {
             models,
             dispatch_tables,
             units,
-            correspondence: ModelCorrespondence::default(),
+            correspondence: filament_checked::construct::model_correspondence(),
             protocol_profile,
             graph: SemanticGraph::default(),
             occurrences,
@@ -5055,7 +5036,7 @@ impl<'a> Lowering<'a> {
         let key = self.insert_ref(
             location,
             NodeTag::Expression,
-            operator.semantic_form(),
+            crate::check::node_key::semantic_form(operator),
             Some(result_type.clone()),
             None,
             BodyTerm::application_node(operator, operation, result_type, arguments),
@@ -8866,7 +8847,7 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                     operands.push(PathSegment::Text(operator.as_str().to_owned()));
                 }
                 operands.push(PathSegment::Text(
-                    application.operator.wire_name().to_owned(),
+                    crate::check::node_key::wire_name(application.operator).to_owned(),
                 ));
                 if let NodeRef::Admitted(result_type) = &application.result_type {
                     operands.push(PathSegment::Node(result_type.clone()));
@@ -9497,7 +9478,7 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             for law in operation.laws() {
                 walk.text(&law.definition.identity);
             }
-            walk.text(application.operator.wire_name());
+            walk.text(crate::check::node_key::wire_name(application.operator));
             walk.node(&application.result_type);
         }
         BodyTerm::Frame(_)
@@ -10252,7 +10233,7 @@ mod stack_safe {
                 for law in operation.laws() {
                     walk.text(&law.definition.identity);
                 }
-                walk.text(application.operator.wire_name());
+                walk.text(crate::check::node_key::wire_name(application.operator));
                 walk.node(&application.result_type);
             }
             BodyTerm::Frame(_)

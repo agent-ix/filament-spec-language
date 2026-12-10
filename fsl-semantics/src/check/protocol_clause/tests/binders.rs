@@ -249,7 +249,7 @@ fn a_later_event_binder_reuses_a_compensation_trigger_name() {
             1,
         );
     let graph = checks(&source);
-    assert_eq!(graph.protocols().len(), 1);
+    assert_eq!(graph.checked().protocols().len(), 1);
 }
 
 /// FR-113-AC-9 (TC-512): an enclosing binder remains active in a nested
@@ -305,7 +305,7 @@ fn sibling_case_binders_of_one_name_are_out_of_scope_for_each_other() {
          }\n";
     let source = recovery_flow("Main::Committed", choice);
     let graph = checks(&source);
-    assert_eq!(graph.protocols().len(), 1);
+    assert_eq!(graph.checked().protocols().len(), 1);
 }
 
 /// FR-113-AC-11 (TC-512): a sequence threads a nested child's output into
@@ -406,7 +406,7 @@ fn two_protocols_sharing_an_ordinary_binder_name_both_check() {
     let combined = shared_binder_protocols();
     let checked = checks(&combined);
     let names: Vec<&str> = checked
-        .protocols()
+        .checked().protocols()
         .iter()
         .map(|protocol| protocol.name())
         .collect();

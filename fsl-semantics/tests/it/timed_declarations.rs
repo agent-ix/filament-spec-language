@@ -1072,7 +1072,7 @@ fn a_delay_is_recorded_exactly_in_the_models_unit_and_a_free_delay_is_none() {
         "delay ConfigVersion::attemptUpdate ~ uniform[1 s, 3 s];",
     )
     .expect("a delay on a dense model checks");
-    let model = checked.probabilistic_model();
+    let model = checked.checked().probabilistic_model();
     let [delay] = model.delays() else {
         panic!("one delay, got {:?}", model.delays());
     };
@@ -1089,7 +1089,7 @@ fn a_delay_is_recorded_exactly_in_the_models_unit_and_a_free_delay_is_none() {
         Some(delay.distribution())
     );
     let free = check_delays(true, "").expect("no delay checks");
-    assert!(free.probabilistic_model().delays().is_empty());
+    assert!(free.checked().probabilistic_model().delays().is_empty());
 }
 
 #[trace("TC-708", "FR-253-AC-3")]
@@ -1274,7 +1274,7 @@ fn boundary_and_recorded_delay_distributions_read_back_exactly() {
     let recorded = |declaration: &str| -> DelayDistribution {
         let checked = check_delays(true, &format!("{ATTEMPT} ~ {declaration};"))
             .unwrap_or_else(|refusals| panic!("{declaration} checks: {refusals:?}"));
-        let model = checked.probabilistic_model();
+        let model = checked.checked().probabilistic_model();
         let [delay] = model.delays() else {
             panic!("one delay, got {:?}", model.delays());
         };

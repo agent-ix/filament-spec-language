@@ -6,7 +6,7 @@ use super::*;
 /// The object type `function`'s first parameter names, in `checked`.
 pub(super) fn first_parameter(checked: &crate::check::SourceCheckedGraph, function: &str) -> ValueType {
     checked
-        .callable(function)
+        .checked().functions().callable(function)
         .unwrap_or_else(|| panic!("{function} is checked"))
         .parameters()[0]
         .1
@@ -17,7 +17,7 @@ pub(super) fn first_parameter(checked: &crate::check::SourceCheckedGraph, functi
 pub(super) fn clause_context(checked: &crate::check::SourceCheckedGraph, clause: &str) -> ValueType {
     ValueType::Reference(
         checked
-            .state_clauses()
+            .checked().state_clauses()
             .iter()
             .find(|checked| checked.name() == clause)
             .unwrap_or_else(|| panic!("{clause} is checked"))

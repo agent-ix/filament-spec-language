@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Located checking refusals and their closed codes and causes.
 
+use filament_checked::model::state_graph::PredicateRole;
 use filament_checked::model::protocol::AccessClass;
 use filament_checked::node::EndSide;
 use filament_exact::IllTypedCause;
@@ -2653,15 +2654,6 @@ pub enum StateGraphCause {
     },
 }
 
-/// Which predicate of a state-graph claim a refusal is about.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum PredicateRole {
-    /// `possible`'s, `always possible`'s and `unique path`'s end predicate (FSpec FR-475 slot `target`).
-    Target,
-    /// `always possible`'s `Q` and `unique path`'s `X`.
-    From,
-}
-
 impl StateGraphCause {
     /// One hand-over of [`CheckCause::code`]: the predicate's cause, or the
     /// code this cause decides itself.
@@ -3224,7 +3216,7 @@ pub enum CheckCause {
     /// An undefined or refused reward evaluation returned by S6a's
     /// `RewardEvaluator` port (FR-185). The evaluator's catalog pair and
     /// structured fields are preserved at the reward's source span.
-    RewardEvaluation(Box<super::RewardEvaluationFailure>),
+    RewardEvaluation(Box<crate::model::reward::RewardEvaluationFailure>),
     /// A `terminal when` predicate's checking refused (FR-124), with the
     /// declaration it is about.
     Terminal(Edge<super::terminal::TerminalRefusal>),
@@ -3860,7 +3852,7 @@ pub enum KeyFault {
     /// A model correspondence entry would give a node a second declaration
     /// or a declaration a second node (FR-303): names the recorded pair and
     /// the offered one.
-    CorrespondenceConflict(Box<super::identity::CorrespondenceConflict>),
+    CorrespondenceConflict(Box<filament_checked::model::correspondence::CorrespondenceConflict>),
     /// A protocol that passed S3 lacks a fact its node needs: its `run`
     /// root, its `finish` node, the checked body of its `finish` constraint
     /// or the binder slot of its closing record.

@@ -30,8 +30,9 @@ use crate::check::family::OccurrenceRole;
 
 use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, LiteralValue, MemberTerm,
-    NodeTag, Operation, Operator, TupleMember, TupleTerm,
+    NodeTag, Operation, TupleMember, TupleTerm,
 };
+use filament_checked::model::semantic_graph::Operator;
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::check::source_facts::{PredicateFacts, TimedSite};
 use crate::check::timed_model::{

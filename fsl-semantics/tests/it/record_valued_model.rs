@@ -326,7 +326,7 @@ fn the_type_environment_gives_record_fields_the_record_value_type() {
         .function_identity("previous")
         .expect("the optional model field reader");
     let read = graph
-        .function_by_identity(previous)
+        .checked().functions().function_by_identity(&previous)
         .expect("the checked field reader")
         .body();
     assert_eq!(
@@ -535,7 +535,7 @@ impl World {
         let reference = reference("current");
         let provision = BTreeMap::from([(reference.clone(), text.as_bytes().to_vec())]);
         admit_current_snapshot(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &self.packages,
             ModelNormalizationLimits::default(),
@@ -553,7 +553,7 @@ impl World {
     fn address_of(&self, closure: &ObjectClosure) -> FieldValue {
         let account = self.account();
         let universe = population_universe_for(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             &self.packages,
             ModelNormalizationLimits::default(),
             account.clone(),
@@ -622,7 +622,7 @@ impl World {
             operation: self.operation(operation),
         };
         let admitted = admit_frame_invocation(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &facts,
             &self.packages,

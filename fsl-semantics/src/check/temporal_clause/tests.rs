@@ -549,7 +549,7 @@ fn the_package_check_refuses_a_clause_no_emission_writes() {
                 &crate::check::test_support::ZeroRewardEvaluator,
             )
             .expect("an emitted clause compiles");
-        let [clause] = graph.temporal_clauses() else {
+        let [clause] = graph.checked().temporal_clauses() else {
             panic!("one emitted clause");
         };
         assert_eq!(clause.clause().name(), "C");
@@ -572,7 +572,7 @@ fn package_admits(text: &str) {
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("`{text}` checks: {refusals:?}"));
-    assert_eq!(graph.temporal_clauses().len(), 1, "{text}");
+    assert_eq!(graph.checked().temporal_clauses().len(), 1, "{text}");
 }
 
 /// FR-194-AC-12 (TC-629): a carried aggregate value is refused
@@ -1010,7 +1010,7 @@ fn a_duration_window_lowers_to_quantities_of_its_unit() {
         &crate::check::test_support::ZeroRewardEvaluator,
     )
     .unwrap_or_else(|refusals| panic!("the clause checks: {refusals:?}"));
-    let [clause] = graph.temporal_clauses() else {
+    let [clause] = graph.checked().temporal_clauses() else {
         panic!("one clause");
     };
     let [unit] = duration_window_units(clause.clause()).collect::<Vec<_>>()[..] else {
@@ -1188,7 +1188,7 @@ fn an_on_each_guard_is_kept_with_the_emitted_clause() {
                 &crate::check::test_support::ZeroRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{activation}: {refusals:?}"));
-        let [clause] = graph.temporal_clauses() else {
+        let [clause] = graph.checked().temporal_clauses() else {
             panic!("one emitted clause");
         };
         assert_eq!(clause.guard().is_some(), guarded, "{activation}");

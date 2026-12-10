@@ -61,16 +61,10 @@ impl RowFacts {
 /// The FSL-only facts of one step row.
 #[derive(Clone, Debug)]
 pub struct StepFacts {
-    pub(crate) spelling: String,
     pub(crate) roots: Option<RowRoots>,
 }
 
 impl StepFacts {
-    /// The row's left side as written.
-    pub fn spelling(&self) -> &str {
-        &self.spelling
-    }
-
     /// The concrete operation the row names and its name, when it names one.
     pub fn concrete_operation(&self) -> Option<(filament_exact::EffectiveId, &str)> {
         self.roots

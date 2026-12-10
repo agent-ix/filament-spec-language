@@ -58,24 +58,20 @@
 //! [`mint_variant_id`] computes AC-10's `VariantId` from that key and the
 //! member.
 //!
-//! The model correspondence ([`ModelCorrespondence`]) has one writer,
-//! `check` (FR-094): lowering records each model declaration node it keys
+//! The model correspondence (`filament_checked`'s `ModelCorrespondence`) has
+//! one writer, `check` (FR-094): lowering records each model declaration node it keys
 //! from the package's admitted domain packages
 //! (`PackageDeclarations::models`), and `SourceCheckedGraph::resolve_declaration`
 //! reads it back.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use filament_semantic_value::node_table::{
-    standalone, DebugTable, DebugWith, NodeKeyDebug, NodeMap,
-};
 
-use filament_exact::{EnumShape, Identifier, NodeKey, ValueType};
+use filament_exact::{EnumShape, Identifier, ValueType};
 
 use filament_semantic_value::declaration::CompositeShape;
 
 use crate::value::enumeration::mint_variant_id;
-use filament_checked::key::DeclarationKey;
 
 // ---------------------------------------------------------------------
 // O-10: clause kind
@@ -262,111 +258,6 @@ impl CheckedClauseKind {
 // O-04: model correspondence
 // ---------------------------------------------------------------------
 
-/// ADR-013 O-04: the checked-node-id -> domain-declaration correspondence
-/// the S3 checker records as it processes a package.
-/// [`SourceCheckedGraph::resolve_declaration`](super::SourceCheckedGraph::resolve_declaration)
-/// (FR-088-AC-2) reads it and nothing else: no consumer re-derives a
-/// `NodeKey`'s `DeclarationKey` by searching source or a collection whose
-/// order no declaration defines (R-05).
-///
-/// One-to-one in both directions (FR-303, ADR-016 §2): a node has at most
-/// one declaration and a declaration at most one node.
-#[derive(Clone, Default, Eq, PartialEq)]
-pub struct ModelCorrespondence {
-    entries: BTreeMap<NodeKey, DeclarationKey>,
-    nodes: BTreeMap<DeclarationKey, NodeKey>,
-}
-
-impl DebugWith for ModelCorrespondence {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        f.debug_struct("ModelCorrespondence")
-            .field("entries", &NodeMap(self.entries.iter(), table))
-            .field(
-                "nodes",
-                &self
-                    .nodes
-                    .iter()
-                    .map(|(declaration, node)| (declaration, NodeKeyDebug(node, table)))
-                    .collect::<BTreeMap<_, _>>(),
-            )
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for ModelCorrespondence {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        standalone(f, self)
-    }
-}
-
-/// A second, different correspondence entry for a node or a declaration
-/// already recorded (FR-303): the recorded pair and the offered pair. The
-/// correspondence keeps the recorded pair. Boxed where it is returned: it
-/// names two `DeclarationKey`s.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub enum CorrespondenceConflict {
-    /// `(node, offered)` offered while `(node, recorded)` is recorded.
-    NodeRebound {
-        /// The node both pairs name.
-        node: NodeKey,
-        /// The declaration already recorded for `node`.
-        recorded: DeclarationKey,
-        /// The different declaration offered for `node`.
-        offered: DeclarationKey,
-    },
-    /// `(offered, declaration)` offered while `(recorded, declaration)` is
-    /// recorded.
-    DeclarationRebound {
-        /// The declaration both pairs name.
-        declaration: DeclarationKey,
-        /// The node already recorded for `declaration`.
-        recorded: NodeKey,
-        /// The different node offered for `declaration`.
-        offered: NodeKey,
-    },
-}
-
-impl ModelCorrespondence {
-    /// Record one checked node's own domain declaration. The S3 checker is
-    /// the only writer (ADR-013 O-04), so this is `pub(super)`: only
-    /// `check` and its lowering record an entry. Recording a pair already
-    /// present changes nothing; a pair that would give `node` a second
-    /// declaration, or `declaration` a second node, is refused and leaves
-    /// the correspondence unchanged (FR-303).
-    pub(super) fn record(
-        &mut self,
-        node: NodeKey,
-        declaration: DeclarationKey,
-    ) -> Result<(), Box<CorrespondenceConflict>> {
-        if let Some(recorded) = self.entries.get(&node) {
-            if *recorded == declaration {
-                return Ok(());
-            }
-            return Err(Box::new(CorrespondenceConflict::NodeRebound {
-                node,
-                recorded: recorded.clone(),
-                offered: declaration,
-            }));
-        }
-        if let Some(recorded) = self.nodes.get(&declaration) {
-            return Err(Box::new(CorrespondenceConflict::DeclarationRebound {
-                declaration,
-                recorded: recorded.clone(),
-                offered: node,
-            }));
-        }
-        self.nodes.insert(declaration.clone(), node.clone());
-        self.entries.insert(node, declaration);
-        Ok(())
-    }
-
-    /// `node`'s `DeclarationKey`, read only from this recorded
-    /// correspondence -- absent if `node` was never recorded, and never
-    /// re-derived by another means (R-05).
-    pub fn resolve(&self, node: NodeKey) -> Option<&DeclarationKey> {
-        self.entries.get(&node)
-    }
-}
 
 // ---------------------------------------------------------------------
 // O-11: qualified names
@@ -505,6 +396,11 @@ mod tests {
 
     use super::*;
     use crate::check::family::{DeclarationOccurrences, OccurrenceRole};
+    use filament_checked::key::DeclarationKey;
+    use filament_exact::NodeKey;
+    use std::collections::BTreeMap;
+    use filament_checked::construct::{model_correspondence, record_correspondence};
+    use filament_checked::model::correspondence::CorrespondenceConflict;
 
     fn node_key(fill: u8) -> NodeKey {
         NodeKey::new(
@@ -534,17 +430,17 @@ mod tests {
     #[test]
     fn a_second_declaration_for_a_node_is_refused() {
         let (n, d1, d2) = (node_key(1), declaration("d1"), declaration("d2"));
-        let mut correspondence = ModelCorrespondence::default();
-        assert_eq!(correspondence.record(n.clone(), d1.clone()), Ok(()));
+        let mut correspondence = model_correspondence();
+        assert_eq!(record_correspondence(&mut correspondence, n.clone(), d1.clone()), Ok(()));
         assert_eq!(
-            correspondence.record(n.clone(), d2.clone()),
+            record_correspondence(&mut correspondence, n.clone(), d2.clone()),
             Err(Box::new(CorrespondenceConflict::NodeRebound {
                 node: n.clone(),
                 recorded: d1.clone(),
                 offered: d2,
             }))
         );
-        assert_eq!(correspondence.resolve(n), Some(&d1));
+        assert_eq!(correspondence.resolve(&n), Some(&d1));
     }
 
     /// TC-796 step 2 (FR-303-AC-2): `(n1, d)` then `(n2, d)` refuses
@@ -553,9 +449,9 @@ mod tests {
     #[test]
     fn a_second_node_for_a_declaration_is_refused() {
         let (n1, n2, d) = (node_key(1), node_key(2), declaration("d"));
-        let mut correspondence = ModelCorrespondence::default();
-        assert_eq!(correspondence.record(n1.clone(), d.clone()), Ok(()));
-        let conflict = correspondence.record(n2.clone(), d.clone());
+        let mut correspondence = model_correspondence();
+        assert_eq!(record_correspondence(&mut correspondence, n1.clone(), d.clone()), Ok(()));
+        let conflict = record_correspondence(&mut correspondence, n2.clone(), d.clone());
         assert_eq!(
             conflict,
             Err(Box::new(CorrespondenceConflict::DeclarationRebound {
@@ -577,8 +473,8 @@ mod tests {
             fsl_foundation::diagnostic::Code::RuntimeInvariant
         );
         assert_eq!(cause.cause(), Some("established-invariant-broken"));
-        assert_eq!(correspondence.resolve(n2), None);
-        assert_eq!(correspondence.resolve(n1), Some(&d));
+        assert_eq!(correspondence.resolve(&n2), None);
+        assert_eq!(correspondence.resolve(&n1), Some(&d));
     }
 
     /// TC-796 step 3 (FR-303-AC-3): recording `(n, d)` twice succeeds and
@@ -588,12 +484,12 @@ mod tests {
     #[test]
     fn recording_the_same_pair_twice_keeps_one_entry() {
         let (n, d) = (node_key(1), declaration("d"));
-        let mut once = ModelCorrespondence::default();
-        assert_eq!(once.record(n.clone(), d.clone()), Ok(()));
+        let mut once = model_correspondence();
+        assert_eq!(record_correspondence(&mut once, n.clone(), d.clone()), Ok(()));
         let mut twice = once.clone();
-        assert_eq!(twice.record(n.clone(), d.clone()), Ok(()));
+        assert_eq!(record_correspondence(&mut twice, n.clone(), d.clone()), Ok(()));
         assert_eq!(twice, once);
-        assert_eq!(twice.resolve(n), Some(&d));
+        assert_eq!(twice.resolve(&n), Some(&d));
     }
 
     // -- O-10: clause kind ------------------------------------------------

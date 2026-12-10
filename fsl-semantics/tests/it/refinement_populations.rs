@@ -57,7 +57,7 @@ fn queue_row(refinement: &CheckedRefinement, field_index: usize) -> &CheckedRow 
 #[test]
 fn the_ring_rows_check_at_s3_with_the_universe_size_symbolic() {
     let graph = checked(&ring_is_queue(&all_rows())).graph;
-    let [refinement] = graph.refinements() else {
+    let [refinement] = graph.checked().refinements() else {
         panic!("one refinement");
     };
     let items = queue_row(refinement, 0);
@@ -99,7 +99,7 @@ fn the_ring_rows_check_at_s3_with_the_universe_size_symbolic() {
 #[test]
 fn admission_substitutes_the_universe_size_into_the_recorded_bounds() {
     let graph = checked(&ring_is_queue(&all_rows())).graph;
-    let [refinement] = graph.refinements() else {
+    let [refinement] = graph.checked().refinements() else {
         panic!("one refinement");
     };
     let uses: Vec<&CheckedPopulationUse> = [1, 3]
@@ -141,7 +141,7 @@ fn a_universe_that_overflows_the_used_type_is_refused_at_admission() {
         "{ITEMS}\nused = count(s in R::slots where s.ring = self);"
     )))
     .graph;
-    let [refinement] = graph.refinements() else {
+    let [refinement] = graph.checked().refinements() else {
         panic!("one refinement");
     };
     assert!(matches!(
@@ -364,7 +364,7 @@ fn population_calls_in_clause_bodies_follow_the_ruling() {
     );
     let body = sequence
         .graph
-        .state_clause("Total")
+        .checked().state_clause("Total")
         .expect("clause checks")
         .body()
         .root();
@@ -436,7 +436,7 @@ fn a_row_bound_depending_on_population_size_checks() {
         "used = count(s in R::slots where s.value = 1) + 0;",
     ))
     .graph;
-    let [refinement] = graph.refinements() else {
+    let [refinement] = graph.checked().refinements() else {
         panic!("one refinement");
     };
     let [count] = queue_row(refinement, 0).population_uses() else {
@@ -492,7 +492,7 @@ fn sum_over_a_population_with_a_boolean_body_refuses_ill_typed() {
 #[test]
 fn a_universe_below_the_used_maximum_is_admitted() {
     let graph = checked(&ring_is_queue(&all_rows())).graph;
-    let [refinement] = graph.refinements() else {
+    let [refinement] = graph.checked().refinements() else {
         panic!("one refinement");
     };
     for size in [0, 1, 2] {
@@ -523,7 +523,7 @@ fn a_universe_below_the_used_maximum_is_admitted() {
 #[test]
 fn a_sum_records_its_bound_and_is_checked_at_admission() {
     let graph = checked(&ring_is_queue(&all_rows())).graph;
-    let [refinement] = graph.refinements() else {
+    let [refinement] = graph.checked().refinements() else {
         panic!("one refinement");
     };
     let total = queue_row(refinement, 7);

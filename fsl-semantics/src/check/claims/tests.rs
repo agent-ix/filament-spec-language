@@ -779,7 +779,7 @@ fn tc_160_narrowed_claim_with_zero_direct_narrows_faults() {
     let narrow = checked.occurrence("x + 1", 0, Some(NARROW));
     let location = checked
         .graph
-        .occurrence(add.node().clone(), add.origin())
+        .checked().occurrences().resolve(&add.node().clone(), add.origin())
         .expect("the add occurrence has a location")
         .clone();
     let expressions = expression_map(&checked, Some(&narrow));
@@ -806,13 +806,13 @@ fn tc_160_narrowed_claim_with_two_direct_narrows_faults() {
     let narrow = checked.occurrence("x + 1", 0, Some(NARROW));
     let add_location = checked
         .graph
-        .occurrence(add.node().clone(), add.origin())
+        .checked().occurrences().resolve(&add.node().clone(), add.origin())
         .expect("the add occurrence has a location")
         .clone();
     let narrow_node = narrow.node().clone();
     let narrow_location = checked
         .graph
-        .occurrence(narrow_node.clone(), narrow.origin())
+        .checked().occurrences().resolve(&narrow_node.clone(), narrow.origin())
         .expect("the narrow occurrence has a location")
         .clone();
     let mut expressions = expression_map(&checked, None);
@@ -844,7 +844,7 @@ fn tc_160_direct_context_excludes_outer_narrow() {
     let add_node = add.node().clone();
     let location = checked
         .graph
-        .occurrence(add_node, add.origin())
+        .checked().occurrences().resolve(&add_node, add.origin())
         .expect("the checked add occurrence has a location")
         .clone();
 
@@ -931,7 +931,7 @@ fn tc_160_an_unpaired_site_or_application_faults_instead_of_dropping() {
     let add = key.node().clone();
     let site = checked
         .graph
-        .occurrence(add.clone(), key.origin())
+        .checked().occurrences().resolve(&add.clone(), key.origin())
         .expect("the application's occurrence")
         .clone();
     let binders = BTreeMap::new();

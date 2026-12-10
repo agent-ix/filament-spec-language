@@ -236,8 +236,8 @@ fn a_bounded_population_is_not_an_unbounded_domain_and_the_clause_is_bounded() {
     let (_, kind) = domains.iter().next().expect("one domain");
     assert_eq!(kind, fsl_foundation::bound::DomainKind::Population);
 
-    let [recorded] = bounded.population_bounds() else {
-        panic!("one bound: {:?}", bounded.population_bounds());
+    let [recorded] = bounded.checked().population_bounds() else {
+        panic!("one bound: {:?}", bounded.checked().population_bounds());
     };
     assert_eq!(
         (
@@ -248,7 +248,7 @@ fn a_bounded_population_is_not_an_unbounded_domain_and_the_clause_is_bounded() {
         ("OrdersBound", "M", 3)
     );
     assert_eq!(recorded.population().as_str(), "orders");
-    assert!(unbounded.population_bounds().is_empty());
+    assert!(unbounded.checked().population_bounds().is_empty());
 }
 
 /// A bound on the one population a clause's context type is a

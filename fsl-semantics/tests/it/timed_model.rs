@@ -311,7 +311,7 @@ fn rpc_checks_to_its_clocks_guards_resets_and_invariants() {
     assert_eq!(
         attributes(
             graph
-                .state_clause("Reply")
+                .checked().state_clause("Reply")
                 .expect("Reply checks")
                 .body()
                 .root()
@@ -1649,7 +1649,7 @@ fn each_units_time_source_times_its_own_units_package() {
         .into_iter()
         .map(|source| {
             let model = graph
-                .timed_models()
+                .checked().timed_models()
                 .iter()
                 .find(|model| fsl_semantics::check::timed_by(model, source))
                 .expect("each time source has its timed model");

@@ -7126,7 +7126,10 @@ impl PackageDeclarations {
             for (role, predicate) in super::state_graph_claim::predicates(&form.kind) {
                 if let Some(operand) = predicate.operands.first() {
                     declared_site_spans
-                        .insert(state_graph_site(index, role.site()), operand.spans.clone());
+                        .insert(
+                            super::state_graph_claim::state_graph_predicate_site(index, role),
+                            operand.spans.clone(),
+                        );
                 }
             }
         }

@@ -37,8 +37,9 @@ use crate::check::hyper_clause::{
 };
 use crate::check::node_key::{
     AggregateTerm, Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm,
-    MemberTerm, NodeRef, NodeTag, Operation, OperationLaw, Operator, Owner, TupleMember, TupleTerm,
+    MemberTerm, NodeRef, NodeTag, Operation, OperationLaw, Owner, TupleMember, TupleTerm,
 };
+use filament_checked::model::semantic_graph::Operator;
 use crate::check::refusal::SemanticCheckRefusal;
 use crate::value::member::FairnessTarget;
 

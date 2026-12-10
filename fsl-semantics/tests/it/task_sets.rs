@@ -134,7 +134,7 @@ fn ctl_checks_and_its_claims_carry_the_schedulability_kind() {
         "{}schedulable CtlFp on Ctl under fixed_priority;\nschedulable CtlEdf on Ctl under edf;\n",
         ctl(5)
     ));
-    let sets = graph.task_sets();
+    let sets = graph.checked().task_sets();
     let [set] = sets.task_sets() else {
         panic!("one task set: {:?}", sets.task_sets());
     };
@@ -182,7 +182,7 @@ fn fixed_work_requires_bcet_to_equal_the_applicable_budget() {
          task variable periodic 4 ms deadline 4 ms bcet 1 ms wcet 2 ms lo;\n\
          }\n",
     );
-    let [lo, hi, variable] = &graph.task_sets().task_sets()[0].tasks()[..] else {
+    let [lo, hi, variable] = &graph.checked().task_sets().task_sets()[0].tasks()[..] else {
         panic!("three checked task rows");
     };
     assert_eq!(fsl_semantics::check::task_fixed_work(lo), Some(&int(1)));
@@ -357,7 +357,7 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
         ctl(5)
     ));
     assert_eq!(
-        default.task_sets().task_sets()[0]
+        default.checked().task_sets().task_sets()[0]
             .unit(),
         Some("ms")
     );
@@ -366,7 +366,7 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
         "{}schedulable CtlFp on Ctl under fixed_priority;\nresponse R on Ctl.c <= 12 ms under fixed_priority;\n",
         ctl(5).replace("task a periodic 4 ms", "task a periodic 4000 us")
     ));
-    let sets = graph.task_sets();
+    let sets = graph.checked().task_sets();
     let set = &sets.task_sets()[0];
     assert_eq!(set.unit(), Some("us"));
     assert_eq!(
@@ -441,7 +441,7 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
          schedulable CtlFp on Ctl under fixed_priority;\n\
          response R on Ctl.c <= 12 ms under fixed_priority;\n",
     );
-    let reordered_sets = reordered.task_sets();
+    let reordered_sets = reordered.checked().task_sets();
     let reordered_set = &reordered_sets.task_sets()[0];
     assert_eq!(
         reordered_set.unit(),
@@ -657,7 +657,7 @@ fn fractional_and_decimal_values_convert_exactly() {
          task b periodic 2500 us deadline 1.25 ms wcet rational(1, 3) ms jitter rational(1, 2000) s lo;\n\
          }\n",
     );
-    let set = &graph.task_sets().task_sets()[0];
+    let set = &graph.checked().task_sets().task_sets()[0];
     assert_eq!(set.unit(), Some("ms"));
     let [a, b] = &set.tasks()[..] else {
         panic!("two tasks");

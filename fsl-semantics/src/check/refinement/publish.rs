@@ -206,9 +206,9 @@ impl RefinementDraft {
                     spelling,
                     roots,
                 } = step;
-                step_facts.push(StepFacts { spelling, roots });
+                step_facts.push(StepFacts { roots });
                 let target = rows.target(target);
-                construct::checked_refinement_step(class, target)
+                construct::checked_refinement_step(class, target, spelling)
             })
             .collect::<Vec<CheckedStepRow>>();
         let history = history.into_iter().map(|row| rows.history(row)).collect();

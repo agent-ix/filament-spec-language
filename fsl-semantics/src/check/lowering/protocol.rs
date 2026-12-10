@@ -45,8 +45,9 @@ use super::{fault, refuse, require_admitted, Binder, Binders, Lowering, NodeCont
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm, MemberTerm,
-    NodeTag, Operation, OperationLaw, Operator, StepReadTerm, TupleMember, TupleTerm,
+    NodeTag, Operation, OperationLaw, StepReadTerm, TupleMember, TupleTerm,
 };
+use filament_checked::model::semantic_graph::Operator;
 use crate::check::protocol_clause::ProtocolDraft;
 use crate::check::refinement::{
     KeyedCatalogClass, KeyedClassCatalog, KeyedMemoryClass, RefinementCatalogClass,

@@ -162,7 +162,7 @@ impl std::ops::Deref for AnchorRefusal {
 
 fn terminal(graph: &SourceCheckedGraph) -> &CheckedTerminalMember {
     &graph
-        .protocol("Fill")
+        .checked().protocol("Fill")
         .expect("the checked protocol")
         .terminal()
 }
@@ -230,7 +230,7 @@ fn visible_entries_are_expressions_for_choices_and_repeats() {
 
     for construct in ["choice", "repeat"] {
         let graph = checks(&decision(construct, "got.ready, true and lim >= 0"));
-        let checked = graph.protocol("Decisions").expect("checked protocol");
+        let checked = graph.checked().protocol("Decisions").expect("checked protocol");
         let visible = match construct {
             "choice" => &checked.slots().choices()[0].visible(),
             "repeat" => &checked.slots().repeats()[0].visible(),
@@ -383,7 +383,7 @@ fn node_id(text: &str, name: &str) -> ProtocolNodeId {
 #[test]
 fn a_replicated_role_records_its_population_maximum_and_lifetime() {
     let graph = checks(&workers("until(r.total > 0 and k.total >= start)"));
-    let protocol = graph.protocol("Workers").expect("checked");
+    let protocol = graph.checked().protocol("Workers").expect("checked");
     let [role] = protocol.slots().replicated_roles() else {
         panic!("one replicated role");
     };
@@ -401,7 +401,7 @@ fn a_replicated_role_records_its_population_maximum_and_lifetime() {
     let graph = checks(&workers("workflow"));
     assert_eq!(
         graph
-            .protocol("Workers")
+            .checked().protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()[0]
@@ -453,7 +453,7 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
     );
     let graph = checks(&read_after);
     let readers = &graph
-        .protocol("Fill")
+        .checked().protocol("Fill")
         .expect("checked")
         .slots()
         .scopes()
@@ -479,7 +479,7 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
     let graph = checks(&text);
     assert_eq!(
         graph
-            .protocol("Workers")
+            .checked().protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()[0]
@@ -494,7 +494,7 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
     let graph = checks(&text);
     assert_eq!(
         graph
-            .protocol("Workers")
+            .checked().protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()[0]
@@ -513,7 +513,7 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
 fn a_replicated_roles_population_resolves_in_the_package_of_its_type() {
     let graph = checks(&workers("workflow"));
     let [role] = graph
-        .protocol("Workers")
+        .checked().protocol("Workers")
         .expect("checked")
         .slots()
         .replicated_roles()
@@ -583,7 +583,7 @@ fn send_and_receive_are_owned_by_their_channel_roles_and_count_in_the_region() {
          }}\n"
     );
     let graph = checks(&text);
-    let protocol = graph.protocol("Duplex").expect("checked");
+    let protocol = graph.checked().protocol("Duplex").expect("checked");
     let owner = |node: &str| {
         let node = node_id(&text, node);
         protocol
@@ -612,7 +612,7 @@ fn send_and_receive_are_owned_by_their_channel_roles_and_count_in_the_region() {
     let graph = checks(&scoped);
     assert_eq!(
         graph
-            .protocol("Workers")
+            .checked().protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()[0]
@@ -776,7 +776,7 @@ fn a_commit_by_a_scope_role_counts_in_its_region() {
     let graph = checks(&text);
     assert_eq!(
         graph
-            .protocol("Workers")
+            .checked().protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()[0]
@@ -793,7 +793,7 @@ fn a_commit_by_a_scope_role_counts_in_its_region() {
 fn a_node_records_the_role_that_owns_it() {
     let text = workers("workflow");
     let graph = checks(&text);
-    let protocol = graph.protocol("Workers").expect("checked");
+    let protocol = graph.checked().protocol("Workers").expect("checked");
     assert_eq!(
         protocol.owners(),
         [filament_checked::construct::checked_owner(
@@ -856,7 +856,7 @@ fn the_reference_protocols_check_with_their_edges() {
     let fill_text = fill(ORIGIN, "");
     let graph = checks(&fill_text);
     let both = node_id(&fill_text, "Both");
-    let edges = &graph.protocol("Fill").expect("checked").edges();
+    let edges = &graph.checked().protocol("Fill").expect("checked").edges();
     for leaf in ["A", "B"] {
         let leaf = node_id(&fill_text, leaf);
         assert!(edges.contains(&filament_checked::construct::causal_edge(
@@ -875,7 +875,7 @@ fn the_reference_protocols_check_with_their_edges() {
     let graph = checks(&pay);
     assert_eq!(
         graph
-            .protocol("Pay")
+            .checked().protocol("Pay")
             .expect("checked")
             .obligations()
             .compensations()
@@ -886,7 +886,7 @@ fn the_reference_protocols_check_with_their_edges() {
     let chatter = format!("{HEADER}{CHATTER}");
     let graph = checks(&chatter);
     assert!(graph
-        .protocol("Chatter")
+        .checked().protocol("Chatter")
         .expect("checked")
         .edges()
         .contains(&filament_checked::construct::causal_edge(
@@ -898,7 +898,7 @@ fn the_reference_protocols_check_with_their_edges() {
     let graph = checks(&workers("until(r.total > 0)"));
     assert_eq!(
         graph
-            .protocol("Workers")
+            .checked().protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()

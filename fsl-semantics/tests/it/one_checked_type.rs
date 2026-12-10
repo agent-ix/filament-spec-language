@@ -37,7 +37,37 @@ struct Allowed {
     expires: Option<(i64, u32, u32)>,
 }
 
-const ALLOWED: [Allowed; 28] = [
+const ALLOWED: [Allowed; 33] = [
+    Allowed {
+        file: "fsl-analyze/src/exact_probabilistic.rs",
+        name: "PredicateRole",
+        reason: "which predicate of a probabilistic claim, not of a state-graph claim; another concept, QSL-4446",
+        expires: None,
+    },
+    Allowed {
+        file: "fsl-analyze/src/exact_probabilistic/residual.rs",
+        name: "Operator",
+        reason: "an interval operator occurrence in negation normal form, not an application operator; another concept, QSL-4446",
+        expires: None,
+    },
+    Allowed {
+        file: "fsl-command/src/command/export/lower/dense.rs",
+        name: "Operator",
+        reason: "the dense export lowering's temporal operator, exported by its parent module; another concept, QSL-4446",
+        expires: None,
+    },
+    Allowed {
+        file: "fsl-command/src/command/export/lower/dense/formula.rs",
+        name: "Operator",
+        reason: "the dense export lowering's temporal operator, not an application operator; another concept, QSL-4446",
+        expires: None,
+    },
+    Allowed {
+        file: "fsl-semantics/src/lib.rs",
+        name: "CheckedGraph",
+        reason: "temporary name of the checker record while consumers move to checked(); removed in the same change, QSL-4446",
+        expires: Some((2026, 12, 31)),
+    },
     Allowed {
         file: "fsl-analyze/src/analyze/exact/model_graph.rs",
         name: "Node",

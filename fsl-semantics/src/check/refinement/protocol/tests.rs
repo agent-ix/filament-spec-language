@@ -478,8 +478,8 @@ impl<'g> Refinement<'g> {
 }
 
 fn only_refinement(graph: &SourceCheckedGraph) -> Refinement<'_> {
-    let [record] = graph.refinements() else {
-        panic!("one refinement: {:?}", graph.refinements());
+    let [record] = graph.checked().refinements() else {
+        panic!("one refinement: {:?}", graph.checked().refinements());
     };
     Refinement {
         record,
@@ -512,7 +512,7 @@ fn a_protocol_refinement_has_one_row_per_step_class() {
     let classes: Vec<&CheckedStepClass> =
         refinement.steps().iter().map(|row| row.class()).collect();
     let node = |name: &str| {
-        let protocol = graph.protocol("Fill").expect("the checked Fill");
+        let protocol = graph.checked().protocol("Fill").expect("the checked Fill");
         protocol
             .controls()
             .controls()
@@ -2022,8 +2022,8 @@ fn each_refinement_selects_its_own_clause_and_records_its_node() {
         + &named_refinement("OverFill", ROWS)
         + &named_refinement("OverOther", &other_rows);
     let graph = checks(&text);
-    let [over_fill, over_other] = graph.refinements() else {
-        panic!("two refinements: {:?}", graph.refinements());
+    let [over_fill, over_other] = graph.checked().refinements() else {
+        panic!("two refinements: {:?}", graph.checked().refinements());
     };
     assert_eq!(over_fill.name(), "OverFill");
     assert_eq!(over_other.name(), "OverOther");

@@ -135,7 +135,7 @@ fn kept_operation_clauses_that_check_add_no_state_clause() {
     )
     .expect("a Boolean requires and an ensures that reads pre check");
     assert!(
-        graph.state_clauses().is_empty(),
+        graph.checked().state_clauses().is_empty(),
         "a kept clause adds no checked state clause"
     );
 }

@@ -120,7 +120,7 @@ impl Case {
                 &crate::reward_evaluator::ZeroRewardEvaluator,
             )
             .expect("check model");
-        let checked = graph.state_clause("Holds").expect("checked clause");
+        let checked = graph.checked().state_clause("Holds").expect("checked clause");
         let base = checked.operation().expect("operation");
         let declaration = if self.source_signature {
             assert_eq!(base.declaration().parameters(), self.parameters);
@@ -207,7 +207,7 @@ impl Case {
             ClauseSelectionInput::Invocation { invocation }
         };
         admit_observations(
-            graph.model_selections(),
+            graph.checked().model_selections(),
             graph.scope().types(),
             &facts,
             &packages,
@@ -536,7 +536,7 @@ fn nested_references_resolve_parameters_in_pre_and_results_in_post() {
         &crate::reward_evaluator::ZeroRewardEvaluator,
     )
     .expect("check");
-    let context = graph.state_clause("Holds").expect("clause").context();
+    let context = graph.checked().state_clause("Holds").expect("clause").context();
     let ty = ValueType::option(sequence(ValueType::Reference(context.clone())));
     let make = |key: &str| {
         let mut case = Case::new(

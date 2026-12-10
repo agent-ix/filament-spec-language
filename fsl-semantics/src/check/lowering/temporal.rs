@@ -37,8 +37,8 @@ use super::{fault, require_admitted, Binder, Binders, Lowering};
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
     Binding, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MemberTerm,
-    NodeTag, Operation, OperationLaw, Operator,
-};
+    NodeTag, Operation, OperationLaw, };
+use filament_checked::model::semantic_graph::Operator;
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::check::temporal_clause::condition::{family, Family, TypedCondition, TypedConditions};
 use crate::check::source_facts::TemporalClauseFacts;

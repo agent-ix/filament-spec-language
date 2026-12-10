@@ -7,7 +7,6 @@
 
 pub use crate::check::{named_populations, ClaimRef, SourceRefinement};
 pub use crate::check::node_walk::NodeWalk;
-pub use crate::check::operation_text;
 pub use crate::check::recording_terms::{
     package_deadline, package_recording_terms, recording_fifo_binder, PackageRecordingBinder,
     PackageRecordingControl, PackageRecordingEdge, PackageRecordingFacts, PackageRecordingTerms,
@@ -56,8 +55,8 @@ pub use crate::check::{
 pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work};
 pub use crate::check::{
     AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, ClauseStepReads, EnumBinding,
-    ExpressionRecord, ModelTimeSource, Operator, PackageStateGraphForm, PredicateRole,
-    RefinementV2EncodingError, Scope, TerminalKeys, TimeUnitCause, VariantTypeDeclaration,
+    ModelTimeSource, PackageStateGraphForm, RefinementV2EncodingError, Scope, TimeUnitCause,
+    VariantTypeDeclaration,
 };
 use filament_checked::CheckedNode;
 pub use filament_semantic_value::protocol::ProtocolNodeKind;
@@ -107,7 +106,7 @@ pub fn hyper_clause_metadata(
 ) -> HyperClauseMetadata {
     HyperClauseMetadata {
         occurrence: clause.occurrence().cloned(),
-        subject_models: facts.package_subject_models().cloned(),
+        subject_models: clause.package_subject_models().cloned(),
         requirements: crate::check::claim_requirements(
             clause.claim(),
             None,
@@ -128,7 +127,7 @@ pub fn step_relation<'a>(
     &'a crate::check::source_facts::RelationFacts,
 )> {
     graph
-        .step_relations()
+        .checked().step_relations()
         .iter()
         .zip(graph.step_relation_facts())
         .find(|(relation, _)| relation.occurrence() == Some(occurrence))
@@ -141,7 +140,7 @@ pub fn hyper_condition<'a>(
     formula_index: usize,
 ) -> Option<(CheckedNode<'a>, usize)> {
     let clause = graph
-        .hyper_clauses()
+        .checked().hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)?;
     clause
@@ -158,7 +157,7 @@ pub fn hyper_formula_nodes<'a>(
     clause_name: &str,
 ) -> Option<&'a [filament_checked::model::temporal::FormulaNode]> {
     graph
-        .hyper_clauses()
+        .checked().hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)
         .map(|clause| clause.formula().nodes())
@@ -170,7 +169,7 @@ pub fn hyper_is_safety(
     clause_name: &str,
 ) -> Option<bool> {
     graph
-        .hyper_clauses()
+        .checked().hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)
         .map(|clause| clause.formula().is_safety())
@@ -183,7 +182,7 @@ pub fn hyper_match_site(
     conjunct: usize,
 ) -> Option<String> {
     let predicate = graph
-        .hyper_clauses()
+        .checked().hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)?
         .mu_universal()

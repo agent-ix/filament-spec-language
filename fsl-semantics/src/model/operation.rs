@@ -68,3 +68,20 @@ mod tests {
         );
     }
 }
+
+/// The operation text a transition of `operation` carries
+/// (`ModelTransition::operation`): the RFC 8785 text of the identity of the
+/// operation declaration, which `node` of its declaring type extends with the
+/// operation's name.
+pub fn operation_text(
+    operation: &filament_checked::model::operation::OperationKey,
+) -> Result<String, filament_canonical::Error> {
+    crate::model::key::declaration_identity_text(&filament_checked::key::DeclarationKey {
+        package: operation.declaring.package.clone(),
+        node: format!(
+            "{}/{}",
+            operation.declaring.node,
+            operation.operation.as_str()
+        ),
+    })
+}

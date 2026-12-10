@@ -214,7 +214,7 @@ fn quantity_types_check_in_every_position_over_the_one_unit_node() {
     };
     // The operation's parameter and result are the one type `f`'s
     // parameter is, `Quantity` of the `ms` unit node (above).
-    let f = graph.callable("f").expect("f is callable");
+    let f = graph.checked().functions().callable("f").expect("f is callable");
     assert_eq!(
         parameter,
         &f.parameters()[0].1,
@@ -375,7 +375,7 @@ fn source_model_alias_names_preserve_nominal_units_and_member_bounds() {
 
     let (_, packages) = config_unit(&document);
     let model = StateModel::new(
-        graph.model_selections(),
+        graph.checked().model_selections(),
         graph.scope().types(),
         &packages,
         ModelNormalizationLimits::default(),
@@ -456,7 +456,7 @@ fn unit_bounds_bound_the_members_of_their_unit_or_alias() {
         )
         .expect("checks");
     let model = StateModel::new(
-        graph.model_selections(),
+        graph.checked().model_selections(),
         graph.scope().types(),
         &packages,
         ModelNormalizationLimits::default(),
@@ -683,7 +683,7 @@ fn unit_bounds_reach_records_aliases_of_aliases_and_every_node() {
             )
             .expect("checks");
         let model = StateModel::new(
-            graph.model_selections(),
+            graph.checked().model_selections(),
             graph.scope().types(),
             &packages,
             ModelNormalizationLimits::default(),
@@ -878,7 +878,7 @@ fn bounds_after(
         .expect("checks");
     let (_, packages) = config_unit(&document);
     let model = StateModel::new(
-        graph.model_selections(),
+        graph.checked().model_selections(),
         graph.scope().types(),
         &packages,
         ModelNormalizationLimits::default(),

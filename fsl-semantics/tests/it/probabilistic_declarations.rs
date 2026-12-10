@@ -30,11 +30,11 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::check::{claim_exact_only, package_probabilistic_model};
 use fsl_semantics::check::{
     BindingValue, BodyTerm, CheckCause, CheckingLimitKind, GroupMember, LeafTerm, MemberTerm,
-    Owner, PackageDeclarations, PreconditionSite, ProbabilisticCause, RewardEvaluationFailure,
-    RewardEvaluator, SemanticCheckRefusal, SemanticNode, WeightOwner,
+    Owner, PackageDeclarations, PreconditionSite, ProbabilisticCause, SemanticCheckRefusal, SemanticNode, WeightOwner,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
@@ -80,7 +80,7 @@ impl ModelQueries for CheckedProbabilisticModel {
 /// The facts of the claim `name`.
 fn facts_of<'g>(graph: &'g CheckedGraph, name: &str) -> &'g ClaimFacts {
     let index = graph
-        .probabilistic_model()
+        .checked().probabilistic_model()
         .claims()
         .iter()
         .position(|claim| claim.name() == name)
@@ -93,7 +93,7 @@ struct ZeroRewardEvaluator;
 impl RewardEvaluator for ZeroRewardEvaluator {
     fn evaluate(
         &self,
-        _graph: &CheckedGraph,
+        _graph: &filament_checked::CheckedGraph,
         _reward: &CheckedReward,
         _arguments: Vec<KernelValue>,
         _meter: &mut Meter,
@@ -107,7 +107,7 @@ struct NegativeRewardEvaluator(RefCell<Vec<(String, KernelValue)>>);
 impl RewardEvaluator for NegativeRewardEvaluator {
     fn evaluate(
         &self,
-        _graph: &CheckedGraph,
+        _graph: &filament_checked::CheckedGraph,
         reward: &CheckedReward,
         arguments: Vec<KernelValue>,
         _meter: &mut Meter,
@@ -562,7 +562,7 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 #[test]
 fn the_service_model_checks_and_records_its_declarations() {
     let graph = checked(&service(None, ""));
-    let model = graph.probabilistic_model();
+    let model = graph.checked().probabilistic_model();
     let [d, outcome] = model.random_parameters() else {
         panic!("two random parameters: {:?}", model.random_parameters());
     };
@@ -963,7 +963,7 @@ fn exact_values_are_bounded_as_written() {
     ] {
         let graph = checked(&service(Some((STEADY, &steady_with_request(&value))), ""));
         let steady = graph
-            .probabilistic_model()
+            .checked().probabilistic_model()
             .workload("Steady")
             .expect("Steady");
         assert_eq!(steady.operations()[0].1, expected, "{value:.40}");
@@ -1092,7 +1092,7 @@ fn reward_variants_refuse_naming_the_reward() {
     assert!(names_reward(&causes(&body)[0], "duration"));
 
     let graph = checked(&service(None, "reward cost on Server::request = 2;"));
-    let rewards = graph.probabilistic_model().rewards();
+    let rewards = graph.checked().probabilistic_model().rewards();
     let cost = rewards
         .iter()
         .find(|reward| reward.name() == "cost")
@@ -1116,7 +1116,7 @@ fn a_quantity_reward_checks_and_reward_names_are_per_operation() {
          reward duration on Server::reset = 1;\n\
          reward latency on Server::attempt = rational(1, 2) ms;",
     ));
-    let rewards = graph.probabilistic_model().rewards();
+    let rewards = graph.checked().probabilistic_model().rewards();
     assert_eq!(rewards.len(), 4);
     let latency = &rewards[1];
     assert_eq!(latency.name(), "latency");
@@ -1142,7 +1142,7 @@ fn a_quantity_random_parameter_checks_its_unit_and_precondition() {
             &crate::reward_evaluator::ZeroRewardEvaluator,
         )
         .expect("same-unit quantities are a valid support");
-    let model = graph.probabilistic_model();
+    let model = graph.checked().probabilistic_model();
     let [duration, outcome] = model.random_parameters() else {
         panic!("two random parameters: {:?}", model.random_parameters());
     };
@@ -1391,7 +1391,7 @@ fn confidence(alpha: &str, beta: &str, indifference: &str) -> Confidence {
 #[test]
 fn the_adr_024_claims_check_and_record_their_forms() {
     let graph = checked(&adr_claims());
-    let model = graph.probabilistic_model();
+    let model = graph.checked().probabilistic_model();
     let [no_fault, p95, long_run, monthly] = model.claims() else {
         panic!("four claims: {:?}", model.claims());
     };
@@ -1519,11 +1519,9 @@ fn a_checked_claim_and_a_reward_are_both_lowered() {
         format!("{}\n{LATENCY}\n{}", no_fault(), service(None, "")),
     ] {
         let graph = checked(&source);
-        let model = graph.probabilistic_model();
+        let model = graph.checked().probabilistic_model();
         assert!(!model.is_empty());
-        assert!(graph.probabilistic_facts().claims()[0]
-            .occurrence()
-            .is_some());
+        assert!(model.claims()[0].occurrence().is_some());
         assert!(!model.rewards().is_empty());
         for reward in model.rewards() {
             assert!(
@@ -1693,7 +1691,7 @@ fn a_checked_claim_and_a_reward_are_both_lowered() {
 /// The checked claim `C` of `body`.
 fn claim_of(graph: &CheckedGraph) -> &CheckedProbabilisticClaim {
     graph
-        .probabilistic_model()
+        .checked().probabilistic_model()
         .claim("C")
         .expect("the claim C checks")
 }
@@ -1711,7 +1709,7 @@ fn a_threshold_converts_within_the_rewards_dimension_and_refuses_another() {
         let ProbForm::Quantile {
             threshold: bound, ..
         } = &graph
-            .probabilistic_model()
+            .checked().probabilistic_model()
             .claim("P95")
             .expect("P95")
             .form()
@@ -1722,7 +1720,7 @@ fn a_threshold_converts_within_the_rewards_dimension_and_refuses_another() {
     }
     let graph = checked(&p95("0.0005 s"));
     let ProbForm::Quantile { threshold, .. } = &graph
-        .probabilistic_model()
+        .checked().probabilistic_model()
         .claim("P95")
         .expect("P95")
         .form()
@@ -2285,7 +2283,7 @@ fn a_workload_of_another_model_is_foreign() {
     );
     let graph = checked(&body("Calm"));
     let checked_claim = graph
-        .probabilistic_model()
+        .checked().probabilistic_model()
         .claim("NoFault")
         .expect("NoFault checks");
     assert_eq!(
@@ -2833,7 +2831,7 @@ fn exact_only_marks_the_claims_only_exact_evidence_decides() {
     ] {
         let graph = checked(&source);
         let found = graph
-            .probabilistic_model()
+            .checked().probabilistic_model()
             .claims()
             .iter()
             .find(|claim| claim.name() == if case.starts_with("P95") { "P95" } else { "C" })
@@ -3201,7 +3199,7 @@ fn the_normal_form_ignores_declaration_order_and_binds_the_over_type() {
                 .replace("probabilistic C", "probabilistic D"),
         ),
     ));
-    let model = graph.probabilistic_model();
+    let model = graph.checked().probabilistic_model();
     assert_eq!(
         facts_of(&graph, "C").normal_form(),
         facts_of(&graph, "D").normal_form()
@@ -3362,7 +3360,7 @@ fn a_confidence_clause_states_all_three_parameters_once_or_none() {
         None,
         &claim("{ probability >= 0.999 [ holds(true) ] }"),
     ));
-    assert_eq!(none.probabilistic_model().claims()[0].confidence(), None);
+    assert_eq!(none.checked().probabilistic_model().claims()[0].confidence(), None);
     let reordered = checked(&service(
         None,
         &claim(
@@ -3370,7 +3368,7 @@ fn a_confidence_clause_states_all_three_parameters_once_or_none() {
         ),
     ));
     assert_eq!(
-        reordered.probabilistic_model().claims()[0].confidence(),
+        reordered.checked().probabilistic_model().claims()[0].confidence(),
         Some(&confidence("1/100", "1/100", "1/2000"))
     );
 }
@@ -3829,8 +3827,8 @@ fn a_claims_subject_is_its_own_units_package() {
         &crate::reward_evaluator::ZeroRewardEvaluator,
     )
     .unwrap_or_else(|refusals| panic!("b's claim checks: {refusals:?}"));
-    let [claim] = graph.probabilistic_model().claims() else {
-        panic!("one claim: {:?}", graph.probabilistic_model().claims());
+    let [claim] = graph.checked().probabilistic_model().claims() else {
+        panic!("one claim: {:?}", graph.checked().probabilistic_model().claims());
     };
     assert_eq!(claim.subject().package.identity, P);
 }
@@ -3845,7 +3843,7 @@ fn workload_zero_weight_follows_spec() {
          weight Server::attempt = 1; weight Server::reset = 0; }";
     let graph = checked(&service(Some((STEADY, reset_zero)), ""));
     let steady = graph
-        .probabilistic_model()
+        .checked().probabilistic_model()
         .workload("Steady")
         .expect("Steady is recorded");
     let weights: Vec<(&str, Rational)> = steady
@@ -3866,7 +3864,7 @@ fn workload_zero_weight_follows_spec() {
          weight Server::attempt = 0; weight Server::reset = 0; }";
     let graph = checked(&service(Some((STEADY, all_zero)), ""));
     let steady = graph
-        .probabilistic_model()
+        .checked().probabilistic_model()
         .workload("Steady")
         .expect("all-zero Steady is recorded");
     assert_eq!(
@@ -3982,7 +3980,7 @@ struct UndefinedRewardEvaluator(RefCell<Vec<String>>);
 impl RewardEvaluator for UndefinedRewardEvaluator {
     fn evaluate(
         &self,
-        _graph: &CheckedGraph,
+        _graph: &filament_checked::CheckedGraph,
         reward: &CheckedReward,
         _arguments: Vec<KernelValue>,
         _meter: &mut Meter,
@@ -4628,13 +4626,13 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
         .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
     let (_, packages) = service_unit_over(document, body);
     let model = StateModel::new(
-        graph.model_selections(),
+        graph.checked().model_selections(),
         graph.scope().types(),
         &packages,
         ModelNormalizationLimits::default(),
     )
     .expect("the selected model");
-    let checked = graph.probabilistic_model();
+    let checked = graph.checked().probabilistic_model();
     let package = PackageProbabilistic {
         random_parameters: checked
             .random_parameters()
@@ -4769,7 +4767,7 @@ fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
     )
     .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
 
-    let expected = graph.probabilistic_model();
+    let expected = graph.checked().probabilistic_model();
     let package = PackageProbabilistic {
         random_parameters: expected
             .random_parameters()
@@ -4796,7 +4794,7 @@ fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
     let packages =
         crate::package_input([primary.as_slice(), alternate.as_slice()]).expect("packages");
     let model = StateModel::new(
-        graph.model_selections(),
+        graph.checked().model_selections(),
         graph.scope().types(),
         &packages,
         ModelNormalizationLimits::default(),
@@ -4849,4 +4847,37 @@ fn a_quantity_valued_package_rebuilds_the_s3_records() {
             "",
         ),
     );
+}
+
+/// FR-400-AC-78: S3 passes the evaluator the checked graph whose identity the
+/// returned record's graph carries.
+#[trace("FR-400-AC-78")]
+#[test]
+fn s3_passes_the_evaluator_the_returned_graph_s_identity() {
+    struct Recording(RefCell<Vec<filament_checked::GraphIdentity>>);
+    impl RewardEvaluator for Recording {
+        fn evaluate(
+            &self,
+            graph: &filament_checked::CheckedGraph,
+            _reward: &CheckedReward,
+            _arguments: Vec<KernelValue>,
+            _meter: &mut Meter,
+        ) -> Result<KernelValue, RewardEvaluationFailure> {
+            self.0.borrow_mut().push(graph.identity().clone());
+            Ok(KernelValue::Integer(Integer::from(0_i64)))
+        }
+    }
+    let body = service(
+        Some((DURATION, "reward refund on Server::attempt = d - 3;")),
+        "",
+    );
+    let evaluator = Recording(RefCell::new(Vec::new()));
+    let graph = assemble(&body)
+        .check(CheckMode::Linked, CheckingLimits::default(), &evaluator)
+        .expect("the unit checks");
+    let seen = evaluator.0.into_inner();
+    assert!(!seen.is_empty(), "the reward was evaluated");
+    assert!(seen
+        .iter()
+        .all(|identity| identity.ptr_eq(graph.checked().identity())));
 }

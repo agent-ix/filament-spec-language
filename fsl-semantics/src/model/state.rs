@@ -301,7 +301,7 @@ pub(crate) fn populations_overlapping(
 }
 
 /// One population domain of a requested item (FR-104 "Requirements").
-pub use filament_checked::model::population::PopulationDomain;
+use filament_checked::model::population::PopulationDomain;
 
 impl ModelState {
     /// The object to write, detaching this state's population and object

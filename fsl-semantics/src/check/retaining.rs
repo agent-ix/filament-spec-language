@@ -6579,8 +6579,6 @@ pub(super) fn stage_assemble_graph(
         .flat_map(AdmittedModel::source_clock_members)
         .map(|(key, members)| (key.clone(), members.clone()))
         .collect();
-    let evaluator_scope = scope.evaluator_view();
-    let evaluator_dispatch_tables = evaluator_dispatch_tables(&dispatch_tables);
     let (checked_task_sets, task_set_facts) = checked_task_sets.publish();
     let (refinements, refinement_facts): (Vec<_>, Vec<_>) = refinements
         .into_iter()
@@ -6601,52 +6599,117 @@ pub(super) fn stage_assemble_graph(
         published_type_invariants.push(checked);
         type_invariant_facts.insert(key, facts);
     }
+    let (function_index, checked_functions) = functions.publish();
+    // FR-400: the checked graph is built here, once. `finish_step_relations`
+    // below binds its step relations and what goes with them.
+    let checked = filament_checked::construct::checked_graph(
+        filament_checked::construct::graph_identity(),
+        filament_checked::construct::CheckedGraphParts {
+            package_name,
+            scope: scope.evaluator_view(),
+            functions: checked_functions,
+            dispatch_tables,
+            occurrences: filament_checked::construct::occurrence_map(Vec::new()),
+            model_correspondence,
+            // A later entry for a key replaces an earlier one, as an insert
+            // would: the ranking is stable and collecting keeps the last.
+            type_nodes: key_order::sorted_by_key(type_nodes, |(node, _)| node)
+                .into_iter()
+                .collect(),
+            semantic_graph: filament_checked::construct::semantic_graph_projection(Vec::new()),
+            node_keys: filament_checked::construct::node_key_table(
+                checked_node_keys
+                    .into_values()
+                    .map(|retained| (retained.owner, retained.keys))
+                    .collect(),
+            ),
+            effective_limits: limits,
+            model_selections,
+            protocol_population_types,
+            state_clauses,
+            operation_clauses,
+            type_invariants: published_type_invariants,
+            terminals: terminals
+                .into_iter()
+                .map(terminal::TerminalDraft::publish)
+                .collect(),
+            timed_models: published_timed.0,
+            refinements,
+            protocols,
+            protocol_node_keys: lowered_protocol_members
+                .into_iter()
+                .map(|(name, members)| {
+                    (
+                        name,
+                        filament_checked::construct::checked_protocol_node_keys(
+                            Some(members.clause),
+                            members.nodes,
+                            members.channels,
+                            members.roles,
+                            members.compensations,
+                            members.terminal,
+                            members.binders,
+                            members.expressions,
+                        ),
+                    )
+                })
+                .collect(),
+            temporal_clauses,
+            hyper_clauses: hyper_nodes,
+            step_relations: Vec::new(),
+            state_graph_claims: state_graph_nodes,
+            probabilistic,
+            task_sets: checked_task_sets,
+            operation_frames,
+            population_domains: model_populations.into_by_alias(),
+            population_bounds,
+            population_keys,
+            declaration_keys,
+            time_sources: self_time_sources
+                .iter()
+                .map(ModelTimeSource::checked_ref)
+                .collect(),
+            time_units: time_units.publish(),
+            model_packages: model_names.by_alias(|names| names.package().to_owned()),
+            model_objects: model_objects.into_by_alias(),
+            model_owners: model_owners.into_by_alias(),
+            owner_types,
+            object_types,
+            object_nodes,
+            claim_populations: BTreeMap::new(),
+        },
+    );
     let mut graph = SourceCheckedGraph {
-        graph_identity: CheckedGraphIdentity::fresh(),
+        checked: std::sync::Arc::new(checked),
         source,
         profile_selections: self_profile_selections,
         sources: self_sources,
         source_owners: self_source_owners,
         function_sources: self_function_sources,
-        package_name,
         scope,
-        evaluator_scope,
         evaluation_units,
-        functions: std::sync::Arc::new(functions),
-        dispatch_tables,
-        evaluator_dispatch_tables,
+        functions: std::sync::Arc::new(function_index),
         occurrences,
-        occurrences_by_location: OccurrencesByLocation::default(),
         parameter_spans,
         requirements: requirements.into(),
-        model_correspondence,
-        // A later entry for a key replaces an earlier one, as an insert
-        // would: the ranking is stable and collecting keeps the last.
-        type_nodes: key_order::sorted_by_key(type_nodes, |(node, _)| node)
-            .into_iter()
-            .collect(),
         function_check_modes,
         semantic_graph,
-        checked_node_keys: std::sync::Arc::new(checked_node_keys),
         use_captures: std::sync::Arc::new(use_captures),
         dependency_references,
         equality_producer_data,
         equality_producer_identities,
         dispatch_producer_decisions,
-        effective_limits: limits,
         form_spans,
         type_spans,
         site_spans,
         synthesized_spans,
         clause_declaration_spans,
         embedding,
-        model_selections,
         selected_views: self_selected_views,
         selected_exact_identity_rows: self_selected_exact_identity_rows,
         selected_tuple_declaration_rows: self_selected_tuple_declaration_rows,
         operation_effects,
         operation_bodies,
-        protocol_population_types,
         model_roots,
         model_root_locations,
         header_layers,
@@ -6658,23 +6721,12 @@ pub(super) fn stage_assemble_graph(
         time_sources: self_time_sources,
         time_units: time_units.clone(),
         state_clause_facts: std::sync::Arc::new(state_clause_facts),
-        state_clauses: std::sync::Arc::new(state_clauses),
         operation_clause_facts: std::sync::Arc::new(operation_clause_facts),
-        operation_clauses: std::sync::Arc::new(operation_clauses),
-        type_invariants: std::sync::Arc::new(published_type_invariants),
         type_invariant_facts: std::sync::Arc::new(type_invariant_facts),
-        terminals: std::sync::Arc::new(
-            terminals
-                .into_iter()
-                .map(terminal::TerminalDraft::publish)
-                .collect(),
-        ),
-        timed_models: std::sync::Arc::new(published_timed.0),
         timed_model_facts: std::sync::Arc::new(published_timed.1),
         source_clock_members,
         source_parameter_nodes,
         clock_declaration_table: Default::default(),
-        refinements: std::sync::Arc::new(refinements),
         refinement_facts: std::sync::Arc::new(refinement_facts),
         abstractions: self_abstractions,
         guarantee_forms: self_guarantees,
@@ -6689,7 +6741,6 @@ pub(super) fn stage_assemble_graph(
         predicate_names,
         model_names,
         protocol_classes,
-        protocols,
         protocol_facts,
         protocol_order: self_protocols
             .iter()
@@ -6698,33 +6749,11 @@ pub(super) fn stage_assemble_graph(
         protocol_refusals: std::sync::Arc::new(std::mem::take(protocol_check_refusals)),
         unit_refusals: std::sync::Arc::new(unit_refusals),
         unit_refusal_region: None,
-        protocol_node_keys: lowered_protocol_members
-            .into_iter()
-            .map(|(name, members)| {
-                (
-                    name,
-                    filament_checked::construct::checked_protocol_node_keys(
-                        Some(members.clause),
-                        members.nodes,
-                        members.channels,
-                        members.roles,
-                        members.compensations,
-                        members.terminal,
-                        members.binders,
-                        members.expressions,
-                    ),
-                )
-            })
-            .collect(),
-        temporal_clauses,
         temporal_clause_facts: std::sync::Arc::new(temporal_clause_facts),
-        hyper_nodes,
         hyper_clause_facts: std::sync::Arc::new(hyper_clause_facts),
         finite_hyper_nodes,
-        step_relations: std::sync::Arc::new(Vec::new()),
         step_relation_facts: std::sync::Arc::new(Vec::new()),
         step_relation_lowerings: Vec::new(),
-        state_graph_claims: std::sync::Arc::new(state_graph_nodes),
         state_graph_claim_facts: std::sync::Arc::new(state_graph_claim_facts),
         synthesis_claims: checked_syntheses
             .iter()
@@ -6742,21 +6771,9 @@ pub(super) fn stage_assemble_graph(
         hybrid_models: checked_hybrid_models,
         hybrid_claims: checked_hybrid_claim_list,
         hybrid_claim_sites,
-        probabilistic: std::sync::Arc::new(probabilistic),
         probabilistic_facts: std::sync::Arc::new(probabilistic_facts),
-        task_sets: checked_task_sets,
         task_set_facts,
-        operation_frames,
-        model_objects,
-        model_owners,
         model_non_owners,
-        owner_types,
-        object_types,
-        object_nodes,
-        model_populations,
-        population_bounds,
-        population_keys,
-        declaration_keys,
         attempt_spans: regions.attempt_spans,
         abstraction: None,
     };
@@ -6833,19 +6850,17 @@ pub(super) fn stage_assemble_graph(
     // expression semantic graph, which is why both inventories are
     // checked.
     if graph.semantic_graph.nodes().next().is_none()
-        && graph.type_nodes.is_empty()
+        && graph.checked.checked_type_nodes().next().is_none()
         && graph.model_roots.is_empty()
     {
         return Err(vec![SemanticCheckRefusal {
             location: root(Origin::Expression),
             cause: Box::new(CheckCause::EmptyPackage {
-                package_name: graph.package_name.clone(),
+                package_name: graph.checked.package_name().to_owned(),
                 sources: graph.sources.clone(),
             }),
         }]);
     }
-    // Every occurrence is recorded by now.
-    graph.occurrences_by_location = occurrences_by_location(&graph.occurrences);
     reward_validation::check_reward_signs(
         &graph,
         reward_evaluator,

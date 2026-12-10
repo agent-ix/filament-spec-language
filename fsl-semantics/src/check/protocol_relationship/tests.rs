@@ -234,7 +234,7 @@ fn a_channel_binds_to_a_connection_between_port_roles() {
     let graph =
         check_connection_protocol(&text).unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"));
     let channel = graph
-        .protocol("Pipeline")
+        .checked().protocol("Pipeline")
         .unwrap()
         .channels()
         .first()
@@ -438,7 +438,7 @@ fn reference(graph: &SourceCheckedGraph, name: &str) -> ValueType {
 #[test]
 fn a_relationship_binds_its_model_relationship() {
     let graph = checks(&pipeline("relationship Pipe = M::pipe;", ""));
-    let [pipe] = graph.protocol("Pipeline").expect("checked").relationships() else {
+    let [pipe] = graph.checked().protocol("Pipeline").expect("checked").relationships() else {
         panic!("one relationship");
     };
     assert_eq!(pipe.name(), "Pipe");
@@ -501,7 +501,7 @@ fn a_relationship_binds_its_model_relationship() {
 fn a_related_clause_types_each_end_by_its_relationship() {
     let members = "relationship Pipe = M::pipe;\nrelationship Owns = M::owns;";
     let graph = checks(&pipeline(members, "related by Pipe (sent.peer, view)"));
-    let checked = graph.protocol("Pipeline").expect("checked");
+    let checked = graph.checked().protocol("Pipeline").expect("checked");
     let [clause] = checked.slots().related() else {
         panic!("one related clause");
     };
@@ -519,7 +519,7 @@ fn a_related_clause_types_each_end_by_its_relationship() {
         "related by Pipe (sent.peer, view) related by Owns (sent.peer, view) \
          related by Pipe (sent.peer, view)",
     ));
-    let checked = graph.protocol("Pipeline").expect("checked");
+    let checked = graph.checked().protocol("Pipeline").expect("checked");
     let names: Vec<&str> = checked
         .slots()
         .related()

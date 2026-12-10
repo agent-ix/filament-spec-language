@@ -18,7 +18,7 @@
 //!
 //! Every check-owned-type accessor (`Node`, `Signature`, and the rest of
 //! `CheckedGraph`'s own accessor surface) is reached only by delegating
-//! through [`CheckedPackage::graph`]: this module imports exactly one
+//! through [`CheckedPackage::checker_record`]: this module imports exactly one
 //! layer-3 `check`-core item, `CheckedGraph` itself (FR-087-AC-9/TC-256).
 //! `value::expression`'s own `CheckedPackageEvaluation` trait impl for this
 //! type (`call`, `evaluate`) reaches `check`-owned state through that same
@@ -880,12 +880,64 @@ impl CheckedPackage {
         Some((&selected.package.graph, self.dependency_emission(identity)?))
     }
 
-    /// This package's own checked declarations (S3's stage output) -- the
+    /// The checker-side record of this package (S3's stage output) -- the
     /// delegation point FR-087-AC-9/TC-256 names: every check-owned-type
     /// accessor a consumer needs is reached through this method, not by
     /// `fsl-package` re-declaring or re-importing `check`'s types itself.
+    /// No shipped `fsl-eval` module calls it (FR-060 T12-H).
+    pub fn checker_record(&self) -> &CheckedGraph {
+        &self.graph
+    }
+
+    /// TEMPORARY (QSL-4446): [`Self::checker_record`] under its earlier
+    /// name, removed once no crate calls it.
     pub fn graph(&self) -> &CheckedGraph {
         &self.graph
+    }
+
+    /// FR-400: the evaluation-visible content of this package's check.
+    #[implements("FR-400-AC-68")]
+    pub fn checked(&self) -> &Arc<filament_checked::CheckedGraph> {
+        self.graph.checked()
+    }
+
+    /// The synthetic domain packages of the unit's own `object`
+    /// declarations, which have no document.
+    pub fn source_packages(&self) -> &[fsl_semantics::model::domain_package::DomainPackage] {
+        self.graph.source_packages()
+    }
+
+    /// The clock declaration table validated before S3 publication.
+    pub fn clock_declaration_table(
+        &self,
+    ) -> &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable {
+        self.graph.clock_declaration_table()
+    }
+
+    /// The packages an admission of this package's observations
+    /// re-normalizes, with the clock declaration table.
+    pub fn model_inputs(&self) -> fsl_semantics::model::observation::ModelSelections<'_> {
+        self.graph.model_inputs()
+    }
+
+    /// The model-intake declaration and field rows, validated against the IR
+    /// package admitted from this package's selected documents, charged to
+    /// the caller's `budget`. Contract IR rows are no part of the checked
+    /// graph (FR-400-AC-1).
+    ///
+    /// # Errors
+    ///
+    /// The projection's own refusal of a row or of the budget.
+    #[cfg(feature = "std")]
+    pub fn selected_exact_identities(
+        &self,
+        package: &filament_contract_model::CheckedPackageV2,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<
+        filament_contract_model::SelectedExactIdentities,
+        filament_contract_model::ExactTypeProjectionError,
+    > {
+        self.graph.selected_exact_identities(package, budget)
     }
 
     /// The in-process evaluation view tied to this linked package.

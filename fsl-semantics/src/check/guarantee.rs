@@ -1074,7 +1074,7 @@ impl SourceCheckedGraph {
         };
         // Check 2.
         let clause_node = self
-            .temporal_clauses
+            .checked.temporal_clauses()
             .iter()
             .find(|node| node.clause().name() == form.clause.name)
             .ok_or_else(|| GuaranteeRefusal::MissingName {
@@ -1244,7 +1244,7 @@ impl SourceCheckedGraph {
         Ok(CheckedImplementationGuarantee {
             name: form.name.name.clone(),
             key,
-            package: self.package_name().to_owned(),
+            package: self.checked().package_name().to_owned(),
             spans: GuaranteeSpans {
                 declaration: form.span,
                 clause: form.clause.span,
@@ -1263,7 +1263,7 @@ impl SourceCheckedGraph {
     /// The structural key of the node of the guarantee named `name`.
     pub(super) fn guarantee_node_key(&self, name: &str) -> Option<NodeKey> {
         super::derived_node_key(
-            self.package_name(),
+            self.checked().package_name(),
             super::node_key::NodeTag::Correspondence,
             "implementation_guarantee",
             vec![filament_exact::PathSegment::Text(name.to_owned())],
@@ -1322,10 +1322,10 @@ impl SourceCheckedGraph {
     /// `id`.
     pub(super) fn context_of(&self, id: &EffectiveId) -> Option<(DeclarationKey, NodeKey)> {
         let (key, _) = self
-            .object_types
+            .checked.object_types()
             .iter()
             .find(|(_, effective)| *effective == id)?;
-        Some((key.clone(), self.object_nodes.get(key)?.clone()))
+        Some((key.clone(), self.checked.object_nodes().get(key)?.clone()))
     }
 
     fn object_node_of(&self, id: &EffectiveId) -> Option<NodeKey> {
@@ -1350,7 +1350,7 @@ impl SourceCheckedGraph {
             .read(parts[0].as_str(), None)
             .and_then(|model| model.export(&parts[1]))
             .ok_or_else(missing)?;
-        let owner = self.object_types.get(declaring).ok_or_else(missing)?;
+        let owner = self.checked.object_types().get(declaring).ok_or_else(missing)?;
         let filament_checked::model::operation::OperationLookup::Declared {
             declaring: resolved,
             operation,
@@ -1439,9 +1439,9 @@ impl SourceCheckedGraph {
             .unwrap_or_default();
         for operation in &facts.operations {
             let declaring = self
-                .object_types
+                .checked.object_types()
                 .keys()
-                .find(|key| self.object_nodes.get(*key) == Some(&operation.context))?;
+                .find(|key| self.checked.object_nodes().get(*key) == Some(&operation.context))?;
             elements.insert(AbstractionKey::Frame(OperationKey {
                 declaring: declaring.clone(),
                 operation: operation.operation.clone(),
@@ -1542,7 +1542,7 @@ impl SourceCheckedGraph {
         // The targets exist, and are of the kind their member needs.
         let clause_name = |node: &TemporalClauseNode| node.clause().name().to_owned();
         let Some(clause_node) = self
-            .temporal_clauses
+            .checked.temporal_clauses()
             .iter()
             .find(|node| *node.identity() == read.clause)
         else {
@@ -1615,7 +1615,7 @@ impl SourceCheckedGraph {
                 span: read.spans.clause,
             }
         })?;
-        let in_package = |node: &NodeKey| self.object_nodes.values().any(|known| known == node);
+        let in_package = |node: &NodeKey| self.checked.object_nodes().values().any(|known| known == node);
         let mut progress = Vec::new();
         for entry in &read.progress {
             if !in_package(&entry.context) {
@@ -1788,7 +1788,7 @@ impl SourceCheckedGraph {
         Ok(CheckedImplementationGuarantee {
             name: read.name.clone(),
             key,
-            package: self.package_name().to_owned(),
+            package: self.checked().package_name().to_owned(),
             spans: read.spans,
             clause: facts,
             relation: relation_key,

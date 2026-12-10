@@ -2856,7 +2856,7 @@ fn resolve_protocol(
         .filter(|import| {
             import
                 .graph
-                .model_selections()
+                .checked().model_selections()
                 .iter()
                 .any(|selection| selection.identity.as_str() == selected)
         })
@@ -2882,7 +2882,7 @@ fn resolve_protocol(
             classes.node_keys = dependency_models
                 .iter()
                 .find(|import| import.identity == *dependency)
-                .and_then(|import| import.graph.protocol_node_keys(&clause.name))
+                .and_then(|import| import.graph.checked().protocol_node_keys(&clause.name))
                 .cloned();
             classes.dependency = Some(dependency.as_str().to_owned());
             return ListSubject::Protocol {
@@ -2953,7 +2953,7 @@ fn resolve_protocol(
         classes.node_keys = scope
             .imported_packages()
             .find(|import| import.identity == *dependency)
-            .and_then(|import| import.graph.protocol_node_keys(&clause.name))
+            .and_then(|import| import.graph.checked().protocol_node_keys(&clause.name))
             .cloned();
         classes.dependency = Some(dependency.as_str().to_owned());
         return ListSubject::Protocol {

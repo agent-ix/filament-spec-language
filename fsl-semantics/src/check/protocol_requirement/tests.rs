@@ -422,13 +422,13 @@ fn one_package_checks_three_families_and_binds_the_requirement() {
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .expect("every declaration of the three families checks");
-    let [earlier, clause] = graph.temporal_clauses() else {
+    let [earlier, clause] = graph.checked().temporal_clauses() else {
         panic!("two temporal clauses");
     };
     assert_eq!(earlier.clause().name(), "Earlier");
     assert_eq!(clause.clause().name(), "Due");
     assert_eq!(clause.captures().len(), 1);
-    let flow = graph.protocol("Flow").expect("the protocol checks");
+    let flow = graph.checked().protocol("Flow").expect("the protocol checks");
     let [due] = flow.requirements() else {
         panic!("one requirement, got {:?}", flow.requirements());
     };
@@ -466,7 +466,7 @@ fn a_model_type_in_a_clause_binder_resolves_to_the_models_own_type() {
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("the clause checks: {refusals:?}"));
-    let [node] = graph.temporal_clauses() else {
+    let [node] = graph.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
     let clause = node.clause();
@@ -587,13 +587,13 @@ fn three_units_bind_a_predicate_a_clause_and_a_protocol_across_units() {
                 &crate::check::test_support::ZeroRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{order:?}: the package checks: {refusals:?}"));
-        let [first, node] = graph.temporal_clauses() else {
+        let [first, node] = graph.checked().temporal_clauses() else {
             panic!("{order:?}: two temporal clauses");
         };
         assert_eq!(first.clause().name(), "Earlier");
         assert_eq!(node.clause().name(), "Due");
         assert_eq!(node.clause().captures().len(), 1);
-        let flow = graph.protocol("Flow").expect("the protocol checks");
+        let flow = graph.checked().protocol("Flow").expect("the protocol checks");
         let [due] = flow.requirements() else {
             panic!("{order:?}: one requirement, got {:?}", flow.requirements());
         };

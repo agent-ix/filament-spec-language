@@ -18,9 +18,10 @@ use filament_exact::{Integer, Meter, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_semantics::check::{
-    PackageDeclarations, RewardEvaluationFailure, RewardEvaluator, SemanticCheckRefusal,
+    PackageDeclarations, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
@@ -30,7 +31,7 @@ struct PopulationFixtureRewardEvaluator;
 impl RewardEvaluator for PopulationFixtureRewardEvaluator {
     fn evaluate(
         &self,
-        _graph: &CheckedGraph,
+        _graph: &filament_checked::CheckedGraph,
         _reward: &CheckedReward,
         _arguments: Vec<Value>,
         _meter: &mut Meter,

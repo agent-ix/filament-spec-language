@@ -42,8 +42,9 @@ use super::{
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
     BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm, NodeTag, Operation,
-    OperationLaw, Operator, TupleMember, TupleTerm,
+    OperationLaw, TupleMember, TupleTerm,
 };
+use filament_checked::model::semantic_graph::Operator;
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::value::member::Member;
 use filament_checked::model::protocol::{

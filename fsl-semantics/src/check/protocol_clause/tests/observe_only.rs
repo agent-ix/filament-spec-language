@@ -29,7 +29,7 @@ fn an_observe_only_step_checks() {
     );
     assert_eq!(located_refusals(&by_role).len(), 0, "{by_role}");
     let graph = super::checks(&by_role);
-    let checked_role = graph.protocol("Flow").expect("checked protocol");
+    let checked_role = graph.checked().protocol("Flow").expect("checked protocol");
     assert!(checked_role
         .roles()
         .iter()
@@ -44,7 +44,7 @@ fn an_observe_only_step_checks() {
     );
     assert_eq!(located_refusals(&by_control).len(), 0, "{by_control}");
     let graph = super::checks(&by_control);
-    let checked_control = graph.protocol("Flow").expect("checked protocol");
+    let checked_control = graph.checked().protocol("Flow").expect("checked protocol");
     assert!(checked_control
         .controls()
         .controls()
@@ -66,7 +66,7 @@ fn an_observe_only_step_checks() {
         &format!("sequence Review {{ {gate} {ADVISE} }}"),
     ));
     let plain = plain_graph
-        .protocol("Flow")
+        .checked().protocol("Flow")
         .expect("plain protocol checked");
     let observed_roles: Vec<_> = checked_role
         .roles()
@@ -145,7 +145,7 @@ fn an_observe_only_step_checks() {
         "role observe on M::Actor;",
         "sequence Main { sequence EventScope { event recommend by observe as (seen: Boolean) { true }; } sequence RecommendScope { recommend recommend by observe on M::Actor::op contracts [] as (advice: Boolean) { true }; } }",
     ));
-    let contextual = contextual_names.protocol("Flow").expect("protocol checked");
+    let contextual = contextual_names.checked().protocol("Flow").expect("protocol checked");
     assert_eq!(contextual.roles()[0].name(), "observe");
     assert!(!contextual.roles()[0].observe_only());
     assert_eq!(contextual.recommendations().len(), 1);

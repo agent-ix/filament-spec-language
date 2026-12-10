@@ -1087,7 +1087,7 @@ mod tests {
 
     fn recorded(graph: &SourceCheckedGraph) -> &[CheckedChannel] {
         &graph
-            .protocol("Pipeline")
+            .checked().protocol("Pipeline")
             .expect("the checked protocol")
             .channels()
     }
@@ -1105,7 +1105,7 @@ mod tests {
             .replacen(RECORD, "", 1);
         let graph = checks(&format!("{}\n{billing}", pipeline(&pay(), RUN)));
         let held: Vec<(&str, &str)> = graph
-            .protocols()
+            .checked().protocols()
             .iter()
             .flat_map(|protocol| {
                 protocol
@@ -1568,7 +1568,7 @@ mod tests {
             ("scheduling adversarial;", CheckedScheduling::Adversarial),
         ] {
             let graph = checks(&pipeline(members, RUN));
-            let checked = graph.protocol("Pipeline").expect("the checked protocol");
+            let checked = graph.checked().protocol("Pipeline").expect("the checked protocol");
             assert_eq!(checked.scheduling(), expected, "{members}");
         }
     }
@@ -1588,7 +1588,7 @@ mod tests {
             )
         );
         let graph = checks(&declarations);
-        let checked = graph.protocol("Pipeline").expect("checked protocol");
+        let checked = graph.checked().protocol("Pipeline").expect("checked protocol");
         let [parallel] = &checked.parallels()[..] else {
             panic!("one checked parallel: {:?}", checked.parallels());
         };
@@ -1672,7 +1672,7 @@ mod tests {
         let flow = attempt_flow("Flow", "");
         let graph = checks(&flow);
         assert!(graph
-            .protocol("Flow")
+            .checked().protocol("Flow")
             .expect("the checked protocol")
             .channels()
             .is_empty());
@@ -1686,7 +1686,7 @@ mod tests {
         assert_ne!(with_channel, flow);
         let graph = checks(&with_channel);
         let [recorded] = &graph
-            .protocol("Flow")
+            .checked().protocol("Flow")
             .expect("the checked protocol")
             .channels()[..]
         else {

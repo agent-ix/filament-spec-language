@@ -828,14 +828,14 @@ impl<'g> Refinement<'g> {
     }
 
     pub(crate) fn spelling(&self, step: usize) -> &'g str {
-        self.facts.step(step).expect("the step's facts").spelling()
+        self.record.steps()[step].spelling()
     }
 }
 
 /// Every checked refinement of `graph`, each with its facts.
 pub(crate) fn refinements(graph: &CheckedGraph) -> Vec<Refinement<'_>> {
     graph
-        .refinements()
+        .checked().refinements()
         .iter()
         .zip(graph.refinement_facts())
         .map(|(record, facts)| Refinement { record, facts })
@@ -845,7 +845,7 @@ pub(crate) fn refinements(graph: &CheckedGraph) -> Vec<Refinement<'_>> {
 pub(crate) fn only_refinement(graph: &CheckedGraph) -> Refinement<'_> {
     let all = refinements(graph);
     let [refinement] = all[..] else {
-        panic!("one refinement: {:?}", graph.refinements());
+        panic!("one refinement: {:?}", graph.checked().refinements());
     };
     refinement
 }
@@ -908,7 +908,7 @@ fn the_counter_refinement_checks_to_one_population_and_one_object_row() {
     assert_eq!(
         refinement.abstract_model_selection(),
         graph
-            .model_selections()
+            .checked().model_selections()
             .iter()
             .find(|selection| selection.identity == SPEC)
             .expect("selected abstract package")
@@ -916,7 +916,7 @@ fn the_counter_refinement_checks_to_one_population_and_one_object_row() {
     assert_eq!(
         refinement.concrete_model_selection(),
         graph
-            .model_selections()
+            .checked().model_selections()
             .iter()
             .find(|selection| selection.identity == CAS)
             .expect("selected concrete package")
@@ -1889,7 +1889,7 @@ fn a_field_row_changes_the_refinement_node_body_and_not_its_key() {
 
     let checked_with = |written: &str, read: &str| -> CheckedTerm {
         let graph = checked_counter(&mutated(&base, row, written));
-        assert_eq!(graph.package_name(), "fsl-semantics-integration-tests");
+        assert_eq!(graph.checked().package_name(), "fsl-semantics-integration-tests");
         let refinement = only_refinement(&graph);
         let [object] = refinement.objects() else {
             panic!("one object row: {:?}", refinement.objects());
@@ -2452,7 +2452,7 @@ fn a_refinement_is_not_refused_by_the_model_profile_gate() {
             refusals.iter().map(|r| &r.refusal).collect::<Vec<_>>()
         )
     });
-    assert_eq!(graph.refinements().len(), 1);
+    assert_eq!(graph.checked().refinements().len(), 1);
 }
 
 /// FR-135-AC-8 (TC-540): refinement rows use the governing profile's
@@ -2809,7 +2809,7 @@ fn several_state_machines_are_not_an_ambiguous_refinement_subject() {
 #[test]
 fn a_build_keeping_unwritten_refinements_raises_no_subject_refusal() {
     let graph = checked_counter(&cas_refines_counter());
-    assert_eq!(graph.refinements().len(), 1);
+    assert_eq!(graph.checked().refinements().len(), 1);
 }
 
 /// FR-135-AC-11 / FSpec FR-375-AC-24: state-machine fields map through the
@@ -2826,7 +2826,7 @@ fn state_machine_fields_are_checked_by_population_independent_object_rows() {
     );
     let graph = check_with("", &[("Spec", SPEC, &spec), ("Impl", CAS, &cas)], &body)
         .expect("one explicit machine field-set row checks without a population row");
-    let refinement = graph.refinements().first().expect("one checked refinement");
+    let refinement = graph.checked().refinements().first().expect("one checked refinement");
     assert_eq!(refinement.objects().len(), 2);
     let machine_row = refinement
         .objects()
@@ -2914,9 +2914,9 @@ fn a_present_option_history_emits_beside_a_terminal() {
                 .collect::<Vec<_>>()
         )
     });
-    assert!(!graph.terminals().is_empty());
-    assert_eq!(graph.refinements().len(), 1);
-    assert_eq!(graph.refinements()[0].history().len(), 1);
+    assert!(!graph.checked().terminals().is_empty());
+    assert_eq!(graph.checked().refinements().len(), 1);
+    assert_eq!(graph.checked().refinements()[0].history().len(), 1);
 }
 
 pub(crate) const DIAMOND: &str = "example/diamond-counter";

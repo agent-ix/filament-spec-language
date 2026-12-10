@@ -156,7 +156,7 @@ fn a_package_record_holds_its_clock_as_a_place_of_its_object() {
     // The data component `n: 3` stays a write of the postcondition: the
     // literal `3` is in the checked body, the clock constant `0 ms` is not.
     let mut literals: Vec<String> = Vec::new();
-    let mut pending = vec![graph.state_clause("Q").expect("Q").body().root()];
+    let mut pending = vec![graph.checked().state_clause("Q").expect("Q").body().root()];
     while let Some(node) = pending.pop() {
         if matches!(node.kind(), filament_checked::node::NodeKind::Literal(_)) {
             literals.push(crate::timed_model::shown(node));
@@ -1015,7 +1015,7 @@ fn a_collection_write_records_the_provenance_of_each_occurrence() {
             .map(|write| (write.field().to_owned(), write.written().clone()))
             .collect();
         let mut literals = Vec::new();
-        let mut pending = vec![graph.state_clause("Q").expect("Q").body().root()];
+        let mut pending = vec![graph.checked().state_clause("Q").expect("Q").body().root()];
         while let Some(node) = pending.pop() {
             if matches!(node.kind(), filament_checked::node::NodeKind::Literal(_)) {
                 literals.push(crate::timed_model::shown(node));
@@ -3872,7 +3872,7 @@ fn a_refinement_row_ref_lowers_with_the_binder_as_owner() {
                         return false;
                     };
                     target.admitted().is_some_and(|key| {
-                        graph.resolve_declaration(key.clone())
+                        graph.checked().resolve_declaration(&key.clone())
                             == Some(&ring_queue::key(ring_queue::CLOCKS, "Call"))
                     })
                 })

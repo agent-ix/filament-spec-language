@@ -6,8 +6,9 @@ use filament_checked::model::probabilistic::CheckedReward;
 use filament_checked::node::NodeKind;
 use filament_exact::{Charge, ChargePoint, Integer, Meter, Value, ValueType};
 
+use crate::model::reward::RewardEvaluator;
 use super::{
-    CheckCause, CheckingLimitKind, CheckingStage, SourceCheckedGraph, RewardEvaluator,
+    CheckCause, CheckingLimitKind, CheckingStage, SourceCheckedGraph,
     SemanticCheckRefusal, StageLimitCause,
 };
 
@@ -61,7 +62,7 @@ pub(super) fn check_reward_signs(
     meter: &mut Meter,
     work_limit: u64,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
-    for reward in graph.probabilistic_model().rewards() {
+    for reward in graph.checked().probabilistic_model().rewards() {
         check_reward(graph, reward, evaluator, meter, work_limit)?;
     }
     Ok(())
@@ -96,7 +97,7 @@ fn check_reward(
             continue;
         }
         let domain = graph
-            .probabilistic_model()
+            .checked().probabilistic_model()
             .random_parameter(reward.operation().key(), name)
             .map(|random| Domain::Values {
                 values: random
@@ -139,7 +140,7 @@ fn check_reward(
             return Err(vec![refusal]);
         }
 
-        match evaluator.evaluate(graph, reward, arguments.clone(), meter) {
+        match evaluator.evaluate(&graph.checked, reward, arguments.clone(), meter) {
             Ok(Value::Integer(value)) if value.is_negative() => {
                 return Err(vec![negative_refusal(reward, &arguments)]);
             }

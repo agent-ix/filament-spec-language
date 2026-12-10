@@ -507,7 +507,7 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
     ] {
         let clause = checked
             .graph
-            .state_clause(name)
+            .checked().state_clause(name)
             .unwrap_or_else(|| panic!("{name} checks"));
         assert!(clause
             .parameters()
@@ -525,7 +525,7 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
             );
         }
     }
-    let gauge = checked.graph.state_clause("Gauge").unwrap();
+    let gauge = checked.graph.checked().state_clause("Gauge").unwrap();
     let inherited_by = gauge
         .parameters()
         .iter()
@@ -540,20 +540,20 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
         "the inherited Gauge::adjust::by parameter retains Meter::adjust::by's declared type"
     );
     assert_eq!(
-        checked.graph.state_clause("S1").unwrap().body().root().id(),
-        checked.graph.state_clause("S2").unwrap().body().root().id(),
+        checked.graph.checked().state_clause("S1").unwrap().body().root().id(),
+        checked.graph.checked().state_clause("S2").unwrap().body().root().id(),
         "qualified and bare `step` resolve to the same checked node"
     );
     let qualified_step = checked
         .graph
-        .state_clause("S1")
+        .checked().state_clause("S1")
         .unwrap()
         .body()
         .root()
         .children();
     let bare_step = checked
         .graph
-        .state_clause("S2")
+        .checked().state_clause("S2")
         .unwrap()
         .body()
         .root()
@@ -563,7 +563,7 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
     // `self` takes slot 0 and a postcondition's `result` slot 1, ahead of
     // `by`, `step` and `steps`.
     for (name, step_slot, steps_slot) in [("QuantifierPre", 2, 3), ("QuantifierPost", 3, 4)] {
-        let body = checked.graph.state_clause(name).unwrap().body().root();
+        let body = checked.graph.checked().state_clause(name).unwrap().body().root();
         let NodeKind::Query {
             visit,
             slot,
@@ -619,7 +619,7 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
 
     let let_children = checked
         .graph
-        .state_clause("LetStep")
+        .checked().state_clause("LetStep")
         .unwrap()
         .body()
         .root()
@@ -641,7 +641,7 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
     // and `step` to slots 2 and 3, and the binder takes slot 5.
     let post_let = checked
         .graph
-        .state_clause("PostLet")
+        .checked().state_clause("PostLet")
         .unwrap()
         .body()
         .root()
@@ -653,7 +653,7 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
 
     let after_let = checked
         .graph
-        .state_clause("AfterLet")
+        .checked().state_clause("AfterLet")
         .unwrap()
         .body()
         .root()
@@ -765,7 +765,7 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
         pre T using v on Dial::turn { Dial::turn::by >= 0.00 }\n";
     let dial_graph = check(&bytes, &unit_text(PACKAGE, "Config", dial)).graph;
     let dial_clause = dial_graph
-        .state_clause("T")
+        .checked().state_clause("T")
         .expect("source-owned Dial parameter resolves");
     assert!(dial_clause
         .parameters()
@@ -822,7 +822,7 @@ fn admit_meter(
         serde_json::to_vec(&document).expect("snapshot encoding"),
     )]);
     match admit_current_snapshot(
-        checked.graph.model_selections(),
+        checked.graph.checked().model_selections(),
         checked.graph.scope().types(),
         &checked.packages,
         ModelNormalizationLimits::default(),

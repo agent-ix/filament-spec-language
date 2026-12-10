@@ -938,7 +938,7 @@ fn component_facts(graph: &SourceCheckedGraph, library: &str, alias: &str) -> Op
     let mut subject_node: Option<NodeKey> = None;
     let mut operations = BTreeSet::new();
     for key in names.exports() {
-        let (Some(node), Some(id)) = (graph.object_nodes.get(key), graph.object_types.get(key))
+        let (Some(node), Some(id)) = (graph.checked.object_nodes().get(key), graph.checked.object_types().get(key))
         else {
             continue;
         };
@@ -1554,7 +1554,7 @@ impl SourceCheckedGraph {
 
     /// The structural key of the node of the composition named `name`.
     pub(super) fn composition_node_key(&self, name: &str) -> Option<NodeKey> {
-        super::declared_node_key(self.package_name().to_owned(), vec![name.to_owned()], 0).ok()
+        super::declared_node_key(self.checked().package_name().to_owned(), vec![name.to_owned()], 0).ok()
     }
 
     #[implements("FR-530-AC-11")]
@@ -1650,7 +1650,7 @@ impl SourceCheckedGraph {
             let absent = || missing(CompositionName::Clause, &name.clause.name, name.clause.span);
             let graph = component.graph;
             let node = graph
-                .temporal_clauses
+                .checked.temporal_clauses()
                 .iter()
                 .find(|node| node.clause().name() == name.clause.name)
                 .ok_or_else(absent)?;
@@ -1823,7 +1823,7 @@ impl SourceCheckedGraph {
             ),
             name,
             key,
-            package: self.package_name().to_owned(),
+            package: self.checked().package_name().to_owned(),
             rule,
             composition_profile,
             spans,
@@ -1890,7 +1890,7 @@ fn resolve_operation(
         else {
             continue;
         };
-        let Some(owner) = graph.object_types.get(declaring) else {
+        let Some(owner) = graph.checked.object_types().get(declaring) else {
             continue;
         };
         let Some(operation_name) = parts.get(2) else {
@@ -2090,7 +2090,7 @@ impl SourceCheckedGraph {
                 let absent = || missing(CompositionName::Clause, &entry.clause.to_string(), span);
                 let graph = component.graph;
                 let node = graph
-                    .temporal_clauses
+                    .checked.temporal_clauses()
                     .iter()
                     .find(|node| *node.identity() == entry.clause)
                     .ok_or_else(absent)?;

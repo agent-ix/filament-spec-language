@@ -323,7 +323,7 @@ fn unclocked(before: &str, formula: &str) -> String {
 
 /// The clock binding name of the sole clause `Settles` of `graph`.
 fn sole_binding(graph: &CheckedGraph) -> String {
-    let clauses = graph.temporal_clauses();
+    let clauses = graph.checked().temporal_clauses();
     assert_eq!(clauses.len(), 1, "one clause");
     clauses[0].clause().clock().to_owned()
 }

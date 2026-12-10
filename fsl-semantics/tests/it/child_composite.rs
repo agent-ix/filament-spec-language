@@ -619,7 +619,7 @@ fn admit_order_usage(
         bytes,
     )]);
     admit_current_snapshot(
-        graph.model_selections(),
+        graph.checked().model_selections(),
         graph.scope().types(),
         &packages,
         ModelNormalizationLimits::default(),

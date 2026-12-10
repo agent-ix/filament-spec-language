@@ -171,6 +171,26 @@ pub trait FootprintBudget: filament_exact::IntegerDecimalBudget {
     ) -> Result<(), filament_exact::ReservationDenied>;
 }
 
+/// A checked graph lookup's budget (FR-400 "Graph lookups and work charges")
+/// over a caller's [`FootprintBudget`]: its work is that budget's work and its
+/// key comparisons are that budget's node comparisons.
+#[derive(Debug)]
+pub struct GraphFootprint<'a, B: ?Sized>(pub &'a mut B);
+
+impl<B: FootprintBudget + ?Sized> filament_checked::budget::GraphBudget for GraphFootprint<'_, B> {
+    type Error = filament_exact::ReservationDenied;
+
+    fn work(&mut self, units: u64) -> Result<(), Self::Error> {
+        self.0.work(units)
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn compare(&mut self, left: &NodeKey, right: &NodeKey, count: u64) -> Result<(), Self::Error> {
+        let count = usize::try_from(count).map_err(|_| filament_exact::ReservationDenied)?;
+        self.0.admit_node_comparisons(left, right, count)
+    }
+}
+
 /// A caller-funded static derivation stopped before its next operation.
 /// The original owner retains the detailed budget denial; it is never turned
 /// into a semantic footprint refusal or a replacement model verdict.

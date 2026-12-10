@@ -13,3 +13,64 @@ fn only_the_types_the_evaluator_decodes_are_readable_arguments() {
         std::sync::Arc::new(ValueType::Timestamp)
     )));
 }
+
+mod stack_safe_decodable_argument_tests {
+    use filament_checked::model::hyper::decodable_argument;
+    use crate::small_stack::on_small_stack;
+    use filament_exact::ValueType;
+    use ix_trace_rs::trace;
+
+    /// The old recursive `decodable_argument`.
+    fn decodable_argument_recursive(value_type: &ValueType) -> bool {
+        match value_type {
+            ValueType::Boolean
+            | ValueType::Integer
+            | ValueType::Int(_)
+            | ValueType::String
+            | ValueType::Reference(_) => true,
+            ValueType::Option(payload) => decodable_argument_recursive(payload),
+            _ => false,
+        }
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_decodable_argument_matches_recursive() {
+        let mut decodable = 0;
+        for leaf in [
+            ValueType::Boolean,
+            ValueType::Integer,
+            ValueType::String,
+            ValueType::Uuid,
+            ValueType::Bytes,
+            ValueType::Timestamp,
+        ] {
+            let mut value_type = leaf;
+            for _ in 0..8 {
+                assert_eq!(
+                    decodable_argument(&value_type),
+                    decodable_argument_recursive(&value_type),
+                    "{value_type:?}"
+                );
+                decodable += usize::from(decodable_argument(&value_type));
+                value_type = ValueType::option(value_type);
+            }
+        }
+        assert_eq!(decodable, 3 * 8);
+    }
+
+    /// A parameter typed with a 100,000-deep `Option` (reachable from source,
+    /// as `check/lowering/tests/depth.rs` shows): the guard reads it on 512 KiB.
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_decodable_argument_deep() {
+        on_small_stack(|| {
+            let decodable =
+                (0..100_000).fold(ValueType::Integer, |inner, _| ValueType::option(inner));
+            assert!(decodable_argument(&decodable));
+            let undecodable =
+                (0..100_000).fold(ValueType::Uuid, |inner, _| ValueType::option(inner));
+            assert!(!decodable_argument(&undecodable));
+        });
+    }
+}

@@ -99,7 +99,7 @@ fn check(source: &str) -> Result<CheckedGraph, Vec<(Code, Option<&'static str>)>
 fn the_readme_first_rule_compiles_against_its_model() {
     let graph = check(first_rule()).expect("the README rule checks against its model");
     let clauses: Vec<_> = graph
-        .state_clauses()
+        .checked().state_clauses()
         .iter()
         .map(|clause| (clause.name(), clause.kind()))
         .collect();

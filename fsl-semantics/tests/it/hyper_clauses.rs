@@ -998,11 +998,11 @@ fn each_clause_has_the_recorded_fairness_preserving_copy_group() {
                 .collect();
             format!("{:?} {generators:?}", group.classes())
         };
-        let kept = fsl_semantics::evaluator::fairness_preserving_copy_group(&checked.0);
+        let kept = checked.0.fairness_preserving_copy_group();
         out.push_str(&format!(
             "{name}: all {} kept {}\n",
             render(checked.copy_group()),
-            render(&kept)
+            render(kept)
         ));
     }
     assert_eq!(out, include_str!("fr400_copy_groups.expected"), "{out}");
@@ -1064,7 +1064,7 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
             &crate::reward_evaluator::ZeroRewardEvaluator,
         )
         .expect("bound relation checks");
-    let [relation] = checked.step_relations() else {
+    let [relation] = checked.checked().step_relations() else {
         panic!("one checked relation");
     };
     let occurrence = relation.occurrence().expect("claim occurrence");
@@ -1086,7 +1086,7 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
         .check_abstraction(&[])
         .expect("the empty relation checks");
     assert!(relation_code_claim(det.0.executions(), &det.1, &unbound).is_none());
-    let [unbound_relation] = graph.step_relations() else {
+    let [unbound_relation] = graph.checked().step_relations() else {
         panic!("one unbound relation");
     };
     let occurrence = unbound_relation
@@ -2284,8 +2284,8 @@ fn a_step_relations_executions_are_its_own_units_packages_operations() {
             &crate::reward_evaluator::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("b's relation checks: {refusals:?}"));
-    let [relation] = graph.step_relations() else {
-        panic!("one relation: {:?}", graph.step_relations());
+    let [relation] = graph.checked().step_relations() else {
+        panic!("one relation: {:?}", graph.checked().step_relations());
     };
     let packages: Vec<&str> = relation
         .executions()

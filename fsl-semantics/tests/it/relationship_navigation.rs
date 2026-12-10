@@ -354,7 +354,7 @@ fn collection(kind: CollectionKind, element: ValueType, lower: u64, upper: u64) 
 /// role. The body holds no `Attribute` node, so no `deref` read stands in for
 /// a navigation.
 pub(crate) fn navigations(graph: &CheckedGraph) -> Vec<(ValueType, DeclarationKey, String)> {
-    let body = graph.state_clause("I").expect("I is checked").body().root();
+    let body = graph.checked().state_clause("I").expect("I is checked").body().root();
     let nodes = descendants(body);
     assert!(
         nodes

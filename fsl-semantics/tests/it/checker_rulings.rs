@@ -823,7 +823,7 @@ fn a_quantifier_binder_shadows_the_same_named_function_parameter() {
     );
     let identity = graph.function_identity("f").expect("f is declared");
     let body = graph
-        .function_by_identity(identity)
+        .checked().functions().function_by_identity(&identity)
         .expect("f has a checked body")
         .body();
     let NodeKind::Query {
