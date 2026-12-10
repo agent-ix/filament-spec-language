@@ -15,12 +15,12 @@
 //! as environments. Position 0's bytes are kept to resolve `over` again from
 //! the state's bytes.
 
+use filament_checked::model::temporal::FormulaNode;
 use filament_exact::Meter;
 use fsl_eval::temporal::{
     descend_positions, push_object, read_object_letter, read_object_stop, ClauseStream,
     DecisiveAtom, DescentSlice, ObservedRun, StreamStop, TapeEntry, TapeReading,
 };
-use fsl_semantics::check::FormulaNode;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, AdmissionFailure, DocumentProvision, DocumentRef, Provisions,
@@ -110,7 +110,7 @@ impl<'a> ClauseState<'a> {
             &provision,
             reference,
             self.open.limits.observation,
-            &self.node.named_populations(),
+            &fsl_semantics::source::named_populations(self.node),
         )
         .map(|(environment, _)| environment)
     }
@@ -658,12 +658,9 @@ impl ClauseState<'_> {
             }
         }
         if self.stream.is_some() && self.exhausted.is_none() {
-            let mut stream = ClauseStream::from_state(
-                &self.node.clause().evaluator_view(),
-                carried.as_bytes(),
-                meter,
-            )
-            .ok_or_else(mismatch)?;
+            let mut stream =
+                ClauseStream::from_state(&self.node.clause(), carried.as_bytes(), meter)
+                    .ok_or_else(mismatch)?;
             if let (Some(at), Some(Ok(over))) = (stop, self.objects.over.as_ref()) {
                 if let Some(TapeEntry::Object(environment)) = self.tape.entry(at) {
                     let read =

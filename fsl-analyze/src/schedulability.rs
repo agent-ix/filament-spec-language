@@ -21,9 +21,9 @@ mod test_support;
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_replay::{
-    ClosedFormOutcome, IncompleteCause, ModelCheckLimit, ScheduleClaim, ScheduleSubject,
-    SchedulingPolicy,
+    ClosedFormOutcome, ClosedFormScheduleClaim, IncompleteCause, ModelCheckLimit, ScheduleSubject,
 };
+use filament_checked::model::task::SchedulingPolicy;
 
 /// FR-247's published default for `max_demand_points`: 2^20.
 pub(crate) const DEFAULT_MAX_DEMAND_POINTS: u64 = 1_048_576;
@@ -94,10 +94,10 @@ pub fn analyze(
 ) -> ClosedFormOutcome {
     let mut pace = Pace::new(cancel, limits.max_demand_points);
     let decided = match subject.claim() {
-        ScheduleClaim::Schedulable(SchedulingPolicy::Edf) => edf::analyse(subject, &mut pace),
-        ScheduleClaim::Schedulable(SchedulingPolicy::Amc) => amc::analyse(subject, &mut pace),
-        ScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority)
-        | ScheduleClaim::Response { .. } => fixed_priority::analyse(subject, &mut pace),
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => edf::analyse(subject, &mut pace),
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc) => amc::analyse(subject, &mut pace),
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority)
+        | ClosedFormScheduleClaim::Response { .. } => fixed_priority::analyse(subject, &mut pace),
     };
     decided.unwrap_or_else(|stop| {
         ClosedFormOutcome::Stopped(match stop {

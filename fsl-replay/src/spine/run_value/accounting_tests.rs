@@ -114,7 +114,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
     let scope = fixture.compiled.package.graph().scope();
     let forms = super::Forms::new(scope.types(), scope.enums());
     let callable = fixture.compiled.package.graph().callable("keep").unwrap();
-    let declared = &callable.parameters[0].1;
+    let declared = &callable.parameters()[0].1;
     let value = Value::Reference(reference.clone());
     let mut membership_only = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).unwrap();
     forms
@@ -273,7 +273,7 @@ fn review_fix_canonical_staging_admits_conversion_before_allocation() {
         .graph()
         .callable("keep")
         .unwrap()
-        .parameters[1]
+        .parameters()[1]
         .1;
     let input =
         json!({"type":"sequence", "elements": vec![json!({"type":"integer","value":"5"}); 50_000]});

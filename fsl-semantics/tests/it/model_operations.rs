@@ -21,13 +21,13 @@
 //! `VersionNumber` declaration and assembles to the same `Int[0, 1000]`.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::OperationDeclaration;
 use filament_exact::{Presence, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::ObjectTypeDeclaration;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::intake::{admit_unit, UnitIntakeCause};
-use fsl_semantics::model::operation::OperationDeclaration;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

@@ -23,11 +23,11 @@ pub(super) struct ScheduleEvidence<'a> {
 }
 
 fn unbounded_eventually_predicate(
-    formula: &fsl_semantics::check::CheckedTemporalFormula,
-) -> Option<&fsl_semantics::check::CheckedPredicate> {
+    formula: &filament_checked::model::probabilistic::CheckedTemporalFormula,
+) -> Option<&filament_checked::model::probabilistic::CheckedPredicate> {
     let f = formula.formula();
-    let Some(fsl_semantics::check::FormulaNode::Unary {
-        operator: fsl_semantics::check::UnaryTemporal::Eventually,
+    let Some(filament_checked::model::temporal::FormulaNode::Unary {
+        operator: filament_checked::model::temporal::UnaryTemporal::Eventually,
         interval: None,
         operand,
     }) = f.nodes().get(f.root().index())
@@ -36,7 +36,7 @@ fn unbounded_eventually_predicate(
     };
     matches!(
         f.nodes().get(operand.index()),
-        Some(fsl_semantics::check::FormulaNode::Holds { .. })
+        Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
     )
     .then(|| formula.condition(operand.index()))
     .flatten()
@@ -44,15 +44,15 @@ fn unbounded_eventually_predicate(
 
 fn fair_eventually(claim: &CheckedProbabilisticClaim) -> bool {
     matches!(
-        &claim.form,
+        &claim.form(),
         ProbForm::Reach {
             target: ReachTarget::Eventually(_),
             ..
         }
     ) || matches!(
-        &claim.form,
+        &claim.form(),
         ProbForm::Probability {
-            event: fsl_semantics::check::Event::Formula {
+            event: filament_checked::model::probabilistic::Event::Formula {
                 formula,
                 timed_horizon: None,
                 ..
@@ -290,12 +290,12 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
-    if (!claim.fairness.is_empty() && !fair_eventually(claim))
-        || fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-            != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    if (!claim.fairness().is_empty() && !fair_eventually(claim))
+        || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
+            != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject),
+            TimedSystem::for_subject(system, &claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -319,7 +319,7 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
     let mut event = None;
     let mut failures = Vec::new();
     let mut undecided_accepts = false;
-    let (bound, graph, reward) = match &claim.form {
+    let (bound, graph, reward) = match &claim.form() {
         ProbForm::ExpectedReward {
             bound,
             reward: name,
@@ -372,7 +372,7 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
         ProbForm::Probability {
             bound,
             event:
-                fsl_semantics::check::Event::Formula {
+                filament_checked::model::probabilistic::Event::Formula {
                     formula,
                     timed_horizon: None,
                     ..
@@ -434,7 +434,7 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
         event,
         failures,
         reward: reward.as_ref().map(|reward| reward.objective.clone()),
-        optimization: claim_objective(&claim.scheduler, bound),
+        optimization: claim_objective(&claim.scheduler(), bound),
         timed: None,
         values: Vec::new(),
         ranking: Vec::new(),
@@ -463,7 +463,7 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
         undecided_accepts,
         reference: reference.cloned(),
         base,
-        fairness: claim.fairness.clone(),
+        fairness: claim.fairness().to_vec(),
     })
 }
 

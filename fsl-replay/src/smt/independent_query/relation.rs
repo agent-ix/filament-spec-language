@@ -20,9 +20,9 @@ use ix_trace_rs::implements;
 use std::ops::Not;
 use std::rc::Rc;
 
+use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::Value;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::source::CheckedStateClause;
 
 use super::expression::{Reader, Sym, Views};
 use super::layout::{value_term, FieldSort, FieldTerms, StateCopy, StateLayout, StateRef};
@@ -552,7 +552,7 @@ pub(crate) fn read_bound(
         views,
         slots,
     )
-    .boolean(clause.body())
+    .boolean(clause.body().root())
 }
 
 /// Whether `operation` applied to `receiver` may write `field` of `object`.

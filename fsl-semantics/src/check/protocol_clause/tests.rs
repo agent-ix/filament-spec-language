@@ -8,10 +8,10 @@ use fsl_forms::{build_unit, AnchorSite, ProtocolDeclarationForm};
 use fsl_foundation::SourceIdentity;
 
 use super::super::{
-    CheckCause, FslCheckedGraph, PackageDeclarations, Scope, SemanticCheckRefusal, Signatures,
+    CheckCause, SourceCheckedGraph, PackageDeclarations, Scope, SemanticCheckRefusal, Signatures,
 };
-use super::{CheckedProtocol, ProtocolNodeId};
 use crate::check::refusal::ProtocolAnchorCause;
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::TypeEnvironment;
 
@@ -34,7 +34,7 @@ mod rules;
 mod source_contracts;
 
 fn take_protocol_refusals(
-    graph: FslCheckedGraph,
+    graph: SourceCheckedGraph,
 ) -> Vec<crate::check::refusal::ProtocolCheckRefusal> {
     std::sync::Arc::try_unwrap(graph.protocol_refusals)
         .unwrap_or_else(|_| panic!("fresh protocol fixture graph must have one refusal owner"))
@@ -83,7 +83,7 @@ fn empty_scope_and_signatures() -> (Scope, Signatures) {
     (
         Scope::new(
             TypeEnvironment::default(),
-            crate::model::operation::OperationTable::default(),
+            filament_checked::model::operation::OperationTable::default(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -102,7 +102,8 @@ fn empty_scope_and_signatures() -> (Scope, Signatures) {
 /// [`super::check`]'s own result, for [`resolve_protocol`]'s return type
 /// (clippy's `type_complexity`: three levels of nesting is easier read
 /// as one name than inline).
-type CheckResult = Result<(CheckedProtocol, Vec<super::BoundAttempt>), Vec<SemanticCheckRefusal>>;
+type CheckResult =
+    Result<(super::ProtocolDraft, Vec<super::BoundAttempt>), Vec<SemanticCheckRefusal>>;
 
 fn resolve_protocol(declarations: &str) -> (String, ProtocolDeclarationForm, CheckResult) {
     let (text, assembled) = assemble(declarations);
@@ -121,7 +122,10 @@ fn resolve_protocol(declarations: &str) -> (String, ProtocolDeclarationForm, Che
         // temporal profile, as the fixtures' units would select one.
         super::Selections {
             protocol: None,
-            temporal: &[("t", crate::check::profile::TemporalProfile::InfiniteTrace)],
+            temporal: &[(
+                "t",
+                filament_checked::model::temporal::TemporalProfile::InfiniteTrace,
+            )],
             profiles: &[],
         },
     );
@@ -134,7 +138,7 @@ fn resolve_protocol(declarations: &str) -> (String, ProtocolDeclarationForm, Che
 /// profile, whose lowering is not their subject.
 fn check_refusals(
     declarations: &str,
-) -> (String, Result<FslCheckedGraph, Vec<SemanticCheckRefusal>>) {
+) -> (String, Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>) {
     let (text, assembled) = assemble(declarations);
     let not_emission = |refusal: &SemanticCheckRefusal| {
         !matches!(
@@ -180,7 +184,7 @@ fn refusals(declarations: &str) -> (String, Vec<SemanticCheckRefusal>) {
 
 /// The full `PackageDeclarations::check` pipeline over `declarations`,
 /// expecting it to succeed.
-fn checks(declarations: &str) -> FslCheckedGraph {
+fn checks(declarations: &str) -> SourceCheckedGraph {
     check_refusals(declarations)
         .1
         .unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"))
@@ -259,7 +263,7 @@ fn declaration_id(
                 protocol.declarations
             )
         });
-    ProtocolNodeId(index)
+    ProtocolNodeId::new(index)
 }
 
 /// The indices of every scoped anchor at `site`, in source order.

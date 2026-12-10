@@ -22,13 +22,16 @@ use filament_exact::{
 use filament_checked::node::CheckedLiteral;
 use ix_trace_rs::implements;
 
-use super::{
-    CheckedProbabilisticModel, Delay, DelayDistribution, ProbabilisticOperation, RandomParameter,
-    ReadReward, SupportValue, Workload,
-};
+use super::ProbabilisticModelDraft;
 use crate::check::DelayFault;
-use crate::model::operation::{OperationLookup, OperationTable};
 use crate::model::state::StateModel;
+use filament_checked::construct;
+use filament_checked::model::operation::{OperationLookup, OperationTable};
+use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::probabilistic::{
+    CheckedProbabilisticModel, CheckedRandomParameter, SupportValue,
+};
+use filament_checked::model::task::{ProbabilisticOperation, Workload};
 
 /// A support value as a package spells it, before its parameter's type
 /// reads it.
@@ -210,6 +213,38 @@ pub enum PackageProbabilisticRefusal {
     },
 }
 
+/// FSL FR-740: the provider probabilistic model and its facts that `read`
+/// spells, joined to the selected domain packages' views and to `operations`
+/// ([`StateModel::operation_table`]), with `claims` admitted from the package
+/// as its claims (FR-940-AC-39).
+///
+/// FSL-only facts it sets: one [`ClaimFacts`](crate::check::source_facts::ClaimFacts)
+/// per claim, as [`package_claim`](super::super::claim::package_claim) sets them.
+///
+/// # Errors
+///
+/// A [`PackageProbabilisticRefusal`] for a node whose model type,
+/// operation, parameter or values the views do not carry.
+pub fn package_probabilistic_model(
+    state: &StateModel,
+    operations: &OperationTable,
+    read: &PackageProbabilistic,
+    claims: Vec<super::super::claim::PackageProbabilityClaimForm>,
+) -> Result<
+    (
+        CheckedProbabilisticModel,
+        crate::check::source_facts::ProbabilisticModelFacts,
+    ),
+    PackageProbabilisticRefusal,
+> {
+    let model = state.probabilistic_draft(operations, read)?;
+    let admitted = claims
+        .into_iter()
+        .map(super::super::claim::package_claim)
+        .collect();
+    Ok(model.publish_with(admitted))
+}
+
 impl StateModel {
     /// FSL FR-740: the random parameters, workloads and delays `read` spells, as S3
     /// records them, joined to the selected domain packages' views and to
@@ -220,12 +255,12 @@ impl StateModel {
     ///
     /// A [`PackageProbabilisticRefusal`] for a node whose model type,
     /// operation, parameter or values the views do not carry.
-    pub fn probabilistic_model(
+    fn probabilistic_draft(
         &self,
         operations: &OperationTable,
         read: &PackageProbabilistic,
-    ) -> Result<CheckedProbabilisticModel, PackageProbabilisticRefusal> {
-        let mut model = CheckedProbabilisticModel::default();
+    ) -> Result<ProbabilisticModelDraft, PackageProbabilisticRefusal> {
+        let mut model = ProbabilisticModelDraft::default();
         let mut declared = 0;
         for parameter in &read.random_parameters {
             let operation =
@@ -249,15 +284,15 @@ impl StateModel {
                     fault,
                 });
             }
-            model.delays.push(Delay {
+            model.delays.push(construct::checked_delay(
                 declared,
                 operation,
-                distribution: match &delay.family {
+                match &delay.family {
                     PackageDelayFamily::Uniform => DelayDistribution::Uniform,
                     PackageDelayFamily::UniformInterval { lower, upper } => {
                         DelayDistribution::UniformRange {
-                            a: lower.clone(),
-                            b: upper.clone(),
+                            lower: lower.clone(),
+                            upper: upper.clone(),
                         }
                     }
                     PackageDelayFamily::Exponential { rate } => {
@@ -265,28 +300,28 @@ impl StateModel {
                     }
                     PackageDelayFamily::Discrete(rows) => DelayDistribution::Discrete(rows.clone()),
                 },
-            });
+            ));
             declared += 1;
         }
         for reward in &read.rewards {
             let (operation, declaration) =
                 self.operation(operations, &reward.declaring, &reward.operation)?;
             if model.read_rewards.iter().any(|earlier| {
-                earlier.operation.key == operation.key && earlier.name == reward.name
+                earlier.operation().key() == operation.key() && earlier.name() == reward.name
             }) {
                 return Err(PackageProbabilisticRefusal::DuplicateReward {
                     operation: reward.operation.clone(),
                     reward: reward.name.clone(),
                 });
             }
-            model.read_rewards.push(ReadReward {
+            model.read_rewards.push(construct::checked_read_reward(
                 declared,
-                name: reward.name.clone(),
+                reward.name.clone(),
                 operation,
-                parameters: declaration.parameters().to_vec(),
-                value_type: reward.value_type.clone(),
-                function: reward.function.clone(),
-            });
+                declaration.parameters().to_vec(),
+                reward.value_type.clone(),
+                reward.function.clone(),
+            ));
             declared += 1;
         }
         Ok(model)
@@ -339,7 +374,7 @@ impl StateModel {
     ) -> Result<
         (
             ProbabilisticOperation,
-            &'o crate::model::operation::OperationDeclaration,
+            &'o filament_checked::model::operation::OperationDeclaration,
         ),
         PackageProbabilisticRefusal,
     > {
@@ -377,22 +412,20 @@ impl StateModel {
         if &declaring != effective {
             return Err(unknown());
         }
-        let resolved = crate::check::state_clause::ClauseOperation {
-            declaring: declaring.clone(),
-            declaration: operation.clone(),
-        };
+        let resolved =
+            filament_checked::construct::clause_operation(declaring.clone(), operation.clone());
         let operation_key = crate::check::AdmittedModel::from_view(&view.view)
             .operation_key(&resolved)
             .cloned()
             .ok_or_else(unknown)?;
         Ok((
-            ProbabilisticOperation {
-                model: view.view.domain_package().model_selection.identity.clone(),
-                key: operation_key,
+            construct::probabilistic_operation(
+                view.view.domain_package().model_selection.identity.clone(),
+                operation_key,
                 declaring,
-                declaring_key: Some(key.clone()),
-                name: name.to_owned(),
-            },
+                Some(key.clone()),
+                name.to_owned(),
+            ),
             operation,
         ))
     }
@@ -402,10 +435,10 @@ impl StateModel {
         declared: usize,
         (operation, declaration): (
             ProbabilisticOperation,
-            &crate::model::operation::OperationDeclaration,
+            &filament_checked::model::operation::OperationDeclaration,
         ),
         read: &PackageRandomParameter,
-    ) -> Result<RandomParameter, PackageProbabilisticRefusal> {
+    ) -> Result<CheckedRandomParameter, PackageProbabilisticRefusal> {
         let outside = || PackageProbabilisticRefusal::ValueOutsideType {
             operation: read.operation.clone(),
             parameter: read.parameter.clone(),
@@ -433,23 +466,21 @@ impl StateModel {
                         parameter: read.parameter.clone(),
                     }
                 })?;
-                Ok(SupportValue {
-                    value: CheckedLiteral(
-                        value_of(&support.value, value_type).ok_or_else(outside)?,
-                    ),
-                    weight: support.weight.clone(),
+                Ok(construct::support_value(
+                    CheckedLiteral(value_of(&support.value, value_type).ok_or_else(outside)?),
+                    support.weight.clone(),
                     probability,
-                })
+                ))
             })
             .collect::<Result<Vec<_>, PackageProbabilisticRefusal>>()?;
-        Ok(RandomParameter {
+        Ok(construct::checked_random_parameter(
             declared,
             operation,
-            parameter: read.parameter.clone(),
+            read.parameter.clone(),
             position,
-            value_type: value_type.clone(),
+            value_type.clone(),
             support,
-        })
+        ))
     }
 
     #[implements("FR-740-AC-9")]
@@ -475,14 +506,14 @@ impl StateModel {
                 Some(key.clone()),
             )
         };
-        Ok(Workload {
+        Ok(construct::workload(
             declared,
-            name: read.name.clone(),
-            package: model.clone(),
+            read.name.clone(),
+            model.clone(),
             model,
             model_key,
             weights,
-        })
+        ))
     }
 }
 

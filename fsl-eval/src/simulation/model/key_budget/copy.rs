@@ -328,7 +328,10 @@ fn effect(
                         policy,
                         clocks
                             .len()
-                            .checked_mul(size_of::<(fsl_semantics::source::ClockId, Rational)>())
+                            .checked_mul(size_of::<(
+                                filament_checked::model::timed::ClockId,
+                                Rational,
+                            )>())
                             .unwrap_or(usize::MAX),
                     )?;
                     for (_, value) in clocks {

@@ -7872,7 +7872,7 @@ mod order_tests {
             .map(|clause| {
                 crate::emit::TemporalClockSelection::new(
                     checked.graph().source().clone(),
-                    clause.clause().span(),
+                    crate::emit::tests::temporal_span(checked.graph(), clause),
                     filament_contract_model::ClockConfiguration::EventPosition {
                         sequence_authority: "sequence".into(),
                     },
@@ -8055,7 +8055,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             .map(|clause| {
                 crate::emit::TemporalClockSelection::new(
                     checked.graph().source().clone(),
-                    clause.clause().span(),
+                    crate::emit::tests::temporal_span(checked.graph(), clause),
                     filament_contract_model::ClockConfiguration::EventPosition {
                         sequence_authority: "sequence".into(),
                     },
@@ -8218,7 +8218,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             .map(|temporal| {
                 crate::emit::TemporalClockSelection::new(
                     checked.graph().source().clone(),
-                    temporal.clause().span(),
+                    crate::emit::tests::temporal_span(checked.graph(), temporal),
                     filament_contract_model::ClockConfiguration::EventPosition {
                         sequence_authority: "population-sequence".into(),
                     },
@@ -8291,7 +8291,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let projection = package.project_function("reference").unwrap().unwrap();
         assert_eq!(
             &projection.selected_function().unwrap().parameters[0].value_type,
-            &checked.graph().callable("reference").unwrap().parameters[0].1,
+            &checked.graph().callable("reference").unwrap().parameters()[0].1,
             "the package retains the source-selected object identity"
         );
         let selected = fsl_semantics::model::observation::DocumentRef {
@@ -8325,7 +8325,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         assert_eq!(views.len(), 1);
         assert_eq!(views[0].model_selection().identity, "acme/orders");
         let ValueType::Reference(expected) =
-            &checked.graph().callable("reference").unwrap().parameters[0].1
+            &checked.graph().callable("reference").unwrap().parameters()[0].1
         else {
             panic!("the source parameter is a reference");
         };

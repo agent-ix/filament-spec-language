@@ -2,7 +2,7 @@
 //! FR-1064: the S3 check of an authored `induction` declaration, the native
 //! carrier of FSpec FR-347's base case, inductive step and well-founded order.
 //!
-//! [`FslCheckedGraph::check_declared_inductions`] resolves the property, base,
+//! [`SourceCheckedGraph::check_declared_inductions`] resolves the property, base,
 //! step and order each declaration names against the unit's own functions and
 //! checks the shape each needs. It produces one [`CheckedInduction`] per
 //! declaration, or the first refusal of each declaration that is refused. The
@@ -18,7 +18,7 @@ use fsl_forms::{DeclaredName, InductionDeclarationForm, InductionMemberKind};
 use fsl_foundation::{Code, Span};
 use ix_trace_rs::implements;
 
-use super::{FslCheckedGraph, Signature};
+use super::{SourceCheckedGraph, Signature};
 
 /// What a refused name or shape was written for.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -199,7 +199,7 @@ fn is_integer_type(result: &ValueType) -> bool {
     matches!(result, ValueType::Integer | ValueType::Int(_))
 }
 
-impl FslCheckedGraph {
+impl SourceCheckedGraph {
     /// FR-1064: the unit's checked `induction` declarations, in declaration
     /// order.
     pub fn inductions(&self) -> &[CheckedInduction] {
@@ -267,7 +267,7 @@ impl FslCheckedGraph {
             span: name.span,
         };
         let (signature, function) = self.function(&name.name).ok_or_else(missing)?;
-        Ok((signature, function.identity.clone()))
+        Ok((signature, function.identity().clone()))
     }
 
     /// As [`Self::induction_target`], for a role that must be a `predicate`.

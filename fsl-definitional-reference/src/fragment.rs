@@ -4,20 +4,24 @@
 //! Every construct is refused unless a rule here admits it, so a construct
 //! the language gains later is refused until the reference defines it.
 
+use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::probabilistic::{BoundedMeasure, Event, ProbForm, ReachTarget};
+use filament_checked::model::state_graph::CheckedStatePredicateView;
+use filament_checked::model::state_graph::StateGraphFormView;
+use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::CheckedFormula;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
+use filament_checked::model::terminal::TerminalDeclaration;
+use filament_checked::model::timed::CheckedTimedModel;
 use filament_checked::node::{Arithmetic, Connective, NodeKind};
+use filament_checked::CheckedNode;
 use filament_contract_model::CheckedFrameModification;
 use filament_exact::{Presence, Value};
 use filament_semantic_value::temporal::StateClauseKind;
-use fsl_semantics::check::{
-    BoundedMeasure, ClaimActivation, DelayDistribution, Event, HybridTerm, ReachTarget,
-    TerminalDeclaration,
-};
+use fsl_semantics::check::HybridTerm;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
-};
-use fsl_semantics::source::{
-    BinaryTemporal, CheckedFormula, CheckedNode, CheckedStatePredicate, FormulaNode, ProbForm,
-    StateGraphForm, TimedModel, UnaryTemporal,
 };
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
@@ -70,21 +74,21 @@ pub fn validate_tiny_fragment(graph: &CheckedGraph) -> Result<(), ReferenceRefus
             StateClauseKind::Precondition | StateClauseKind::Postcondition => Position::Conjunction,
             _ => Position::Combination,
         };
-        expression(clause.body(), position)?;
+        expression(clause.body().root(), position)?;
     }
     for claim in graph.state_graph_claims() {
-        let predicates = match claim.form() {
-            StateGraphForm::Possible { target } => vec![target],
-            StateGraphForm::AlwaysPossible { from, target } => vec![from, target],
-            StateGraphForm::UniquePath { from, to } => vec![from, to],
+        let predicates = match claim.form().view() {
+            StateGraphFormView::Possible { target } => vec![target],
+            StateGraphFormView::AlwaysPossible { from, target } => vec![from, target],
+            StateGraphFormView::UniquePath { from, to } => vec![from, to],
         };
         for predicate in predicates {
-            match predicate {
-                CheckedStatePredicate::ConstantTrue => {}
-                CheckedStatePredicate::Checked(body) => {
+            match predicate.view() {
+                CheckedStatePredicateView::ConstantTrue => {}
+                CheckedStatePredicateView::Checked(body) => {
                     expression(body.body(), Position::Combination)?;
                 }
-                CheckedStatePredicate::Package(_) => {
+                CheckedStatePredicateView::Package(_) => {
                     return Err(refuse("state-graph predicate without a source body"));
                 }
             }
@@ -97,14 +101,17 @@ pub fn validate_tiny_fragment(graph: &CheckedGraph) -> Result<(), ReferenceRefus
         if clause.quantifiers().len() > 2 {
             return Err(refuse("hyper formula over more than two copies"));
         }
-        if clause.match_expression().is_some() || !clause.align_skip().is_empty() {
+        if fsl_semantics::source::has_universal_match(clause)
+            || fsl_semantics::source::has_existential_match(clause)
+            || !clause.align_skip().is_empty()
+        {
             return Err(refuse("hyper step matching"));
         }
-        formula(clause.body())?;
-        for index in 0..clause.body().nodes().len() {
-            let atom = clause.body().node_id(index);
-            if let Some((root, _)) = atom.and_then(|atom| clause.condition(atom)) {
-                expression(root, Position::Combination)?;
+        formula(clause.formula())?;
+        for index in 0..clause.formula().nodes().len() {
+            let atom = clause.formula().node_id(index);
+            if let Some(condition) = atom.and_then(|atom| clause.condition(atom)) {
+                expression(condition.body().root(), Position::Combination)?;
             }
         }
     }
@@ -196,7 +203,7 @@ fn fields(package: &DomainPackage) -> Result<(), ReferenceRefusal> {
 
 /// Clock constraints are conjunctions with integer constants; resets write
 /// zero.
-fn timed(model: &TimedModel) -> Result<(), ReferenceRefusal> {
+fn timed(model: &CheckedTimedModel) -> Result<(), ReferenceRefusal> {
     for guard in model.guards() {
         for part in guard.parts() {
             if !part.presences().is_empty()
@@ -264,7 +271,7 @@ fn probabilistic(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
     let model = graph.probabilistic_model();
     for reward in model.rewards() {
         if !matches!(
-            reward.expression().kind(),
+            reward.body().root().kind(),
             NodeKind::Literal(literal) if matches!(
                 literal.0,
                 Value::Integer(_) | Value::Rational(_) | Value::Quantity(_)
@@ -279,17 +286,17 @@ fn probabilistic(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
         }
     }
     for claim in model.claims() {
-        if matches!(claim.form, ProbForm::Quantile { .. }) {
-            validate_quantile_scheduler(&scheduler_quantifier(&claim.scheduler))?;
+        if matches!(claim.form(), ProbForm::Quantile { .. }) {
+            validate_quantile_scheduler(&scheduler_quantifier(&claim.scheduler()))?;
         }
-        if !claim.fairness.is_empty() {
+        if !claim.fairness().is_empty() {
             return Err(refuse("fairness constraint on a probabilistic claim"));
         }
-        if !matches!(claim.activation, ClaimActivation::Origin) {
+        if claim.activation().is_each() {
             return Err(refuse("on-each activation"));
         }
         let mut predicates = Vec::new();
-        match &claim.form {
+        match &claim.form() {
             ProbForm::Probability { event, .. } => match event {
                 Event::Formula {
                     formula: checked, ..
@@ -302,7 +309,7 @@ fn probabilistic(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
                 Event::Compare { measure, .. } => measured(measure, &mut predicates),
             },
             ProbForm::Quantile { measure, .. } => measured(measure, &mut predicates),
-            ProbForm::MeanOfFraction { fraction, .. } => predicates.push(&fraction.predicate),
+            ProbForm::MeanOfFraction { fraction, .. } => predicates.push(&fraction.predicate()),
             ProbForm::LongRunFraction { predicate, .. } => predicates.push(predicate),
             ProbForm::Reach { target, .. } => match target {
                 ReachTarget::Eventually(one) | ReachTarget::Always(one) => predicates.push(one),
@@ -315,6 +322,7 @@ fn probabilistic(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
         for predicate in predicates {
             let body = predicate
                 .body()
+                .map(|body| body.root())
                 .ok_or_else(|| refuse("claim predicate without a source body"))?;
             expression(body, Position::Combination)?;
         }
@@ -324,7 +332,7 @@ fn probabilistic(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
 
 fn measured<'a>(
     measure: &'a BoundedMeasure,
-    predicates: &mut Vec<&'a fsl_semantics::check::CheckedPredicate>,
+    predicates: &mut Vec<&'a filament_checked::model::probabilistic::CheckedPredicate>,
 ) {
     match measure {
         BoundedMeasure::Accumulate { from, until, .. }
@@ -332,7 +340,7 @@ fn measured<'a>(
         | BoundedMeasure::Elapsed { from, until, .. } => {
             predicates.extend([from.as_ref(), until.as_ref()]);
         }
-        BoundedMeasure::Fraction(fraction) => predicates.push(&fraction.predicate),
+        BoundedMeasure::Fraction(fraction) => predicates.push(&fraction.predicate()),
     }
 }
 

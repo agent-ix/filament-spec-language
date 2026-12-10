@@ -8,10 +8,13 @@
 //! only records that it ran) on `Engine::probe`, which advertises every
 //! kind, so the only thing that can refuse a probe item is its family.
 
+use fsl_semantics::check::capability_wire;
 use std::cell::Cell;
 
 use crate::graph_world::{config_version, World, CONFIG_CONTRACT, REACHES_TWO};
 use crate::provider_test_support::CountingUnknownProvider;
+use filament_checked::model::capability::Capability;
+use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::{Cancel, NodeKey, Origin, Role};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -27,7 +30,7 @@ use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalValue};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, ManifestMembers, Mode, ProviderOrigin};
-use fsl_semantics::check::{Capability, DeclarationFamily, NegotiationOutcome};
+use fsl_semantics::check::NegotiationOutcome;
 use ix_trace_rs::trace;
 
 const PROBE: &str = "probe";
@@ -262,7 +265,7 @@ fn relation_claims(package: &CheckedPackage) -> (OccurrenceKey, OccurrenceKey) {
     };
     let model = relation.occurrence().expect("the model claim").clone();
     let node = relation.identity().expect("assembled");
-    assert_eq!(model.node(), &node);
+    assert_eq!(model.node(), node);
     assert_eq!(
         graph
             .requirements()
@@ -276,7 +279,7 @@ fn relation_claims(package: &CheckedPackage) -> (OccurrenceKey, OccurrenceKey) {
         .requirements()
         .iter()
         .filter(|(occurrence, record)| {
-            occurrence.node() == &node
+            occurrence.node() == node
                 && record.requirements().kind() == Capability::OperationContract
         })
         .map(|(occurrence, _)| occurrence.clone())
@@ -293,10 +296,10 @@ fn refinement_claims(
     world: &crate::refinement_fixture::World,
 ) -> (OccurrenceKey, Vec<OccurrenceKey>) {
     let refinement = world.refinement();
-    assert!(refinement.proof_eligible());
-    let node = refinement.v2_emission().expect("emits").identity;
+    assert!(refinement.facts().proof_eligible());
+    let node = refinement.facts().v2_emission().expect("emits").identity.clone();
     let obligations = refinement
-        .step_simulations()
+        .facts().step_simulations()
         .iter()
         .map(|entry| entry.occurrence().clone())
         .collect::<Vec<_>>();
@@ -601,7 +604,7 @@ fn a_boolean_value_clause_is_read_on_its_expression_node() {
     let function = graph
         .callable("subject")
         .expect("subject is callable")
-        .identity;
+        .identity();
     assert_eq!(
         claim_family(&package, ItemKind::Formula, &at(&function, "claim", 0)),
         None,
@@ -664,7 +667,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
         .iter()
         .find(|clause| clause.name() == "StateOk")
         .expect("the fixture has its named state clause");
-    let state_claim = OccurrenceKey::new(state_clause.identity(), state_clause.claim().clone());
+    let state_claim = OccurrenceKey::new(state_clause.identity().clone(), state_clause.claim().clone());
     let temporal_clause = package
         .graph()
         .temporal_clauses()
@@ -672,7 +675,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
         .find(|clause| clause.clause().name() == "TemporalProgress")
         .expect("the fixture has its named temporal clause");
     let temporal_claim =
-        OccurrenceKey::new(temporal_clause.identity(), temporal_clause.claim().clone());
+        OccurrenceKey::new(temporal_clause.identity().clone(), temporal_clause.claim().clone());
     let test_a = Candidate::new(fsl_foundation::BackendId::new("fsl.test-a"));
     let test_c = Candidate::new(fsl_foundation::BackendId::new("fsl.test-c"));
     let provider = CountingUnknownProvider::new();
@@ -681,7 +684,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
         test_a.clone(),
         ProviderOrigin::Linked,
         [(
-            Some(Capability::ValueValidity.to_wire()),
+            Some(capability_wire(Capability::ValueValidity)),
             Some(Mode::Unbounded.to_wire()),
         )],
         ManifestMembers {
@@ -947,7 +950,7 @@ fn each_claim_form_is_read_from_its_node_tag_form_and_role() {
         .graph()
         .callable("subject")
         .expect("subject is callable")
-        .identity;
+        .identity();
     let scalar = package
         .graph()
         .requirements()
@@ -1026,7 +1029,7 @@ fn each_claim_form_is_read_from_its_node_tag_form_and_role() {
         &source,
         serde_json::json!([{"refinement":"CasTwice","internal":["Spec::Twice::Done"]}]),
     );
-    let node = world.refinement().v2_emission().expect("emits").identity;
+    let node = world.refinement().facts().v2_emission().expect("emits").identity.clone();
     assert_family_read(
         world.package(),
         &at(&node, "declaration", 0),

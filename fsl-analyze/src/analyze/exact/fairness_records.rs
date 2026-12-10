@@ -11,7 +11,10 @@
 //! declaration-key, identity and encoding step, and its storage per retained
 //! record. It does no round-based analysis.
 
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_canonical::{Encode, Sink, Writer};
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Identifier, Meter, NodeKey, NodePathIter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
@@ -20,10 +23,11 @@ use fsl_replay::{
     FairnessRecord, ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
     ProbabilityKeyAdmission,
 };
-use fsl_semantics::check::{
-    CheckedProbabilisticClaim, Event, FormulaNode, ProbForm, ProbScheduler, ReachTarget,
-    TemporalProfile, UnaryTemporal,
-};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -38,11 +42,11 @@ test_support_public!(pub(super),
 /// `Unsupported` for any other claim.
 #[implements("FR-201-AC-48")]
 fn admit_fair_profile(
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    let profile = TemporalProfile::from_identity(claim.profile.identity());
-    let fair = !claim.fairness.is_empty() && matches!(claim.scheduler, ProbScheduler::Every);
-    let admitted = match &claim.form {
+    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity());
+    let fair = !claim.fairness().is_empty() && matches!(claim.scheduler(), ProbScheduler::Every);
+    let admitted = match &claim.form() {
         ProbForm::MeanTime { .. }
         | ProbForm::Reach {
             target: ReachTarget::Eventually(_),
@@ -65,8 +69,8 @@ fn admit_fair_profile(
         } => {
             fair && profile.is_some_and(|profile| {
                 fsl_eval::automaton::QualifiedBoundedMonitor::supports(
-                    &formula.formula().evaluator_view(),
-                    fsl_semantics::evaluator::temporal_profile(profile),
+                    formula.formula(),
+                    profile,
                 )
             }) && matches!(
                 formula
@@ -97,7 +101,7 @@ fn admit_fair_profile(
 #[implements("FR-201-AC-48")]
 pub fn fairness_records(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut Meter,
@@ -120,7 +124,7 @@ pub fn fairness_records(
 #[implements("FR-201-AC-48")]
 pub(super) fn fair_records(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut Meter,
@@ -138,7 +142,7 @@ pub(super) fn fair_records(
 /// step, per row comparison, and the retained rows' and records' storage.
 fn rows(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut Meter,
@@ -151,7 +155,7 @@ fn rows(
         storage,
     };
     let mut rows: Vec<(Vec<u8>, FairnessRecord)> = Vec::new();
-    for constraint in &claim.fairness {
+    for constraint in claim.fairness() {
         cx.work(1)?;
         poll(cancel)?;
         let operation = constraint.operation();
@@ -237,7 +241,7 @@ test_support_public!(pub(super),
 #[implements("FR-201-AC-48")]
 fn write_timed_fair_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     document: &fsl_replay::ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -245,7 +249,7 @@ fn write_timed_fair_document(
     if !matches!(
         document.timed.as_ref().map(|timed| timed.form),
         Some(fsl_replay::TimedProbabilityForm::ExpectedElapsed)
-    ) || claim.fairness.is_empty()
+    ) || claim.fairness().is_empty()
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }

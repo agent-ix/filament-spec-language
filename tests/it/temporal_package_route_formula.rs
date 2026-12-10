@@ -207,8 +207,8 @@ fn the_call_measures_the_package_listing() {
         .iter()
         .find(|node| node.clause().name() == "Due")
         .expect("Due");
-    let formula = source.clause().formula().evaluator_view();
-    assert_eq!(subject.facts.formula().work(), ClauseWork::of(&formula));
+    let formula = source.clause().formula();
+    assert_eq!(subject.facts.formula().work(), ClauseWork::of(formula));
 }
 
 const FIRST_SECOND: &str = "temporal First using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { eventually[0,1] holds(c.versionNumber <= 1) }\n\
@@ -524,7 +524,7 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
         )
         .unwrap()
         .into_value();
-        let emission = fsl_package::fsl_package::emit(
+        let emission = fsl_package::emit(
             checked.package(),
             &fsl_package::EmitRequest {
                 temporal_selections: Some(&selections),
@@ -582,7 +582,12 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
             .formula()
             .nodes()
             .iter()
-            .position(|node| matches!(node, fsl_semantics::check::FormulaNode::Aggregate { .. }))
+            .position(|node| {
+                matches!(
+                    node,
+                    filament_checked::model::temporal::FormulaNode::Aggregate { .. }
+                )
+            })
             .unwrap();
         let start = text.find(atom).unwrap();
         let expected = SourceRegion::new(

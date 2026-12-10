@@ -74,10 +74,11 @@ use fsl_eval::temporal::{
 };
 use std::collections::BTreeSet;
 
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::hyper::HyperForm;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::{CheckedHyperClause, HyperForm};
 use ix_trace_rs::implements;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
@@ -367,7 +368,7 @@ fn replay_hyper_trace_on(
         ));
     }
     let closed_profile = replay.clause.profile()
-        == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension;
+        == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension;
     if let HyperCounterexampleKind::Undefined(claimed) = &counterexample.kind {
         // An event-position clause is read over tuples of closed finite
         // executions of any lengths, `align skip` or not, with the producer's
@@ -502,7 +503,7 @@ fn instance_of_clause(
         || parameters
             .iter()
             .zip(instance)
-            .any(|(parameter, (name, _))| parameter.name != *name)
+            .any(|(parameter, (name, _))| parameter.name() != *name)
     {
         return Err(shape_error(
             "does not bind each object parameter once, in parameter order",
@@ -515,12 +516,12 @@ fn instance_of_clause(
             .iter()
             .zip(&replay.systems)
             .find_map(|(quantifier, system)| {
-                (quantifier.alias == parameter.alias).then_some(*system)
+                (quantifier.model_alias() == parameter.alias()).then_some(*system)
             })
             .ok_or_else(|| fault("a-parameter-alias-has-a-trace"))?;
         let listed = system
             .claim_instances(&filament_exact::ValueType::Reference(
-                parameter.object.clone(),
+                parameter.object().clone(),
             ))
             .map_err(|refusal| match refusal {
                 fsl_eval::simulation::model::NoClaimInstances::NotSimulated(refusal) => {
@@ -572,7 +573,9 @@ fn shape(
     counterexample: &HyperCounterexample,
 ) -> Result<(), ReplayRefusal> {
     let traced = match counterexample.kind {
-        HyperCounterexampleKind::WitnessExhausted { .. } => replay.clause.universals(),
+        HyperCounterexampleKind::WitnessExhausted { .. } => {
+            fsl_semantics::source::hyper_universals(replay.clause)
+        }
         _ => replay.clause.quantifiers().len(),
     };
     about_clause(replay, counterexample, traced)?;
@@ -594,7 +597,7 @@ fn shape(
             loop_entry,
             position,
         } => {
-            if replay.clause.form() != Some(&HyperForm::ForallExistsSafety) {
+            if replay.clause.form() != Some(HyperForm::ForallExistsSafety) {
                 return Err(shape_error(
                     "is of a clause that is not a forall-exists safety hyperproperty",
                 ));
@@ -647,7 +650,7 @@ fn about_clause(
         return Err(shape_error("does not hold one trace per trace variable"));
     }
     for (trace, quantifier) in counterexample.traces.iter().zip(quantifiers) {
-        if trace.variable != quantifier.variable || trace.alias != quantifier.alias.as_str() {
+        if trace.variable != quantifier.variable() || trace.alias != quantifier.model_alias() {
             return Err(shape_error(
                 "names a trace variable or alias the clause does not",
             ));
@@ -823,10 +826,10 @@ fn matched(
     counterexample: &HyperCounterexample,
     joint: usize,
 ) -> Result<Option<MatchReading>, ReplayRefusal> {
-    if !replay.clause.has_universal_match() {
+    if !fsl_semantics::source::has_universal_match(replay.clause) {
         return Ok(Some(MatchReading::Holds));
     }
-    let labels: Vec<StepLabel<'_>> = (0..replay.clause.universals())
+    let labels: Vec<StepLabel<'_>> = (0..fsl_semantics::source::hyper_universals(replay.clause))
         .map(|component| label(counterexample, component, joint))
         .collect();
     Ok(universal_reading(replay, &labels))
@@ -851,7 +854,7 @@ fn matched_existentially(
     counterexample: &HyperCounterexample,
     joint: usize,
 ) -> Option<MatchReading> {
-    if !replay.clause.has_existential_match() {
+    if !fsl_semantics::source::has_existential_match(replay.clause) {
         return Some(MatchReading::Holds);
     }
     let labels: Vec<StepLabel<'_>> = (0..counterexample.traces.len())
@@ -1231,7 +1234,7 @@ fn unfair_trace(
     entry: usize,
 ) -> Result<Option<bool>, ReplayRefusal> {
     let system = replay.systems[component];
-    let fairness = &replay.clause.quantifiers()[component].fairness;
+    let fairness = &replay.clause.quantifiers()[component].fairness();
     let mut states = Vec::new();
     let mut stutters = 0;
     for (index, step) in trace.steps.iter().enumerate().skip(entry) {
@@ -1368,7 +1371,9 @@ fn undefined(
                     found = Some(Found {
                         position: joint,
                         locus: HyperLocus::Atom(
-                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                            filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                                atom.index(),
+                            ),
                         ),
                         components: (0..executed.len()).collect(),
                         transition: None,
@@ -1522,8 +1527,8 @@ fn closed_undefined(
         };
         state_keys.push(key);
         variables.push((
-            quantifier.variable.clone(),
-            quantifier.alias.as_str().to_owned(),
+            quantifier.variable().to_owned(),
+            quantifier.model_alias().to_owned(),
         ));
     }
     let evaluated = HyperUndefined {
@@ -1751,8 +1756,8 @@ fn evaluated(
         state_keys.push(executed[*component][found.position].state_key.clone());
         let quantifier = &quantifiers[*component];
         variables.push((
-            quantifier.variable.clone(),
-            quantifier.alias.as_str().to_owned(),
+            quantifier.variable().to_owned(),
+            quantifier.model_alias().to_owned(),
         ));
     }
     Ok(HyperUndefined {
@@ -1773,12 +1778,13 @@ fn projected(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
-    if replay.clause.form() != Some(&HyperForm::ProjectionAligned) {
+    if replay.clause.form() != Some(HyperForm::ProjectionAligned) {
         return Err(shape_error(
             "is of a clause that is not a projection-aligned hyperproperty",
         ));
     }
-    if replay.clause.profile() == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+    if replay.clause.profile()
+        == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
     {
         return Err(shape_error(
             "is a projected counterexample, which stutter-extends a terminal state, of an event-position clause, whose counterexamples are closed",
@@ -1797,15 +1803,16 @@ fn projected(
         return Ok(no_value());
     };
     for joint in 1..=projected {
-        let labels: Vec<StepLabel<'_>> = (0..replay.clause.universals())
-            .map(|component| {
-                match &counterexample.traces[component].steps[visible[component][joint - 1]] {
-                    HyperStep::Model(step) => StepLabel::Operation(&step.transition),
-                    HyperStep::TerminalStutter => StepLabel::Stutter,
-                }
-            })
-            .collect();
-        let reading = if !replay.clause.has_universal_match() {
+        let labels: Vec<StepLabel<'_>> =
+            (0..fsl_semantics::source::hyper_universals(replay.clause))
+                .map(|component| {
+                    match &counterexample.traces[component].steps[visible[component][joint - 1]] {
+                        HyperStep::Model(step) => StepLabel::Operation(&step.transition),
+                        HyperStep::TerminalStutter => StepLabel::Stutter,
+                    }
+                })
+                .collect();
+        let reading = if !fsl_semantics::source::has_universal_match(replay.clause) {
             Some(MatchReading::Holds)
         } else {
             universal_reading(replay, &labels)
@@ -1993,13 +2000,15 @@ fn closed(
             ));
         }
     };
-    if clause.profile() != fsl_semantics::check::TemporalProfile::EventPositionFalseExtension {
+    if clause.profile()
+        != filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+    {
         return Err(shape_error(
             "is of a clause that is not read under the event-position profile",
         ));
     }
     let traced = if exists {
-        clause.universals()
+        fsl_semantics::source::hyper_universals(clause)
     } else {
         clause.quantifiers().len()
     };

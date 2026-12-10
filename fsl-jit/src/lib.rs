@@ -10,7 +10,7 @@
 //! FR-560, FR-561, or FR-562 behavior is implemented.
 //!
 //! The backend translates the checked representation of a function
-//! (`fsl_semantics::check::CheckedNode`) and nothing else: a [`Jit`] prepares
+//! (`filament_checked::CheckedNode`) and nothing else: a [`Jit`] prepares
 //! entries of a `CheckedPackage`. An entry with a construct outside
 //! [`coverage`] is listed unsupported with FR-294's `Untranslatable` cause
 //! and the interpreter runs it; the JIT never runs it and `execute` never

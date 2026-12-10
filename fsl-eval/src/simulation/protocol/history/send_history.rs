@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The latest actual send outcome still readable by a native named receive.
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use fsl_foundation::budget::DiagnosticBudget;
-use fsl_semantics::source::ProtocolNodeId;
 use ix_trace_rs::implements;
 
 use super::admission::ProjectionStop;

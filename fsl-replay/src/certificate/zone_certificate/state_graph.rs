@@ -22,10 +22,11 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use filament_checked::model::state_graph::StateGraphFormView;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{GuardedStep, ModelSimState, PlaceConstraint};
 use fsl_eval::simulation::StateKey;
-use fsl_semantics::check::{PredicateRole, StateGraphForm};
+use fsl_semantics::check::PredicateRole;
 use ix_trace_rs::implements;
 
 use super::{
@@ -86,12 +87,12 @@ impl<O> Checker<'_, '_, O> {
                 let instances = self
                     .timed
                     .system()
-                    .instances(&ValueType::Reference(parameter.object.clone()))
+                    .instances(&ValueType::Reference(parameter.object().clone()))
                     .map_err(|_| Halt::Refusal(ZoneCertificateRefusal::Undecided))?;
                 let bound = instances.iter().any(|instance| {
                     self.timed
                         .system()
-                        .written_reference(parameter.object.clone(), instance)
+                        .written_reference(parameter.object().clone(), instance)
                         .is_ok_and(|candidate| candidate == *reference)
                 });
                 if !bound {
@@ -100,10 +101,10 @@ impl<O> Checker<'_, '_, O> {
             }
             _ => return Err(Halt::Refusal(ZoneCertificateRefusal::Undecided)),
         }
-        let (target, from) = match claim.form() {
-            StateGraphForm::Possible { target } => (target, None),
-            StateGraphForm::AlwaysPossible { from, target } => (target, Some(from)),
-            StateGraphForm::UniquePath { from, to } => (to, Some(from)),
+        let (target, from) = match claim.form().view() {
+            StateGraphFormView::Possible { target } => (target, None),
+            StateGraphFormView::AlwaysPossible { from, target } => (target, Some(from)),
+            StateGraphFormView::UniquePath { from, to } => (to, Some(from)),
         };
         let target_values =
             self.predicate_values(target, PredicateRole::Target, state_graph.over)?;
@@ -160,8 +161,8 @@ impl<O> Checker<'_, '_, O> {
         let target_values = per_location(&target_values);
         let eventually = self.eventually(&space, &target_values)?;
 
-        match claim.form() {
-            StateGraphForm::Possible { .. } => {
+        match claim.form().view() {
+            StateGraphFormView::Possible { .. } => {
                 for (location, point) in &points {
                     if !self.outside(point, &eventually[*location])?.is_empty() {
                         return Ok(violation(
@@ -172,7 +173,7 @@ impl<O> Checker<'_, '_, O> {
                 }
                 Ok(None)
             }
-            StateGraphForm::AlwaysPossible { .. } => {
+            StateGraphFormView::AlwaysPossible { .. } => {
                 let Some(part) = &self.certificate.state_graph else {
                     return malformed(CertificateMember::Nodes);
                 };
@@ -202,7 +203,7 @@ impl<O> Checker<'_, '_, O> {
                 }
                 Ok(None)
             }
-            StateGraphForm::UniquePath { .. } => {
+            StateGraphFormView::UniquePath { .. } => {
                 let from =
                     per_location(&from_values.ok_or_else(|| fault(CheckerFault::Automaton))?);
                 let sources: Vec<Region> = reached

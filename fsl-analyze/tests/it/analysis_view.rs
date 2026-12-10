@@ -4,6 +4,7 @@
 //! `BarePackage` of the bytes it was written to.
 
 use fsl_package::{AnalysisView, BarePackage, EmitLimits, V2ReadLimits};
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 
 use crate::counter::{document, package_with_clauses, CONTRACT};
@@ -132,7 +133,7 @@ fn value_record_views_and_native_charges_equal_the_source() {
         assert_eq!(row.occurrence.ordinal, claim.origin().ordinal());
         assert_eq!(
             serde_json::to_value(row.kind).unwrap(),
-            serde_json::json!(record.requirements().kind().to_wire())
+            serde_json::json!(capability_wire(record.requirements().kind()))
         );
     }
     let source = crate::value_validity_support::package_of(

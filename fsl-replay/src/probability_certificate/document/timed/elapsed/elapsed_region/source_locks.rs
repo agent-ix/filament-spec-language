@@ -144,11 +144,12 @@ impl Context<'_, '_, '_> {
         let timed = self.timed;
         for (_, field) in timed.model().clock_fields() {
             self.work(field.path().len().saturating_add(1))?;
-            if field
-                .path()
-                .iter()
-                .any(|part| matches!(part, fsl_semantics::source::PlaceStep::Slot(_)))
-            {
+            if field.path().iter().any(|part| {
+                matches!(
+                    part,
+                    filament_checked::model::timed::ClockPlaceStep::Slot(_)
+                )
+            }) {
                 return Err(Error::Unsupported);
             }
         }
@@ -672,8 +673,8 @@ pub(super) fn memberships(
             || timed.carries_clocks()
             || timed.is_free_delay()
             || timed.tick_period().is_some()
-            || timed.source().source != fsl_semantics::check::TimeSourceKind::Dense
-            || !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
+            || timed.source().source != filament_checked::model::temporal::TimeSourceKind::Dense
+            || !matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every)
             || super::super::super::admission::delays_of(timed.system(), claim)?
                 != fsl_eval::simulation::model::DelayClass::Free
         {
@@ -955,9 +956,9 @@ pub(super) mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Upper")
+            .find(|claim| claim.name() == "Upper")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
@@ -1062,9 +1063,9 @@ pub(super) mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Upper")
+            .find(|claim| claim.name() == "Upper")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),

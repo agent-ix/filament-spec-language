@@ -28,6 +28,7 @@ fsl-replay = { path = "../fsl-replay" }
 fsl-command = { path = "../fsl-command" }
 fsl-inspect = { path = "../fsl-inspect" }
 fsl-semantics = { path = "../fsl-semantics" }
+filament-checked = { workspace = true }
 filament-exact = { workspace = true }
 filament-canonical = { workspace = true, features = ["serde_json"] }
 filament-semantic-value = { workspace = true }
@@ -51,6 +52,8 @@ glob = "0.3.4"
 
 fsl-model-intake = { path = "../fsl-model-intake" }
 [dev-dependencies]
+# FR-567-AC-5: the qualification report names the root package's version.
+filament-spec-language = { path = ".." }
 fsl-qualification = { path = "../fsl-qualification", features = ["test-support"] }
 
 [features]

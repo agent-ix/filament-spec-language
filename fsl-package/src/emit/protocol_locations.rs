@@ -22,11 +22,12 @@ use filament_exact::NodeKey;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use fsl_semantics::check::{
-    BodyTerm, CheckedActivation, CheckedLifetime, CheckedNode, CheckedOrdering, CheckedProtocol,
-    CheckedTerminalMember, LeafTerm, NodeTag, Operator,
+use filament_checked::model::protocol::{
+    CheckedActivation, CheckedLifetime, CheckedOrdering, CheckedProtocol, CheckedTerminalMember,
 };
-use fsl_semantics::CheckedBody;
+use fsl_semantics::check::{BodyTerm, LeafTerm, NodeTag, Operator};
+use filament_checked::CheckedNode;
+use filament_checked::CheckedBody;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -61,8 +62,8 @@ pub(super) fn checked_protocol_locations(
         // A refused protocol writes no node, so none of its slots is
         // emitted (FR-503).
         let emitted = graph
-            .protocol_node_keys(&protocol.name)
-            .and_then(|keys| keys.clause.as_ref())
+            .protocol_node_keys(protocol.name())
+            .and_then(|keys| keys.clause())
             .is_some_and(|clause| emitted_node_ids.contains_key(clause));
         if !emitted {
             continue;
@@ -75,12 +76,12 @@ pub(super) fn checked_protocol_locations(
         // Checker premises carry the same admitted application locations,
         // while remaining outside the protocol-slot member registry.
         for proof in protocol
-            .slots
-            .repeats
+            .slots()
+            .repeats()
             .iter()
-            .filter_map(|repeat| repeat.loop_proof.as_ref())
+            .filter_map(|repeat| repeat.loop_proof())
         {
-            for body in [&proof.invariant, &proof.variant] {
+            for body in [proof.invariant(), proof.variant()] {
                 if roots.insert(body.root().location()) {
                     slots.push(body);
                 }
@@ -300,45 +301,45 @@ pub(crate) fn slot_bodies(protocol: &CheckedProtocol) -> Vec<&CheckedBody> {
     let mut bodies = Vec::new();
     if let CheckedActivation::OnEach {
         guard: Some(guard), ..
-    } = &protocol.obligations.activation
+    } = protocol.obligations().activation()
     {
         bodies.push(guard);
     }
     bodies.extend(
         protocol
-            .obligations
-            .captures
+            .obligations()
+            .captures()
             .iter()
-            .map(|capture| &capture.initializer),
+            .map(|capture| capture.initializer()),
     );
-    for compensation in &protocol.obligations.compensations {
-        bodies.push(&compensation.guard);
-        bodies.push(&compensation.retry.relation);
-        bodies.push(&compensation.recover.predicate);
+    for compensation in protocol.obligations().compensations() {
+        bodies.push(compensation.guard());
+        bodies.push(compensation.retry().relation());
+        bodies.push(compensation.recover().predicate());
     }
-    bodies.extend(protocol.slots.bodies.iter().map(|body| &body.body));
-    for choice in &protocol.slots.choices {
-        bodies.extend(&choice.visible);
-        bodies.extend(choice.cases.iter().map(|case| &case.guard));
+    bodies.extend(protocol.slots().bodies().iter().map(|body| body.body()));
+    for choice in protocol.slots().choices() {
+        bodies.extend(choice.visible());
+        bodies.extend(choice.cases().iter().map(|case| case.guard()));
     }
-    for repeat in &protocol.slots.repeats {
-        bodies.extend(&repeat.visible);
-        bodies.push(&repeat.guard);
+    for repeat in protocol.slots().repeats() {
+        bodies.extend(repeat.visible());
+        bodies.push(repeat.guard());
     }
-    for related in &protocol.slots.related {
-        bodies.extend(&related.ends);
+    for related in protocol.slots().related() {
+        bodies.extend(related.ends());
     }
-    if let CheckedTerminalMember::When { predicate, .. } = &protocol.slots.terminal {
+    if let CheckedTerminalMember::When { predicate, .. } = protocol.terminal() {
         bodies.push(predicate);
     }
-    for role in &protocol.slots.roles {
-        if let CheckedLifetime::Until { predicate, .. } = &role.lifetime {
+    for role in protocol.slots().replicated_roles() {
+        if let CheckedLifetime::Until { predicate, .. } = role.lifetime() {
             bodies.push(predicate);
         }
     }
-    for channel in &protocol.channels {
-        if let CheckedOrdering::Fifo { key, .. } = &channel.ordering {
-            bodies.push(key);
+    for channel in protocol.channels() {
+        if let CheckedOrdering::Fifo(fifo) = channel.ordering() {
+            bodies.push(fifo.key());
         }
     }
     bodies
@@ -659,12 +660,12 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
         )
         .expect("the protocol checks");
         let capture = graph.protocols()[0]
-            .obligations
-            .captures
+            .obligations()
+            .captures()
             .iter()
-            .find(|capture| capture.name == "used")
+            .find(|capture| capture.name() == "used")
             .expect("the actual count capture");
-        let root = capture.initializer.root().location();
+        let root = capture.initializer().root().location();
         let origins = HashSet::from([&root.origin]);
         let applications = applications_at(&graph, &origins);
         let root_keys = applications.get(root).expect("the lowered count root");
@@ -700,7 +701,7 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
         let mut operand_forms = operands.iter().map(application_form).collect::<Vec<_>>();
         operand_forms.sort_unstable();
         assert_eq!(operand_forms, vec!["binary".to_owned(), "query".to_owned()]);
-        let positions = walk(capture.initializer.root());
+        let positions = walk(capture.initializer().root());
         let located_operands = operands
             .iter()
             .map(|operand| {

@@ -18,14 +18,15 @@ use crate::proof_result::SettlementBasis;
 use crate::result::{DecidingElement, SeparatingWitnessRecord};
 use crate::witness::{derive_separating_witness, Derived};
 use crate::{
-    DisagreementCause, InputSettlement, ObservationIdentity, ReplayRefusal, ReplayResult,
-    ReplayResultVerdict, ReplaySource, RuntimeValuePath, SeparationReason, SeparationStep,
-    StateClauseCounterexample, StateClauseReplayResult, ValuePathStep, ValuePathSubject,
-    WitnessEnvelope, WitnessFailure, WitnessSettlement,
+    CauseCodecError::ValueWire, DisagreementCause, InputSettlement, ObservationIdentity,
+    ReplayRefusal, ReplayResult, ReplayResultVerdict, ReplaySource, RuntimeValuePath,
+    SeparationReason, SeparationStep, StateClauseCounterexample, StateClauseReplayResult,
+    ValuePathStep, ValuePathSubject, WitnessEnvelope, WitnessFailure, WitnessSettlement,
 };
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind};
 use filament_semantic_value::{catalog::Category, checking::CheckMode, provenance::OccurrenceKey};
 use fsl_eval::value::ClauseEvaluation;
+use fsl_foundation::value_wire::ValueWireError;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm, Operator};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
@@ -2062,12 +2063,12 @@ fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
         .graph()
         .state_clause("EqualsAll")
         .unwrap();
-    let filament_checked::node::NodeKind::Equality(_, _, left, _) = forall.body().kind() else {
+    let filament_checked::node::NodeKind::Equality(_, _, left, _) = forall.body().root().kind() else {
         panic!("EqualsAll's body is an equality");
     };
     assert!(
         evaluation
-            .stop(forall.body().at(*left).location())
+            .stop(forall.body().root().at(*left).location())
             .is_some(),
         "its forall stopped"
     );
@@ -2115,7 +2116,7 @@ fn a_float_ordering_ends_the_path(clause: &str, truth: bool) {
     assert_eq!(*settled, truth, "{clause}");
     if clause == "FloatAndOperand" {
         let graph = unit.compiled.package.graph();
-        let body = graph.state_clause(clause).unwrap().body();
+        let body = graph.state_clause(clause).unwrap().body().root();
         let NodeKind::Connective(Connective::And, ConnectiveOrigin::Authored, _, right) =
             body.kind()
         else {
@@ -4519,7 +4520,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
     .unwrap();
     assert!(matches!(
         DisagreementCause::from_json(&declared, package, None),
-        Err(crate::CauseCodecError::Unresolved("unit"))
+        Err(ValueWire(ValueWireError::Unresolved("unit")))
     ));
 
     // Slots of another shape than `Point`'s refuse (FSpec FR-351-AC-5):
@@ -4538,7 +4539,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         .unwrap();
         assert!(matches!(
             DisagreementCause::from_json(&foreign, package, None),
-            Err(crate::CauseCodecError::Value("slots"))
+            Err(ValueWire(ValueWireError::Value("slots")))
         ));
     }
 
@@ -4555,7 +4556,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
     assert!(DisagreementCause::from_json(&composite, package, None).is_ok());
     assert!(matches!(
         DisagreementCause::from_json(&composite, &witness_unit().compiled.package, None),
-        Err(crate::CauseCodecError::Unresolved("declaration"))
+        Err(ValueWire(ValueWireError::Unresolved("declaration")))
     ));
 }
 
@@ -4659,7 +4660,7 @@ fn tc_744_a_declared_unit_quantity_round_trips() {
     assert_eq!(read.to_json(None).unwrap(), text);
     assert!(matches!(
         DisagreementCause::from_json(&text, &unit.compiled.package, None),
-        Err(crate::CauseCodecError::Unresolved("unit"))
+        Err(ValueWire(ValueWireError::Unresolved("unit")))
     ));
 }
 

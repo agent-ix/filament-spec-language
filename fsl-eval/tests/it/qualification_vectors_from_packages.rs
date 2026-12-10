@@ -520,7 +520,7 @@ fn source_quantity_literals_match_u30_and_do_not_charge_unit_edges() {
     assert_eq!(value.magnitude(), &integer(3), "U30 literal is 3 ms");
     assert_eq!(
         value.unit(),
-        match &checked.graph().callable("invoke").expect("invoke").result {
+        match &checked.graph().callable("invoke").expect("invoke").result() {
             filament_exact::ValueType::Quantity(unit) => unit,
             other => panic!("invoke returns a quantity: {other:?}"),
         },
@@ -1076,7 +1076,7 @@ fn imported_dimensions_from_two_packages_match_u35() {
         .graph()
         .callable(name)
         .expect("callable")
-        .parameters[0]
+        .parameters()[0]
         .1
     {
         filament_exact::ValueType::Quantity(unit) => unit,
@@ -1236,7 +1236,7 @@ fn values_from_distinct_package_dimensions_match_u36() {
     assert_eq!(value.magnitude(), &integer(3), "U36 admitted call result");
     assert_eq!(
         value.unit(),
-        match &admitted.graph().callable("g").expect("g").result {
+        match &admitted.graph().callable("g").expect("g").result() {
             filament_exact::ValueType::Quantity(unit) => unit,
             other => panic!("g returns a quantity: {other:?}"),
         },
@@ -1247,7 +1247,7 @@ fn values_from_distinct_package_dimensions_match_u36() {
             .graph()
             .callable(name)
             .expect("callable")
-            .parameters[0]
+            .parameters()[0]
             .1
     };
     assert_ne!(

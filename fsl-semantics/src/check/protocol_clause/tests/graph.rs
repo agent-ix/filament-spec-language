@@ -9,10 +9,11 @@ use filament_semantic_value::protocol::ProtocolNodeKind;
 use ix_trace_rs::trace;
 
 use super::{assemble, assemble_with, checks, protocol_causes, refusals, HEADER};
-use crate::check::protocol_clause::{CausalEdge, EdgeKind, Port, PortRef, ProtocolNodeId};
 use crate::check::refusal::{ArmFault, ObservationReason, ProtocolAnchorCause, SlotKind};
-use crate::check::{
-    CheckCause, CheckedAwait, CheckedDeadline, FslCheckedGraph, SemanticCheckRefusal,
+use crate::check::{CheckCause, SourceCheckedGraph, SemanticCheckRefusal};
+use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::protocol::{
+    CausalEdge, CheckedControl, CheckedControlTree, EdgeKind, Port, PortRef,
 };
 
 /// A protocol `Flow` with roles `R` and `S` on `M::Actor`, a record type
@@ -54,15 +55,28 @@ fn node(source: &str, name: &str, kind: ProtocolNodeKind) -> ProtocolNodeId {
         .iter()
         .position(|declaration| declaration.name.name == name && declaration.kind == kind)
         .unwrap_or_else(|| panic!("a {kind:?} {name}"));
-    ProtocolNodeId(index)
+    ProtocolNodeId::new(index)
+}
+
+fn at_path<'t>(tree: &'t CheckedControlTree, path: &[&str]) -> Option<&'t CheckedControl> {
+    tree.controls().iter().find(|control| {
+        control
+            .path()
+            .iter()
+            .map(String::as_str)
+            .eq(path.iter().copied())
+    })
 }
 
 fn port(node: ProtocolNodeId, port: Port) -> PortRef {
-    PortRef { node, port }
+    filament_checked::construct::protocol_port(node, port)
 }
 
-fn edges(graph: &FslCheckedGraph) -> &[CausalEdge] {
-    &graph.protocol("Flow").expect("the checked protocol").edges
+fn edges(graph: &SourceCheckedGraph) -> &[CausalEdge] {
+    &graph
+        .protocol("Flow")
+        .expect("the checked protocol")
+        .edges()
 }
 
 /// The protocol causes of `source`'s refusals, with the unit's text.
@@ -105,16 +119,16 @@ fn the_edge_relation_holds_the_branch_join_and_message_edges() {
     for name in ["A", "B"] {
         let leaf = node(&fill, name, ProtocolNodeKind::Attempt);
         let relation = edges(&graph);
-        assert!(relation.contains(&CausalEdge {
-            kind: EdgeKind::Branch,
-            from: port(both, Port::Enter),
-            to: port(leaf, Port::Enter),
-        }));
-        assert!(relation.contains(&CausalEdge {
-            kind: EdgeKind::Join,
-            from: port(leaf, Port::Exit),
-            to: port(both, Port::Exit),
-        }));
+        assert!(relation.contains(&filament_checked::construct::causal_edge(
+            EdgeKind::Branch,
+            port(both, Port::Enter),
+            port(leaf, Port::Enter)
+        )));
+        assert!(relation.contains(&filament_checked::construct::causal_edge(
+            EdgeKind::Join,
+            port(leaf, Port::Exit),
+            port(both, Port::Exit)
+        )));
     }
 
     let chatter = flow(
@@ -125,11 +139,13 @@ fn the_edge_relation_holds_the_branch_join_and_message_edges() {
          } join all [s, r];",
     );
     let graph = checks(&chatter);
-    assert!(edges(&graph).contains(&CausalEdge {
-        kind: EdgeKind::Message,
-        from: port(node(&chatter, "Tx", ProtocolNodeKind::Send), Port::Exit),
-        to: port(node(&chatter, "Rx", ProtocolNodeKind::Receive), Port::Enter),
-    }));
+    assert!(
+        edges(&graph).contains(&filament_checked::construct::causal_edge(
+            EdgeKind::Message,
+            port(node(&chatter, "Tx", ProtocolNodeKind::Send), Port::Exit),
+            port(node(&chatter, "Rx", ProtocolNodeKind::Receive), Port::Enter)
+        ))
+    );
 }
 
 /// FR-218-AC-4: a `parallel` nested inside a `repeat` inside a branch of
@@ -155,7 +171,7 @@ fn three_nested_levels_check_with_their_paths() {
     let tree = &graph
         .protocol("Flow")
         .expect("the checked protocol")
-        .controls;
+        .controls();
     for (path, kind) in [
         (&["Outer"][..], ProtocolNodeKind::Parallel),
         (&["Outer", "east", "Loop"][..], ProtocolNodeKind::Repeat),
@@ -169,14 +185,13 @@ fn three_nested_levels_check_with_their_paths() {
         ),
         (&["Outer", "west", "West"][..], ProtocolNodeKind::Attempt),
     ] {
-        let control = tree
-            .at_path(path)
-            .unwrap_or_else(|| panic!("a node at {path:?}: {tree:?}"));
-        assert_eq!(control.kind, kind, "{path:?}");
+        let control =
+            at_path(&tree, path).unwrap_or_else(|| panic!("a node at {path:?}: {tree:?}"));
+        assert_eq!(control.kind(), kind, "{path:?}");
     }
     let root = tree.root().expect("the root");
-    assert_eq!(root.name, "Outer");
-    assert_eq!(root.children.len(), 2);
+    assert_eq!(root.name(), "Outer");
+    assert_eq!(root.children().len(), 2);
 }
 
 /// The one refusal of `source`, with its cause and the unit's text.
@@ -231,18 +246,12 @@ fn a_repeat_records_its_parts_and_needs_progress() {
             &format!("repeat Loop by R visible () {head} {body}{exhausted}"),
         );
         let graph = checks(&source);
-        let [repeat] = graph
-            .protocol("Flow")
-            .expect("checked")
-            .slots
-            .repeats
-            .as_slice()
-        else {
+        let [repeat] = graph.protocol("Flow").expect("checked").slots().repeats() else {
             panic!("one checked repeat");
         };
-        assert_eq!(repeat.max, max, "{head}");
-        assert_eq!(repeat.loop_proof.is_some(), proof, "{head}");
-        assert_eq!(repeat.owner, 0);
+        assert_eq!(repeat.maximum(), max, "{head}");
+        assert_eq!(repeat.loop_proof().is_some(), proof, "{head}");
+        assert_eq!(repeat.owner(), 0);
     }
 
     for body in [
@@ -389,7 +398,7 @@ fn an_await_after_a_later_control_is_a_cycle() {
     ));
     assert!(edges(&graph)
         .iter()
-        .any(|edge| edge.kind == EdgeKind::RepeatBack));
+        .any(|edge| edge.kind() == EdgeKind::RepeatBack));
 }
 
 /// An `await` after `Start` matching `matched`, with `within` and an empty
@@ -423,18 +432,17 @@ fn an_await_matches_an_event_in_a_closed_window_under_a_temporal_profile() {
     let (text, graph) = super::check_refusals(&source);
     let graph = graph.expect("the await checks");
     let protocol = graph.protocol("Flow").expect("the checked protocol");
-    let await_span = protocol.awaits[0].span;
+    let await_span = graph.protocol_facts()[0].await_span(0).expect("await span");
     assert!(text[await_span.start..await_span.end].starts_with("await Wait"));
     assert_eq!(
-        protocol.awaits,
-        [CheckedAwait {
-            node: node(&source, "Wait", ProtocolNodeKind::Await),
-            name: "Wait".to_owned(),
-            span: await_span,
-            clock: "wall".to_owned(),
-            within: CheckedDeadline { lower: 2, upper: 5 },
-            profile: Some(crate::check::TemporalProfile::EventPositionFalseExtension),
-        }]
+        protocol.awaits(),
+        [filament_checked::construct::checked_await(
+            node(&source, "Wait", ProtocolNodeKind::Await),
+            "Wait".to_owned(),
+            "wall".to_owned(),
+            filament_checked::construct::checked_deadline(2, 5),
+            Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
+        )]
     );
 
     let matches = [
@@ -586,18 +594,19 @@ fn an_await_matches_a_receive_and_an_effect_as_it_matches_an_event() {
         let (text, graph) = super::check_refusals(&source);
         let graph = graph.expect("the await checks");
         let protocol = graph.protocol("Flow").expect("the checked protocol");
-        let await_span = protocol.awaits[0].span;
+        let await_span = graph.protocol_facts()[0].await_span(0).expect("await span");
         assert!(text[await_span.start..await_span.end].starts_with("await Wait"));
         assert_eq!(
-            protocol.awaits,
-            [CheckedAwait {
-                node: node(&source, "Wait", ProtocolNodeKind::Await),
-                name: "Wait".to_owned(),
-                span: await_span,
-                clock: "wall".to_owned(),
-                within: CheckedDeadline { lower: 2, upper: 5 },
-                profile: Some(crate::check::TemporalProfile::EventPositionFalseExtension),
-            }],
+            protocol.awaits(),
+            [filament_checked::construct::checked_await(
+                node(&source, "Wait", ProtocolNodeKind::Await),
+                "Wait".to_owned(),
+                "wall".to_owned(),
+                filament_checked::construct::checked_deadline(2, 5),
+                Some(
+                    filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                )
+            )],
             "{source}"
         );
     }
@@ -738,21 +747,11 @@ fn a_choice_owner_is_a_role_and_its_constant_guards_partition() {
     }
 
     let graph = checks(&choice("S", "true and true", "false"));
-    let [checked] = graph
-        .protocol("Flow")
-        .expect("checked")
-        .slots
-        .choices
-        .as_slice()
-    else {
+    let [checked] = graph.protocol("Flow").expect("checked").slots().choices() else {
         panic!("one checked choice");
     };
-    assert_eq!(checked.owner, 1);
-    let names: Vec<&str> = checked
-        .cases
-        .iter()
-        .map(|case| case.name.as_str())
-        .collect();
+    assert_eq!(checked.owner(), 1);
+    let names: Vec<&str> = checked.cases().iter().map(|case| case.name()).collect();
     assert_eq!(names, ["yes", "no"]);
 }
 
@@ -843,16 +842,10 @@ fn a_decision_reads_only_listed_facts_of_its_owner() {
         "rx.ready",
         "not rx.ready",
     )));
-    let [choice] = graph
-        .protocol("Flow")
-        .expect("checked")
-        .slots
-        .choices
-        .as_slice()
-    else {
+    let [choice] = graph.protocol("Flow").expect("checked").slots().choices() else {
         panic!("one checked choice");
     };
-    assert_eq!((choice.owner, choice.visible.len()), (1, 1));
+    assert_eq!((choice.owner(), choice.visible().len()), (1, 1));
 
     let observed = |expected_owner: &str,
                     source: &str|
@@ -1215,15 +1208,16 @@ fn repeat_decisions_read_the_latest_body_output_and_classify_the_guard() {
     );
     let graph = checks(&source);
     let checked = graph.protocol("Flow").expect("checked protocol");
-    let repeat = checked.slots.repeats.first().expect("checked repeat");
-    assert!(repeat.post_test);
+    let repeat = checked.slots().repeats().first().expect("checked repeat");
+    assert!(repeat.post_test());
     let readers = checked
-        .slots
-        .readers
+        .slots()
+        .scopes()
+        .readers()
         .iter()
-        .find(|readers| readers.binder == "early")
+        .find(|(binder, _)| binder == "early")
         .expect("the repeat binder readers");
-    assert_eq!(readers.readers, [repeat.node]);
+    assert_eq!(readers.1, [repeat.node()]);
 
     let pre_test = flow(
         "",
@@ -1233,14 +1227,12 @@ fn repeat_decisions_read_the_latest_body_output_and_classify_the_guard() {
         ),
     );
     let graph = checks(&pre_test);
-    assert!(
-        !graph
-            .protocol("Flow")
-            .expect("checked protocol")
-            .slots
-            .repeats[0]
-            .post_test
-    );
+    assert!(!graph
+        .protocol("Flow")
+        .expect("checked protocol")
+        .slots()
+        .repeats()[0]
+        .post_test());
 
     // A guard that reads a binder readable at the repeat's entry, not one
     // its body declares, is pre-test (SR-1737002 FND-001): its `max 0` is
@@ -1255,14 +1247,12 @@ fn repeat_decisions_read_the_latest_body_output_and_classify_the_guard() {
         ),
     );
     let graph = checks(&entry_guard);
-    assert!(
-        !graph
-            .protocol("Flow")
-            .expect("checked protocol")
-            .slots
-            .repeats[0]
-            .post_test
-    );
+    assert!(!graph
+        .protocol("Flow")
+        .expect("checked protocol")
+        .slots()
+        .repeats()[0]
+        .post_test());
 
     let max_zero = flow(
         "",
@@ -1361,12 +1351,17 @@ fn a_binder_records_the_nodes_that_read_it() {
     };
     let source = fill(&attempt("B"));
     let graph = checks(&source);
-    let readers = &graph.protocol("Flow").expect("checked").slots.readers;
+    let readers = &graph
+        .protocol("Flow")
+        .expect("checked")
+        .slots()
+        .scopes()
+        .readers();
     let a = readers
         .iter()
-        .find(|readers| readers.binder == "a")
+        .find(|(binder, _)| binder == "a")
         .expect("a's readers");
-    assert_eq!(a.readers, [node(&source, "Read", ProtocolNodeKind::Check)]);
+    assert_eq!(a.1, [node(&source, "Read", ProtocolNodeKind::Check)]);
 
     let found = located_causes(&fill(
         "attempt B by R on M::Actor::op contracts [] as (b: Boolean) { a };",

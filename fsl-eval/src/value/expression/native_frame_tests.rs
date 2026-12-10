@@ -133,13 +133,13 @@ pub(super) fn with_fixture(
         .protocol_node_keys("Frames")
         .expect("native keys");
     let binder = &keys
-        .binders
+        .binders()
         .iter()
-        .find(|binder| binder.name == "c")
+        .find(|binder| binder.name() == "c")
         .expect("over binder")
-        .node;
+        .node();
     let slot = ProtocolSlot {
-        node: keys.clause.clone().expect("actual clause identity"),
+        node: keys.clause().cloned().expect("actual clause identity"),
         member: "captures".to_owned(),
         index: Some(0),
     };
@@ -231,7 +231,7 @@ fn source_frame(
     unavailable: Option<CatalogCode>,
 ) -> ProtocolFrame<ReferenceOrigins> {
     let protocol = source.graph().protocol("Frames").expect("Frames");
-    let names = &protocol.obligations.captures[0].slot_names;
+    let names = &protocol.obligations().captures()[0].slot_names();
     let keys = source.graph().protocol_node_keys("Frames").expect("keys");
     let mut frame = Vec::new();
     let mut reference_origins = Vec::new();
@@ -243,15 +243,15 @@ fn source_frame(
             "the actual capture reads only its declared over binder"
         );
         let binder = keys
-            .binders
+            .binders()
             .iter()
-            .find(|binder| binder.name == *name)
+            .find(|binder| binder.name() == *name)
             .expect("actual source binder");
         frame.push(value.clone());
         reference_origins.push(origins.clone());
-        binder_slots.insert(index, binder.node.clone());
+        binder_slots.insert(index, binder.node().clone());
         if let Some(cause) = unavailable {
-            unavailable_slots.insert(index, (binder.node.clone(), cause));
+            unavailable_slots.insert(index, (binder.node().clone(), cause));
         }
     }
     ProtocolFrame {
@@ -273,9 +273,9 @@ fn source_run(
         .graph()
         .protocol("Frames")
         .expect("Frames")
-        .obligations
-        .captures[0]
-        .initializer;
+        .obligations()
+        .captures()[0]
+        .initializer();
     evaluate_protocol_slot_native_frame(source, body, frame, current, meter, session)
         .expect("the native source frame runs")
 }
@@ -521,9 +521,9 @@ fn native_frame_diagnostic_setup_denial_precedes_body_accounting() {
             .graph()
             .protocol("Frames")
             .expect("Frames")
-            .obligations
-            .captures[0]
-            .initializer;
+            .obligations()
+            .captures()[0]
+            .initializer();
         let frame = source_frame(
             source,
             Some(Value::Reference(reference.clone())),

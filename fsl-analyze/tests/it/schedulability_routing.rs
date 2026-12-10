@@ -3,30 +3,23 @@
 //! FR-290 kind `schedulability`, and FR-075's request writer routes it to EN-7,
 //! the backend for claims without a checked release-backed task product.
 
+use filament_checked::model::task::CheckedScheduleClaim;
+use filament_checked::model::task::SchedulingPolicy;
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
+use filament_checked::model::capability::Capability;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::schedulability::manifest;
-use fsl_foundation::Span;
 use fsl_route::request::items_from_requirements;
 use fsl_route::{CandidateOutcome, ProviderOrigin, Registry};
-use fsl_semantics::check::{
-    Capability, CheckedScheduleClaim, RequirementMap, RequirementRecord, ScheduleClaim,
-    SchedulingPolicy, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{RequirementMap, RequirementRecord, SemanticCheckRefusal};
 use fsl_semantics::family::{ClaimExtent, Requirements};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
-fn claim(name: &str, policy: SchedulingPolicy) -> CheckedScheduleClaim {
-    CheckedScheduleClaim {
-        name: name.to_owned(),
-        task_set: "Ctl".to_owned(),
-        claim: ScheduleClaim::Schedulable(policy),
-        node_id: None,
-        occurrence: 0,
-        span: Span { start: 0, end: 1 },
-    }
+/// The requirements the checker routes every schedulability claim by.
+fn schedulability_requirements() -> Requirements {
+    Requirements::new(Capability::Schedulability, ClaimExtent::Bounded)
 }
 
 #[test]
@@ -43,14 +36,14 @@ fn en_7_registers_and_a_schedulability_claim_routes_to_it() {
         ("CtlEdf", SchedulingPolicy::Edf, 2),
     ]
     .into_iter()
-    .map(|(name, policy, fill)| {
+    .map(|(_, _, fill)| {
         (
             OccurrenceKey::new(
                 crate::fixture_ids::node_key([fill]),
                 Origin::new(Role::new("claim"), 0),
             ),
             RequirementRecord::model_claim(
-                claim(name, policy).requirements(),
+                schedulability_requirements(),
                 crate::fixture_ids::node_key([99]),
             ),
         )
@@ -135,8 +128,8 @@ impl World {
             .task_sets()
             .claims()
             .iter()
-            .find(|claim| claim.name == name)
-            .and_then(CheckedScheduleClaim::occurrence)
+            .find(|claim| claim.name() == name)
+            .and_then(fsl_semantics::source::schedule_claim_occurrence)
             .expect("an authored schedulability claim")
     }
 
@@ -158,9 +151,9 @@ impl World {
             .task_sets()
             .claims()
             .iter()
-            .find(|claim| claim.name == name)
+            .find(|claim| claim.name() == name)
             .expect("an authored schedulability claim");
-        let kind = checked.requirements().kind();
+        let kind = fsl_semantics::source::schedule_claim_requirements(checked).kind();
         assert_eq!(kind, Capability::Schedulability);
         let claim = self.claim(name);
         let routed = items_from_requirements(self.package.graph().requirements(), registry, None);
@@ -257,12 +250,13 @@ fn registry_of(engines: &fsl_analyze::analyze::Engines) -> Registry {
 /// its outcome and FR-248's settlement of it.
 fn direct(bound: i64) -> (fsl_replay::ClosedFormOutcome, fsl_replay::TerminalValue) {
     use filament_exact::{Identifier, Integer, Rational};
-    use fsl_replay::{Arrival, Criticality, QualifiedName, ScheduleSubject, Task, TaskSet, Wcet};
+    use filament_checked::model::task::{Arrival, Criticality, Wcet};
+    use fsl_replay::{ClosedFormTask, QualifiedName, ScheduleSubject, TaskSet};
     let n = |value: i64| {
         Rational::new(Integer::from(value), Integer::from(1_i64)).expect("a nonzero divisor")
     };
     let id = |name: &str| Identifier::new(name).expect("an identifier");
-    let task = |name: &str, wcet: i64, period: i64, priority: u64| Task {
+    let task = |name: &str, wcet: i64, period: i64, priority: u64| ClosedFormTask {
         name: id(name),
         arrival: Arrival::Periodic { period: n(period) },
         deadline: n(period),
@@ -279,7 +273,7 @@ fn direct(bound: i64) -> (fsl_replay::ClosedFormOutcome, fsl_replay::TerminalVal
     .expect("an admitted task set");
     let subject = ScheduleSubject::new(
         set,
-        fsl_replay::ScheduleClaim::Response {
+        fsl_replay::ClosedFormScheduleClaim::Response {
             task: id("c"),
             bound: n(bound),
         },
@@ -558,7 +552,7 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
     assert_eq!(
         claims
             .iter()
-            .map(|claim| claim.name.as_str())
+            .map(|claim| claim.name())
             .collect::<Vec<_>>(),
         ["CtlFp", "CtlEdf", "R"]
     );
@@ -577,7 +571,7 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
     let records = graph.requirements();
     let claim_occurrences = claims
         .iter()
-        .map(|claim| claim.occurrence().expect("checked claim occurrence"))
+        .map(|claim| fsl_semantics::source::schedule_claim_occurrence(claim).expect("checked claim occurrence"))
         .collect::<Vec<_>>();
     for occurrence in &claim_occurrences {
         let record = records
@@ -681,9 +675,10 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
 fn schedulability_candidate_sets_ignore_registration_order() {
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the engines register");
     let world = World::new();
-    let claim = world.package.graph().task_sets().claims()[0]
-        .occurrence()
-        .expect("the checked claim has an occurrence");
+    let claim = fsl_semantics::source::schedule_claim_occurrence(
+        &world.package.graph().task_sets().claims()[0],
+    )
+    .expect("the checked claim has an occurrence");
     let descriptors = engines
         .registrations()
         .filter(|descriptor| {

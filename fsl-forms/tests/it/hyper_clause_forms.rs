@@ -19,8 +19,7 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
      model N = \"example/device-normal\";\n";
 
 /// ADR-023 section 1's noninterference clause.
-const NON_INTERFERENCE: &str =
-    "hyper NonInterference using inf over behaviours (v: V::Vault)\n\
+const NON_INTERFERENCE: &str = "hyper NonInterference using inf over behaviours (v: V::Vault)\n\
      forall trace a of V\n\
      forall trace b of V\n\
      match { a.step.op = b.step.op and a.step.Vault::step.i = b.step.Vault::step.i }\n\

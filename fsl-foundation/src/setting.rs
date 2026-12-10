@@ -19,6 +19,9 @@ use ix_trace_rs::implements;
 /// The shared proof-pass and certificate-check work default (FR-239, FR-255).
 pub const DEFAULT_ZONE_CHECK_MAX_CHECK_WORK: u64 = 100_000;
 
+/// The published task-product search work allowance (FR-255).
+pub const DEFAULT_TASK_PRODUCT_MAX_WORK: u64 = 100_000;
+
 /// The published consuming-use emission work allowance (FR-255).
 pub const DEFAULT_EMIT_USE_LOCATION_WORK_UNITS: u64 = 16_777_216;
 /// The published consuming-use emission storage allowance (FR-255).
@@ -210,7 +213,7 @@ settings! {
     ZoneCheckMaxAutomatonStates => "zone_check.max_automaton_states", "EN-6 zone search", NodeCount, Some(1_048_576);
     ZoneCheckMaxZoneBytes => "zone_check.max_zone_bytes", "EN-6 zone search", InputBytes, Some(1_073_741_824);
     ZoneCheckMaxCheckWork => "zone_check.max_check_work", "EN-6 task-product search pass and certificate checker", WorkBudget, Some(DEFAULT_ZONE_CHECK_MAX_CHECK_WORK);
-    TaskProductMaxWork => "task_product.max_work", "EN-6 timed task-product search", WorkBudget, Some(100_000);
+    TaskProductMaxWork => "task_product.max_work", "EN-6 timed task-product search", WorkBudget, Some(DEFAULT_TASK_PRODUCT_MAX_WORK);
     AnalysisRetainedBytes => "analysis.retained_bytes", "analysis item retained exploration state", LogicalStorage, Some(4_294_967_296);
     CertificateCheckMaxCertificateEdges => "certificate_check.max_certificate_edges", "certificate checkers", EdgeCount, Some(16_777_216);
     CertificateCheckMaxCertificateBytes => "certificate_check.max_certificate_bytes", "certificate checkers", InputBytes, Some(1_073_741_824);
@@ -781,6 +784,7 @@ mod tests {
             ("zone_check.max_automaton_states", Some(1048576)),
             ("zone_check.max_zone_bytes", Some(1073741824)),
             ("zone_check.max_check_work", Some(100000)),
+            ("task_product.max_work", Some(100000)),
             ("analysis.retained_bytes", Some(4294967296)),
             ("certificate_check.max_certificate_edges", Some(16777216)),
             ("certificate_check.max_certificate_bytes", Some(1073741824)),

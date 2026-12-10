@@ -9,10 +9,12 @@
 //! kind's FR-290 kind group or of FSL's `FamilyKind` (FR-507): this module
 //! takes no [`Capability`].
 
+use filament_checked::model::capability::Capability;
+use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_route::request::ItemKind;
-use fsl_semantics::check::{Capability, DeclarationFamily, NodeTag};
+use fsl_semantics::check::NodeTag;
 use fsl_semantics::CheckedGraph;
 
 /// The `semantic_form` words the reader selects by, decoded once at
@@ -192,11 +194,9 @@ fn node_form(graph: &CheckedGraph, claim: &OccurrenceKey) -> Option<(NodeTag, Fo
     if let Some(node) = graph.semantic_graph().node(key.clone()) {
         return Some((node.node_tag(), Form::from_wire(node.semantic_form())));
     }
-    let refinement = graph
-        .refinements()
-        .iter()
-        .any(|refinement| {
-            refinement
+    let refinement = graph.refinements_with_facts()
+        .any(|(_, facts)| {
+            facts
                 .v2_emission()
                 .is_ok_and(|emission| emission.identity == *key)
         })
@@ -207,7 +207,7 @@ fn node_form(graph: &CheckedGraph, claim: &OccurrenceKey) -> Option<(NodeTag, Fo
                 .task_sets()
                 .claims()
                 .iter()
-                .any(|schedule| schedule.node_id() == Some(key))
+                .any(|schedule| schedule.node() == Some(key))
                 .then_some((NodeTag::Claim, Form::Schedulability))
         })
         .or_else(|| {

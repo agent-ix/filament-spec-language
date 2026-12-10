@@ -2,8 +2,8 @@
 //! Aggregate facts and consuming components of an admitted temporal owner.
 
 use super::*;
+use filament_checked::model::temporal::{AggregateKind, AggregateWindow, CheckedAggregate};
 use filament_contract_model::{CheckedLiteralValue, CheckedUseLocationSlot as Slot};
-use fsl_semantics::check::{AggregateKind, AggregateWindow, CheckedAggregate};
 
 #[implements("FR-531-AC-76", "FR-531-AC-77")]
 pub(super) fn component(slot: &Slot) -> Option<(usize, &'static str)> {
@@ -118,7 +118,7 @@ fn duration_window<W: FormWork>(
         return Err(malformed().into());
     }
     Ok(AggregateWindow::Duration(Box::new(
-        fsl_semantics::check::DurationWindow::of_package(lower, upper, unit),
+        fsl_semantics::check::package_duration_window(lower, upper, unit),
     )))
 }
 
@@ -159,21 +159,18 @@ pub(super) fn read<W: FormWork>(
         _ => return Err(malformed().into()),
     };
     let min_count = integer(member(term, "min_count", work)?, work)?;
-    use fsl_semantics::check::AggregateComparison as Comparison;
+    use filament_checked::model::task::ClockOp as Comparison;
     let comparison = match text(member(term, "comparison", work)?, work)? {
         "<" => Comparison::Less,
-        "<=" => Comparison::LessEqual,
+        "<=" => Comparison::LessOrEqual,
         "=" => Comparison::Equal,
-        ">=" => Comparison::GreaterEqual,
+        ">=" => Comparison::GreaterOrEqual,
         ">" => Comparison::Greater,
         _ => return Err(malformed().into()),
     };
-    Ok(CheckedAggregate {
-        kind,
-        window,
-        min_count,
-        comparison,
-    })
+    Ok(fsl_semantics::check::package_aggregate(
+        kind, window, min_count, comparison,
+    ))
 }
 
 impl BarePackage<'_> {

@@ -8,6 +8,7 @@
 //! over the projection. No value of the source side (a `CheckedPackage`, a
 //! `CheckedBody`, a source graph) reaches any step.
 
+use fsl_semantics::ExpressionRecord;
 use std::collections::BTreeMap;
 
 use filament_eval::{
@@ -1316,7 +1317,7 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
         None => (None, None),
     };
 
-    use fsl_semantics::model::clause_observation::Observation;
+    use filament_checked::model::observation::Observation;
     let (meter, session, identity) = invocation;
     let clause = &projected.clause;
     let current = match clause.observation() {
@@ -1698,7 +1699,7 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
         world: &world,
         levels: binders
             .iter()
-            .map(|source| (source.binder().clone(), source.level()))
+            .map(|source| (source.binder().to_owned(), source.level()))
             .collect(),
     };
     let AdmittedSupply {
@@ -1815,19 +1816,19 @@ pub trait PackageOperations {
         &self,
         declaring: &filament_exact::EffectiveId,
         operation: &str,
-    ) -> Option<&fsl_semantics::model::domain_package::OperationEffect>;
+    ) -> Option<&filament_checked::model::domain_package::OperationEffect>;
 }
 
-impl PackageOperations for fsl_semantics::model::operation::OperationTable {
+impl PackageOperations for filament_checked::model::operation::OperationTable {
     fn declared_effect(
         &self,
         declaring: &filament_exact::EffectiveId,
         operation: &str,
-    ) -> Option<&fsl_semantics::model::domain_package::OperationEffect> {
+    ) -> Option<&filament_checked::model::domain_package::OperationEffect> {
         self.declared_by(declaring.clone())
             .iter()
             .find(|declared| declared.name() == operation)
-            .map(fsl_semantics::model::operation::OperationDeclaration::effect)
+            .map(filament_checked::model::operation::OperationDeclaration::effect)
     }
 }
 
@@ -1964,7 +1965,7 @@ pub(super) fn evaluate_state_clause_observed_using_allocation(
     limits: Option<super::ConsequentObservationLimits>,
     allocation: &mut dyn filament_exact::Reservation,
 ) -> Result<ClauseEvaluation, CallFailure> {
-    use fsl_semantics::model::clause_observation::Observation;
+    use filament_checked::model::observation::Observation;
     let clause = state_clause(package, name, observations)?;
     let world = package
         .world()
@@ -2161,7 +2162,7 @@ pub(crate) fn post_targets(
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
 ) -> Result<super::post_targets::PostTargets, CallFailure> {
-    use fsl_semantics::model::clause_observation::Observation;
+    use filament_checked::model::observation::Observation;
     let clause = state_clause(package, name, observations)?;
     let world = package
         .world()
@@ -2227,11 +2228,11 @@ impl ProjectedReward {
     /// the projection cannot read, or of a node that is no function.
     pub fn of(
         package: &BarePackage<'_>,
-        reward: &fsl_semantics::source::ReadReward,
+        reward: &filament_checked::model::probabilistic::CheckedReadReward,
     ) -> Result<Self, BareSelectionFailure> {
-        let projection = package.project_clause_function(&reward.function)?;
+        let projection = package.project_clause_function(&reward.function())?;
         let selected = projection.selected_function().ok_or_else(|| {
-            fsl_package::SlotSelectionFailure::MalformedNode(reward.function.clone())
+            fsl_package::SlotSelectionFailure::MalformedNode(reward.function().clone())
         })?;
         let (slots, value_type) = (selected.slots, selected.result_type.clone());
         Ok(Self {
@@ -2274,7 +2275,7 @@ impl super::clause_set::ClauseHost for BarePackage<'_> {
         &self,
         name: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
-    ) -> Result<fsl_semantics::model::clause_observation::Observation, CallFailure> {
+    ) -> Result<filament_checked::model::observation::Observation, CallFailure> {
         Ok(state_clause(self, name, observations)?.observation())
     }
 
@@ -2500,7 +2501,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     fn evaluate(
         &self,
-        _expression: &fsl_semantics::source::CheckedExpression,
+        _expression: &ExpressionRecord,
         _arguments: Vec<Value>,
         _objects: &ObjectEnvironment,
         _meter: &mut Meter,
@@ -2510,7 +2511,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     fn evaluate_with_session_limits(
         &self,
-        _expression: &fsl_semantics::source::CheckedExpression,
+        _expression: &ExpressionRecord,
         _arguments: Vec<Value>,
         _objects: &ObjectEnvironment,
         _session: filament_eval::SessionLimits,
@@ -3120,7 +3121,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         _clause: &QualifiedName,
         _observations: &fsl_semantics::model::observation::AdmittedObservations,
         _field: &str,
-        _written: &fsl_semantics::source::Written,
+        _written: &filament_checked::model::timed::CheckedClockWritten,
         _meter: &mut Meter,
     ) -> Result<Option<super::collection_write::WrittenCollection>, CallFailure> {
         Err(unmet(self, SOURCE_DECLARATION))
@@ -3168,8 +3169,8 @@ pub(crate) fn evaluate_model_relation_tuple(
     tuple: crate::simulation::model::ModelRelationTuple<'_>,
     meter: &mut Meter,
 ) -> Result<super::ModelRelationEvaluation, InternalFault> {
+    use filament_checked::model::observation::Observation;
     use fsl_package::AnalysisView;
-    use fsl_semantics::model::clause_observation::Observation;
     let fault = || InternalFault::new("S6a", "relation-package-form-projects");
     let declaration = package
         .package()
@@ -3396,13 +3397,13 @@ mod tests {
             .expect("actual declared owner identity");
         let keys = source.graph().protocol_node_keys("Owners").expect("keys");
         let binder = keys
-            .binders
+            .binders()
             .iter()
-            .find(|binder| binder.name == "c")
+            .find(|binder| binder.name() == "c")
             .expect("owner");
         let supply = ProtocolSupply {
             binders: vec![(
-                binder.node.clone(),
+                binder.node().clone(),
                 ProtocolSuppliedValue {
                     value: SuppliedValue::Value(Value::Reference(owner.clone())),
                     references: Vec::new(),
@@ -3442,7 +3443,7 @@ mod tests {
             )
             .expect("Bare");
         let slot = |index| ProtocolSlot {
-            node: keys.clause.clone().expect("root"),
+            node: keys.clause().cloned().expect("root"),
             member: "captures".to_owned(),
             index: Some(index),
         };
@@ -3539,11 +3540,11 @@ mod tests {
                 frame.push(Some(value));
                 roots.push(root);
                 let binder = keys
-                    .binders
+                    .binders()
                     .iter()
-                    .find(|binder| binder.name == *name)
+                    .find(|binder| binder.name() == *name)
                     .expect("actual protocol binder");
-                binder_slots.insert(index, binder.node.clone());
+                binder_slots.insert(index, binder.node().clone());
             }
             ProtocolFrame {
                 frame,
@@ -3678,16 +3679,16 @@ mod tests {
                 assert!(record.record.path.is_empty());
                 assert!(matches!(
                     record.locus,
-                    CallAdmissionLocus::Binder(ref actual) if actual == &binder.node
+                    CallAdmissionLocus::Binder(ref actual) if actual == binder.node()
                 ));
             }
             supplied.observation = if seeded { observation.as_ref() } else { None };
-            let capture = &protocol.obligations.captures[0];
-            let frame = frame_for(&capture.slot_names, &roots, None);
+            let capture = &protocol.obligations().captures()[0];
+            let frame = frame_for(&capture.slot_names(), &roots, None);
             let mut ordinary_meter = Meter::new(UNLIMITED);
             let ordinary = super::super::evaluate_protocol_slot(
                 &source,
-                &capture.initializer,
+                &capture.initializer(),
                 frame.frame.clone(),
                 &ObjectEnvironment::default(),
                 &mut ordinary_meter,
@@ -3700,7 +3701,7 @@ mod tests {
             );
             let source_result = super::super::evaluate_protocol_slot_diagnostic(
                 &source,
-                &capture.initializer,
+                &capture.initializer(),
                 frame,
                 &ObjectEnvironment::default(),
                 SessionLimits::default(),
@@ -3749,11 +3750,11 @@ mod tests {
                 "preserving native origins changes no ordinary work"
             );
             if let Some(cause) = &clock_refusal {
-                let capture = &protocol.obligations.captures[1];
+                let capture = &protocol.obligations().captures()[1];
                 let source_stop = super::super::evaluate_protocol_slot_diagnostic(
                     &source,
-                    &capture.initializer,
-                    frame_for(&capture.slot_names, &origins, Some(&value)),
+                    &capture.initializer(),
+                    frame_for(&capture.slot_names(), &origins, Some(&value)),
                     &ObjectEnvironment::default(),
                     SessionLimits::default(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -3801,7 +3802,7 @@ mod tests {
                     "the source evaluator retains its original checked occurrence"
                 );
                 let descriptor = ProtocolSlotDescriptor::new(
-                    keys.clause.clone().expect("root"),
+                    keys.clause().cloned().expect("root"),
                     "captures".to_owned(),
                     Some(1),
                 );
@@ -3818,15 +3819,15 @@ mod tests {
                 );
             }
         }
-        let capture = &protocol.obligations.captures[0];
+        let capture = &protocol.obligations().captures()[0];
         let session = SessionLimits {
             live_occurrences: 0,
             held: 0,
         };
         let source_stop = super::super::evaluate_protocol_slot_diagnostic(
             &source,
-            &capture.initializer,
-            frame_for(&capture.slot_names, &ReferenceOrigins::default(), None),
+            &capture.initializer(),
+            frame_for(&capture.slot_names(), &ReferenceOrigins::default(), None),
             &ObjectEnvironment::default(),
             session,
             filament_semantic_value::identity_limits::IdentityLimits::default(),

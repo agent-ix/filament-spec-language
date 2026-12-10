@@ -4,6 +4,7 @@
 //! emitted package.
 
 use fsl_package::EmitLimits;
+use fsl_semantics::check::capability_wire;
 use fsl_semantics::check::Edge;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -1004,11 +1005,11 @@ fn spine_checks_post_test_repeat_guard_reading_the_body_binder() {
         .graph()
         .protocol("Flow")
         .expect("the declared protocol checks");
-    let repeat = protocol.slots.repeats.first().expect("the checked repeat");
-    assert_eq!(protocol.slots.repeats.len(), 1);
-    assert!(repeat.post_test);
-    assert_eq!(repeat.max, Some(1));
-    assert!(repeat.decisions_read_body);
+    let repeat = protocol.slots().repeats().first().expect("the checked repeat");
+    assert_eq!(protocol.slots().repeats().len(), 1);
+    assert!(repeat.post_test());
+    assert_eq!(repeat.maximum(), Some(1));
+    assert!(repeat.decisions_read_body());
 }
 
 /// FR-048-AC-4 successor: repeat guards refuse a sibling-branch binder at
@@ -1705,7 +1706,7 @@ fn checked_unit_type_report_lists_its_checked_declarations() {
         .requirements()
         .iter()
         .any(|requirement| {
-            requirement.record().requirements().kind().to_wire() == "value-validity"
+            capability_wire(requirement.record().requirements().kind()) == "value-validity"
         }));
     let source_text = checked.source().text();
     let report_slice = |span: fsl_foundation::Span| {
@@ -1741,7 +1742,7 @@ fn checked_unit_type_report_lists_its_checked_declarations() {
         .requirements()
         .iter()
         .filter(|requirement| {
-            requirement.record().requirements().kind().to_wire() == "value-validity"
+            capability_wire(requirement.record().requirements().kind()) == "value-validity"
         })
         .any(|requirement| report_slice(requirement.span()) == "x + 1"));
     assert!(checked
@@ -4517,9 +4518,7 @@ fn an_internal_invariant_failure_is_a_fault() {
 #[test]
 fn a_rebound_model_node_leaves_the_front_end_as_an_internal_failure_with_no_package() {
     use filament_checked::key::DeclarationKey;
-    use fsl_semantics::check::{
-        CheckCause, CorrespondenceConflict, KeyFault, SemanticCheckRefusal,
-    };
+    use fsl_semantics::check::{CheckCause, CorrespondenceConflict, KeyFault, SemanticCheckRefusal};
     let node = filament_exact::NodeKey::new(
         "fixture",
         vec![filament_exact::PathSegment::Text("node".into())],
@@ -4797,9 +4796,7 @@ fn type_invariant_check_refusal(cause: fsl_semantics::check::CheckCause) -> Comp
 #[trace("TC-1050", "FR-366-AC-3")]
 #[test]
 fn a_limit_or_fault_inside_a_type_invariant_is_read_through_its_wrapper() {
-    use fsl_semantics::check::{
-        CheckCause, CheckingLimitKind, CheckingStage, KeyFault, StageLimitCause,
-    };
+    use fsl_semantics::check::{CheckCause, CheckingLimitKind, CheckingStage, KeyFault, StageLimitCause};
     let limit =
         type_invariant_check_refusal(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
             stage: CheckingStage::Typing,

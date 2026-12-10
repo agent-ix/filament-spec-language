@@ -16,18 +16,18 @@
 //! [`OperationContractClause`]: crate::model::domain_package::OperationContractClause
 //! [`SelectedModel::operation_clauses`]: crate::model::intake::SelectedModel::operation_clauses
 
+use filament_checked::model::operation::ClauseOperation;
 use filament_exact::EffectiveId;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin, OperationClauseKind,
 };
 use filament_semantic_value::temporal::StateClauseKind;
 
-use super::observation::Observations;
 use super::refusal::SemanticCheckRefusal;
-use super::state_clause::{ClauseOperation, ClauseView, TypedStateClause};
-use super::StatePredicate;
+use super::state_clause::{ClauseView, TypedStateClause};
 use crate::model::domain_package::ParsedOperationClause;
 use crate::model::refusal::{MemberPath, MemberRoot};
+use filament_checked::model::operation_clause::CheckedOperationClause;
 
 /// A [`ParsedOperationClause`] with its operation resolved by the assembler.
 #[derive(Clone, Debug)]
@@ -81,187 +81,72 @@ impl OperationClauseDeclaration {
     }
 }
 
-/// One model operation contract that type checking retained for evaluation by
-/// an operation run (FR-702). It keeps the authored operation-clause
-/// identity beside the checked body; unlike a unit state clause it is not a
-/// declaration in the emitted checked package.
-pub struct CheckedOperationClause {
-    operation: filament_checked::key::DeclarationKey,
-    declaring: EffectiveId,
-    operation_name: String,
-    kind: OperationClauseKind,
-    position: usize,
-    artifact: Option<String>,
-    span: Option<fsl_foundation::source::LocatedSpan>,
-    origin: Origin,
-    member: MemberPath,
-    parameters: Vec<(String, filament_exact::ValueType)>,
-    body: super::ir::CheckedBody,
-    observations: Observations,
-    slots: usize,
-    has_result: bool,
+/// The sidecar key of a kept operation clause.
+pub(crate) fn operation_clause_key(
+    clause: &CheckedOperationClause,
+) -> super::source_facts::OperationClauseKey {
+    (
+        clause.operation().clone(),
+        clause.kind() == OperationClauseKind::Requires,
+        clause.position(),
+    )
 }
 
-filament_semantic_value::debug_with_struct!(CheckedOperationClause, "CheckedOperationClause" { operation: plain, declaring: plain, operation_name: plain, kind: plain, position: plain, artifact: plain, span: plain, origin: plain, member: plain, parameters: plain, body: plain, observations: plain, slots: plain, has_result: plain });
-
-impl CheckedOperationClause {
-    pub(crate) fn new(declaration: &OperationClauseDeclaration, typed: TypedStateClause) -> Self {
-        let TypedStateClause {
-            parameters,
-            body,
-            observations,
-            slots,
-            has_result,
-            ..
-        } = typed;
-        Self {
-            operation: declaration.clause.operation.clone(),
-            declaring: declaration.operation.declaring.clone(),
-            operation_name: declaration.operation.declaration.name().to_owned(),
-            kind: declaration.clause.kind,
-            position: declaration.clause.position,
+/// Build the provider clause of a kept operation contract (FR-702) and record
+/// its FSL facts. A kept clause is not a declaration in the emitted checked
+/// package.
+pub(crate) fn checked_operation_clause(
+    declaration: &OperationClauseDeclaration,
+    typed: TypedStateClause,
+    facts: &super::source_facts::SourceFactsCell,
+) -> CheckedOperationClause {
+    let TypedStateClause {
+        parameters,
+        body,
+        observations,
+        slots,
+        has_result,
+        ..
+    } = typed;
+    let clause = filament_checked::construct::checked_operation_clause(
+        declaration.clause.operation.clone(),
+        declaration.operation.declaring().clone(),
+        declaration.operation.declaration().name().to_owned(),
+        declaration.clause.kind,
+        declaration.clause.position,
+        parameters,
+        body,
+        observations,
+        slots,
+        has_result,
+    );
+    facts.set_operation_clause_facts(
+        operation_clause_key(&clause),
+        super::source_facts::OperationClauseFacts {
             artifact: declaration.clause.artifact.clone(),
             span: declaration.clause.span,
-            origin: declaration.origin(),
-            member: MemberPath::new(MemberRoot::Operation)
-                .name(match declaration.clause.kind {
-                    OperationClauseKind::Requires => "pre",
-                    OperationClauseKind::Ensures => "post",
-                })
-                .index(declaration.clause.position),
-            parameters,
-            body,
-            observations,
-            slots,
-            has_result,
-        }
-    }
+        },
+    );
+    clause
+}
 
-    /// The domain operation's declaration key.
-    pub fn operation(&self) -> &filament_checked::key::DeclarationKey {
-        &self.operation
-    }
-
-    /// The type that declares the operation.
-    pub fn declaring(&self) -> &EffectiveId {
-        &self.declaring
-    }
-
-    /// The operation's declared name.
-    pub fn operation_name(&self) -> &str {
-        &self.operation_name
-    }
-
-    /// Whether this is a `requires` or `ensures` clause.
-    pub fn kind(&self) -> OperationClauseKind {
-        self.kind
-    }
-
-    /// The clause's zero-based position in its operation's list.
-    pub fn position(&self) -> usize {
-        self.position
-    }
-
-    /// The source artifact identity of the kept clause, when supplied.
-    pub fn artifact(&self) -> Option<&str> {
-        self.artifact.as_deref()
-    }
-
-    /// The kept clause's source span, when supplied.
-    pub fn span(&self) -> Option<fsl_foundation::source::LocatedSpan> {
-        self.span
-    }
-
-    /// The FR-103 model-operation-clause origin used for evaluation reporting.
-    pub fn origin(&self) -> &Origin {
-        &self.origin
-    }
-
-    /// The authored operation member, such as `Operation.pre[0]`.
-    pub fn member(&self) -> &MemberPath {
-        &self.member
-    }
-
-    /// `self`, then `result` when bound, then the operation parameters.
-    pub fn parameters(&self) -> &[(String, filament_exact::ValueType)] {
-        &self.parameters
-    }
-
-    /// Whether slot 1 binds the operation result.
-    pub fn binds_result(&self) -> bool {
-        self.has_result
-    }
-
-    /// Every model read's observation, by expression location.
-    pub fn reads(
-        &self,
-    ) -> impl Iterator<
-        Item = (
-            &filament_semantic_value::location::ExpressionLocation,
-            crate::model::clause_observation::Observation,
-        ),
-    > {
-        self.observations.iter()
-    }
-
-    /// The original checked operation's read authority. A native diagnostic
-    /// invocation borrows this table instead of constructing another evaluator
-    /// view or copying expression locations. Lookup policy stays with its caller.
-    pub fn read_observations(
-        &self,
-    ) -> &std::collections::BTreeMap<
-        filament_semantic_value::location::ExpressionLocation,
-        crate::model::clause_observation::Observation,
-    > {
-        self.observations.as_map()
-    }
-
-    /// Project the evaluator data while leaving this clause's authored
-    /// origin, member path, and source location on the FSL record.
-    pub fn evaluator_view(
-        &self,
-    ) -> filament_checked::model::operation_clause::CheckedOperationClause {
-        use filament_checked::construct;
-        use filament_checked::model::observation::Observation as EvaluatorObservation;
-
-        let observations = self
-            .reads()
-            .map(|(location, observation)| {
-                let observation = match observation {
-                    crate::model::clause_observation::Observation::Current => {
-                        EvaluatorObservation::Current
-                    }
-                    crate::model::clause_observation::Observation::Pre => EvaluatorObservation::Pre,
-                    crate::model::clause_observation::Observation::Post => {
-                        EvaluatorObservation::Post
-                    }
-                };
-                (location.clone(), observation)
-            })
-            .collect();
-        construct::checked_operation_clause(
-            self.operation.clone(),
-            self.declaring.clone(),
-            self.operation_name.clone(),
-            self.kind,
-            self.position,
-            self.parameters.clone(),
-            self.body.evaluator_view().clone(),
-            construct::observations(observations),
-            self.slots,
-            self.has_result,
-        )
+/// The FR-103 model-operation-clause origin used for evaluation reporting.
+pub fn operation_clause_origin(clause: &CheckedOperationClause) -> Origin {
+    Origin::ModelOperationClause {
+        operation: clause.operation().node.clone(),
+        kind: clause.kind(),
+        position: clause.position(),
     }
 }
 
-impl StatePredicate for CheckedOperationClause {
-    fn body(&self) -> Option<super::CheckedNode<'_>> {
-        Some(self.body.root())
-    }
-
-    fn slots(&self) -> usize {
-        self.slots
-    }
+/// The authored operation member, such as `Operation.pre[0]`.
+pub fn operation_clause_member(clause: &CheckedOperationClause) -> MemberPath {
+    MemberPath::new(MemberRoot::Operation)
+        .name(match clause.kind() {
+            OperationClauseKind::Requires => "pre",
+            OperationClauseKind::Ensures => "post",
+        })
+        .index(clause.position())
 }
 
 impl SemanticCheckRefusal {

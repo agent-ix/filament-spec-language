@@ -7,6 +7,7 @@
 //! step records. It builds no transition system of its own; the one
 //! `fsl-eval` protocol system steps the trace.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use crate::analyze::NoLetters;
 use filament_exact::{Identifier, ScalarLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -29,14 +30,15 @@ use fsl_replay::{
     ModelTraceSubject, ProtocolTraceEnd, ProtocolTraceSubject, QualifiedName, ReplayTargetMembers,
     RequestTargetWire, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{CheckedProtocol, TemporalClauseNode};
+use filament_checked::model::protocol::CheckedProtocol;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
+use filament_checked::model::capability::Capability;
+use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::RequestIndex;
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, DeclarationFamily};
 
 use fsl_replay::shared_wire::{protocol_send_record_wire, protocol_transition_wire};
 
@@ -381,18 +383,18 @@ struct Formula<'c, 'a> {
 /// One required clause from the selected intake, evaluated by the shared
 /// temporal engine with that intake's admitted expression letters.
 enum RequiredClause<'a> {
-    Source(&'a TemporalClauseNode),
+    Source(&'a CheckedTemporalClauseNode),
     Package {
-        clause: Box<fsl_semantics::check::CheckedTemporalClause>,
+        clause: Box<filament_checked::model::temporal::CheckedTemporalClause>,
         occurrence: OccurrenceKey,
     },
 }
 
 impl RequiredClause<'_> {
-    fn clause(&self) -> filament_checked::model::temporal::CheckedTemporalClause {
+    fn clause(&self) -> &filament_checked::model::temporal::CheckedTemporalClause {
         match self {
-            Self::Source(node) => node.clause().evaluator_view(),
-            Self::Package { clause, .. } => clause.evaluator_view(),
+            Self::Source(node) => node.clause(),
+            Self::Package { clause, .. } => clause,
         }
     }
 }
@@ -721,24 +723,24 @@ impl<'a> ReplaySubject<'a, '_> {
             .then(|| selected.iter().next().cloned())
             .flatten();
         self.protocol
-            .roles
+            .roles()
             .iter()
-            .filter(|role| !role.replicated && role.context.is_some())
+            .filter(|role| !role.replicated() && role.context().is_some())
             .filter_map(|role| {
                 let named = role
-                    .model_selection
+                    .model_selection()
                     .as_ref()
                     .and_then(|name| self.package.graph().model_package_identity(name))
                     .filter(|package| selected.contains(*package))
                     .map(str::to_owned);
                 let contextual = role
-                    .context
+                    .context()
                     .as_ref()
                     .map(|context| context.original().package())
                     .filter(|package| selected.contains(*package))
                     .map(str::to_owned);
                 Some(RoleBinding {
-                    role: role.name.clone(),
+                    role: role.name().to_owned(),
                     model: named.or(contextual).or_else(|| sole.clone())?,
                 })
             })
@@ -761,7 +763,7 @@ impl<'a> ReplaySubject<'a, '_> {
                 simulation: self.simulation(),
                 proof_bounds: Vec::new(),
             },
-            protocol: self.protocol.name.clone(),
+            protocol: self.protocol.name().to_owned(),
             over,
             roles: self.roles(),
             // No capacity binding: a symbolic capacity returned above.
@@ -774,33 +776,34 @@ impl<'a> ReplaySubject<'a, '_> {
     pub(crate) fn instances(&self) -> Result<Vec<ModelInstance>, ReplayFault> {
         let input = self
             .protocol
-            .slots
-            .binders
+            .slots()
+            .scopes()
+            .binders()
             .first()
-            .filter(|binder| binder.node.is_none())
+            .filter(|binder| binder.node().is_none())
             .ok_or(ReplayFault::Broken)?;
         let model = ModelSystem::new(self.simulation())
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
         // FR-125 "Instancing": an empty claim lists no instance, which the
         // replay reports as no initial state.
         model
-            .claim_bindings(&input.value_type)
+            .claim_bindings(input.value_type())
             .map(fsl_eval::simulation::model::ClaimBindings::into_instances)
             .map_err(ReplayFault::instancing)
     }
 
     /// FR-941: the required temporal clauses in the admitted set's structural-key order.
     #[implements("FR-941-AC-7", "FR-850-AC-17")]
-    pub(crate) fn required(&self) -> Result<Vec<&'a TemporalClauseNode>, ReplayFault> {
+    pub(crate) fn required(&self) -> Result<Vec<&'a CheckedTemporalClauseNode>, ReplayFault> {
         let mut required = self
             .protocol
-            .requirements
+            .requirements()
             .iter()
             .map(|requirement| {
                 self.package
                     .graph()
                     .temporal_clauses()
-                    .get(requirement.temporal)
+                    .get(requirement.temporal())
                     .ok_or(ReplayFault::Broken)
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -1032,7 +1035,7 @@ impl Run<'_, '_> {
         &self,
         over: ModelInstance,
         counterexample: TemporalCounterexample<ProtocolTransition>,
-        clause: Option<&TemporalClauseNode>,
+        clause: Option<&CheckedTemporalClauseNode>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
         cancel: &filament_exact::Cancel,
     ) -> Result<RefutedClaim, RefutationRefusal> {
@@ -1050,7 +1053,7 @@ impl Run<'_, '_> {
                 expansion: self.limits.expansion,
                 stutter_closure: false,
             },
-            protocol: self.protocol.name.clone(),
+            protocol: self.protocol.name().to_owned(),
             over: over.clone(),
             roles: subject.roles.clone(),
             capacities: Vec::new(),
@@ -1095,8 +1098,8 @@ impl Run<'_, '_> {
                 ReplayShape {
                     target: RequestTargetWire::state_clause(name.clone()),
                     members: ReplayTargetMembers::state_clause(name),
-                    node: node.identity(),
-                    occurrence: OccurrenceKey::new(node.identity(), node.claim().clone()),
+                    node: node.identity().clone(),
+                    occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
                     transcript: TRANSCRIPT,
                 }
             }
@@ -1158,9 +1161,9 @@ impl Run<'_, '_> {
         let record = record.map_err(RefutationRefusal::Settlement)?;
         let on_each = self.protocol_activates_on_each();
         let wire = record.counterexample.as_ref().and_then(|_| {
-            over_reference(self.subject.simulation(), &self.protocol.name, &over).map(|over| {
+            over_reference(self.subject.simulation(), &self.protocol.name(), &over).map(|over| {
                 ProtocolWire {
-                    protocol: self.protocol.name.clone(),
+                    protocol: self.protocol.name().to_owned(),
                     over,
                     roles,
                     capacities: Vec::new(),
@@ -1296,7 +1299,7 @@ pub(crate) fn finite_replay_item<'a>(
     let source_observation = analysis.source_observation.clone();
     let input = input.clone();
     let diagnostics =
-        trace.is_ok() && crate::analyze::diagnostics::requires_grant(&input, &protocol.name, &[]);
+        trace.is_ok() && crate::analyze::diagnostics::requires_grant(&input, &protocol.name(), &[]);
     AnalyzeItem::new_with_output_admission(
         index,
         Capability::FiniteReplay,

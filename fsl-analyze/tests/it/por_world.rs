@@ -16,6 +16,7 @@
 //! atom's formula one way and its closure another disagrees with itself, not
 //! with the engine.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,7 +39,7 @@ use fsl_replay::{
     TemporalCounterexample,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
+use fsl_semantics::check::{PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -462,7 +463,7 @@ impl Fixture {
     /// atoms in the order the clause's automaton numbers them.
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
         let clause = &self.clauses[index];
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let nodes = translate(
             &evaluator_clause,
             1 << 20,
@@ -478,11 +479,10 @@ impl Fixture {
             .iter()
             .map(|atom| {
                 let (condition, _) = node
-                    .condition(fsl_semantics::check::FormulaNodeId::from_arena_index(
-                        atom.index(),
-                    ))
+                    .conditions()
+                    .get(&atom.index())
                     .expect("a `holds` atom");
-                system.atom_reads(clause.over(), condition)
+                system.atom_reads(clause.over(), condition.root())
             })
             .collect();
         (

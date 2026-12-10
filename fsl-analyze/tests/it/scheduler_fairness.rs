@@ -9,6 +9,7 @@
 //! of `k.flag = 1` and the TP-1 claim `k.v <= 1` in place of `k.flag <= 1`.
 //! Its branches, channel premises and nodes are FR-212's.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use crate::fill::CellStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_semantic_value::checking::CheckMode;
@@ -39,11 +40,11 @@ use fsl_replay::{
     ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolTraceSubject, ReplayLimits,
     ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
-use fsl_semantics::check::CheckedTemporalClause;
+
 use fsl_semantics::check::{
-    CheckCause, CheckedProtocolTarget, PackageDeclarations, ProtocolAnchorCause,
-    SemanticCheckRefusal, TemporalCause,
+    CheckCause, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal, TemporalCause,
 };
+use filament_checked::model::protocol::CheckedProtocolTarget;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::DocumentRef;
@@ -199,7 +200,7 @@ impl Chatter {
 
     /// The clause's fairness set over the subject (FR-212).
     fn fairness(&self) -> Vec<ProtocolFairness> {
-        let evaluator_clause = self.clause().evaluator_view();
+        let evaluator_clause = self.clause();
         let targets: Vec<_> = evaluator_clause.protocol_fairness().to_vec();
         sc_system(&self.subject())
             .fairness_set_with_targets(self.clause().fairness(), &targets)
@@ -308,7 +309,7 @@ impl Chatter {
 /// Read one authored fairness list through the strict emitted-package form.
 fn package_clause_fairness(
     chatter: &Chatter,
-) -> Vec<fsl_semantics::check::CheckedProtocolFairness> {
+) -> Vec<filament_checked::model::protocol::CheckedProtocolFairness> {
     use fsl_package::{AnalysisView, BarePackage, BareSupply, V2ReadLimits};
 
     let selections = tcb_01_event_position_selection(&chatter.checked);
@@ -469,13 +470,13 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
         .checked
         .graph()
         .protocol_node_keys("Chatter")
-        .and_then(|keys| keys.clause.clone())
+        .and_then(|keys| keys.clause().clone())
         .expect("emitted protocol clause");
     let fair_package = fair
         .checked
         .graph()
         .protocol_node_keys("Chatter")
-        .and_then(|keys| keys.clause.clone())
+        .and_then(|keys| keys.clause().clone())
         .expect("emitted protocol clause");
     assert_ne!(
         adversarial_package, fair_package,
@@ -486,10 +487,10 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
     assert_ne!(adversarial_node.identity(), fair_node.identity());
     assert_ne!(
         OccurrenceKey::new(
-            adversarial_node.identity(),
+            adversarial_node.identity().clone(),
             adversarial_node.claim().clone()
         ),
-        OccurrenceKey::new(fair_node.identity(), fair_node.claim().clone()),
+        OccurrenceKey::new(fair_node.identity().clone(), fair_node.claim().clone()),
         "distinct obligation identities from different clause occurrences"
     );
     assert!(adversarial.fairness().is_empty());
@@ -748,17 +749,17 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
         .protocol("Chatter")
         .expect("protocol");
     let parallel = protocol
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .find(|control| control.name == "Both")
+        .find(|control| control.name() == "Both")
         .expect("Both");
-    let fairness: Vec<_> = branch.clause().protocol_fairness().collect();
+    let fairness = branch.clause().protocol_fairness();
     assert_eq!(fairness.len(), 1);
     assert_eq!(
-        fairness[0].0.target,
-        CheckedProtocolTarget::Branch {
-            parallel: parallel.node,
+        fairness[0].target(),
+        &CheckedProtocolTarget::Branch {
+            parallel: parallel.node(),
             branch: "s".to_owned(),
         }
     );
@@ -767,8 +768,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
         branch
             .clause()
             .protocol_fairness()
-            .map(|(fairness, _)| fairness.clone())
-            .collect::<Vec<_>>(),
+            .to_vec(),
         "strict package read retains branch target identity"
     );
     assert!(branch.fairness().iter().any(|member| matches!(
@@ -794,28 +794,26 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
         .protocol("Chatter")
         .expect("protocol");
     let done = protocol
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .find(|control| control.name == "Done")
+        .find(|control| control.name() == "Done")
         .expect("Done");
     assert_eq!(
         attempt
             .clause()
             .protocol_fairness()
-            .next()
+            .first()
             .expect("target")
-            .0
-            .target,
-        CheckedProtocolTarget::AttemptNode { node: done.node }
+            .target(),
+        &CheckedProtocolTarget::AttemptNode { node: done.node() }
     );
     assert_eq!(
         package_clause_fairness(&attempt),
         attempt
             .clause()
             .protocol_fairness()
-            .map(|(fairness, _)| fairness.clone())
-            .collect::<Vec<_>>(),
+            .to_vec(),
         "strict package read retains attempt target identity"
     );
     assert!(attempt.fairness().iter().any(|member| matches!(
@@ -842,8 +840,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
         ordered
             .clause()
             .protocol_fairness()
-            .map(|(fairness, _)| fairness.clone())
-            .collect::<Vec<_>>(),
+            .to_vec(),
         "package reader preserves first-occurrence order across target classes"
     );
     let missing = check_refusal(&with_constraint("", "fair weak Missing;"));
@@ -989,25 +986,36 @@ fn a_compensation_uses_its_finite_temporal_profile() {
     let pay_subject = subject(&checked, &documents, initial.clone(), "Pay", "c");
     let system = sc_system(&pay_subject);
     let mut selections = tcb_01_event_position_selection(&checked);
-    selections.extend(checked.graph().protocols().iter().flat_map(|protocol| {
-        protocol
-            .obligations
-            .compensations
+    let source = checked.graph().source();
+    selections.extend(
+        checked
+            .graph()
+            .protocols()
             .iter()
-            .filter(|template| {
-                template.temporal_profile
-                    == Some(fsl_semantics::check::TemporalProfile::EventPositionFalseExtension)
-            })
-            .map(|template| {
-                TemporalClockSelection::new(
-                    checked.graph().source().clone(),
-                    template.span,
-                    ClockConfiguration::EventPosition {
-                        sequence_authority: "compensation-events".into(),
-                    },
-                )
-            })
-    }));
+            .zip(checked.graph().protocol_facts())
+            .flat_map(|(protocol, facts)| {
+                protocol
+                    .obligations()
+                    .compensations()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, template)| {
+                        template.temporal_profile()
+                            == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
+                    })
+                    .map(move |(index, _)| {
+                        TemporalClockSelection::new(
+                            source.clone(),
+                            facts
+                                .compensation_span(index)
+                                .expect("the checker keeps the span of each template"),
+                            ClockConfiguration::EventPosition {
+                                sequence_authority: "compensation-events".into(),
+                            },
+                        )
+                    })
+            }),
+    );
     let emission = fsl_package::emit(
         &checked,
         &fsl_package::EmitRequest {
@@ -1150,8 +1158,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
         let source_clause = checked.graph().temporal_clauses()[0].clause();
         let expected: Vec<_> = source_clause
             .protocol_fairness()
-            .map(|(fairness, _)| fairness.clone())
-            .collect();
+            .to_vec();
         let actual: Vec<_> = package_form
             .protocol_fairness
             .iter()
@@ -1160,7 +1167,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
         assert_eq!(actual, expected, "{name}: typed source/package targets");
         let runtime_checked = package_with(&compensation_fairness_profiles(), &protocol_body);
         let documents = crate::fill::documents();
-        let evaluator = source_clause.evaluator_view();
+        let evaluator = source_clause;
         crate::package_protocol_forms::with_routes(
             &runtime_checked,
             || subject(&runtime_checked, &documents, Vec::new(), "Pay", "c"),
@@ -1301,7 +1308,7 @@ pub(crate) fn chatter_without_clause_and_its_authored_target() -> (
     );
     let target = with_target
         .clause()
-        .evaluator_view()
+        
         .protocol_fairness()
         .first()
         .expect("the clause carries one protocol target")
@@ -1327,7 +1334,7 @@ fn component_checker_accepts_proof_under(fairness: &str) {
             );
         let chatter = Chatter::with_body("package", body, 0, &IS_ONE);
         assert_eq!(
-            chatter.clause().protocol_fairness().count(),
+            chatter.clause().protocol_fairness().len(),
             1,
             "{fairness}"
         );
@@ -1415,8 +1422,7 @@ fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
         chatter
             .clause()
             .protocol_fairness()
-            .map(|(fairness, _)| fairness.clone())
-            .collect::<Vec<_>>(),
+            .to_vec(),
         "strict package read retains the root target identity"
     );
     let selections = tcb_01_event_position_selection(&chatter.checked);
@@ -1498,7 +1504,7 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
             "d",
         );
     let chatter = Chatter::with_body("package", body, 0, &IS_ONE);
-    assert_eq!(chatter.clause().protocol_fairness().count(), 1);
+    assert_eq!(chatter.clause().protocol_fairness().len(), 1);
     let selections = tcb_01_event_position_selection(&chatter.checked);
     let emitted = fsl_package::emit(
         &chatter.checked,
@@ -1582,12 +1588,12 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
         } => certificate,
         other => panic!("the fair eventually claim produces a closure proof: {other:?}"),
     };
-    let evaluator_clause = chatter.clause().evaluator_view();
+    let evaluator_clause = chatter.clause();
     let claim = fsl_replay::ClauseIdentity::of_admitted(&bare, &evaluator_clause)
         .expect("the package declares the authored temporal clause")
         .occurrence()
         .clone();
-    let (_, package_evaluator) = input
+    let (package_evaluator, _) = input
         .temporal_clause_with_source(&claim, u64::MAX)
         .unwrap_or_else(|refusal| {
             panic!("the package input resolves its emitted claim occurrence: {refusal:?}")
@@ -1656,7 +1662,7 @@ fn clause_constraints_include_the_authored_protocol_target() {
             }
         }
     }
-    let evaluator = chatter.clause().evaluator_view();
+    let evaluator = chatter.clause();
     let targets = evaluator.protocol_fairness().to_vec();
     assert_eq!(targets.len(), 1);
     let numbering = |transition: &ProtocolTransition| {

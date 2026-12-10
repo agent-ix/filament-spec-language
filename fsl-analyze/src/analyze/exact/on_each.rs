@@ -14,12 +14,14 @@
 //! relation and predicate reader, and the S-12 schedule spelling, never a
 //! derivation.
 
+use filament_checked::model::state_graph::StatePredicate;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 use std::num::NonZeroUsize;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use filament_canonical::{Encode, Reservation, ReservationDenied, Sink, Writer};
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, ObjectReference, Rational, RationalArithmetic, WorkScope};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
@@ -36,10 +38,13 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityProductKey, ProbabilityWitnessPath,
     ProbabilityWitnessStep, ProductAction,
 };
-use fsl_semantics::check::{
-    ActivationGuard, Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm,
-    ReachTarget, StatePredicate, TemporalProfile, Workload,
-};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ClaimActivation;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
+use filament_checked::model::task::Workload;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -148,7 +153,7 @@ impl Spent {
 /// The admitted `on-each-reachability/v1` subject (FR-875 "Profile
 /// boundary").
 struct Subject<'a> {
-    guard: Option<ActivationGuard<'a>>,
+    guard: Option<&'a CheckedPredicate>,
     target: &'a CheckedPredicate,
     bound: &'a Bound,
     workload: &'a Workload,
@@ -156,30 +161,32 @@ struct Subject<'a> {
 
 fn admit<'a>(
     system: &ModelSystem<'a>,
-    claim: &'a CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'a>,
 ) -> Result<Subject<'a>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
+    let claim_ref = claim;
+    let claim = claim.claim();
     let ProbForm::Reach {
         bound,
         target: ReachTarget::Eventually(target),
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    if !claim.fairness.is_empty()
-        || TemporalProfile::from_identity(claim.profile.identity())
+    if !claim.fairness().is_empty()
+        || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             != Some(TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject),
+            TimedSystem::for_subject(system, &claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let workload = super::claim_subject::claim_workload(system, claim)?
+    let workload = super::claim_subject::claim_workload(system, claim_ref)?
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     Ok(Subject {
-        guard: claim.activation.guard(),
+        guard: claim.activation().guard(),
         target,
         bound,
         workload,
@@ -199,14 +206,14 @@ impl Instances {
     /// Read the populations only; the claim's profile is not consulted.
     fn of(
         system: &ModelSystem<'_>,
-        claim: &CheckedProbabilisticClaim,
+        claim: fsl_replay::ClaimRef<'_>,
     ) -> Result<Self, ProbabilityDocumentError> {
-        let ClaimActivation::Each { value_type, .. } = &claim.activation else {
+        let Some(value_type) = claim.activation().value_type() else {
             return Err(ProbabilityDocumentError::Unsupported);
         };
-        let overs = match &claim.over {
+        let overs = match &claim.over() {
             None => vec![None],
-            Some(over) => references(system, &over.value_type)?
+            Some(over) => references(system, over.1)?
                 .into_iter()
                 .map(Some)
                 .collect(),
@@ -340,7 +347,7 @@ fn walk(
         super::keys::on_each_state_key(over, instance, active, &model, io, cancel)
     };
     let activates = |state: &ModelSimState| match &subject.guard {
-        Some(guard) => holds(system, state, guard, over, instance, cancel),
+        Some(guard) => holds(system, state, *guard, over, instance, cancel),
         None => Ok(true),
     };
     let first = activates(start)?;
@@ -656,7 +663,7 @@ fn values(rows: &Rows) -> Vec<ExactProbabilityValue> {
 #[allow(clippy::too_many_arguments)]
 pub fn on_each_outcome(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     max_paths: u64,

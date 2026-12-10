@@ -60,8 +60,24 @@ fn non_interference() -> String {
     )
 }
 
+/// A checked hyper clause and the facts the checker keeps beside it.
+type HyperCheck = (
+    filament_checked::model::hyper::CheckedHyperClause,
+    fsl_semantics::source::HyperClauseFacts,
+);
+
+/// Every checked hyper clause of `graph` with its facts, index-aligned.
+fn hyper_checks(graph: &fsl_semantics::CheckedGraph) -> Vec<HyperCheck> {
+    graph
+        .hyper_clauses()
+        .iter()
+        .cloned()
+        .zip(graph.hyper_clause_facts().iter().cloned())
+        .collect()
+}
+
 struct Compiled {
-    graph_clauses: Vec<fsl_semantics::check::CheckedHyperClause>,
+    graph_clauses: Vec<HyperCheck>,
     emission: Emission,
     wire: Value,
 }
@@ -79,7 +95,7 @@ fn compile_as(unit: &str, source_identity: &str) -> Compiled {
         CheckingLimits::default(),
     )
     .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    let graph_clauses = graph.hyper_clauses().to_vec();
+    let graph_clauses = hyper_checks(&graph);
     let package =
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let emission = emit_checked(&package).expect("the package emits");
@@ -101,23 +117,25 @@ fn compile_as_with_event_clock(unit: &str, source_identity: &str) -> Compiled {
         CheckingLimits::default(),
     )
     .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    let graph_clauses = graph.hyper_clauses().to_vec();
+    let graph_clauses = hyper_checks(&graph);
     let selections = graph
         .hyper_clauses()
         .iter()
-        .filter(|clause| {
-            clause.profile() == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+        .zip(graph.hyper_clause_facts())
+        .filter(|(clause, _)| {
+            clause.profile()
+                == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
-        .flat_map(|clause| {
+        .flat_map(|(clause, facts)| {
             clause.quantifiers().iter().map(|quantifier| {
                 let mut selection = crate::emit::TemporalClockSelection::new(
                     graph.source().clone(),
-                    clause.span(),
+                    facts.span(),
                     filament_contract_model::ClockConfiguration::EventPosition {
                         sequence_authority: "test-hyper-events".into(),
                     },
                 );
-                selection.trace = Some(quantifier.variable.as_str().into());
+                selection.trace = Some(quantifier.variable().into());
                 selection
             })
         })
@@ -376,10 +394,10 @@ fn slots(wire: &Value) -> BTreeMap<String, &Value> {
 #[test]
 fn a_hyper_clause_has_one_name_row_on_its_hyperproperty_node() {
     let compiled = compile(&unit(INFINITE, &non_interference()));
-    let [clause] = compiled.graph_clauses.as_slice() else {
+    let [(clause, _)] = compiled.graph_clauses.as_slice() else {
         panic!("one hyper clause");
     };
-    let occurrence = clause.assembled_occurrence().expect("assembled");
+    let occurrence = clause.occurrence().expect("assembled");
     let hyper = hyper_node(&compiled.wire);
     let wrapper = target(binding(&hyper["body"], "body")).clone();
     assert_ne!(wrapper, hyper["node_id"]);
@@ -756,11 +774,11 @@ fn the_occurrence_round_trips_and_the_wrapper_is_no_clause_root() {
     let admitted = admit(&compiled);
     let roots = hyper_roots(&admitted).expect("the roots read");
     assert_eq!(roots.len(), 1);
-    let [clause] = &compiled.graph_clauses[..] else {
+    let [(clause, _)] = &compiled.graph_clauses[..] else {
         panic!("one clause");
     };
-    assert_eq!(clause.assembled_occurrence(), Some(roots[0].occurrence()));
-    let occurrence = clause.assembled_occurrence().expect("an assembled clause");
+    assert_eq!(clause.occurrence(), Some(roots[0].occurrence()));
+    let occurrence = clause.occurrence().expect("an assembled clause");
     let resolved = resolve_hyper_root(&admitted, occurrence).expect("resolves");
     assert_eq!(&resolved, &roots[0]);
 
@@ -881,7 +899,7 @@ fn packages_of(documents: &[Vec<u8>]) -> fsl_semantics::model::intake::ModelPack
 /// A built world: the checked clauses, the emission, the wire and the
 /// documents it was admitted against.
 struct Built {
-    clauses: Vec<fsl_semantics::check::CheckedHyperClause>,
+    clauses: Vec<HyperCheck>,
     emission: Emission,
     wire: Value,
     documents: Vec<Vec<u8>>,
@@ -902,12 +920,12 @@ fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
         .iter()
         .filter(|temporal| {
             temporal.clause().profile()
-                == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+                == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
         .map(|temporal| {
             crate::emit::TemporalClockSelection::new(
                 graph.source().clone(),
-                temporal.clause().span(),
+                crate::emit::tests::temporal_span(&graph, temporal),
                 filament_contract_model::ClockConfiguration::EventPosition {
                     sequence_authority: "test-hyper-events".into(),
                 },
@@ -918,25 +936,26 @@ fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
         graph
             .hyper_clauses()
             .iter()
-            .filter(|hyper| {
+            .zip(graph.hyper_clause_facts())
+            .filter(|(hyper, _)| {
                 hyper.profile()
-                    == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+                    == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
             })
-            .flat_map(|hyper| {
+            .flat_map(|(hyper, facts)| {
                 hyper.quantifiers().iter().map(|quantifier| {
                     let mut selection = crate::emit::TemporalClockSelection::new(
                         graph.source().clone(),
-                        hyper.span(),
+                        facts.span(),
                         filament_contract_model::ClockConfiguration::EventPosition {
                             sequence_authority: "test-hyper-events".into(),
                         },
                     );
-                    selection.trace = Some(quantifier.variable.as_str().into());
+                    selection.trace = Some(quantifier.variable().into());
                     selection
                 })
             }),
     );
-    let clauses = graph.hyper_clauses().to_vec();
+    let clauses = hyper_checks(&graph);
     let types = graph.scope().types().clone();
     let emission = super::temporal_clause::emit_selected(
         &CheckedPackage::link_prepared(graph, owner).expect("the original source owner links"),
@@ -996,9 +1015,9 @@ fn a_package_hyper_form_preserves_copy_groups_through_function_calls() {
         forall trace a of V forall trace b of V \
         { always holds(f(c.versionNumber @ a) = f(c.versionNumber @ b)) }";
     let built = build(INFINITE, &["V"], declarations);
-    let source = &built.clauses[0];
+    let (source, _) = &built.clauses[0];
     assert_eq!(
-        source.copy_group().classes,
+        source.copy_group().classes(),
         [vec!["a".to_owned(), "b".to_owned()]]
     );
 
@@ -1008,15 +1027,12 @@ fn a_package_hyper_form_preserves_copy_groups_through_function_calls() {
         let form = bare
             .hyper_clause_form(root.occurrence())
             .expect("package hyper form");
-        let rebuilt = fsl_semantics::check::CheckedHyperClause::of_package_form(
-            form,
-            &built.types,
-            1_000_000,
-        )
-        .expect("package form rebuilds");
+        let (rebuilt, _) =
+            fsl_semantics::source::package_hyper_clause(form, &built.types, 1_000_000)
+                .expect("package form rebuilds");
         assert_eq!(rebuilt.copy_group(), source.copy_group());
         assert_eq!(
-            rebuilt.copy_group().classes,
+            rebuilt.copy_group().classes(),
             [vec!["a".to_owned(), "b".to_owned()]]
         );
     });
@@ -1033,9 +1049,9 @@ fn a_forall_exists_package_hyper_form_rebuilds_the_source_copy_group() {
         forall trace a of V exists trace b of V \
         { always holds(c.versionNumber @ a = c.versionNumber @ b) }";
     let built = build(INFINITE, &["V"], declaration);
-    let source = &built.clauses[0];
-    assert!(source.copy_group().classes.is_empty());
-    assert!(source.copy_group().generators.is_empty());
+    let (source, _) = &built.clauses[0];
+    assert!(source.copy_group().classes().is_empty());
+    assert!(source.copy_group().generators().is_empty());
 
     let admitted = admitted(&built);
     let root = hyper_roots(&admitted).expect("hyper roots").remove(0);
@@ -1044,15 +1060,12 @@ fn a_forall_exists_package_hyper_form_rebuilds_the_source_copy_group() {
             .hyper_clause_form(root.occurrence())
             .expect("package hyper form");
         assert!(
-            !form.copy_group.classes.is_empty(),
+            !form.copy_group.classes().is_empty(),
             "the fixture's package facts hold a swap to leave out"
         );
-        let rebuilt = fsl_semantics::check::CheckedHyperClause::of_package_form(
-            form,
-            &built.types,
-            1_000_000,
-        )
-        .expect("package form rebuilds");
+        let (rebuilt, _) =
+            fsl_semantics::source::package_hyper_clause(form, &built.types, 1_000_000)
+                .expect("package form rebuilds");
         assert_eq!(rebuilt.form(), source.form());
         assert_eq!(rebuilt.copy_group(), source.copy_group());
     });
@@ -1088,7 +1101,7 @@ fn a_universal_package_hyper_form_rebuilds_equal_from_emitted_facts() {
         assert_eq!(form.name, "Equal");
         assert_eq!(
             form.profile,
-            fsl_semantics::check::TemporalProfile::InfiniteTrace
+            filament_checked::model::temporal::TemporalProfile::InfiniteTrace
         );
         assert_eq!(form.aliases, ["V"]);
         assert_eq!(
@@ -1101,62 +1114,58 @@ fn a_universal_package_hyper_form_rebuilds_equal_from_emitted_facts() {
         assert_eq!(
             form.atom_slots,
             [
-                fsl_semantics::check::AtomSlot {
-                    parameter: 0,
-                    trace: 0
-                },
-                fsl_semantics::check::AtomSlot {
-                    parameter: 0,
-                    trace: 1
-                }
+                filament_checked::construct::atom_slot(0, 0),
+                filament_checked::construct::atom_slot(1, 0)
             ]
         );
         assert_eq!(form.atoms.len(), 1);
         assert_eq!(form.atoms[0].2, 2);
-        let rebuilt = fsl_semantics::check::CheckedHyperClause::of_package_form(
-            form,
-            &built.types,
-            1_000_000,
-        )
-        .expect("the admitted facts rebuild");
-        let source = &built.clauses[0];
+        let (rebuilt, rebuilt_facts) =
+            fsl_semantics::source::package_hyper_clause(form, &built.types, 1_000_000)
+                .expect("the admitted facts rebuild");
+        let (source, source_facts) = &built.clauses[0];
         assert_eq!(rebuilt.name(), source.name());
-        assert_eq!(rebuilt.span(), source.span());
-        assert_eq!(rebuilt.aliases(), source.aliases());
+        assert_eq!(rebuilt_facts.span(), source_facts.span());
+        let aliases_of = |clause: &filament_checked::model::hyper::CheckedHyperClause| {
+            (
+                clause
+                    .parameters()
+                    .iter()
+                    .map(|parameter| parameter.alias().to_owned())
+                    .collect::<Vec<_>>(),
+                clause
+                    .quantifiers()
+                    .iter()
+                    .map(|quantifier| quantifier.model_alias().to_owned())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(aliases_of(&rebuilt), aliases_of(source));
         assert_eq!(rebuilt.parameters(), source.parameters());
         assert_eq!(rebuilt.quantifiers(), source.quantifiers());
-        let expected: Vec<_> = source
-            .body()
-            .nodes()
-            .iter()
-            .map(|node| match node {
-                fsl_semantics::check::FormulaNode::Holds { .. } => {
-                    fsl_semantics::check::FormulaNode::Holds {
-                        span: rebuilt.span(),
-                    }
-                }
-                node => node.clone(),
-            })
-            .collect();
-        assert_eq!(rebuilt.body().nodes(), expected);
-        assert_eq!(rebuilt.operators(), source.operators());
+        assert_eq!(rebuilt.formula().nodes(), source.formula().nodes());
+        assert_eq!(rebuilt_facts.operators(), source_facts.operators());
         assert_eq!(
             rebuilt.form(),
-            Some(&fsl_semantics::check::HyperForm::Universal)
+            Some(filament_checked::model::hyper::HyperForm::Universal)
         );
         assert_eq!(rebuilt.copy_group(), source.copy_group());
         assert_eq!(
-            rebuilt.copy_group().classes,
+            rebuilt.copy_group().classes(),
             [vec!["a".to_owned(), "b".to_owned()]]
         );
-        assert_eq!(rebuilt.copy_group().generators[0].atoms, [0]);
-        assert_eq!(rebuilt.assembled_occurrence(), Some(root.occurrence()));
-        for (index, node) in rebuilt.body().nodes().iter().enumerate() {
-            if matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }) {
-                let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(index);
+        assert_eq!(rebuilt.copy_group().generators()[0].atoms(), [0]);
+        assert_eq!(rebuilt.occurrence(), Some(root.occurrence()));
+        for (index, node) in rebuilt.formula().nodes().iter().enumerate() {
+            if matches!(node, filament_checked::model::temporal::FormulaNode::Holds) {
+                let atom =
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
                 assert!(rebuilt.condition(atom).is_none());
-                let (_, slots) = rebuilt.package_atom(atom).expect("package atom identity");
-                assert_eq!(slots, 2);
+                let (_, slots) = rebuilt
+                    .package_atoms()
+                    .get(&index)
+                    .expect("package atom identity");
+                assert_eq!(*slots, 2);
             }
         }
     });
@@ -1361,15 +1370,14 @@ fn a_package_hyper_constructor_refuses_inconsistent_atom_facts() {
             match defect {
                 0 => changed.atoms.clear(),
                 1 => changed.atoms[0].2 = 1,
-                2 => changed.atom_slots[0].trace = 2,
+                2 => {
+                    changed.atom_slots[0] =
+                        filament_checked::construct::atom_slot(2, changed.atom_slots[0].parameter())
+                }
                 _ => unreachable!(),
             }
             assert!(matches!(
-                fsl_semantics::check::CheckedHyperClause::of_package_form(
-                    changed,
-                    &built.types,
-                    1_000_000
-                ),
+                fsl_semantics::source::package_hyper_clause(changed, &built.types, 1_000_000),
                 Err(fsl_semantics::check::PackageClauseRefusal::Shape)
             ));
         }
@@ -1396,15 +1404,14 @@ fn a_package_hyper_constructor_refuses_inconsistent_copy_classes() {
             "cross-alias",
         ] {
             let mut changed = form.clone();
+            let mut classes = changed.copy_group.classes().to_vec();
+            let mut generators = changed.copy_group.generators().to_vec();
             match defect {
-                "ghost" => changed.copy_group.classes[0][1] = "ghost".to_owned(),
-                "overlap" => changed
-                    .copy_group
-                    .classes
-                    .push(vec!["a".to_owned(), "b".to_owned()]),
-                "missing" => changed.copy_group.generators.clear(),
-                "reversed" => changed.copy_group.classes[0].reverse(),
-                "extra" => changed.copy_group.classes.clear(),
+                "ghost" => classes[0][1] = "ghost".to_owned(),
+                "overlap" => classes.push(vec!["a".to_owned(), "b".to_owned()]),
+                "missing" => generators.clear(),
+                "reversed" => classes[0].reverse(),
+                "extra" => classes.clear(),
                 "cross-alias" => {
                     changed.aliases.push("W".to_owned());
                     changed.quantifiers[1].alias = "W".to_owned();
@@ -1414,13 +1421,10 @@ fn a_package_hyper_constructor_refuses_inconsistent_copy_classes() {
                 }
                 _ => unreachable!(),
             }
+            changed.copy_group = filament_checked::construct::copy_group(classes, generators);
             assert!(
                 matches!(
-                    fsl_semantics::check::CheckedHyperClause::of_package_form(
-                        changed,
-                        &built.types,
-                        1_000_000
-                    ),
+                    fsl_semantics::source::package_hyper_clause(changed, &built.types, 1_000_000),
                     Err(fsl_semantics::check::PackageClauseRefusal::Shape)
                 ),
                 "{defect}"
@@ -1872,11 +1876,11 @@ fn interleaved_conjuncts_keep_their_written_order() {
          a.step.receiver = a.step.receiver and b.step.op = a.step.op }",
     );
     let built = build(INFINITE, &["V"], &declarations);
-    let [clause] = &built.clauses[..] else {
+    let [(_, facts)] = &built.clauses[..] else {
         panic!("one clause");
     };
     assert_eq!(
-        clause.conjuncts(),
+        facts.conjuncts(),
         [
             (MatchPart::Universal, 0),
             (MatchPart::Existential, 0),
@@ -1958,21 +1962,18 @@ fn a_package_hyper_let_with_symmetric_slot_reads_stays_opaque() {
     let built = build(INFINITE, &["V"], declaration);
     let admitted = admitted(&built);
     let root = hyper_roots(&admitted).expect("hyper root").remove(0);
-    assert!(built.clauses[0].copy_group().classes.is_empty());
-    assert!(built.clauses[0].copy_group().generators.is_empty());
+    assert!(built.clauses[0].0.copy_group().classes().is_empty());
+    assert!(built.clauses[0].0.copy_group().generators().is_empty());
     supplied_hyper(&built, &admitted, |bare| {
         let form = bare
             .hyper_clause_form(root.occurrence())
             .expect("opaque let form");
-        assert!(form.copy_group.classes.is_empty());
-        assert!(form.copy_group.generators.is_empty());
-        let rebuilt = fsl_semantics::check::CheckedHyperClause::of_package_form(
-            form,
-            &built.types,
-            1_000_000,
-        )
-        .expect("opaque let clause");
-        assert_eq!(rebuilt.copy_group(), built.clauses[0].copy_group());
+        assert!(form.copy_group.classes().is_empty());
+        assert!(form.copy_group.generators().is_empty());
+        let (rebuilt, _) =
+            fsl_semantics::source::package_hyper_clause(form, &built.types, 1_000_000)
+                .expect("opaque let clause");
+        assert_eq!(rebuilt.copy_group(), built.clauses[0].0.copy_group());
     });
 }
 
@@ -2046,7 +2047,7 @@ fn a_substituted_hyper_clause_definition_identity_refuses_at_the_definition_fiel
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}\n{text}"));
     assert_eq!(graph.hyper_clauses().len(), 1);
-    let span = graph.hyper_clauses()[0].span();
+    let span = graph.hyper_clause_facts()[0].span();
     // FR-640: one selection per quantified trace.
     let selected: Vec<TemporalClockSelection> = graph.hyper_clauses()[0]
         .quantifiers()
@@ -2059,7 +2060,7 @@ fn a_substituted_hyper_clause_definition_identity_refuses_at_the_definition_fiel
                     sequence_authority: "test-hyper-events".into(),
                 },
             );
-            selection.trace = Some(quantifier.variable.as_str().into());
+            selection.trace = Some(quantifier.variable().into());
             selection
         })
         .collect();

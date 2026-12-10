@@ -16,13 +16,17 @@ use filament_walk::drop_children;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 
-use super::claim::{BoundedMeasure, Event, ProbForm, Weighting};
-use super::{
-    CheckedProbabilisticClaim, CheckedProbabilisticModel, Delay, DelayDistribution, ProbScheduler,
-    RandomParameter, Reward, Workload,
-};
+use super::claim::{EventDraft, MeasureDraft, ProbFormDraft};
+use super::{ClaimDraft, ProbabilisticModelDraft, RewardDraft};
 use crate::check::node_path;
 use crate::model::key::declaring_node_key;
+use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::probabilistic::{
+    CheckedDelay, CheckedProbabilisticClaim, CheckedProbabilisticModel, CheckedRandomParameter,
+    ProbScheduler,
+};
+use crate::check::source_facts::ClaimFacts;
+use filament_checked::model::task::Workload;
 
 mod owned_operations;
 
@@ -57,140 +61,127 @@ fn support_spelling(value: &Value) -> Option<String> {
     }
 }
 
-impl RandomParameter {
-    /// The key of the parameter's `random_parameter` node in `package`, or
-    /// `None` when its declaring type has no `model` node or a support value
-    /// is not one a node carries.
-    #[must_use]
-    pub fn node_key(&self, package: &str) -> Option<NodeKey> {
-        let operation = self.operation();
-        let declaring = declaring_node_key(operation.declaring_key()?, package)?;
-        let content = self
-            .support()
-            .iter()
-            .map(|support| {
-                Some(format!(
-                    "{}*{}",
-                    support_spelling(&support.value.0)?,
-                    spelling(&support.weight)
-                ))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        key(
-            package,
-            "random_parameter",
-            vec![
-                PathSegment::Node(declaring),
-                PathSegment::Text(operation.name().into()),
-                PathSegment::Text(self.parameter().into()),
-                PathSegment::Text(content.join(",")),
-            ],
-        )
-    }
-}
-
-impl Workload {
-    /// The model node a workload refers to in `package`. A single object-type
-    /// lineage uses its `model` node; a selected package with unrelated
-    /// operation owners uses the package's `model_root`.
-    #[implements("FR-740-AC-9")]
-    #[must_use]
-    pub fn model_node_key(&self, package: &str) -> Option<NodeKey> {
-        if let Some(model) = self.model_key() {
-            return declaring_node_key(model, package);
-        }
-
-        let mut selected_package = None;
-        for (operation, _) in self.weights() {
-            let owner = &operation.declaring_key()?.package;
-            if selected_package.is_some_and(|selected| selected != owner) {
-                return None;
-            }
-            selected_package = Some(owner);
-        }
-        let identity = selected_package?;
-        super::super::model_root_key(&DomainPackageRef {
-            identity: identity.clone(),
+/// The key of the parameter's `random_parameter` node in `package`, or
+/// `None` when its declaring type has no `model` node or a support value
+/// is not one a node carries.
+#[must_use]
+pub fn random_parameter_node_key(this: &CheckedRandomParameter, package: &str) -> Option<NodeKey> {
+    let operation = this.operation();
+    let declaring = declaring_node_key(operation.declaring_key()?, package)?;
+    let content = this
+        .support()
+        .iter()
+        .map(|support| {
+            Some(format!(
+                "{}*{}",
+                support_spelling(&support.value().0)?,
+                spelling(&support.weight())
+            ))
         })
-        .ok()
+        .collect::<Option<Vec<_>>>()?;
+    key(
+        package,
+        "random_parameter",
+        vec![
+            PathSegment::Node(declaring),
+            PathSegment::Text(operation.name().into()),
+            PathSegment::Text(this.parameter().into()),
+            PathSegment::Text(content.join(",")),
+        ],
+    )
+}
+
+/// The model node a workload refers to in `package`. A single object-type
+/// lineage uses its `model` node; a selected package with unrelated
+/// operation owners uses the package's `model_root`.
+#[implements("FR-740-AC-9")]
+#[must_use]
+pub fn workload_model_node_key(this: &Workload, package: &str) -> Option<NodeKey> {
+    if let Some(model) = this.model_key() {
+        return declaring_node_key(model, package);
     }
 
-    /// The key of the workload's `workload` node in `package`, or `None` when
-    /// it has no model node or root to reference. Its weights are spelled in
-    /// ascending (declaring node, operation name) order, so the order they are
-    /// written in changes nothing.
-    #[implements("FR-740-AC-9")]
-    #[must_use]
-    pub fn node_key(&self, package: &str) -> Option<NodeKey> {
-        let model = self.model_node_key(package)?;
-        let mut weights = Vec::with_capacity(self.weights().len());
-        for (operation, weight) in self.weights() {
-            let declaring = declaring_node_key(operation.declaring_key()?, package)?;
-            weights.push((declaring, operation.name(), weight));
+    let mut selected_package = None;
+    for (operation, _) in this.operations() {
+        let owner = &operation.declaring_key()?.package;
+        if selected_package.is_some_and(|selected| selected != owner) {
+            return None;
         }
-        weights.sort_by(|left, right| (&left.0, left.1).cmp(&(&right.0, right.1)));
-        let content: Vec<String> = weights
-            .iter()
-            .map(|(_, operation, weight)| format!("{operation}*{}", spelling(weight)))
-            .collect();
-        key(
-            package,
-            "workload",
-            vec![
-                PathSegment::Node(model),
-                PathSegment::Text(self.name().into()),
-                PathSegment::Text(content.join(",")),
-            ],
-        )
+        selected_package = Some(owner);
     }
+    let identity = selected_package?;
+    super::super::model_root_key(&DomainPackageRef {
+        identity: identity.clone(),
+    })
+    .ok()
 }
 
-impl Delay {
-    /// The key of the delay's `delay_distribution` node in `package`, or
-    /// `None` when its declaring type has no `model` node.
-    #[must_use]
-    pub fn node_key(&self, package: &str) -> Option<NodeKey> {
-        let operation = self.operation();
+/// The key of the workload's `workload` node in `package`, or `None` when
+/// it has no model node or root to reference. Its weights are spelled in
+/// ascending (declaring node, operation name) order, so the order they are
+/// written in changes nothing.
+#[implements("FR-740-AC-9")]
+#[must_use]
+pub fn workload_node_key(this: &Workload, package: &str) -> Option<NodeKey> {
+    let model = workload_model_node_key(this, package)?;
+    let mut weights = Vec::with_capacity(this.operations().len());
+    for (operation, weight) in this.operations() {
         let declaring = declaring_node_key(operation.declaring_key()?, package)?;
-        let (family, content) = match self.distribution() {
-            DelayDistribution::Uniform => ("uniform", String::new()),
-            DelayDistribution::UniformRange { a, b } => (
-                "uniform_interval",
-                format!("{},{}", spelling(a), spelling(b)),
-            ),
-            DelayDistribution::Exponential { rate } => ("exponential", spelling(rate)),
-            DelayDistribution::Discrete(rows) => (
-                "discrete",
-                rows.iter()
-                    .map(|(delay, weight)| format!("{}*{}", spelling(delay), spelling(weight)))
-                    .collect::<Vec<_>>()
-                    .join(","),
-            ),
-        };
-        key(
-            package,
-            "delay_distribution",
-            vec![
-                PathSegment::Node(declaring),
-                PathSegment::Text(operation.name().into()),
-                PathSegment::Text(family.into()),
-                PathSegment::Text(content),
-            ],
-        )
+        weights.push((declaring, operation.name(), weight));
     }
+    weights.sort_by(|left, right| (&left.0, left.1).cmp(&(&right.0, right.1)));
+    let content: Vec<String> = weights
+        .iter()
+        .map(|(_, operation, weight)| format!("{operation}*{}", spelling(weight)))
+        .collect();
+    key(
+        package,
+        "workload",
+        vec![
+            PathSegment::Node(model),
+            PathSegment::Text(this.name().into()),
+            PathSegment::Text(content.join(",")),
+        ],
+    )
 }
 
-impl Reward {
-    /// The key of the reward's `reward` node in `package` once its function
-    /// is lowered, or `None` before that or when its declaring type has no
-    /// `model` node.
-    #[must_use]
-    pub fn node_key(&self, package: &str) -> Option<NodeKey> {
-        self.node_key_over(package, self.declaring_node()?, self.expression_operand()?)
-    }
+/// The key of the delay's `delay_distribution` node in `package`, or
+/// `None` when its declaring type has no `model` node.
+#[must_use]
+pub fn delay_node_key(this: &CheckedDelay, package: &str) -> Option<NodeKey> {
+    let operation = this.operation();
+    let declaring = declaring_node_key(operation.declaring_key()?, package)?;
+    let (family, content) = match this.distribution() {
+        DelayDistribution::Uniform => ("uniform", String::new()),
+        DelayDistribution::UniformRange { lower: a, upper: b } => (
+            "uniform_interval",
+            format!("{},{}", spelling(a), spelling(b)),
+        ),
+        DelayDistribution::Exponential { rate } => ("exponential", spelling(rate)),
+        DelayDistribution::Discrete(rows) => (
+            "discrete",
+            rows.iter()
+                .map(|(delay, weight)| format!("{}*{}", spelling(delay), spelling(weight)))
+                .collect::<Vec<_>>()
+                .join(","),
+        ),
+    };
+    key(
+        package,
+        "delay_distribution",
+        vec![
+            PathSegment::Node(declaring),
+            PathSegment::Text(operation.name().into()),
+            PathSegment::Text(family.into()),
+            PathSegment::Text(content),
+        ],
+    )
+}
 
-    /// [`Self::node_key`] with the `expression` operand its lowering produced,
-    /// for the lowering that has not recorded it on the reward yet.
+impl RewardDraft {
+    /// The key of the reward's `reward` node in `package` with the
+    /// `expression` operand its lowering produced, for the lowering that has
+    /// not recorded it on the reward yet.
     pub(crate) fn node_key_over(
         &self,
         package: &str,
@@ -296,40 +287,42 @@ impl ClaimReads {
     }
 }
 
-impl CheckedProbabilisticClaim {
+impl ClaimDraft {
     /// The name of the one reward the claim's form reads (FSpec FR-640):
     /// `accumulate R`, a fraction or long-run fraction `weighted by R` and
     /// `expected accumulate R`; `None` for every other form.
     #[must_use]
-    pub fn reward_read(&self) -> Option<&str> {
-        fn measure(measure: &BoundedMeasure) -> Option<&str> {
+    pub(crate) fn reward_read(&self) -> Option<&str> {
+        fn measure(measure: &MeasureDraft) -> Option<&str> {
             match measure {
-                BoundedMeasure::Accumulate { reward, .. } => Some(reward.as_str()),
-                BoundedMeasure::Fraction(fraction) => {
-                    fraction.weight.as_ref().and_then(Weighting::reward_name)
-                }
-                BoundedMeasure::Steps { .. } | BoundedMeasure::Elapsed { .. } => None,
+                MeasureDraft::Accumulate { reward, .. } => Some(reward.as_str()),
+                MeasureDraft::Fraction(fraction) => fraction
+                    .weight
+                    .as_ref()
+                    .and_then(crate::check::weighting_reward_name),
+                MeasureDraft::Steps { .. } | MeasureDraft::Elapsed { .. } => None,
             }
         }
         match &self.form {
-            ProbForm::Probability {
-                event: Event::Compare { measure: read, .. },
+            ProbFormDraft::Probability {
+                event: EventDraft::Compare { measure: read, .. },
                 ..
             }
-            | ProbForm::Quantile { measure: read, .. } => measure(read),
-            ProbForm::MeanOfFraction { fraction, .. } => {
-                fraction.weight.as_ref().and_then(Weighting::reward_name)
-            }
-            ProbForm::LongRunFraction { weight, .. } => {
-                weight.as_ref().and_then(Weighting::reward_name)
-            }
-            ProbForm::ExpectedReward { reward, .. } => Some(reward.as_str()),
-            ProbForm::Probability {
-                event: Event::Formula { .. },
+            | ProbFormDraft::Quantile { measure: read, .. } => measure(read),
+            ProbFormDraft::MeanOfFraction { fraction, .. } => fraction
+                .weight
+                .as_ref()
+                .and_then(crate::check::weighting_reward_name),
+            ProbFormDraft::LongRunFraction { weight, .. } => weight
+                .as_ref()
+                .and_then(crate::check::weighting_reward_name),
+            ProbFormDraft::ExpectedReward { reward, .. } => Some(reward.as_str()),
+            ProbFormDraft::Probability {
+                event: EventDraft::Formula { .. },
                 ..
             }
-            | ProbForm::Reach { .. }
-            | ProbForm::MeanTime { .. } => None,
+            | ProbFormDraft::Reach { .. }
+            | ProbFormDraft::MeanTime { .. } => None,
         }
     }
 
@@ -337,10 +330,10 @@ impl CheckedProbabilisticClaim {
     /// of each reward of `model`, in `model`'s order, `None` for one with no
     /// node.
     #[must_use]
-    pub fn reads(
+    pub(crate) fn reads(
         &self,
         package: &str,
-        model: &CheckedProbabilisticModel,
+        model: &ProbabilisticModelDraft,
         rewards: &[Option<NodeKey>],
     ) -> ClaimReads {
         let identity = self.subject.package.identity.as_str();
@@ -357,7 +350,7 @@ impl CheckedProbabilisticClaim {
                 let node = model
                     .workload(name)
                     .filter(|workload| belongs(workload.model_key()))
-                    .and_then(|workload| workload.node_key(package));
+                    .and_then(|workload| workload_node_key(workload, package));
                 if node.is_none() {
                     fault.get_or_insert(ClaimReadFault::Workload(name.clone()));
                 }
@@ -407,14 +400,14 @@ impl CheckedProbabilisticClaim {
             .random_parameters()
             .iter()
             .filter(|random| belongs(random.operation().declaring_key()))
-            .filter_map(|random| random.node_key(package))
+            .filter_map(|random| random_parameter_node_key(random, package))
             .collect();
         distributions.sort();
         let mut delays: Vec<NodeKey> = model
             .delays()
             .iter()
             .filter(|delay| belongs(delay.operation().declaring_key()))
-            .filter_map(|delay| delay.node_key(package))
+            .filter_map(|delay| delay_node_key(delay, package))
             .collect();
         delays.sort();
         ClaimReads {
@@ -425,6 +418,138 @@ impl CheckedProbabilisticClaim {
             delays,
             fault,
         }
+    }
+}
+
+/// The name of the one reward the checked claim's form reads (FSpec FR-640);
+/// the provider-record form of the draft's `reward_read`.
+#[must_use]
+pub fn claim_reward_read(claim: &CheckedProbabilisticClaim) -> Option<&str> {
+    use filament_checked::model::probabilistic::{BoundedMeasure, Event, ProbForm};
+    fn measure(measure: &BoundedMeasure) -> Option<&str> {
+        match measure {
+            BoundedMeasure::Accumulate { reward, .. } => Some(reward.as_str()),
+            BoundedMeasure::Fraction(fraction) => fraction
+                .weight()
+                .and_then(crate::check::weighting_reward_name),
+            BoundedMeasure::Steps { .. } | BoundedMeasure::Elapsed { .. } => None,
+        }
+    }
+    match claim.form() {
+        ProbForm::Probability {
+            event: Event::Compare { measure: read, .. },
+            ..
+        }
+        | ProbForm::Quantile { measure: read, .. } => measure(read),
+        ProbForm::MeanOfFraction { fraction, .. } => fraction
+            .weight()
+            .and_then(crate::check::weighting_reward_name),
+        ProbForm::LongRunFraction { weight, .. } => weight
+            .as_ref()
+            .and_then(crate::check::weighting_reward_name),
+        ProbForm::ExpectedReward { reward, .. } => Some(reward.as_str()),
+        ProbForm::Probability {
+            event: Event::Formula { .. },
+            ..
+        }
+        | ProbForm::Reach { .. }
+        | ProbForm::MeanTime { .. } => None,
+    }
+}
+
+/// The nodes a checked claim reads, keyed in `package`: the provider-record
+/// form of the draft's `reads`. `rewards` holds the key of each reward of
+/// `model`, in `model`'s order, `None` for one with no node; `facts` supplies
+/// the declaration key of each fairness operation.
+#[must_use]
+pub fn claim_reads(
+    claim: &CheckedProbabilisticClaim,
+    facts: &ClaimFacts,
+    package: &str,
+    model: &CheckedProbabilisticModel,
+    rewards: &[Option<NodeKey>],
+) -> ClaimReads {
+    let identity = claim.subject().package.identity.as_str();
+    let belongs = |declaring: Option<&filament_checked::key::DeclarationKey>| {
+        declaring.is_some_and(|declaring| declaring.package == identity)
+    };
+    let mut fault = None;
+    let subject = super::super::model_root_key(&claim.subject().package).ok();
+    if subject.is_none() {
+        fault = Some(ClaimReadFault::Subject);
+    }
+    let scheduler = match claim.scheduler() {
+        ProbScheduler::Workload(name) => {
+            let node = model
+                .workload(name)
+                .filter(|workload| belongs(workload.model_key()))
+                .and_then(|workload| workload_node_key(workload, package));
+            if node.is_none() {
+                fault.get_or_insert(ClaimReadFault::Workload(name.clone()));
+            }
+            node.map(SchedulerRead::Workload)
+        }
+        ProbScheduler::Every => {
+            let mut set = Vec::with_capacity(claim.fairness().len());
+            for (constraint, declaring) in claim.fairness().iter().zip(facts.fairness_declaring()) {
+                let Some(declaring) = declaring
+                    .as_ref()
+                    .and_then(|declaring| declaring_node_key(declaring, package))
+                else {
+                    fault.get_or_insert(ClaimReadFault::Subject);
+                    continue;
+                };
+                set.push(FairnessRead {
+                    declaring,
+                    operation: constraint.operation().name().to_owned(),
+                    kind: match constraint.kind() {
+                        FairnessKind::Weak => "weak",
+                        FairnessKind::Strong => "strong",
+                    },
+                    granularity: match constraint.granularity() {
+                        FairnessGranularity::Whole => "whole",
+                        FairnessGranularity::Each => "each",
+                    },
+                });
+            }
+            set.sort();
+            set.dedup();
+            Some(SchedulerRead::Every(set))
+        }
+    };
+    let mut read_rewards = Vec::new();
+    if let Some(name) = claim_reward_read(claim) {
+        for (reward, node) in model.rewards().iter().zip(rewards) {
+            if reward.name() == name && belongs(reward.operation().declaring_key()) {
+                read_rewards.extend(node.clone());
+            }
+        }
+        if read_rewards.is_empty() {
+            fault.get_or_insert(ClaimReadFault::Reward(name.to_owned()));
+        }
+        read_rewards.sort();
+    }
+    let mut distributions: Vec<NodeKey> = model
+        .random_parameters()
+        .iter()
+        .filter(|random| belongs(random.operation().declaring_key()))
+        .filter_map(|random| random_parameter_node_key(random, package))
+        .collect();
+    distributions.sort();
+    let mut delays: Vec<NodeKey> = model
+        .delays()
+        .iter()
+        .filter(|delay| belongs(delay.operation().declaring_key()))
+        .filter_map(|delay| delay_node_key(delay, package))
+        .collect();
+    delays.sort();
+    ClaimReads {
+        subject,
+        scheduler,
+        rewards: read_rewards,
+        distributions,
+        delays,
+        fault,
     }
 }
 
@@ -835,4 +960,24 @@ mod stack_safe_tests {
     fn stack_safe_drop_statement() {
         on_small_stack(|| drop(nested(1_000_000)));
     }
+}
+/// The key of the reward's `reward` node in `package` once its function is
+/// lowered, or `None` before that or when its declaring type has no `model`
+/// node.
+#[must_use]
+pub fn reward_node_key(
+    reward: &filament_checked::model::probabilistic::CheckedReward,
+    package: &str,
+) -> Option<NodeKey> {
+    let operation = reward.operation();
+    key(
+        package,
+        "reward",
+        vec![
+            PathSegment::Node(reward.declaring_node()?.clone()),
+            PathSegment::Text(operation.name().into()),
+            PathSegment::Text(reward.name().into()),
+            reward.expression_operand()?.clone(),
+        ],
+    )
 }

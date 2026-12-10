@@ -40,7 +40,7 @@ fn native_with_identity(
     };
     let graph = match enumerate_graph(
         system,
-        None::<&fsl_semantics::check::CheckedPredicate>,
+        None::<&filament_checked::model::probabilistic::CheckedPredicate>,
         None,
         None,
         graph_limits,

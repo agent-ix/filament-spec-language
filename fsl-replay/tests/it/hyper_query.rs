@@ -348,7 +348,7 @@ fn two_conjuncts_budget() -> Meter {
     let world = secure(EQUAL_INPUTS);
     let (zero, _) = steps(&world);
     let mut meter = Meter::new(UNLIMITED);
-    let evaluator_clause = world.clause().evaluator_view();
+    let evaluator_clause = world.clause();
     CheckedStepMatch::new(world.package(), &evaluator_clause)
         .universal(
             &[binding(&world)],
@@ -366,14 +366,14 @@ fn binding(world: &World) -> fsl_eval::hyper::ParameterBinding {
     let parameter = &world.clause().parameters()[0];
     let instance = system
         .instances(&filament_exact::ValueType::Reference(
-            parameter.object.clone(),
+            parameter.object().clone(),
         ))
         .expect("lists")
         .into_iter()
         .next()
         .expect("the universe holds one vault");
     fsl_eval::hyper::ParameterBinding {
-        parameter: parameter.name.clone(),
+        parameter: parameter.name().to_owned(),
         instance,
     }
 }
@@ -531,7 +531,7 @@ fn a_conjunct_before_the_calling_one_moves_the_refused_tuple() {
         [one, zero],
         [one, one],
     ] {
-        let evaluator_clause = leading.clause().evaluator_view();
+        let evaluator_clause = leading.clause();
         CheckedStepMatch::new(leading.package(), &evaluator_clause)
             .universal(&[binding(&leading)], &labels, &mut measured)
             .expect("complete");
@@ -644,7 +644,7 @@ fn the_meter_is_charged_for_the_nine_tuples_and_nothing_else() {
             StepLabel::Operation(&one),
             StepLabel::Stutter,
         ];
-        let evaluator_clause = world.clause().evaluator_view();
+        let evaluator_clause = world.clause();
         let matcher = CheckedStepMatch::new(world.package(), &evaluator_clause);
         let mut expected = Meter::new(UNLIMITED);
         let bound = [binding_for(&world, key)];
@@ -716,7 +716,7 @@ fn a_monitor_over_the_state_limit_is_too_large() {
 fn the_hyper_body_table_is_the_constructors_table() {
     let world = World::build(&["v"], false, &with_body("", "", MONITORED), &SECURE);
     let limits = SmtEncodingLimits::default();
-    let evaluator_clause = world.clause().evaluator_view();
+    let evaluator_clause = world.clause();
     let table = MonitorTable::over(
         evaluator_clause.formula(),
         evaluator_clause.profile(),
@@ -757,7 +757,7 @@ const IMPLIES_ALWAYS_MOVES: [(usize, u64, usize); 12] = [
 
 /// `of` and `encode_hyper_query` over one request, each with a fresh meter.
 fn both(
-    clause: &fsl_semantics::check::CheckedHyperClause,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
     subjects: &[fsl_eval::model_subject::ModelSubject<'_>],
     instance: &[(String, String)],
 ) -> (
@@ -921,10 +921,18 @@ fn a_subject_that_fr_120_does_not_admit_is_refused_at_its_alias() {
 #[test]
 fn an_unknown_alias_is_the_same_fault_in_both_calls() {
     let world = secure(EQUAL_INPUTS);
-    let altered = world.clause().clone().with_parameter_alias_after_s3("Z");
+    let altered = crate::altered_clause::with_parameter_alias(world.clause(), "Z");
     let (identity, query, _) = both(&altered, &[world.subject()], &instance("v"));
     let fault = identity.expect_err("a fault");
-    assert!(matches!(fault, SmtEncodingRefusal::Fault(_)), "{fault:?}");
+    assert!(
+        matches!(
+            &fault,
+            SmtEncodingRefusal::Fault(fault)
+                if fault.stage() == "smt-encoding"
+                    && fault.invariant() == "a parameter names an alias of the clause"
+        ),
+        "{fault:?}"
+    );
     assert_eq!(query.expect_err("a fault"), fault);
 }
 

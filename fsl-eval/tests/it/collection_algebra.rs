@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-189 collection kind algebra over the real `value` boundary (FR-144).
 
+use fsl_semantics::source::NodeWalk;
 use filament_eval::FamilyOutcome;
 use filament_exact::EffectiveId;
 use filament_exact::FloatType;
@@ -22,6 +23,7 @@ use filament_semantic_value::declaration::{
     ObjectTypeDeclaration, TypeEnvironment,
 };
 use filament_semantic_value::enumeration::EnumMemberIndex;
+use fsl_semantics::ExpressionRecord;
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -660,7 +662,7 @@ mod checked {
     use fsl_forms::{BinaryOperator, BinderQuery, Expression, TypeForm};
     use fsl_package::CheckedPackage;
     use fsl_semantics::check::{
-        CheckCause, CheckedExpression, EnumBinding, PackageDeclarations, SemanticCheckRefusal,
+        CheckCause, EnumBinding, PackageDeclarations, SemanticCheckRefusal,
     };
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::value::enumeration::{
@@ -705,7 +707,7 @@ mod checked {
         package: &CheckedPackage,
         parameters: &[(&str, ValueType)],
         expression: &Expression,
-    ) -> Result<CheckedExpression, SemanticCheckRefusal> {
+    ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
         package.graph().check_expression(
             parameters
                 .iter()
@@ -1092,7 +1094,7 @@ mod checked {
             equal(name("y"), name("s")),
         );
         let checked = check(&package, &parameters, &widened).unwrap();
-        let losses = checked.losses();
+        let losses = checked.term().body().root().losses();
         assert_eq!(losses.len(), 1);
         assert!(losses[0].discarded.is_empty());
         let (value, _) = evaluate(

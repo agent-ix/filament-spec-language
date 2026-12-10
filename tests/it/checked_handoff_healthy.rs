@@ -78,11 +78,7 @@ fn checked() -> CheckedUnit {
         .into_value();
     spine::check(
         &parsed,
-        "r".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        spine::UnitCheckOptions::new("r".to_owned(), &models, &dependencies, limits, &cancel),
     )
     .expect("R checks")
     .into_value()
@@ -172,7 +168,8 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
             .graph()
             .state_clause("Healthy")
             .expect("Healthy is declared")
-            .identity(),
+            .identity()
+            .clone(),
         current: Some(current),
         pre: None,
         post: None,

@@ -892,13 +892,13 @@ fn a_release_does_not_make_a_response_claim_release_backed() {
 #[trace("TC-3009", "FR-246-AC-5", "FR-075-AC-23")]
 #[test]
 fn an_en6_only_registry_keeps_unnamed_schedule_requests_bounded() {
+    use filament_checked::model::capability::Capability;
     use fsl_analyze::analyze::document::{
         resolve_items, ItemSelection, ResolvedItem, SubjectSelection,
     };
     use fsl_analyze::analyze::DeadlineSupply;
     use fsl_analyze::analyze::{AnalyzeLimits, Engines, SubjectBinding};
     use fsl_route::request::ExtentClassification;
-    use fsl_semantics::check::Capability;
 
     let model =
         crate::zone_search::rpc_document_with(&[("fire_a", &["phase"]), ("fire_b", &["phase"])]);

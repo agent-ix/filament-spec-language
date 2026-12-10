@@ -15,6 +15,10 @@
 //! [`ClauseIdentity::resolve`] reads it from the request's package
 //! (FR-337-AC-5), so no caller names an occurrence or an `over` node.
 
+use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::state_clause::CheckedStateClause;
+use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::{Cancel, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
@@ -28,7 +32,6 @@ use fsl_eval::automaton::{
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::NotSimulated;
-use fsl_semantics::check::{Activation, CheckedStateClause, CheckedTemporalClause, ProtocolNodeId};
 use ix_trace_rs::implements;
 
 use crate::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
@@ -172,7 +175,7 @@ impl<'a> InvariantClause<'a> {
     pub fn of(clause: &'a CheckedStateClause) -> Self {
         Self {
             name: clause.name(),
-            node: clause.node(),
+            node: clause.identity(),
             claim: clause.claim(),
         }
     }
@@ -479,7 +482,7 @@ impl ModelCheckItem<'_> {
                     )?,
                     (None, Some(admitted)) => ClauseIdentity::of_admitted(
                         &fsl_package::BarePackage::new(admitted),
-                        &clause.evaluator_view(),
+                        &clause,
                     )?,
                     (None, None) => {
                         return Err(ItemRefusal::Fault(InternalFault::new(
@@ -489,7 +492,7 @@ impl ModelCheckItem<'_> {
                     }
                 };
                 let over = &clause.over().1;
-                let evaluator_clause = clause.evaluator_view();
+                let evaluator_clause = clause;
                 // FR-125: the one derive of the claim's instances. A claim
                 // with none lists none here; the engine settles the typed
                 // empty case (`NoInitialState`, `NoInstance`) itself.
@@ -651,12 +654,12 @@ pub(crate) fn invariant_root(
         .iter()
         .find(|candidate| {
             candidate.is_invariant()
-                && candidate.node() == clause.node
+                && candidate.identity() == clause.node
                 && candidate.claim() == clause.claim
         })
         .map(|found| {
             filament_semantic_value::provenance::OccurrenceKey::new(
-                found.identity(),
+                found.identity().clone(),
                 found.claim().clone(),
             )
         })

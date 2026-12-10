@@ -7,6 +7,8 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Meter, Rational, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::temporal::{
@@ -17,7 +19,6 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::Source;
-use fsl_semantics::check::{FormulaNode, TemporalProfile};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, population_universe_for, AdmissionFailure, AdmissionRecord,
@@ -1552,7 +1553,7 @@ pub struct PackageSampledRequest<'a> {
     /// The package form of the clause and its node's key; `None` when the
     /// package declares no clause of that name.
     pub clause: Option<(
-        &'a fsl_semantics::check::CheckedTemporalClause,
+        &'a filament_checked::model::temporal::CheckedTemporalClause,
         &'a filament_exact::NodeKey,
     )>,
     /// The package's type environment, which types each sample.
@@ -1609,7 +1610,7 @@ fn package_samples<'a>(
     request: &PackageSampledRequest<'a>,
 ) -> Result<
     (
-        &'a fsl_semantics::check::CheckedTemporalClause,
+        &'a filament_checked::model::temporal::CheckedTemporalClause,
         &'a filament_exact::NodeKey,
         Vec<Value>,
         TemporalTrace,
@@ -1624,7 +1625,7 @@ fn package_samples_from<'a>(
     sampled_from: &TraceInput,
 ) -> Result<
     (
-        &'a fsl_semantics::check::CheckedTemporalClause,
+        &'a filament_checked::model::temporal::CheckedTemporalClause,
         &'a filament_exact::NodeKey,
         Vec<Value>,
         TemporalTrace,
@@ -1678,7 +1679,7 @@ pub fn run_package_valuation(
     request: &PackageSampledRequest<'_>,
 ) -> Result<crate::spine::ObservedValuation, Box<ClauseRunReport>> {
     let (clause, key, samples, shape) = package_samples(request)?;
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let mut meter = Meter::new(request.accounting);
     fsl_eval::temporal::package_observed_valuation(
         request.evaluator.as_inner(),
@@ -1957,7 +1958,7 @@ fn evaluate_sampled(
         finished.authenticated_temporal_selection = authenticated;
         return Ok(Box::new(finished));
     }
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let observed = if !clause.aggregates().is_empty() && matches!(trace, TraceInput::Finite(_)) {
         fsl_eval::temporal::evaluate_package_positions_with_aggregates(
             request.evaluator.as_inner(),
@@ -2094,7 +2095,7 @@ fn evaluate_sampled(
 pub(crate) fn streamed_sample_report(
     package: &fsl_package::CheckedPackage,
     sources: &[Source],
-    node: &fsl_semantics::check::TemporalClauseNode,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
     observed: fsl_eval::temporal::ObservedRun<TemporalOutcomeView>,
     usage: ClauseRunUsage,
     meter: &mut Meter,
@@ -2160,7 +2161,7 @@ pub(crate) fn streamed_sample_report(
 /// violation, carries its counterexample: the samples of `trace` are its
 /// steps, as for the other sample routes.
 pub(crate) fn with_subject_counterexample(
-    node: &fsl_semantics::check::TemporalClauseNode,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
     trace: &TraceInput,
     report: &mut ClauseRunReport,
     first_undefined: Option<FirstUndefined>,
@@ -2434,7 +2435,7 @@ fn run_temporal_meter(
                     }
                 },
             };
-            let evaluator_clause = clause.evaluator_view();
+            let evaluator_clause = clause;
             let facts = if tape.is_some_and(|tape| tape.open_aggregates) {
                 fsl_eval::temporal::evidence::ClauseFacts::of_checked_letters(&evaluator_clause)
             } else {
@@ -2508,7 +2509,7 @@ fn run_temporal_meter(
     let mut admitted = AdmissionUsage::default();
     let mut environments: Vec<ObjectEnvironment> = Vec::new();
     let mut samples: Vec<Value> = Vec::new();
-    let named = node.named_populations();
+    let named = fsl_semantics::source::named_populations(node);
 
     // FR-641: a clause over a declared record trace subject reads record
     // samples, a clause over a model object reads snapshots.
@@ -2851,7 +2852,7 @@ fn run_temporal_meter(
         };
         let binding = LedgerBinding {
             package: package_identity.identity.clone(),
-            clause: node.identity(),
+            clause: node.identity().clone(),
             occurrence: node.claim().ordinal(),
             clock: clause.clock().to_owned(),
             profile: clause.profile().identity().to_owned(),
@@ -3222,7 +3223,7 @@ pub(super) fn refused_disposition(
 #[implements("FR-194-AC-3")]
 fn run_finite_window(
     run: &CompiledRun<'_>,
-    node: &fsl_semantics::check::TemporalClauseNode,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
     (input, screened): (&Timestamped<'_>, Option<&super::late_data::Screened>),
     observing: ObservedPositions<'_>,
     (carried, admission, max_window_values): (
@@ -3262,7 +3263,7 @@ fn run_finite_window(
 /// Shared canonical trace admission and late-data reporting for both routes.
 fn run_finite_window_core<E>(
     (clause, key): (
-        &fsl_semantics::check::CheckedTemporalClause,
+        &filament_checked::model::temporal::CheckedTemporalClause,
         &filament_exact::NodeKey,
     ),
     (input, screened): (&Timestamped<'_>, Option<&super::late_data::Screened>),
@@ -3436,7 +3437,7 @@ fn run_finite_window_core<E>(
     let mut window = evaluate(&trace, &absent, meter)?;
     if let (Some(screened), Some(report)) = (screened, window.report.as_mut()) {
         let reach = match fsl_eval::temporal::window_reach(
-            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&clause.evaluator_view()),
+            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&clause),
         ) {
             Ok(reach) => reach,
             Err(_) => return fault("finite-window-reach-fits"),
@@ -3475,7 +3476,7 @@ fn run_finite_window_core<E>(
 #[implements("FR-194-AC-3")]
 fn run_window(
     run: &CompiledRun<'_>,
-    node: &fsl_semantics::check::TemporalClauseNode,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
     trace: &fsl_eval::temporal::TimestampedTrace,
     (absent, silent_from, max_window_values): (&[(u64, u64)], Option<u64>, u64),
     observing: ObservedPositions<'_>,
@@ -3580,7 +3581,7 @@ fn run_window(
             };
             let regions = std::cell::RefCell::new(BTreeMap::new());
             let named_region = std::cell::RefCell::new(None);
-            let names = |atom: fsl_semantics::check::FormulaNodeId| {
+            let names = |atom: filament_checked::model::temporal::FormulaNodeId| {
                 let rendered = source_render::atom_name(run.package, run.sources, node, atom)?;
                 regions.borrow_mut().insert(atom, rendered.region.clone());
                 *named_region.borrow_mut() = Some(rendered.region);
@@ -3595,23 +3596,19 @@ fn run_window(
                 visits,
                 undefined_atom,
             } = evaluation;
-            let verdict = match window_verdict(
-                verdict,
-                &names,
-                guard_location(node),
-                undefined_atom.map(source_formula_node_id),
-            ) {
-                Ok(Some(verdict)) => verdict,
-                Ok(None) => {
-                    return WindowRun::stopped(ClauseDisposition::EvaluateFault(
-                        filament_semantic_value::catalog::InternalFault::new(
-                            "temporal",
-                            "named-window-evaluation-retains-its-attribution",
-                        ),
-                    ));
-                }
-                Err(refusal) => return WindowRun::stopped(refusal_disposition(*refusal)),
-            };
+            let verdict =
+                match window_verdict(verdict, &names, guard_location(node), undefined_atom) {
+                    Ok(Some(verdict)) => verdict,
+                    Ok(None) => {
+                        return WindowRun::stopped(ClauseDisposition::EvaluateFault(
+                            filament_semantic_value::catalog::InternalFault::new(
+                                "temporal",
+                                "named-window-evaluation-retains-its-attribution",
+                            ),
+                        ));
+                    }
+                    Err(refusal) => return WindowRun::stopped(refusal_disposition(*refusal)),
+                };
             let mut report =
                 match finite_window_report(run, node, (basis, support, premises, identity)) {
                     Ok(report) => report,
@@ -3639,13 +3636,13 @@ fn run_window(
 #[implements("FR-100-AC-8")]
 fn shared_window_run(
     run: &CompiledRun<'_>,
-    node: &fsl_semantics::check::TemporalClauseNode,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
     evaluation: std::sync::Arc<fsl_eval::temporal::WindowEvaluation>,
     undefined: Option<FirstUndefined>,
 ) -> WindowRun {
     let regions = std::cell::RefCell::new(BTreeMap::new());
     let named_region = std::cell::RefCell::new(None);
-    let names = |atom: fsl_semantics::check::FormulaNodeId| {
+    let names = |atom: filament_checked::model::temporal::FormulaNodeId| {
         let rendered = source_render::atom_name(run.package, run.sources, node, atom)?;
         regions.borrow_mut().insert(atom, rendered.region.clone());
         *named_region.borrow_mut() = Some(rendered.region);
@@ -3673,7 +3670,7 @@ fn shared_window_run(
     for (_, atom_index) in
         SharedWindowEvaluation::from_arc(std::sync::Arc::clone(&evaluation)).support_positions()
     {
-        let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(atom_index);
+        let atom = filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom_index);
         if atom_names.contains_key(&atom) {
             continue;
         }
@@ -3765,7 +3762,7 @@ fn progressed_search(observed: fsl_eval::temporal::ObservedRun) -> DecisiveSearc
 /// What the decisive record of a violation is read from.
 struct DecisiveRun<'a> {
     run: &'a CompiledRun<'a>,
-    node: &'a fsl_semantics::check::TemporalClauseNode,
+    node: &'a filament_checked::model::temporal::CheckedTemporalClauseNode,
     trace: &'a TraceInput,
     environments: &'a [ObjectEnvironment],
     over: &'a filament_exact::ObjectReference,
@@ -3923,7 +3920,7 @@ fn decisive_record(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn decisive_over(
     run: &CompiledRun<'_>,
-    node: &fsl_semantics::check::TemporalClauseNode,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
     atom: DecisiveAtom,
     over: &filament_exact::ObjectReference,
     captures: &[filament_exact::Value],
@@ -3939,11 +3936,11 @@ pub(super) fn decisive_over(
         ))
     };
     let position = atom.position.index();
-    let source_atom = source_formula_node_id(atom.atom);
+    let source_atom = atom.atom;
     let named = fsl_eval::value::HoldsAtom::of_source(node, atom.atom)
         .ok_or_else(|| fault("decisive-atom-is-a-formula-use"))?;
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-        node.identity(),
+        node.identity().clone(),
         node.claim().clone(),
     );
     let evaluation = fsl_eval::value::evaluate_holds_traced_at_claim(
@@ -3975,7 +3972,9 @@ pub(super) fn decisive_over(
         }
     }
     let (condition, _) = node
-        .condition(source_atom)
+        .conditions()
+        .get(&source_atom.index())
+        .map(|(body, slots)| (body.root(), *slots))
         .ok_or_else(|| fault("decisive-atom-has-a-condition"))?;
     let stop = crate::witness::decisive_stop(condition, &evaluation)
         .map_err(|internal| Box::new(ClauseDisposition::EvaluateFault(internal)))?;
@@ -4016,7 +4015,7 @@ pub(super) fn observation_slot(trace: &TraceInput, at: usize) -> Option<usize> {
 /// `Undefined` that is a violation whose counterexample the run cannot build
 /// is an internal failure: FR-267 writes no such verdict without one.
 fn with_counterexample(
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     trace: &TraceInput,
     disposition: ClauseDisposition,
     undefined: Option<FirstUndefined>,
@@ -4045,15 +4044,19 @@ fn with_counterexample(
 /// A time-bounded operator's interval names ticks, not trace positions, and
 /// FR-364's observed arm carries none.
 pub(super) fn step_interval(
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
 ) -> Option<filament_semantic_value::bound::TemporalInterval> {
-    clause
-        .operators()
-        .iter()
-        .find_map(|operator| match operator.interval.as_ref() {
-            Some(fsl_semantics::check::CheckedInterval::Steps(interval)) => Some(*interval),
+    clause.formula().nodes().iter().find_map(|node| match node {
+        filament_checked::model::temporal::FormulaNode::Unary { interval, .. }
+        | filament_checked::model::temporal::FormulaNode::Binary { interval, .. } => match interval
+        {
+            Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)) => {
+                Some(*interval)
+            }
             _ => None,
-        })
+        },
+        _ => None,
+    })
 }
 
 /// FR-330 Outputs: the observed-arm counterexample (FSpec FR-364) of a
@@ -4067,7 +4070,7 @@ pub(super) fn step_interval(
 #[ix_trace_rs::string_edge]
 #[implements("FR-330-AC-18")]
 fn counterexample(
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     trace: &TraceInput,
     disposition: &ClauseDisposition,
     undefined: Option<FirstUndefined>,
@@ -4162,7 +4165,7 @@ fn undefined_violation_at(disposition: &ClauseDisposition) -> Option<u64> {
 /// condition reads the same in the unit, or the node's own index.
 fn atom_classes(
     _run: &CompiledRun<'_>,
-    node: &fsl_semantics::check::TemporalClauseNode,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> Vec<usize> {
     let nodes = node.clause().formula().nodes();
     (0..nodes.len())
@@ -4170,14 +4173,9 @@ fn atom_classes(
             if !matches!(nodes.get(index), Some(FormulaNode::Holds { .. })) {
                 return index;
             }
-            let key =
-                node.formula_node_key(fsl_semantics::check::FormulaNodeId::from_arena_index(index));
+            let key = node.formula_nodes().get(index);
             key.and_then(|key| {
-                (0..index).find(|earlier| {
-                    node.formula_node_key(fsl_semantics::check::FormulaNodeId::from_arena_index(
-                        *earlier,
-                    )) == Some(key)
-                })
+                (0..index).find(|earlier| node.formula_nodes().get(*earlier) == Some(key))
             })
             .unwrap_or(index)
         })
@@ -4188,24 +4186,25 @@ fn atom_classes(
 /// names it.
 pub(super) fn clause_source_ref(
     package: &fsl_package::CheckedPackage,
-    node: &fsl_semantics::check::TemporalClauseNode,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> Option<fsl_foundation::source::provenance::RawSourceRef> {
     let graph = package.graph();
-    let location = graph.occurrence(node.identity(), node.claim())?;
+    let location = graph.occurrence(node.identity().clone(), node.claim())?;
     Some(graph.region(location)?.source().clone())
 }
 
 /// The checked location of the clause's activation guard.
 fn guard_location(
-    node: &fsl_semantics::check::TemporalClauseNode,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> Option<filament_semantic_value::location::ExpressionLocation> {
-    node.guard().map(|(guard, _)| guard.location().clone())
+    node.guard()
+        .map(|(guard, _)| guard.root().location().clone())
 }
 
 /// The spine's own form of the evaluator's result report (FR-100-AC-8).
 fn finite_window_report(
     run: &CompiledRun<'_>,
-    node: &fsl_semantics::check::TemporalClauseNode,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
     parts: (
         fsl_eval::temporal::Basis,
         Vec<fsl_eval::temporal::SupportPair>,
@@ -4223,45 +4222,6 @@ fn finite_window_report(
     Ok(report)
 }
 
-pub(super) trait FormulaNodeArenaIndex {
-    fn arena_index(self) -> usize;
-}
-
-impl FormulaNodeArenaIndex for fsl_semantics::check::FormulaNodeId {
-    fn arena_index(self) -> usize {
-        self.index()
-    }
-}
-
-impl FormulaNodeArenaIndex for filament_checked::model::temporal::FormulaNodeId {
-    fn arena_index(self) -> usize {
-        self.index()
-    }
-}
-
-pub(super) fn source_formula_node_id(
-    id: impl FormulaNodeArenaIndex,
-) -> fsl_semantics::check::FormulaNodeId {
-    fsl_semantics::check::FormulaNodeId::from_arena_index(id.arena_index())
-}
-
-fn source_temporal_profile(
-    profile: filament_checked::model::temporal::TemporalProfile,
-) -> fsl_semantics::check::TemporalProfile {
-    use filament_checked::model::temporal::TemporalProfile as EvaluatorProfile;
-    use fsl_semantics::check::TemporalProfile as SourceProfile;
-
-    match profile {
-        EvaluatorProfile::EventPositionFalseExtension => SourceProfile::EventPositionFalseExtension,
-        EvaluatorProfile::FixedSampleFalseExtension => SourceProfile::FixedSampleFalseExtension,
-        EvaluatorProfile::TimestampedEventFiniteWindow => {
-            SourceProfile::TimestampedEventFiniteWindow
-        }
-        EvaluatorProfile::InfiniteTrace => SourceProfile::InfiniteTrace,
-        EvaluatorProfile::Timed => SourceProfile::Timed,
-    }
-}
-
 fn finite_window_report_named<E>(
     (basis, support, premises, identity): (
         fsl_eval::temporal::Basis,
@@ -4270,7 +4230,7 @@ fn finite_window_report_named<E>(
         fsl_eval::temporal::ResultIdentity,
     ),
     key: super::correction::EvidenceKey,
-    names: &dyn Fn(fsl_semantics::check::FormulaNodeId) -> Result<String, E>,
+    names: &dyn Fn(filament_checked::model::temporal::FormulaNodeId) -> Result<String, E>,
 ) -> Result<FiniteWindowReport, E> {
     use fsl_eval::temporal::{Assessment, Basis, ClockCover, LowerBoundary};
     Ok(FiniteWindowReport {
@@ -4288,7 +4248,7 @@ fn finite_window_report_named<E>(
             .map(|pair| {
                 Ok(FiniteWindowSupport {
                     position: pair.position.index(),
-                    atom: names(source_formula_node_id(pair.atom))?,
+                    atom: names(pair.atom)?,
                 })
             })
             .collect::<Result<_, E>>()?,
@@ -4323,7 +4283,7 @@ fn finite_window_report_named<E>(
 /// occurrence, with no trigger (a run request carries no trigger delivery).
 fn evidence_key(
     run: &CompiledRun<'_>,
-    node: &fsl_semantics::check::TemporalClauseNode,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> Result<super::correction::EvidenceKey, Box<RunRefusal>> {
     let clause = fsl_foundation::node_wire::node_key_to_text(&node.identity()).map_err(|_| {
         Box::new(RunRefusal::Fault(
@@ -4353,8 +4313,8 @@ fn evidence_key(
 pub(super) fn atom_name(
     package: &fsl_package::CheckedPackage,
     sources: &[Source],
-    node: &fsl_semantics::check::TemporalClauseNode,
-    atom: fsl_semantics::check::FormulaNodeId,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+    atom: filament_checked::model::temporal::FormulaNodeId,
 ) -> Result<String, Box<RunRefusal>> {
     source_render::atom_name(package, sources, node, atom).map(|rendered| rendered.name)
 }
@@ -4438,9 +4398,9 @@ pub fn name_clause_atom(
 /// (FR-100-AC-8).
 fn window_verdict<E>(
     verdict: fsl_eval::temporal::WindowVerdict,
-    names: &dyn Fn(fsl_semantics::check::FormulaNodeId) -> Result<String, E>,
+    names: &dyn Fn(filament_checked::model::temporal::FormulaNodeId) -> Result<String, E>,
     guard: Option<filament_semantic_value::location::ExpressionLocation>,
-    undefined_atom: Option<fsl_semantics::check::FormulaNodeId>,
+    undefined_atom: Option<filament_checked::model::temporal::FormulaNodeId>,
 ) -> Result<Option<TemporalVerdict>, E> {
     use fsl_eval::temporal::{IndeterminateReason, WindowVerdict};
     Ok(Some(match verdict {
@@ -4463,7 +4423,7 @@ fn window_verdict<E>(
                 IndeterminateReason::MissingValuation { position, atom } => {
                     TemporalIndeterminateReason::MissingValuation {
                         position: position.index(),
-                        atom: names(source_formula_node_id(atom))?,
+                        atom: names(atom)?,
                         instance: None,
                         also_held_by: Vec::new(),
                     }
@@ -4471,7 +4431,7 @@ fn window_verdict<E>(
                 IndeterminateReason::ConflictingValuation { position, atom } => {
                     TemporalIndeterminateReason::ConflictingValuation {
                         position: position.index(),
-                        atom: names(source_formula_node_id(atom))?,
+                        atom: names(atom)?,
                     }
                 }
                 IndeterminateReason::IncompleteInput => {
@@ -4527,7 +4487,7 @@ fn verdict_of_undefined(undefined: UndefinedEvaluation) -> TemporalVerdict {
 #[implements("FR-100-AC-8")]
 fn shared_window_verdict<E>(
     evaluation: &std::sync::Arc<fsl_eval::temporal::WindowEvaluation>,
-    names: &dyn Fn(fsl_semantics::check::FormulaNodeId) -> Result<String, E>,
+    names: &dyn Fn(filament_checked::model::temporal::FormulaNodeId) -> Result<String, E>,
     guard: Option<filament_semantic_value::location::ExpressionLocation>,
 ) -> Result<Option<TemporalVerdict>, E> {
     use fsl_eval::temporal::{IndeterminateReason, WindowVerdict};
@@ -4549,7 +4509,7 @@ fn shared_window_verdict<E>(
                 IndeterminateReason::MissingValuation { position, atom } => {
                     TemporalIndeterminateReason::MissingValuation {
                         position: position.index(),
-                        atom: names(source_formula_node_id(*atom))?,
+                        atom: names(*atom)?,
                         instance: None,
                         also_held_by: Vec::new(),
                     }
@@ -4557,7 +4517,7 @@ fn shared_window_verdict<E>(
                 IndeterminateReason::ConflictingValuation { position, atom } => {
                     TemporalIndeterminateReason::ConflictingValuation {
                         position: position.index(),
-                        atom: names(source_formula_node_id(*atom))?,
+                        atom: names(*atom)?,
                     }
                 }
                 IndeterminateReason::IncompleteInput => {
@@ -4571,7 +4531,7 @@ fn shared_window_verdict<E>(
             at,
             cause: UndefinedCause::InsufficientData(data),
         }) => {
-            let Some(atom) = evaluation.undefined_atom.map(source_formula_node_id) else {
+            let Some(atom) = evaluation.undefined_atom else {
                 return Ok(None);
             };
             names(atom)?;
@@ -4680,7 +4640,7 @@ pub struct FiniteWindowReport {
     pub support: Vec<FiniteWindowSupport>,
     /// Actual source regions of the named checked atoms, keyed by producer formula id.
     pub atom_regions: BTreeMap<
-        fsl_semantics::check::FormulaNodeId,
+        filament_checked::model::temporal::FormulaNodeId,
         fsl_foundation::source::provenance::SourceRegion,
     >,
     /// Region of the atom named by an indeterminate verdict, when one is named.
@@ -4720,10 +4680,10 @@ pub struct SharedFiniteWindowReport {
     /// The original support, premises, identity and terminal cause.
     pub evaluation: SharedWindowEvaluation,
     /// Names already resolved for this report, indexed by producer formula id.
-    pub atom_names: BTreeMap<fsl_semantics::check::FormulaNodeId, String>,
+    pub atom_names: BTreeMap<filament_checked::model::temporal::FormulaNodeId, String>,
     /// Source regions already resolved for the named atoms.
     pub atom_regions: BTreeMap<
-        fsl_semantics::check::FormulaNodeId,
+        filament_checked::model::temporal::FormulaNodeId,
         fsl_foundation::source::provenance::SourceRegion,
     >,
     /// Region of the atom named by an indeterminate verdict.
@@ -4851,7 +4811,7 @@ impl FiniteWindowReportView {
     pub fn atom_regions(
         &self,
     ) -> &BTreeMap<
-        fsl_semantics::check::FormulaNodeId,
+        filament_checked::model::temporal::FormulaNodeId,
         fsl_foundation::source::provenance::SourceRegion,
     > {
         match self {
@@ -5013,14 +4973,10 @@ pub(crate) fn trace_refusal(refusal: TemporalRefusal) -> TemporalTraceRefusal {
         TemporalRefusal::EmptyLoop => TemporalTraceRefusal::EmptyLoop,
         TemporalRefusal::TraceTooLong => TemporalTraceRefusal::TraceTooLong,
         TemporalRefusal::LassoUnderBoundedProfile { profile } => {
-            TemporalTraceRefusal::LassoUnderBoundedProfile {
-                profile: source_temporal_profile(profile),
-            }
+            TemporalTraceRefusal::LassoUnderBoundedProfile { profile: profile }
         }
         TemporalRefusal::ProfileNotEvaluated { profile } => {
-            TemporalTraceRefusal::ProfileNotEvaluated {
-                profile: source_temporal_profile(profile),
-            }
+            TemporalTraceRefusal::ProfileNotEvaluated { profile: profile }
         }
         TemporalRefusal::Position(position) => TemporalTraceRefusal::Position(match position {
             PositionRefusal::NotDecimal => TemporalPositionRefusal::NotDecimal,

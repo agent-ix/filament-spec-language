@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Slot order and availability from the actual native program and local frame.
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_exact::{Charge, ChargePoint, Integer};
 use fsl_foundation::budget::DiagnosticBudget;
-use fsl_semantics::source::ProtocolNodeId;
 
 use super::admission::ProjectionStop;
 use super::bindings::{Binding, Bindings, ProducerIndex};

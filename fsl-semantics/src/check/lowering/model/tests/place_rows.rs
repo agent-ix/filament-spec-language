@@ -3,6 +3,7 @@
 //! "Timed-model nodes").
 
 use super::super::element_type;
+use filament_checked::model::timed::ClockPlaceStep;
 use ix_trace_rs::trace;
 
 /// SR-1746002 FND-002: a slot row below an `Option<..>` collection, FSL
@@ -25,7 +26,6 @@ fn the_element_type_reads_through_an_option() {
 #[trace("FR-230-AC-19", "FR-230-AC-62")]
 #[test]
 fn a_package_map_of_clocks_lists_a_key_selected_place() {
-    use super::super::super::PlaceStep;
     use super::{key, object, one, DomainPackage, DomainPackageRecord};
     use super::{FieldMemberRecord, NativeValueType, ValueTypeRef};
     use crate::check::lowering::model::AdmittedModel;
@@ -33,6 +33,7 @@ fn a_package_map_of_clocks_lists_a_key_selected_place() {
     use crate::model::domain_package::AliasTypeRecord;
     use crate::model::domain_package::{MapTypeRecord, RecordValueTypeRecord};
     use crate::model::normalize::{normalize, NormalizeOutcome};
+    use filament_checked::model::timed::ClockPlaceStep;
     use filament_exact::Presence;
 
     let package = DomainPackage::new(
@@ -108,11 +109,11 @@ fn a_package_map_of_clocks_lists_a_key_selected_place() {
     assert!(named.contains(&"t.[key].x".to_owned()), "{named:?}");
 
     let ticks = places.iter().find(|p| p.name() == "m.[key]").unwrap();
-    let PlaceStep::Slot(shape) = &ticks.path[1] else {
+    let ClockPlaceStep::Slot(shape) = &ticks.path[1] else {
         panic!("a map slot step");
     };
-    assert!(shape.map && shape.unique && !shape.ordered);
-    assert_eq!((shape.min, shape.max), (0, Some(2)));
+    assert!(shape.is_map() && shape.unique() && !shape.ordered());
+    assert_eq!(((*shape).min(), (*shape).max()), (0, Some(2)));
     let rows = ticks.rows();
     assert_eq!(rows[0].collection_kind, "map");
     assert_eq!(
@@ -137,7 +138,7 @@ fn a_map_slot_selector_is_the_key_node_of_the_map_type() {
     use super::{key, object, one, DomainPackage, DomainPackageRecord};
     use super::{FieldMemberRecord, NativeValueType, ValueTypeRef};
     use crate::check::family::fixtures::{fixture_source, scope_with};
-    use crate::check::family::OccurrenceMap;
+    use crate::check::family::DeclarationOccurrences;
     use crate::check::lowering::model::AdmittedModel;
     use crate::check::lowering::{generated_location, Lowering};
     use crate::check::timed_model::clock_fields;
@@ -210,7 +211,7 @@ fn a_map_slot_selector_is_the_key_node_of_the_map_type() {
     assert_eq!(fields.len(), 3);
 
     let owner = crate::check::SourceOwner::from(&fixture_source());
-    let mut occurrences = OccurrenceMap::default();
+    let mut occurrences = DeclarationOccurrences::default();
     let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
     let models = [model];
     let location = generated_location();

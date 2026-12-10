@@ -25,6 +25,7 @@ use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, DocumentRef, Observation,
 };
 
+use filament_checked::CheckedNode;
 use filament_exact::Cancel;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -32,7 +33,7 @@ use filament_semantic_value::location::{
 use fsl_model_intake::package_input;
 use fsl_replay::spine::{self, CheckedUnit, CompileRefusal, ParseRequest, SpineLimits};
 use fsl_replay::{Code, DependencyInput, SourceIdentity};
-use fsl_semantics::check::{CheckCause, CheckedNode};
+use fsl_semantics::check::CheckCause;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -463,7 +464,7 @@ fn operation_name(owner: &str, name: &str) -> String {
 /// Every dispatched call under `node`: its member name and the table it names.
 fn calls(
     node: CheckedNode<'_>,
-    operations: &[fsl_semantics::check::DispatchOperation],
+    operations: &[filament_checked::model::dispatch::DispatchOperation],
     found: &mut Vec<(String, usize)>,
 ) {
     if let NodeKind::Dispatch {
@@ -520,14 +521,14 @@ fn unit_compile_carries_one_linked_table_per_called_operation() {
         graph
             .function_state(index)
             .expect("a function")
-            .name
+            .name()
             .to_owned()
     };
     let mut tables: Vec<(String, String, usize)> = graph
         .dispatch_tables()
         .iter()
         .map(|table| {
-            let linked = |subtype| named(table.linked_for(&subtype).expect("linked").body);
+            let linked = |subtype| named(table.linked_for(&subtype).expect("linked").body());
             (
                 linked(a.clone()),
                 linked(b.clone()),
@@ -557,13 +558,13 @@ fn unit_compile_carries_one_linked_table_per_called_operation() {
     // the `area` candidate, whichever table index each has.
     let linked_pair = |table: usize| {
         let table = &graph.dispatch_tables()[table];
-        let linked = |subtype| named(table.linked_for(&subtype).expect("linked").body);
+        let linked = |subtype| named(table.linked_for(&subtype).expect("linked").body());
         (linked(a.clone()), linked(b.clone()))
     };
     let mut found = Vec::new();
     for clause in ["c1", "c2", "c3"] {
         calls(
-            graph.state_clause(clause).expect("clause").body(),
+            graph.state_clause(clause).expect("clause").body().root(),
             graph.scope().dispatch_operations(),
             &mut found,
         );
@@ -788,12 +789,12 @@ fn a_candidates_precondition_is_the_units_pre_clauses_not_the_domain_requires() 
     assert!(table
         .linked_for(&a)
         .expect("A links")
-        .precondition
+        .precondition()
         .is_some());
     assert!(table
         .linked_for(&b)
         .expect("B links")
-        .precondition
+        .precondition()
         .is_none());
 
     // Without the unit `pre` clauses no candidate has a precondition,
@@ -810,7 +811,7 @@ fn a_candidates_precondition_is_the_units_pre_clauses_not_the_domain_requires() 
         assert!(table
             .linked_for(&subtype)
             .expect("links")
-            .precondition
+            .precondition()
             .is_none());
     }
 }
@@ -1076,7 +1077,7 @@ fn a_call_on_an_abstract_conforming_type_names_the_roots_table() {
     let graph = checked.package().graph();
     let mut found = Vec::new();
     calls(
-        graph.state_clause("cm").expect("cm").body(),
+        graph.state_clause("cm").expect("cm").body().root(),
         graph.scope().dispatch_operations(),
         &mut found,
     );
@@ -1146,7 +1147,7 @@ fn a_function_synthesized_for_dispatch_is_located_at_the_declarations_it_came_fr
     let graph = checked.package().graph();
     let region_text = |name: &str| -> (String, String) {
         let index = (0..)
-            .map_while(|index| graph.function_state(index).map(|state| (index, state.name)))
+            .map_while(|index| graph.function_state(index).map(|state| (index, state.name())))
             .find_map(|(index, found)| (found == name).then_some(index))
             .unwrap_or_else(|| panic!("a function named {name}"));
         let location = Location::root(Origin::Body {
@@ -1415,7 +1416,7 @@ fn pre_observations(
     );
     AdmittedObservations {
         usage: AdmissionUsage::default(),
-        clause: clause.identity(),
+        clause: clause.identity().clone(),
         current: None,
         pre: Some(Observation {
             identity: DocumentRef {
@@ -1465,7 +1466,7 @@ fn observed_dispatch_records_the_actual_effective_precondition_and_body() {
         ordinary,
         FamilyOutcome::Evaluated(Outcome::Completed(Quire::Boolean(true)))
     ));
-    let observations = pre_observations(&checked, "c", receiver);
+    let observations = pre_observations(&checked, "c", receiver.clone());
     let mut meter = Meter::new(spine::default_accounting(1_000_000));
     let observed = checked
         .package()
@@ -1541,8 +1542,8 @@ fn evaluation_runs_the_body_the_linked_table_selects_for_the_receivers_type() {
     let a = graph.state_clause("onA").expect("onA").context();
     let b = graph.state_clause("onB").expect("onB").context();
     assert_ne!(a, b);
-    assert!(evaluate_pre(&checked, "onA", b));
-    assert!(!evaluate_pre(&checked, "onA", a));
+    assert!(evaluate_pre(&checked, "onA", b.clone()));
+    assert!(!evaluate_pre(&checked, "onA", a.clone()));
 }
 
 /// FR-395-AC-12 (TC-1089 step 8): a function the checker synthesizes from an
@@ -1748,7 +1749,7 @@ fn own_precondition_clauses_conjoin_in_ascending_name_whatever_the_source_order(
             .state_clause("c1")
             .expect("c1")
             .context();
-        let (outcome, charged) = run_pre(&checked, "c1", receiver);
+        let (outcome, charged) = run_pre(&checked, "c1", receiver.clone());
         (format!("{outcome:?}"), charged)
     };
     let falsy =
@@ -1812,7 +1813,7 @@ fn run_sub_size_probe(sub_pre: &[(&str, bool)], a_pre: &[(&str, bool)]) -> Famil
         .state_clause("c1")
         .expect("c1")
         .context();
-    run_pre(&checked, "c1", receiver).0
+    run_pre(&checked, "c1", receiver.clone()).0
 }
 
 fn is_precondition_false(outcome: &FamilyOutcome<Quire>) -> bool {

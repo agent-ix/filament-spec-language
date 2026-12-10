@@ -163,13 +163,15 @@ fn objective(
         Some(ValueType::CarriedQuantity(quantity)) => {
             quantity_value_form(package, package_name, quantity.unit())?
         }
-        None if checked
-            .plan()
-            .is_some_and(|plan| plan.shape().time_source.is_some()) =>
+        None if checked.plan().is_some()
+            && checked
+                .plan_facts()
+                .is_some_and(|facts| facts.time_source().is_some()) =>
         {
             let source = checked
                 .plan()
-                .and_then(|plan| plan.shape().time_source.as_ref())
+                .and(checked.plan_facts())
+                .and_then(|facts| facts.time_source())
                 .expect("timed plan objective has a time source");
             ValueForm::Quantity {
                 unit: source.unit.clone(),
@@ -355,16 +357,16 @@ pub(super) fn run(
         .graph()
         .population_bounds()
         .iter()
-        .filter(|bound| bound.model == model_alias)
+        .filter(|bound| bound.model() == model_alias)
     {
         let shape = checked
             .plan()
             .ok_or_else(|| method_failure("plan shape missing"))?
             .shape();
         let population = shape
-            .populations
+            .populations()
             .iter()
-            .find(|population| population.field == bound.population.as_str())
+            .find(|population| population.field() == bound.population().as_str())
             .ok_or_else(|| {
                 method_failure("the checked population bound has no admitted plan population")
             })?;
@@ -375,9 +377,9 @@ pub(super) fn run(
             let count = state
                 .state()
                 .populations
-                .get(&population.key)
+                .get(population.key())
                 .map_or(0, |objects| objects.len());
-            if u64::try_from(count).unwrap_or(u64::MAX) > bound.maximum {
+            if u64::try_from(count).unwrap_or(u64::MAX) > bound.maximum() {
                 return Err(RunCause::SynthesisSnapshot {
                     file: initial.to_owned(),
                     record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
@@ -386,9 +388,9 @@ pub(super) fn run(
                             "above-maximum",
                         ),
                         fields: std::collections::BTreeMap::from([
-                            ("population", population.field.clone()),
+                            ("population", population.field().to_owned()),
                             ("count", count.to_string()),
-                            ("maximum", bound.maximum.to_string()),
+                            ("maximum", bound.maximum().to_string()),
                         ]),
                         path: Vec::new(),
                         kernel: None,
@@ -1026,13 +1028,14 @@ fn render(
             let operation = rules
                 .operation(step)
                 .ok_or_else(|| method_failure("a reported step has no admitted operation"))?;
-            if operation.name.is_empty() || operation.parameters.len() != step.arguments().len() {
+            if operation.name().is_empty() || operation.parameters().len() != step.arguments().len()
+            {
                 return Err(method_failure(
                     "a reported step violates its admitted operation signature",
                 ));
             }
             let arguments = operation
-                .parameters
+                .parameters()
                 .iter()
                 .zip(step.arguments())
                 .map(|((name, _), text)| {
@@ -1041,7 +1044,7 @@ fn render(
                 })
                 .collect::<Result<_, RunCause>>()?;
             Ok(RenderedStep {
-                operation: operation.name.clone(),
+                operation: operation.name().to_owned(),
                 arguments,
                 delay: rules.timed_delay(step).map(|(delay, unit)| {
                     json!({

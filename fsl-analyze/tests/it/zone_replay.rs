@@ -251,8 +251,8 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
             },
             &crate::model_settle_support::envelope_at(
                 counterexample.clone(),
-                node.identity(),
-                fsl_replay::OccurrenceKey::new(node.identity(), node.claim().clone()),
+                node.identity().clone(),
+                fsl_replay::OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
             ),
             None,
             fsl_replay::ReplayLimits::default(),
@@ -936,8 +936,8 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
              {{ always (holds(c.late) implies eventually[2 ms, 2 ms] holds(c.retried)) }}\n"
         ),
     );
-    let clause = punctual.package.graph().temporal_clauses()[0].clause();
-    let span = clause.unsupported_punctual().expect("a punctual interval");
+    let span = punctual.package.graph().temporal_clause_facts()[0]
+        .unsupported_punctual().expect("a punctual interval");
     let disposed = UnsupportedItem::PunctualInterval { span };
     let record = settle_zone_check::<&'static str>(
         ZoneItem::Unsupported(&disposed),

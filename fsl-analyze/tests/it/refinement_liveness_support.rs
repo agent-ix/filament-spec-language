@@ -11,14 +11,13 @@ use fsl_replay::{
     replay_refinement_trace, LivenessHalf, ModelCheckLimits, ModelCheckOutcome, RefinementOutcome,
     RefinementTraceSettlement, SafetyOutcome, TemporalCounterexample,
 };
-use fsl_semantics::check::CheckedRefinement;
 use fsl_semantics::model::observation::DocumentRef;
 
 use crate::refinement_aux::{World as AuxWorld, UNLIMITED as AUX_UNLIMITED};
 
 pub(crate) fn check_aux(world: &AuxWorld<'_>) -> RefinementOutcome {
     run(
-        world.refinement(),
+        &world.refinement(),
         world.concrete_request(AUX_UNLIMITED),
         world.package(),
         world.abstract_initials(),
@@ -36,7 +35,7 @@ pub(crate) fn hidden_tick_refinement(rows: &str) -> String {
 }
 
 pub(crate) fn run(
-    refinement: &CheckedRefinement,
+    refinement: &dyn fsl_replay::RefinementRead,
     concrete: ModelSimulationRequest<'_>,
     package: &CheckedPackage,
     abstract_initials: Vec<DocumentRef>,
@@ -45,7 +44,7 @@ pub(crate) fn run(
 }
 
 pub(crate) fn run_with_spill(
-    refinement: &CheckedRefinement,
+    refinement: &dyn fsl_replay::RefinementRead,
     concrete: ModelSimulationRequest<'_>,
     package: &CheckedPackage,
     abstract_initials: Vec<DocumentRef>,
@@ -107,7 +106,7 @@ pub(crate) fn replayed(
                     Vec::new(),
                 )
                 .expect("the native concrete subject"),
-                refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+                refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
                 abstract_initial: world.abstract_initials().into(),
             },
             abstract_protocol_binding: None,

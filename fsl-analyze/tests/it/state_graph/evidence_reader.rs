@@ -176,7 +176,7 @@ fn a_single_existential_envelope_is_checked_for_its_kind_and_subject() {
         .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == "HyperProgress")
-        .and_then(|clause| clause.assembled_occurrence())
+        .and_then(|clause| clause.occurrence())
         .expect("the clause has an occurrence")
         .clone();
     let mut replay = |kind: ObligationKind, identity: &[&str]| {
@@ -362,7 +362,7 @@ fn a_state_graph_envelope_with_another_kind_or_claim_is_refused() {
         .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == "HyperProgress")
-        .and_then(|clause| clause.assembled_occurrence())
+        .and_then(|clause| clause.occurrence())
         .expect("the clause has an occurrence")
         .clone();
     let member = |result: Result<_, ReplayRefusal>| match result {

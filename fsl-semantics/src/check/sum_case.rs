@@ -19,9 +19,10 @@ use filament_semantic_value::declaration::{
 };
 use filament_semantic_value::location::ExpressionLocation as Location;
 
-use super::ir::{NodeId, Slot};
 use super::refusal::internal::semantic_stage as fault;
 use super::refusal::{CheckCause, SemanticCheckRefusal};
+use filament_checked::node::NodeId;
+use filament_checked::node::Slot;
 
 /// Which of FSpec FR-146's exhaustiveness obligations a `case` failed, in
 /// FR-146's order.
@@ -216,8 +217,12 @@ impl<'a> UnionMember<'a> {
     }
 
     /// The construction node over its checked payload `arguments`.
-    pub(crate) fn finish(self, arguments: Vec<NodeId>, location: &Location) -> super::ir::Node {
-        super::ir::Node {
+    pub(crate) fn finish(
+        self,
+        arguments: Vec<NodeId>,
+        location: &Location,
+    ) -> super::source_facts::NodeDraft {
+        super::source_facts::NodeDraft {
             kind: NodeKind::UnionValue {
                 declaration: self.declaration.clone(),
                 member: self.position,

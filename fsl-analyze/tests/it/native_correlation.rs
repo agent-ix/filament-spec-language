@@ -1500,13 +1500,13 @@ fn the_effect_read_map_narrows_only_an_exact_set_of_effect_nodes() {
         .graph()
         .protocol("P")
         .expect("P checks")
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
         .map(|control| {
             (
-                control.node,
-                control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect,
+                control.node(),
+                control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect,
             )
         })
         .collect();

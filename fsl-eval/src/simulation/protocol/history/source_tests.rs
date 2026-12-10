@@ -185,9 +185,9 @@ fn native_source_producer_component_keeps_ordered_values_origins_and_ancestors()
             owner: &owner,
         };
         let mut roots = vec![Binding::Produced(over)];
-        for (index, capture) in protocol.obligations.captures.iter().enumerate() {
+        for (index, capture) in protocol.obligations().captures().iter().enumerate() {
             let DiagnosticEvaluation::Completed { value, origins } = native
-                .evaluate(&capture.initializer, &roots, &mut producers)
+                .evaluate(&capture.initializer(), &roots, &mut producers)
                 .expect("real source production")
             else {
                 panic!("capture must complete")
@@ -250,7 +250,7 @@ fn native_source_producer_component_unavailability_is_lazy_and_occurrence_specif
         let roots = [Binding::Produced(over), Binding::Rejected];
         let DiagnosticEvaluation::Completed { value, origins } = native
             .evaluate(
-                &protocol.obligations.captures[1].initializer,
+                &protocol.obligations().captures()[1].initializer(),
                 &roots,
                 &mut producers,
             )
@@ -269,7 +269,7 @@ fn native_source_producer_component_unavailability_is_lazy_and_occurrence_specif
         ];
         let DiagnosticEvaluation::Completed { value, .. } = native
             .evaluate(
-                &protocol.obligations.captures[2].initializer,
+                &protocol.obligations().captures()[2].initializer(),
                 &roots,
                 &mut producers,
             )
@@ -293,7 +293,7 @@ fn native_source_producer_component_unavailability_is_lazy_and_occurrence_specif
                 cause, location, ..
             } = native
                 .evaluate(
-                    &protocol.obligations.captures[2].initializer,
+                    &protocol.obligations().captures()[2].initializer(),
                     &roots,
                     &mut producers,
                 )
@@ -312,7 +312,7 @@ fn native_source_producer_component_unavailability_is_lazy_and_occurrence_specif
         }
         let bad = [Binding::Produced(ProducerIndex(usize::MAX))];
         match native.evaluate(
-            &protocol.obligations.captures[0].initializer,
+            &protocol.obligations().captures()[0].initializer(),
             &bad,
             &mut producers,
         ) {
@@ -349,9 +349,9 @@ fn native_source_producer_component_retains_original_owned_work_denial() {
             .graph()
             .protocol("Frames")
             .expect("protocol")
-            .obligations
-            .captures[1]
-            .initializer;
+            .obligations()
+            .captures()[1]
+            .initializer();
         match native.evaluate(body, &[], &mut producers) {
             Err(SourceStop::Projection(ProjectionStop::Owned(BudgetStop::Accounting(record)))) => {
                 assert_eq!(record.limit_kind, LimitKind::WorkUnits);
@@ -371,9 +371,9 @@ fn native_source_frame_metadata_bounds_preserve_the_detecting_node() {
             .graph()
             .protocol("Frames")
             .expect("protocol")
-            .obligations
-            .captures[1]
-            .initializer;
+            .obligations()
+            .captures()[1]
+            .initializer();
         let expected = body.root().location().clone();
         let run = |retained| {
             let request = Cancel::new();
@@ -459,9 +459,9 @@ fn native_source_frame_task_work_denial_keeps_the_original_scope_and_point() {
             .graph()
             .protocol("Frames")
             .expect("protocol")
-            .obligations
-            .captures[1]
-            .initializer;
+            .obligations()
+            .captures()[1]
+            .initializer();
         let request = Cancel::new();
         let _polls = request.count_charges();
         let mut limits = LIMITS;

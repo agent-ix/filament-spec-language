@@ -3,8 +3,12 @@
 //! the function's own stage comments (QSL-4184).
 
 use super::*;
+use crate::check::node_walk::NodeWalk;
+use filament_checked::model::temporal::{TemporalProfile, TimeSourceKind};
+use filament_checked::CheckedBody;
 
 mod cx;
+mod graph_parts;
 use crate::check::timed_model::TimedDrafts;
 pub(super) use cx::{Cx, Late};
 use filament_exact::{Meter, ScalarLimits};
@@ -409,7 +413,7 @@ pub(super) fn stage_names_and_task_sets(cx: &mut Cx<'_>) -> Result<(), Vec<Seman
     let unit_refusals = Vec::new();
     // FSL FR-246: the task sets and the claims over them. They are timed
     // forms, so FR-230's facet gate admits them; every defect is reported.
-    let mut checked_task_sets = CheckedTaskSets::default();
+    let mut checked_task_sets = task_set::TaskSetsDraft::default();
     let mut task_sets_admitted = false;
     if !self_task_set_forms.is_empty() {
         let required = crate::value::layer::HeaderLayer::TemporalComplete;
@@ -898,14 +902,14 @@ pub(super) fn stage_signatures_and_models(
         for (_, candidate) in table.entries() {
             if let Err(refusal) = validate_dispatch_function(
                 signatures.as_slice(),
-                candidate.body,
+                candidate.body(),
                 &operation.parameters,
                 &operation.result,
                 DispatchFunctionRole::Body,
             ) {
                 refusals.push(refusal);
             }
-            if let Some(precondition) = candidate.precondition {
+            if let Some(precondition) = candidate.precondition() {
                 if let Err(refusal) = validate_dispatch_function(
                     signatures.as_slice(),
                     precondition,
@@ -916,7 +920,7 @@ pub(super) fn stage_signatures_and_models(
                     refusals.push(refusal);
                 }
             }
-            for &clause in &candidate.precondition_clauses {
+            for &clause in candidate.precondition_clauses() {
                 if let Err(refusal) = validate_dispatch_function(
                     signatures.as_slice(),
                     clause,
@@ -1006,7 +1010,7 @@ pub(super) fn stage_signatures_and_models(
         .filter_map(|clause| {
             Some((
                 clause.form.name.name.clone(),
-                FslCheckedGraph::subject_alias_of(&clause.form.over.value_type.head)?,
+                SourceCheckedGraph::subject_alias_of(&clause.form.over.value_type.head)?,
             ))
         })
         .collect();
@@ -1196,12 +1200,12 @@ pub(super) fn stage_function_drafts(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
         // upstream invariant is loud, not a quietly missing checked
         // type node (the review's own "or `expect`, if truly
         // unreachable" alternative for this exact site).
-        let variants: Vec<identity::SumVariant> = enum_binding
+        let variants: Vec<filament_checked::model::type_node::SumVariant> = enum_binding
             .members
             .iter()
             .map(|member| {
                 Identifier::new(member.case().to_owned())
-                    .map(identity::SumVariant::new)
+                    .map(identity::sum_variant)
                     .expect(
                         "an EnumBinding's own AdmittedEnumDeclaration/EnumMemberPreimage \
                              admission already validated every case name as an \
@@ -1209,7 +1213,7 @@ pub(super) fn stage_function_drafts(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
                     )
             })
             .collect();
-        let variants = identity::SumVariants::new(
+        let variants = identity::admit_sum_variants(
             variants,
             enum_binding.declaration.declaration().is_ordered(),
         )
@@ -1221,7 +1225,7 @@ pub(super) fn stage_function_drafts(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
         );
         type_nodes.push((
             node.clone(),
-            identity::CheckedTypeNode::Sum { node, variants },
+            filament_checked::construct::checked_type_node_sum(node, variants),
         ));
     }
     // `node_count` reads the same `CheckingLimits.nodes()` the `Typer`
@@ -1250,7 +1254,7 @@ pub(super) fn stage_function_drafts(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
     {
         let mut sealing_meter =
             filament_exact::Meter::new(contract_meter_limits).with_cancel(cancel.clone());
-        let mut sealing_occurrences = family::OccurrenceMap::default();
+        let mut sealing_occurrences = family::DeclarationOccurrences::default();
         let mut sealing = lowering::Lowering::new_with_source_owners(
             &scope,
             &owner,
@@ -1768,8 +1772,10 @@ pub(super) fn stage_state_clauses_and_contracts(
                         &probabilistic::PreconditionSite::Requires(clause.clause.position),
                     ));
                 }
-                operation_clauses.push(operation_clause::CheckedOperationClause::new(
-                    clause, checked,
+                operation_clauses.push(operation_clause::checked_operation_clause(
+                    clause,
+                    checked,
+                    &scope.facts,
                 ));
             }
             Err(refusal) => {
@@ -1787,7 +1793,7 @@ pub(super) fn stage_state_clauses_and_contracts(
     // evaluation per value.
     let mut type_invariants = Vec::with_capacity(self_type_invariants.len());
     let mut type_invariant_carried = Vec::with_capacity(self_type_invariants.len());
-    let function_bodies: Vec<&ir::CheckedBody> =
+    let function_bodies: Vec<&filament_checked::CheckedBody> =
         drafts.iter().map(|(_, body, _)| &body.body).collect();
     for invariant in &self_type_invariants {
         type_spans.insert(
@@ -1842,10 +1848,6 @@ pub(super) fn stage_state_clauses_and_contracts(
             }
         }
     }
-    let evaluator_type_invariants = type_invariants
-        .iter()
-        .map(CheckedTypeInvariant::evaluator_view)
-        .collect();
     // FR-124: each `terminal` declaration, a `when` predicate checked as a
     // Boolean invariant (FR-104). A model with no declaration is checked
     // to `TerminalDeclaration::None`.
@@ -1905,13 +1907,14 @@ pub(super) fn stage_state_clauses_and_contracts(
         )
         .with_source_owner(self_source_owners.get(&terminal.name).cloned());
         match terminal::check_terminal(index, terminal, &declarations, &mut contract_cx) {
-            Ok((declaration, used)) => {
+            Ok((declaration, slot_names, used)) => {
                 nodes_used = used;
-                terminals.push(CheckedTerminal {
+                terminals.push(terminal::TerminalDraft {
                     model: terminal.model.clone(),
                     package: terminal.package.clone(),
                     name: Some(terminal.name.clone()),
                     declaration,
+                    slot_names,
                     occurrence: None,
                 });
             }
@@ -1954,18 +1957,19 @@ pub(super) fn stage_state_clauses_and_contracts(
             {
                 continue;
             }
-            terminals.push(CheckedTerminal {
+            terminals.push(terminal::TerminalDraft {
                 model: alias.clone(),
                 package: package.clone(),
                 name: None,
-                declaration: TerminalDeclaration::None,
+                declaration: filament_checked::model::terminal::TerminalDeclaration::None,
+                slot_names: Vec::new(),
                 occurrence: None,
             });
         }
     }
     terminals
         .sort_by(|left, right| (&left.model, &left.package).cmp(&(&right.model, &right.package)));
-    checkin!(cx; contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,drafts,limits,model_inputs,models,nodes_used,pending_types,refusals,scope,self_alias_names,self_operation_clauses,self_source_owners,self_terminals,self_type_invariants,signatures,site_spans,type_spans,evaluator_type_invariants,operation_clauses,precondition_reads,state_clause_forms,state_clause_names,terminals,type_invariant_carried,type_invariants,typed_clauses);
+    checkin!(cx; contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,drafts,limits,model_inputs,models,nodes_used,pending_types,refusals,scope,self_alias_names,self_operation_clauses,self_source_owners,self_terminals,self_type_invariants,signatures,site_spans,type_spans,operation_clauses,precondition_reads,state_clause_forms,state_clause_names,terminals,type_invariant_carried,type_invariants,typed_clauses);
     Ok(())
 }
 
@@ -2022,7 +2026,7 @@ pub(super) fn stage_timed_models(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChec
     // FR-230: each `urgent when` predicate S3 lowers is located at its own
     // site, so its nodes' occurrences resolve.
     for model in &mut timed_models {
-        for (_, _, predicate) in model.urgency_predicates() {
+        for (_, predicate) in model.urgency_predicates() {
             for (site, spans) in &predicate.sites {
                 site_spans.insert(site.clone(), spans.clone());
             }
@@ -2068,7 +2072,7 @@ pub(super) fn stage_refinements_and_protocols(
             }))),
         });
     }
-    let mut refinement_slots: Vec<Option<CheckedRefinement>> = std::iter::repeat_with(|| None)
+    let mut refinement_slots: Vec<Option<RefinementDraft>> = std::iter::repeat_with(|| None)
         .take(self_refinements.len())
         .collect();
     let mut protocol_refinements = Vec::new();
@@ -2388,7 +2392,7 @@ pub(super) fn stage_refinements_and_protocols(
         .filter_map(|selection| {
             Some((
                 selection.selection.alias.as_str(),
-                TemporalProfile::from_identity(&selection.selection.identity)?,
+                crate::check::temporal_profile_from_identity(&selection.selection.identity)?,
             ))
         })
         .collect();
@@ -2465,6 +2469,7 @@ pub(super) fn stage_refinements_and_protocols(
             protocol,
             anchored.as_ref().ok().map(|(checked, _)| checked),
             protocol_profile_identity.as_deref(),
+            &temporal_aliases,
             &obligation_declarations,
             &mut obligation_cx,
         );
@@ -2481,7 +2486,7 @@ pub(super) fn stage_refinements_and_protocols(
                     &self_temporal_clauses,
                     &unit_declarations,
                 ) {
-                    Ok(requirements) => checked.requirements = requirements,
+                    Ok(found) => (checked.requirements, checked.requirement_spans) = found,
                     Err(requirement_refusals) => refusals.extend(requirement_refusals),
                 }
                 match protocol_memory::check_models(protocol, &checked.controls) {
@@ -2491,7 +2496,7 @@ pub(super) fn stage_refinements_and_protocols(
                     }
                 }
                 match protocol_relationship::check(protocol, &models, &scope) {
-                    Ok(relationships) => checked.relationships = relationships,
+                    Ok(found) => (checked.relationships, checked.relationship_spans) = found,
                     Err(relationship_refusals) => refusals.extend(
                         relationship_refusals
                             .into_iter()
@@ -2500,18 +2505,14 @@ pub(super) fn stage_refinements_and_protocols(
                 }
                 match obligations {
                     protocol_obligation::Obligations::Checked(checked_obligations, used) => {
-                        checked.obligations = *checked_obligations;
-                        for (template, form) in checked
-                            .obligations
-                            .compensations
-                            .iter_mut()
-                            .zip(&protocol.compensations)
-                        {
-                            template.temporal_profile = temporal_aliases
-                                .iter()
-                                .find(|(alias, _)| *alias == form.using.alias)
-                                .map(|(_, profile)| *profile);
-                        }
+                        let protocol_obligation::ObligationsChecked {
+                            obligations,
+                            compensation_spans,
+                            formed_units,
+                        } = *checked_obligations;
+                        checked.obligations = obligations;
+                        checked.compensation_spans = compensation_spans;
+                        checked.obligation_units = formed_units;
                         nodes_used = used;
                     }
                     protocol_obligation::Obligations::Refused(obligation_refusals) => {
@@ -2588,8 +2589,9 @@ pub(super) fn stage_refinements_and_protocols(
                     &control_declarations,
                     &mut control_cx,
                 ) {
-                    Ok((channels, used)) => {
+                    Ok((channels, spans, used)) => {
                         checked.channels = channels;
+                        checked.channel_spans = spans;
                         checked.owners = protocol_clause::owners(protocol, &checked);
                         nodes_used = used;
                     }
@@ -2690,7 +2692,7 @@ pub(super) fn stage_refinements_and_protocols(
     // now that every protocol clause of the unit is checked (FR-136
     // "Order of the checks"). A clause refused by its own checks
     // reported its refusals; the refinement that names it reports none
-    // for it and gives no `CheckedRefinement`.
+    // for it and gives no `RefinementDraft`.
     {
         let protocol_views: Vec<refinement::ProtocolView<'_>> = self_protocols
             .iter()
@@ -3012,7 +3014,7 @@ pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<Seman
                 match temporal_clause::condition::check_conditions(
                     index,
                     &clause.form,
-                    &checked,
+                    &checked.0,
                     &condition_declarations,
                     &step_targets,
                     &mut condition_cx.reborrow(&scope),
@@ -3368,9 +3370,9 @@ pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<Seman
         behaviours_checked: std::cell::Cell::new(0),
         clause_source: std::cell::RefCell::new(None),
     };
-    let mut checked_hyper: Vec<hyper_clause::CheckedHyperClause> = Vec::new();
+    let mut checked_hyper: Vec<hyper_clause::HyperClauseDraft> = Vec::new();
     let mut checked_finite_hyper: Vec<hyper_clause::CheckedFiniteHyperClause> = Vec::new();
-    let mut checked_relations: Vec<hyper_clause::CheckedModelRelation> = Vec::new();
+    let mut checked_relations: Vec<hyper_clause::RelationDraft> = Vec::new();
     for clause in &self_hyper_clauses {
         let mut contract_cx = crate::family::CheckContext::new(
             &hyper_declarations,
@@ -3384,16 +3386,16 @@ pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<Seman
             Ok(staged) => match staged.into_value() {
                 // FR-488: a clause over `behaviours` is emitted unless
                 // it is one of the constructs S4 refuses.
-                hyper_clause::CheckedHyper::Behaviours(checked) => {
+                hyper_clause::HyperChecked::Behaviours(checked) => {
                     match hyper_clause::emission::unemitted(&checked, &models, &scope) {
                         Some(refusal) => refusals.push(refusal),
                         None => checked_hyper.push(*checked),
                     }
                 }
-                hyper_clause::CheckedHyper::Finite(checked) => {
+                hyper_clause::HyperChecked::Finite(checked) => {
                     checked_finite_hyper.push(*checked);
                 }
-                hyper_clause::CheckedHyper::Relation(relation) => {
+                hyper_clause::HyperChecked::Relation(relation) => {
                     checked_relations.push(*relation);
                 }
             },
@@ -3454,7 +3456,7 @@ pub(super) fn stage_lowering_inputs(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
         .map(|(signature, body, _)| termination::TerminationSubject {
             name: &signature.name,
             parameters: &signature.parameters,
-            measure: body.measure.as_ref().map(ir::CheckedBody::root),
+            measure: body.measure.as_ref().map(CheckedBody::root),
             calls: &body.calls,
         })
         .collect();
@@ -3490,7 +3492,7 @@ pub(super) fn stage_lowering_inputs(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
             (callees, protocols)
         })
         .collect();
-    let occurrences = family::OccurrenceMap::default();
+    let occurrences = family::DeclarationOccurrences::default();
     // FR-094: the package's units and every compound unit typing formed,
     // kept until lowering has keyed each one's type node.
     let mut units = scope.types().units().clone();
@@ -3520,10 +3522,10 @@ pub(super) fn stage_lowering_inputs(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
         }
     }
     for protocol in &mut checked_protocols {
-        units.append(std::mem::take(&mut protocol.obligations.formed_units));
+        units.append(std::mem::take(&mut protocol.obligation_units));
         units.append(std::mem::take(&mut protocol.slots.formed_units));
     }
-    let evaluation_units = match FormedUnits::identify(&units) {
+    let evaluation_units = match super::identify_formed_units(&units) {
         Ok(formed) => formed,
         Err(identity) => {
             refusals.push(SemanticCheckRefusal {
@@ -3537,7 +3539,7 @@ pub(super) fn stage_lowering_inputs(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
         .iter()
         .zip(&locations)
         .map(
-            |((_, body, _), location)| match FormedUnits::identify(&body.formed_units) {
+            |((_, body, _), location)| match super::identify_formed_units(&body.formed_units) {
                 Ok(formed) => formed,
                 Err(identity) => {
                     refusals.push(SemanticCheckRefusal {
@@ -3652,10 +3654,10 @@ pub(super) fn stage_lower_in_order(
                         .filter_map(|source| protocol_places.get(source).copied().flatten()),
                 );
             }
-            for (fairness, _) in checked.protocol_fairness() {
+            for fairness in checked.0.protocol_fairness() {
                 if let Some(index) = protocol_list
                     .iter()
-                    .position(|protocol| protocol.form.name.name == fairness.protocol)
+                    .position(|protocol| protocol.form.name.name == fairness.protocol())
                 {
                     protocols.push(index);
                 }
@@ -3689,10 +3691,10 @@ pub(super) fn stage_lower_in_order(
                                 protocol
                                     .checked
                                     .controls
-                                    .controls
+                                    .controls()
                                     .iter()
-                                    .any(|control| control.step() == ControlStep::Attempt)
-                                    || !protocol.checked.obligations.compensations.is_empty()
+                                    .any(|control| control.step() == filament_checked::model::protocol::ControlStep::Attempt)
+                                    || !protocol.checked.obligations.compensations().is_empty()
                             })
                     })
             });
@@ -3700,19 +3702,21 @@ pub(super) fn stage_lower_in_order(
                 return Some(dense);
             }
             checked
+                .0
                 .protocol_fairness()
-                .any(|(fairness, _)| {
+                .iter()
+                .any(|fairness| {
                     protocol_list
                         .iter()
-                        .find(|protocol| protocol.form.name.name == fairness.protocol)
+                        .find(|protocol| protocol.form.name.name == fairness.protocol())
                         .is_some_and(|protocol| {
                             protocol
                                 .checked
                                 .controls
-                                .controls
+                                .controls()
                                 .iter()
-                                .any(|control| control.step() == ControlStep::Attempt)
-                                || !protocol.checked.obligations.compensations.is_empty()
+                                .any(|control| control.step() == filament_checked::model::protocol::ControlStep::Attempt)
+                                || !protocol.checked.obligations.compensations().is_empty()
                                 // QSL-4214: the protocol lists this clause in
                                 // `requires temporal`, so its clause waits for
                                 // the nodes the targets name.
@@ -3720,7 +3724,7 @@ pub(super) fn stage_lower_in_order(
                                     .checked
                                     .requirements
                                     .iter()
-                                    .any(|requirement| requirement.temporal == *source)
+                                    .any(|requirement| requirement.temporal() == *source)
                         })
                 })
                 .then_some(dense)
@@ -3732,7 +3736,7 @@ pub(super) fn stage_lower_in_order(
             .filter(|protocol| {
                 protocol.checked.requirements.iter().any(|requirement| {
                     temporal_positions
-                        .get(&requirement.temporal)
+                        .get(&requirement.temporal())
                         .is_some_and(|dense| deferred_protocol_fairness.contains(dense))
                 })
             })
@@ -3788,7 +3792,7 @@ pub(super) fn stage_lower_in_order(
                     result: &signature.result,
                     body: body.body.root(),
                     body_slots: &body.slot_names,
-                    measure: body.measure.as_ref().map(ir::CheckedBody::root),
+                    measure: body.measure.as_ref().map(CheckedBody::root),
                     measure_slots: &body.measure_slot_names,
                     population_targets: population_targets
                         .get(index)
@@ -3854,12 +3858,10 @@ pub(super) fn stage_lower_in_order(
                 }
                 let defer_attempt_clause = protocols.iter().any(|index| {
                     protocol_list.get(*index).is_some_and(|protocol| {
-                        protocol
-                            .checked
-                            .controls
-                            .controls
-                            .iter()
-                            .any(|control| control.step() == ControlStep::Attempt)
+                        protocol.checked.controls.controls().iter().any(|control| {
+                            control.step()
+                                == filament_checked::model::protocol::ControlStep::Attempt
+                        })
                     })
                 });
                 if let Err(refusal) = lowering.settle_mixed_cycle(defer_attempt_clause) {
@@ -3890,7 +3892,7 @@ pub(super) fn lower_temporal(
     refusals: &mut Vec<SemanticCheckRefusal>,
     checked_temporal: &[(
         usize,
-        temporal_clause::CheckedTemporalClause,
+        temporal_clause::ClauseCheck,
         temporal_clause::condition::TypedConditions,
     )],
     dense: usize,
@@ -3901,7 +3903,8 @@ pub(super) fn lower_temporal(
     };
     match lowering.temporal_clause(&lowering::TemporalClauseInput {
         index: *index,
-        clause: checked,
+        clause: &checked.0,
+        facts: &checked.1,
         conditions,
     }) {
         Ok(lowered) => {
@@ -3990,11 +3993,11 @@ pub(super) fn stage_lower_clauses_and_attempts(
         .map(|checked| {
             checked
                 .obligations
-                .compensations
+                .compensations()
                 .iter()
                 .map(|template| {
                     root(Origin::TypeDeclaration {
-                        name: lowering::compensation_origin(&checked.name, &template.name),
+                        name: lowering::compensation_origin(&checked.name, &template.name()),
                     })
                 })
                 .collect()
@@ -4010,7 +4013,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
         usize,
         usize,
         filament_exact::EffectiveId,
-        crate::model::operation::OperationDeclaration,
+        filament_checked::model::operation::OperationDeclaration,
         Location,
     )> = checked_hyper
         .iter()
@@ -4048,7 +4051,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
     let relation_operations: Vec<
         Vec<(
             filament_exact::EffectiveId,
-            crate::model::operation::OperationDeclaration,
+            filament_checked::model::operation::OperationDeclaration,
             Location,
         )>,
     > = checked_relations
@@ -4056,27 +4059,20 @@ pub(super) fn stage_lower_clauses_and_attempts(
         .enumerate()
         .map(|(relation_index, relation)| {
             relation
-                .executions()
+                .executions
                 .iter()
                 .zip(relation.execution_aliases())
                 .enumerate()
-                .filter_map(|(execution_index, ((_, operation), alias))| {
-                    let model = scope.declared_model(models, relation.name(), alias.as_str())?;
+                .filter_map(|(execution_index, (execution, alias))| {
+                    use hyper_clause::lowering::{hyper_location, Site};
+                    let operation = execution.operation();
+                    let model = scope.declared_model(models, &relation.name, alias.as_str())?;
                     let declaring = model.effective_id(&operation.declaring)?;
                     let declaration = scope
                         .operation_declaration(declaring.clone(), operation.operation.as_str())?
                         .clone();
-                    Some((
-                        declaring,
-                        declaration,
-                        hyper_clause::lowering::hyper_location(
-                            relation_index,
-                            hyper_clause::lowering::Site::RelationExecution(
-                                relation_index,
-                                execution_index,
-                            ),
-                        ),
-                    ))
+                    let site = Site::RelationExecution(relation_index, execution_index);
+                    Some((declaring, declaration, hyper_location(relation_index, site)))
                 })
                 .collect()
         })
@@ -4089,8 +4085,8 @@ pub(super) fn stage_lower_clauses_and_attempts(
                 (
                     form.spans.declaration.start,
                     lowering::AnchorInput {
-                        declaring: operation.declaring.clone(),
-                        operation: &operation.declaration,
+                        declaring: operation.declaring().clone(),
+                        operation: &operation.declaration(),
                         location,
                         reference,
                     },
@@ -4113,8 +4109,8 @@ pub(super) fn stage_lower_clauses_and_attempts(
             source_ordered_anchors.push((
                 source_order,
                 lowering::AnchorInput {
-                    declaring: bound.operation.declaring.clone(),
-                    operation: &bound.operation.declaration,
+                    declaring: bound.operation.declaring().clone(),
+                    operation: &bound.operation.declaration(),
                     location,
                     reference,
                 },
@@ -4151,10 +4147,10 @@ pub(super) fn stage_lower_clauses_and_attempts(
         .map(|(_, anchor)| anchor)
         .collect();
     for (checked, locations) in checked_protocols.iter().zip(&template_locations) {
-        for (template, location) in checked.obligations.compensations.iter().zip(locations) {
+        for (template, location) in checked.obligations.compensations().iter().zip(locations) {
             anchors.push(lowering::AnchorInput {
-                declaring: template.operation.declaring.clone(),
-                operation: &template.operation.declaration,
+                declaring: template.operation().declaring().clone(),
+                operation: &template.operation().declaration(),
                 location,
                 reference: location,
             });
@@ -4167,7 +4163,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
     let timed_operations: Vec<(
         usize,
         filament_exact::EffectiveId,
-        crate::model::operation::OperationDeclaration,
+        filament_checked::model::operation::OperationDeclaration,
         Location,
         Location,
     )> = self_time_sources
@@ -4308,7 +4304,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
             .get(source_protocol_index)
             .map(|protocol| protocol.compensations.as_slice())
             .unwrap_or_default();
-        for template_index in 0..checked.obligations.compensations.len() {
+        for template_index in 0..checked.obligations.compensations().len() {
             let start = forms
                 .get(template_index)
                 .map(|form| form.name.span.start)
@@ -4321,7 +4317,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
         .iter()
         .map(|checked| {
             std::iter::repeat_with(|| None)
-                .take(checked.obligations.compensations.len())
+                .take(checked.obligations.compensations().len())
                 .collect()
         })
         .collect();
@@ -4357,8 +4353,8 @@ pub(super) fn stage_lower_clauses_and_attempts(
                         .operation
                         .as_ref()
                         .map(|operation| lowering::AnchorInput {
-                            declaring: operation.declaring.clone(),
-                            operation: &operation.declaration,
+                            declaring: operation.declaring().clone(),
+                            operation: &operation.declaration(),
                             location,
                             reference: location,
                         }),
@@ -4390,8 +4386,8 @@ pub(super) fn stage_lower_clauses_and_attempts(
                 let input = lowering::AttemptInput {
                     location,
                     anchor: lowering::AnchorInput {
-                        declaring: bound.operation.declaring.clone(),
-                        operation: &bound.operation.declaration,
+                        declaring: bound.operation.declaring().clone(),
+                        operation: &bound.operation.declaration(),
                         location,
                         reference: location,
                     },
@@ -4404,9 +4400,9 @@ pub(super) fn stage_lower_clauses_and_attempts(
             }
             Lowerable::Template(protocol_index, template_index) => {
                 let (Some(template), Some(location), Some(slot)) = (
-                    checked_protocols
-                        .get(protocol_index)
-                        .and_then(|checked| checked.obligations.compensations.get(template_index)),
+                    checked_protocols.get(protocol_index).and_then(|checked| {
+                        checked.obligations.compensations().get(template_index)
+                    }),
                     template_locations
                         .get(protocol_index)
                         .and_then(|locations| locations.get(template_index)),
@@ -4419,12 +4415,12 @@ pub(super) fn stage_lower_clauses_and_attempts(
                 let input = lowering::AttemptInput {
                     location,
                     anchor: lowering::AnchorInput {
-                        declaring: template.operation.declaring.clone(),
-                        operation: &template.operation.declaration,
+                        declaring: template.operation().declaring().clone(),
+                        operation: &template.operation().declaration(),
                         location,
                         reference: location,
                     },
-                    frame_population: template.frame_population.clone(),
+                    frame_population: template.frame_population().cloned(),
                 };
                 match lowering.protocol_attempt(&input) {
                     Ok(lowered) => *slot = Some(lowered),
@@ -4455,7 +4451,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
             if !seen_aliases.insert(alias) {
                 continue;
             }
-            let Some(model) = scope.declared_model(models, relation.name(), alias.as_str()) else {
+            let Some(model) = scope.declared_model(models, &relation.name, alias.as_str()) else {
                 refusals.push(SemanticCheckRefusal {
                     location: hyper_clause::lowering::hyper_location(
                         index,
@@ -4519,8 +4515,8 @@ pub(super) fn stage_lower_clauses_and_attempts(
                     source_order: form.spans.declaration.start,
                     location,
                     context: form.context.clone(),
-                    declaring: operation.declaring.clone(),
-                    operation: &operation.declaration,
+                    declaring: operation.declaring().clone(),
+                    operation: &operation.declaration(),
                     has_execution_point: form.execution_point.is_some(),
                     lowered: lowered.as_ref()?,
                 })
@@ -4570,7 +4566,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
             .map(|(checked, lowered)| {
                 checked
                     .obligations
-                    .compensations
+                    .compensations()
                     .iter()
                     .enumerate()
                     .filter_map(|(declaration, _)| {
@@ -4596,8 +4592,9 @@ pub(super) fn stage_lower_clauses_and_attempts(
                         return;
                     };
                     let ready = checked_temporal.get(dense).is_some_and(|(_, c, _)| {
-                        c.protocol_fairness()
-                            .all(|(fairness, _)| lowering.has_protocol_members(&fairness.protocol))
+                        c.0.protocol_fairness()
+                            .iter()
+                            .all(|fairness| lowering.has_protocol_members(fairness.protocol()))
                     });
                     if ready && deferred_protocol_fairness.contains(&dense) && hooked.insert(dense)
                     {
@@ -4961,6 +4958,7 @@ pub(super) fn stage_lower_remaining<'a>(
             model: &declaration.model,
             package: &declaration.package,
             declaration: &checked.declaration,
+            slot_names: &checked.slot_names,
         }) {
             Ok(key) => lowered_terminals.push((
                 index,
@@ -4994,33 +4992,8 @@ pub(super) fn stage_lower_remaining<'a>(
     }
     // FR-230, FSpec FR-322 "Timed-model nodes": each `urgent when`
     // predicate's expression node, which its `urgency` node references.
-    for model in &mut timed_models {
-        let mut lowered = Vec::new();
-        for (index, urgency, predicate) in model.urgency_predicates() {
-            let timed_model::Urgency::When {
-                context,
-                alternatives,
-                ..
-            } = urgency
-            else {
-                continue;
-            };
-            let sites: Vec<_> = predicate
-                .sites
-                .iter()
-                .map(|(site, _)| timed_model::site_location(site))
-                .collect();
-            match lowering.timed_state(model.clocks(), context.clone(), alternatives, &sites) {
-                Ok(key) => lowered.push((index, key)),
-                Err(refusal) => {
-                    refusals.push(refusal);
-                    if cancel.tripped().is_some() {
-                        return Err(refusals);
-                    }
-                }
-            }
-        }
-        model.set_urgency_predicate_nodes(lowered);
+    if graph_parts::lower_urgency_predicates(lowering, &mut timed_models, &mut refusals, cancel) {
+        return Err(refusals);
     }
     // FR-230, FSpec FR-322 "Clause nodes": the terms of the guards,
     // resets and time invariants of each model S4 writes whole.
@@ -5071,11 +5044,11 @@ pub(super) fn stage_lower_remaining<'a>(
             Ok(node) => {
                 type_nodes.push((
                     node.clone(),
-                    identity::CheckedTypeNode::Composite {
+                    filament_checked::construct::checked_type_node_composite(
                         node,
-                        declaration: composite.key(),
-                        form: composite.shape().into(),
-                    },
+                        composite.key(),
+                        identity::composite_form(composite.shape()),
+                    ),
                 ));
             }
             Err(refusal) => {
@@ -5277,10 +5250,10 @@ pub(super) fn stage_assemble_lowered(
             .flat_map(|(checked, lowered)| {
                 checked
                     .obligations
-                    .compensations
+                    .compensations()
                     .iter()
                     .zip(lowered)
-                    .map(|(template, lowered)| (&template.operation, &lowered.binding))
+                    .map(|(template, lowered)| (template.operation(), &lowered.binding))
             });
     let operation_frames =
         operation_frames(clause_frames.chain(attempt_frames).chain(template_frames));
@@ -5399,14 +5372,17 @@ pub(super) fn stage_assemble_lowered(
         for checked in &mut checked_protocols {
             for related in &mut checked.slots.related {
                 for end in &mut related.ends {
-                    end.relocate(moved);
+                    *end = cx.scope.get().facts.relocate(end, moved);
                 }
             }
         }
         for members in lowered_protocol_members.values_mut() {
             for expression in &mut members.expressions {
-                if let Some(location) = moved(&expression.location) {
-                    expression.location = location;
+                if let Some(location) = moved(expression.location()) {
+                    *expression = filament_checked::construct::checked_protocol_expression_bindings(
+                        location,
+                        expression.binders().to_vec(),
+                    );
                 }
             }
         }
@@ -5437,14 +5413,20 @@ pub(super) fn stage_assemble_lowered(
                     ))),
                 }]);
             };
-            checked.parallels.push(CheckedParallel {
-                node: pending.node,
-                policy: CheckedJoinPolicy::Predicate { function: identity },
-                joined: pending.joined,
-                outstanding: pending.outstanding,
-            });
+            checked
+                .parallels
+                .push(filament_checked::construct::checked_parallel(
+                    pending.node,
+                    filament_checked::model::protocol::CheckedJoinPolicy::Predicate {
+                        function: identity,
+                    },
+                    pending.joined,
+                    pending.outstanding,
+                ));
         }
-        checked.parallels.sort_by_key(|parallel| parallel.node.0);
+        checked
+            .parallels
+            .sort_by_key(|parallel| parallel.node().index());
     }
     checkin!(cx; checked_protocols,occurrences,protocol_bindings,protocol_places,regions,site_spans,state_clause_forms,binders,checked_node_keys,dispatch_producer_decisions,equality_producer_data,equality_producer_identities,identities,lowered_clause_keys,lowered_protocol_members,model_correspondence,operation_frames,parameter_spans,semantic_graph,settled_attempts,settled_clauses,settled_templates,source_parameter_nodes,use_captures);
     Ok(())
@@ -5478,13 +5460,13 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
     // clauses range over, which its refinement `Step` records add.
     let mut contract_populations: BTreeMap<
         (filament_exact::EffectiveId, String),
-        std::collections::BTreeSet<state_clause::PopulationDomain>,
+        std::collections::BTreeSet<PopulationDomain>,
     > = BTreeMap::new();
     // ... and the populations each clause ranges over, by its node, which
     // a hypothesis adds to every record.
     let mut clause_populations: BTreeMap<
         filament_exact::NodeKey,
-        std::collections::BTreeSet<state_clause::PopulationDomain>,
+        std::collections::BTreeSet<PopulationDomain>,
     > = BTreeMap::new();
     // FR-104 "Requirements": one `operation-contract` record per clause,
     // keyed by its `claim` occurrence, and one per frame of an operation
@@ -5556,22 +5538,28 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                     std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
                 }
             }
-            Ok(CheckedStateClause {
-                name: form.name,
-                kind: form.kind,
-                context: form.context,
-                operation: form.operation,
-                parameters: typed.parameters,
-                body: typed.body,
-                slots: typed.slots,
-                observations: typed.observations,
-                identity: clause_key.clone(),
+            let checked = filament_checked::construct::checked_state_clause(
+                form.name,
+                form.kind,
+                form.context,
+                form.operation,
+                typed.parameters,
+                typed.body,
+                typed.slots,
+                typed.observations,
+                clause_key.clone(),
                 claim,
-                spans: form.spans,
-                has_result: typed.has_result,
-                bounds: typed.bounds,
-                presence_only_postcondition: form.presence_only_postcondition,
-            })
+                typed.has_result,
+                typed.bounds,
+            );
+            scope.facts.set_state_clause_facts(
+                &checked,
+                super::source_facts::StateClauseFacts {
+                    spans: form.spans,
+                    presence_only: form.presence_only_postcondition,
+                },
+            );
+            Ok(checked)
         })
         .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
     // FR-220: each attempt inside a `parallel` classified as a load, a
@@ -5596,10 +5584,10 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                 continue;
             };
             let classified = protocol_memory::classify(protocol, checked, bound, |binding| {
-                let declaring = binding.operation.declaring.clone();
+                let declaring = binding.operation.declaring().clone();
                 let arguments: Vec<(String, filament_exact::EffectiveId)> = binding
                     .operation
-                    .declaration
+                    .declaration()
                     .parameters()
                     .iter()
                     .filter_map(|(name, value_type)| {
@@ -5615,7 +5603,7 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                     footprint::Operation {
                         receiver_type: binding.receiver.clone(),
                         declaring,
-                        operation: &binding.operation.declaration,
+                        operation: &binding.operation.declaration(),
                         arguments: &arguments,
                     },
                     &|_| true,
@@ -5624,7 +5612,7 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
             match classified {
                 Ok(accesses) => {
                     if let Some(checked) = checked_protocols.get_mut(index) {
-                        checked.memory.accesses = accesses;
+                        checked.set_accesses(accesses);
                     }
                 }
                 Err(found) => {
@@ -5664,50 +5652,12 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
     // occurrence, the `clause` of FR-315's `HyperProductIdentity`.
     // The sites no declared form spans (slots, conjunct slots, skipped
     // operations) are located at their conjunct or clause.
-    for (index, clause) in checked_hyper.iter().enumerate() {
-        use hyper_clause::lowering::{hyper_site, Site};
-        for slot in 0..clause.atom_slots().len() {
-            type_spans.insert(hyper_site(index, Site::Slot(slot)), clause.span());
-        }
-        for skipped in 0..clause.align_skip().len() {
-            type_spans.insert(hyper_site(index, Site::AlignSkip(skipped)), clause.span());
-        }
-        for (quantifier, spans) in clause.fairness_spans().iter().enumerate() {
-            for (constraint, span) in spans.iter().enumerate() {
-                type_spans.insert(
-                    hyper_site(index, Site::Fairness(quantifier, constraint)),
-                    *span,
-                );
-            }
-        }
-        for (part, at) in clause.conjuncts() {
-            let (conjunct, make): (_, fn(usize, usize) -> Site) = match part {
-                hyper_clause::MatchPart::Universal => {
-                    (clause.mu_universal().get(at), Site::UniversalSlot)
-                }
-                hyper_clause::MatchPart::Existential => {
-                    (clause.mu_existential().get(at), Site::ExistentialSlot)
-                }
-            };
-            let Some(conjunct) = conjunct else { continue };
-            for slot in 0..conjunct.slots().len() {
-                type_spans.insert(hyper_site(index, make(at, slot)), conjunct.span());
-            }
-        }
-    }
-    for (finite_index, clause) in checked_finite_hyper.iter().enumerate() {
-        use hyper_clause::lowering::{hyper_site, Site};
-        let index = checked_hyper.len() + finite_index;
-        type_spans.insert(hyper_site(index, Site::Claim), clause.span());
-        type_spans.insert(hyper_site(index, Site::FiniteDomain), clause.span());
-        site_spans.insert(
-            format!("finite hyper {} body", clause.name()),
-            clause.body_spans().clone(),
-        );
-        for slot in 0..clause.body_parameters().len() {
-            type_spans.insert(hyper_site(index, Site::FiniteSlot(slot)), clause.span());
-        }
-    }
+    graph_parts::record_hyper_spans(
+        &checked_hyper,
+        &checked_finite_hyper,
+        &mut type_spans,
+        &mut site_spans,
+    );
     for (index, relation) in checked_relations.iter().enumerate() {
         type_spans.insert(
             hyper_clause::lowering::hyper_site(
@@ -5724,10 +5674,10 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
             relation.span(),
         );
         site_spans.insert(
-            format!("relation {} body", relation.name()),
-            relation.body_spans().clone(),
+            format!("relation {} body", relation.name.as_str()),
+            relation.facts.body_spans().clone(),
         );
-        for execution in 0..relation.executions().len() {
+        for execution in 0..relation.executions.len() {
             type_spans.insert(
                 hyper_clause::lowering::hyper_site(
                     index,
@@ -5777,9 +5727,13 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                         ))),
                     }]
                 })?;
-            Ok(checked.assembled_at(OccurrenceKey::new(claims::wire(lowered.key.clone()), claim)))
+            Ok(checked.publish(Some(OccurrenceKey::new(
+                claims::wire(lowered.key.clone()),
+                claim,
+            ))))
         })
         .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
+    let (hyper_nodes, hyper_clause_facts): (Vec<_>, Vec<_>) = hyper_nodes.into_iter().unzip();
     let finite_hyper_nodes = checked_finite_hyper
         .into_iter()
         .zip(&lowered_finite_hyper)
@@ -5831,17 +5785,18 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                 *at == location
             })
             .ok_or_else(unkeyable)?;
-        let (from, target) = checked.node_predicates();
+        let (from, target) = state_graph_claim::node_predicates(checked.form());
         let objects: std::collections::BTreeSet<_> = from
             .into_iter()
             .chain([target])
-            .filter_map(state_graph_claim::CheckedStatePredicate::body)
+            .filter_map(filament_checked::model::state_graph::CheckedStatePredicate::body)
             .flat_map(references::body_objects)
             .collect();
         let record = claims::RequirementRecord::unguarded(
-            checked
-                .claim()
-                .requirements(claims::wire(lowered.key.clone())),
+            state_graph_claim::state_graph_requirements(
+                checked.claim(),
+                claims::wire(lowered.key.clone()),
+            ),
             ValueType::Boolean,
             claims::wire(lowered.boolean.clone()),
             references::ModelReferences::new(objects, [], None),
@@ -5855,10 +5810,11 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
             }
             std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
         }
-        state_graph_nodes.push(
-            checked.assembled_at(OccurrenceKey::new(claims::wire(lowered.key.clone()), claim)),
-        );
+        state_graph_nodes
+            .push(checked.publish(OccurrenceKey::new(claims::wire(lowered.key.clone()), claim)));
     }
+    let (state_graph_nodes, state_graph_claim_facts): (Vec<_>, Vec<_>) =
+        state_graph_nodes.into_iter().unzip();
     // FR-498 "Outputs": each probabilistic claim carries its node's one
     // `claim` occurrence.
     let mut probabilistic_model = probabilistic_model;
@@ -5900,146 +5856,156 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
         .into_iter()
         .zip(lowered_temporal)
         .zip(settled_temporal_keys)
-        .map(|(((index, checked, conditions), lowered), temporal_key)| {
-            let location = lowering::temporal_location(index, lowering::TemporalSite::Claim);
-            let unkeyable = || {
-                vec![SemanticCheckRefusal {
-                    location: location.clone(),
-                    cause: Box::new(CheckCause::InternalFault(Box::new(
-                        KeyFault::UnkeyableRequirements,
-                    ))),
-                }]
-            };
-            let claim = occurrences
-                .first_origin(&temporal_key, family::OccurrenceRole::Claim, |at| {
-                    *at == location
-                })
-                .ok_or_else(unkeyable)?;
-            let named_scope =
-                NamedScope::of(&models, &scope, self_source_owners.get(checked.name()));
-            let objects: std::collections::BTreeSet<_> = conditions
-                .all()
-                .flat_map(|condition| references::body_objects(condition.body.root()))
-                .collect();
-            // FR-391 "Requirements": every unbounded population a `holds`
-            // atom names is a domain of the clause's record.
-            let named_keys = {
-                let mut domains = std::collections::BTreeSet::new();
-                for condition in conditions.all() {
-                    domains.extend(
-                        state_clause::named_domains(condition.body.root(), &named_scope)
-                            .into_iter()
-                            .map(|(domain, _)| domain)
-                            .filter(|domain| domain.maximum.is_none()),
-                    );
-                }
-                domains
-                    .into_iter()
-                    .map(|domain| population_domain_key(&object_types, &object_nodes, domain))
-                    .collect::<Result<Vec<_>, _>>()
-            };
-            for claimed in temporal_clause::TemporalTraceFamily::requirements(&checked) {
-                let extent = claimed
-                    .populations()
-                    .iter()
-                    .map(|domain| {
-                        population_domain_key(&object_types, &object_nodes, domain.clone())
+        .map(
+            |(((index, (checked, facts), conditions), lowered), temporal_key)| {
+                let location = lowering::temporal_location(index, lowering::TemporalSite::Claim);
+                let unkeyable = || {
+                    vec![SemanticCheckRefusal {
+                        location: location.clone(),
+                        cause: Box::new(CheckCause::InternalFault(Box::new(
+                            KeyFault::UnkeyableRequirements,
+                        ))),
+                    }]
+                };
+                let claim = occurrences
+                    .first_origin(&temporal_key, family::OccurrenceRole::Claim, |at| {
+                        *at == location
                     })
-                    .collect::<Result<Vec<_>, _>>()
-                    .and_then(|populations| {
-                        claimed.requirements(
-                            claims::wire(temporal_key.clone()),
-                            &lowered
-                                .parameters
-                                .iter()
-                                .cloned()
-                                .map(claims::wire)
-                                .collect::<Vec<_>>(),
-                            &populations,
-                            named_keys.as_ref().map_err(Clone::clone)?,
-                        )
-                    })
-                    .map_err(|fault| {
-                        vec![SemanticCheckRefusal {
-                            location: location.clone(),
-                            cause: Box::new(CheckCause::InternalFault(Box::new(
-                                KeyFault::StageFault(fault),
-                            ))),
-                        }]
-                    })?;
-                // FR-243: a clause over a timed subject, `dense` or
-                // `tick`, is EN-6's item.
-                let record = claims::RequirementRecord::unguarded(
-                    if checked.timed() {
-                        extent.over_timed()
-                    } else {
-                        extent
-                    },
-                    ValueType::Boolean,
-                    claims::wire(lowered.boolean.clone()),
-                    references::ModelReferences::new(objects.clone(), [], None),
-                );
-                match requirements.entry(OccurrenceKey::new(
-                    claims::wire(temporal_key.clone()),
-                    claim.clone(),
-                )) {
-                    std::collections::hash_map::Entry::Vacant(slot) => {
-                        slot.insert(record);
+                    .ok_or_else(unkeyable)?;
+                let named_scope =
+                    NamedScope::of(&models, &scope, self_source_owners.get(checked.name()));
+                let objects: std::collections::BTreeSet<_> = conditions
+                    .all()
+                    .flat_map(|condition| references::body_objects(condition.body.root()))
+                    .collect();
+                // FR-391 "Requirements": every unbounded population a `holds`
+                // atom names is a domain of the clause's record.
+                let named_keys = {
+                    let mut domains = std::collections::BTreeSet::new();
+                    for condition in conditions.all() {
+                        domains.extend(
+                            state_clause::named_domains(condition.body.root(), &named_scope)
+                                .into_iter()
+                                .map(|(domain, _)| domain)
+                                .filter(|domain| domain.maximum().is_none()),
+                        );
                     }
-                    std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
+                    domains
+                        .into_iter()
+                        .map(|domain| population_domain_key(&object_types, &object_nodes, domain))
+                        .collect::<Result<Vec<_>, _>>()
+                };
+                for claimed in [checked.claim().clone()] {
+                    let extent = claimed
+                        .populations()
+                        .iter()
+                        .map(|domain| {
+                            population_domain_key(
+                                &object_types,
+                                &object_nodes,
+                                temporal_clause::view::fsl_population(domain),
+                            )
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                        .and_then(|populations| {
+                            temporal_clause::claim_requirements(
+                                &claimed,
+                                facts.unsupported_punctual(),
+                                claims::wire(temporal_key.clone()),
+                                &lowered
+                                    .parameters
+                                    .iter()
+                                    .cloned()
+                                    .map(claims::wire)
+                                    .collect::<Vec<_>>(),
+                                &populations,
+                                named_keys.as_ref().map_err(Clone::clone)?,
+                            )
+                        })
+                        .map_err(|fault| {
+                            vec![SemanticCheckRefusal {
+                                location: location.clone(),
+                                cause: Box::new(CheckCause::InternalFault(Box::new(
+                                    KeyFault::StageFault(fault),
+                                ))),
+                            }]
+                        })?;
+                    // FR-243: a clause over a timed subject, `dense` or
+                    // `tick`, is EN-6's item.
+                    let record = claims::RequirementRecord::unguarded(
+                        if facts.timed() {
+                            extent.over_timed()
+                        } else {
+                            extent
+                        },
+                        ValueType::Boolean,
+                        claims::wire(lowered.boolean.clone()),
+                        references::ModelReferences::new(objects.clone(), [], None),
+                    );
+                    match requirements.entry(OccurrenceKey::new(
+                        claims::wire(temporal_key.clone()),
+                        claim.clone(),
+                    )) {
+                        std::collections::hash_map::Entry::Vacant(slot) => {
+                            slot.insert(record);
+                        }
+                        std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
+                    }
                 }
-            }
-            let capture_parameters = lowered
-                .parameters
-                .iter()
-                .skip(1 + usize::from(checked.trigger().is_some()))
-                .cloned()
-                .collect();
-            Ok(TemporalClauseNode {
-                clause: checked,
-                identity: temporal_key,
-                claim,
-                over: lowered.over,
-                capture_parameters,
-                formula_nodes: lowered.formula_nodes,
-                guard: conditions
-                    .guard
-                    .map(|condition| (condition.body, condition.slots)),
-                captures: conditions
-                    .captures
-                    .into_iter()
-                    .map(|condition| (condition.body, condition.slots))
-                    .collect(),
-                conditions: conditions
-                    .holds
-                    .into_iter()
-                    .map(|(atom, condition)| (atom, (condition.body, condition.slots)))
-                    .collect(),
-                aggregates: conditions
-                    .aggregates
-                    .into_iter()
-                    .map(|(atom, aggregate)| {
-                        (
-                            atom,
-                            CheckedAggregateConditions {
-                                value: aggregate
-                                    .value
-                                    .map(|condition| (condition.body, condition.slots)),
-                                filter: aggregate
-                                    .filter
-                                    .map(|condition| (condition.body, condition.slots)),
-                                predicate: aggregate
-                                    .predicate
-                                    .map(|condition| (condition.body, condition.slots)),
-                                threshold: (aggregate.threshold.body, aggregate.threshold.slots),
-                            },
-                        )
-                    })
-                    .collect(),
-            })
-        })
+                let capture_parameters = lowered
+                    .parameters
+                    .iter()
+                    .skip(1 + usize::from(checked.trigger().is_some()))
+                    .cloned()
+                    .collect();
+                let node = filament_checked::construct::checked_temporal_clause_node(
+                    checked,
+                    temporal_key,
+                    claim,
+                    lowered.over,
+                    lowered.formula_nodes,
+                    conditions
+                        .holds
+                        .into_iter()
+                        .map(|(atom, condition)| (atom, (condition.body, condition.slots)))
+                        .collect(),
+                    conditions
+                        .aggregates
+                        .into_iter()
+                        .map(|(atom, aggregate)| {
+                            (
+                                atom,
+                                filament_checked::construct::checked_aggregate_conditions(
+                                    aggregate
+                                        .value
+                                        .map(|condition| (condition.body, condition.slots)),
+                                    aggregate
+                                        .filter
+                                        .map(|condition| (condition.body, condition.slots)),
+                                    aggregate
+                                        .predicate
+                                        .map(|condition| (condition.body, condition.slots)),
+                                    (aggregate.threshold.body, aggregate.threshold.slots),
+                                ),
+                            )
+                        })
+                        .collect(),
+                    conditions
+                        .guard
+                        .map(|condition| (condition.body, condition.slots)),
+                    conditions
+                        .captures
+                        .into_iter()
+                        .map(|condition| (condition.body, condition.slots))
+                        .collect(),
+                );
+                Ok((node, facts.with_capture_parameters(capture_parameters)))
+            },
+        )
         .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
-    checkin!(cx; binders,checked_protocols,checked_relations,checked_syntheses,limits,lowered_clause_keys,lowered_finite_hyper,lowered_hyper,lowered_relations,lowered_state_graph,lowered_syntheses,lowered_terminals,models,object_nodes,object_types,occurrences,probabilistic_model,protocol_bindings,protocol_places,scope,self_protocols,self_source_owners,semantic_graph,site_spans,terminals,type_spans,clause_populations,contract_populations,finite_hyper_nodes,hyper_nodes,requirements,state_clauses,state_graph_nodes,temporal_clauses);
+    let (temporal_clauses, temporal_clause_facts): (Vec<_>, Vec<_>) =
+        temporal_clauses.into_iter().unzip();
+    checkin!(cx; binders,checked_protocols,checked_relations,checked_syntheses,limits,lowered_clause_keys,lowered_finite_hyper,lowered_hyper,lowered_relations,lowered_state_graph,lowered_syntheses,lowered_terminals,models,object_nodes,object_types,occurrences,probabilistic_model,protocol_bindings,protocol_places,scope,self_protocols,self_source_owners,semantic_graph,site_spans,terminals,type_spans,clause_populations,contract_populations,finite_hyper_nodes,hyper_clause_facts,hyper_nodes,requirements,state_clauses,state_graph_claim_facts,state_graph_nodes,temporal_clauses,temporal_clause_facts);
     Ok(())
 }
 
@@ -6095,7 +6061,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
             );
         }
         let requirement = crate::family::Requirements::new(
-            crate::check::Capability::TemporalSatisfaction,
+            filament_checked::model::capability::Capability::TemporalSatisfaction,
             crate::family::ClaimExtent::from_domains(domains),
         );
         let record = claims::RequirementRecord::unguarded(
@@ -6236,7 +6202,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
                 frame,
                 frame_origin,
             } = lowered_attempt.binding.clone();
-            let populations: Vec<(state_clause::PopulationDomain, filament_exact::NodeKey)> = bound
+            let populations: Vec<(PopulationDomain, filament_exact::NodeKey)> = bound
                 .frame_population
                 .clone()
                 .zip(lowered_attempt.population_object.clone())
@@ -6279,24 +6245,24 @@ pub(super) fn stage_hybrid_and_requirement_records(
                         .find(|form| form.declaration == bound.declaration && form.recommendation)
                 });
             if let Some(form) = form {
-                recommendations.push(protocol_clause::CheckedRecommendation {
-                    declaration: bound.declaration,
-                    role: form.role.name.clone(),
-                    operation: bound.operation.clone(),
-                    receiver: bound.receiver.clone(),
+                recommendations.push(filament_checked::construct::checked_recommendation(
+                    bound.declaration,
+                    form.role.name.clone(),
+                    bound.operation.clone(),
+                    bound.receiver.clone(),
                     anchor,
                     contracts,
-                });
+                ));
                 continue;
             }
-            attempts.push(protocol_clause::CheckedAttempt {
-                declaration: bound.declaration,
-                operation: bound.operation.clone(),
-                receiver: bound.receiver.clone(),
+            attempts.push(filament_checked::construct::checked_attempt(
+                bound.declaration,
+                bound.operation.clone(),
+                bound.receiver.clone(),
                 anchor,
                 frame,
                 contracts,
-            });
+            ));
         }
         checked.attempts = attempts;
         checked.recommendations = recommendations;
@@ -6313,7 +6279,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
         let mut bindings = Vec::with_capacity(lowered.len());
         for ((template, lowered_template), location) in checked
             .obligations
-            .compensations
+            .compensations()
             .iter()
             .zip(lowered)
             .zip(locations)
@@ -6323,15 +6289,14 @@ pub(super) fn stage_hybrid_and_requirement_records(
                 frame,
                 frame_origin,
             } = lowered_template.binding.clone();
-            let populations: Vec<(state_clause::PopulationDomain, filament_exact::NodeKey)> =
+            let populations: Vec<(PopulationDomain, filament_exact::NodeKey)> =
                 template
-                    .frame_population
-                    .clone()
+                    .frame_population().cloned()
                     .zip(lowered_template.population_object.clone())
                     .into_iter()
                     .collect();
             let record = state_clause::frame_record(
-                &template.operation,
+                &template.operation(),
                 frame.clone(),
                 &populations,
                 lowered_template.boolean.clone(),
@@ -6358,7 +6323,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
                     }]);
                 }
             }
-            bindings.push(protocol_clause::CheckedOperationNodes { anchor, frame });
+            bindings.push(filament_checked::construct::checked_operation_nodes(anchor, frame));
         }
         checked.compensation_operations = bindings;
     }
@@ -6368,120 +6333,49 @@ pub(super) fn stage_hybrid_and_requirement_records(
 
 pub(super) fn stage_assemble_graph(
     cx: &mut Cx<'_>,
-) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
-    checkout!(cx; checked_hybrid_claim_list,checked_hybrid_models,checked_hybrid_syntheses,checked_node_keys,checked_protocols,checked_relations,checked_syntheses,checked_task_sets,clause_declaration_spans,contract_diagnostics,contract_meter,declaration_keys,dispatch_producer_decisions,dispatch_tables,drafts,embedding,equality_producer_data,equality_producer_identities,evaluation_units,evaluator_type_invariants,extension_definitions,extension_selections,finite_hyper_nodes,form_spans,function_check_modes,function_formed,header_layers,hybrid_claim_sites,hyper_nodes,identities,limits,lowered_protocol_members,lowered_relations,lowered_syntheses,model_correspondence,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,models,object_nodes,object_types,occurrences,operation_bodies,operation_clauses,operation_effects,operation_frames,owner_types,package_name,parameter_spans,population_bounds,population_keys,predicate_names,probabilistic_model,protocol_bindings,protocol_check_refusals,protocol_places,protocol_population_types,refinements,regions,requirements,reward_evaluator,scope,self_abstractions,self_compositions,self_emit_unwritten_refinements,self_emit_unwritten_timed_members,self_function_sources,self_guarantees,self_inductions,self_profile_selections,self_protocols,self_refinements,self_selected_exact_identity_rows,self_selected_tuple_declaration_rows,self_selected_views,self_source_owners,self_sources,self_time_sources,self_unit_alias_names,self_verification_plans,semantic_graph,site_spans,source,source_object_identity_fields,source_packages,source_parameter_nodes,state_clauses,state_graph_nodes,synthesized_spans,temporal_clauses,temporal_subject_aliases,terminals,time_units,timed_models,type_invariants,type_nodes,type_spans,unit_refusals,use_captures);
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
+    checkout!(cx; checked_hybrid_claim_list,checked_hybrid_models,checked_hybrid_syntheses,checked_node_keys,checked_protocols,checked_relations,checked_syntheses,checked_task_sets,clause_declaration_spans,contract_diagnostics,contract_meter,declaration_keys,dispatch_producer_decisions,dispatch_tables,drafts,embedding,equality_producer_data,equality_producer_identities,evaluation_units,extension_definitions,extension_selections,finite_hyper_nodes,form_spans,function_check_modes,function_formed,header_layers,hybrid_claim_sites,hyper_clause_facts,hyper_nodes,identities,limits,lowered_protocol_members,lowered_relations,lowered_syntheses,model_correspondence,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,models,object_nodes,object_types,occurrences,operation_bodies,operation_clauses,operation_effects,operation_frames,owner_types,package_name,parameter_spans,population_bounds,population_keys,predicate_names,probabilistic_model,protocol_bindings,protocol_check_refusals,protocol_places,protocol_population_types,refinements,regions,requirements,reward_evaluator,scope,self_abstractions,self_compositions,self_emit_unwritten_refinements,self_emit_unwritten_timed_members,self_function_sources,self_guarantees,self_inductions,self_profile_selections,self_protocols,self_refinements,self_selected_exact_identity_rows,self_selected_tuple_declaration_rows,self_selected_views,self_source_owners,self_sources,self_time_sources,self_unit_alias_names,self_verification_plans,semantic_graph,site_spans,source,source_object_identity_fields,source_packages,source_parameter_nodes,state_clauses,state_graph_claim_facts,state_graph_nodes,synthesized_spans,temporal_clauses,temporal_clause_facts,temporal_subject_aliases,terminals,time_units,timed_models,type_invariants,type_nodes,type_spans,unit_refusals,use_captures);
+    let state_clause_facts = scope.facts.take_state_clause_facts();
+    let operation_clause_facts = scope.facts.take_operation_clause_facts();
     let functions = CheckedFunctions::new(
         drafts
             .into_iter()
             .zip(identities)
             .zip(function_formed)
             .filter_map(|(((signature, body, _), identity), formed_units)| {
-                Some((
-                    signature,
-                    CheckedFunction {
-                        identity: identity?,
-                        body: body.body,
-                        slots: body.slots,
-                        formed_units,
-                    },
-                ))
+                let function = super::checked_function(
+                    &signature,
+                    identity?,
+                    body.body,
+                    body.slots,
+                    formed_units,
+                );
+                Some((signature, function))
             })
             .collect(),
     );
-    let evaluator_functions = evaluator_functions(&functions);
-    let mut unwritten = Vec::new();
-    if !self_emit_unwritten_refinements {
-        unwritten.extend(self_refinements.iter().filter_map(|declaration| {
-            // FR-136-AC-12: a subject without exactly one state machine is
-            // refused by name before the generic not-emitted refusal. S3
-            // checked every declaration (an unchecked one refused above
-            // and returned), so a declaration with no checked refinement
-            // is a broken invariant, never a silent not-emitted.
-            let Some(checked) = refinements
-                .iter()
-                .find(|checked| checked.name() == declaration.form.name.name)
-            else {
-                return Some(SemanticCheckRefusal {
-                    location: Location::root(Origin::Expression),
-                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-                        filament_semantic_value::catalog::InternalFault::new(
-                            "S3",
-                            "refinement-declaration-checked",
-                        ),
-                    )))),
-                });
-            };
-            (!checked.v2_emittable()).then(|| {
-                refinement::not_emitted(declaration.form.name.name.clone(), declaration.form.span)
-            })
-            // `None` means this checked declaration is included by the
-            // current V2 emission slice.
-        }));
-    }
-    if !self_emit_unwritten_timed_members {
-        unwritten.extend(timed_models.iter().filter_map(timed_model::not_emitted));
-    }
+    let unwritten = graph_parts::unwritten_members(
+        self_emit_unwritten_refinements,
+        self_emit_unwritten_timed_members,
+        &self_refinements,
+        &refinements,
+        &timed_models,
+    );
     if !unwritten.is_empty() {
         return Err(unwritten);
     }
-    let protocol_classes = self_protocols
-        .iter()
-        .enumerate()
-        .filter_map(|(source_index, form)| {
-            let checked_index = protocol_places.get(source_index).copied().flatten()?;
-            Some((
-                form,
-                protocol_bindings.get(checked_index)?,
-                checked_protocols.get(checked_index)?,
-            ))
-        })
-        .map(|(form, attempts, checked)| {
-            let mut classes =
-                refinement::ProtocolClasses::of(form, checked, attempts, scope.types());
-            if let Some(keys) = lowered_protocol_members
-                .iter()
-                .find(|(name, _)| *name == &form.name.name)
-                .map(|(_, keys)| keys)
-            {
-                let mut binder_type_nodes = BTreeMap::new();
-                for binder in &keys.binders {
-                    if let Some(introducing) = binder.introducing {
-                        binder_type_nodes
-                            .entry(introducing)
-                            .or_insert_with(Vec::new)
-                            .push(binder.semantic_type.clone());
-                    }
-                }
-                classes.binder_type_nodes = Some(binder_type_nodes);
-                classes.trigger_type_nodes = match &form.activation {
-                    fsl_forms::ActivationForm::Each { parameter, .. } => Some(
-                        keys.binders
-                            .iter()
-                            .filter(|binder| binder.name == parameter.name.name)
-                            .map(|binder| binder.semantic_type.clone())
-                            .collect(),
-                    ),
-                    fsl_forms::ActivationForm::Origin => None,
-                };
-            }
-            (
-                form.name.name.clone(),
-                refinement::ImportedProtocolClasses {
-                    classes,
-                    model_selections: checked
-                        .roles
-                        .iter()
-                        .filter_map(|role| role.model_selection.clone())
-                        .collect(),
-                    object_types: checked
-                        .roles
-                        .iter()
-                        .filter_map(|role| role.context.clone())
-                        .collect(),
-                },
-            )
-        })
-        .collect();
+    let published_timed: (Vec<_>, Vec<_>) = timed_models
+        .into_iter()
+        .map(timed_model::TimedModelDraft::publish)
+        .unzip();
+    let protocol_classes = graph_parts::protocol_classes(
+        &self_protocols,
+        &protocol_places,
+        &protocol_bindings,
+        &checked_protocols,
+        &lowered_protocol_members,
+        scope.types(),
+    );
     let mut dependency_references = Vec::new();
     for pending in contract_diagnostics.take_dependency_references() {
         let referring_declaration = match &pending.site.origin {
@@ -6516,7 +6410,7 @@ pub(super) fn stage_assemble_graph(
             PendingDependencyTarget::LocalFunction(index) => (
                 functions
                     .get(index)
-                    .map(|(_, function)| function.identity.clone()),
+                    .map(|(_, function)| function.identity().clone()),
                 None,
             ),
             PendingDependencyTarget::Imported { library, target } => (Some(target), Some(library)),
@@ -6549,11 +6443,11 @@ pub(super) fn stage_assemble_graph(
             let Some(checked_attempt) = checked
                 .attempts
                 .iter()
-                .find(|entry| entry.declaration == attempt.declaration)
+                .find(|entry| entry.declaration() == attempt.declaration)
             else {
                 continue;
             };
-            for (contract, target) in attempt.contracts.iter().zip(&checked_attempt.contracts) {
+            for (contract, target) in attempt.contracts.iter().zip(checked_attempt.contracts()) {
                 dependency_references.push(CheckedDependencyReference {
                     source: source_owner.clone(),
                     referring_declaration: form.name.name.clone(),
@@ -6568,9 +6462,9 @@ pub(super) fn stage_assemble_graph(
         for requirement in &form.requirements {
             let target = checked.requirements.iter().find_map(|bound| {
                 temporal_clauses
-                    .get(bound.temporal)
+                    .get(bound.temporal())
                     .filter(|temporal| temporal.clause().name() == requirement.temporal.name)
-                    .map(TemporalClauseNode::identity)
+                    .map(|temporal| temporal.identity().clone())
             });
             if let Some(target) = target {
                 dependency_references.push(CheckedDependencyReference {
@@ -6616,7 +6510,7 @@ pub(super) fn stage_assemble_graph(
     // checked task-set claim, keyed by the claim's `claim` occurrence. A
     // claim of a refused task set has no node and writes none.
     for claim in checked_task_sets.claims() {
-        let Some(occurrence) = claim.occurrence() else {
+        let Some(occurrence) = task_set::schedule_claim_occurrence(claim) else {
             continue;
         };
         let unkeyable = || {
@@ -6628,12 +6522,13 @@ pub(super) fn stage_assemble_graph(
             }]
         };
         let boolean = builtin_boolean_type_key(&package_name).map_err(|_| unkeyable())?;
-        let mut claim_requirements = claim.requirements();
-        if matches!(&claim.claim, ScheduleClaim::Schedulable(_))
-            && checked_task_sets
-                .releases()
-                .iter()
-                .any(|release| release.task_set() == claim.task_set)
+        let mut claim_requirements = task_set::schedule_claim_requirements(claim);
+        if matches!(
+            claim.claim(),
+            filament_checked::model::task::ScheduleClaim::Schedulable(_)
+        ) && checked_task_sets
+            .releases()
+            .any(|release| release.task_set() == claim.task_set())
         {
             claim_requirements = claim_requirements.for_task_product();
         }
@@ -6686,12 +6581,27 @@ pub(super) fn stage_assemble_graph(
         .collect();
     let evaluator_scope = scope.evaluator_view();
     let evaluator_dispatch_tables = evaluator_dispatch_tables(&dispatch_tables);
-    let evaluator_task_sets = crate::evaluator::task_sets(&checked_task_sets);
-    let evaluator_probabilistic = crate::evaluator::probabilistic_model(&probabilistic_model);
+    let (checked_task_sets, task_set_facts) = checked_task_sets.publish();
+    let (refinements, refinement_facts): (Vec<_>, Vec<_>) = refinements
+        .into_iter()
+        .map(refinement::RefinementDraft::publish)
+        .unzip();
+    let (protocols, protocol_facts): (Vec<_>, Vec<_>) = checked_protocols
+        .into_iter()
+        .map(protocol_clause::ProtocolDraft::publish)
+        .unzip();
+    let (probabilistic, probabilistic_facts) = probabilistic_model.publish();
     let assurance_profile_selected = self_profile_selections.iter().any(|profile| {
         profile::AssuranceProfile::from_identity(&profile.selection.identity).is_some()
     });
-    let mut graph = FslCheckedGraph {
+    let mut published_type_invariants = Vec::with_capacity(type_invariants.len());
+    let mut type_invariant_facts = BTreeMap::new();
+    for draft in type_invariants {
+        let (checked, key, facts) = draft.publish();
+        published_type_invariants.push(checked);
+        type_invariant_facts.insert(key, facts);
+    }
+    let mut graph = SourceCheckedGraph {
         graph_identity: CheckedGraphIdentity::fresh(),
         source,
         profile_selections: self_profile_selections,
@@ -6703,7 +6613,6 @@ pub(super) fn stage_assemble_graph(
         evaluator_scope,
         evaluation_units,
         functions: std::sync::Arc::new(functions),
-        evaluator_functions,
         dispatch_tables,
         evaluator_dispatch_tables,
         occurrences,
@@ -6748,16 +6657,25 @@ pub(super) fn stage_assemble_graph(
         extension_definitions,
         time_sources: self_time_sources,
         time_units: time_units.clone(),
+        state_clause_facts: std::sync::Arc::new(state_clause_facts),
         state_clauses: std::sync::Arc::new(state_clauses),
+        operation_clause_facts: std::sync::Arc::new(operation_clause_facts),
         operation_clauses: std::sync::Arc::new(operation_clauses),
-        type_invariants: std::sync::Arc::new(type_invariants),
-        evaluator_type_invariants: std::sync::Arc::new(evaluator_type_invariants),
-        terminals: std::sync::Arc::new(terminals),
-        timed_models: std::sync::Arc::new(timed_models),
+        type_invariants: std::sync::Arc::new(published_type_invariants),
+        type_invariant_facts: std::sync::Arc::new(type_invariant_facts),
+        terminals: std::sync::Arc::new(
+            terminals
+                .into_iter()
+                .map(terminal::TerminalDraft::publish)
+                .collect(),
+        ),
+        timed_models: std::sync::Arc::new(published_timed.0),
+        timed_model_facts: std::sync::Arc::new(published_timed.1),
         source_clock_members,
         source_parameter_nodes,
         clock_declaration_table: Default::default(),
         refinements: std::sync::Arc::new(refinements),
+        refinement_facts: std::sync::Arc::new(refinement_facts),
         abstractions: self_abstractions,
         guarantee_forms: self_guarantees,
         guarantees: Vec::new(),
@@ -6771,7 +6689,8 @@ pub(super) fn stage_assemble_graph(
         predicate_names,
         model_names,
         protocol_classes,
-        protocols: checked_protocols,
+        protocols,
+        protocol_facts,
         protocol_order: self_protocols
             .iter()
             .map(|protocol| protocol.name.name.clone())
@@ -6784,25 +6703,29 @@ pub(super) fn stage_assemble_graph(
             .map(|(name, members)| {
                 (
                     name,
-                    CheckedProtocolNodeKeys {
-                        clause: Some(members.clause),
-                        nodes: members.nodes,
-                        channels: members.channels,
-                        roles: members.roles,
-                        compensations: members.compensations,
-                        terminal: members.terminal,
-                        binders: members.binders,
-                        expressions: members.expressions,
-                    },
+                    filament_checked::construct::checked_protocol_node_keys(
+                        Some(members.clause),
+                        members.nodes,
+                        members.channels,
+                        members.roles,
+                        members.compensations,
+                        members.terminal,
+                        members.binders,
+                        members.expressions,
+                    ),
                 )
             })
             .collect(),
         temporal_clauses,
+        temporal_clause_facts: std::sync::Arc::new(temporal_clause_facts),
         hyper_nodes,
+        hyper_clause_facts: std::sync::Arc::new(hyper_clause_facts),
         finite_hyper_nodes,
-        step_relations: Vec::new(),
+        step_relations: std::sync::Arc::new(Vec::new()),
+        step_relation_facts: std::sync::Arc::new(Vec::new()),
         step_relation_lowerings: Vec::new(),
         state_graph_claims: std::sync::Arc::new(state_graph_nodes),
+        state_graph_claim_facts: std::sync::Arc::new(state_graph_claim_facts),
         synthesis_claims: checked_syntheses
             .iter()
             .zip(&lowered_syntheses)
@@ -6819,10 +6742,10 @@ pub(super) fn stage_assemble_graph(
         hybrid_models: checked_hybrid_models,
         hybrid_claims: checked_hybrid_claim_list,
         hybrid_claim_sites,
-        probabilistic: std::sync::Arc::new(probabilistic_model),
-        evaluator_probabilistic,
+        probabilistic: std::sync::Arc::new(probabilistic),
+        probabilistic_facts: std::sync::Arc::new(probabilistic_facts),
         task_sets: checked_task_sets,
-        evaluator_task_sets,
+        task_set_facts,
         operation_frames,
         model_objects,
         model_owners,

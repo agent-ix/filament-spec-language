@@ -253,7 +253,7 @@ fn generated_operation_contract_record_count(
     package: &fsl_package::CheckedPackage,
     refinement_node: &filament_exact::NodeKey,
 ) -> usize {
-    use fsl_semantics::check::Capability;
+    use filament_checked::model::capability::Capability;
 
     package
         .graph()
@@ -280,7 +280,7 @@ fn generated_operation_contract_ordinals(
             occurrence.node() == refinement_node
                 && occurrence.origin().role().as_str() == "generated"
                 && record.requirements().kind()
-                    == fsl_semantics::check::Capability::OperationContract
+                    == filament_checked::model::capability::Capability::OperationContract
         })
         .map(|(occurrence, _)| occurrence.origin().ordinal())
         .collect();
@@ -527,9 +527,11 @@ fn refinement_operation_contract_selection_matches_generated_source_occurrences(
 
     let refinement_node = world
         .refinement()
+        .facts()
         .v2_emission()
         .expect("the refinement has a V2 package node")
-        .identity;
+        .identity
+        .clone();
     let generated = generated_operation_contract_ordinals(&world, &refinement_node);
     assert_eq!(
         generated.first(),
@@ -599,9 +601,11 @@ fn package_refinement_operation_contract_open_argument_matches_source_extent() {
     let (members, _bytes) = package_selection(&ws, &request["request"]);
     let node = world
         .refinement()
+        .facts()
         .v2_emission()
         .expect("the refinement has a V2 package node")
-        .identity;
+        .identity
+        .clone();
     let generated = generated_operation_contract_ordinals(&world, &node);
     let owner = refinement_owner(&source);
     assert_generated_occurrences(&source, &owner, &generated);
@@ -770,9 +774,11 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
     let package = package_analyze(&ws, &members);
     let node = world
         .refinement()
+        .facts()
         .v2_emission()
         .expect("the refinement has a V2 package node")
-        .identity;
+        .identity
+        .clone();
     let generated = generated_operation_contract_ordinals(&world, &node);
     assert!(
         source.document()["items"]
@@ -927,9 +933,11 @@ fn refinement_operation_contract_expansion_preserves_sibling_order_and_indices()
     );
     let refinement_node = world
         .refinement()
+        .facts()
         .v2_emission()
         .expect("the refinement has a V2 package node")
-        .identity;
+        .identity
+        .clone();
     let ordinals = generated_operation_contract_ordinals(&world, &refinement_node);
     let expected: Vec<_> = ordinals.iter().chain(&ordinals).copied().collect();
     let source_owner = refinement_owner(&source);
@@ -993,6 +1001,7 @@ fn package_refinement_operation_contract_expansion_preserves_sibling_indices() {
         &world,
         &world
             .refinement()
+            .facts()
             .v2_emission()
             .expect("the refinement has a V2 package node")
             .identity,

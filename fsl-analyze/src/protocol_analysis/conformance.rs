@@ -2010,8 +2010,8 @@ pub(crate) fn package_global_behavior_item<'a>(
     let temporal = form.clone();
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
-        fsl_semantics::check::Capability::GlobalConformance,
-        Some(fsl_semantics::check::DeclarationFamily::Protocol),
+        filament_checked::model::capability::Capability::GlobalConformance,
+        Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, output_owner| {
@@ -2203,8 +2203,8 @@ fn global_recording_item_in<'a>(
 ) -> crate::analyze::AnalyzeItem<'a> {
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
-        fsl_semantics::check::Capability::GlobalConformance,
-        Some(fsl_semantics::check::DeclarationFamily::Protocol),
+        filament_checked::model::capability::Capability::GlobalConformance,
+        Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, _output_owner| {
@@ -2272,8 +2272,8 @@ pub(crate) fn recording_subject_refusal<'a>(
 ) -> crate::analyze::AnalyzeItem<'a> {
     crate::analyze::AnalyzeItem::new(
         index,
-        fsl_semantics::check::Capability::GlobalConformance,
-        Some(fsl_semantics::check::DeclarationFamily::Protocol),
+        filament_checked::model::capability::Capability::GlobalConformance,
+        Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
         move |_| match &refusal {
@@ -2292,8 +2292,8 @@ pub(crate) fn missing_role_item(
     let role = role.to_owned();
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
-        fsl_semantics::check::Capability::GlobalConformance,
-        Some(fsl_semantics::check::DeclarationFamily::Protocol),
+        filament_checked::model::capability::Capability::GlobalConformance,
+        Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
         move |_cancel, _engine, _claim, _diagnostic, _output_owner| {
@@ -2331,7 +2331,7 @@ pub(crate) fn global_behavior_item<'a>(
     analysis: &crate::analyze::RunInput<'a>,
     binding: crate::analyze::SubjectBinding<'a>,
     limits: crate::analyze::AnalyzeLimits,
-    protocol: &'a fsl_semantics::check::CheckedProtocol,
+    protocol: &'a filament_checked::model::protocol::CheckedProtocol,
     form: &crate::analyze::TemporalItem,
 ) -> crate::analyze::AnalyzeItem<'a> {
     let (package, input) = (analysis.package, &analysis.model);
@@ -2339,8 +2339,8 @@ pub(crate) fn global_behavior_item<'a>(
     let input = input.clone();
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
-        fsl_semantics::check::Capability::GlobalConformance,
-        Some(fsl_semantics::check::DeclarationFamily::Protocol),
+        filament_checked::model::capability::Capability::GlobalConformance,
+        Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, output_owner| {
@@ -2354,7 +2354,7 @@ pub(crate) fn global_behavior_item<'a>(
                     protocol,
                 };
                 if let Some(selected) = form.protocol.as_ref() {
-                    if selected.protocol != protocol.name {
+                    if selected.protocol != protocol.name() {
                         return Ok(wrong_protocol_subject(index, &selected.protocol));
                     }
                 }
@@ -2363,11 +2363,12 @@ pub(crate) fn global_behavior_item<'a>(
                     Err(_) => return Ok(internal_fault()),
                 };
                 let Some(over_type) = protocol
-                    .slots
-                    .binders
+                    .slots()
+                    .scopes()
+                    .binders()
                     .first()
-                    .filter(|binder| binder.node.is_none())
-                    .map(|binder| binder.value_type.clone())
+                    .filter(|binder| binder.node().is_none())
+                    .map(|binder| binder.value_type().clone())
                 else {
                     return Ok(internal_fault());
                 };
@@ -2782,11 +2783,11 @@ fn behavior_report(
                 .chain(
                     protocol
                         .controls
-                        .controls
+                        .controls()
                         .iter()
                         .filter(|control| {
                             matches!(
-                                control.kind,
+                                control.kind(),
                                 filament_semantic_value::protocol::ProtocolNodeKind::Case
                                     | filament_semantic_value::protocol::ProtocolNodeKind::Branch
                             )
@@ -2794,7 +2795,7 @@ fn behavior_report(
                         .map(|control| {
                             serde_json::json!({
                                 "kind": "branch",
-                                "node": format!("{}::{}", protocol.name, control.path.join("::")),
+                                "node": format!("{}::{}", protocol.name, control.path().join("::")),
                             })
                         }),
                 )
@@ -3430,10 +3431,10 @@ fn behavior_obligations(
     let mut rows = Vec::new();
     for edge in &protocol.edges {
         rows.push((super::recording::edge_publication_key(protocol, edge, Occurrence::Static)?,
-            output(serde_json::json!({"kind":"causal-order", "from":format!("{:?}",edge.from.node), "to":format!("{:?}",edge.to.node)}), "by-construction", verdict, cause.clone(), witness.clone())));
+            output(serde_json::json!({"kind":"causal-order", "from":format!("{:?}",edge.from().node()), "to":format!("{:?}",edge.to().node())}), "by-construction", verdict, cause.clone(), witness.clone())));
     }
-    for control in &protocol.controls.controls {
-        let class = match control.kind {
+    for control in protocol.controls.controls() {
+        let class = match control.kind() {
             ProtocolNodeKind::Send
             | ProtocolNodeKind::Receive
             | ProtocolNodeKind::Attempt
@@ -3447,14 +3448,14 @@ fn behavior_obligations(
             _ => None,
         };
         if let Some((enabledness, kind, basis)) = class {
-            let node = protocol.order_keys.subject(control.node)?;
+            let node = protocol.order_keys.subject(control.node())?;
             let subject = if enabledness {
                 Subject::Enabledness(node)
             } else {
                 Subject::Control(node)
             };
             rows.push((PublicationKey::new(subject, Occurrence::Static), output(
-                serde_json::json!({"kind":kind,"node":format!("{}::{}",protocol.name,control.path.join("::"))}),
+                serde_json::json!({"kind":kind,"node":format!("{}::{}",protocol.name,control.path().join("::"))}),
                 basis, verdict, cause.clone(), witness.clone())));
         }
     }
@@ -3505,7 +3506,7 @@ fn behavior_obligations(
                 Occurrence::Static,
             ),
             output(
-                serde_json::json!({"kind":"requirement","temporal":requirement.temporal}),
+                serde_json::json!({"kind":"requirement","temporal":requirement.temporal()}),
                 "explored",
                 if refuted { "violated" } else { "pending" },
                 cause.clone(),

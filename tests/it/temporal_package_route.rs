@@ -55,8 +55,11 @@ mod source_journeys {
     }
 
     pub(super) fn run(path: &Path) -> (u8, Value, Value) {
-        let output = fsl_command::command::run(path, &crate::negotiation::Fr290)
-            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let output = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+            path,
+            &crate::negotiation::Fr290,
+        ))
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let outcome = output.outcome.as_ref().expect("a lifecycle outcome");
         let document = serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap();
         (output.exit_code, document, output.value.as_value().clone())
@@ -288,8 +291,11 @@ mod source_journeys {
         request["request"]["clause"]["selection"]["temporal"]["over"] =
             json!({"reference": {"population": "test:temporal-corpus", "key": "reading"}});
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-        let error = fsl_command::command::run(&path, &crate::negotiation::Fr290)
-            .expect_err("an observation key must resolve before evaluation");
+        let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+            &path,
+            &crate::negotiation::Fr290,
+        ))
+        .expect_err("an observation key must resolve before evaluation");
         assert_eq!(error.category().exit_code(), 20, "{error}");
         let document = error.value().unwrap();
         assert_eq!(document["code"], "invalid-request", "{document}");
@@ -432,21 +438,30 @@ fn selections(
     clocks
         .iter()
         .map(|(name, clock)| {
-            let span = unit
-                .package()
-                .graph()
+            let graph = unit.package().graph();
+            let span = graph
                 .temporal_clauses()
                 .iter()
-                .find(|node| node.clause().name() == name)
-                .map(|node| node.clause().span())
+                .zip(graph.temporal_clause_facts())
+                .find(|(node, _)| node.clause().name() == name)
+                .map(|(_, facts)| facts.span())
                 .or_else(|| {
-                    unit.package()
-                        .graph()
+                    graph
                         .protocols()
                         .iter()
-                        .flat_map(|protocol| &protocol.obligations.compensations)
-                        .find(|template| template.name == *name)
-                        .map(|template| template.span)
+                        .zip(graph.protocol_facts())
+                        .flat_map(|(protocol, facts)| {
+                            protocol
+                                .obligations()
+                                .compensations()
+                                .iter()
+                                .enumerate()
+                                .map(move |(index, template)| {
+                                    (template, facts.compensation_span(index))
+                                })
+                        })
+                        .find(|(template, _)| template.name() == *name)
+                        .and_then(|(_, span)| span)
                 })
                 .expect("a clause or template of that name");
             TemporalClockSelection::new(unit.source().reference().clone(), span, clock.clone())
@@ -459,7 +474,7 @@ fn emit(
     clocks: &[(String, ClockConfiguration)],
     packages: fsl_semantics::model::intake::ModelPackageInput,
 ) -> Built {
-    let emission = fsl_package::fsl_package::emit(
+    let emission = fsl_package::emit(
         unit.package(),
         &fsl_package::EmitRequest {
             temporal_selections: Some(&selections(&unit, clocks)),
@@ -1049,10 +1064,10 @@ fn both_routes_give_the_evaluator_the_same_formula() {
                 .iter()
                 .find(|node| node.clause().name() == name)
                 .expect("the source clause of that name");
-            let formula = source.clause().formula().evaluator_view();
+            let formula = source.clause().formula();
             assert_eq!(
                 left.facts.formula().work(),
-                ClauseWork::of(&formula),
+                ClauseWork::of(formula),
                 "the package's formula measures what the checked formula does"
             );
             assert!(left.facts.formula().shapes().is_ok());
@@ -1641,20 +1656,20 @@ pub(super) fn same_named_clauses() -> Built {
     let selections: Vec<TemporalClockSelection> = unit
         .package()
         .graph()
-        .temporal_clauses()
+        .temporal_clause_facts()
         .iter()
         .enumerate()
-        .map(|(index, node)| {
+        .map(|(index, facts)| {
             TemporalClockSelection::new(
                 unit.source().reference().clone(),
-                node.clause().span(),
+                facts.span(),
                 ClockConfiguration::EventPosition {
                     sequence_authority: format!("authority-{index}").into(),
                 },
             )
         })
         .collect();
-    let emission = fsl_package::fsl_package::emit(
+    let emission = fsl_package::emit(
         unit.package(),
         &fsl_package::EmitRequest {
             temporal_selections: Some(&selections),

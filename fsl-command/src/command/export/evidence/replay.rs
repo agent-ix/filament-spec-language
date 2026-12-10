@@ -221,7 +221,7 @@ pub(super) fn reproduces(
         return Ok(Err(ReplayMismatch::NoCandidateBinding));
     }
     let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-        node.identity(),
+        node.identity().clone(),
         node.claim().clone(),
     );
     let Ok(obligation_identity) =
@@ -257,7 +257,7 @@ pub(super) fn reproduces(
         let packet = WitnessPacket {
             obligation_identity: Some(obligation_identity.clone()),
             occurrence_key: Some(occurrence.clone()),
-            clause_node: Some(node.identity()),
+            clause_node: Some(node.identity().clone()),
             replay_target: replay_target.clone(),
             profile_selections: Some(Vec::new()),
             run_limits: Some(run_limits),

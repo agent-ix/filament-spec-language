@@ -27,6 +27,8 @@
 //! `no-implementation-engine`.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::capability::Capability;
+use filament_checked::model::operation::OperationKey;
 use filament_contract_model::CheckedOccurrenceRole;
 use filament_exact::{EffectiveId, Identifier, NodeKey, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
@@ -43,7 +45,7 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::node_wire::WireNodeId;
 use fsl_foundation::serde_object::required_nullable;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{AbstractionKey, Capability, CheckedAbstractionRelation, OperationKey};
+use fsl_semantics::check::{AbstractionKey, CheckedAbstractionRelation};
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
@@ -337,11 +339,7 @@ pub fn select_contract(
         .ok_or(ContractSelection::NoForm)?;
     // A refinement node is minted beside the semantic graph (FR-375), so a
     // `generated` claim is matched by occurrence, not resolved.
-    let refinement = graph.refinements().iter().find(|refinement| {
-        refinement
-            .v2_emission()
-            .is_ok_and(|emission| emission.identity == *claim.node())
-    });
+    let refinement = graph.refinement_emitting(claim.node());
     let node = if role == CheckedOccurrenceRole::Generated
         || (role == CheckedOccurrenceRole::Declaration && refinement.is_some())
     {
@@ -364,7 +362,7 @@ pub fn select_contract(
     };
     match (role, node.as_ref()) {
         (CheckedOccurrenceRole::Declaration, None) => {
-            let refinement = refinement.ok_or(ContractSelection::NoForm)?;
+            let (_, refinement) = refinement.ok_or(ContractSelection::NoForm)?;
             if refinement.proof_eligible() {
                 return Err(ContractSelection::NoForm);
             }
@@ -378,7 +376,7 @@ pub fn select_contract(
             if graph
                 .step_relations()
                 .iter()
-                .any(|relation| relation.identity() == Some(node.clone())) =>
+                .any(|relation| relation.identity() == Some(node)) =>
         {
             step_relation(package, claim, node.clone())
         }
@@ -386,7 +384,7 @@ pub fn select_contract(
             let clause = graph
                 .state_clauses()
                 .iter()
-                .find(|clause| clause.identity() == *node && clause.claim() == claim.origin())
+                .find(|clause| clause.identity() == node && clause.claim() == claim.origin())
                 .ok_or(ContractSelection::NoForm)?;
             let context = clause.context();
             if clause.kind() == StateClauseKind::Constraint {
@@ -397,14 +395,14 @@ pub fn select_contract(
                     ContractForm::Invariant,
                     Target::Invariant {
                         clause: node.clone(),
-                        context,
+                        context: context.clone(),
                     },
                     false,
                 ));
             }
             let operation = clause.operation().ok_or(ContractSelection::MissingNode)?;
-            let name = operation.declaration.name().to_owned();
-            let key = operation_key(package, operation.declaring.clone(), &name)?;
+            let name = operation.declaration().name().to_owned();
+            let key = operation_key(package, operation.declaring().clone(), &name)?;
             let elements = graph
                 .item_elements(claim)
                 .transpose()
@@ -414,13 +412,13 @@ pub fn select_contract(
             let target = if clause.kind() == StateClauseKind::Precondition {
                 Target::Precondition {
                     clause: node.clone(),
-                    context,
+                    context: context.clone(),
                 }
             } else {
                 Target::Postcondition {
                     clause: node.clone(),
-                    context,
-                    operation: (operation.declaring.clone(), name),
+                    context: context.clone(),
+                    operation: (operation.declaring().clone(), name),
                 }
             };
             Ok(selected(ContractForm::Clause, target, bound))
@@ -433,13 +431,13 @@ pub fn select_contract(
                 return Err(ContractSelection::NoForm);
             }
             let operation = frame.operation();
-            if operation.declaration.effect().is_empty() {
+            if operation.declaration().effect().is_empty() {
                 return Err(ContractSelection::NoForm);
             }
             let key = operation_key(
                 package,
-                operation.declaring.clone(),
-                operation.declaration.name(),
+                operation.declaring().clone(),
+                operation.declaration().name(),
             )?;
             let elements = [AbstractionKey::Object(key.declaring.clone())];
             let bound = binding(relation, &key, elements)?;
@@ -447,7 +445,7 @@ pub fn select_contract(
         }
         (CheckedOccurrenceRole::Generated, _) => {
             let entry = graph
-                .refinements()
+                .refinement_facts()
                 .iter()
                 .enumerate()
                 .find_map(|(index, refinement)| {
@@ -501,7 +499,7 @@ fn step_relation(
     let relation = graph
         .step_relations()
         .iter()
-        .find(|relation| relation.identity() == Some(node.clone()))
+        .find(|relation| relation.identity() == Some(&node))
         .ok_or(ContractSelection::NoForm)?;
     let code = graph
         .requirements()
@@ -517,8 +515,12 @@ fn step_relation(
         .unwrap_or_default();
     let relation_bindings = package.abstraction();
     let mut bound = true;
-    for (_, operation) in relation.executions() {
-        bound &= binding(relation_bindings, operation, elements.iter().cloned())?;
+    for execution in relation.executions() {
+        bound &= binding(
+            relation_bindings,
+            execution.operation(),
+            elements.iter().cloned(),
+        )?;
     }
     if !bound {
         // FSL writes the code claim only over bound executions.
@@ -542,13 +544,19 @@ fn not_step_simulable(
     claim: &OccurrenceKey,
 ) -> Result<(), ContractSelection> {
     let ordinal = claim.origin().ordinal();
-    let names = package.graph().refinements().iter().any(|refinement| {
-        !refinement.proof_eligible()
-            && usize::try_from(ordinal).is_ok_and(|ordinal| ordinal <= refinement.steps().len())
-            && refinement
-                .v2_emission()
-                .is_ok_and(|emission| emission.identity == *claim.node())
-    });
+    let graph = package.graph();
+    let names = graph
+        .refinements()
+        .iter()
+        .zip(graph.refinement_facts())
+        .any(|(refinement, facts)| {
+            !facts.proof_eligible()
+                && usize::try_from(ordinal)
+                    .is_ok_and(|ordinal| ordinal <= refinement.steps().len())
+                && facts
+                    .v2_emission()
+                    .is_ok_and(|emission| emission.identity == *claim.node())
+        });
     if names {
         Ok(())
     } else {

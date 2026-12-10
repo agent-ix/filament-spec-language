@@ -325,7 +325,7 @@ impl PreparedEntries for StubPrepared<'_> {
 
     fn evaluate_expression(
         &self,
-        expression: &fsl_semantics::check::CheckedExpression,
+        expression: &fsl_semantics::ExpressionRecord,
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
@@ -988,7 +988,7 @@ impl Translator {
     fn refusal(
         &self,
         graph: &fsl_semantics::CheckedGraph,
-        node: fsl_semantics::check::CheckedNode<'_>,
+        node: filament_checked::CheckedNode<'_>,
     ) -> Option<UntranslatableConstruct> {
         use filament_checked::node::NodeKind;
         if matches!(node.kind(), NodeKind::Let { .. }) {
@@ -1042,7 +1042,7 @@ impl ExecutionBackend for Translator {
                 .function_by_identity(identity)
                 .ok_or_else(|| fault("the-entry-has-a-body"))?;
             let mut nodes = Vec::new();
-            let mut pending = vec![state.body];
+            let mut pending = vec![state.body()];
             let mut refused = None;
             while let Some(node) = pending.pop() {
                 if let Some(construct) = self.refusal(graph, node) {
@@ -1097,7 +1097,7 @@ fn count_nodes(unit: &front_end::CheckedUnit) -> u64 {
     let state = graph
         .function_by_identity(identity)
         .expect("tally has a body");
-    u64::try_from(state.body.body().len()).expect("a node count fits u64")
+    u64::try_from(state.body().body().len()).expect("a node count fits u64")
 }
 
 fn only(function: &str) -> Vec<EntrySelection> {
@@ -1266,7 +1266,7 @@ fn the_first_untranslatable_construct_of_each_entry_is_named() {
                 .expect("with_decimal"),
         )
         .expect("with_decimal has a body")
-        .body
+        .body()
         .value_type()
         .clone();
     let expected = [

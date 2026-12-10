@@ -3,9 +3,11 @@
 
 use super::{unavailable, Budget, Error, Frame};
 use crate::{ActivationPhase, ClaimPredicate, UndefinedLocus};
+use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{ObjectReference, Value, ValueType};
 use fsl_eval::simulation::model::{ModelSystem, PredicateReading, TimedState, TimedSystem};
-use fsl_semantics::check::{CheckedProbabilisticClaim, ClaimActivation, ProbForm, Weighting};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
 use ix_trace_rs::implements;
 
 /// Resolve through the original ModelSystem instance owner. The original
@@ -125,24 +127,24 @@ fn activation_at_state(
     let ProbForm::LongRunFraction {
         weight: Some(Weighting::Delay),
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(Error::ObjectiveMismatch);
     };
-    let next = match (&claim.activation, current) {
-        (ClaimActivation::Origin, None) => None,
-        (ClaimActivation::Each { .. }, Some((instance, phase))) => {
+    let next = match (claim.activation().is_each(), current) {
+        (false, None) => None,
+        (true, Some((instance, phase))) => {
             let active = match phase {
                 ActivationPhase::Active => true,
                 ActivationPhase::Waiting => {
-                    match claim.activation.guard() {
+                    match claim.activation().guard() {
                         None => true,
                         Some(guard) => {
                             budget.work(1)?;
                             budget.retain(std::mem::size_of::<Value>())?;
                             let reading = timed.system().state_predicates_bound_with_cancel(
                                 state,
-                                &[(&guard, over, vec![Value::Reference(instance.clone())])],
+                                &[(guard, over, vec![Value::Reference(instance.clone())])],
                                 budget.cancel,
                             );
                             // Prefer the original typed cancellation outcome
@@ -193,7 +195,7 @@ fn target_at_point(
         predicate,
         weight: Some(Weighting::Delay),
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(Error::ObjectiveMismatch);
     };
@@ -287,8 +289,8 @@ mod tests {
         );
         let system = world.system();
         let claims = world.package.graph().probabilistic_model().claims();
-        let later = claims.iter().find(|claim| claim.name == "Later").unwrap();
-        let timed = TimedSystem::for_subject(&system, &later.subject).unwrap();
+        let later = claims.iter().find(|claim| claim.name() == "Later").unwrap();
+        let timed = TimedSystem::for_subject(&system, &later.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -301,7 +303,7 @@ mod tests {
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
-        let ClaimActivation::Each { value_type, .. } = &later.activation else {
+        let Some(value_type) = later.activation().value_type() else {
             panic!("Each fixture");
         };
         let instance = references(&system, value_type, &mut budget)
@@ -362,7 +364,7 @@ mod tests {
         );
         let immediate = claims
             .iter()
-            .find(|claim| claim.name == "Immediate")
+            .find(|claim| claim.name() == "Immediate")
             .unwrap();
         let (phase, read) = observation_at_point(
             &initial,
@@ -383,7 +385,7 @@ mod tests {
         ));
         let guard = claims
             .iter()
-            .find(|claim| claim.name == "GuardUndefined")
+            .find(|claim| claim.name() == "GuardUndefined")
             .unwrap();
         let (phase, read) =
             observation_at_point(&initial, &timed, guard, None, waiting.as_ref(), &mut budget)
@@ -432,9 +434,9 @@ mod tests {
         );
         let system = world.system();
         let claims = world.package.graph().probabilistic_model().claims();
-        let claim = claims.iter().find(|claim| claim.name == "Bound").unwrap();
-        let clock = claims.iter().find(|claim| claim.name == "Clock").unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let claim = claims.iter().find(|claim| claim.name() == "Bound").unwrap();
+        let clock = claims.iter().find(|claim| claim.name() == "Clock").unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -447,7 +449,7 @@ mod tests {
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
-        let ClaimActivation::Each { value_type, .. } = &claim.activation else {
+        let Some(value_type) = claim.activation().value_type() else {
             panic!("Each fixture");
         };
         let instances = references(&system, value_type, &mut budget).unwrap();

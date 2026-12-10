@@ -46,7 +46,12 @@ pub(crate) enum StateRef {
 
 impl StateRef {
     /// The terms of `field` of `object` in this state.
-    pub(crate) fn terms(&self, layout: &StateLayout, object: usize, field: usize) -> Option<FieldTerms> {
+    pub(crate) fn terms(
+        &self,
+        layout: &StateLayout,
+        object: usize,
+        field: usize,
+    ) -> Option<FieldTerms> {
         match self {
             Self::Copy(copy) => layout.terms(copy, object, field),
             Self::Candidate { base, written } => written
@@ -238,7 +243,12 @@ impl StateLayout {
     }
 
     /// The terms of `field` of `object` at `copy`.
-    pub(crate) fn terms(&self, copy: &StateCopy, object: usize, field: usize) -> Option<FieldTerms> {
+    pub(crate) fn terms(
+        &self,
+        copy: &StateCopy,
+        object: usize,
+        field: usize,
+    ) -> Option<FieldTerms> {
         let object = self.objects.get(object)?;
         let field = object.fields.get(field)?;
         Some(FieldTerms {

@@ -11,6 +11,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::FormulaNode;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
     FieldValue, Integer, Meter, NodeKey, ObjectId, ObjectReference, Outcome, ScalarLimits, Value,
@@ -21,7 +22,7 @@ use fsl_eval::hyper::HyperSlot;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{check_hyper_clauses, CheckedHyper, FormulaNode, PackageDeclarations};
+use fsl_semantics::check::{check_hyper_clauses, CheckedHyper, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -171,33 +172,35 @@ fn an_indexed_reference_chain_evaluates_in_its_selected_component() {
     };
     let component_a = environment(true, 1);
     let component_b = environment(false, 0);
-    let evaluate = |package: &CheckedPackage, clause: &fsl_semantics::check::CheckedHyperClause| {
-        let atom_index = clause
-            .body()
-            .nodes()
-            .iter()
-            .position(|node| matches!(node, FormulaNode::Holds { .. }))
-            .expect("one holds atom");
-        let atom = filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom_index);
-        let evaluator_clause = clause.evaluator_view();
-        let mut meter = Meter::new(UNLIMITED);
-        let result = package
-            .evaluate_hyper_holds(
-                &evaluator_clause,
-                atom,
-                vec![
-                    HyperSlot::Bound(Value::Reference(first.clone())),
-                    HyperSlot::Bound(Value::Reference(first.clone())),
-                ],
-                &[&component_a, &component_b],
-                &mut meter,
-            )
-            .expect("the checked hyper atom evaluates");
-        match result.outcome {
-            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => value,
-            other => panic!("a Boolean atom result, not {other:?}"),
-        }
-    };
+    let evaluate =
+        |package: &CheckedPackage, clause: &filament_checked::model::hyper::CheckedHyperClause| {
+            let atom_index = clause
+                .formula()
+                .nodes()
+                .iter()
+                .position(|node| matches!(node, FormulaNode::Holds { .. }))
+                .expect("one holds atom");
+            let atom =
+                filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom_index);
+            let evaluator_clause = clause;
+            let mut meter = Meter::new(UNLIMITED);
+            let result = package
+                .evaluate_hyper_holds(
+                    &evaluator_clause,
+                    atom,
+                    vec![
+                        HyperSlot::Bound(Value::Reference(first.clone())),
+                        HyperSlot::Bound(Value::Reference(first.clone())),
+                    ],
+                    &[&component_a, &component_b],
+                    &mut meter,
+                )
+                .expect("the checked hyper atom evaluates");
+            match result.outcome {
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => value,
+                other => panic!("a Boolean atom result, not {other:?}"),
+            }
+        };
     assert!(
         evaluate(&package_a, &clause_a),
         "`@ a` reads n1 -> n2.versionNumber=1"
@@ -208,7 +211,12 @@ fn an_indexed_reference_chain_evaluates_in_its_selected_component() {
     );
 }
 
-fn linked_ledger_clause(trace: &str) -> (CheckedPackage, fsl_semantics::check::CheckedHyperClause) {
+fn linked_ledger_clause(
+    trace: &str,
+) -> (
+    CheckedPackage,
+    filament_checked::model::hyper::CheckedHyperClause,
+) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source_document = include_str!("../../../examples/config-version/model.semantic-ir.json")
         .replace("example/config-version", fixture::PACKAGE);
@@ -270,7 +278,7 @@ fn linked_ledger_clause(trace: &str) -> (CheckedPackage, fsl_semantics::check::C
     let [Ok(CheckedHyper::Behaviours(clause))] = checked.as_slice() else {
         panic!("one checked behaviours clause: {checked:?}");
     };
-    (package, clause.as_ref().clone())
+    (package, clause.as_ref().0.clone())
 }
 
 /// The declaration key of the model record `name`.
@@ -1135,15 +1143,15 @@ fn admit_invocation(
     let invocations = BTreeMap::from([(invocation.clone(), invocation_bytes)]);
     let checked = package.graph().state_clause(clause).expect("the clause");
     let facts = ClauseFacts {
-        identity: checked.identity(),
+        identity: checked.identity().clone(),
         kind: checked.kind(),
-        context: checked.context(),
+        context: checked.context().clone(),
         operation: checked.operation().map(|operation| OperationFacts {
-            declaring: operation.declaring.clone(),
-            declaration: operation.declaration.clone(),
+            declaring: operation.declaring().clone(),
+            declaration: operation.declaration().clone(),
         }),
         operations: Default::default(),
-        named_populations: checked.named_reads(),
+        named_populations: fsl_semantics::source::state_clause_named_reads(checked),
     };
     admit_observations(
         package.graph().model_selections(),

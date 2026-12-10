@@ -40,7 +40,7 @@ use fsl_semantics::check::{
     CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp, ContinuousVariable,
     HybridActivation, HybridCapture, HybridClock, HybridFairness, HybridFormula, HybridInterval,
     HybridModelIndex, HybridTerm, InitialEntry, LogicOp, ModeIndex, ResetConstraint,
-    TemporalProfile, TransitionIndex, VariableClass, VariableIndex,
+    TransitionIndex, VariableClass, VariableIndex,
 };
 
 /// The hybrid models and claims of an admitted package.
@@ -910,7 +910,7 @@ impl Reader<'_> {
                 .and_then(|law| law.get("definition"))
                 .and_then(|definition| definition.get("identity"))
                 .and_then(|identity| identity.as_str())
-                .and_then(TemporalProfile::from_identity),
+                .and_then(fsl_semantics::check::temporal_profile_from_identity),
         )?;
         let clock = shape(clock(text(clock_argument)?))?;
         let mut scope = Scope {

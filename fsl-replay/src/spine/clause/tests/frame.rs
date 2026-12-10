@@ -1003,7 +1003,7 @@ fn an_inherited_operation_selects_its_declaring_frame_through_the_resolver() {
         .expect("ConfigVersion declares attemptUpdate");
     assert_ne!(sub, config_version, "the context is Sub itself");
     assert_eq!(sub_frame, declaring_frame);
-    assert_eq!(sub_frame.operation().declaring, config_version);
+    assert_eq!(*sub_frame.operation().declaring(), config_version);
 }
 
 /// TC-514 step 6 (FR-115-AC-6): a unit selecting two domain packages that

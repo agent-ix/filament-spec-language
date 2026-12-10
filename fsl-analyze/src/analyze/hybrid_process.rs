@@ -9,6 +9,7 @@
 //! process, FR-462 framing, limits, the deadline and cancellation are the
 //! driver's plugin host (FR-635).
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::FairnessKind;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -20,8 +21,9 @@ use fsl_replay::{
     SolverBudget, TerminalValue, ToolFailure,
 };
 use fsl_route::BackendDescriptor;
+use fsl_semantics::check::capability_wire;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{Capability, CheckedHybridClaim};
+use fsl_semantics::check::CheckedHybridClaim;
 use fsl_semantics::CheckedGraph;
 use serde_json::{json, Map, Value};
 
@@ -326,7 +328,7 @@ fn invalid_at(code: &'static str, cause: &'static str, pointer: &str) -> EngineR
 pub(super) fn descriptor_wire(descriptor: &BackendDescriptor, tool: &BackendTool) -> Value {
     let mut advertises: Vec<(&str, &str)> = descriptor
         .advertises()
-        .map(|(kind, mode)| (kind.to_wire(), mode.to_wire()))
+        .map(|(kind, mode)| (capability_wire(kind), mode.to_wire()))
         .collect();
     let advertised = |wanted: Capability| descriptor.advertises().any(|(kind, _)| kind == wanted);
     advertises.sort_unstable();

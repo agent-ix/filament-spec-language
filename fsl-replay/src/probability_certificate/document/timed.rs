@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{ClockValuation, ModelSimState, TimedState, TimedSystem};
-use fsl_semantics::check::ActivationGuard;
 use ix_trace_rs::implements;
 use num_traits::Zero;
 use serde_json::{json, Value as JsonValue};
@@ -89,7 +88,7 @@ pub(super) fn check(
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     let Some(objective) = document.timed.as_ref() else {
         return Err(ProbabilityDocumentError::MalformedMember("objective"));
     };
@@ -98,7 +97,7 @@ pub(super) fn check(
     if objective.chain.is_some() {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let timed = fsl_eval::simulation::model::TimedSystem::for_subject(system, &claim.subject)
+    let timed = fsl_eval::simulation::model::TimedSystem::for_subject(system, &claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let value_free_elapsed = objective.form == TimedProbabilityForm::ElapsedQuantile
         && document.values.is_empty()
@@ -125,7 +124,7 @@ pub(super) fn check(
     }
     let deadline = objective.form == TimedProbabilityForm::Deadline;
     if objective.form == TimedProbabilityForm::ExpectedElapsed
-        && claim.reads_clock()
+        && fsl_semantics::check::claim_reads_clock(claim)
         && (route != TimedProbabilityRoute::Digital
             || !matches!(relation, super::super::ValueRelation::Lower(_)))
     {
@@ -173,7 +172,7 @@ pub(super) fn check(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if objective.form == TimedProbabilityForm::ExpectedElapsed {
-        if fairness_records.is_empty() != claim.fairness.is_empty() {
+        if fairness_records.is_empty() != claim.fairness().is_empty() {
             return Err(ProbabilityDocumentError::ObjectiveMismatch);
         }
         if !fairness_records.is_empty() {
@@ -204,7 +203,7 @@ pub(super) fn check(
             &mut storage,
         );
     }
-    if !fairness_records.is_empty() || !claim.fairness.is_empty() {
+    if !fairness_records.is_empty() || !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if objective.form == TimedProbabilityForm::TimeWindowMeasure {
@@ -297,18 +296,18 @@ pub(super) fn check(
                 .map_err(|_| ProbabilityDocumentError::Malformed)?;
         }
     }
-    let optimization = match (&claim.scheduler, &bound) {
-        (fsl_semantics::check::ProbScheduler::Every, Bound::AtLeast(_)) => {
+    let optimization = match (&claim.scheduler(), &bound) {
+        (filament_checked::model::probabilistic::ProbScheduler::Every, Bound::AtLeast(_)) => {
             ProbabilityObjective::Minimum
         }
-        (fsl_semantics::check::ProbScheduler::Every, Bound::AtMost(_)) => {
+        (filament_checked::model::probabilistic::ProbScheduler::Every, Bound::AtMost(_)) => {
             ProbabilityObjective::Maximum
         }
-        (fsl_semantics::check::ProbScheduler::Workload(_), _) => ProbabilityObjective::Workload,
+        (filament_checked::model::probabilistic::ProbScheduler::Workload(_), _) => ProbabilityObjective::Workload,
     };
     let workload_claim = matches!(
-        claim.scheduler,
-        fsl_semantics::check::ProbScheduler::Workload(_)
+        claim.scheduler(),
+        filament_checked::model::probabilistic::ProbScheduler::Workload(_)
     );
     let optimization_admitted = if workload_claim {
         workload_objective(document.optimization)
@@ -325,7 +324,7 @@ pub(super) fn check(
         || document.event.is_some()
         || !document.failures.is_empty()
         || document.reward.is_some()
-        || !claim.fairness.is_empty()
+        || !claim.fairness().is_empty()
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
@@ -881,11 +880,11 @@ pub(super) fn check_window_from_activation(
     if &document.identity != item || !fairness_records.is_empty() {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
-    if !matches!(claim.scheduler, ProbScheduler::Workload(_)) || !claim.fairness.is_empty() {
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    if !matches!(claim.scheduler(), ProbScheduler::Workload(_)) || !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let timed = TimedSystem::new(system, &claim.subject.alias)
+    let timed = TimedSystem::new(system, &claim.subject().alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let objective = document
         .timed
@@ -960,17 +959,14 @@ pub(super) fn check_measure(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     use measure::{Conditional, MeasurePayoffKind};
 
-    if !matches!(claim.form, ProbForm::Quantile { .. })
-        || !matches!(
-            claim.activation,
-            fsl_semantics::check::ClaimActivation::Origin
-        )
-        || !matches!(claim.scheduler, ProbScheduler::Workload(_))
-        || !claim.fairness.is_empty()
+    if !matches!(claim.form(), ProbForm::Quantile { .. })
+        || claim.activation().is_each()
+        || !matches!(claim.scheduler(), ProbScheduler::Workload(_))
+        || !claim.fairness().is_empty()
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let timed = TimedSystem::for_subject(system, &claim.subject)
+    let timed = TimedSystem::for_subject(system, &claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let route = admission::certificate_route(system, &timed, claim, limits, cancel)?;
     if route != TimedProbabilityRoute::Digital {
@@ -1114,7 +1110,7 @@ pub(super) fn check_measure(
                     cancel,
                 )?;
                 measure::check_value_bits(&value, limits.scalar_bits)?;
-                let threshold = match &claim.form {
+                let threshold = match &claim.form() {
                     ProbForm::Quantile { q, .. } => q,
                     _ => return Err(ProbabilityDocumentError::ObjectiveMismatch),
                 };
@@ -1193,7 +1189,7 @@ pub(super) fn check_chain_refutation(
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     let Some(objective) = document.timed.as_ref() else {
         return Err(ProbabilityDocumentError::MalformedMember("objective"));
     };
@@ -1205,10 +1201,10 @@ pub(super) fn check_chain_refutation(
     };
     if objective.form != TimedProbabilityForm::ExpectedElapsed
         || matches!(
-            claim.scheduler,
-            fsl_semantics::check::ProbScheduler::Workload(_)
+            claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         )
-        || !claim.fairness.is_empty()
+        || !claim.fairness().is_empty()
         || !document.targets.is_empty()
         || !document.values.is_empty()
         || !document.ranking.is_empty()
@@ -1225,7 +1221,7 @@ pub(super) fn check_chain_refutation(
             crate::probability_certificate::ChainRefusal::ExtraEvidence,
         ));
     }
-    let timed = TimedSystem::for_subject(system, &claim.subject)
+    let timed = TimedSystem::for_subject(system, &claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let route = admission::certificate_route(system, &timed, claim, limits, cancel)?;
     // A chain states exact delays: its scale is the plain FR-196 LCD, with no
@@ -1292,10 +1288,10 @@ fn check_expected_elapsed(
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let workload = matches!(
-        claim.scheduler,
-        fsl_semantics::check::ProbScheduler::Workload(_)
+        claim.scheduler(),
+        filament_checked::model::probabilistic::ProbScheduler::Workload(_)
     );
-    if (workload && !claim.fairness.is_empty())
+    if (workload && !claim.fairness().is_empty())
         || document.cyclic_dtmc
         || document.event.is_some()
         || !document.failures.is_empty()
@@ -1402,7 +1398,7 @@ fn check_workload_mean_time(
     route: TimedProbabilityRoute,
     scale: u64,
     binding: Option<&filament_exact::ObjectReference>,
-    predicate: &fsl_semantics::check::CheckedPredicate,
+    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     every: &CheckerGraph,
     bound: &Bound,
     limits: ProbabilityDocumentLimits,
@@ -2129,8 +2125,8 @@ fn mean_time_component_policy_valid(
 
 fn mean_time_query(
     claim: &CheckedProbabilisticClaim,
-) -> Option<(Bound, &fsl_semantics::check::CheckedPredicate)> {
-    let fsl_semantics::check::ProbForm::MeanTime { bound, until } = &claim.form else {
+) -> Option<(Bound, &filament_checked::model::probabilistic::CheckedPredicate)> {
+    let filament_checked::model::probabilistic::ProbForm::MeanTime { bound, until } = &claim.form() else {
         return None;
     };
     Some((bound.clone(), until))
@@ -2159,7 +2155,7 @@ fn enumerate_region_mean_time(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
     binding: Option<&filament_exact::ObjectReference>,
-    predicate: &fsl_semantics::check::CheckedPredicate,
+    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     scale: u64,
     route: TimedProbabilityRoute,
     limits: ProbabilityDocumentLimits,
@@ -2576,7 +2572,7 @@ fn insert_mean_goal_hits(
 #[implements("FR-1042-AC-11", "FR-201-AC-81")]
 fn mean_target(
     timed: &TimedSystem<'_, '_>,
-    predicate: &fsl_semantics::check::CheckedPredicate,
+    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     binding: Option<&filament_exact::ObjectReference>,
     state: &TimedState,
     cancel: &Cancel,
@@ -2828,7 +2824,7 @@ fn mean_region_corner_after_effects(
 fn next_mean_region_delay(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    _predicate: &fsl_semantics::check::CheckedPredicate,
+    _predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     binding: Option<&filament_exact::ObjectReference>,
     current: &MeanRegionState,
     caps: &[u64],
@@ -3227,11 +3223,11 @@ fn admit_mean_region_state(
 
 fn deadline_event(
     claim: &CheckedProbabilisticClaim,
-) -> Option<(Bound, &fsl_semantics::check::CheckedPredicate)> {
-    let fsl_semantics::check::ProbForm::Probability { bound, event } = &claim.form else {
+) -> Option<(Bound, &filament_checked::model::probabilistic::CheckedPredicate)> {
+    let filament_checked::model::probabilistic::ProbForm::Probability { bound, event } = &claim.form() else {
         return None;
     };
-    let fsl_semantics::check::Event::Formula {
+    let filament_checked::model::probabilistic::Event::Formula {
         formula,
         timed_horizon: Some(_),
         ..
@@ -3240,9 +3236,9 @@ fn deadline_event(
         return None;
     };
     let root = formula.formula().root();
-    let fsl_semantics::check::FormulaNode::Unary {
-        operator: fsl_semantics::check::UnaryTemporal::Eventually,
-        interval: Some(fsl_semantics::check::CheckedInterval::Timed(interval)),
+    let filament_checked::model::temporal::FormulaNode::Unary {
+        operator: filament_checked::model::temporal::UnaryTemporal::Eventually,
+        interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
         operand,
     } = formula.formula().nodes().get(root.index())?
     else {
@@ -3251,7 +3247,7 @@ fn deadline_event(
     if !interval.lower().is_zero() || !interval.lower_closed() || !interval.upper_closed() {
         return None;
     }
-    let fsl_semantics::check::FormulaNode::Holds { .. } =
+    let filament_checked::model::temporal::FormulaNode::Holds { .. } =
         formula.formula().nodes().get(operand.index())?
     else {
         return None;
@@ -3265,9 +3261,9 @@ fn window_claim(claim: &CheckedProbabilisticClaim) -> bool {
     elapsed::query(claim).is_none()
         && !plain_deadline_form(claim)
         && matches!(
-            &claim.form,
-            fsl_semantics::check::ProbForm::Probability {
-                event: fsl_semantics::check::Event::Formula {
+            &claim.form(),
+            filament_checked::model::probabilistic::ProbForm::Probability {
+                event: filament_checked::model::probabilistic::Event::Formula {
                     timed_horizon: Some(_),
                     ..
                 },
@@ -3282,12 +3278,15 @@ fn window_claim(claim: &CheckedProbabilisticClaim) -> bool {
 /// in `base` units per unit.
 #[implements("FR-204-AC-21")]
 fn window_written<'a>(
-    formula: &'a fsl_semantics::check::CheckedTemporalFormula,
+    formula: &'a filament_checked::model::probabilistic::CheckedTemporalFormula,
     index: usize,
     base: u64,
-    predicates: &mut Vec<&'a fsl_semantics::check::CheckedPredicate>,
+    predicates: &mut Vec<&'a filament_checked::model::probabilistic::CheckedPredicate>,
 ) -> Option<residual::Written> {
-    use fsl_semantics::check::{BinaryTemporal, CheckedInterval, FormulaNode, UnaryTemporal};
+    use filament_checked::model::temporal::BinaryTemporal;
+    use filament_checked::model::temporal::CheckedInterval;
+    use filament_checked::model::temporal::FormulaNode;
+    use filament_checked::model::temporal::UnaryTemporal;
     use residual::{Span, Written};
     let span = |interval: &filament_semantic_value::bound::TimedInterval| {
         Some(Span {
@@ -3393,17 +3392,19 @@ fn window_written<'a>(
 }
 
 #[cfg(test)]
-#[path = "timed/window_written_tests.rs"]
 mod window_written_tests;
 
 /// Whether the formula is a plain form: one `eventually`, `always` or
 /// `until` over state predicates whose window opens at zero. Its monitor is
 /// the `["deadline",kind,phase]` one with its own tail table (FR-196-AC-22);
 /// every other bounded-window formula takes the window monitor.
-fn plain_window(formula: &fsl_semantics::check::CheckedTemporalFormula) -> bool {
-    use fsl_semantics::check::{BinaryTemporal, CheckedInterval, FormulaNode, UnaryTemporal};
+fn plain_window(formula: &filament_checked::model::probabilistic::CheckedTemporalFormula) -> bool {
+    use filament_checked::model::temporal::BinaryTemporal;
+    use filament_checked::model::temporal::CheckedInterval;
+    use filament_checked::model::temporal::FormulaNode;
+    use filament_checked::model::temporal::UnaryTemporal;
     let nodes = formula.formula().nodes();
-    let holds = |id: &fsl_semantics::check::FormulaNodeId| {
+    let holds = |id: &filament_checked::model::temporal::FormulaNodeId| {
         matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. }))
     };
     // One closed `[0, D]` window: an open end or a later start is a window
@@ -3435,15 +3436,15 @@ fn plain_window(formula: &fsl_semantics::check::CheckedTemporalFormula) -> bool 
 /// `scale` being the ticks per base unit.
 #[implements("FR-204-AC-21")]
 fn window_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound, Watch<'_>)> {
-    let fsl_semantics::check::ProbForm::Probability {
+    let filament_checked::model::probabilistic::ProbForm::Probability {
         bound,
         event:
-            fsl_semantics::check::Event::Formula {
+            filament_checked::model::probabilistic::Event::Formula {
                 formula,
                 timed_horizon: Some(_),
                 ..
             },
-    } = &claim.form
+    } = &claim.form()
     else {
         return None;
     };
@@ -3479,16 +3480,18 @@ fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound
     }
     // A bounded-window formula that is not plain has the window monitor or
     // none: it never falls back to a deadline monitor and its key.
-    if let fsl_semantics::check::ProbForm::Probability {
-        event: fsl_semantics::check::Event::Formula { formula, .. },
+    if let filament_checked::model::probabilistic::ProbForm::Probability {
+        event: filament_checked::model::probabilistic::Event::Formula { formula, .. },
         ..
-    } = &claim.form
+    } = &claim.form()
     {
         if !plain_window(formula) {
             return None;
         }
     }
-    use fsl_semantics::check::{BoundedMeasure, Event, ProbForm};
+    use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
     let measure_bound_value = |bound: &Bound| match bound {
         Bound::AtLeast(value) | Bound::AtMost(value) => value.clone(),
     };
@@ -3498,7 +3501,7 @@ fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound
             measure,
             bound: measure_bound,
         },
-    } = &claim.form
+    } = &claim.form()
     {
         return match measure {
             BoundedMeasure::Elapsed { from, until, .. } => Some((
@@ -3533,18 +3536,20 @@ fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound
     let ProbForm::Probability {
         bound,
         event:
-            fsl_semantics::check::Event::Formula {
+            filament_checked::model::probabilistic::Event::Formula {
                 formula,
                 timed_horizon: Some(timed_horizon),
                 ..
             },
-    } = &claim.form
+    } = &claim.form()
     else {
         return None;
     };
     let checked = formula.formula();
+    use filament_checked::model::temporal::CheckedInterval;
+    use filament_checked::model::temporal::FormulaNode;
+    use filament_checked::model::temporal::UnaryTemporal;
     use fsl_eval::probabilistic::{DeadlineKind, DeadlinePhase, TimedOperatorState};
-    use fsl_semantics::check::{CheckedInterval, FormulaNode, UnaryTemporal};
 
     let root_index = checked.root().index();
     let root = checked.nodes().get(root_index)?;
@@ -3591,7 +3596,7 @@ fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound
             vec![direct_holds(operand.index())?],
         ),
         FormulaNode::Binary {
-            operator: fsl_semantics::check::BinaryTemporal::Until,
+            operator: filament_checked::model::temporal::BinaryTemporal::Until,
             interval: Some(CheckedInterval::Timed(interval)),
             left,
             right,
@@ -3749,8 +3754,8 @@ fn monitor_json(phase: &Phase) -> JsonValue {
 /// FR-877's elapsed measure and its quantile transform, as the checker
 /// reads them from the checked claim.
 struct ElapsedWatch<'a> {
-    from: &'a fsl_semantics::check::CheckedPredicate,
-    until: &'a fsl_semantics::check::CheckedPredicate,
+    from: &'a filament_checked::model::probabilistic::CheckedPredicate,
+    until: &'a filament_checked::model::probabilistic::CheckedPredicate,
     q: Rational,
     threshold: u64,
     strict: bool,
@@ -3759,8 +3764,8 @@ struct ElapsedWatch<'a> {
 }
 
 struct StepsWatch<'a> {
-    from: &'a fsl_semantics::check::CheckedPredicate,
-    until: &'a fsl_semantics::check::CheckedPredicate,
+    from: &'a filament_checked::model::probabilistic::CheckedPredicate,
+    until: &'a filament_checked::model::probabilistic::CheckedPredicate,
     threshold: Rational,
     at_least: bool,
     horizon: u64,
@@ -3771,10 +3776,10 @@ struct StepsWatch<'a> {
 enum Watch<'a> {
     /// Model-only continuation dynamics; no claim predicate or absorbing phase.
     Source,
-    Deadline(&'a fsl_semantics::check::CheckedPredicate),
+    Deadline(&'a filament_checked::model::probabilistic::CheckedPredicate),
     Bounded {
         root: fsl_eval::probabilistic::TimedOperatorState,
-        predicates: Vec<&'a fsl_semantics::check::CheckedPredicate>,
+        predicates: Vec<&'a filament_checked::model::probabilistic::CheckedPredicate>,
         horizon: u64,
     },
     /// FR-196's window monitor: the checker's negation normal form, its
@@ -3782,17 +3787,17 @@ enum Watch<'a> {
     /// decided, in ticks.
     Residual {
         clause: residual::Clause,
-        predicates: Vec<&'a fsl_semantics::check::CheckedPredicate>,
+        predicates: Vec<&'a filament_checked::model::probabilistic::CheckedPredicate>,
         horizon: u64,
     },
     Elapsed(ElapsedWatch<'a>),
     /// A timed Steps measure; `Phase::Steps*` retains the discrete count.
     Steps(StepsWatch<'a>),
     /// An unbounded `until`, read at every position and never closed.
-    Until(&'a fsl_semantics::check::CheckedPredicate),
+    Until(&'a filament_checked::model::probabilistic::CheckedPredicate),
     /// The activation guard for one explicitly bound `on each` instance.
     Activation {
-        guard: Option<ActivationGuard<'a>>,
+        guard: Option<&'a filament_checked::model::probabilistic::CheckedPredicate>,
         references: Vec<filament_exact::ObjectReference>,
     },
     /// A time-window measure (FR-204 "Time-window measures"), read only on
@@ -4010,7 +4015,7 @@ impl Watch<'_> {
                     .map(filament_exact::Value::Reference)
                     .collect();
                 let readings = system
-                    .state_predicates_bound_with_cancel(state, &[(guard, None, values)], cancel)
+                    .state_predicates_bound_with_cancel(state, &[(*guard, None, values)], cancel)
                     .map_err(|_| ProbabilityDocumentError::Unsupported)?;
                 let phase = match (readings.as_slice(), previous) {
                     ([fsl_eval::simulation::model::PredicateReading::True], _) => Phase::Reached,
@@ -4200,7 +4205,7 @@ fn bounded_at(
 
 fn read_truths(
     system: &ModelSystem<'_>,
-    predicates: &[&fsl_semantics::check::CheckedPredicate],
+    predicates: &[&filament_checked::model::probabilistic::CheckedPredicate],
     binding: Option<&filament_exact::ObjectReference>,
     state: &ModelSimState,
     cancel: &Cancel,
@@ -4689,8 +4694,8 @@ fn enumerate_digital_deadline(
         admit_workload(system, claim, &actions)?;
         let enabled = digital_enabled_actions(system, timed, &current.timed, claim, cancel)?;
         if matches!(
-            claim.scheduler,
-            fsl_semantics::check::ProbScheduler::Workload(_)
+            claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         ) {
             let run = WorkloadRun {
                 system,
@@ -5124,7 +5129,7 @@ pub(super) fn activation_prefix(
     ),
     ProbabilityDocumentError,
 > {
-    if !matches!(claim.scheduler, ProbScheduler::Workload(_)) || !claim.fairness.is_empty() {
+    if !matches!(claim.scheduler(), ProbScheduler::Workload(_)) || !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let mut roots = BTreeMap::new();
@@ -5135,7 +5140,7 @@ pub(super) fn activation_prefix(
         Some(key_binding),
         Some(std::slice::from_ref(&initial)),
         &Watch::Activation {
-            guard: claim.activation.guard(),
+            guard: claim.activation().guard(),
             references,
         },
         0,
@@ -5149,10 +5154,7 @@ pub(super) fn activation_prefix(
         Some(&mut roots),
     )?;
     // FR-196: the instance is the key's instance member, not its binding.
-    let on_each_alone = matches!(
-        claim.activation,
-        fsl_semantics::check::ClaimActivation::Each { .. }
-    ) && claim.over.is_none();
+    let on_each_alone = claim.activation().is_each() && claim.over().is_none();
     if on_each_alone {
         // The first state at which the guard holds is the activation root, active;
         // every state before it is waiting.
@@ -5714,8 +5716,8 @@ fn enumerate_region_deadline(
         if has_free
             && (has_given
                 || matches!(
-                    claim.scheduler,
-                    fsl_semantics::check::ProbScheduler::Workload(_)
+                    claim.scheduler(),
+                    filament_checked::model::probabilistic::ProbScheduler::Workload(_)
                 ))
         {
             admit_workload(system, claim, &mixed_actions)?;
@@ -6186,9 +6188,9 @@ fn region_scale_parts(
     full_scale: u64,
 ) -> Result<(u64, u64), ProbabilityDocumentError> {
     let deadline = matches!(
-        &claim.form,
-        fsl_semantics::check::ProbForm::Probability {
-            event: fsl_semantics::check::Event::Formula {
+        &claim.form(),
+        filament_checked::model::probabilistic::ProbForm::Probability {
+            event: filament_checked::model::probabilistic::Event::Formula {
                 timed_horizon: Some(_),
                 ..
             },
@@ -6216,7 +6218,7 @@ fn region_scale_parts(
 
 fn phase_at(
     system: &ModelSystem<'_>,
-    predicate: &fsl_semantics::check::CheckedPredicate,
+    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     binding: Option<&filament_exact::ObjectReference>,
     state: &ModelSimState,
     elapsed: u64,
@@ -6247,36 +6249,36 @@ fn time_bound(
     claim: &CheckedProbabilisticClaim,
     scale: u64,
 ) -> Result<u64, ProbabilityDocumentError> {
-    if let fsl_semantics::check::ProbForm::Probability {
-        event: fsl_semantics::check::Event::Compare { measure, .. },
+    if let filament_checked::model::probabilistic::ProbForm::Probability {
+        event: filament_checked::model::probabilistic::Event::Compare { measure, .. },
         ..
-    } = &claim.form
+    } = &claim.form()
     {
         let within = match measure {
-            fsl_semantics::check::BoundedMeasure::Steps {
+            filament_checked::model::probabilistic::BoundedMeasure::Steps {
                 timed_within: Some(within),
                 ..
             }
-            | fsl_semantics::check::BoundedMeasure::Elapsed { within, .. } => within,
+            | filament_checked::model::probabilistic::BoundedMeasure::Elapsed { within, .. } => within,
             _ => return Err(ProbabilityDocumentError::Unsupported),
         };
         return time_units(within, scale).ok_or(ProbabilityDocumentError::Unsupported);
     }
-    let fsl_semantics::check::ProbForm::Probability {
+    let filament_checked::model::probabilistic::ProbForm::Probability {
         event:
-            fsl_semantics::check::Event::Formula {
+            filament_checked::model::probabilistic::Event::Formula {
                 formula,
                 timed_horizon: Some(_),
                 ..
             },
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let root = formula.formula().root();
-    let Some(fsl_semantics::check::FormulaNode::Unary {
-        interval: Some(fsl_semantics::check::CheckedInterval::Timed(interval)),
+    let Some(filament_checked::model::temporal::FormulaNode::Unary {
+        interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
         ..
     }) = formula.formula().nodes().get(root.index())
     else {
@@ -6368,7 +6370,7 @@ fn next_symbolic_delay(
     poll(cancel)?;
     // `TimedSystem::delay` admits no delay under a tick source; the region route
     // is dense time only, and the delay below is built here, so say so.
-    if timed.source().source != fsl_semantics::check::TimeSourceKind::Dense {
+    if timed.source().source != filament_checked::model::temporal::TimeSourceKind::Dense {
         return Ok(None);
     }
     let region = state_region(current, caps, base_scale, subdivisions, scale, deadline)?;
@@ -7082,7 +7084,7 @@ fn workload_weight(
     claim: &CheckedProbabilisticClaim,
     operation: &str,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    let fsl_semantics::check::ProbScheduler::Workload(name) = &claim.scheduler else {
+    let filament_checked::model::probabilistic::ProbScheduler::Workload(name) = &claim.scheduler() else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let workload = system
@@ -7090,10 +7092,10 @@ fn workload_weight(
         .and_then(|package| package.graph().probabilistic_model().workload(name))
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     let weight = workload
-        .weights()
+        .operations()
         .iter()
         .find(|(weighted, _)| {
-            system.operation_text(weighted.declaring(), weighted.name()) == Some(operation)
+            system.operation_text(weighted.declaring().clone(), weighted.name()) == Some(operation)
         })
         .map(|(_, weight)| weight.clone())
         .ok_or(ProbabilityDocumentError::Unsupported)?;
@@ -7246,7 +7248,7 @@ fn admit_workload(
     claim: &CheckedProbabilisticClaim,
     actions: &[fsl_eval::simulation::model::Action],
 ) -> Result<(), ProbabilityDocumentError> {
-    let fsl_semantics::check::ProbScheduler::Workload(name) = &claim.scheduler else {
+    let filament_checked::model::probabilistic::ProbScheduler::Workload(name) = &claim.scheduler() else {
         return Ok(());
     };
     let workload = system
@@ -7254,7 +7256,7 @@ fn admit_workload(
         .and_then(|package| package.graph().probabilistic_model().workload(name))
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     for action in actions {
-        let weighted = workload.weights().iter().any(|(weighted, weight)| {
+        let weighted = workload.operations().iter().any(|(weighted, weight)| {
             !weight.is_zero()
                 && system.operation_text(weighted.declaring().clone(), weighted.name())
                     == Some(action.identity.operation.as_str())
@@ -7843,8 +7845,8 @@ fn digital_conditioned_race(
                 watch,
                 Watch::Deadline(_) | Watch::Bounded { .. } | Watch::Residual { .. }
             ) && matches!(
-                claim.scheduler,
-                fsl_semantics::check::ProbScheduler::Workload(_)
+                claim.scheduler(),
+                filament_checked::model::probabilistic::ProbScheduler::Workload(_)
             ));
         let free_enabled = !stop_before_fire
             && digital_enabled_actions(system, timed, &delayed.timed, claim, cancel)?
@@ -7892,8 +7894,8 @@ fn digital_conditioned_race(
                 edges = edges.saturating_add(1);
             }
         } else if matches!(
-            claim.scheduler,
-            fsl_semantics::check::ProbScheduler::Workload(_)
+            claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         ) {
             let weighted = winners
                 .iter()
@@ -8576,8 +8578,8 @@ fn digital_workload_choices(
         .filter(|action| discrete_delay(run.system, &action.identity.operation).is_none())
         .collect();
     if !matches!(
-        &run.claim.form,
-        fsl_semantics::check::ProbForm::MeanTime { .. }
+        &run.claim.form(),
+        filament_checked::model::probabilistic::ProbForm::MeanTime { .. }
     ) {
         if free_now.len() >= 2 {
             return Err(ProbabilityDocumentError::WorkloadFreeDelays(
@@ -8603,8 +8605,8 @@ fn digital_workload_choices(
     if racers.is_empty() {
         if !free_now.is_empty()
             && matches!(
-                &run.claim.form,
-                fsl_semantics::check::ProbForm::MeanTime { .. }
+                &run.claim.form(),
+                filament_checked::model::probabilistic::ProbForm::MeanTime { .. }
             )
         {
             // With no given draw, the scheduler chooses one delay for every
@@ -9279,7 +9281,7 @@ fn next_window_delay(
     poll(cancel)?;
     // `TimedSystem::delay` admits no delay under a tick source; the region
     // route is dense time only.
-    if timed.source().source != fsl_semantics::check::TimeSourceKind::Dense
+    if timed.source().source != filament_checked::model::temporal::TimeSourceKind::Dense
         || timed
             .is_urgent(current.timed.discrete())
             .map_err(|_| ProbabilityDocumentError::Unsupported)?
@@ -9541,22 +9543,23 @@ fn region_route(
     clock_constraints(timed).into_iter().any(|constraint| {
         matches!(
             constraint.op(),
-            fsl_semantics::check::ClockOp::Less | fsl_semantics::check::ClockOp::Greater
+            filament_checked::model::task::ClockOp::Less
+                | filament_checked::model::task::ClockOp::Greater
         )
-    }) || matches!(&claim.form, fsl_semantics::check::ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|constraint| matches!(constraint.op(), fsl_semantics::check::ClockOp::Less | fsl_semantics::check::ClockOp::Greater))))
+    }) || matches!(&claim.form(), filament_checked::model::probabilistic::ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|constraint| matches!(constraint.op(), filament_checked::model::task::ClockOp::Less | filament_checked::model::task::ClockOp::Greater))))
         || elapsed::query(claim).is_some_and(|query| matches!(query.bound, Bound::AtLeast(_)))
         || matches!(
-            &claim.form,
-            fsl_semantics::check::ProbForm::Probability {
-                event: fsl_semantics::check::Event::Formula { formula, .. },
+            &claim.form(),
+            filament_checked::model::probabilistic::ProbForm::Probability {
+                event: filament_checked::model::probabilistic::Event::Formula { formula, .. },
                 ..
             } if formula.formula().nodes().iter().any(|node| match node {
-                fsl_semantics::check::FormulaNode::Unary {
-                    interval: Some(fsl_semantics::check::CheckedInterval::Timed(interval)),
+                filament_checked::model::temporal::FormulaNode::Unary {
+                    interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
                     ..
                 }
-                | fsl_semantics::check::FormulaNode::Binary {
-                    interval: Some(fsl_semantics::check::CheckedInterval::Timed(interval)),
+                | filament_checked::model::temporal::FormulaNode::Binary {
+                    interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
                     ..
                 } => !interval.upper_closed() || !interval.lower_closed(),
                 _ => false,
@@ -9567,7 +9570,8 @@ fn region_route(
 /// Whether the claim is a bounded deadline event over a clock (no elapsed
 /// measure): the one form whose document scale is the plain LCD.
 fn plain_deadline_form(claim: &CheckedProbabilisticClaim) -> bool {
-    use fsl_semantics::check::{Event, ProbForm};
+    use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
     if elapsed::query(claim).is_some() {
         return false;
     }
@@ -9579,7 +9583,7 @@ fn plain_deadline_form(claim: &CheckedProbabilisticClaim) -> bool {
                 ..
             },
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return false;
     };
@@ -9630,7 +9634,7 @@ fn certificate_scale(
     for constraint in clock_constraints(timed) {
         denominators.push(constraint.bound().denominator().as_big().clone());
     }
-    if let fsl_semantics::check::ProbForm::MeanTime { until, .. } = &claim.form {
+    if let filament_checked::model::probabilistic::ProbForm::MeanTime { until, .. } = &claim.form() {
         for part in until.clock_parts().into_iter().flatten() {
             for constraint in part.clocks() {
                 denominators.push(constraint.bound().denominator().as_big().clone());
@@ -9642,14 +9646,14 @@ fn certificate_scale(
             denominators.push(reset.value().denominator().as_big().clone());
         }
     }
-    if let fsl_semantics::check::ProbForm::Probability {
+    if let filament_checked::model::probabilistic::ProbForm::Probability {
         event:
-            fsl_semantics::check::Event::Formula {
+            filament_checked::model::probabilistic::Event::Formula {
                 timed_horizon: Some(horizon),
                 ..
             },
         ..
-    } = &claim.form
+    } = &claim.form()
     {
         denominators.push(horizon.denominator().as_big().clone());
     }
@@ -9668,8 +9672,8 @@ fn certificate_scale(
     }
     // On the region route the threshold is compared with the solved value as a
     // rational and is no clock constant, so it adds no region unit (FR-922).
-    if let (fsl_semantics::check::ProbForm::MeanTime { bound, .. }, false) =
-        (&claim.form, route == TimedProbabilityRoute::Region)
+    if let (filament_checked::model::probabilistic::ProbForm::MeanTime { bound, .. }, false) =
+        (&claim.form(), route == TimedProbabilityRoute::Region)
     {
         let value = match bound {
             Bound::AtLeast(value) | Bound::AtMost(value) => value,
@@ -9702,9 +9706,9 @@ fn certificate_scale(
     {
         let has_deadline = elapsed::query(claim).is_some()
             || matches!(
-                &claim.form,
-                fsl_semantics::check::ProbForm::Probability {
-                    event: fsl_semantics::check::Event::Formula {
+                &claim.form(),
+                filament_checked::model::probabilistic::ProbForm::Probability {
+                    event: filament_checked::model::probabilistic::Event::Formula {
                         timed_horizon: Some(_),
                         ..
                     },
@@ -9829,10 +9833,10 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     if window::claim_measure(claim).is_some() {
         return window::replay(system, claim, witness, limits, cancel, work);
     }
-    if !claim.fairness.is_empty() {
+    if !claim.fairness().is_empty() {
         return Err(unsupported());
     }
-    let timed = TimedSystem::for_subject(system, &claim.subject).map_err(|_| unsupported())?;
+    let timed = TimedSystem::for_subject(system, &claim.subject()).map_err(|_| unsupported())?;
     let route = admission::certificate_route(
         system,
         &timed,
@@ -9940,8 +9944,8 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     // listed as paths with the same keys; the run below checks what tells
     // them apart.
     let workload = matches!(
-        claim.scheduler,
-        fsl_semantics::check::ProbScheduler::Workload(_)
+        claim.scheduler(),
+        filament_checked::model::probabilistic::ProbScheduler::Workload(_)
     );
     let Some((kept, mass)) = price_witness_paths(
         &graph,
@@ -10520,9 +10524,9 @@ pub(in crate::probability_certificate) fn is_timed_witness_claim(
     claim: &CheckedProbabilisticClaim,
 ) -> bool {
     if elapsed::query(claim).is_some() || window::claim_measure(claim).is_some() {
-        return TimedSystem::for_subject(system, &claim.subject).is_ok();
+        return TimedSystem::for_subject(system, &claim.subject()).is_ok();
     }
-    TimedSystem::for_subject(system, &claim.subject)
+    TimedSystem::for_subject(system, &claim.subject())
         .ok()
         .is_some_and(|timed| {
             // A window form takes the region route (FR-204 "Form shapes").
@@ -10585,7 +10589,7 @@ pub(crate) fn digital_key_clocks(
     }
     let scale = whole_number(keyed.get(3)?)?;
     let listed = keyed.get(4)?.as_array()?;
-    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
+    let timed = TimedSystem::for_subject(system, &claim.subject()).ok()?;
     if listed.len() != timed.places().len() {
         return None;
     }

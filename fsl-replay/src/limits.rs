@@ -15,6 +15,7 @@ use fsl_eval::simulation::ExplorationLimits as ExploreLimits;
 use fsl_eval::temporal::evidence::TemporalEvidenceLimits;
 use fsl_foundation::{
     AccountingSetting, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
+    DEFAULT_TASK_PRODUCT_MAX_WORK,
 };
 use fsl_semantics::library::bundle::ResolvedPackageLimits as LibraryLimits;
 use fsl_semantics::model::observation::ObservationLimits;
@@ -317,11 +318,7 @@ impl Default for EngineLimits {
             smt_encoding: SmtEncodingLimits::default(),
             smt: SmtRunLimits::default(),
             plan_search: PLAN_SEARCH_DEFAULTS,
-            task_product_max_work: const {
-                Setting::TaskProductMaxWork
-                    .default_bound()
-                    .expect("FR-255 tabulates a default")
-            },
+            task_product_max_work: DEFAULT_TASK_PRODUCT_MAX_WORK,
         }
     }
 }

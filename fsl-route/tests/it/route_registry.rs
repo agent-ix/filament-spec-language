@@ -12,8 +12,10 @@
 //! `#[cfg(test)]` module in `src/lib.rs`, which already imports only the
 //! canonical `Capability` type -- there is no second type to scan for).
 
+use fsl_semantics::check::ALL_CAPABILITIES;
 use std::collections::BTreeSet;
 
+use filament_checked::model::capability::Capability;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::BackendId;
 use fsl_route::{
@@ -22,7 +24,6 @@ use fsl_route::{
     FairnessKindsMember, FairnessLabel, ItemEvidence, ManifestMembers, Mode, ProviderOrigin,
     RegistrationCause, RegistrationRefusal, Registry, SolverBounds,
 };
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
 fn backend(
@@ -561,14 +562,14 @@ mod adr_012_section_5_2_rows {
     #[trace("TC-207", "FR-080-AC-4")]
     fn row_b_every_canonical_capability_kind_is_admitted_uniformly() {
         let mut registry = Registry::new();
-        let advertises: Vec<(Capability, Mode)> = Capability::ALL
+        let advertises: Vec<(Capability, Mode)> = ALL_CAPABILITIES
             .iter()
             .map(|&kind| (kind, Mode::Bounded))
             .collect();
         registry
             .register(backend("x", advertises))
-            .expect("every Capability::ALL member registers without a registry-level refusal");
-        for kind in Capability::ALL {
+            .expect("every ALL_CAPABILITIES member registers without a registry-level refusal");
+        for kind in ALL_CAPABILITIES {
             let CandidateOutcome::Candidates(set) = registry.candidates_for_evidence(
                 *kind,
                 &ItemEvidence::Kind(EvidenceKind::Statistical),

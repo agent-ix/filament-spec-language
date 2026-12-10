@@ -2,7 +2,7 @@
 //! ADR-011 §7.3 M-5 (FR-068): the layer-3 checking half of what was
 //! `value::expression`. This module owns name resolution, typing, static
 //! definedness and termination checking, and the checked-output types
-//! ([`FslCheckedGraph`], [`CheckedExpression`], `CheckedFunction`) whose
+//! ([`SourceCheckedGraph`], [`ExpressionRecord`]) whose
 //! constructors are private here (ADR-011 §4's private-constructor/
 //! public-accessor mechanism). The evaluation half -- `evaluate.rs`,
 //! `CheckedPackage::call`, `CheckedPackage::evaluate` and the
@@ -12,12 +12,12 @@
 //! through the accessor methods below, never through a private field: the
 //! two modules no longer share private state (US-009).
 //!
-//! # `FslCheckedGraph` (S3) versus `CheckedPackage` (S4) (ADR-013 T-1, FR-087,
+//! # `SourceCheckedGraph` (S3) versus `CheckedPackage` (S4) (ADR-013 T-1, FR-087,
 //! S-3a)
 //!
-//! This module's own checked-output type is [`FslCheckedGraph`]: the S3
+//! This module's own checked-output type is [`SourceCheckedGraph`]: the S3
 //! checker's stage output, produced by [`PackageDeclarations::check`].
-//! `CheckedPackage` (the S4 in-process link step's output, `FslCheckedGraph`
+//! `CheckedPackage` (the S4 in-process link step's output, `SourceCheckedGraph`
 //! plus the checked dependency closure) is a *different*, canonical type,
 //! defined in the layer-4 crate `fsl-package`, not here -- `check` defines
 //! no `CheckedPackage` type, method or field, and this crate cannot import
@@ -68,7 +68,14 @@
 // file (`check.rs`, holding `Typer`/`Scope`/`bind_parameters` -- name
 // resolution and typing) -- the inception is the spec's own naming, not an
 // accidental collision this file introduced.
+use crate::check::node_walk::NodeWalk;
+use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys, ProtocolNodeId};
+use filament_checked::model::timed::ClockPlaceStep;
+use filament_checked::node::CollectionLoss;
+#[cfg(any(test, feature = "test-support"))]
 use filament_checked::node::NodeKind;
+use filament_checked::CheckedNode;
 use ix_trace_rs::implements;
 mod abstraction;
 mod assemble;
@@ -93,7 +100,7 @@ pub use abstraction::{
     AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation,
     CheckedBinding, CheckedFrameBinding, CheckedOperationContractReferences,
     CheckedOperationPopulation, FrameBinding, FrameNodes, MalformedEntry, ObjectBinding,
-    OperationKey, PopulationBinding, RustField, RustParameter, RustPath, RustReceiver,
+    PopulationBinding, RustField, RustParameter, RustPath, RustReceiver,
 };
 pub use abstraction::{AbstractionNodeRefusal, AbstractionNodes};
 pub use clock_order::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
@@ -167,6 +174,7 @@ pub mod node_path;
 pub(crate) mod observation;
 mod operation_body;
 mod operation_clause;
+mod package_terms;
 mod probabilistic;
 mod profile;
 mod reward_evaluator;
@@ -175,6 +183,7 @@ mod protocol_clause;
 mod protocol_controls;
 mod protocol_memory;
 mod protocol_obligation;
+pub(crate) mod recording_terms;
 mod protocol_reference;
 mod protocol_relationship;
 mod protocol_requirement;
@@ -193,7 +202,8 @@ pub(crate) mod step_read;
 pub mod test_support {
     use filament_exact::{Integer, Meter, Value};
 
-    use super::{FslCheckedGraph, Reward, RewardEvaluationFailure, RewardEvaluator};
+    use super::{SourceCheckedGraph, RewardEvaluationFailure, RewardEvaluator};
+    use filament_checked::model::probabilistic::CheckedReward;
 
     /// Test-only signature index used by downstream family contract tests.
     #[derive(Default)]
@@ -253,7 +263,7 @@ pub mod test_support {
         scope: &'a super::Scope,
         signatures: &'a Signatures,
         own_signature: &'a Signature,
-        dispatch_tables: &'a [super::DispatchTable],
+        dispatch_tables: &'a [filament_checked::model::dispatch::DispatchTable],
         checking_limits: filament_semantic_value::checking::CheckingLimits,
         location: &'a filament_semantic_value::location::ExpressionLocation,
     ) -> super::ValueDeclarations<'a> {
@@ -288,8 +298,8 @@ pub mod test_support {
     impl RewardEvaluator for ZeroRewardEvaluator {
         fn evaluate(
             &self,
-            _graph: &FslCheckedGraph,
-            _reward: &Reward,
+            _graph: &SourceCheckedGraph,
+            _reward: &CheckedReward,
             _arguments: Vec<Value>,
             _meter: &mut Meter,
         ) -> Result<Value, RewardEvaluationFailure> {
@@ -298,13 +308,17 @@ pub mod test_support {
     }
 }
 
+pub(crate) mod node_walk;
 mod settings;
+pub(crate) mod source_facts;
 mod source_model;
 pub use source_model::{
     package_of_source_rows, source_identity, source_type_node_key, SourceRowField, SourceRowObject,
     SourceRowOperation, SourceRowParameter,
 };
 mod finite_domain;
+mod graph_facts;
+pub use graph_facts::{named_populations, ClaimRef, SourceRefinement};
 mod plan_value;
 pub(crate) mod state_clause;
 mod state_graph_claim;
@@ -313,9 +327,7 @@ mod step_simulation;
 mod sum_case;
 mod synthesis;
 pub use hybrid_synthesis::{CheckedHybridSynthesis, HybridPlanGoal};
-pub use synthesis::{
-    CheckedPlan, CheckedSynthesis, CheckedSynthesisClaim, PlanOperation, PlanPopulation, PlanShape,
-};
+pub use synthesis::{CheckedSynthesis, CheckedSynthesisClaim};
 mod task_set;
 mod temporal_clause;
 mod terminal;
@@ -323,59 +335,69 @@ mod time_units;
 pub use time_units::is_clock_unit_node;
 mod timed_model;
 pub use probabilistic::{
-    ActivationGuard, Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
-    CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimClockPart,
-    ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault,
-    Delay, DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
-    OverBinding, PackageEachActivation, PackageGuard, PackageProbabilityClaimBody,
-    PackageProbabilityClaimForm, PreconditionSite, ProbForm, ProbScheduler, ProbabilisticCause,
-    ProbabilisticDeclaration, ProbabilisticFeature, ProbabilisticOperation, QualitativeForm,
-    RandomParameter, ReachTarget, Reward, SchedulerRead, Statement, SupportValue,
-    TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
+    declaration_location, admit_confidence, claim_application_location, claim_bounded_measure,
+    claim_declaration_location, claim_exact_only, claim_exact_only_form, claim_interval_location,
+    claim_over_location, claim_reads, claim_reads_clock, claim_reward_read, delay_node_key,
+    formula_member_path, package_claim, package_probabilistic_model, package_temporal_formula,
+    probabilistic_claim_requirements, probabilistic_declaration_location,
+    random_parameter_node_key, reward_node_key, timed_form_member_path, weighting_reward,
+    weighting_reward_name, workload_model_node_key, workload_node_key, ClaimMemberPath,
+    ClaimNormalForm, ClaimReadFault, ClaimReads, ConfidenceFault, DelayFault, FairnessRead,
+    OverBinding, PackageDelay, PackageDelayFamily, PackageEachActivation, PackageLiteral,
+    PackageProbabilistic, PackageProbabilisticRefusal, PackageProbabilityClaimBody,
+    PackageProbabilityClaimForm, PackageRandomParameter, PackageReward, PackageSupport,
+    PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration,
+    ProbabilisticFeature, QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason,
+    WeightOwner,
 };
-pub use probabilistic::{
-    PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,
-    PackageProbabilisticRefusal, PackageRandomParameter, PackageReward, PackageSupport,
-    PackageWeight, PackageWorkload, ReadReward,
+pub(crate) use probabilistic::{
+    ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
+    PredicateDraft, ProbFormDraft, ProbabilisticModelDraft, ReachDraft, RewardDraft,
+    TemporalFormulaDraft,
 };
 pub use state_model::StateModelRefusal;
 pub use sum_case::{mint_union_member_key, ExhaustivenessObligation, SumCaseCause};
 pub use task_set::{
-    Arrival, CheckedScheduleClaim, CheckedTaskSets, Criticality, ModeSwitch, Release,
-    ScheduleClaim, SchedulingPolicy, Task, TaskSet, TaskSetDeclaration, TaskSetUnit, Wcet,
+    schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work, TaskSetDeclaration,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub mod stratum;
 mod termination;
 pub mod wire_id;
 pub use refinement::{
-    observation, AbstractSide, AbstractStepClass, AbstractStepKind, ChannelStepKind,
-    CheckedRefinement, CheckedRow, FieldRow, HistoryRow, HistoryUpdate, KeyedCatalogClass,
-    KeyedClassCatalog, KeyedMemoryClass, LabelStep, ListDefect, ListDefectKind, MemoryStepKind,
-    ObjectRow, PopulationRow, PopulationUse, PopulationValue, ProtocolStepKind,
+    observation, AbstractSide, AbstractStepClass, AbstractStepKind, KeyedCatalogClass,
+    KeyedClassCatalog, KeyedMemoryClass, LabelStep, ListDefect, ListDefectKind,
     RefinementCatalogClass, RefinementCatalogNode, RefinementCause, RefinementClassCatalog,
     RefinementDeclaration, RefinementFairness, RefinementFairnessOrigin, RefinementRefusal,
     RefinementStepSource, RefinementSupport, RefinementThreadTarget, RefinementV2Emission,
-    RefinementV2EncodingError, RoleStepKind, RowClass, RowObservation, StepClass, StepLabel,
-    StepRow, StepTarget, UnsupportedFeature,
+    RefinementV2EncodingError, RowClass, RowObservation, StepLabel, UnsupportedFeature,
+};
+pub(crate) use refinement::{
+    FieldRowDraft, HistoryRowDraft, HistoryUpdateDraft, ObjectRowDraft, RefinementDraft, RowDraft,
+    StepRowDraft, StepTargetDraft, UseDraft,
 };
 pub use terminal::{
-    terminal_predicate_site, CheckedTerminal, CheckedTerminalPredicate, TerminalClauseDeclaration,
-    TerminalClauseKind, TerminalDeclaration, TerminalKeys, TerminalMismatch, TerminalMode,
-    TerminalNode, TerminalRefusal,
+    terminal_predicate_site, TerminalClauseDeclaration, TerminalClauseKind, TerminalKeys,
+    TerminalMismatch, TerminalMode, TerminalNode, TerminalRefusal,
 };
 pub(crate) mod type_form;
 mod type_invariant;
-pub use type_invariant::{
-    CheckedTypeInvariant, TypeInvariantDeclaration, TypeInvariantRefusal, TypeSlot,
-};
+pub use type_invariant::{TypeInvariantDeclaration, TypeInvariantRefusal};
 
 use filament_checked::model::domain_package::DomainPackageRef;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use check::FormedUnits;
+use filament_checked::model::function::FormedUnits;
+use filament_checked::model::hyper::{CheckedHyperClause, CheckedModelRelation};
+use filament_checked::model::operation::{
+    CheckedOperationFrame, ClauseOperation, OperationSelection,
+};
+use filament_checked::model::state_clause::CheckedStateClause;
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
+mod formed_units;
 pub(crate) use check::NamedScope;
 use check::{bind_parameters, reserved_slot_refusal, Typer};
+pub(crate) use formed_units::identify_formed_units;
 // `Signature` is public only under `test-support`: the layer-5 evaluator's
 // tests build the resolved `Signature` `declarations_for` takes as
 // `own_signature`; no shipped caller outside `check` names it.
@@ -434,7 +456,8 @@ pub use node_key::{
 };
 pub use node_path::BuiltinScalar;
 pub use profile::{
-    integer_division_role, resolve_integer_division, resolve_profiles, ProfileCause, ProfileRefusal,
+    integer_division_role, resolve_integer_division, resolve_profiles, temporal_profile_definition,
+    temporal_profile_from_identity, ProfileCause, ProfileRefusal,
 };
 
 /// Carry a declared node identity from an admitted package name and its
@@ -645,11 +668,10 @@ pub use family::fixtures::{
     root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
-    CheckedChildren, CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity,
-    EqualityDimensionRole, EqualityDimensionTermIdentity, EqualityOperandTypeFact,
-    EqualityOperandTypeIdentity, EqualityProducerData, EqualityProducerIdentity,
-    EqualityUnitIdentityFact, EqualityUnitOperandRole, EqualityUnitTypeFact, Node, NodeChildIds,
-    NodeId, Slot,
+    EqualityConversionEdgeIdentity, EqualityDimensionIdentity, EqualityDimensionRole,
+    EqualityDimensionTermIdentity, EqualityOperandTypeFact, EqualityOperandTypeIdentity,
+    EqualityProducerData, EqualityProducerIdentity, EqualityUnitIdentityFact,
+    EqualityUnitOperandRole, EqualityUnitTypeFact,
 };
 
 pub use assemble::model_operation_table;
@@ -663,10 +685,12 @@ pub use assemble::{
     SourceObjectFault, TimedDeclaration, TopologyFault, TopologyRetained, DEFAULT_DECIMAL_SCALE,
 };
 pub use capability::{
-    Capability, DeclarationFamily, NegotiationCause, NegotiationOutcome, UnknownCapabilityLabel,
+    capability_applies_to_declaration, capability_family_label, capability_from_wire,
+    capability_wire, NegotiationCause, NegotiationOutcome, UnknownCapabilityLabel,
+    ALL_CAPABILITIES,
 };
 pub use check::{
-    DecimalLiteralLimits, DispatchOperation, EnumBinding, ModelRecords, PackageDeclarations,
+    DecimalLiteralLimits, EnumBinding, ModelRecords, PackageDeclarations,
     ResolvedSignatures, VariantCaseDeclaration, VariantTypeDeclaration,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -675,6 +699,9 @@ pub use checked_dispatch::{
     checked_dispatch_operation, object_type_supertypes, DispatchBridgeRefusal, DispatchRoot,
     MissingClauseField, OperationClauses,
 };
+use filament_checked::model::operation_clause::CheckedOperationClause;
+use filament_checked::model::population::{CheckedPopulationBound, PopulationDomain};
+use filament_checked::model::type_node::CheckedTypeNode;
 /// A clock role's configuration, as a request's `clocks` member writes it and
 /// [`PackageDeclarations::with_clock_configurations`] takes it (FR-640).
 pub use filament_contract_model::ClockConfiguration;
@@ -683,14 +710,16 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 pub use operation_body::OperationBodyDeclaration;
-pub use operation_clause::{CheckedOperationClause, OperationClauseDeclaration};
+pub use operation_clause::{
+    operation_clause_member, operation_clause_origin, OperationClauseDeclaration,
+};
 pub use region::DeclarationRegions;
 pub use settings::{
     checking_bounds, environment_bounds, set_checking_bound, set_environment_bound,
 };
 pub use state_clause::{
-    AttemptDeclaration, CheckedOperationFrame, CheckedStateClause, ClauseOperation,
-    OperationSelection, PopulationDomain, ProtocolClauseFamily, StateClauseDeclaration,
+    state_clause_named_reads, AttemptDeclaration, ProtocolClauseFamily,
+    StateClauseDeclaration,
 };
 pub use step_simulation::StepSimulationEntry;
 pub use type_form::{I128Limit, IntegerOutsideI128, IntegerSite, TypeFormFault};
@@ -716,32 +745,24 @@ pub use hybrid::{
 pub use hybrid_locus::{HybridTermHome, HybridTermNode};
 #[cfg(any(test, feature = "test-support"))]
 pub use hyper_clause::check_hyper_clauses;
+#[cfg(any(test, feature = "test-support"))]
+pub use hyper_clause::CheckedHyper;
 pub use hyper_clause::{
-    decodable_argument, operation_text, ArgumentRead, AtomSlot, CheckedFiniteHyperClause,
-    CheckedFiniteTraceQuantifier, CheckedHyper, CheckedHyperClause, CheckedModelRelation,
-    CheckedQuantifier, CheckedStepPredicate, CopyGenerator, CopyGroup, HyperCause,
-    HyperDeclaration, HyperDeclarations, HyperForm, HyperIdentity, HyperTraceFamily,
-    HyperUnsupported, MatchPart, ModelAlias, ObjectParameter, OperationContractClaim,
-    PackageAlignSkip, PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier,
-    PackageMatchConjunct, StepRead, STUTTER_TEXT,
+    argument_read_type, classify_package_hyper_facts, decodable_argument, has_existential_match,
+    has_universal_match, hyper_universals, hyper_unsupported_reason, operation_text,
+    package_hyper_clause, relation_code_claim, CheckedFiniteHyperClause,
+    CheckedFiniteTraceQuantifier, HyperCause, HyperDeclaration, HyperDeclarations, MatchPart,
+    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
+    PackageHyperQuantifier, PackageMatchConjunct, STUTTER_TEXT,
 };
 pub use identity::{
-    to_kernel_value_type, CheckedClauseKind, CheckedTypeNode, CompositeForm,
-    CorrespondenceConflict, InvalidSumVariants, ModelCorrespondence, ScalarShape, SumVariant,
-    SumVariants,
+    admit_sum_variants, to_kernel_value_type, CheckedClauseKind, CorrespondenceConflict,
+    InvalidSumVariants, ModelCorrespondence,
 };
-pub use ir::{
-    CollectionLoss, CollectionProperty, DispatchCandidate, DispatchProducerDecision, DispatchTable,
-};
+pub use ir::DispatchProducerDecision;
 pub use model_conformance::ModelConformanceFailure;
 pub use navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
-pub use profile::{AssuranceProfile, TemporalProfile};
-pub use protocol_clause::{
-    CausalEdge, CheckedAttempt, CheckedAwait, CheckedControl, CheckedControlTree,
-    CheckedJoinPolicy, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,
-    CheckedProtocol, CheckedProtocolBinderKey, CheckedProtocolNodeKeys, CheckedRole, CheckedVia,
-    ControlStep, EdgeKind, Port, PortRef, ProtocolNodeId,
-};
+pub use profile::AssuranceProfile;
 
 /// Convert a checker-owned protocol control identity to the checked-term
 /// identity used by package projection.
@@ -750,25 +771,10 @@ pub use protocol_clause::{
 pub fn checked_protocol_node_id(
     node: ProtocolNodeId,
 ) -> filament_checked::model::protocol::ProtocolNodeId {
-    filament_checked::model::protocol::ProtocolNodeId::new(node.0)
+    filament_checked::model::protocol::ProtocolNodeId::new(node.index())
 }
 
-pub use protocol_controls::{CheckedChannel, CheckedOrdering};
-pub use protocol_memory::{
-    AccessClass, CheckedAccess, CheckedFence, CheckedMemory, CheckedParallelMemory,
-};
-pub use protocol_obligation::{
-    CaptureOwner, CaptureStage, CheckedActivation, CheckedBinder, CheckedCapture, CheckedCommit,
-    CheckedCompensation, CheckedDeadline, CheckedObligations, CheckedRecovery, CheckedRetry,
-    ObligationCause, ObligationOwner, ObligationStage, ReadClass,
-};
-pub use protocol_relationship::CheckedRelationship;
-pub use protocol_requirement::CheckedRequirement;
-pub use protocol_slots::{
-    CheckedCase, CheckedChoice, CheckedLifetime, CheckedLoopProof, CheckedNodeBody, CheckedReaders,
-    CheckedRelated, CheckedRepeat, CheckedReplicatedRole, CheckedScheduling, CheckedSlotBinder,
-    CheckedSlots, CheckedTerminalMember,
-};
+pub use protocol_obligation::{ObligationCause, ObligationOwner, ObligationStage, ReadClass};
 pub use refusal::{
     imported_source_location, AliasKind, AmbiguousMember, AmbiguousQualified, ArmFault, ChannelEnd,
     CheckCause, CheckingLimitKind, CheckingStage, ClockSelectionFault, DispatchFunctionRole,
@@ -783,75 +789,46 @@ pub use refusal::{
     UnwrittenTimedMember,
 };
 pub use state_graph_claim::{
-    state_graph_predicate_site, CheckedPredicateBody, CheckedStateGraphClaim,
-    CheckedStatePredicate, OverParameter, PackagePredicate, PackageStateGraphForm,
-    PackageStateGraphKind, PackageStatePredicate, StateGraphClaim, StateGraphDeclaration,
-    StateGraphFamily, StateGraphForm, StatePredicate,
+    node_predicates, package_state_graph_claim, state_graph_predicate_site,
+    state_graph_requirements, PackageStateGraphForm, PackageStateGraphKind, PackageStatePredicate,
+    StateGraphDeclaration,
 };
+pub(crate) use temporal_clause::aggregate_spelling;
 #[cfg(any(test, feature = "test-support"))]
 pub use temporal_clause::check_clauses;
 
 pub use fsl_forms::AggregateComparison;
 pub use lowering::{
-    clock_field_member_type, collection_kind, source_object_owner_chain, CollectionShape, PlaceRow,
-    PlaceStep, SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload,
-    SourceClockEntry, SourceClockMembers,
+    clock_field_member_type, collection_kind, source_object_owner_chain, PlaceRow,
+    SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload, SourceClockEntry,
+    SourceClockMembers,
 };
 pub use temporal_clause::{
-    Activation, AggregateKind, AggregateWindow, BinaryTemporal, CaptureSite, CheckedAggregate,
-    CheckedFormula, CheckedInterval, CheckedOperator, CheckedProtocolFairness,
-    CheckedProtocolTarget, CheckedTemporalClause, ClockUnitSelection, DurationWindow, FormulaNode,
-    FormulaNodeId, ModelTimeBinding, ModelTimeSource, TemporalClaim, TemporalDeclaration,
-    TemporalDeclarations, TemporalSelection, TemporalTraceFamily, TimeNominalForm, TimeNominalNode,
-    TimeNominalOrigin, TimeSourceKind, TimedPropertyForm, UnaryTemporal, DEFAULT_CLOCK_ROLE,
+    claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
+    duration_window_model_nodes, duration_window_units, fsl_population, interval_key,
+    model_time_binding, package_clause, package_model_time_clause, package_run_clause,
+    position_counting_operator, reads_at_activation, timed_interval_key, CheckedOperator,
+    ClauseCheck, ClockUnitSelection, ModelTimeSource, TemporalDeclaration, TemporalDeclarations,
+    TemporalSelection, TemporalTraceFamily, TimeNominalForm, TimeNominalNode, TimeNominalOrigin,
+    DEFAULT_CLOCK_ROLE,
 };
 pub use temporal_clause::{
     PackageClauseForm, PackageClauseRefusal, PackageFairnessMember, PackageFormulaNode,
     PackagePropertyRefusal,
 };
-pub use timed_model::{
-    invariant_site, CheckedTimedPredicate, ClockConstraint, ClockField, ClockGuard, ClockId,
-    ClockOp, ClockParameterRange, ClockReset, ClockResets, CollectionWrite, ConstraintNodes,
-    ConstraintTargetNodes, ConvexPart, ElementBinding, GuardNodes, InvariantNodes, PartNodes,
-    QuantifiedFamily, ResetNodes, ResetTargetNodes, SlotRef, SlotSelection, StateAlternative,
-    TimeInvariant, TimedClauseNodes, TimedModel, TimedSite, Urgency, Written,
+pub use package_terms::{
+    package_aggregate, package_atom_slot, package_clause_operation, package_clock_collection_shape,
+    package_copy_generator, package_copy_group, package_duration_window, package_fraction_measure,
+    package_predicate_node, package_probabilistic_predicate, package_protocol_fairness,
 };
-
-/// A checked function.
-struct CheckedFunction {
-    /// FR-062/FR-065: the function node's FR-092 key, minted once at check
-    /// (`lowering`), independent of this function's position in the
-    /// package's function list.
-    identity: filament_exact::NodeKey,
-    body: ir::CheckedBody,
-    slots: usize,
-    /// Compound units the body's checked typing formed; evaluation needs
-    /// these identities to read compound conversion sources and targets.
-    formed_units: FormedUnits,
-}
-
-impl DebugWith for CheckedFunction {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        let Self {
-            identity,
-            body,
-            slots,
-            formed_units,
-        } = self;
-        f.debug_struct("CheckedFunction")
-            .field("identity", &NodeKeyDebug(identity, table))
-            .field("body", &body)
-            .field("slots", &slots)
-            .field("formed_units", &formed_units)
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for CheckedFunction {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        standalone(f, self)
-    }
-}
+pub use timed_model::{
+    guard_covered, invariant_site, package_alternative, package_constraint, package_guard,
+    package_invariant, package_part, package_predicate, package_reset, package_resets, timed_by,
+    written_of_pre_state, AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry,
+    ConstraintNodes, ConstraintTargetNodes, GuardEntry, GuardNodes, InvariantEntry, InvariantNodes,
+    PartEntry, PartNodes, PredicateEntry, ResetEntry, ResetNodes, ResetTargetNodes, ResetsEntry,
+    TimedClauseNodes, TimedModelDraft, TimedSite,
+};
 
 /// Every checked function with its signature, index-aligned by construction:
 /// [`Self::new`] is the only way in, and it splits one list of
@@ -859,7 +836,8 @@ impl std::fmt::Debug for CheckedFunction {
 struct CheckedFunctions {
     /// Each function's signature, indexed by name once.
     signatures: Signatures,
-    bodies: Vec<CheckedFunction>,
+    /// The provider's checked functions, in the signatures' order.
+    checked: filament_checked::model::function::CheckedFunctions,
     /// Each identity's first position, so a by-identity lookup is a map
     /// lookup, not a scan.
     by_identity: BTreeMap<filament_exact::NodeKey, usize>,
@@ -869,12 +847,12 @@ impl DebugWith for CheckedFunctions {
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
         let Self {
             signatures,
-            bodies,
+            checked,
             by_identity,
         } = self;
         f.debug_struct("CheckedFunctions")
             .field("signatures", &signatures)
-            .field("bodies", &With(bodies, table))
+            .field("bodies", &With(checked.functions(), table))
             .field(
                 "by_identity",
                 &by_identity
@@ -892,87 +870,78 @@ impl std::fmt::Debug for CheckedFunctions {
     }
 }
 
+/// One checked function, joined to its signature: the provider's record
+/// (FR-400) for the signature's name, parameters, result and call rules.
+fn checked_function(
+    signature: &Signature,
+    identity: filament_exact::NodeKey,
+    body: filament_checked::CheckedBody,
+    slots: usize,
+    formed_units: FormedUnits,
+) -> filament_checked::model::function::CheckedFunction {
+    let importable = signature
+        .parameters
+        .iter()
+        .map(|(_, parameter)| parameter)
+        .chain([&signature.result])
+        .all(family::is_package_independent);
+    filament_checked::construct::checked_function(
+        identity,
+        signature.name.clone(),
+        signature.parameters.clone(),
+        signature.result.clone(),
+        body,
+        slots,
+        formed_units,
+        signature.callable_by_name,
+        importable,
+    )
+}
+
 impl CheckedFunctions {
-    fn new(functions: Vec<(Signature, CheckedFunction)>) -> Self {
+    fn new(
+        functions: Vec<(
+            Signature,
+            filament_checked::model::function::CheckedFunction,
+        )>,
+    ) -> Self {
         let mut by_identity = BTreeMap::new();
         for (position, (_, function)) in functions.iter().enumerate() {
             by_identity
-                .entry(function.identity.clone())
+                .entry(function.identity().clone())
                 .or_insert(position);
         }
-        let (signatures, bodies): (Vec<_>, Vec<_>) = functions.into_iter().unzip();
+        let (signatures, checked): (Vec<_>, Vec<_>) = functions.into_iter().unzip();
         Self {
             signatures: Signatures::new(signatures),
-            bodies,
+            checked: filament_checked::construct::checked_functions(checked),
             by_identity,
         }
     }
 
-    fn get(&self, index: usize) -> Option<(&Signature, &CheckedFunction)> {
+    fn get(
+        &self,
+        index: usize,
+    ) -> Option<(
+        &Signature,
+        &filament_checked::model::function::CheckedFunction,
+    )> {
         Some((
             self.signatures.as_slice().get(index)?,
-            self.bodies.get(index)?,
+            self.checked.functions().get(index)?,
         ))
     }
 
     /// The first function named `name`.
-    fn named(&self, name: &str) -> Option<(&Signature, &CheckedFunction)> {
+    fn named(
+        &self,
+        name: &str,
+    ) -> Option<(
+        &Signature,
+        &filament_checked::model::function::CheckedFunction,
+    )> {
         self.get(self.signatures.position(name)?)
     }
-
-    /// The first function with this identity.
-    fn with_identity(
-        &self,
-        identity: filament_exact::NodeKey,
-    ) -> Option<(&Signature, &CheckedFunction)> {
-        self.get(*self.by_identity.get(&identity)?)
-    }
-}
-
-fn function_state<'a>(
-    (signature, function): (&'a Signature, &'a CheckedFunction),
-) -> FunctionState<'a> {
-    FunctionState {
-        name: &signature.name,
-        parameters: &signature.parameters,
-        body: function.body.root(),
-        slots: function.slots,
-        formed_units: &function.formed_units,
-    }
-}
-
-#[implements("FR-400-AC-2")]
-fn evaluator_functions(
-    functions: &CheckedFunctions,
-) -> filament_checked::model::function::CheckedFunctions {
-    use filament_checked::construct;
-
-    let functions = functions
-        .signatures
-        .as_slice()
-        .iter()
-        .zip(&functions.bodies)
-        .map(|(signature, function)| {
-            let importable = signature
-                .parameters
-                .iter()
-                .map(|(_, parameter)| parameter)
-                .chain([&signature.result])
-                .all(family::is_package_independent);
-            construct::checked_function(
-                function.identity.clone(),
-                signature.name.clone(),
-                signature.parameters.clone(),
-                signature.result.clone(),
-                function.body.evaluator_view().clone(),
-                function.slots,
-                construct::formed_units(function.formed_units.as_slice().to_vec()),
-                signature.callable_by_name,
-                importable,
-            )
-        })
-        .collect();
-    construct::checked_functions(functions)
 }
 
 #[implements("FR-400-AC-2")]
@@ -991,9 +960,9 @@ fn evaluator_dispatch_tables(
                     (
                         receiver.clone(),
                         construct::dispatch_candidate(
-                            candidate.body,
-                            candidate.precondition,
-                            candidate.precondition_clauses.clone(),
+                            candidate.body(),
+                            candidate.precondition(),
+                            candidate.precondition_clauses().to_vec(),
                         ),
                     )
                 })
@@ -1065,14 +1034,14 @@ pub(crate) struct PendingDependencyReference {
     pub(crate) target: PendingDependencyTarget,
 }
 
-/// A [`FslCheckedGraph`]'s occurrences by location, each location's in
-/// [`FslCheckedGraph::occurrences`] order.
+/// A [`SourceCheckedGraph`]'s occurrences by location, each location's in
+/// [`SourceCheckedGraph::occurrences`] order.
 type OccurrencesByLocation =
     BTreeMap<Location, Vec<(filament_exact::NodeKey, filament_exact::Origin)>>;
 
 /// `occurrences` by canonical typed location, preserving each location's occurrence order.
 #[implements("FR-226-AC-13")]
-fn occurrences_by_location(occurrences: &family::OccurrenceMap<Location>) -> OccurrencesByLocation {
+fn occurrences_by_location(occurrences: &family::DeclarationOccurrences<Location>) -> OccurrencesByLocation {
     let mut index = OccurrencesByLocation::new();
     for (key, origin, at) in occurrences.iter() {
         index.entry(at.clone()).or_default().push((key, origin));
@@ -1103,7 +1072,7 @@ fn relocate_application_rows<T>(
 /// conversion function (R-10).
 ///
 /// TC-244 row 1 (FR-087-AC-2): an unchecked `ParsedSource` never becomes a
-/// `FslCheckedGraph` by any path other than [`PackageDeclarations::check`] --
+/// `SourceCheckedGraph` by any path other than [`PackageDeclarations::check`] --
 /// in particular, not by naming this struct's private fields directly from
 /// outside `check`:
 /// ```compile_fail,E0451
@@ -1122,7 +1091,7 @@ fn relocate_application_rows<T>(
 ///
 /// filament:canonical
 #[derive(Clone)]
-pub struct FslCheckedGraph {
+pub struct SourceCheckedGraph {
     use_captures: std::sync::Arc<lowering::use_capture::Captures>,
     /// Process-local identity shared with standalone expressions checked
     /// against this graph. It is never serialized or used as package identity.
@@ -1146,14 +1115,13 @@ pub struct FslCheckedGraph {
     /// subexpression evaluation and standalone clause checking.
     evaluation_units: FormedUnits,
     functions: std::sync::Arc<CheckedFunctions>,
-    evaluator_functions: filament_checked::model::function::CheckedFunctions,
     dispatch_tables: Vec<DispatchTable>,
     evaluator_dispatch_tables: Vec<filament_checked::model::dispatch::DispatchTable>,
     /// FR-062-AC-2/FR-065-AC-3: the occurrence-keyed source map (identity,
     /// role, ordinal) -> source [`Location`], for every function
     /// declaration and function-application occurrence this package
     /// checked.
-    occurrences: family::OccurrenceMap<Location>,
+    occurrences: family::DeclarationOccurrences<Location>,
     /// [`Self::occurrences`] by location, in that order, indexed once every
     /// occurrence is recorded: an evaluation reads the occurrence of each
     /// comparison it reports by its location (ADR-013 O-07).
@@ -1174,10 +1142,10 @@ pub struct FslCheckedGraph {
     /// ADR-013 O-14/C-26 (PR #300 review finding 1): every admitted
     /// composite and enum type declaration this package's `TypeEnvironment`
     /// and `enums` carried, converted once at `check` into a real
-    /// [`identity::CheckedTypeNode`] and keyed by its own checked node id --
+    /// [`CheckedTypeNode`] and keyed by its own checked node id --
     /// read only through [`Self::checked_type_node`], node-id-keyed like
     /// every other accessor here (R-06).
-    type_nodes: BTreeMap<filament_exact::NodeKey, identity::CheckedTypeNode>,
+    type_nodes: BTreeMap<filament_exact::NodeKey, CheckedTypeNode>,
     /// FR-092/FR-093: every lowered, keyed node of this
     /// package's functions.
     semantic_graph: lowering::SemanticGraph,
@@ -1188,7 +1156,8 @@ pub struct FslCheckedGraph {
     function_check_modes: BTreeMap<usize, CheckMode>,
     /// Producer-retained expression identities, owned by this graph rather
     /// than written into its borrowed checked bodies.
-    checked_node_keys: std::sync::Arc<BTreeMap<usize, lowering::CheckedNodeKeys>>,
+    checked_node_keys:
+        std::sync::Arc<BTreeMap<filament_checked::BodyLookupKey, lowering::CheckedNodeKeys>>,
     /// Cross-declaration reference occurrences, captured at their S3
     /// resolution sites and sorted by source position.
     dependency_references: Vec<CheckedDependencyReference>,
@@ -1301,21 +1270,33 @@ pub struct FslCheckedGraph {
     time_units: time_units::TimeUnits,
     /// FR-104: every checked state clause, in declaration order.
     state_clauses: std::sync::Arc<Vec<CheckedStateClause>>,
+    /// The FSL facts of each state clause, by its identity and claim.
+    state_clause_facts: std::sync::Arc<
+        BTreeMap<(filament_exact::NodeKey, filament_exact::Origin), source_facts::StateClauseFacts>,
+    >,
     /// FR-103/FR-702: checked model operation contracts, retained for the
     /// operation run that evaluates their invocation.
-    operation_clauses: std::sync::Arc<Vec<operation_clause::CheckedOperationClause>>,
+    operation_clauses: std::sync::Arc<Vec<CheckedOperationClause>>,
+    /// The FSL facts of each kept operation clause.
+    operation_clause_facts: std::sync::Arc<
+        BTreeMap<source_facts::OperationClauseKey, source_facts::OperationClauseFacts>,
+    >,
     /// FR-366: every checked type-level invariant, in declaration order of
     /// the selected models and their clauses.
-    type_invariants: std::sync::Arc<Vec<CheckedTypeInvariant>>,
-    /// FR-400: source-free type-invariant values consumed by evaluators.
-    evaluator_type_invariants:
+    type_invariants:
         std::sync::Arc<Vec<filament_checked::model::type_invariant::CheckedTypeInvariant>>,
+    /// The FSL facts of each type invariant, by clause and owner.
+    type_invariant_facts: std::sync::Arc<
+        BTreeMap<type_invariant::TypeInvariantKey, type_invariant::TypeInvariantFacts>,
+    >,
     /// FR-124: the intended terminal states of each selected model, by
     /// alias.
-    terminals: std::sync::Arc<Vec<CheckedTerminal>>,
+    terminals: std::sync::Arc<Vec<filament_checked::model::terminal::CheckedTerminal>>,
     /// FR-230: the checked timed model of each time source, in time-source
     /// order.
-    timed_models: std::sync::Arc<Vec<TimedModel>>,
+    timed_models: std::sync::Arc<Vec<filament_checked::model::timed::CheckedTimedModel>>,
+    /// What the checker keeps beside each timed model, by the model's position.
+    timed_model_facts: std::sync::Arc<Vec<source_facts::TimedModelFacts>>,
     /// FR-367 "Member entries": the authored members of each source record,
     /// tuple and union that holds a clock directly.
     source_clock_members: BTreeMap<filament_exact::NodeKey, SourceClockMembers>,
@@ -1326,7 +1307,10 @@ pub struct FslCheckedGraph {
         BTreeMap<(filament_exact::NodeKey, String, String), filament_exact::NodeKey>,
     clock_declaration_table: crate::model::clock_reference::normalization::ClockDeclarationTable,
     /// FR-135 to FR-137: every checked refinement, in declaration order.
-    refinements: std::sync::Arc<Vec<CheckedRefinement>>,
+    refinements: std::sync::Arc<Vec<filament_checked::model::refinement::CheckedRefinement>>,
+    /// The FSL-only facts of each checked refinement, index-aligned with
+    /// `refinements`.
+    refinement_facts: std::sync::Arc<Vec<source_facts::RefinementFacts>>,
     /// FR-304: the unit's `abstraction` declarations, in declaration order,
     /// checked into [`Self::abstraction`].
     abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
@@ -1365,6 +1349,9 @@ pub struct FslCheckedGraph {
     predicate_names: std::collections::BTreeSet<String>,
     /// FR-113: every checked protocol declaration, in declaration order.
     protocols: Vec<CheckedProtocol>,
+    /// The FSL-only facts of each checked protocol, index-aligned with
+    /// `protocols`.
+    protocol_facts: Vec<source_facts::ProtocolFacts>,
     /// FR-383: the unit's protocol names in authored declaration order,
     /// including declarations that have a scoped refusal.
     protocol_order: Vec<String>,
@@ -1375,7 +1362,7 @@ pub struct FslCheckedGraph {
     /// path so independent protocols can still be emitted.
     unit_refusals: std::sync::Arc<Vec<SemanticCheckRefusal>>,
     /// The source region of the first of `unit_refusals`, once a caller has
-    /// resolved it ([`FslCheckedGraph::with_unit_refusals`]).
+    /// resolved it ([`SourceCheckedGraph::with_unit_refusals`]).
     unit_refusal_region: Option<SourceRegion>,
     /// Checked protocol classes retained for importing refinements (FR-147).
     protocol_classes: BTreeMap<String, refinement::ImportedProtocolClasses>,
@@ -1383,21 +1370,29 @@ pub struct FslCheckedGraph {
     /// checked protocol declaration and slot rows.
     protocol_node_keys: BTreeMap<String, CheckedProtocolNodeKeys>,
     /// FR-337: every emitted temporal clause, in declaration order.
-    temporal_clauses: Vec<TemporalClauseNode>,
+    temporal_clauses: Vec<filament_checked::model::temporal::CheckedTemporalClauseNode>,
+    /// What the checker keeps beside each temporal clause, by its position.
+    temporal_clause_facts: std::sync::Arc<Vec<source_facts::TemporalClauseFacts>>,
     /// FR-488: every emitted hyper clause over `behaviours`, in declaration
     /// order, each carrying its `claim` occurrence.
-    hyper_nodes: Vec<hyper_clause::CheckedHyperClause>,
+    hyper_nodes: Vec<CheckedHyperClause>,
+    /// What the checker keeps beside each hyper clause, by its position.
+    hyper_clause_facts: std::sync::Arc<Vec<source_facts::HyperClauseFacts>>,
     /// FR-898: every emitted finite trace-set hyper clause, in declaration
     /// order, each carrying its `claim` occurrence.
     finite_hyper_nodes: Vec<hyper_clause::CheckedFiniteHyperClause>,
     /// FR-180: every checked model relation emitted as a step-relation claim.
-    step_relations: Vec<hyper_clause::CheckedModelRelation>,
+    step_relations: std::sync::Arc<Vec<CheckedModelRelation>>,
+    /// What the checker keeps beside each step relation, by its position.
+    step_relation_facts: std::sync::Arc<Vec<source_facts::RelationFacts>>,
     /// Each step relation's lowering before its implementation references
     /// are written, aligned with [`Self::step_relations`], so another
     /// abstraction relation can be bound.
     step_relation_lowerings: Vec<lowering::LoweredStepRelation>,
     /// FR-165: every checked state-graph claim, in declaration order.
     state_graph_claims: std::sync::Arc<Vec<CheckedStateGraphClaim>>,
+    /// What the checker keeps beside each state-graph claim, by its position.
+    state_graph_claim_facts: std::sync::Arc<Vec<source_facts::StateGraphClaimFacts>>,
     /// FR-1036: source names and declaration spans for emitted synthesis claims.
     synthesis_claims: Vec<CheckedSynthesisClaim>,
     /// FR-754: checked synthesis expressions retained for the bounded runner.
@@ -1413,15 +1408,14 @@ pub struct FslCheckedGraph {
     /// each checked hybrid claim, in declaration order.
     hybrid_claim_sites: Vec<ClauseSite>,
     /// FR-185: every checked random parameter, reward and workload.
-    probabilistic: std::sync::Arc<CheckedProbabilisticModel>,
-    /// FR-400: source-free probabilistic evaluator records. Source records
-    /// above remain on the graph for claim regions and reward locations.
-    evaluator_probabilistic: filament_checked::model::probabilistic::CheckedProbabilisticModel,
+    probabilistic:
+        std::sync::Arc<filament_checked::model::probabilistic::CheckedProbabilisticModel>,
+    /// The FSL-only facts of the probabilistic claims, by claim index.
+    probabilistic_facts: std::sync::Arc<source_facts::ProbabilisticModelFacts>,
     /// FSL FR-246: every checked task set and the claims over them.
-    task_sets: CheckedTaskSets,
-    /// FR-400: the source-free task records consumed by the evaluator. The
-    /// source checker records above remain for source locations and rulings.
-    evaluator_task_sets: filament_checked::model::task::CheckedTaskSets,
+    task_sets: filament_checked::model::task::CheckedTaskSets,
+    /// The declaration spans of the task-set records, by position.
+    task_set_facts: source_facts::TaskSetFacts,
     /// FR-115: every operation a state clause or attempt names, with its
     /// frame node, one per (declaring type, operation name).
     operation_frames: Vec<CheckedOperationFrame>,
@@ -1452,13 +1446,13 @@ pub struct FslCheckedGraph {
     /// artifact id, each with its canonical member type and ordinal, as
     /// [`AdmittedModel::population_domains`] orders them: the table
     /// [`Self::population_domain`] resolves a population in.
-    model_populations: PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>>,
+    model_populations: PackageTable<BTreeMap<Identifier, PopulationDomain>>,
     /// FR-380: every `bound` declaration, ascending by label.
     population_bounds: Vec<CheckedPopulationBound>,
     /// FR-304: every admitted population's declaration key, with its
     /// population domain.
     population_keys:
-        BTreeMap<filament_checked::key::DeclarationKey, state_clause::PopulationDomain>,
+        BTreeMap<filament_checked::key::DeclarationKey, PopulationDomain>,
     /// FR-304: the key of every declaration of every admitted domain
     /// package, of any kind, so a binding keyed by a declaration of the wrong
     /// kind refuses as malformed rather than missing.
@@ -1488,9 +1482,9 @@ impl CheckedGraphIdentity {
 /// the package is written once however many collections hold it, and the
 /// output is linear in the package. The fields are destructured by name, so a
 /// field added to the struct without a line here does not compile.
-impl DebugWith for FslCheckedGraph {
+impl DebugWith for SourceCheckedGraph {
     fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
-        let FslCheckedGraph {
+        let SourceCheckedGraph {
             use_captures: _,
             graph_identity: _,
             source,
@@ -1503,7 +1497,6 @@ impl DebugWith for FslCheckedGraph {
             evaluator_scope,
             evaluation_units,
             functions,
-            evaluator_functions,
             dispatch_tables,
             evaluator_dispatch_tables,
             occurrences,
@@ -1544,15 +1537,19 @@ impl DebugWith for FslCheckedGraph {
             time_sources,
             time_units,
             state_clauses,
+            state_clause_facts: _,
             operation_clauses,
+            operation_clause_facts: _,
             type_invariants,
-            evaluator_type_invariants,
+            type_invariant_facts: _,
             terminals,
             timed_models,
+            timed_model_facts: _,
             source_clock_members,
             source_parameter_nodes,
             clock_declaration_table,
             refinements,
+            refinement_facts: _,
             abstractions,
             model_names,
             abstraction,
@@ -1567,6 +1564,7 @@ impl DebugWith for FslCheckedGraph {
             temporal_subject_aliases,
             predicate_names,
             protocols,
+            protocol_facts: _,
             protocol_order,
             protocol_refusals,
             unit_refusals,
@@ -1574,11 +1572,15 @@ impl DebugWith for FslCheckedGraph {
             protocol_classes,
             protocol_node_keys,
             temporal_clauses,
+            temporal_clause_facts: _,
             hyper_nodes,
+            hyper_clause_facts: _,
             finite_hyper_nodes,
             step_relations,
+            step_relation_facts: _,
             step_relation_lowerings: _,
             state_graph_claims,
+            state_graph_claim_facts: _,
             synthesis_claims,
             syntheses,
             hybrid_syntheses,
@@ -1586,9 +1588,9 @@ impl DebugWith for FslCheckedGraph {
             hybrid_claims,
             hybrid_claim_sites,
             probabilistic,
-            evaluator_probabilistic: _,
+            probabilistic_facts: _,
             task_sets,
-            evaluator_task_sets,
+            task_set_facts: _,
             operation_frames,
             model_objects,
             model_owners,
@@ -1612,7 +1614,6 @@ impl DebugWith for FslCheckedGraph {
             .field("evaluator_scope", &evaluator_scope)
             .field("evaluation_units", &evaluation_units)
             .field("functions", &With(functions, table))
-            .field("evaluator_functions", &evaluator_functions)
             .field("dispatch_tables", &dispatch_tables)
             .field("evaluator_dispatch_tables", &evaluator_dispatch_tables)
             .field("occurrences", &With(occurrences, table))
@@ -1690,9 +1691,8 @@ impl DebugWith for FslCheckedGraph {
             .field("time_sources", &Seq(time_sources, table))
             .field("time_units", &With(time_units, table))
             .field("state_clauses", &Seq(state_clauses, table))
-            .field("operation_clauses", &Seq(operation_clauses, table))
-            .field("type_invariants", &With(type_invariants, table))
-            .field("evaluator_type_invariants", &evaluator_type_invariants)
+            .field("operation_clauses", &operation_clauses)
+            .field("type_invariants", &Seq(type_invariants, table))
             .field("terminals", &terminals)
             .field("timed_models", &Seq(timed_models, table))
             .field("source_parameter_nodes", &source_parameter_nodes.len())
@@ -1737,7 +1737,7 @@ impl DebugWith for FslCheckedGraph {
             .field("temporal_clauses", &Seq(temporal_clauses, table))
             .field("hyper_nodes", &hyper_nodes)
             .field("finite_hyper_nodes", &finite_hyper_nodes)
-            .field("step_relations", &Seq(step_relations, table))
+            .field("step_relations", &Seq(&step_relations[..], table))
             .field("state_graph_claims", &state_graph_claims)
             .field("synthesis_claims", &synthesis_claims)
             .field("syntheses", &syntheses)
@@ -1746,12 +1746,7 @@ impl DebugWith for FslCheckedGraph {
             .field("hybrid_claims", &hybrid_claims)
             .field("hybrid_claim_sites", &hybrid_claim_sites)
             .field("probabilistic", &probabilistic)
-            .field(
-                "evaluator_probabilistic",
-                &"<source-free evaluator projection>",
-            )
             .field("task_sets", &With(task_sets, table))
-            .field("evaluator_task_sets", &evaluator_task_sets)
             .field("operation_frames", &Seq(operation_frames, table))
             .field("model_objects", &model_objects)
             .field("model_owners", &model_owners)
@@ -1774,90 +1769,9 @@ impl DebugWith for FslCheckedGraph {
     }
 }
 
-impl fmt::Debug for FslCheckedGraph {
+impl fmt::Debug for SourceCheckedGraph {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         scoped(f, self)
-    }
-}
-
-/// One emitted temporal clause (FR-337 "Outputs"): the checked clause, its
-/// `temporal`/`temporal_clause` node, the `claim` occurrence of this
-/// declaration and its `over` parameter's node. Two structurally equal
-/// declarations share one node and differ in their `claim` occurrence.
-#[derive(Clone, PartialEq)]
-pub struct TemporalClauseNode {
-    clause: CheckedTemporalClause,
-    identity: filament_exact::NodeKey,
-    claim: filament_exact::Origin,
-    over: filament_exact::NodeKey,
-    /// The producer-assigned identity of every formula arena node.
-    formula_nodes: Vec<filament_exact::NodeKey>,
-    /// Each `holds` atom's checked condition and its slot count, by the
-    /// atom's formula node index.
-    conditions: BTreeMap<usize, (ir::CheckedBody, usize)>,
-    /// Each aggregate atom's checked expressions and slot counts.
-    aggregates: BTreeMap<usize, CheckedAggregateConditions>,
-    /// An `on each ... when (g)` activation's checked guard and its slot
-    /// count.
-    guard: Option<(ir::CheckedBody, usize)>,
-    /// Each capture's checked initializer and its slot count, in source
-    /// order.
-    captures: Vec<(ir::CheckedBody, usize)>,
-    /// Actual lowered identities of the capture parameter nodes.
-    capture_parameters: Vec<filament_exact::NodeKey>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct CheckedAggregateConditions {
-    value: Option<(ir::CheckedBody, usize)>,
-    filter: Option<(ir::CheckedBody, usize)>,
-    predicate: Option<(ir::CheckedBody, usize)>,
-    threshold: (ir::CheckedBody, usize),
-}
-
-/// Borrowed checked expressions of one temporal aggregate.
-#[derive(Clone, Copy)]
-pub struct CheckedAggregateConditionsRef<'a> {
-    /// Numeric value expression, when the aggregate has one.
-    pub value: Option<(CheckedNode<'a>, usize)>,
-    /// Optional window filter.
-    pub filter: Option<(CheckedNode<'a>, usize)>,
-    /// Fraction predicate, when applicable.
-    pub predicate: Option<(CheckedNode<'a>, usize)>,
-    /// Comparison threshold expression.
-    pub threshold: (CheckedNode<'a>, usize),
-}
-
-impl DebugWith for TemporalClauseNode {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        let Self {
-            clause,
-            identity,
-            claim,
-            over,
-            formula_nodes: _,
-            conditions,
-            aggregates,
-            guard,
-            captures,
-            capture_parameters: _,
-        } = self;
-        f.debug_struct("TemporalClauseNode")
-            .field("clause", &With(clause, table))
-            .field("identity", &NodeKeyDebug(identity, table))
-            .field("claim", &claim)
-            .field("over", &NodeKeyDebug(over, table))
-            .field("conditions", &conditions)
-            .field("aggregates", &aggregates)
-            .field("guard", &guard)
-            .field("captures", &captures)
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for TemporalClauseNode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        standalone(f, self)
     }
 }
 
@@ -1892,346 +1806,31 @@ pub struct ClauseStepReads {
     pub effect: BTreeSet<ProtocolNodeId>,
 }
 
-impl TemporalClauseNode {
-    /// The capture parameter nodes, in declaration order, including unread
-    /// captures retained by S3.
-    #[implements("FR-338-AC-27")]
-    pub fn capture_parameters(&self) -> &[filament_exact::NodeKey] {
-        &self.capture_parameters
-    }
-    /// The producer-assigned key of a formula node. Distinct source uses of
-    /// equal checked atoms share this key even when their spans differ.
-    pub fn formula_node_key(&self, atom: FormulaNodeId) -> Option<&filament_exact::NodeKey> {
-        self.formula_nodes.get(atom.index())
-    }
-    /// The checked clause.
-    pub fn clause(&self) -> &CheckedTemporalClause {
-        &self.clause
-    }
-
-    /// The clause's `temporal`/`temporal_clause` node.
-    pub fn identity(&self) -> filament_exact::NodeKey {
-        self.identity.clone()
-    }
-
-    /// The `claim` occurrence of this declaration of the clause node.
-    pub fn claim(&self) -> &filament_exact::Origin {
-        &self.claim
-    }
-
-    /// The `value`/`parameter` node of the clause's `over` parameter.
-    pub fn over(&self) -> filament_exact::NodeKey {
-        self.over.clone()
-    }
-
-    /// The checked Boolean condition of the `holds` atom `atom` and its
-    /// evaluation slot count (FR-337). The condition reads the `over`
-    /// parameter at slot 0 and nothing else of the clause. `None` for a node
-    /// that is no `holds` atom of this clause.
-    pub fn condition(&self, atom: FormulaNodeId) -> Option<(CheckedNode<'_>, usize)> {
-        self.conditions
-            .get(&atom.index())
-            .map(|(body, slots)| (body.root(), *slots))
-    }
-
-    /// The protocol step identities the clause reads, by protocol control
-    /// node and identity field (FSpec FR-828). A step read is legal only in a
-    /// temporal clause's own expressions, so the clause's conditions,
-    /// aggregate expressions, guard and capture initializers hold every one.
-    #[implements("FR-205-AC-17", "FSpec-FR-828-AC-6")]
-    pub fn step_reads(&self) -> ClauseStepReads {
-        // Every field is named so that a new expression root fails to
-        // compile here until it is walked or set aside.
-        let Self {
-            clause: _,
-            identity: _,
-            claim: _,
-            over: _,
-            formula_nodes: _,
-            capture_parameters: _,
-            conditions,
-            aggregates,
-            guard,
-            captures,
-        } = self;
-        let aggregate_bodies = aggregates.values().flat_map(|aggregate| {
-            let CheckedAggregateConditions {
-                value,
-                filter,
-                predicate,
-                threshold,
-            } = aggregate;
-            [
-                value.as_ref(),
-                filter.as_ref(),
-                predicate.as_ref(),
-                Some(threshold),
-            ]
-            .into_iter()
-            .flatten()
-            .map(|(body, _)| body)
-        });
-        let mut reads = ClauseStepReads::default();
-        for body in conditions
-            .values()
-            .map(|(body, _)| body)
-            .chain(aggregate_bodies)
-            .chain(guard.iter().map(|(body, _)| body))
-            .chain(captures.iter().map(|(body, _)| body))
-        {
-            for read in body.evaluator_view().step_reads() {
-                reads.protocols.insert(read.protocol);
-                let set = match read.field {
-                    filament_checked::node::StepIdentityField::Message => &mut reads.message,
-                    filament_checked::node::StepIdentityField::Delivery => &mut reads.delivery,
-                    filament_checked::node::StepIdentityField::Effect => &mut reads.effect,
-                };
-                set.insert(ProtocolNodeId(read.node.index()));
-            }
-        }
-        reads
-    }
-
-    /// Whether the `holds` or aggregate atom `atom` reads one of the clause's
-    /// captures (FR-337 "Captures at S3": the captures take the slots after
-    /// `over` and the trigger binder), so that its value depends on the
-    /// activation it is read for (FR-860).
-    pub fn atom_reads_captures(&self, atom: FormulaNodeId) -> bool {
-        let clause = self.clause();
-        let first = 1 + usize::from(clause.trigger().is_some());
-        let captures = first..first + clause.captures().len();
-        if captures.is_empty() {
-            return false;
-        }
-        let reads = |root: CheckedNode<'_>| {
-            root.descendants()
-                .into_iter()
-                .any(|node| matches!(node.kind(), NodeKind::Local(slot) if captures.contains(slot)))
-        };
-        if let Some((condition, _)) = self.condition(atom) {
-            return reads(condition);
-        }
-        self.aggregate_conditions(atom).is_some_and(|aggregate| {
-            [aggregate.value, aggregate.filter, aggregate.predicate]
-                .into_iter()
-                .flatten()
-                .chain([aggregate.threshold])
-                .any(|(root, _)| reads(root))
-        })
-    }
-
-    /// The aggregate atom's typed expressions and their evaluation slots.
-    pub fn aggregate_conditions(
-        &self,
-        atom: FormulaNodeId,
-    ) -> Option<CheckedAggregateConditionsRef<'_>> {
-        let aggregate = self.aggregates.get(&atom.index())?;
-        Some(CheckedAggregateConditionsRef {
-            value: aggregate
-                .value
-                .as_ref()
-                .map(|(body, slots)| (body.root(), *slots)),
-            filter: aggregate
-                .filter
-                .as_ref()
-                .map(|(body, slots)| (body.root(), *slots)),
-            predicate: aggregate
-                .predicate
-                .as_ref()
-                .map(|(body, slots)| (body.root(), *slots)),
-            threshold: (aggregate.threshold.0.root(), aggregate.threshold.1),
-        })
-    }
-
-    /// The checked Boolean guard of an `on each ... when (g)` activation and
-    /// its evaluation slot count (FR-337). The guard reads the `over`
-    /// parameter at slot 0 and the trigger binder at slot 1, each a model
-    /// read of the activation position's current state. `None` when the
-    /// activation is `on origin` or writes no `when`.
-    pub fn guard(&self) -> Option<(CheckedNode<'_>, usize)> {
-        self.guard
-            .as_ref()
-            .map(|(body, slots)| (body.root(), *slots))
-    }
-
-    /// The checked initializer of the clause's `index`th capture and its
-    /// evaluation slot count (FR-337 "Captures at S3"): the number of
-    /// binders in scope for it, `over`, the trigger binder of an `on each`
-    /// activation and the earlier captures. `None` past the last capture.
-    pub fn capture(&self, index: usize) -> Option<(CheckedNode<'_>, usize)> {
-        self.captures
-            .get(index)
-            .map(|(body, slots)| (body.root(), *slots))
-    }
-
-    /// The first capture, in source order, that a `holds` condition of the
-    /// clause reads (FR-337 "Capture observation"): its index among the
-    /// captures. A condition binds the `over` parameter, the trigger binder
-    /// of an `on each` activation and then the captures, so a read of the
-    /// local at slot `first + j` is a read of capture `j`; the locals a
-    /// condition binds itself follow them.
-    pub fn captured_read(&self) -> Option<usize> {
-        self.captured_reads().into_iter().next()
-    }
-
-    /// Every capture a `holds` condition of the clause reads, ascending and
-    /// each once (QSL-4251): the capture vector keyed for the clause holds
-    /// exactly these.
-    pub fn captured_reads(&self) -> Vec<usize> {
-        let first = 1 + usize::from(self.clause.trigger().is_some());
-        let count = self.clause.captures().len();
-        let reads: std::collections::BTreeSet<usize> = self
-            .conditions
-            .values()
-            .flat_map(|(body, _)| body.root().descendants())
-            .filter_map(|node| match node.kind() {
-                NodeKind::Local(slot) => slot.checked_sub(first).filter(|capture| *capture < count),
-                _ => None,
-            })
-            .collect();
-        reads.into_iter().collect()
-    }
-
-    /// The captures among [`Self::captured_reads`] that are DEAD once the
-    /// protocol instance an obligation is bound to is removed (FR-338 "Dead
-    /// captures"): every read of the capture is a direct operand of an `=` or
-    /// `!=` whose other operand reads a step identity and no capture. Every
-    /// read of the obligation is then `none`, so no comparison can depend on
-    /// the captured value. A capture compared with another capture, or used in
-    /// any other way, is not dead (a `some(..)` or `project` operand is
-    /// conservatively not dead too). This scans every condition and counts
-    /// every occurrence, so one unshielded use keeps the capture live even
-    /// when another condition compares it only with a step read. The rule
-    /// deliberately recognizes a subset of the spec's dead forms; retaining
-    /// an identity under a wrapper costs states but never merges futures.
-    #[implements("FR-338-AC-27")]
-    pub fn dead_capture_reads(&self) -> Vec<usize> {
-        let first = 1 + usize::from(self.clause.trigger().is_some());
-        let count = self.clause.captures().len();
-        let capture = |kind: &NodeKind<ir::NodeId>| match kind {
-            NodeKind::Local(slot) => slot.checked_sub(first).filter(|capture| *capture < count),
-            _ => None,
-        };
-        let mut total = vec![0_usize; count];
-        let mut shielded = vec![0_usize; count];
-        for (body, _) in self.conditions.values() {
-            for node in body.root().descendants() {
-                if let Some(index) = capture(node.kind()) {
-                    total[index] += 1;
-                }
-                if let NodeKind::Equality(_, _, left, right) = node.kind() {
-                    for (operand, other) in [(*left, *right), (*right, *left)] {
-                        let other = node.at(other);
-                        let reads_step = other
-                            .descendants()
-                            .iter()
-                            .any(|inner| matches!(inner.kind(), NodeKind::StepRead { .. }));
-                        let reads_capture = other
-                            .descendants()
-                            .iter()
-                            .any(|inner| capture(inner.kind()).is_some());
-                        if let Some(index) = capture(node.at(operand).kind()) {
-                            if reads_step && !reads_capture {
-                                shielded[index] += 1;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        (0..count)
-            .filter(|index| total[*index] > 0 && total[*index] == shielded[*index])
-            .collect()
-    }
-
-    /// The declaration identities of the populations the clause's `holds`
-    /// atoms, guard and captures name (FR-391), ascending and each once: each is required
-    /// (FR-106 check 7) in every snapshot of the trace the clause is read
-    /// over.
-    pub fn named_populations(&self) -> Vec<String> {
-        let mut named: Vec<String> = self
-            .conditions
-            .values()
-            .chain(self.guard.as_ref())
-            .chain(&self.captures)
-            .flat_map(|(body, _)| body.root().descendants())
-            .filter_map(|node| match node.kind() {
-                NodeKind::NamedPopulation { population, .. } => Some(population.node.clone()),
-                _ => None,
-            })
-            .collect();
-        named.sort();
-        named.dedup();
-        named
-    }
-}
-
-/// A checked standalone expression over named parameters. Its constructor
-/// and every field are private to this module (ADR-011 §4).
+/// A checked standalone expression over named parameters, with the checker
+/// facts around the provider's term: the graph that established its typing
+/// and the ceilings it was checked under (ADR-011 §4, FR-400).
 #[derive(Debug)]
-pub struct CheckedExpression {
+pub struct ExpressionRecord {
     /// The exact checked graph that established this expression's typing.
     graph_identity: CheckedGraphIdentity,
-    parameters: Vec<(String, ValueType)>,
-    root: ir::CheckedBody,
-    slots: usize,
-    /// Compound units the expression's checked typing formed.
-    formed_units: FormedUnits,
+    /// The checked term evaluation runs.
+    term: filament_checked::model::expression::CheckedExpression,
     /// NFR-011: the ceilings this expression was checked under.
     effective_limits: CheckingLimits,
 }
 
-impl CheckedExpression {
+impl ExpressionRecord {
     /// Whether this expression was checked against `graph` itself.
     ///
     /// Package names and source references alone do not identify a checked
     /// graph instance: the same unit can be checked in distinct contexts.
-    pub fn is_from_graph(&self, graph: &FslCheckedGraph) -> bool {
+    pub fn is_from_graph(&self, graph: &SourceCheckedGraph) -> bool {
         self.graph_identity.matches(&graph.graph_identity)
     }
 
-    /// The result type.
-    pub fn value_type(&self) -> &ValueType {
-        self.root.root().value_type()
-    }
-
-    /// Every `convert` loss in pre-order.
-    pub fn losses(&self) -> Vec<CollectionLoss> {
-        self.root.root().losses()
-    }
-
-    /// Every `deref(r).f` location, whose target existence is a runtime input
-    /// requirement.
-    pub fn dereferences(&self) -> Vec<Location> {
-        self.root.root().dereferences()
-    }
-
-    /// The declared parameters, in evaluation-slot order -- the accessor
-    /// `value::expression::CheckedPackageEvaluation::evaluate` reads to
-    /// validate its caller's arguments (ADR-011 §4: evaluation never reads
-    /// this type's fields directly).
-    pub fn parameters(&self) -> &[(String, ValueType)] {
-        &self.parameters
-    }
-
-    /// The checked expression tree evaluation runs.
-    pub fn root(&self) -> CheckedNode<'_> {
-        self.root.root()
-    }
-
-    /// The checked expression's whole node arena.
-    pub fn body(&self) -> &ir::CheckedBody {
-        &self.root
-    }
-
-    /// The evaluation slot count evaluation allocates.
-    pub fn slots(&self) -> usize {
-        self.slots
-    }
-
-    /// Compound units formed while checking this expression.
-    pub fn formed_units(&self) -> &FormedUnits {
-        &self.formed_units
+    /// The checked term: its parameters, body, slot count and formed units.
+    pub fn term(&self) -> &filament_checked::model::expression::CheckedExpression {
+        &self.term
     }
 
     /// NFR-011: the ceilings this expression was checked under. A
@@ -2240,52 +1839,6 @@ impl CheckedExpression {
     /// applied.
     pub fn effective_limits(&self) -> CheckingLimits {
         self.effective_limits
-    }
-}
-
-/// One admitted function's evaluation-visible state: what `value::expression`'s
-/// evaluator needs (name, parameters, checked body, slot count, formed units),
-/// read through FR-068's public accessors without exposing `CheckedFunction`'s
-/// private representation.
-#[non_exhaustive]
-pub struct FunctionState<'a> {
-    /// The declared name.
-    pub name: &'a str,
-    /// The declared parameters, for argument admission.
-    pub parameters: &'a [(String, ValueType)],
-    /// The checked body.
-    pub body: CheckedNode<'a>,
-    /// The evaluation slot count.
-    pub slots: usize,
-    /// Compound units formed while checking this function's body.
-    pub formed_units: &'a FormedUnits,
-}
-
-/// One callable function's evaluation-visible identity and signature --
-/// what `value::expression::CheckedPackageEvaluation::call` needs to route a
-/// runtime `QualifiedName` lookup through
-/// `value::expression`'s `ReferenceEvaluation::evaluate` and validate its
-/// caller's arguments, without a direct field read.
-#[non_exhaustive]
-pub struct CallableFunction<'a> {
-    /// The minted identity `value::expression`'s `ReferenceEvaluation::evaluate`
-    /// resolves against.
-    pub identity: filament_exact::NodeKey,
-    /// The declared parameters, for argument admission.
-    pub parameters: &'a [(String, ValueType)],
-    /// The declared result type.
-    pub result: &'a ValueType,
-}
-
-impl CallableFunction<'_> {
-    /// ADR-015 D-5: whether every parameter and result type is the same
-    /// type in every package, so an importing package may call this function.
-    pub fn is_importable(&self) -> bool {
-        self.parameters
-            .iter()
-            .map(|(_, parameter)| parameter)
-            .chain([self.result])
-            .all(family::is_package_independent)
     }
 }
 
@@ -2643,16 +2196,16 @@ fn operation_frames<'a>(
     let mut frames: Vec<CheckedOperationFrame> = Vec::new();
     for (operation, binding) in named {
         let seen = frames.iter().any(|known| {
-            known.operation.declaring == operation.declaring
-                && known.operation.declaration.name() == operation.declaration.name()
+            known.operation().declaring() == operation.declaring()
+                && known.operation().declaration().name() == operation.declaration().name()
         });
         if !seen {
-            frames.push(CheckedOperationFrame {
-                operation: operation.clone(),
-                anchor: binding.anchor.clone(),
-                frame: binding.frame.clone(),
-                frame_origin: binding.frame_origin.clone(),
-            });
+            frames.push(filament_checked::construct::checked_operation_frame(
+                operation.clone(),
+                binding.anchor.clone(),
+                binding.frame.clone(),
+                binding.frame_origin.clone(),
+            ));
         }
     }
     frames
@@ -2849,7 +2402,7 @@ impl PackageDeclarations {
         mode: CheckMode,
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
-    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_with_cancel(mode, limits, reward_evaluator, &Cancel::new())
     }
 
@@ -2862,7 +2415,7 @@ impl PackageDeclarations {
         mode: CheckMode,
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
-    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_with_protocol_results_and_cancel(mode, limits, reward_evaluator, &Cancel::new())
     }
 
@@ -2879,7 +2432,7 @@ impl PackageDeclarations {
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
         cancel: &Cancel,
-    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         let mut protocol_refusals = Vec::new();
         let outcome = self.check_retaining_protocols(
             mode,
@@ -2926,7 +2479,7 @@ impl PackageDeclarations {
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
         cancel: &Cancel,
-    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_retaining_protocols(
             mode,
             limits,
@@ -2948,7 +2501,7 @@ impl PackageDeclarations {
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
         cancel: &Cancel,
-    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_retaining_protocols(
             mode,
             limits,
@@ -2993,7 +2546,7 @@ impl PackageDeclarations {
         independent_protocols: bool,
         continue_state_clause_refusals: bool,
         protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
-    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         for plan in &self.verification_plans {
             if let Some(cause) = verification_plan_refusal(&self, plan) {
                 return Err(vec![SemanticCheckRefusal {
@@ -3056,7 +2609,7 @@ impl PackageDeclarations {
     }
 }
 
-impl FslCheckedGraph {
+impl SourceCheckedGraph {
     /// Derive each `guarantee` declaration's facts against the relation the
     /// graph holds.
     fn derive_guarantees(&mut self) -> Result<(), Vec<(usize, guarantee::GuaranteeRefusal)>> {
@@ -3117,10 +2670,11 @@ impl FslCheckedGraph {
 
     /// Take out what [`finish_step_relations`] added for each step relation,
     /// and give the relations back to be finished again.
-    fn retract_step_relations(&mut self) -> Vec<hyper_clause::CheckedModelRelation> {
+    fn retract_step_relations(&mut self) -> Vec<hyper_clause::RelationDraft> {
         let relations = std::mem::take(&mut self.step_relations);
+        let facts = std::mem::take(&mut self.step_relation_facts);
         let mut claims = std::collections::HashSet::new();
-        for relation in &relations {
+        for relation in relations.iter() {
             if let Some(key) = relation.identity() {
                 self.semantic_graph.remove_finalized(&key);
                 self.occurrences
@@ -3132,6 +2686,10 @@ impl FslCheckedGraph {
         }
         self.requirements = std::mem::take(&mut self.requirements).without(&claims);
         relations
+            .iter()
+            .zip(facts.iter())
+            .map(|(relation, facts)| hyper_clause::RelationDraft::of_published(relation, facts))
+            .collect()
     }
 }
 
@@ -3140,8 +2698,8 @@ impl FslCheckedGraph {
 /// identity and the abstraction node is keyed from the assembled graph.
 #[implements("FR-306-AC-6")]
 fn finish_step_relations(
-    graph: &mut FslCheckedGraph,
-    checked: Vec<hyper_clause::CheckedModelRelation>,
+    graph: &mut SourceCheckedGraph,
+    checked: Vec<hyper_clause::RelationDraft>,
     lowered: Vec<lowering::LoweredStepRelation>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     if checked.len() != lowered.len() {
@@ -3162,10 +2720,10 @@ fn finish_step_relations(
             hyper_clause::lowering::Site::Relation(index),
         );
         let abstraction = graph.abstraction.as_ref();
-        let has_bound_frame = relation.executions().iter().any(|(_, operation)| {
+        let has_bound_frame = relation.executions.iter().any(|execution| {
             abstraction.is_some_and(|relation| {
                 relation
-                    .get(&AbstractionKey::Frame(operation.clone()))
+                    .get(&AbstractionKey::Frame(execution.operation().clone()))
                     .is_some()
             })
         });
@@ -3226,23 +2784,28 @@ fn finish_step_relations(
                 .occurrences
                 .record(key.clone(), family::OccurrenceRole::Claim, location.clone());
         let occurrence = OccurrenceKey::new(claims::wire(key.clone()), claim_origin);
-        let requirements = relation
-            .model_claim()
-            .requirements(claims::wire(key.clone()), &[], &[], &[])
-            .map_err(|_| {
-                vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::InternalFault(Box::new(
-                        KeyFault::UnkeyableRequirements,
-                    ))),
-                }]
-            })?;
+        let requirements = temporal_clause::claim_requirements(
+            &relation.claim,
+            None,
+            claims::wire(key.clone()),
+            &[],
+            &[],
+            &[],
+        )
+        .map_err(|_| {
+            vec![SemanticCheckRefusal {
+                location: root(Origin::Expression),
+                cause: Box::new(CheckCause::InternalFault(Box::new(
+                    KeyFault::UnkeyableRequirements,
+                ))),
+            }]
+        })?;
         let record =
             claims::RequirementRecord::model_claim(requirements, claims::wire(boolean.clone()));
         added.push((occurrence.clone(), record));
-        if let Some(code_claim) =
-            abstraction.and_then(|abstraction| relation.code_claim(abstraction))
-        {
+        if let Some(code_claim) = abstraction.and_then(|abstraction| {
+            hyper_clause::relation_code_claim(&relation.executions, &relation.facts, abstraction)
+        }) {
             let roots: Vec<_> = code_roots.iter().cloned().map(claims::wire).collect();
             let code_requirements = code_claim.requirements(&roots).map_err(|_| {
                 vec![SemanticCheckRefusal {
@@ -3260,9 +2823,11 @@ fn finish_step_relations(
             );
             added.push((occurrence.clone(), code_record));
         }
-        relations.push(relation.assembled_at(key, occurrence));
+        relations.push(relation.publish(Some(key), Some(occurrence)));
     }
-    graph.step_relations = relations;
+    let (relations, relation_facts): (Vec<_>, Vec<_>) = relations.into_iter().unzip();
+    graph.step_relations = std::sync::Arc::new(relations);
+    graph.step_relation_facts = std::sync::Arc::new(relation_facts);
     graph.requirements = std::mem::take(&mut graph.requirements)
         .extended(added)
         .map_err(|_| {
@@ -3376,7 +2941,7 @@ fn model_object_tables(models: &[AdmittedModel]) -> (ModelTypeTable, TypeIdentit
 
 /// FR-115, FR-121: the same tables over every operation owner (an object
 /// type, a process or a state machine): the tables
-/// [`FslCheckedGraph::resolve_operation`] and [`FslCheckedGraph::operation_frame`]
+/// [`SourceCheckedGraph::resolve_operation`] and [`SourceCheckedGraph::operation_frame`]
 /// read. The artifact id is derived once here, so a selection resolves by
 /// map lookup.
 fn model_owner_tables(models: &[AdmittedModel]) -> (ModelTypeTable, TypeIdentities) {
@@ -3455,8 +3020,8 @@ fn model_non_owner_tables(
 /// iterator a requirement record's population domain comes from.
 fn model_population_tables(
     models: &[AdmittedModel],
-) -> PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>> {
-    let mut table: PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>> =
+) -> PackageTable<BTreeMap<Identifier, PopulationDomain>> {
+    let mut table: PackageTable<BTreeMap<Identifier, PopulationDomain>> =
         PackageTable::default();
     for model in models {
         let Some(alias) = model.alias() else {
@@ -3475,11 +3040,7 @@ fn model_population_tables(
                     .map(|bound| bound.maximum);
                 Some((
                     artifact,
-                    state_clause::PopulationDomain {
-                        object,
-                        ordinal,
-                        maximum,
-                    },
+                    filament_checked::construct::population_domain(object, ordinal, maximum),
                 ))
             });
         table
@@ -3487,21 +3048,6 @@ fn model_population_tables(
             .extend(populations);
     }
     table
-}
-
-/// One `bound` declaration as checked (FR-380): the population it bounds
-/// and its authored maximum. The bound is part of the population's meaning
-/// (ADR-014 B-1), never a resource limit.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedPopulationBound {
-    /// The declared label.
-    pub label: String,
-    /// The alias of the `model` declaration whose population it bounds.
-    pub model: String,
-    /// The population's artifact id, the `P` of `M::P`.
-    pub population: Identifier,
-    /// The inclusive maximum object count `N`.
-    pub maximum: u64,
 }
 
 /// Build the FSpec FR-322 operation-effect projection from the exact
@@ -3758,16 +3304,16 @@ fn checked_population_bounds(models: &[AdmittedModel]) -> Vec<CheckedPopulationB
                     &bound.population.node,
                 )
                 .and_then(|artifact| Identifier::new(artifact).ok())?;
-                Some(CheckedPopulationBound {
-                    label: bound.label.clone(),
-                    model: model.alias()?.to_owned(),
+                Some(filament_checked::construct::checked_population_bound(
+                    bound.label.clone(),
+                    model.alias()?.to_owned(),
                     population,
-                    maximum: bound.maximum,
-                })
+                    bound.maximum,
+                ))
             })
         })
         .collect();
-    bounds.sort_by(|left, right| left.label.cmp(&right.label));
+    bounds.sort_by(|left, right| left.label().cmp(right.label()));
     bounds
 }
 
@@ -3775,7 +3321,7 @@ fn checked_population_bounds(models: &[AdmittedModel]) -> Vec<CheckedPopulationB
 /// domain [`AdmittedModel::population_domains`] gives it.
 fn population_key_table(
     models: &[AdmittedModel],
-) -> BTreeMap<filament_checked::key::DeclarationKey, state_clause::PopulationDomain> {
+) -> BTreeMap<filament_checked::key::DeclarationKey, PopulationDomain> {
     models
         .iter()
         .flat_map(|model| {
@@ -3787,11 +3333,7 @@ fn population_key_table(
                         .map(|bound| bound.maximum);
                     (
                         population.key.clone(),
-                        state_clause::PopulationDomain {
-                            object,
-                            ordinal,
-                            maximum,
-                        },
+                        filament_checked::construct::population_domain(object, ordinal, maximum),
                     )
                 })
         })
@@ -3818,13 +3360,13 @@ fn object_node_of(
 fn population_domain_key(
     object_types: &BTreeMap<filament_checked::key::DeclarationKey, filament_exact::EffectiveId>,
     object_nodes: &BTreeMap<filament_checked::key::DeclarationKey, filament_exact::NodeKey>,
-    domain: state_clause::PopulationDomain,
+    domain: PopulationDomain,
 ) -> Result<
     filament_semantic_value::bound::DomainKey,
     filament_semantic_value::catalog::InternalFault,
 > {
     let node =
-        object_node_of(object_types, object_nodes, domain.object.clone()).ok_or_else(|| {
+        object_node_of(object_types, object_nodes, domain.object().clone()).ok_or_else(|| {
             filament_semantic_value::catalog::InternalFault::new(
                 "check.population-domain",
                 "member-type-has-a-model-node",
@@ -3838,7 +3380,7 @@ enum ClauseExpressionTarget<'a> {
     Conversion(&'a ValueType),
 }
 
-impl FslCheckedGraph {
+impl SourceCheckedGraph {
     /// Every checked predicate call, operation-contract reference and
     /// temporal-obligation reference, in source order. Each row retains its
     /// referring declaration, authored name, exact syntax site and resolved
@@ -3866,7 +3408,7 @@ impl FslCheckedGraph {
     pub(crate) fn protocol_clause_key(&self, name: &str) -> Option<&filament_exact::NodeKey> {
         self.protocol_node_keys
             .get(name)
-            .and_then(|keys| keys.clause.as_ref())
+            .and_then(|keys| keys.clause())
     }
 
     /// FSL's typed equality facts, keyed by their lowered application node
@@ -3984,11 +3526,11 @@ impl FslCheckedGraph {
         let mut entries = Vec::new();
         let mut run_places = Vec::new();
         let mut locations = BTreeMap::new();
-        for model in self.timed_models.iter() {
+        for (model, model_facts) in self.timed_models.iter().zip(self.timed_model_facts.iter()) {
             let Some(index) = self
                 .time_sources
                 .iter()
-                .position(|source| model.is_timed_by(source))
+                .position(|source| timed_model::timed_by(model, source))
             else {
                 return Err(internal(
                     filament_semantic_value::catalog::InternalFault::new(
@@ -4013,14 +3555,23 @@ impl FslCheckedGraph {
                     }),
                 }]
             };
-            for (clock, node) in model.clocks().iter().zip(model.place_nodes()) {
-                if clock.slots().any(|shape| shape.map) {
+            for ((clock, clock_facts), node) in model
+                .clocks()
+                .iter()
+                .zip(model_facts.clocks())
+                .zip(model.place_nodes())
+            {
+                if clock.slots().any(|shape| shape.is_map()) {
                     continue;
                 }
-                let template = declarations.clock_template(clock).map_err(resolution)?;
-                let origin = declarations.clock_origin(clock).map_err(resolution)?;
+                let template = declarations
+                    .clock_template(clock, clock_facts)
+                    .map_err(resolution)?;
+                let origin = declarations
+                    .clock_origin(clock, clock_facts)
+                    .map_err(resolution)?;
                 locations.insert(origin.clone(), location.clone());
-                run_places.push((node.clone(), clock.owner(), template.clone()));
+                run_places.push((node.clone(), clock.owner().clone(), template.clone()));
                 entries.push((template, origin));
             }
         }
@@ -4056,7 +3607,7 @@ impl FslCheckedGraph {
         let over = self
             .temporal_clauses()
             .iter()
-            .find(|clause| clause.identity() == *claim)
+            .find(|clause| clause.identity() == claim)
             .and_then(|clause| match &clause.clause().over().1 {
                 ValueType::Reference(object_type) => Some(object_type.original().package()),
                 _ => None,
@@ -4339,9 +3890,9 @@ impl FslCheckedGraph {
     /// index, and querying never mutates the checked body or this graph.
     pub fn node_key(&self, node: CheckedNode<'_>) -> Option<&filament_exact::NodeKey> {
         let identity = node.body().identity();
-        let owner = std::sync::Arc::as_ptr(identity) as usize;
+        let owner = identity.lookup_key();
         let retained = self.checked_node_keys.get(&owner)?;
-        if !std::sync::Arc::ptr_eq(identity, &retained.owner) {
+        if !identity.ptr_eq(&retained.owner) {
             return None;
         }
         retained.keys.get(node.id().index())?.as_ref()
@@ -4354,7 +3905,7 @@ impl FslCheckedGraph {
 
     /// ADR-013 O-04: `node`'s `DeclarationKey`, read only from the model
     /// correspondence this package's own checking recorded (FR-088-AC-2).
-    /// Node-id-keyed, never name-keyed (R-06/FR-088-AC-5): `FslCheckedGraph`
+    /// Node-id-keyed, never name-keyed (R-06/FR-088-AC-5): `SourceCheckedGraph`
     /// exposes no accessor that takes a name and returns a node id or
     /// declaration.
     pub fn resolve_declaration(
@@ -4415,7 +3966,7 @@ impl FslCheckedGraph {
         expected: Option<&ValueType>,
         mode: CheckMode,
         limits: CheckingLimits,
-    ) -> Result<CheckedExpression, SemanticCheckRefusal> {
+    ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
         self.check_clause_expression(
             parameters,
             expression,
@@ -4439,7 +3990,7 @@ impl FslCheckedGraph {
         expected: Option<&ValueType>,
         mode: CheckMode,
         limits: CheckingLimits,
-    ) -> Result<CheckedExpression, SemanticCheckRefusal> {
+    ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
         self.check_clause_expression(
             parameters,
             expression,
@@ -4463,7 +4014,7 @@ impl FslCheckedGraph {
         clause_kind: ClauseKind,
         mode: CheckMode,
         limits: CheckingLimits,
-    ) -> Result<CheckedExpression, SemanticCheckRefusal> {
+    ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
         self.check_clause_expression_inner(
             parameters,
             expression,
@@ -4488,7 +4039,7 @@ impl FslCheckedGraph {
         clause_kind: ClauseKind,
         mode: CheckMode,
         limits: CheckingLimits,
-    ) -> Result<CheckedExpression, SemanticCheckRefusal> {
+    ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
         let target = ValueType::Quantity(target_unit);
         self.check_clause_expression_inner(
             parameters,
@@ -4509,7 +4060,7 @@ impl FslCheckedGraph {
         mode: CheckMode,
         limits: CheckingLimits,
         target: ClauseExpressionTarget<'_>,
-    ) -> Result<CheckedExpression, SemanticCheckRefusal> {
+    ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
         let location = root(Origin::Expression);
         // A single-expression entry: one expression per call, so a fresh
         // counter is the whole bound, not a package total.
@@ -4610,21 +4161,24 @@ impl FslCheckedGraph {
             &self.dispatch_tables,
             &self.scope.dispatch_operations,
         )
+        .with_source_facts(&self.scope.facts)
         .with_check_mode(mode)
         .check(root.root())?;
         let formed_units =
-            FormedUnits::identify(&typer.into_formed_units()).map_err(|identity| {
+            identify_formed_units(&typer.into_formed_units()).map_err(|identity| {
                 SemanticCheckRefusal {
                     location: location.clone(),
                     cause: Box::new(CheckCause::Identity(identity)),
                 }
             })?;
-        Ok(CheckedExpression {
+        Ok(ExpressionRecord {
             graph_identity: self.graph_identity.clone(),
-            parameters,
-            root,
-            slots,
-            formed_units,
+            term: filament_checked::construct::checked_expression(
+                parameters,
+                root,
+                slots,
+                formed_units,
+            ),
             effective_limits: limits,
         })
     }
@@ -4633,12 +4187,62 @@ impl FslCheckedGraph {
     /// functions share one namespace, so a name names at most one
     /// declaration of either.
     pub fn state_clause(&self, name: &str) -> Option<&CheckedStateClause> {
-        self.state_clauses.iter().find(|clause| clause.name == name)
+        self.state_clauses
+            .iter()
+            .find(|clause| clause.name() == name)
     }
 
     /// FR-104: every checked state clause, in declaration order.
     pub fn state_clauses(&self) -> &[CheckedStateClause] {
         &self.state_clauses
+    }
+
+    /// The source artifact identity of the kept operation clause, when
+    /// supplied.
+    pub fn operation_clause_artifact(&self, clause: &CheckedOperationClause) -> Option<&str> {
+        self.operation_clause_facts
+            .get(&operation_clause::operation_clause_key(clause))?
+            .artifact
+            .as_deref()
+    }
+
+    /// The kept operation clause's source span, when supplied.
+    pub fn operation_clause_span(
+        &self,
+        clause: &CheckedOperationClause,
+    ) -> Option<fsl_foundation::source::LocatedSpan> {
+        self.operation_clause_facts
+            .get(&operation_clause::operation_clause_key(clause))?
+            .span
+    }
+
+    fn state_clause_facts_of(
+        &self,
+        clause: &CheckedStateClause,
+    ) -> Option<&source_facts::StateClauseFacts> {
+        self.state_clause_facts
+            .get(&(clause.identity().clone(), clause.claim().clone()))
+    }
+
+    /// The span of the whole declaration of `clause`, from its first keyword
+    /// to its closing byte (FSpec FR-322 "Clause declaration regions"), when
+    /// the checker recorded one.
+    pub fn state_clause_declaration_span(
+        &self,
+        clause: &CheckedStateClause,
+    ) -> Option<fsl_foundation::Span> {
+        self.state_clause_facts_of(clause)
+            .map(|facts| facts.spans.declaration)
+    }
+
+    /// Whether `clause` has a package clause node. A presence-only
+    /// postcondition remains its original presence-read expression (CW-05),
+    /// as the original timed conjunct classifier retained it. A clause the
+    /// checker recorded no facts for has one.
+    #[implements("FSpec-FR-322-AC-267")]
+    pub fn state_clause_has_package_node(&self, clause: &CheckedStateClause) -> bool {
+        self.state_clause_facts_of(clause)
+            .is_none_or(|facts| !facts.presence_only)
     }
 
     /// FR-165: the checked state-graph claim declared `name`.
@@ -4651,6 +4255,12 @@ impl FslCheckedGraph {
     /// FR-165: every checked state-graph claim, in declaration order.
     pub fn state_graph_claims(&self) -> &[CheckedStateGraphClaim] {
         &self.state_graph_claims
+    }
+
+    /// What the checker keeps beside each state-graph claim, in the order of
+    /// [`Self::state_graph_claims`].
+    pub fn state_graph_claim_facts(&self) -> &[source_facts::StateGraphClaimFacts] {
+        &self.state_graph_claim_facts
     }
 
     /// FR-1036: each checked synthesis declaration's authored name, whole
@@ -4688,50 +4298,73 @@ impl FslCheckedGraph {
 
     /// FR-185: the package's checked random parameters, rewards and
     /// workloads.
-    pub fn probabilistic_model(&self) -> &CheckedProbabilisticModel {
+    pub fn probabilistic_model(
+        &self,
+    ) -> &filament_checked::model::probabilistic::CheckedProbabilisticModel {
         &self.probabilistic
     }
 
-    /// The source-free probabilistic model projections consumed by evaluator
-    /// paths.
-    pub fn evaluator_probabilistic_model(
-        &self,
-    ) -> &filament_checked::model::probabilistic::CheckedProbabilisticModel {
-        &self.evaluator_probabilistic
+    /// FR-186: the FSL-only facts of the probabilistic claims, by the claim's
+    /// index in [`Self::probabilistic_model`].
+    pub fn probabilistic_facts(&self) -> &source_facts::ProbabilisticModelFacts {
+        &self.probabilistic_facts
     }
 
     /// FSL FR-246: the package's checked task sets and the schedulability
     /// and response claims over them.
-    pub fn task_sets(&self) -> &CheckedTaskSets {
+    pub fn task_sets(&self) -> &filament_checked::model::task::CheckedTaskSets {
         &self.task_sets
     }
 
-    /// The source-free task-set projections consumed by evaluator paths.
-    pub fn evaluator_task_sets(&self) -> &filament_checked::model::task::CheckedTaskSets {
-        &self.evaluator_task_sets
+    /// The spans of the declarations of [`Self::task_sets`], by the position
+    /// of each record in its collection.
+    pub fn task_set_facts(&self) -> &source_facts::TaskSetFacts {
+        &self.task_set_facts
     }
 
     /// FR-103/FR-702: each checked model operation contract, in its source
     /// order, retained for the corresponding operation invocation run.
-    pub fn operation_clauses(&self) -> &[operation_clause::CheckedOperationClause] {
+    pub fn operation_clauses(&self) -> &[CheckedOperationClause] {
         &self.operation_clauses
     }
 
     /// FR-366: every checked type-level invariant.
-    pub fn type_invariants(&self) -> &[CheckedTypeInvariant] {
+    pub fn type_invariants(
+        &self,
+    ) -> &[filament_checked::model::type_invariant::CheckedTypeInvariant] {
         &self.type_invariants
     }
 
-    /// The source-free type-invariant values consumed by evaluator paths.
-    pub fn evaluator_type_invariants(
+    fn type_invariant_facts_of(
         &self,
-    ) -> &[filament_checked::model::type_invariant::CheckedTypeInvariant] {
-        &self.evaluator_type_invariants
+        invariant: &filament_checked::model::type_invariant::CheckedTypeInvariant,
+    ) -> Option<&type_invariant::TypeInvariantFacts> {
+        self.type_invariant_facts
+            .get(&(invariant.clause().clone(), invariant.owner().clone()))
+    }
+
+    /// The clause's original identity in its owner's selected document.
+    pub fn type_invariant_clause_id(
+        &self,
+        invariant: &filament_checked::model::type_invariant::CheckedTypeInvariant,
+    ) -> Option<&str> {
+        self.type_invariant_facts_of(invariant)?
+            .clause_id
+            .as_deref()
+    }
+
+    /// The graph nodes the clause was lowered to, when the shared carrier
+    /// holds it.
+    pub fn type_invariant_lowered(
+        &self,
+        invariant: &filament_checked::model::type_invariant::CheckedTypeInvariant,
+    ) -> Option<&type_invariant::LoweredTypeInvariant> {
+        self.type_invariant_facts_of(invariant)?.lowered.as_ref()
     }
 
     /// FR-124: the intended terminal states of each selected model, by alias
     /// in ascending order.
-    pub fn terminals(&self) -> &[CheckedTerminal] {
+    pub fn terminals(&self) -> &[filament_checked::model::terminal::CheckedTerminal] {
         &self.terminals
     }
     /// FR-569: the node of the type of the data parameter `parameter` of the
@@ -4760,14 +4393,23 @@ impl FslCheckedGraph {
 
     /// FR-230: the checked timed model of each time source, in time-source
     /// order.
-    pub fn timed_models(&self) -> &[TimedModel] {
+    pub fn timed_models(&self) -> &[filament_checked::model::timed::CheckedTimedModel] {
         &self.timed_models
+    }
+
+    /// What the checker keeps beside the timed model at `index` of
+    /// [`Self::timed_models`].
+    pub fn timed_model_facts(&self) -> &[source_facts::TimedModelFacts] {
+        &self.timed_model_facts
     }
 
     /// FR-230: the checked timed model of the model alias `model`; `None`
     /// when several packages are timed under it (use
     /// [`Self::timed_model_in`]).
-    pub fn timed_model(&self, model: &str) -> Option<&TimedModel> {
+    pub fn timed_model(
+        &self,
+        model: &str,
+    ) -> Option<&filament_checked::model::timed::CheckedTimedModel> {
         let mut found = self
             .timed_models
             .iter()
@@ -4779,7 +4421,11 @@ impl FslCheckedGraph {
     /// FR-230, FR-480-AC-22: the checked timed model of the model alias
     /// `model` on the package `package`.
     #[implements("FR-480-AC-22")]
-    pub fn timed_model_in(&self, model: &str, package: &str) -> Option<&TimedModel> {
+    pub fn timed_model_in(
+        &self,
+        model: &str,
+        package: &str,
+    ) -> Option<&filament_checked::model::timed::CheckedTimedModel> {
         self.timed_models
             .iter()
             .find(|timed| timed.model() == model && timed.model_node().package() == package)
@@ -4788,11 +4434,14 @@ impl FslCheckedGraph {
     /// FR-124: the intended terminal states of the model `alias`; `None` when
     /// no selected model has that alias, or when several packages are
     /// selected under it (use [`Self::terminal_in`]).
-    pub fn terminal(&self, alias: &str) -> Option<&CheckedTerminal> {
+    pub fn terminal(
+        &self,
+        alias: &str,
+    ) -> Option<&filament_checked::model::terminal::CheckedTerminal> {
         let mut found = self
             .terminals
             .iter()
-            .filter(|terminal| terminal.model == alias);
+            .filter(|terminal| terminal.model() == alias);
         let only = found.next()?;
         found.next().is_none().then_some(only)
     }
@@ -4800,15 +4449,25 @@ impl FslCheckedGraph {
     /// FR-124, FR-480-AC-22: the intended terminal states of the model
     /// `alias` on the package `package`.
     #[implements("FR-480-AC-22")]
-    pub fn terminal_in(&self, alias: &str, package: &str) -> Option<&CheckedTerminal> {
+    pub fn terminal_in(
+        &self,
+        alias: &str,
+        package: &str,
+    ) -> Option<&filament_checked::model::terminal::CheckedTerminal> {
         self.terminals
             .iter()
-            .find(|terminal| terminal.model == alias && terminal.package == package)
+            .find(|terminal| terminal.model() == alias && terminal.package() == package)
     }
 
     /// FR-135 to FR-137: every checked refinement, in declaration order.
-    pub fn refinements(&self) -> &[CheckedRefinement] {
+    pub fn refinements(&self) -> &[filament_checked::model::refinement::CheckedRefinement] {
         &self.refinements
+    }
+
+    /// FR-135 to FR-137: the FSL-only facts of each checked refinement,
+    /// index-aligned with [`Self::refinements`].
+    pub fn refinement_facts(&self) -> &[source_facts::RefinementFacts] {
+        &self.refinement_facts
     }
 
     /// FR-113: every checked protocol declaration, in declaration order.
@@ -4816,10 +4475,22 @@ impl FslCheckedGraph {
         &self.protocols
     }
 
+    /// FR-113: the FSL-only facts of each checked protocol, index-aligned
+    /// with [`Self::protocols`].
+    pub fn protocol_facts(&self) -> &[source_facts::ProtocolFacts] {
+        &self.protocol_facts
+    }
+
     /// FR-488: every emitted hyper clause over `behaviours`, in declaration
     /// order, each with its `claim` occurrence.
-    pub fn hyper_clauses(&self) -> &[hyper_clause::CheckedHyperClause] {
+    pub fn hyper_clauses(&self) -> &[CheckedHyperClause] {
         &self.hyper_nodes
+    }
+
+    /// What the checker keeps beside each emitted hyper clause, in the order
+    /// of [`Self::hyper_clauses`].
+    pub fn hyper_clause_facts(&self) -> &[source_facts::HyperClauseFacts] {
+        &self.hyper_clause_facts
     }
 
     /// FR-898: every emitted finite trace-set hyper clause, in declaration
@@ -4830,30 +4501,46 @@ impl FslCheckedGraph {
 
     /// FR-898: the checked finite-hyper body as a standalone expression
     /// owned by this graph, ready for one tuple's field values.
-    pub fn finite_hyper_expression(&self, name: &str) -> Option<CheckedExpression> {
+    pub fn finite_hyper_expression(&self, name: &str) -> Option<ExpressionRecord> {
         let clause = self
             .finite_hyper_nodes
             .iter()
             .find(|clause| clause.name() == name)?;
-        Some(CheckedExpression {
+        Some(ExpressionRecord {
             graph_identity: self.graph_identity.clone(),
-            parameters: clause.body_parameters().to_vec(),
-            root: clause.typed_body().clone(),
-            slots: clause.body_slots(),
-            formed_units: self.evaluation_units.clone(),
+            term: filament_checked::construct::checked_expression(
+                clause.body_parameters().to_vec(),
+                clause.typed_body().clone(),
+                clause.body_slots(),
+                self.evaluation_units.clone(),
+            ),
             effective_limits: self.effective_limits,
         })
     }
 
     /// FR-180: every admitted `relation` declaration, in source order, with
     /// its keyed V2 step-relation claim identity.
-    pub fn step_relations(&self) -> &[hyper_clause::CheckedModelRelation] {
+    pub fn step_relations(&self) -> &[CheckedModelRelation] {
         &self.step_relations
     }
 
+    /// What the checker keeps beside each step relation, in the order of
+    /// [`Self::step_relations`].
+    pub fn step_relation_facts(&self) -> &[source_facts::RelationFacts] {
+        &self.step_relation_facts
+    }
+
     /// FR-337: every emitted temporal clause, in declaration order.
-    pub fn temporal_clauses(&self) -> &[TemporalClauseNode] {
+    pub fn temporal_clauses(
+        &self,
+    ) -> &[filament_checked::model::temporal::CheckedTemporalClauseNode] {
         &self.temporal_clauses
+    }
+
+    /// What the checker keeps beside each emitted temporal clause, in the
+    /// order of [`Self::temporal_clauses`].
+    pub fn temporal_clause_facts(&self) -> &[source_facts::TemporalClauseFacts] {
+        &self.temporal_clause_facts
     }
 
     /// Replace, after S3, the guard `a and b` of temporal clause `clause` by
@@ -4867,21 +4554,32 @@ impl FslCheckedGraph {
     /// conjunction.
     #[cfg(any(test, feature = "test-support"))]
     pub fn drop_temporal_guard_left_conjunct_after_s3(&mut self, clause: usize) {
-        let (guard, _) = self.temporal_clauses[clause]
-            .guard
-            .as_mut()
-            .expect("a guarded clause");
+        let node = &self.temporal_clauses[clause];
+        let (guard, slots) = node.guard().expect("a guarded clause");
         let NodeKind::Connective(filament_checked::node::Connective::And, _, _, right) =
             *guard.root().kind()
         else {
             panic!("the guard is a conjunction");
         };
-        guard.cut_back_to(right);
+        let cut = self.scope.facts.cut_back_to(guard, right);
+        self.temporal_clauses[clause] = filament_checked::construct::checked_temporal_clause_node(
+            node.clause().clone(),
+            node.identity().clone(),
+            node.claim().clone(),
+            node.over().clone(),
+            node.formula_nodes().to_vec(),
+            node.conditions().clone(),
+            node.aggregates().clone(),
+            Some((cut, slots)),
+            node.captures().to_vec(),
+        );
     }
 
     /// FR-113: the checked protocol declared `name`, or `None`.
     pub fn protocol(&self, name: &str) -> Option<&CheckedProtocol> {
-        self.protocols.iter().find(|protocol| protocol.name == name)
+        self.protocols
+            .iter()
+            .find(|protocol| protocol.name() == name)
     }
 
     /// FR-383: typed refusals attributed to individual protocol declarations.
@@ -4995,10 +4693,10 @@ impl FslCheckedGraph {
         operation: &Identifier,
     ) -> Option<OperationSelection> {
         let object = self.model_owners.read(model.as_str(), None)?.get(object)?;
-        Some(OperationSelection {
-            object: object.clone(),
-            operation: operation.clone(),
-        })
+        Some(filament_checked::construct::operation_selection(
+            object.clone(),
+            operation.clone(),
+        ))
     }
 
     /// [`Self::resolve_operation`] over the unit's own source object types
@@ -5012,10 +4710,10 @@ impl FslCheckedGraph {
             .model_owners
             .read(source_model::ALIAS, None)?
             .get(object)?;
-        Some(OperationSelection {
-            object: object.clone(),
-            operation: operation.clone(),
-        })
+        Some(filament_checked::construct::operation_selection(
+            object.clone(),
+            operation.clone(),
+        ))
     }
 
     /// The checked anchor of the operation named by `object` and
@@ -5028,7 +4726,7 @@ impl FslCheckedGraph {
         operation_name: &str,
     ) -> Option<filament_exact::NodeKey> {
         let context = self.owner_types.get(object)?.clone();
-        let crate::model::operation::OperationLookup::Declared {
+        let filament_checked::model::operation::OperationLookup::Declared {
             declaring,
             operation,
         } = self
@@ -5041,8 +4739,8 @@ impl FslCheckedGraph {
         self.operation_frames
             .iter()
             .find(|frame| {
-                frame.operation.declaring == declaring
-                    && frame.operation.declaration.name() == operation.name()
+                frame.operation().declaring() == &declaring
+                    && frame.operation().declaration().name() == operation.name()
             })
             .map(CheckedOperationFrame::anchor)
     }
@@ -5093,10 +4791,10 @@ impl FslCheckedGraph {
             .collect();
         for timed in self.timed_models.iter() {
             for clock in timed.clocks() {
-                if clock.owner() != *owner {
+                if clock.owner() != owner {
                     continue;
                 }
-                if let Some(PlaceStep::Field(name)) = clock.path().first() {
+                if let Some(ClockPlaceStep::Field(name)) = clock.path().first() {
                     names.push(name.clone());
                 }
             }
@@ -5209,7 +4907,7 @@ impl FslCheckedGraph {
     /// [`Self::population_domain`] and a requirement record build.
     pub fn population_key(
         &self,
-        domain: state_clause::PopulationDomain,
+        domain: PopulationDomain,
     ) -> Result<
         filament_semantic_value::bound::DomainKey,
         filament_semantic_value::catalog::InternalFault,
@@ -5228,7 +4926,7 @@ impl FslCheckedGraph {
     /// Only [`Self::resolve_operation`] builds a selection; a formatted name
     /// does not select:
     /// ```compile_fail,E0308
-    /// # fn select(graph: &fsl_semantics::CheckedGraph) {
+    /// # fn select(graph: &fsl_semantics::SourceCheckedGraph) {
     /// graph.operation_frame(&format!("Config::ConfigVersion::attemptUpdate"));
     /// # }
     /// ```
@@ -5236,14 +4934,14 @@ impl FslCheckedGraph {
         &self,
         selection: &OperationSelection,
     ) -> Option<(filament_exact::EffectiveId, &CheckedOperationFrame)> {
-        let context = self.owner_types.get(&selection.object)?.clone();
-        let crate::model::operation::OperationLookup::Declared {
+        let context = self.owner_types.get(&selection.object())?.clone();
+        let filament_checked::model::operation::OperationLookup::Declared {
             declaring,
             operation,
         } = self.scope.operations().resolve(
             self.scope.types(),
             context.clone(),
-            selection.operation.as_str(),
+            selection.operation().as_str(),
         )
         else {
             return None;
@@ -5251,8 +4949,8 @@ impl FslCheckedGraph {
         self.operation_frames
             .iter()
             .find(|frame| {
-                frame.operation.declaring == declaring
-                    && frame.operation.declaration.name() == operation.name()
+                frame.operation().declaring() == &declaring
+                    && frame.operation().declaration().name() == operation.name()
             })
             .map(|frame| (context, frame))
     }
@@ -5262,16 +4960,16 @@ impl FslCheckedGraph {
     /// and neither is more derived than the other (FSpec FR-342
     /// `ambiguous_declaration`).
     pub fn operation_is_ambiguous(&self, selection: &OperationSelection) -> bool {
-        let Some(context) = self.owner_types.get(&selection.object) else {
+        let Some(context) = self.owner_types.get(&selection.object()) else {
             return false;
         };
         matches!(
             self.scope.operations().resolve(
                 self.scope.types(),
                 context.clone(),
-                selection.operation.as_str(),
+                selection.operation().as_str(),
             ),
-            crate::model::operation::OperationLookup::Ambiguous(_)
+            filament_checked::model::operation::OperationLookup::Ambiguous(_)
         )
     }
 
@@ -5286,7 +4984,7 @@ impl FslCheckedGraph {
     ) -> Option<&CheckedOperationFrame> {
         self.operation_frames
             .iter()
-            .find(|operation| operation.frame == frame)
+            .find(|operation| operation.frame() == frame)
     }
 
     /// FSpec FR-485 "Forms": the operation frame whose
@@ -5298,7 +4996,7 @@ impl FslCheckedGraph {
     ) -> Option<&CheckedOperationFrame> {
         self.operation_frames
             .iter()
-            .find(|operation| operation.anchor == anchor)
+            .find(|operation| operation.anchor() == anchor)
     }
 
     /// The `state`/`operation_anchor` node of the operation `name` that
@@ -5311,9 +5009,10 @@ impl FslCheckedGraph {
         self.operation_frames
             .iter()
             .find(|frame| {
-                frame.operation.declaring == declaring && frame.operation.declaration.name() == name
+                frame.operation().declaring() == &declaring
+                    && frame.operation().declaration().name() == name
             })
-            .map(|frame| frame.anchor.clone())
+            .map(|frame| frame.anchor().clone())
     }
 
     /// FR-107: the checked state clause whose minted node identity is
@@ -5327,11 +5026,17 @@ impl FslCheckedGraph {
     ) -> Option<&CheckedStateClause> {
         self.state_clauses
             .iter()
-            .find(|clause| clause.identity() == identity)
+            .find(|clause| clause.identity() == &identity)
     }
 
     /// The first function named `name`, with its signature.
-    fn function(&self, name: &str) -> Option<(&Signature, &CheckedFunction)> {
+    fn function(
+        &self,
+        name: &str,
+    ) -> Option<(
+        &Signature,
+        &filament_checked::model::function::CheckedFunction,
+    )> {
         self.functions.named(name)
     }
 
@@ -5346,14 +5051,14 @@ impl FslCheckedGraph {
     /// undeclared name.
     pub fn dereferences(&self, function: &str) -> Option<Vec<Location>> {
         self.function(function)
-            .map(|(_, function)| function.body.root().dereferences())
+            .map(|(_, function)| function.body().root().dereferences())
     }
 
     /// The `convert` losses of a function body, or `None` for an undeclared
     /// name.
     pub fn losses(&self, function: &str) -> Option<Vec<CollectionLoss>> {
         self.function(function)
-            .map(|(_, function)| function.body.root().losses())
+            .map(|(_, function)| function.body().root().losses())
     }
 
     /// FR-065-AC-2: `name`'s checked identity, minted once at `check` and
@@ -5361,7 +5066,7 @@ impl FslCheckedGraph {
     /// name.
     pub fn function_identity(&self, name: &str) -> Option<filament_exact::NodeKey> {
         self.function(name)
-            .map(|(_, function)| function.identity.clone())
+            .map(|(_, function)| function.identity().clone())
     }
 
     /// FR-062-AC-2/FR-065-AC-3: the source location recorded for one
@@ -5407,7 +5112,7 @@ impl FslCheckedGraph {
     /// The source-free function collection consumed by evaluator code.
     #[must_use]
     pub fn evaluator_functions(&self) -> &filament_checked::model::function::CheckedFunctions {
-        &self.evaluator_functions
+        &self.functions.checked
     }
 
     /// The source-free dispatch tables read by evaluator code.
@@ -5422,15 +5127,18 @@ impl FslCheckedGraph {
     /// `value::expression`'s evaluator reads where a call runs, so no
     /// per-evaluation function list is built, and `check` never
     /// constructs a layer-5 type (FR-068-AC-3).
-    pub fn function_state(&self, index: usize) -> Option<FunctionState<'_>> {
-        self.functions.get(index).map(function_state)
+    pub fn function_state(
+        &self,
+        index: usize,
+    ) -> Option<filament_checked::model::function::FunctionState<'_>> {
+        self.functions.checked.function_state(index)
     }
 
     /// One checked function's structural identity by its dispatch-table index.
     pub fn function_identity_at(&self, index: usize) -> Option<filament_exact::NodeKey> {
         self.functions
             .get(index)
-            .map(|(_, function)| function.identity.clone())
+            .map(|(_, function)| function.identity().clone())
     }
 
     /// One admitted function's evaluation-visible state, by its minted
@@ -5441,8 +5149,8 @@ impl FslCheckedGraph {
     pub fn function_by_identity(
         &self,
         identity: filament_exact::NodeKey,
-    ) -> Option<FunctionState<'_>> {
-        self.functions.with_identity(identity).map(function_state)
+    ) -> Option<filament_checked::model::function::FunctionState<'_>> {
+        self.functions.checked.function_by_identity(&identity)
     }
 
     /// ADR-015 D-5: the signature of the function callable by name with
@@ -5467,13 +5175,16 @@ impl FslCheckedGraph {
     /// runtime `QualifiedName` lookup and validate its caller's arguments,
     /// without a direct field read (TC-196 D07's bypass: a crate-internal
     /// FR-151 synthesized dispatch candidate is never reachable this way).
-    pub fn callable(&self, name: &str) -> Option<CallableFunction<'_>> {
+    pub fn callable(
+        &self,
+        name: &str,
+    ) -> Option<filament_checked::model::function::CallableFunction<'_>> {
         self.function(name)
             .filter(|(signature, _)| signature.callable_by_name)
-            .map(|(signature, function)| CallableFunction {
-                identity: function.identity.clone(),
-                parameters: &signature.parameters,
-                result: &signature.result,
+            .and_then(|(_, function)| {
+                self.functions
+                    .checked
+                    .callable_by_identity(function.identity())
             })
     }
 
@@ -5485,15 +5196,8 @@ impl FslCheckedGraph {
     pub fn callable_by_identity(
         &self,
         identity: filament_exact::NodeKey,
-    ) -> Option<CallableFunction<'_>> {
-        self.functions
-            .with_identity(identity)
-            .filter(|(signature, _)| signature.callable_by_name)
-            .map(|(signature, function)| CallableFunction {
-                identity: function.identity.clone(),
-                parameters: &signature.parameters,
-                result: &signature.result,
-            })
+    ) -> Option<filament_checked::model::function::CallableFunction<'_>> {
+        self.functions.checked.callable_by_identity(&identity)
     }
 
     /// The scope every declared name resolves against -- the accessor
@@ -5501,6 +5205,13 @@ impl FslCheckedGraph {
     /// to the evaluator.
     pub fn scope(&self) -> &Scope {
         &self.scope
+    }
+
+    /// The read-only node facts typing attached to this unit's checked
+    /// bodies (FR-400): the surface-spelling data a checked node does not
+    /// carry itself, such as an aggregate's written type argument alias.
+    pub fn source_facts(&self) -> &source_facts::SourceFactsCell {
+        &self.scope.facts
     }
 
     /// The bounded, source-free scope projection consumed by evaluators.
@@ -5523,7 +5234,7 @@ impl FslCheckedGraph {
 /// `finish` constraint's expression tree to its own spans.
 fn register_protocol_sites(
     protocol: &fsl_forms::ProtocolDeclarationForm,
-    checked: &protocol_clause::CheckedProtocol,
+    checked: &protocol_clause::ProtocolDraft,
     type_spans: &mut BTreeMap<String, fsl_foundation::Span>,
     site_spans: &mut BTreeMap<String, fsl_forms::ExpressionSpans>,
 ) {
@@ -5625,16 +5336,16 @@ fn register_protocol_sites(
             template.recover.predicate.spans.clone(),
         );
     }
-    for control in &checked.controls.controls {
-        if let Some(declaration) = protocol.declarations.get(control.node.0) {
+    for control in checked.controls.controls() {
+        if let Some(declaration) = protocol.declarations.get(control.node().index()) {
             type_spans.insert(
-                protocol_site(name, ProtocolSite::Control(&control.path)),
+                protocol_site(name, ProtocolSite::Control(&control.path())),
                 declaration.name.span,
             );
             for end in declaration.related.iter().flat_map(|related| &related.ends) {
                 if let Some(span) = protocol_slots::decision_span(end) {
                     site_spans.insert(
-                        protocol_site(name, ProtocolSite::Related(&control.path, span)),
+                        protocol_site(name, ProtocolSite::Related(&control.path(), span)),
                         end.spans.clone(),
                     );
                 }
@@ -5660,12 +5371,15 @@ fn register_protocol_sites(
         }
     }
     for body in &protocol.bodies {
-        if let Some(control) = checked
-            .controls
-            .control(protocol_clause::ProtocolNodeId(body.owner))
+        if let Some(control) =
+            checked
+                .controls
+                .control(filament_checked::model::protocol::ProtocolNodeId::new(
+                    body.owner,
+                ))
         {
             site_spans.insert(
-                protocol_site(name, ProtocolSite::ControlBody(&control.path)),
+                protocol_site(name, ProtocolSite::ControlBody(&control.path())),
                 body.expression.spans.clone(),
             );
         }
@@ -5698,23 +5412,26 @@ fn register_protocol_sites(
     {
         let Some(control) = checked
             .controls
-            .control(protocol_clause::ProtocolNodeId(node))
+            .control(filament_checked::model::protocol::ProtocolNodeId::new(node))
         else {
             continue;
         };
         for entry in entries {
             if let Some(span) = protocol_slots::decision_span(entry) {
                 site_spans.insert(
-                    protocol_site(name, ProtocolSite::Decision(&control.path, span)),
+                    protocol_site(name, ProtocolSite::Decision(&control.path(), span)),
                     entry.spans.clone(),
                 );
             }
         }
     }
     for choice in &protocol.choices {
-        let Some(control) = checked
-            .controls
-            .control(protocol_clause::ProtocolNodeId(choice.declaration))
+        let Some(control) =
+            checked
+                .controls
+                .control(filament_checked::model::protocol::ProtocolNodeId::new(
+                    choice.declaration,
+                ))
         else {
             continue;
         };
@@ -5722,7 +5439,7 @@ fn register_protocol_sites(
             site_spans.insert(
                 protocol_site(
                     name,
-                    ProtocolSite::CaseGuard(&control.path, &case.name.name),
+                    ProtocolSite::CaseGuard(&control.path(), &case.name.name),
                 ),
                 case.guard.spans.clone(),
             );
@@ -5731,13 +5448,17 @@ fn register_protocol_sites(
     let Some((finish, finish_name)) = &checked.finish else {
         return;
     };
-    if let Some(declaration) = protocol.declarations.get(finish.0) {
+    if let Some(declaration) = protocol.declarations.get(finish.index()) {
         type_spans.insert(
             protocol_site(name, ProtocolSite::Finish(finish_name)),
             declaration.name.span,
         );
     }
-    if let Some(body) = protocol.bodies.iter().find(|body| body.owner == finish.0) {
+    if let Some(body) = protocol
+        .bodies
+        .iter()
+        .find(|body| body.owner == finish.index())
+    {
         site_spans.insert(
             protocol_site(name, ProtocolSite::FinishBody(finish_name)),
             body.expression.spans.clone(),

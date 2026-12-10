@@ -126,12 +126,7 @@ fn forged_numeric_document(source_world: &World, target_world: &World) -> Value 
         &filament_exact::Cancel::new(),
     )
     .expect("reads the numeric certificate");
-    let target_claim = target_world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("NoActivation")
-        .expect("the >= target claim checks");
+    let target_claim = crate::claims::claim_ref(target_world.package.graph(), "NoActivation");
     proof.document_mut().identity = claim_identity(target_claim).expect("identity");
     for row in &mut proof.document_mut().values {
         row.value = Rational::from_integer(Integer::from(0_i64));
@@ -235,12 +230,7 @@ fn unreachable_elapsed_at_most_quantile_settles_with_value_free_vacuous_certific
 #[test]
 fn elapsed_vacuous_incomplete_product_enumeration_does_not_accept() {
     let world = unreachable_at_most();
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("NoActivation")
-        .expect("the target claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "NoActivation");
     let identity = claim_identity(claim).expect("identity");
     let vacuous = vacuous_document(&world);
     let bytes = serde_json::to_vec(&vacuous).expect("vacuous JSON");

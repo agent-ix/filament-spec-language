@@ -4,6 +4,7 @@
 //! AC-3 (source refusals), FR-040-AC-4 (exact integer bounds) and
 //! FR-048-AC-2 and AC-3 (a checked protocol's channels and control nodes).
 
+use filament_checked::model::protocol::CheckedOrdering;
 use filament_exact::Cancel;
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
@@ -13,7 +14,6 @@ use fsl_replay::spine::{
     check, parse, refusal_or_fault, select, CheckedUnit, CompileRefusal, DependencyInput,
     ParseRequest, SpineLimits,
 };
-use fsl_semantics::check::CheckedOrdering;
 use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -404,28 +404,24 @@ fn a_checked_protocol_retains_its_channels_and_control_topology() {
         panic!("one checked protocol");
     };
 
-    let [channel] = protocol.channels.as_slice() else {
-        panic!("one checked channel: {:?}", protocol.channels);
+    let [channel] = protocol.channels() else {
+        panic!("one checked channel: {:?}", protocol.channels());
     };
     assert_eq!(
-        (
-            channel.name.as_str(),
-            channel.from.as_str(),
-            channel.to.as_str()
-        ),
+        (channel.name(), channel.from(), channel.to()),
         ("C", "R", "R")
     );
-    assert_eq!(channel.carries, filament_exact::ValueType::Boolean);
-    assert!(matches!(channel.ordering, CheckedOrdering::Unordered));
-    assert_eq!(channel.delivery, ChannelDelivery::AtLeastOnce);
-    assert_eq!(channel.capacity, ChannelCapacity::Literal(2));
-    assert_eq!(channel.overflow, ChannelOverflow::Block);
+    assert_eq!(channel.carries(), &filament_exact::ValueType::Boolean);
+    assert!(matches!(channel.ordering(), CheckedOrdering::Unordered));
+    assert_eq!(channel.delivery(), ChannelDelivery::AtLeastOnce);
+    assert_eq!(channel.capacity(), &ChannelCapacity::Literal(2));
+    assert_eq!(channel.overflow(), ChannelOverflow::Block);
 
     let tree: Vec<(ProtocolNodeKind, &str)> = protocol
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .map(|control| (control.kind, control.name.as_str()))
+        .map(|control| (control.kind(), control.name()))
         .collect();
     assert_eq!(
         tree,
@@ -460,22 +456,15 @@ fn a_checked_protocol_retains_its_channels_and_control_topology() {
 
     let children = |name: &str| -> Vec<&str> {
         let control = protocol
-            .controls
-            .controls
+            .controls()
+            .controls()
             .iter()
-            .find(|control| control.name == name)
+            .find(|control| control.name() == name)
             .unwrap_or_else(|| panic!("control {name}"));
         control
-            .children
+            .children()
             .iter()
-            .map(|node| {
-                protocol
-                    .controls
-                    .control(*node)
-                    .expect("child")
-                    .name
-                    .as_str()
-            })
+            .map(|node| protocol.controls().control(*node).expect("child").name())
             .collect()
     };
     assert_eq!(
@@ -488,24 +477,24 @@ fn a_checked_protocol_retains_its_channels_and_control_topology() {
     assert_eq!(children("Again"), ["Body", "Spent"]);
     assert_eq!(children("Pick"), ["yes", "no"]);
 
-    let [parallel] = protocol.parallels.as_slice() else {
-        panic!("one checked parallel join: {:?}", protocol.parallels);
+    let [parallel] = protocol.parallels() else {
+        panic!("one checked parallel join: {:?}", protocol.parallels());
     };
-    assert_eq!(parallel.joined, ["s", "r"]);
+    assert_eq!(parallel.joined(), ["s", "r"]);
 
-    let [await_] = protocol.awaits.as_slice() else {
-        panic!("one checked await: {:?}", protocol.awaits);
+    let [await_] = protocol.awaits() else {
+        panic!("one checked await: {:?}", protocol.awaits());
     };
-    assert_eq!(await_.clock, "wall");
+    assert_eq!(await_.clock(), "wall");
 
     // The send, receive, attempt and effect keep four separate identities.
     let identity = |name: &str| {
         protocol
-            .controls
-            .controls
+            .controls()
+            .controls()
             .iter()
-            .find(|control| control.name == name)
-            .map(|control| control.node)
+            .find(|control| control.name() == name)
+            .map(|control| control.node())
             .unwrap_or_else(|| panic!("control {name}"))
     };
     let identities = [

@@ -12,12 +12,13 @@
 //! FR-290's evidence kinds belong to `probabilistic-satisfaction` alone, so
 //! it advertises none, and it adds no `NegotiationCause` (FR-057-AC-15).
 
+use filament_checked::model::capability::Capability;
 use fsl_foundation::bound::DomainKind;
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, ManifestMembers, Mode, ProviderOrigin,
     RegistrationRefusal,
 };
-use fsl_semantics::check::Capability;
+use fsl_semantics::check::capability_wire;
 
 /// The engine's backend identity, the identity its terminal records name.
 pub const BACKEND_ID: &str = "protocol-analysis";
@@ -29,19 +30,19 @@ pub const DOMAINS: [&str; 1] = [DomainKind::Population.to_wire()];
 /// The (kind, mode) pairs the engine advertises.
 pub const ADVERTISED: [(Option<&str>, Option<&str>); 4] = [
     (
-        Some(Capability::FiniteReplay.to_wire()),
+        Some(capability_wire(Capability::FiniteReplay)),
         Some(Mode::Bounded.to_wire()),
     ),
     (
-        Some(Capability::LocalProjection.to_wire()),
+        Some(capability_wire(Capability::LocalProjection)),
         Some(Mode::Unbounded.to_wire()),
     ),
     (
-        Some(Capability::Realizability.to_wire()),
+        Some(capability_wire(Capability::Realizability)),
         Some(Mode::Unbounded.to_wire()),
     ),
     (
-        Some(Capability::GlobalConformance.to_wire()),
+        Some(capability_wire(Capability::GlobalConformance)),
         Some(Mode::Bounded.to_wire()),
     ),
 ];

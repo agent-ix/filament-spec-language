@@ -3,6 +3,7 @@
 //! under both trace profiles, and hand the temporal evaluator a Boolean per
 //! position.
 
+use filament_checked::model::temporal::AggregateKind;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{
     Charge, ChargePoint, ComparisonOperator, EffectiveId, FieldValue, Integer, IntegerInterval,
@@ -16,20 +17,19 @@ use filament_semantic_value::declaration::{
 };
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::temporal::{
-    evaluate, AggregateAtom, AggregateKind, AggregateTerm, AtomReading, HoldsStop,
-    InsufficientData, LetterStop, ObservedWindowExpressions, ObservedWindowSource, PastWindow,
-    TemporalLetters, TemporalOutcome, TemporalPosition, TemporalTrace, TermRefusal, UndefinedCause,
-    UndefinedEvaluation, WindowLimitReached, WindowRead, WindowRefusal, WindowSource, WindowTrace,
+    evaluate, AggregateAtom, AggregateTerm, AtomReading, HoldsStop, InsufficientData, LetterStop,
+    ObservedWindowExpressions, ObservedWindowSource, PastWindow, TemporalLetters, TemporalOutcome,
+    TemporalPosition, TemporalTrace, TermRefusal, UndefinedCause, UndefinedEvaluation,
+    WindowLimitReached, WindowRead, WindowRefusal, WindowSource, WindowTrace,
     DEFAULT_MAX_WINDOW_VALUES, MAX_WINDOW_VALUES_SETTING,
 };
 use fsl_forms::{BinaryOperator, Expression};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    check_clauses, CheckedExpression, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
-};
+use fsl_semantics::check::{check_clauses, PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::ExpressionRecord;
 use ix_trace_rs::trace;
 
 const UNLIMITED: u64 = u64::MAX;
@@ -581,7 +581,7 @@ fn clause() -> filament_checked::model::temporal::CheckedTemporalClause {
     .expect("the unit assembles");
     let mut checked = check_clauses(&package);
     match checked.pop() {
-        Some(Ok(clause)) if checked.is_empty() => clause.evaluator_view(),
+        Some(Ok((clause, _))) if checked.is_empty() => clause,
         other => panic!("one checked clause, not {other:?}"),
     }
 }
@@ -871,7 +871,7 @@ impl Observed {
     }
 
     /// The checked expression over the parameter `e`.
-    fn check(&self, expression: &Expression, expected: Option<&ValueType>) -> CheckedExpression {
+    fn check(&self, expression: &Expression, expected: Option<&ValueType>) -> ExpressionRecord {
         let parameter = ValueType::Reference(self.object_type.clone());
         self.package
             .graph()

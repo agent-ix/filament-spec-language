@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Deref;
 
 use filament_checked::model::function::CallableFunction;
+use filament_checked::model::operation::OperationKey;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
 use filament_exact::{
     EffectiveId, Identifier, Integer, IntegerInterval, Meter, NodeKey, ObjectReference, Outcome,
@@ -18,8 +20,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::Setting;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::source::TemporalClauseNode;
-use fsl_semantics::source::{AbstractionKey, OperationKey};
+use fsl_semantics::source::AbstractionKey;
 use serde::{Deserialize, Serialize};
 
 use crate::simulation::order::Expanded;
@@ -692,7 +693,7 @@ pub fn run_model_based_test(
             .graph()
             .state_clauses()
             .iter()
-            .find(|clause| Some(&clause.identity()) == clause_node.as_ref())
+            .find(|clause| Some(clause.identity()) == clause_node.as_ref())
             .map(|clause| clause.claim().clone());
         contract.operation_anchor = package.graph().operation_anchor_of(declaring.clone(), name);
     }
@@ -735,7 +736,7 @@ fn run_selected_clause(
                 })
         })
         .map(|frame| frame.operation())
-        .filter(|operation| !operation.declaration.effect().is_empty());
+        .filter(|operation| !operation.declaration().effect().is_empty());
     let is_state = frame.is_some()
         || declaring_packages.clone().any(|declaring| {
             declaring
@@ -746,7 +747,7 @@ fn run_selected_clause(
                     .graph()
                     .temporal_clauses()
                     .iter()
-                    .any(|clause| clause.identity() == *identity)
+                    .any(|clause| *clause.identity() == *identity)
         });
     // A value clause of a directly imported package runs over the package
     // that declares it.
@@ -844,8 +845,8 @@ fn run_selected_clause(
     // implementation engine. Both settle before any case.
     let caseless = match frame {
         Some(operation) => {
-            let name = operation.declaration.name();
-            if bound_operation(package, operation.declaring.clone(), name) {
+            let name = operation.declaration().name();
+            if bound_operation(package, operation.declaring().clone(), name) {
                 return Err(refuse("clause", "unknown-member"));
             }
             Some((name.to_owned(), ModelBasedTestCause::NoContractLevelReading))
@@ -1359,13 +1360,13 @@ fn clause_name(system: &ModelSystem<'_>, identity: &NodeKey) -> Option<String> {
             graph
                 .temporal_clauses()
                 .iter()
-                .find(|clause| clause.identity() == *identity)
+                .find(|clause| *clause.identity() == *identity)
                 .map(|clause| clause.clause().name().to_owned())
         })
         .or_else(|| {
             graph
                 .function_by_identity(identity.clone())
-                .map(|function| function.name.to_owned())
+                .map(|function| function.name().to_owned())
         })
 }
 
@@ -1431,7 +1432,7 @@ fn dispatch_model_based_test(
     if let Some(clause) = graph
         .temporal_clauses()
         .iter()
-        .find(|clause| clause.identity() == *identity)
+        .find(|clause| *clause.identity() == *identity)
     {
         validate_limits(max_cases, max_trace_length)?;
         let _value_bits = install_value_bits(system, max_value_bits, &[], true)?;
@@ -1859,7 +1860,7 @@ fn run_model_based_value_function_entry(
     let name = package
         .graph()
         .function_by_identity(identity.clone())
-        .map(|function| function.name.to_owned())
+        .map(|function| function.name().to_owned())
         .ok_or_else(|| ModelBasedTestError::InvalidClause {
             clause: format!("{identity:?}"),
         })?;
@@ -1969,7 +1970,7 @@ fn run_model_based_value_function(
     let name = package
         .graph()
         .function_by_identity(identity.clone())
-        .map(|function| function.name.to_owned())
+        .map(|function| function.name().to_owned())
         .ok_or_else(|| ModelBasedTestError::InvalidClause {
             clause: format!("{identity:?}"),
         })?;
@@ -2568,7 +2569,7 @@ fn shrink_value_assignment(
 )]
 fn run_model_based_temporal_clause(
     system: &ModelSystem<'_>,
-    clause: &TemporalClauseNode,
+    clause: &CheckedTemporalClauseNode,
     sampler: &DefinitionRef,
     seed: u64,
     max_cases: u64,
@@ -4776,7 +4777,7 @@ fn initial_state_index(
 #[implements("FR-752-AC-22")]
 fn temporal_result(
     system: &ModelSystem<'_>,
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     trace: &ModelTrace,
     truncated: bool,
     detail: &RefCell<Option<ModelBasedTraceEvidence>>,
@@ -4812,7 +4813,8 @@ fn temporal_result(
     })?;
     let mut failing = None;
     let mut discarded = false;
-    let infinite = node.clause().profile() == fsl_semantics::source::TemporalProfile::InfiniteTrace;
+    let infinite = node.clause().profile()
+        == filament_checked::model::temporal::TemporalProfile::InfiniteTrace;
     // An infinite-trace clause reads a trace that ends at a terminal state as
     // the lasso whose loop is the one terminal stutter step, and a trace cut
     // at a state with successors as a prefix of an unknown continuation.
@@ -4839,14 +4841,14 @@ fn temporal_result(
         let mut meter = Meter::new(system.meter_limits());
         let outcome = if open {
             crate::temporal::evaluate_open_prefix(
-                &node.clause().evaluator_view(),
+                &node.clause(),
                 len,
                 &mut temporal_letters,
                 &mut meter,
             )?
         } else if terminal {
             crate::temporal::evaluate(
-                &node.clause().evaluator_view(),
+                &node.clause(),
                 crate::temporal::TemporalTrace::Lasso {
                     prefix: len.saturating_sub(1),
                     loop_len: 1,
@@ -4856,7 +4858,7 @@ fn temporal_result(
             )?
         } else {
             crate::temporal::evaluate(
-                &node.clause().evaluator_view(),
+                &node.clause(),
                 crate::temporal::TemporalTrace::Finite { len },
                 &mut temporal_letters,
                 &mut meter,
@@ -4960,7 +4962,7 @@ pub enum ClauseReading {
 /// cannot be evaluated.
 pub fn read_clause(
     system: &ModelSystem<'_>,
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     states: &[super::ModelSimState],
     closed: bool,
     meter: &mut Meter,
@@ -4983,11 +4985,11 @@ pub fn read_clause(
             selected_activation: None,
         };
         let outcome = if closed
-            && fsl_semantics::evaluator::temporal_profile(node.clause().profile())
+            && node.clause().profile()
                 == filament_checked::model::temporal::TemporalProfile::InfiniteTrace
         {
             crate::temporal::evaluate(
-                &node.clause().evaluator_view(),
+                &node.clause(),
                 crate::temporal::TemporalTrace::Lasso {
                     prefix: len.saturating_sub(1),
                     loop_len: 1,
@@ -4997,14 +4999,14 @@ pub fn read_clause(
             )?
         } else if closed {
             crate::temporal::evaluate(
-                &node.clause().evaluator_view(),
+                &node.clause(),
                 crate::temporal::TemporalTrace::Finite { len },
                 &mut temporal_letters,
                 meter,
             )?
         } else {
             crate::temporal::evaluate_open_prefix(
-                &node.clause().evaluator_view(),
+                &node.clause(),
                 len,
                 &mut temporal_letters,
                 meter,
@@ -5033,7 +5035,7 @@ struct ModelTemporalLetters<'l, 's, 'a> {
     letters: &'l mut super::ClauseLetters<'s, 'a>,
     instance: crate::model_subject::ModelInstance,
     states: &'l [super::ModelSimState],
-    node: &'l TemporalClauseNode,
+    node: &'l CheckedTemporalClauseNode,
     /// Capture values fixed at each origin or activating position.
     capture_values: BTreeMap<u64, Vec<Value>>,
     /// The on-each activation whose captures subsequent atoms read.
@@ -5072,9 +5074,9 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
         meter: &mut Meter,
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {
         let capture_position = match self.node.clause().capture_site() {
-            fsl_semantics::source::CaptureSite::Origin => 0,
-            fsl_semantics::source::CaptureSite::Never => position.index(),
-            fsl_semantics::source::CaptureSite::Activations => {
+            filament_checked::model::temporal::CaptureSite::Origin => 0,
+            filament_checked::model::temporal::CaptureSite::Never => position.index(),
+            filament_checked::model::temporal::CaptureSite::Activations => {
                 self.selected_activation.unwrap_or_else(|| position.index())
             }
         };
@@ -5133,7 +5135,9 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
     }
 
     fn reads_captures(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> bool {
-        fsl_semantics::source::temporal_atom_reads_captures(self.node, atom.index())
+        self.node.atom_reads_captures(
+            filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index()),
+        )
     }
 }
 

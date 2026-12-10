@@ -166,18 +166,34 @@ pub fn projected_fields_json(
     Ok(serde_json::to_value(ProjectedFieldsRef(fields))?)
 }
 
-/// Project an original incomplete cause into JSON directly under its output owner.
-#[implements("FSpec-FR-331-AC-87")]
+/// An incomplete cause's catalog fields as JSON, under its output owner:
+/// fields already projected are written as held, and a pending cause is
+/// projected from its original source.
+///
+/// # Errors
+/// [`CauseCodecError`] when the family has no projection, a pending cause
+/// retains no source, or the owner refuses the work or bytes.
+#[implements("FSpec-FR-331-AC-87", "FR-090-AC-27")]
 pub fn incomplete_fields_json(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: &mut OutputAdmission,
 ) -> Result<Option<serde_json::Value>, CauseCodecError> {
     use filament_semantic_value::catalog::projection::incomplete_fields_with_funding;
+    use fsl_foundation::semantic_incomplete::IncompleteProjectionState;
+    match cause.projected_fields() {
+        Ok(fields) => {
+            return fields
+                .map(|fields| projected_fields_json(fields, owner))
+                .transpose()
+        }
+        Err(IncompleteProjectionState::Pending) => {}
+        Err(state) => return Err(CauseCodecError::IncompleteProjection(state)),
+    }
     let source = cause
         .source
         .as_ref()
         .ok_or(CauseCodecError::IncompleteProjection(
-            fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending,
+            IncompleteProjectionState::Pending,
         ))?;
     let fields = incomplete_fields_with_funding(source.as_ref(), &mut |request| {
         owner
@@ -185,9 +201,6 @@ pub fn incomplete_fields_json(
             .map_err(CauseCodecError::IncompleteProjectionAdmission)
     })
     .map_err(|failure| match failure {
-        filament_exact::ValueFundingError::Policy(
-            CauseCodecError::IncompleteProjectionAdmission(failure),
-        ) => CauseCodecError::IncompleteProjectionAdmission(failure),
         filament_exact::ValueFundingError::Policy(error) => error,
         filament_exact::ValueFundingError::Allocation { requested } => {
             CauseCodecError::IncompleteProjectionNative(
@@ -201,13 +214,51 @@ pub fn incomplete_fields_json(
         }
     })?;
     let fields = fields.map_err(|_| {
-        CauseCodecError::IncompleteProjection(
-            fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
-        )
+        CauseCodecError::IncompleteProjection(IncompleteProjectionState::Unavailable)
     })?;
     fields
         .map(|fields| projected_fields_json(&fields, owner))
         .transpose()
+}
+
+/// [`incomplete_fields_json`] for a writer that owns its cause: the
+/// projection is kept on the cause for the views written after this one.
+///
+/// # Errors
+/// The refusals of [`incomplete_fields_json`].
+#[implements("FSpec-FR-331-AC-87", "FR-090-AC-27")]
+pub(crate) fn keep_incomplete_fields_json(
+    cause: &mut fsl_foundation::semantic_incomplete::SemanticIncomplete,
+    owner: &mut OutputAdmission,
+) -> Result<Option<serde_json::Value>, CauseCodecError> {
+    use filament_exact::ValueFundingError;
+    use fsl_foundation::semantic_incomplete::{
+        IncompleteProjectionFailure, IncompleteProjectionState,
+    };
+    cause
+        .project_fields(&mut |request| owner.admit_value_funding(request))
+        .map_err(|failure| match failure {
+            IncompleteProjectionFailure::Pending => {
+                CauseCodecError::IncompleteProjection(IncompleteProjectionState::Pending)
+            }
+            IncompleteProjectionFailure::Unavailable => {
+                CauseCodecError::IncompleteProjection(IncompleteProjectionState::Unavailable)
+            }
+            IncompleteProjectionFailure::Funding(ValueFundingError::Policy(error)) => {
+                CauseCodecError::IncompleteProjectionAdmission(error)
+            }
+            IncompleteProjectionFailure::Funding(ValueFundingError::Allocation { requested }) => {
+                CauseCodecError::IncompleteProjectionNative(
+                    IncompleteProjectionNativeFailure::Allocation { requested },
+                )
+            }
+            IncompleteProjectionFailure::Funding(ValueFundingError::Capacity { requested }) => {
+                CauseCodecError::IncompleteProjectionNative(
+                    IncompleteProjectionNativeFailure::Capacity { requested },
+                )
+            }
+        })?;
+    incomplete_fields_json(cause, owner)
 }
 
 pub(crate) fn expression_location_json(location: &Location) -> serde_json::Value {
@@ -1221,7 +1272,7 @@ pub enum ObservedTemporalSettlement {
 pub struct ObservedTemporalParity {
     expected: ObservedTemporalKind,
     expected_position: TemporalPosition,
-    actual_locus: Option<fsl_semantics::check::FormulaNodeId>,
+    actual_locus: Option<filament_checked::model::temporal::FormulaNodeId>,
 }
 
 impl ObservedTemporalParity {
@@ -1236,7 +1287,7 @@ impl ObservedTemporalParity {
     }
 
     /// The first atom actually observed as undefined, if any.
-    pub fn actual_locus(&self) -> Option<fsl_semantics::check::FormulaNodeId> {
+    pub fn actual_locus(&self) -> Option<filament_checked::model::temporal::FormulaNodeId> {
         self.actual_locus
     }
 }
@@ -1249,7 +1300,7 @@ pub struct ObservedTemporalResult {
     settlement: ObservedTemporalSettlement,
     position: TemporalPosition,
     outcome: TemporalOutcome,
-    undefined_locus: Option<fsl_semantics::check::FormulaNodeId>,
+    undefined_locus: Option<filament_checked::model::temporal::FormulaNodeId>,
     parity: Option<ObservedTemporalParity>,
     charges: ScalarLimits,
     limit: Option<Incomplete>,
@@ -1261,7 +1312,7 @@ impl ObservedTemporalResult {
         expected: ObservedTemporalKind,
         expected_position: TemporalPosition,
         outcome: TemporalOutcome,
-        actual_locus: Option<fsl_semantics::check::FormulaNodeId>,
+        actual_locus: Option<filament_checked::model::temporal::FormulaNodeId>,
         charges: ScalarLimits,
     ) -> Self {
         let reproduced = match (&expected, &outcome, actual_locus) {
@@ -1319,7 +1370,7 @@ impl ObservedTemporalResult {
     }
 
     /// The first atom actually observed as undefined, if any.
-    pub fn undefined_locus(&self) -> Option<fsl_semantics::check::FormulaNodeId> {
+    pub fn undefined_locus(&self) -> Option<filament_checked::model::temporal::FormulaNodeId> {
         self.undefined_locus
     }
 

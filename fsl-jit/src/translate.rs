@@ -21,6 +21,7 @@ use filament_checked::node::{
     Arithmetic, Connective, IntegerDivisionOperator, NodeKind, OrderedKind, RecordField,
     RecordSlot, Visit,
 };
+use filament_checked::CheckedNode;
 use filament_exact::{
     ArithmeticOperator, CardinalityBound, CollectionKind, CollectionType, DecimalType,
     DivisionMember, DivisionProfile, Integer, IntegerDomain, IntegerInterval, Meter,
@@ -31,7 +32,6 @@ use filament_semantic_value::declaration::CheckedEquality;
 use filament_semantic_value::declaration::EqualityOperand;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_eval::execution::{PrepareFailure, PrepareMeter};
-use fsl_semantics::check::CheckedNode;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -91,7 +91,7 @@ pub(crate) enum OpKind {
     ChargeElement,
     BuildRecord {
         declaration: NodeKey,
-        slots: Vec<RecordSlot<fsl_semantics::check::NodeId>>,
+        slots: Vec<RecordSlot<filament_checked::node::NodeId>>,
     },
     BuildTuple {
         declaration: NodeKey,
@@ -422,12 +422,12 @@ enum EvaluationStateKind {
 
 #[derive(Clone)]
 struct EvaluationFrame {
-    node: fsl_semantics::check::NodeId,
+    node: filament_checked::node::NodeId,
     tail_position: bool,
     kind: EvaluationFrameKind,
     state: Vec<(EvaluationStateKind, Clif)>,
-    prepared: Vec<fsl_semantics::check::NodeId>,
-    completed: Vec<(fsl_semantics::check::NodeId, Clif, Ty)>,
+    prepared: Vec<filament_checked::node::NodeId>,
+    completed: Vec<(filament_checked::node::NodeId, Clif, Ty)>,
 }
 
 /// The translator of one prepared value: the functions it has translated, the
@@ -463,11 +463,14 @@ struct Emitter<'a, 'b, 'm> {
     return_data: Option<Clif>,
     slots: HashMap<usize, (Clif, Ty)>,
     evaluation_frames: Vec<EvaluationFrame>,
-    resume_states: HashMap<(fsl_semantics::check::NodeId, EvaluationStateKind), Clif>,
-    resume_prepared: HashSet<(fsl_semantics::check::NodeId, fsl_semantics::check::NodeId)>,
+    resume_states: HashMap<(filament_checked::node::NodeId, EvaluationStateKind), Clif>,
+    resume_prepared: HashSet<(
+        filament_checked::node::NodeId,
+        filament_checked::node::NodeId,
+    )>,
     /// Direct child values supplied by a suspended parent continuation.
-    resume_values: Vec<(fsl_semantics::check::NodeId, Clif, Ty, bool)>,
-    last_emitted: Option<(fsl_semantics::check::NodeId, bool)>,
+    resume_values: Vec<(filament_checked::node::NodeId, Clif, Ty, bool)>,
+    last_emitted: Option<(filament_checked::node::NodeId, bool)>,
     meter: &'a mut PrepareMeter<'m>,
     terminated: bool,
     /// A backend invariant a code-generation step could not uphold.
@@ -769,7 +772,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 return Err(fault("jit-function-index").into());
             };
             let mut calls = Vec::new();
-            let mut body_pending = vec![function.body];
+            let mut body_pending = vec![function.body()];
             while let Some(node) = body_pending.pop() {
                 self.meter.charge_node()?;
                 if let NodeKind::Call {
@@ -869,27 +872,28 @@ impl<'a, 'm> Compiler<'a, 'm> {
             self.state.insert(index, State::Unsupported);
             return Ok(None);
         };
-        let outside = first_outside_body(graph, callable.parameters, function.body, self.coverage)
-            .map_err(|fault| Failure::Prepare(PrepareFailure::Fault(fault)))?;
+        let outside =
+            first_outside_body(graph, callable.parameters(), function.body(), self.coverage)
+                .map_err(|fault| Failure::Prepare(PrepareFailure::Fault(fault)))?;
         if let Some(outside) = outside {
             self.state.insert(index, State::Unsupported);
             return Err(Failure::Unsupported(outside));
         }
         let parameters: Vec<Option<Ty>> = callable
-            .parameters
+            .parameters()
             .iter()
             .map(|(_, t)| type_of(t))
             .collect();
-        let Some(result_ty) = type_of(function.body.value_type()) else {
+        let Some(result_ty) = type_of(function.body().value_type()) else {
             self.state.insert(index, State::Unsupported);
-            return Err(Failure::Unsupported(untranslated(function.body)));
+            return Err(Failure::Unsupported(untranslated(function.body())));
         };
         let recursive = self.recursive_group.contains_key(&index);
         let id = self.declare_function(index, recursive)?;
         self.state.insert(index, State::Declared(id, result_ty));
         // Keep this source-order walk iterative; an acyclic call chain has no
         // backend depth limit and must not consume the compiler's host stack.
-        let mut pending = vec![function.body];
+        let mut pending = vec![function.body()];
         let mut calls = Vec::new();
         while let Some(node) = pending.pop() {
             if let NodeKind::Call {
@@ -905,7 +909,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             id,
             result_ty,
             parameters,
-            body: function.body,
+            body: function.body(),
             calls,
             next_call: 0,
         }))
@@ -924,7 +928,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
 
     fn placeholder(&self, index: usize) -> Failure {
         match self.graph.function_state(index) {
-            Some(function) => Failure::Unsupported(untranslated(function.body)),
+            Some(function) => Failure::Unsupported(untranslated(function.body())),
             None => fault("jit-function-index").into(),
         }
     }
@@ -1145,7 +1149,7 @@ impl Emitter<'_, '_, '_> {
         let Some((_, parameter_type)) = self
             .graph
             .function_state(*function)
-            .and_then(|function| function.parameters.get(position))
+            .and_then(|function| function.parameters().get(position))
         else {
             return Err(fault("jit-call-parameter-present").into());
         };
@@ -1196,7 +1200,7 @@ impl Emitter<'_, '_, '_> {
     }
 
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
-    fn last_child_already_processed(&self, child: fsl_semantics::check::NodeId) -> bool {
+    fn last_child_already_processed(&self, child: filament_checked::node::NodeId) -> bool {
         self.last_emitted
             .is_some_and(|(id, processed)| id == child && processed)
     }
@@ -1205,7 +1209,7 @@ impl Emitter<'_, '_, '_> {
     fn child_was_prepared(
         &self,
         parent: CheckedNode<'_>,
-        child: fsl_semantics::check::NodeId,
+        child: filament_checked::node::NodeId,
     ) -> bool {
         self.resume_prepared.contains(&(parent.id(), child))
             || self
@@ -1220,7 +1224,7 @@ impl Emitter<'_, '_, '_> {
     fn mark_child_prepared(
         &mut self,
         parent: CheckedNode<'_>,
-        child: fsl_semantics::check::NodeId,
+        child: filament_checked::node::NodeId,
     ) {
         let frame = self
             .evaluation_frames
@@ -1444,12 +1448,15 @@ impl Emitter<'_, '_, '_> {
         &mut self,
         node: CheckedNode<'_>,
         tail_position: bool,
-        saved_children: &[(fsl_semantics::check::NodeId, usize, Ty)],
-        current_child: fsl_semantics::check::NodeId,
+        saved_children: &[(filament_checked::node::NodeId, usize, Ty)],
+        current_child: filament_checked::node::NodeId,
         current_ty: Ty,
         captured_slots: &[(usize, usize, Ty)],
-        captured_states: &[(fsl_semantics::check::NodeId, EvaluationStateKind, usize)],
-        prepared_children: &[(fsl_semantics::check::NodeId, fsl_semantics::check::NodeId)],
+        captured_states: &[(filament_checked::node::NodeId, EvaluationStateKind, usize)],
+        prepared_children: &[(
+            filament_checked::node::NodeId,
+            filament_checked::node::NodeId,
+        )],
         parent_callback: Option<FuncId>,
         outermost: bool,
     ) -> Result<FuncId, Failure> {
@@ -4923,8 +4930,8 @@ impl Emitter<'_, '_, '_> {
         node: CheckedNode<'_>,
         (connective, left, right): (
             Connective,
-            fsl_semantics::check::NodeId,
-            fsl_semantics::check::NodeId,
+            filament_checked::node::NodeId,
+            filament_checked::node::NodeId,
         ),
         depth: usize,
     ) -> Result<(Clif, Ty), Failure> {
@@ -4974,9 +4981,9 @@ impl Emitter<'_, '_, '_> {
         &mut self,
         node: CheckedNode<'_>,
         (condition, then, otherwise): (
-            fsl_semantics::check::NodeId,
-            fsl_semantics::check::NodeId,
-            fsl_semantics::check::NodeId,
+            filament_checked::node::NodeId,
+            filament_checked::node::NodeId,
+            filament_checked::node::NodeId,
         ),
         depth: usize,
         tail_position: bool,

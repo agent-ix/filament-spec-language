@@ -118,7 +118,7 @@ impl ClaimForm {
 /// A claim's confidence parameters (ADR-024 PF-10): the error bounds `α`
 /// and `β` and the indifference half-width `ι`, each in `(0, 1)`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Confidence {
+pub struct StatisticalConfidence {
     alpha: Rational,
     beta: Rational,
     indifference: Rational,
@@ -145,7 +145,7 @@ fn in_unit_open(value: &Rational) -> bool {
     *value > zero && *value < one
 }
 
-impl Confidence {
+impl StatisticalConfidence {
     /// The parameters `α`, `β` and `ι`.
     ///
     /// # Errors
@@ -232,7 +232,7 @@ pub struct StatisticalBasis {
     /// untimed run (FR-254).
     pub delay_grid_bits: Option<u32>,
     /// The claim's `α`, `β` and `ι`.
-    pub confidence: Confidence,
+    pub confidence: StatisticalConfidence,
     /// Samples counted, or cycles closed, over every test.
     pub samples: u64,
     /// Samples drawn, or steps taken, over every test.
@@ -725,17 +725,17 @@ mod tests {
     #[test]
     fn confidence_parameters_lie_in_the_open_unit_interval() {
         let hundredth = ratio(1, 100);
-        assert!(Confidence::new(hundredth.clone(), hundredth.clone(), hundredth.clone()).is_ok());
+        assert!(StatisticalConfidence::new(hundredth.clone(), hundredth.clone(), hundredth.clone()).is_ok());
         assert_eq!(
-            Confidence::new(ratio(0, 1), hundredth.clone(), hundredth.clone()),
+            StatisticalConfidence::new(ratio(0, 1), hundredth.clone(), hundredth.clone()),
             Err(ConfidenceRefusal::Alpha)
         );
         assert_eq!(
-            Confidence::new(hundredth.clone(), ratio(1, 1), hundredth.clone()),
+            StatisticalConfidence::new(hundredth.clone(), ratio(1, 1), hundredth.clone()),
             Err(ConfidenceRefusal::Beta)
         );
         assert_eq!(
-            Confidence::new(hundredth.clone(), hundredth, ratio(3, 2)),
+            StatisticalConfidence::new(hundredth.clone(), hundredth, ratio(3, 2)),
             Err(ConfidenceRefusal::Indifference)
         );
     }

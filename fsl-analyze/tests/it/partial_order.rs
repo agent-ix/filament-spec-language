@@ -11,6 +11,7 @@
 //! claim.
 
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
 use filament_exact::{
     Cancel, EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, UniverseId,
 };
@@ -31,7 +32,6 @@ use fsl_replay::{
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use fsl_semantics::check::footprint::{FootprintObject, SymbolicLocation};
-use fsl_semantics::check::FormulaNodeId as SourceFormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::por_world::{self, gate, gate_state, gate_with, ring, ring_state, Fixture, Guard};

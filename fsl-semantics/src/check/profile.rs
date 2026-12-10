@@ -12,6 +12,7 @@
 //! family's is [`TemporalProfile`]. Every other header profile reaches the
 //! `Value` table.
 
+use filament_checked::model::temporal::TemporalProfile;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::{Code, Span};
@@ -63,111 +64,21 @@ pub(crate) fn protocol_profile(identity: &str) -> Option<DefinitionReference> {
     })
 }
 
-/// The `TemporalTrace` family's closed temporal profile set (FSpec FR-250 as
-/// FR-326 admits it, with the timed profile FR-234 admits): the five profiles
-/// a `temporal` clause is checked under. A clause is checked under exactly
-/// one, selected by identity.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum TemporalProfile {
-    /// `filament.temporal.event-position.false-extension/v1`.
-    EventPositionFalseExtension,
-    /// `filament.temporal.fixed-sample.false-extension/v1`.
-    FixedSampleFalseExtension,
-    /// `filament.temporal.timestamped-event.finite-window/v1`.
-    TimestampedEventFiniteWindow,
-    /// `filament.temporal.infinite-trace/v1`.
-    InfiniteTrace,
-    /// `filament.temporal.timed/v1` (FSpec FR-250, FR-416; FSL FR-234): intervals
-    /// measure exact rational time between time-stamped positions.
-    Timed,
+/// The profile a header identity selects, if it is admitted for the
+/// `TemporalTrace` family (FR-110). The one place a header profile's
+/// spelling is read for that family.
+#[ix_trace_rs::string_edge]
+pub fn temporal_profile_from_identity(identity: &str) -> Option<TemporalProfile> {
+    TemporalProfile::ALL
+        .into_iter()
+        .find(|profile| profile.identity() == identity)
 }
 
-impl TemporalProfile {
-    /// The source-free temporal profile consumed by evaluator model views.
-    #[implements("FR-400-AC-2")]
-    pub(crate) const fn evaluator_view(self) -> filament_checked::model::temporal::TemporalProfile {
-        match self {
-            Self::EventPositionFalseExtension => {
-                filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
-            }
-            Self::FixedSampleFalseExtension => {
-                filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
-            }
-            Self::TimestampedEventFiniteWindow => {
-                filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
-            }
-            Self::InfiniteTrace => {
-                filament_checked::model::temporal::TemporalProfile::InfiniteTrace
-            }
-            Self::Timed => filament_checked::model::temporal::TemporalProfile::Timed,
-        }
-    }
-
-    /// Every profile, in enum order.
-    pub const ALL: [Self; 5] = [
-        Self::EventPositionFalseExtension,
-        Self::FixedSampleFalseExtension,
-        Self::TimestampedEventFiniteWindow,
-        Self::InfiniteTrace,
-        Self::Timed,
-    ];
-
-    /// The profile's definition identity.
-    pub const fn identity(self) -> &'static str {
-        match self {
-            Self::EventPositionFalseExtension => {
-                "filament.temporal.event-position.false-extension/v1"
-            }
-            Self::FixedSampleFalseExtension => "filament.temporal.fixed-sample.false-extension/v1",
-            Self::TimestampedEventFiniteWindow => {
-                "filament.temporal.timestamped-event.finite-window/v1"
-            }
-            Self::InfiniteTrace => "filament.temporal.infinite-trace/v1",
-            Self::Timed => "filament.temporal.timed/v1",
-        }
-    }
-
-    /// What one tick of an interval `[a,b]` counts under the profile
-    /// (FR-610 "What a tick counts").
-    pub const fn tick(self) -> &'static str {
-        match self {
-            Self::EventPositionFalseExtension => "one admitted event position",
-            Self::FixedSampleFalseExtension => "one sample of the configured period",
-            Self::TimestampedEventFiniteWindow => "one tick of the configured timestamp unit",
-            Self::InfiniteTrace => "one position of the trace",
-            Self::Timed => "an exact time quantity in the configured unit",
-        }
-    }
-
-    /// The profile a header identity selects, if it is admitted for the
-    /// `TemporalTrace` family (FR-110). The one place a header profile's
-    /// spelling is read for that family.
-    #[ix_trace_rs::string_edge]
-    pub fn from_identity(identity: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|profile| profile.identity() == identity)
-    }
-
-    /// Whether every operator needs a closed interval and the clause has a
-    /// finite horizon (FR-326 "Bounded profiles"); `false` for
-    /// infinite-trace and for the timed profile, which admits every
-    /// unbounded operator infinite-trace admits (FR-234).
-    pub const fn is_bounded(self) -> bool {
-        match self {
-            Self::EventPositionFalseExtension
-            | Self::FixedSampleFalseExtension
-            | Self::TimestampedEventFiniteWindow => true,
-            Self::InfiniteTrace | Self::Timed => false,
-        }
-    }
-
-    /// The profile's definition as a [`DefinitionReference`].
-    pub fn definition(self) -> DefinitionReference {
-        DefinitionReference {
-            authority: CLAUSE_PROFILE_AUTHORITY.to_owned(),
-            identity: self.identity().to_owned(),
-        }
+/// The profile's definition as a [`DefinitionReference`].
+pub fn temporal_profile_definition(profile: TemporalProfile) -> DefinitionReference {
+    DefinitionReference {
+        authority: CLAUSE_PROFILE_AUTHORITY.to_owned(),
+        identity: profile.identity().to_owned(),
     }
 }
 
@@ -323,7 +234,7 @@ pub fn resolve_profiles(
             let selected = profile.selection.identity.as_str();
             let cause = if HeaderLayer::from_identity(selected).is_some()
                 || protocol_profile(selected).is_some()
-                || TemporalProfile::from_identity(selected).is_some()
+                || crate::check::temporal_profile_from_identity(selected).is_some()
                 || AssuranceProfile::from_identity(selected).is_some()
                 || integer_division_role(selected).is_some()
             {
@@ -451,7 +362,7 @@ mod tests {
         };
         for profile in TemporalProfile::ALL {
             assert_eq!(
-                TemporalProfile::from_identity(profile.identity()),
+                crate::check::temporal_profile_from_identity(profile.identity()),
                 Some(profile)
             );
             assert_eq!(
@@ -467,7 +378,7 @@ mod tests {
             );
         }
         assert_eq!(
-            TemporalProfile::from_identity("filament.temporal.timed/v1"),
+            crate::check::temporal_profile_from_identity("filament.temporal.timed/v1"),
             Some(TemporalProfile::Timed)
         );
         for unknown in [
@@ -476,7 +387,7 @@ mod tests {
             "filament.temporal.infinite-trace/v2",
             "filament.temporal.Infinite-trace/v1",
         ] {
-            assert_eq!(TemporalProfile::from_identity(unknown), None);
+            assert_eq!(crate::check::temporal_profile_from_identity(unknown), None);
             let refused = resolve_profiles(&[selection(unknown)], &|_| None).expect_err("refuses");
             assert_eq!(refused[0].cause, ProfileCause::UnsupportedSelection);
         }

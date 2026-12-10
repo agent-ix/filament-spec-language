@@ -7,15 +7,18 @@
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::refinement::{
+    CheckedPopulationUse, CheckedRefinement, CheckedRow, PopulationValue,
+};
 use filament_checked::node::NodeKind;
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, IntegerInterval, ValueType,
 };
 use fsl_foundation::Code;
 use fsl_semantics::check::{
-    ApplicationTerm, Binding, BindingValue, BodyTerm, CheckedRefinement, CheckedRow, LeafTerm,
-    MemberTerm, PopulationUse, PopulationValue, RefinementCause,
+    ApplicationTerm, Binding, BindingValue, BodyTerm, LeafTerm, MemberTerm, RefinementCause,
 };
+use fsl_semantics::source::{admit_universes, admitted_population_type};
 use ix_trace_rs::trace;
 
 use crate::ring_queue::{all_rows, checked, key, refused, ring_is_queue, ITEMS, RING};
@@ -35,7 +38,7 @@ fn queue_row(refinement: &CheckedRefinement, field_index: usize) -> &CheckedRow 
     let [queue, _cell] = refinement.objects() else {
         panic!("the queue and the cell rows: {:?}", refinement.objects());
     };
-    &queue.fields[field_index].expression
+    queue.fields()[field_index].expression()
 }
 
 /// FR-139-AC-1 (TC-544 step 1): the `items` row checks at S3 with `n`
@@ -64,7 +67,7 @@ fn the_ring_rows_check_at_s3_with_the_universe_size_symbolic() {
         items.population_uses()
     );
     assert_eq!(
-        items.body().value_type(),
+        items.body().root().value_type(),
         &ValueType::collection(CollectionType::new(
             CollectionKind::Sequence,
             interval(0, 1),
@@ -72,17 +75,17 @@ fn the_ring_rows_check_at_s3_with_the_universe_size_symbolic() {
         ))
     );
     let busy = queue_row(refinement, 2);
-    assert_eq!(busy.body().value_type(), &ValueType::Boolean);
+    assert_eq!(busy.body().root().value_type(), &ValueType::Boolean);
     assert!(busy.population_uses().is_empty());
     let used = queue_row(refinement, 1);
-    assert_eq!(used.body().value_type(), &ValueType::Integer);
+    assert_eq!(used.body().root().value_type(), &ValueType::Integer);
 
     let [count] = used.population_uses() else {
         panic!("the count row records its bound");
     };
     assert_eq!(count.value(), &PopulationValue::Count);
     assert_eq!(count.population(), "R::slots");
-    assert_eq!(count.population_key(), &slots());
+    assert_eq!(count.key(), &slots());
     let [cells] = queue_row(refinement, 3).population_uses() else {
         panic!("the population row records its bound");
     };
@@ -99,15 +102,15 @@ fn admission_substitutes_the_universe_size_into_the_recorded_bounds() {
     let [refinement] = graph.refinements() else {
         panic!("one refinement");
     };
-    let uses: Vec<&PopulationUse> = [1, 3]
+    let uses: Vec<&CheckedPopulationUse> = [1, 3]
         .into_iter()
         .flat_map(|index| queue_row(refinement, index).population_uses())
         .collect();
     let [count, objects] = uses[..] else {
         panic!("two recorded bounds");
     };
-    assert_eq!(count.admitted_type(2), Some(interval(0, 2)));
-    let admitted = objects.admitted_type(2);
+    assert_eq!(admitted_population_type(count, 2), Some(interval(0, 2)));
+    let admitted = admitted_population_type(objects, 2);
     let Some(ValueType::Collection(set)) = &admitted else {
         panic!("a collection");
     };
@@ -118,7 +121,10 @@ fn admission_substitutes_the_universe_size_into_the_recorded_bounds() {
     );
     assert_eq!(admitted.as_ref(), Some(objects.required()));
     let universes = BTreeMap::from([(slots(), 2)]);
-    assert!(matches!(refinement.admit_universes(&universes), Ok(())));
+    assert!(matches!(
+        admit_universes(refinement, &graph.refinement_facts()[0], &universes),
+        Ok(())
+    ));
 }
 
 /// FR-139-AC-5 (TC-544 step 5): the `count` row mapped to an abstract field
@@ -139,10 +145,18 @@ fn a_universe_that_overflows_the_used_type_is_refused_at_admission() {
         panic!("one refinement");
     };
     assert!(matches!(
-        refinement.admit_universes(&BTreeMap::from([(slots(), 2)])),
+        admit_universes(
+            refinement,
+            &graph.refinement_facts()[0],
+            &BTreeMap::from([(slots(), 2)])
+        ),
         Ok(())
     ));
-    let Err(found) = refinement.admit_universes(&BTreeMap::from([(slots(), 3)])) else {
+    let Err(found) = admit_universes(
+        refinement,
+        &graph.refinement_facts()[0],
+        &BTreeMap::from([(slots(), 3)]),
+    ) else {
         panic!("a universe of three slots overflows Int[0, 2]");
     };
     let [refusal] = &found[..] else {
@@ -157,7 +171,8 @@ fn a_universe_that_overflows_the_used_type_is_refused_at_admission() {
     );
     // A subject that supplies no universe for the population admits nothing
     // about it.
-    let Err(missing) = refinement.admit_universes(&BTreeMap::new()) else {
+    let Err(missing) = admit_universes(refinement, &graph.refinement_facts()[0], &BTreeMap::new())
+    else {
         panic!("no universe for R::slots");
     };
     assert_eq!(missing.len(), 1);
@@ -351,7 +366,8 @@ fn population_calls_in_clause_bodies_follow_the_ruling() {
         .graph
         .state_clause("Total")
         .expect("clause checks")
-        .body();
+        .body()
+        .root();
     let sequences: Vec<_> = crate::relationship_navigation::descendants(body)
         .into_iter()
         .filter(|node| matches!(node.kind(), NodeKind::Seq { .. }))
@@ -427,9 +443,13 @@ fn a_row_bound_depending_on_population_size_checks() {
         panic!("the row retains its population-dependent count bound");
     };
     assert_eq!(count.value(), &PopulationValue::Count);
-    assert_eq!(count.admitted_type(2), Some(interval(0, 2)));
+    assert_eq!(admitted_population_type(count, 2), Some(interval(0, 2)));
     assert!(matches!(
-        refinement.admit_universes(&BTreeMap::from([(slots(), 2)])),
+        admit_universes(
+            refinement,
+            &graph.refinement_facts()[0],
+            &BTreeMap::from([(slots(), 2)])
+        ),
         Ok(())
     ));
 }
@@ -478,15 +498,22 @@ fn a_universe_below_the_used_maximum_is_admitted() {
     for size in [0, 1, 2] {
         assert!(
             matches!(
-                refinement.admit_universes(&BTreeMap::from([(slots(), size)])),
+                admit_universes(
+                    refinement,
+                    &graph.refinement_facts()[0],
+                    &BTreeMap::from([(slots(), size)])
+                ),
                 Ok(())
             ),
             "{size} slots"
         );
     }
-    assert!(refinement
-        .admit_universes(&BTreeMap::from([(slots(), 3)]))
-        .is_err());
+    assert!(admit_universes(
+        refinement,
+        &graph.refinement_facts()[0],
+        &BTreeMap::from([(slots(), 3)])
+    )
+    .is_err());
 }
 
 /// FR-139 (`sum`): a `sum` types as an integer, records its size-dependent
@@ -500,7 +527,7 @@ fn a_sum_records_its_bound_and_is_checked_at_admission() {
         panic!("one refinement");
     };
     let total = queue_row(refinement, 7);
-    assert_eq!(total.body().value_type(), &ValueType::Integer);
+    assert_eq!(total.body().root().value_type(), &ValueType::Integer);
     let [used] = total.population_uses() else {
         panic!("the sum row records its bound");
     };
@@ -512,8 +539,12 @@ fn a_sum_records_its_bound_and_is_checked_at_admission() {
         summand,
         &IntegerInterval::new(0_i64.into(), 1_i64.into()).expect("an interval")
     );
-    assert_eq!(used.admitted_type(2), Some(interval(0, 2)));
-    let Err(found) = refinement.admit_universes(&BTreeMap::from([(slots(), 3)])) else {
+    assert_eq!(admitted_population_type(used, 2), Some(interval(0, 2)));
+    let Err(found) = admit_universes(
+        refinement,
+        &graph.refinement_facts()[0],
+        &BTreeMap::from([(slots(), 3)]),
+    ) else {
         panic!("three slots overflow Int[0, 2]");
     };
     assert!(found.iter().any(|refusal| matches!(& refusal.cause, RefinementCause::PopulationBound { row, size: 3, .. } if row == "Q::Queue.total"

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Genuine joint-state evaluation of a package atom through the shared machine.
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use super::*;
 use fsl_eval::hyper::HyperSlot;
-use fsl_semantics::check::CheckedHyperClause;
+
 
 const ASYMMETRIC: &str = "hyper Equal using t0 over behaviours (c: M::Counter) \
     forall trace a of M forall trace b of M \
@@ -52,14 +53,12 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
     let source_package = handoff.compiled.checked();
     let source = &source_package.graph().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.assembled_occurrence().expect("claim occurrence"))
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("the package form");
-    let rebuilt =
-        CheckedHyperClause::of_package_form(form, bare.world().expect("world").types(), 1_000_000)
+    let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(form, bare.world().expect("world").types(), 1_000_000)
             .expect("the package clause");
-    let rebuilt = rebuilt.evaluator_view();
     assert!(rebuilt.condition(atom(&rebuilt)).is_none());
-    let source = source.evaluator_view();
+    let source = source;
     std::fs::write(ws.path("program.fsl"), b"not a native unit").expect("overwrite source");
     std::fs::remove_dir_all(ws.path(HANDOFF).join("sources")).expect("remove retained sources");
     for (left, right, expected) in [(0, 3, false), (3, 0, true), (0, 2, true), (3, 3, false)] {
@@ -163,13 +162,11 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
     let source_package = handoff.compiled.checked();
     let source = &source_package.graph().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.assembled_occurrence().expect("claim occurrence"))
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("package form");
-    let rebuilt =
-        CheckedHyperClause::of_package_form(form, bare.world().expect("world").types(), 1_000_000)
+    let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(form, bare.world().expect("world").types(), 1_000_000)
             .expect("the package clause");
-    let source = source.evaluator_view();
-    let rebuilt = rebuilt.evaluator_view();
+    let source = source;
     let present = objects(&handoff, 0);
     let absent = ObjectEnvironment::default();
     let reference = counter(&present);
@@ -248,13 +245,11 @@ fn package_hyper_atom_refuses_wrong_binding_shapes_without_charges() {
         .expect("the handoff supply joins");
     let source = &handoff.compiled.checked().graph().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.assembled_occurrence().expect("claim occurrence"))
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("package form");
-    let rebuilt =
-        CheckedHyperClause::of_package_form(form, bare.world().expect("world").types(), 1_000_000)
+    let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(form, bare.world().expect("world").types(), 1_000_000)
             .expect("the package clause");
-    let claim = rebuilt.assembled_occurrence().expect("claim occurrence");
-    let rebuilt = rebuilt.evaluator_view();
+    let claim = rebuilt.occurrence().expect("claim occurrence");
     let environment = objects(&handoff, 0);
     for (bindings, components) in [
         (vec![], vec![&environment, &environment]),
@@ -329,17 +324,16 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                 .expect("the supply joins");
             let clause = &package.graph().hyper_clauses()[0];
             let form = bare
-                .hyper_clause_form(clause.assembled_occurrence().expect("claim occurrence"))
+                .hyper_clause_form(clause.occurrence().expect("claim occurrence"))
                 .expect("Linked package form");
-            let rebuilt = CheckedHyperClause::of_package_form(
+            let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
                 form,
                 bare.world().expect("world").types(),
                 1_000_000,
             )
             .expect("the package clause");
-            let rebuilt = rebuilt.evaluator_view();
             assert!(rebuilt.condition(atom(&rebuilt)).is_none());
-            let source_clause = clause.evaluator_view();
+            let source_clause = clause;
             let observed = |parent: bool, version: i64| {
                 let selected = DocumentRef {
                     authority: "test".to_owned(),

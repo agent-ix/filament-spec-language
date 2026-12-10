@@ -22,6 +22,7 @@ use crate::result::{DisagreementCause, ReplayResult, WitnessSettlement};
 use crate::scalar::ScalarAgreement;
 use crate::statistical::{Decision, StatisticalVerdict};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::hyper::HyperUnsupported;
 use filament_contract_model::Std001Code;
 use filament_exact::{CancelCause, Integer, NodeKey, ObjectReference, Rational};
 use filament_semantic_value::catalog::{CatalogCode, Category};
@@ -30,7 +31,6 @@ use fsl_eval::simulation::{Permutation, SymmetryClass};
 use fsl_eval::temporal::TemporalOutcome;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{BackendId, ReductionKind, RequestIndex};
-use fsl_semantics::check::HyperUnsupported;
 use fsl_semantics::family::UnsupportedItem;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
@@ -4599,7 +4599,7 @@ mod tests {
         let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
             code: "semantic_incomplete".to_owned(),
             cause: "missing-value".to_owned(),
-            fields: IncompleteFields::Unavailable,
+            fields: IncompleteFields::Projected(None),
             occurrence_index: Some(9),
             value_path: None,
             source: None,
@@ -4712,7 +4712,7 @@ mod tests {
         );
         assert!(terminal.value().measured_bytes() > 0);
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 256,
+            work_units: 768, // cumulative over the three encodings below
             output_bytes: 65_536,
         });
         let wire = crate::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner).unwrap();
@@ -5358,7 +5358,7 @@ mod tests {
     /// A completed verdict with no test and no witness.
     fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict {
         use crate::statistical::{
-            Confidence, Coverage, StatisticalBasis, StatisticalMethod, StatisticalProvenance,
+            StatisticalConfidence, Coverage, StatisticalBasis, StatisticalMethod, StatisticalProvenance,
         };
         use filament_exact::{Integer, Rational};
         use filament_semantic_value::selection::DefinitionRef;
@@ -5378,7 +5378,7 @@ mod tests {
             basis: StatisticalBasis {
                 method: StatisticalMethod::Okamoto,
                 delay_grid_bits: None,
-                confidence: Confidence::new(half.clone(), half.clone(), half.clone()).unwrap(),
+                confidence: StatisticalConfidence::new(half.clone(), half.clone(), half.clone()).unwrap(),
                 samples: 0,
                 draws: 0,
                 tests: 0,
@@ -7604,7 +7604,7 @@ mod diagnostic_transport_tests {
             None,
             vec![crate::OutcomeItem::from_terminal(&mut record)],
         );
-        let bytes = document.to_bytes().unwrap();
+        let bytes = document.with_empty_lifecycle_members().to_bytes().unwrap();
         let grant = grant();
         let facts = [crate::DiagnosticItemContext {
             request_index: RequestIndex::new(0),

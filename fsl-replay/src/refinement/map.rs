@@ -1089,7 +1089,7 @@ fn lift_type(
 
 #[cfg(test)]
 mod tests {
-    use fsl_semantics::check::PopulationRow;
+    use filament_checked::model::refinement::CheckedPopulationRow;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -1205,28 +1205,28 @@ mod tests {
     #[trace("TC-545", "FR-140-AC-15")]
     #[test]
     fn population_rows_sort_by_abstract_node_key_digest() {
-        let later_digest = PopulationRow {
-            abstract_population: DeclarationKey {
+        let later_digest = filament_checked::construct::checked_refinement_population(
+            DeclarationKey {
                 package: "p".to_owned(),
                 node: "a".to_owned(),
             },
-            order_key: crate::fixture_node(0xff),
-            concrete_population: DeclarationKey {
+            crate::fixture_node(0xff),
+            DeclarationKey {
                 package: "c".to_owned(),
                 node: "first".to_owned(),
             },
-        };
-        let earlier_digest = PopulationRow {
-            abstract_population: DeclarationKey {
+        );
+        let earlier_digest = filament_checked::construct::checked_refinement_population(
+            DeclarationKey {
                 package: "p".to_owned(),
                 node: "z".to_owned(),
             },
-            order_key: crate::fixture_node(0x01),
-            concrete_population: DeclarationKey {
+            crate::fixture_node(0x01),
+            DeclarationKey {
                 package: "c".to_owned(),
                 node: "second".to_owned(),
             },
-        };
+        );
         let ordered = ordered_populations(vec![&later_digest, &earlier_digest]);
         assert_eq!(ordered[0].abstract_population().node, "z");
         assert_eq!(ordered[1].abstract_population().node, "a");

@@ -6,20 +6,20 @@ use core::fmt;
 use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
 use ix_trace_rs::implements;
 
-use super::{CheckedPredicate, ClaimClockPart};
+use super::{ClockPartDraft, PredicateDraft};
 
 enum Shown<'a> {
-    Predicate(&'a CheckedPredicate),
-    Part(&'a ClaimClockPart),
-    Data(Option<&'a CheckedPredicate>),
-    Clock(Option<&'a [ClaimClockPart]>),
+    Predicate(&'a PredicateDraft),
+    Part(&'a ClockPartDraft),
+    Data(Option<&'a PredicateDraft>),
+    Clock(Option<&'a [ClockPartDraft]>),
 }
 
 #[implements("FR-356-AC-14")]
 fn show(f: &mut fmt::Formatter<'_>, root: Shown<'_>) -> fmt::Result {
     debug_tree(f, root, |node| match node {
         Shown::Predicate(predicate) => DebugNode::record(
-            "CheckedPredicate",
+            "PredicateDraft",
             [
                 ("body", DebugField::Value(&predicate.body)),
                 ("slots", DebugField::Value(&predicate.slots)),
@@ -32,7 +32,7 @@ fn show(f: &mut fmt::Formatter<'_>, root: Shown<'_>) -> fmt::Result {
             ],
         ),
         Shown::Part(part) => DebugNode::record(
-            "ClaimClockPart",
+            "ClockPartDraft",
             [
                 ("data", DebugField::Node(Shown::Data(part.data.as_deref()))),
                 ("clocks", DebugField::Value(&part.clocks)),
@@ -49,14 +49,14 @@ fn show(f: &mut fmt::Formatter<'_>, root: Shown<'_>) -> fmt::Result {
     })
 }
 
-impl fmt::Debug for CheckedPredicate {
+impl fmt::Debug for PredicateDraft {
     #[implements("FR-356-AC-14")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         show(f, Shown::Predicate(self))
     }
 }
 
-impl fmt::Debug for ClaimClockPart {
+impl fmt::Debug for ClockPartDraft {
     #[implements("FR-356-AC-14")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         show(f, Shown::Part(self))
@@ -84,10 +84,13 @@ mod tests {
     #[allow(dead_code, reason = "independent old-derived formatting oracle")]
     struct PriorPart<'a> {
         data: Option<Box<PriorPredicate<'a>>>,
-        clocks: &'a Vec<crate::check::timed_model::ClockConstraint>,
+        clocks: &'a Vec<(
+            filament_checked::model::timed::CheckedClockConstraint,
+            crate::check::TimedSite,
+        )>,
     }
 
-    fn prior(predicate: &CheckedPredicate) -> PriorPredicate<'_> {
+    fn prior(predicate: &PredicateDraft) -> PriorPredicate<'_> {
         PriorPredicate {
             body: &predicate.body,
             slots: predicate.slots,
@@ -100,7 +103,7 @@ mod tests {
         }
     }
 
-    fn prior_part(part: &ClaimClockPart) -> PriorPart<'_> {
+    fn prior_part(part: &ClockPartDraft) -> PriorPart<'_> {
         PriorPart {
             data: part.data.as_deref().map(|data| Box::new(prior(data))),
             clocks: &part.clocks,
@@ -119,8 +122,8 @@ mod tests {
             assert_eq!(
                 actual,
                 expected
-                    .replace("PriorPredicate {", "CheckedPredicate {")
-                    .replace("PriorPart {", "ClaimClockPart {")
+                    .replace("PriorPredicate {", "PredicateDraft {")
+                    .replace("PriorPart {", "ClockPartDraft {")
             );
         }
     }
@@ -134,7 +137,7 @@ mod tests {
             0,
         )
         .expect("valid semantic predicate identity");
-        let package = CheckedPredicate::of_package(
+        let package = PredicateDraft::of_package(
             filament_semantic_value::provenance::OccurrenceKey::new(
                 key.clone(),
                 filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
@@ -143,10 +146,10 @@ mod tests {
             17,
         );
         compare(&package, &prior(&package));
-        let mut predicate = CheckedPredicate::clocked(17, vec![]);
+        let mut predicate = PredicateDraft::clocked(17, vec![]);
         for depth in 0..6 {
             predicate =
-                CheckedPredicate::clocked(depth, vec![(None, vec![]), (Some(predicate), vec![])]);
+                PredicateDraft::clocked(depth, vec![(None, vec![]), (Some(predicate), vec![])]);
             predicate.slot_names = vec!["over".into(), "slot".into()];
             predicate.normal_form = Some(vec![0, 17, 255]);
             compare(&predicate, &prior(&predicate));
@@ -163,8 +166,8 @@ mod tests {
 
     impl Write for Count {
         fn write_str(&mut self, text: &str) -> fmt::Result {
-            self.predicates += text.matches("CheckedPredicate").count();
-            self.parts += text.matches("ClaimClockPart").count();
+            self.predicates += text.matches("PredicateDraft").count();
+            self.parts += text.matches("ClockPartDraft").count();
             Ok(())
         }
     }
@@ -174,14 +177,14 @@ mod tests {
     fn actual_clocked_owners_format_and_drop_on_a_small_stack() {
         crate::small_stack::on_small_stack(|| {
             const DEPTH: usize = 100_000;
-            let mut predicate = CheckedPredicate::clocked(0, vec![]);
+            let mut predicate = PredicateDraft::clocked(0, vec![]);
             for level in 0..DEPTH {
                 let parts = if level % 2 == 0 {
                     vec![(None, vec![]), (Some(predicate), vec![])]
                 } else {
                     vec![(Some(predicate), vec![]), (None, vec![])]
                 };
-                predicate = CheckedPredicate::clocked(level, parts);
+                predicate = PredicateDraft::clocked(level, parts);
             }
             let mut count = Count {
                 predicates: 0,

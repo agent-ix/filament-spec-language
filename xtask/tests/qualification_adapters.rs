@@ -1389,12 +1389,12 @@ fn compiler_vectors_admit_the_actual_model_documents() {
         "language",
         "compile",
         source,
-        json!({"disposition":"value","value":serde_json::from_slice::<Value>(expected.bytes()).unwrap()}),
+        json!({"disposition":"value","value":serde_json::from_slice::<Value>(expected.package().bytes()).unwrap()}),
     );
     fixture.file("model", "inputs/model.json", model);
     let admitted = fixture.execute(&[]);
     assert_eq!(admitted.outcome.code, 0, "{}", admitted.outcome.stdout);
-    assert_eq!(admitted.outputs["V1-TOOL-004-operation"], expected.bytes());
+    assert_eq!(admitted.outputs["V1-TOOL-004-operation"], expected.package().bytes());
     fixture.value["vectors"][0]["input"]["files"]
         .as_array_mut()
         .unwrap()
@@ -1630,12 +1630,12 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
     let function = graph.callable("negative").expect("the declared function");
     let parameter = graph
         .semantic_graph()
-        .node(function.identity.clone())
+        .node(function.identity().clone())
         .and_then(|node| node.function_parameters())
         .expect("the checked function parameters")[0]
         .clone();
     let declaration = fsl_replay::OccurrenceKey::new(
-        function.identity,
+        function.identity().clone(),
         fsl_replay::Origin::new(fsl_replay::Role::new("declaration"), 0),
     );
     let source_invocation = filament_semantic_value::value_path::InvocationDocumentRef {
@@ -2459,7 +2459,7 @@ fn compiler_limits_preserve_the_stage_setting_and_refusal_partition() {
         "language",
         "compile",
         COUNTER,
-        json!({"disposition":"value","value":serde_json::from_slice::<Value>(compiled.bytes()).unwrap()}),
+        json!({"disposition":"value","value":serde_json::from_slice::<Value>(compiled.package().bytes()).unwrap()}),
     );
     let limited = report(&fixture.execute(&["--limit", "s3.nodes=0"]));
     assert_eq!(
@@ -2473,7 +2473,7 @@ fn compiler_limits_preserve_the_stage_setting_and_refusal_partition() {
         "the typed stage setting survives: {actual}"
     );
     assert_eq!(fixture.execute(&[]).outcome.code, 0);
-    let exact = compiled.bytes().len();
+    let exact = compiled.package().bytes().len();
     assert_eq!(
         fixture
             .execute(&["--limit", &format!("emit.output_bytes={exact}")])

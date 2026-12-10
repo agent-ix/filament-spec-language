@@ -46,6 +46,8 @@ use crate::temporal::{
     UndefinedEvaluation,
 };
 use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::TimedPropertyForm;
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId, UnaryTemporal,
 };
@@ -53,7 +55,6 @@ use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TimedInterval;
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
-use fsl_semantics::source::{TemporalClauseNode, TimedPropertyForm};
 use ix_trace_rs::implements;
 
 /// Why a clause has no TT-2 window automaton.
@@ -588,7 +589,7 @@ impl WindowClaim {
 /// refuses it, [`WindowRefusal::Broken`] for a broken invariant.
 #[doc(hidden)]
 pub fn bounded_window_verdict(
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     stamps: &[Rational],
     atoms: &mut dyn FnMut(FormulaNodeId, usize) -> AtomReading,
 ) -> Result<TemporalOutcome, WindowRefusal> {
@@ -598,7 +599,7 @@ pub fn bounded_window_verdict(
     ) {
         return Err(WindowRefusal::UnsupportedForm);
     }
-    let clause = node.clause().evaluator_view();
+    let clause = node.clause();
     bounded_formula_verdict(clause.formula(), stamps, atoms)
 }
 

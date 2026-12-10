@@ -10,10 +10,8 @@ use super::source::Source;
 use filament_checked::node::{Arithmetic, NodeKind};
 use filament_exact::{ArithmeticOperator, Cancel, Value, ValueType};
 use fsl_replay::{ExpansionGap, ExpressionSite, TermLocus, UnsupportedConstruct};
-use fsl_semantics::check::{
-    ArithmeticOp, CheckedFunctionRef, CheckedHybridModel, CheckedNode, HybridTerm, ModeIndex,
-    VariableIndex,
-};
+use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex};
+use filament_checked::CheckedNode;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use std::time::Instant;
@@ -311,13 +309,13 @@ impl<'g> Classifier<'g> {
                         .ok_or(ExpansionGap::UnreachableFunction(function))?;
                     let signature = self
                         .graph
-                        .callable(state.name)
+                        .callable(state.name())
                         .ok_or(ExpansionGap::UnreachableFunction(function))?;
-                    if signature.parameters.len() != arguments.len() {
+                    if signature.parameters().len() != arguments.len() {
                         return Err(ExpansionGap::UnreachableFunction(function).into());
                     }
                     if !matches!(
-                        signature.result,
+                        signature.result(),
                         ValueType::Boolean
                             | ValueType::Integer
                             | ValueType::Float(_)
@@ -327,7 +325,7 @@ impl<'g> Classifier<'g> {
                     ) {
                         return Err(ExpansionGap::UnsupportedBodyForm {
                             function,
-                            node: state.body.id().index(),
+                            node: state.body().id().index(),
                         }
                         .into());
                     }
@@ -338,17 +336,17 @@ impl<'g> Classifier<'g> {
                         })));
                         continue;
                     }
-                    let mut slots = vec![None; state.slots.max(arguments.len())];
+                    let mut slots = vec![None; state.slots().max(arguments.len())];
                     for (slot, argument) in slots.iter_mut().zip(arguments) {
                         *slot = Some(argument);
                     }
                     let frame = frames.len();
                     frames.push(slots);
-                    locus.body.push((function, state.body.id().index()));
+                    locus.body.push((function, state.body().id().index()));
                     pending.push(Task::EndFrame);
                     pending.push(Task::Node {
                         function,
-                        node: state.body,
+                        node: state.body(),
                         frame,
                         locus,
                     });

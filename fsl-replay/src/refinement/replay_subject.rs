@@ -92,7 +92,7 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
         refinement: request.subject.refinement.clone(),
     })?;
     let refinement: &dyn RefinementRead = match &declared {
-        Declared::Source(_, refinement) => *refinement,
+        Declared::Source(_, refinement) => &*refinement,
         Declared::Package(_, refinement) => refinement,
     };
     let abstract_world: &dyn RefinementWorld = match &declared {

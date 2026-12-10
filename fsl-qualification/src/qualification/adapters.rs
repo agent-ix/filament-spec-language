@@ -899,12 +899,13 @@ fn run(
         fsl_semantics::model::population::AdmissionMeter::new(limits.admission);
     if let Some(signature) = signature {
         for (index, value) in values.iter().enumerate() {
-            let (parameter, parameter_type) = signature.parameters.get(index).ok_or_else(|| {
-                Failure::decode(
-                    format!("/arguments/{index}"),
-                    "argument has no declared parameter",
-                )
-            })?;
+            let (parameter, parameter_type) =
+                signature.parameters().get(index).ok_or_else(|| {
+                    Failure::decode(
+                        format!("/arguments/{index}"),
+                        "argument has no declared parameter",
+                    )
+                })?;
             if let filament_exact::ValueType::Population(maximum) = parameter_type {
                 use fsl_semantics::model::population::{admit_binding, AdmissionOutcome};
                 let pointer = format!("/arguments/{index}");

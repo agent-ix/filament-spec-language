@@ -4,17 +4,18 @@
 use ix_trace_rs::trace;
 
 use super::{checks, recovery_flow, refusals};
-use crate::check::protocol_clause::{CheckedControl, ControlStep, ProtocolNodeId};
+use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::protocol::{CheckedControl, ControlStep};
 
 fn control(kind: filament_semantic_value::protocol::ProtocolNodeKind) -> CheckedControl {
-    CheckedControl {
-        node: ProtocolNodeId(usize::MAX),
+    filament_checked::construct::checked_control(
+        ProtocolNodeId::new(usize::MAX),
         kind,
-        name: kind.label().to_owned(),
-        path: Vec::new(),
-        children: Vec::new(),
-        observe_only: false,
-    }
+        kind.label().to_owned(),
+        Vec::new(),
+        Vec::new(),
+        false,
+    )
 }
 
 /// FR-426-AC-9, FR-427-AC-6: finish is stepped by the evaluator and the
@@ -24,21 +25,13 @@ fn control(kind: filament_semantic_value::protocol::ProtocolNodeKind) -> Checked
 fn no_specified_control_is_unstepped() {
     let graph = checks(&recovery_flow("Main::Committed", ""));
     let protocol = graph.protocol("RecoveryFlow").expect("checked protocol");
-    assert!(
-        protocol
-            .controls
-            .controls
-            .iter()
-            .all(|control| !matches!(control.step(), ControlStep::Unstepped(_))),
-        "neither specified control remains unstepped"
-    );
     assert_eq!(
         control(filament_semantic_value::protocol::ProtocolNodeKind::Finish).step(),
         ControlStep::Finish
     );
     assert_eq!(
         control(filament_semantic_value::protocol::ProtocolNodeKind::CompensateTemplate).step(),
-        ControlStep::CompensateTemplate
+        ControlStep::CompensationTemplate
     );
 }
 

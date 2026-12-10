@@ -25,9 +25,9 @@ use crate::check::node_key::{
 };
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::model::domain_package::{DomainPackageRecord, NativeValueType, ValueTypeRef};
-use crate::model::operation::OperationDeclaration;
 use crate::value::member::Member;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::OperationDeclaration;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::temporal::StateClauseKind;
 

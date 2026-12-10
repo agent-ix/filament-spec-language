@@ -13,6 +13,7 @@
 //! it, so this module restates no wire string but the two fairness kinds
 //! `fsl-route` reads by their literal spelling.
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::ReductionKind;
@@ -20,7 +21,7 @@ use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, FairnessKindsMember, FairnessLabel,
     ManifestMembers, Mode, ProviderOrigin, RegistrationRefusal,
 };
-use fsl_semantics::check::Capability;
+use fsl_semantics::check::capability_wire;
 
 /// EN-1's backend identity, the identity its terminal records name.
 pub const BACKEND_ID: &str = fsl_route::tie::EN1;
@@ -33,21 +34,21 @@ pub const DEFAULT_MAX_CASES: std::num::NonZeroU64 =
 /// `temporal-satisfaction` and for an invariant's `operation-contract`.
 pub const ADVERTISED: [(Option<&str>, Option<&str>); 4] = [
     (
-        Some(Capability::TemporalSatisfaction.to_wire()),
+        Some(capability_wire(Capability::TemporalSatisfaction)),
         Some(Mode::Bounded.to_wire()),
     ),
     (
-        Some(Capability::TemporalSatisfaction.to_wire()),
+        Some(capability_wire(Capability::TemporalSatisfaction)),
         Some(Mode::Unbounded.to_wire()),
     ),
     // FR-489, FR-625: an `invariant` state clause over a model subject, in
     // the modes `temporal-satisfaction` has.
     (
-        Some(Capability::OperationContract.to_wire()),
+        Some(capability_wire(Capability::OperationContract)),
         Some(Mode::Bounded.to_wire()),
     ),
     (
-        Some(Capability::OperationContract.to_wire()),
+        Some(capability_wire(Capability::OperationContract)),
         Some(Mode::Unbounded.to_wire()),
     ),
 ];

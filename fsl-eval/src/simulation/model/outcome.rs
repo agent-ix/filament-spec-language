@@ -10,7 +10,8 @@
 //! [`claim_start`] places its causes among a timed item's, in FR-125
 //! "Instancing" order.
 
-use fsl_semantics::source::{CheckedTemporalClause, TimedPropertyForm};
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::TimedPropertyForm;
 use ix_trace_rs::implements;
 
 use crate::automaton::invariant_atom;
@@ -23,7 +24,7 @@ use super::{ClaimInstances, NoClaimInstances, NotSimulated};
 /// decides it.
 #[implements("FSpec-FR-416-AC-10")]
 pub fn states_non_zeno(clause: &CheckedTemporalClause) -> bool {
-    invariant_atom(&clause.evaluator_view()).is_none()
+    invariant_atom(&clause).is_none()
         && !matches!(
             clause.timed_form(),
             Some(TimedPropertyForm::TimedInvariant | TimedPropertyForm::BoundedWindow { .. })

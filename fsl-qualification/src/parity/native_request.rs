@@ -264,13 +264,15 @@ pub(super) fn build(
             return Err(UnbuildableCause::UndecodableArgument(index));
         }
     }
-    if arguments.len() > signature.parameters.len() {
-        return Err(UnbuildableCause::ExtraArgument(signature.parameters.len()));
+    if arguments.len() > signature.parameters().len() {
+        return Err(UnbuildableCause::ExtraArgument(
+            signature.parameters().len(),
+        ));
     }
     let schemas = schemas.ok_or(UnbuildableCause::Fault)?;
     let mut mapped = Vec::new();
     for (index, (name, _)) in signature
-        .parameters
+        .parameters()
         .iter()
         .take(arguments.len())
         .enumerate()

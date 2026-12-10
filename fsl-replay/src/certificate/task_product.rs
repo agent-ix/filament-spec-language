@@ -132,48 +132,6 @@ impl TaskQueueBound {
             })
             .collect()
     }
-
-    /// Builds rows from the source checker record for source-facing checks
-    /// that need authored task-set selection.
-    pub fn from_checked_task_set(task_set: &fsl_semantics::check::TaskSet) -> Option<Vec<Self>> {
-        task_set
-            .tasks
-            .iter()
-            .map(|task| {
-                let (arrival, interarrival) = match &task.arrival {
-                    fsl_semantics::check::Arrival::Periodic { period } => {
-                        (TaskArrivalKind::Periodic, period.clone())
-                    }
-                    fsl_semantics::check::Arrival::Sporadic { min_interarrival } => {
-                        (TaskArrivalKind::Sporadic, min_interarrival.clone())
-                    }
-                };
-                let work_upper = match (&task.wcet, task.criticality) {
-                    (
-                        fsl_semantics::check::Wcet::Single(wcet),
-                        fsl_semantics::check::Criticality::Lo,
-                    ) => wcet.clone(),
-                    (
-                        fsl_semantics::check::Wcet::Dual { hi, .. },
-                        fsl_semantics::check::Criticality::Hi,
-                    ) => hi.clone(),
-                    _ => return None,
-                };
-                let max_jobs = Self::candidate_max_jobs(&interarrival, &task.deadline)?;
-                Some(Self {
-                    task_set: task_set.name.clone(),
-                    task: task.name.clone(),
-                    arrival,
-                    interarrival,
-                    relative_deadline: task.deadline.clone(),
-                    max_jitter: task.jitter.clone(),
-                    work_lower: task.bcet.clone(),
-                    work_upper,
-                    max_jobs,
-                })
-            })
-            .collect()
-    }
 }
 
 /// One scheduler-clock ceiling in FR-418's certificate.
@@ -325,9 +283,12 @@ impl TaskProductCertificate {
     /// set. This is only the checked-input part of FR-418; a reader must also
     /// recompute task-product successors, clocks and closure evidence.
     #[ix_trace_rs::string_edge]
-    pub fn matches_checked_task_set(&self, task_set: &fsl_semantics::check::TaskSet) -> bool {
+    pub fn matches_checked_task_set(
+        &self,
+        task_set: &filament_checked::model::task::CheckedTaskSet,
+    ) -> bool {
         self.abstraction == Self::ABSTRACTION
-            && TaskQueueBound::from_checked_task_set(task_set)
+            && TaskQueueBound::from_evaluator_task_set(task_set)
                 .is_some_and(|rows| rows == self.queue_bounds)
     }
 

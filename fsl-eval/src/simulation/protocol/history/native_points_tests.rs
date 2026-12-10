@@ -37,7 +37,7 @@ fn actual_native_first_read_precedes_later_ready_slot_denial_and_cancellation() 
                 .graph()
                 .protocol("Frames")
                 .expect("original checked protocol");
-            let body = &protocol.obligations.captures[2].initializer;
+            let body = &protocol.obligations().captures()[2].initializer();
             let points =
                 prepare_source_points(source.graph(), &[body], &owner, &mut producers, SESSION)
                     .unwrap_or_else(|_| panic!("actual original prefrontier point preparation"));
@@ -152,7 +152,7 @@ fn actual_native_first_read_precedes_later_ready_slot_denial_and_cancellation() 
 
 fn evaluate_actual_points(
     evaluator: &dyn ModelEvaluator,
-    body: &fsl_semantics::CheckedBody,
+    body: &filament_checked::CheckedBody,
     frame: ProtocolFrame<fsl_semantics::model::object_environment::ReferenceOrigins>,
     current: &ObjectEnvironment,
     invocation: (filament_eval::SessionLimits, IdentityLimits),
@@ -197,8 +197,8 @@ fn native_source_point_port_accepts_original_and_rejects_equal_foreign_authoriti
                 .graph()
                 .protocol("Frames")
                 .expect("equal independently checked protocol");
-            let body = &original_protocol.obligations.captures[1].initializer;
-            let foreign_body = &foreign_protocol.obligations.captures[1].initializer;
+            let body = &original_protocol.obligations().captures()[1].initializer();
+            let foreign_body = &foreign_protocol.obligations().captures()[1].initializer();
             assert_eq!(body.root().location(), foreign_body.root().location());
             let points =
                 prepare_source_points(source.graph(), &[body], &owner, &mut producers, SESSION)
@@ -287,10 +287,10 @@ fn native_source_point_refill_keeps_original_lazy_read_location_and_cause() {
         let mut producers = Producers::new(&owner);
         let protocol = source.graph().protocol("Frames").expect("actual protocol");
         let bodies: Vec<_> = protocol
-            .obligations
-            .captures
+            .obligations()
+            .captures()
             .iter()
-            .map(|capture| &capture.initializer)
+            .map(|capture| capture.initializer())
             .collect();
         let points =
             prepare_source_points(source.graph(), &bodies, &owner, &mut producers, SESSION)
@@ -310,7 +310,7 @@ fn native_source_point_refill_keeps_original_lazy_read_location_and_cause() {
             identity: IdentityLimits::default(),
             owner: &owner,
         };
-        let first = &protocol.obligations.captures[0].initializer;
+        let first = &protocol.obligations().captures()[0].initializer();
         let DiagnosticEvaluation::Completed { value, origins } = native
             .evaluate_with_points(first, &[Binding::Produced(over)], &mut producers, &points)
             .expect("actual saved reference")
@@ -325,7 +325,7 @@ fn native_source_point_refill_keeps_original_lazy_read_location_and_cause() {
                 &[Binding::Produced(over)],
             )
             .expect("same real retained capture");
-        let body = &protocol.obligations.captures[2].initializer;
+        let body = &protocol.obligations().captures()[2].initializer();
         for (missing, expected) in [
             (
                 Binding::Unvisited,
@@ -380,9 +380,9 @@ fn native_source_point_preparation_and_vm_share_exact_retained_and_work_bounds()
             .graph()
             .protocol("Frames")
             .expect("original protocol")
-            .obligations
-            .captures[1]
-            .initializer;
+            .obligations()
+            .captures()[1]
+            .initializer();
         let run = |retained, work| {
             let request = Cancel::new();
             let owner = DiagnosticBudget::new(
@@ -479,7 +479,7 @@ fn native_source_point_preparation_and_vm_share_exact_retained_and_work_bounds()
 fn native_local_reference_and_origin_copies_use_the_request_retainer_before_clone() {
     with_fixture(|source, value, origins| {
         let protocol = source.graph().protocol("Frames").expect("actual protocol");
-        let body = &protocol.obligations.captures[0].initializer;
+        let body = &protocol.obligations().captures()[0].initializer();
         let original_population = origins.population().expect("actual selected origin");
         let run = |retained, work| {
             // Actual admitted input ownership precedes each independent request.
@@ -603,10 +603,10 @@ fn native_clause_point_moves_across_later_true_and_is_discarded_after_native_fal
         let mut producers = Producers::new(&owner);
         let protocol = source.graph().protocol("Frames").expect("actual protocol");
         let bodies: Vec<_> = protocol
-            .obligations
-            .captures
+            .obligations()
+            .captures()
             .iter()
-            .map(|entry| &entry.initializer)
+            .map(|entry| entry.initializer())
             .collect();
         let points =
             prepare_source_points(source.graph(), &bodies, &owner, &mut producers, SESSION)

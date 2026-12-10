@@ -210,7 +210,7 @@ fn event(fixture: &Fixture, id: &str, at: &str, label: &str) -> Value {
 
 fn event_type(fixture: &Fixture) -> ValueType {
     let callable = fixture.package.graph().callable("ft").expect("ft");
-    callable.parameters[0].1.clone()
+    callable.parameters()[0].1.clone()
 }
 
 /// TC-1028 F1 to F6: field reads, call results and `let` bindings compare by

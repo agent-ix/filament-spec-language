@@ -44,6 +44,7 @@
 //! this ticket. The denial is pointed at the one seam the review actually
 //! flagged.
 
+use filament_checked::model::timed::ClockPlaceStep;
 use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, ConnectiveOrigin, NodeKind, OrderedKind, RecordField,
     RecordSlot, Visit,
@@ -66,7 +67,7 @@ mod native_literal;
 mod typing;
 use typing::{is_option_some_constructor, TypedOperand};
 
-use super::ir::{BodyBuilder, DispatchTable, EqualityProducerData, Node, NodeId, Slot};
+use super::ir::EqualityProducerData;
 use super::lowering::AdmittedModel;
 use super::model_spelling::{ModelSpellings, Spelled};
 use super::navigation::Relationships;
@@ -74,11 +75,16 @@ use super::refusal::{
     CheckCause, CheckingLimitKind, CheckingStage, IdentityForm, IdentityNode, IdentityObserving,
     KeyFault, Obligation, ReservedSlotName, SemanticCheckRefusal, SlotTag, StageLimitCause,
 };
-use crate::model::operation::OperationTable;
+use super::source_facts::{BodyBuilder, NodeDraft};
 use crate::model::state::{CompositeBounds, MemberBound};
 use crate::value::definition::{admit_ieee_profile, AdmittedIeeeProfile, DefinitionRole};
 use crate::value::enumeration::{mint_variant_id, AdmittedEnumDeclaration};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::dispatch::DispatchOperation;
+use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::model::operation::OperationTable;
+use filament_checked::node::NodeId;
+use filament_checked::node::Slot;
 use filament_exact::Cancel;
 use filament_exact::EffectiveId;
 use filament_exact::EnumMember;
@@ -577,16 +583,16 @@ pub struct PackageDeclarations {
     /// each as S2 built it, for the `TemporalTrace` family's `check`.
     pub temporal_clauses: Vec<super::temporal_clause::TemporalDeclaration>,
     /// FR-304: the unit's `abstraction` declarations in declaration order,
-    /// each as S2 built it, for `FslCheckedGraph::abstraction`.
+    /// each as S2 built it, for `SourceCheckedGraph::abstraction`.
     pub abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
     /// FSpec FR-490: the unit's `guarantee` declarations in declaration
-    /// order, each as S2 built it, for `FslCheckedGraph::implementation_guarantees`.
+    /// order, each as S2 built it, for `SourceCheckedGraph::implementation_guarantees`.
     pub guarantees: Vec<fsl_forms::GuaranteeDeclarationForm>,
     /// FR-1064: the unit's `induction` declarations in declaration order,
-    /// each as S2 built it, for `FslCheckedGraph::inductions`.
+    /// each as S2 built it, for `SourceCheckedGraph::inductions`.
     pub inductions: Vec<fsl_forms::InductionDeclarationForm>,
     /// FSpec FR-491: the unit's `compose` declarations in declaration order,
-    /// each as S2 built it, for `FslCheckedGraph::compositions`.
+    /// each as S2 built it, for `SourceCheckedGraph::compositions`.
     pub compositions: Vec<fsl_forms::CompositionDeclarationForm>,
     /// FR-311, FR-392: the unit's `random`, `reward`, `workload` and
     /// `probabilistic` declarations in declaration order, each as S2 built
@@ -702,7 +708,7 @@ pub struct PackageDeclarations {
 impl PackageDeclarations {
     /// These declarations, to be checked without refusing a timed model's
     /// clocks, time invariants or urgency as not emitted, so the S3 value
-    /// (`FslCheckedGraph::timed_models`) stays testable until S4 writes it
+    /// (`SourceCheckedGraph::timed_models`) stays testable until S4 writes it
     /// (FR-230).
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
@@ -713,7 +719,7 @@ impl PackageDeclarations {
 
     /// These declarations, to be checked without refusing a `refinement`
     /// declaration as not emitted, so the S3 value
-    /// (`FslCheckedGraph::refinements`) stays testable until S4 writes it
+    /// (`SourceCheckedGraph::refinements`) stays testable until S4 writes it
     /// (FR-135).
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
@@ -950,32 +956,6 @@ impl PackageDeclarations {
     }
 }
 
-/// One FR-151 dispatch-eligible operation: a `receiver.member(args)` call
-/// whose receiver's static type is `receiver_type` and whose member name is
-/// `member` resolves to this signature, checked against `parameters` and
-/// `result`, and its call site becomes a `NodeKind::Dispatch`
-/// naming `table` (an index into the package's `dispatch_tables`).
-#[derive(Clone, Debug)]
-pub struct DispatchOperation {
-    /// The receiver's required static type, by its effective identity
-    /// (ADR-013 O-05).
-    pub receiver_type: EffectiveId,
-    /// The unqualified member name a dispatch call site names.
-    pub member: String,
-    /// The declared parameter types, in order.
-    pub parameters: Vec<ValueType>,
-    /// Minimum number of positional arguments accepted by this signature.
-    pub required_arity: usize,
-    /// The declared result type.
-    pub result: ValueType,
-    /// The declaring model type selected for this operation family.
-    pub selected_operation_owner: EffectiveId,
-    /// The producer-selected operation member name.
-    pub selected_operation: String,
-    /// The dispatch table this operation's call sites resolve to.
-    pub table: usize,
-}
-
 /// What the checker knows of a model's record value types and event types
 /// beyond their composite declarations (FR-359).
 ///
@@ -1141,17 +1121,15 @@ pub struct Scope {
     pub(crate) integer_division:
         Option<filament_checked::integer_division::AdmittedIntegerDivision>,
     pub(crate) complete_value: bool,
+    /// The FSL-only node facts of every body this unit publishes (FR-400).
+    pub(crate) facts: super::source_facts::SourceFactsCell,
     /// The names of the concrete populations of the unit's models, which
     /// refuse `unsupported_construct`/`expression-form` where no refinement
     /// reads them (FR-139).
     pub(crate) known_populations: Vec<String>,
     /// The object type and path of every clock place of the unit's timed
     /// models, which `ref(p)` names (FR-230 "Clock references").
-    clock_places: Vec<(
-        EffectiveId,
-        Vec<super::lowering::PlaceStep>,
-        Option<NodeKey>,
-    )>,
+    clock_places: Vec<(EffectiveId, Vec<ClockPlaceStep>, Option<NodeKey>)>,
     /// The guarded clock places named by presence reads in data clauses.
     clock_presence_places: Vec<super::timed_model::PresencePlace>,
     /// The names of the unit's clock-reading declarations (FR-230): a call
@@ -1267,7 +1245,7 @@ impl<'a> SourceScope<'a> {
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        let mut pending: Vec<Arc<super::FslCheckedGraph>> = std::mem::take(&mut self.imports)
+        let mut pending: Vec<Arc<super::SourceCheckedGraph>> = std::mem::take(&mut self.imports)
             .into_values()
             .map(|import| import.graph)
             .collect();
@@ -1320,48 +1298,6 @@ struct ScopeIndex {
     /// and unit declarations": a unit is used by name outside a type form).
     /// A quantity literal names its unit here (FR-185).
     units: BTreeMap<String, filament_exact::UnitId>,
-}
-
-/// Compound units a checked stage formed, each identified once when the
-/// stage was checked. Evaluation and later clause checking seed their unit
-/// scope from it without re-identifying or copying a table (FR-142).
-#[derive(Clone, Debug, Default)]
-pub struct FormedUnits(Vec<IdentifiedUnit>);
-
-impl FormedUnits {
-    /// Identify every unit of `table` once.
-    ///
-    /// # Errors
-    ///
-    /// As [`IdentifiedUnit::new`].
-    pub fn identify(
-        table: &UnitTable,
-    ) -> Result<Self, filament_semantic_value::semantic_node::IdentityRefusal> {
-        table
-            .ids()
-            .filter_map(|id| table.get(id))
-            .map(|unit| IdentifiedUnit::new(unit.clone()))
-            .collect::<Result<Vec<_>, _>>()
-            .map(Self)
-    }
-
-    /// Record every unit in `scope`, which keeps the ones its package does
-    /// not already hold.
-    pub fn seed(&self, scope: &mut UnitScope<'_>) {
-        for unit in &self.0 {
-            scope.form(unit.clone());
-        }
-    }
-
-    /// Copy the identified units into the source-free form used by evaluators.
-    #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::function::FormedUnits {
-        filament_checked::construct::formed_units(self.0.clone())
-    }
-
-    pub(crate) fn as_slice(&self) -> &[IdentifiedUnit] {
-        &self.0
-    }
 }
 
 /// The units `graph` declares by their declared name, read from `declared`,
@@ -1562,6 +1498,7 @@ impl Scope {
             ieee_operation: false,
             integer_division: None,
             complete_value: false,
+            facts: super::source_facts::SourceFactsCell::default(),
             known_populations: Vec::new(),
             clock_places: Vec::new(),
             clock_presence_places: Vec::new(),
@@ -1586,7 +1523,7 @@ impl Scope {
         &self,
         declaring: filament_exact::EffectiveId,
         name: &str,
-    ) -> Option<&crate::model::operation::OperationDeclaration> {
+    ) -> Option<&filament_checked::model::operation::OperationDeclaration> {
         self.operations
             .declared_by(declaring)
             .iter()
@@ -2137,7 +2074,7 @@ impl Scope {
     pub fn imported_graph(
         &self,
         callee: &filament_exact::NodeKey,
-    ) -> Option<&super::FslCheckedGraph> {
+    ) -> Option<&super::SourceCheckedGraph> {
         self.imports
             .values()
             .find(|import| import.view.exports().any(|(_, node)| node == callee))
@@ -2540,7 +2477,6 @@ impl Scope {
     #[implements("FR-359-AC-2")]
     pub fn evaluator_view(&self) -> filament_checked::model::scope::CheckedScopeView {
         use filament_checked::construct;
-        use filament_checked::model::dispatch::DispatchOperation as EvaluatorDispatchOperation;
 
         let enums = self
             .enums
@@ -2609,25 +2545,12 @@ impl Scope {
                 pending.extend(read_type.supertypes().iter().cloned());
             }
         }
-        let dispatch_operations = self
-            .dispatch_operations
-            .iter()
-            .map(|operation| EvaluatorDispatchOperation {
-                receiver_type: operation.receiver_type.clone(),
-                member: operation.member.clone(),
-                parameters: operation.parameters.clone(),
-                required_arity: operation.required_arity,
-                result: operation.result.clone(),
-                selected_operation_owner: operation.selected_operation_owner.clone(),
-                selected_operation: operation.selected_operation.clone(),
-                table: operation.table,
-            })
-            .collect();
+        let dispatch_operations = self.dispatch_operations.clone();
         construct::checked_scope_view(
             self.types.clone(),
             variant_types,
             enums,
-            self.operations.evaluator_view(),
+            self.operations.clone(),
             record_slots,
             self.ieee_profile.is_some(),
             self.enum_member_index().clone(),
@@ -2996,7 +2919,7 @@ pub(crate) struct NamedPopulation {
     /// Its declared member types.
     pub(crate) members: Vec<EffectiveId>,
     /// The requirement-record domain it adds (FR-104 "Requirements").
-    pub(crate) domain: super::state_clause::PopulationDomain,
+    pub(crate) domain: filament_checked::model::population::PopulationDomain,
     /// The unit's authored bound on it (FR-380).
     pub(crate) bound: Option<filament_checked::node::AuthoredBound>,
 }
@@ -3042,11 +2965,7 @@ impl NamedScope {
                 name: super::source_model::qualified(alias, record.name),
                 key: record.key.clone(),
                 members: record.members,
-                domain: super::state_clause::PopulationDomain {
-                    object: record.canonical,
-                    ordinal: record.ordinal,
-                    maximum: record.bound.map(|bound| bound.maximum),
-                },
+                domain: filament_checked::construct::population_domain(record.canonical, record.ordinal, record.bound.map(|bound| bound.maximum)),
                 bound: record.bound.cloned(),
             }));
         }
@@ -3295,24 +3214,25 @@ fn ordering_binary_operator(operator: OrderingOperator) -> fsl_forms::BinaryOper
 /// union case is the field read after its union field, and a selector is a
 /// slot step. Each selector's index in `path` comes back, in order.
 fn named_by(
-    steps: &[super::lowering::PlaceStep],
+    steps: &[ClockPlaceStep],
     path: &[(Option<&str>, Option<Location>)],
 ) -> Option<Vec<usize>> {
-    use super::lowering::PlaceStep;
+    use ClockPlaceStep;
     if steps.len() != path.len() {
         return None;
     }
     let mut slots = Vec::new();
     for (index, (step, read)) in steps.iter().zip(path).enumerate() {
         match (step, read) {
-            (PlaceStep::Field(name) | PlaceStep::Union(name), (Some(read), _)) if name == read => {}
-            (PlaceStep::Slot(_), (None, Some(_))) => slots.push(index),
+            (ClockPlaceStep::Field(name) | ClockPlaceStep::Union(name), (Some(read), _))
+                if name == read => {}
+            (ClockPlaceStep::Slot(_), (None, Some(_))) => slots.push(index),
             // A different field name, a field read where a slot is, a selector
             // where a field is.
-            (PlaceStep::Field(_) | PlaceStep::Union(_), (Some(_), _))
-            | (PlaceStep::Field(_) | PlaceStep::Union(_), (None, _))
-            | (PlaceStep::Slot(_), (Some(_), _))
-            | (PlaceStep::Slot(_), (None, None)) => return None,
+            (ClockPlaceStep::Field(_) | ClockPlaceStep::Union(_), (Some(_), _))
+            | (ClockPlaceStep::Field(_) | ClockPlaceStep::Union(_), (None, _))
+            | (ClockPlaceStep::Slot(_), (Some(_), _))
+            | (ClockPlaceStep::Slot(_), (None, None)) => return None,
         }
     }
     Some(slots)
@@ -3348,8 +3268,8 @@ fn ineligible(location: &Location) -> SemanticCheckRefusal {
     SemanticCheckRefusal::ill_typed(location, IllTypedCause::OperatorIneligible)
 }
 
-fn node(kind: NodeKind<NodeId>, value_type: ValueType, location: &Location) -> Node {
-    Node {
+fn node(kind: NodeKind<NodeId>, value_type: ValueType, location: &Location) -> NodeDraft {
+    NodeDraft {
         kind,
         value_type,
         location: location.clone(),
@@ -3517,16 +3437,16 @@ impl Typer<'_> {
     /// range-obligated [`NodeKind::Coerce`].
     pub(crate) fn coerce(
         &mut self,
-        node: Node,
+        node: NodeDraft,
         required: &ValueType,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         if &node.value_type == required {
             if let (NodeKind::IntegerDivision { .. } | NodeKind::Local(_), ValueType::Int(target)) =
                 (&node.kind, required)
             {
                 if self.lowers_as_integer(&node) {
                     let location = node.location.clone();
-                    return Ok(Node {
+                    return Ok(NodeDraft {
                         kind: NodeKind::Coerce(self.push(node), target.clone()),
                         value_type: required.clone(),
                         location,
@@ -3564,7 +3484,7 @@ impl Typer<'_> {
                     && self.lowers_as_integer(&node) =>
             {
                 let location = node.location.clone();
-                Ok(Node {
+                Ok(NodeDraft {
                     kind: NodeKind::Coerce(self.push(node), target.clone()),
                     value_type: required.clone(),
                     location,
@@ -3582,7 +3502,7 @@ impl Typer<'_> {
             }
             (ValueType::Integer | ValueType::Int(_), ValueType::Int(target)) => {
                 let location = node.location.clone();
-                Ok(Node {
+                Ok(NodeDraft {
                     kind: NodeKind::Coerce(self.push(node), target.clone()),
                     value_type: required.clone(),
                     location,
@@ -3678,7 +3598,7 @@ impl<'a> Typer<'a> {
     }
 
     /// The static range of the integer `node` computes (FR-139).
-    pub(crate) fn static_range(&self, node: &Node) -> Option<super::ir::IntegerRange> {
+    pub(crate) fn static_range(&self, node: &NodeDraft) -> Option<super::ir::IntegerRange> {
         super::ir::static_integer_range((&node.kind, &node.value_type), &|id| {
             self.body
                 .get(id)
@@ -3688,7 +3608,7 @@ impl<'a> Typer<'a> {
 
     /// Whether an integer argument already has the catalog's Integer type
     /// when lowered, so its call needs no synthetic widening conversion.
-    fn lowers_as_integer(&self, root: &Node) -> bool {
+    fn lowers_as_integer(&self, root: &NodeDraft) -> bool {
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
             match &node.value_type {
@@ -3891,7 +3811,7 @@ impl<'a> Typer<'a> {
         &mut self,
         form: super::state_model::Form,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         match self.model_check(form, location)? {
             super::state_model::Checked::Node(node) => Ok(*node),
             _ => Err(super::state_model::fault(location)),
@@ -3910,7 +3830,7 @@ impl<'a> Typer<'a> {
     }
 
     /// Store `node` as an operand of the node being built, and name it.
-    fn push(&mut self, node: Node) -> NodeId {
+    fn push(&mut self, node: NodeDraft) -> NodeId {
         self.body.push(node)
     }
 
@@ -3957,7 +3877,10 @@ impl<'a> Typer<'a> {
 
     /// Seed this typing pass with the checked graph's retained compound
     /// units so an externally supplied frame can name one as a value type.
-    pub(crate) fn include_formed_units(&mut self, formed: &FormedUnits) {
+    pub(crate) fn include_formed_units(
+        &mut self,
+        formed: &filament_checked::model::function::FormedUnits,
+    ) {
         formed.seed(&mut self.units);
     }
 
@@ -4478,7 +4401,7 @@ impl<'a> Typer<'a> {
         super::type_form::resolve_type_form(&self.source_scope(), form, location)
     }
 
-    fn element_type(&self, collection: &Node) -> Result<ValueType, SemanticCheckRefusal> {
+    fn element_type(&self, collection: &NodeDraft) -> Result<ValueType, SemanticCheckRefusal> {
         match &collection.value_type {
             ValueType::Collection(collection_type) => Ok(collection_type.element().clone()),
             _ => Err(mismatch(&collection.location)),
@@ -4493,7 +4416,7 @@ impl<'a> Typer<'a> {
         &self,
         hint: Option<&ValueType>,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         match hint {
             None => Err(SemanticCheckRefusal::ill_typed(
                 location,
@@ -4516,7 +4439,7 @@ impl<'a> Typer<'a> {
         denominator: &Integer,
         hint: Option<&ValueType>,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let domain = match hint {
             None => {
                 return Err(SemanticCheckRefusal::ill_typed(
@@ -4575,7 +4498,7 @@ impl<'a> Typer<'a> {
         scale: u32,
         hint: Option<&ValueType>,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let domain = match hint {
             None => {
                 return Err(SemanticCheckRefusal::ill_typed(
@@ -4640,7 +4563,7 @@ impl<'a> Typer<'a> {
         &self,
         target: &str,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         if let Some(protocol) = self.scope.protocol_named(target) {
             return Ok(node(
                 NodeKind::ProtocolReference { protocol },
@@ -4659,7 +4582,7 @@ impl<'a> Typer<'a> {
         name: &str,
         expected: Option<&ValueType>,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         if let Some(local) = self.local(name) {
             return Ok(node(
                 NodeKind::Local(local.slot),
@@ -4725,7 +4648,7 @@ impl<'a> Typer<'a> {
         name: &str,
         expected: Option<&ValueType>,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         if let Some((shape, member)) = self
             .scope
             .variant_case_named(self.source_owner.as_ref(), name)
@@ -4793,7 +4716,7 @@ impl<'a> Typer<'a> {
         left: TypedOperand,
         right: TypedOperand,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         if matches!(&left.node.value_type, ValueType::CarriedQuantity(_))
             || matches!(&right.node.value_type, ValueType::CarriedQuantity(_))
         {
@@ -5090,10 +5013,10 @@ impl<'a> Typer<'a> {
     fn ordering(
         &mut self,
         operator: OrderingOperator,
-        left: Node,
-        right: Node,
+        left: NodeDraft,
+        right: NodeDraft,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         if matches!(left.value_type, ValueType::Float(_))
             || matches!(right.value_type, ValueType::Float(_))
         {
@@ -5160,10 +5083,10 @@ impl<'a> Typer<'a> {
     fn float_ordering(
         &mut self,
         operator: OrderingOperator,
-        left: Node,
-        right: Node,
+        left: NodeDraft,
+        right: NodeDraft,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let (ValueType::Float(left_type), ValueType::Float(right_type)) =
             (&left.value_type, &right.value_type)
         else {
@@ -5187,7 +5110,7 @@ impl<'a> Typer<'a> {
         // literal is bound by a `let` around the composition, the left one
         // outermost so evaluation keeps source order.
         let mut bindings = Vec::new();
-        let mut operand = |this: &mut Self, operand: Node| {
+        let mut operand = |this: &mut Self, operand: NodeDraft| {
             if matches!(operand.kind, NodeKind::Local(_) | NodeKind::Literal(_)) {
                 return this.push(operand);
             }
@@ -5291,14 +5214,14 @@ impl<'a> Typer<'a> {
     fn arithmetic(
         &mut self,
         operator: ArithmeticOperator,
-        left: Node,
-        right: Node,
+        left: NodeDraft,
+        right: NodeDraft,
         hint: Option<&ValueType>,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let (left_type, right_type) = (left.value_type.clone(), right.value_type.clone());
-        let left_literal = super::facts::rational_literal_domain(left.kind());
-        let right_literal = super::facts::rational_literal_domain(right.kind());
+        let left_literal = super::facts::rational_literal_domain(&left.kind);
+        let right_literal = super::facts::rational_literal_domain(&right.kind);
         let (left_box, right_box) = (self.push(left), self.push(right));
         let (kind, value_type) = match (&left_type, &right_type, operator) {
             (
@@ -5498,10 +5421,10 @@ impl<'a> Typer<'a> {
     /// type-time half of the operation runs (FSpec FR-142 "integer power").
     fn power(
         &mut self,
-        operand: Node,
+        operand: NodeDraft,
         exponent: Integer,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let unit = match &operand.value_type {
             ValueType::Quantity(unit) => unit.clone(),
             // FR-497: a carried quantity is refused at the expression.
@@ -5541,10 +5464,10 @@ impl<'a> Typer<'a> {
     /// IEEE values.
     fn negate(
         &mut self,
-        operand: Node,
+        operand: NodeDraft,
         hint: Option<&ValueType>,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let (kind, value_type) = match &operand.value_type {
             ValueType::Integer | ValueType::Int(_) => {
                 (NodeKind::Negate(self.push(operand)), ValueType::Integer)
@@ -5701,9 +5624,8 @@ impl<'a> Typer<'a> {
             !place.slot
                 && place.path.len() == path.len()
                 && place.path.iter().zip(path).all(|(step, read)| match step {
-                    super::lowering::PlaceStep::Field(name)
-                    | super::lowering::PlaceStep::Union(name) => name == read,
-                    super::lowering::PlaceStep::Slot(_) => false,
+                    ClockPlaceStep::Field(name) | ClockPlaceStep::Union(name) => name == read,
+                    ClockPlaceStep::Slot(_) => false,
                 })
         };
         if let Some(place) = self
@@ -5816,11 +5738,11 @@ impl<'a> Typer<'a> {
     /// holding the place refuses `ill_typed`/`type-mismatch`.
     pub(super) fn slot_presence(
         &mut self,
-        owner: Node,
+        owner: NodeDraft,
         field: &str,
         all: bool,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let ValueType::Reference(object) = &owner.value_type else {
             return Err(mismatch(location));
         };
@@ -5857,11 +5779,11 @@ impl<'a> Typer<'a> {
     /// owner refuses `ill_typed`/`type-mismatch` (FSpec FR-322-AC-156).
     pub(super) fn place_presence(
         &mut self,
-        owner: Node,
+        owner: NodeDraft,
         field: &str,
         case: Option<&str>,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let place = match &owner.value_type {
             ValueType::Reference(object) => self
                 .clock_presence_places()
@@ -5934,11 +5856,11 @@ impl<'a> Typer<'a> {
     /// remaining path names a place of its target object.
     pub(super) fn clock_ref(
         &mut self,
-        owner: Node,
+        owner: NodeDraft,
         path: &[(Option<&str>, Option<Location>)],
-        selectors: &[Node],
+        selectors: &[NodeDraft],
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let ValueType::Reference(object) = &owner.value_type else {
             return Err(mismatch(location));
         };
@@ -6018,17 +5940,17 @@ impl<'a> Typer<'a> {
             .count();
         let clock_is_terminal_field = matches!(
             steps.last(),
-            Some(super::lowering::PlaceStep::Field(_) | super::lowering::PlaceStep::Union(_))
+            Some(ClockPlaceStep::Field(_) | ClockPlaceStep::Union(_))
         );
         let mut selected = selectors.iter().skip(selector_offset).zip(slots);
         for step in steps {
-            let super::lowering::PlaceStep::Slot(shape) = step else {
+            let ClockPlaceStep::Slot(shape) = step else {
                 continue;
             };
             let Some((selector, index)) = selected.next() else {
                 return Err(mismatch(location));
             };
-            if shape.map {
+            if shape.is_map() {
                 return Err(mismatch(location));
             }
             if !matches!(&selector.value_type, ValueType::Integer | ValueType::Int(_)) {
@@ -6118,10 +6040,10 @@ impl<'a> Typer<'a> {
     /// package value read.
     fn clock_collection_field(
         &mut self,
-        owner: Node,
+        owner: NodeDraft,
         field: &str,
         location: &Location,
-    ) -> Result<Option<Node>, SemanticCheckRefusal> {
+    ) -> Result<Option<NodeDraft>, SemanticCheckRefusal> {
         let ValueType::Reference(object) = &owner.value_type else {
             return Ok(None);
         };
@@ -6132,10 +6054,9 @@ impl<'a> Typer<'a> {
                 .find_map(|(candidate, path, key)| {
                     (self.scope.types.conforms(object.clone(), candidate.clone()))
                         .then(|| match path.as_slice() {
-                            [
-                                super::lowering::PlaceStep::Field(name),
-                                super::lowering::PlaceStep::Slot(shape),
-                            ] if name == field && !shape.map => {
+                            [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(shape)]
+                                if name == field && !shape.is_map() =>
+                            {
                                 key.as_ref().map(|key| (*shape, key.clone()))
                             }
                             _ => None,
@@ -6145,15 +6066,15 @@ impl<'a> Typer<'a> {
         else {
             return Ok(None);
         };
-        let kind = match (shape.ordered, shape.unique) {
+        let kind = match (shape.ordered(), shape.unique()) {
             (true, false) => CollectionKind::Sequence,
             (true, true) => CollectionKind::OrderedSet,
             (false, true) => CollectionKind::Set,
             (false, false) => return Ok(None),
         };
         let cardinality = shape
-            .max
-            .map(|maximum| bound(shape.min, maximum, location))
+            .max()
+            .map(|maximum| bound(shape.min(), maximum, location))
             .transpose()?;
         let value_type = ValueType::collection(CollectionType::new(
             kind,
@@ -6184,11 +6105,11 @@ impl<'a> Typer<'a> {
     #[implements("FR-230-AC-67")]
     fn record_clock_collection(
         &mut self,
-        operand: &Node,
+        operand: &NodeDraft,
         field: &str,
         location: &Location,
-    ) -> Option<Node> {
-        use super::lowering::PlaceStep;
+    ) -> Option<NodeDraft> {
+        use ClockPlaceStep;
         let mut names: Vec<Option<String>> = vec![None, Some(field.to_owned())];
         // The selector nodes, innermost first while walking; `None` is the
         // operand itself, which is pushed only once the place is found.
@@ -6233,12 +6154,12 @@ impl<'a> Typer<'a> {
                             .iter()
                             .zip(&names)
                             .all(|(step, name)| match (step, name) {
-                                (PlaceStep::Field(step), Some(name)) => step == name,
-                                (PlaceStep::Slot(_), None) => true,
+                                (ClockPlaceStep::Field(step), Some(name)) => step == name,
+                                (ClockPlaceStep::Slot(_), None) => true,
                                 _ => false,
                             }))
                     .then(|| match steps.last() {
-                        Some(PlaceStep::Slot(shape)) if !shape.map => {
+                        Some(ClockPlaceStep::Slot(shape)) if !shape.is_map() => {
                             key.clone().map(|key| (*shape, key))
                         }
                         _ => None,
@@ -6253,7 +6174,7 @@ impl<'a> Typer<'a> {
             .into_iter()
             .map(|slot| slot.unwrap_or(operand_id))
             .collect();
-        let cardinality = shape.max.map(CardinalityBound::at_most);
+        let cardinality = shape.max().map(CardinalityBound::at_most);
         let value_type = ValueType::collection(CollectionType::new(
             CollectionKind::Set,
             ValueType::Integer,
@@ -6350,13 +6271,13 @@ impl<'a> Typer<'a> {
     /// round 2).
     fn attribute(
         &mut self,
-        reference: Node,
+        reference: NodeDraft,
         field: &str,
         member_span: Option<Span>,
         operand_location: &Location,
         location: &Location,
         derefed: bool,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         if let ValueType::Reference(object) = &reference.value_type {
             let history = self.history.iter().find(|history| {
                 history.name == field
@@ -6424,7 +6345,7 @@ impl<'a> Typer<'a> {
     /// `self` (FR-104): in a state clause, the context object,
     /// `Reference<M::T>`. Outside a state clause no declaration binds it, so
     /// it refuses `missing_declaration`/`missing-name`.
-    fn self_reference(&self, location: &Location) -> Result<Node, SemanticCheckRefusal> {
+    fn self_reference(&self, location: &Location) -> Result<NodeDraft, SemanticCheckRefusal> {
         let Some(state) = &self.state else {
             return Err(refuse(location, CheckCause::MissingSelf));
         };
@@ -6435,7 +6356,7 @@ impl<'a> Typer<'a> {
     /// that declares a result, typed as that result. Anywhere else it
     /// refuses `wrong_snapshot`/`wrong-anchor`, naming the clause kind and
     /// the operation.
-    fn operation_result(&self, location: &Location) -> Result<Node, SemanticCheckRefusal> {
+    fn operation_result(&self, location: &Location) -> Result<NodeDraft, SemanticCheckRefusal> {
         match &self.state {
             Some(StateContext {
                 result_slot: Some(slot),
@@ -6453,7 +6374,11 @@ impl<'a> Typer<'a> {
 
     /// A read of `slot`, a state clause's own `self` or `result` binding,
     /// bound for the whole clause before its body is typed.
-    fn bound_slot(&self, slot: Slot, location: &Location) -> Result<Node, SemanticCheckRefusal> {
+    fn bound_slot(
+        &self,
+        slot: Slot,
+        location: &Location,
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         // Locals are pushed in slot order, so they are sorted by slot.
         let local = self
             .locals
@@ -6477,11 +6402,11 @@ impl<'a> Typer<'a> {
     /// `ill_typed`/`operator-ineligible` at the `reaches`.
     fn reaches(
         &mut self,
-        source: Node,
-        target: Node,
+        source: NodeDraft,
+        target: NodeDraft,
         edge: &str,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let source_type = source.value_type.clone();
         let target_type = target.value_type.clone();
         let source = self.push(source);
@@ -6566,11 +6491,11 @@ impl<'a> Typer<'a> {
     #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9", "FSpec-FR-322-AC-482")]
     fn field(
         &mut self,
-        operand: Node,
+        operand: NodeDraft,
         field: &str,
         member_span: Option<Span>,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         if matches!(operand.value_type, ValueType::Bytes | ValueType::JsonObject) {
             return Err(ineligible(location));
         }
@@ -6669,7 +6594,7 @@ impl<'a> Typer<'a> {
     /// operations. Returns the operation's index and declaration.
     fn dispatch_operation(
         &mut self,
-        receiver: &Node,
+        receiver: &NodeDraft,
         member: &str,
         arity: usize,
         location: &Location,
@@ -6709,10 +6634,10 @@ impl<'a> Typer<'a> {
     /// the value an argument's branches yield reaches this.
     fn upcast(
         &mut self,
-        typed: Node,
+        typed: NodeDraft,
         required: &ValueType,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let upcast_type = self.model_type(
             super::state_model::Form::Argument {
                 actual: typed.value_type.clone(),
@@ -6728,7 +6653,7 @@ impl<'a> Typer<'a> {
         {
             if let ValueType::Int(target) = required {
                 let location = typed.location.clone();
-                return Ok(Node {
+                return Ok(NodeDraft {
                     kind: NodeKind::Coerce(self.push(typed), target.clone()),
                     value_type: required.clone(),
                     location,
@@ -6810,7 +6735,7 @@ impl<'a> Typer<'a> {
         declared: &[FieldDeclaration],
         supplied: Vec<Option<RecordSlot<NodeId>>>,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let mut slots = Vec::with_capacity(declared.len());
         for (declaration, slot) in declared.iter().zip(supplied) {
             slots.push(match slot {
@@ -6908,9 +6833,9 @@ impl<'a> Typer<'a> {
     fn convert(
         &mut self,
         target: &ValueType,
-        operand: Node,
+        operand: NodeDraft,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         if &operand.value_type == target
             && matches!(&operand.value_type, ValueType::Text(_) | ValueType::String)
         {
@@ -7097,9 +7022,9 @@ impl<'a> Typer<'a> {
     fn all_instances(
         &mut self,
         target: &ValueType,
-        population: Node,
+        population: NodeDraft,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let population_type = population.value_type.clone();
         let operand_location = population.location.clone();
         let population = self.push(population);
@@ -7118,7 +7043,7 @@ impl<'a> Typer<'a> {
     /// population binding with a declared maximum, otherwise
     /// `ill_typed`/`operator-ineligible` (TC-198 L06): the operand is the
     /// wrong kind, not merely the wrong type name.
-    fn lookup_population(&mut self, population: &Node) -> Result<(), SemanticCheckRefusal> {
+    fn lookup_population(&mut self, population: &NodeDraft) -> Result<(), SemanticCheckRefusal> {
         self.model_check(
             super::state_model::Form::Population {
                 value_type: population.value_type.clone(),
@@ -7142,11 +7067,11 @@ impl<'a> Typer<'a> {
     fn lookup(
         &mut self,
         target: &ValueType,
-        population: Node,
-        reference: Node,
+        population: NodeDraft,
+        reference: NodeDraft,
         absence: AbsenceMode,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let reference_type = reference.value_type.clone();
         let reference_location = reference.location.clone();
         let population = self.push(population);
@@ -7169,7 +7094,7 @@ impl<'a> Typer<'a> {
     /// source's collection type.
     fn bind_element(
         &mut self,
-        source: &Node,
+        source: &NodeDraft,
         binder: &str,
         location: &Location,
     ) -> Result<(Slot, Arc<CollectionType>), SemanticCheckRefusal> {
@@ -7193,10 +7118,10 @@ impl<'a> Typer<'a> {
         &mut self,
         query: BinderQuery,
         (slot, source_type): (Slot, Arc<CollectionType>),
-        source: Node,
-        body: Node,
+        source: NodeDraft,
+        body: NodeDraft,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let typed = match query {
             BinderQuery::Map | BinderQuery::FlatMap => {
                 // An unbounded source maps to an unbounded result (ADR-014
@@ -7296,7 +7221,11 @@ impl<'a> Typer<'a> {
         Ok(typed)
     }
 
-    fn flatten(&mut self, source: Node, location: &Location) -> Result<Node, SemanticCheckRefusal> {
+    fn flatten(
+        &mut self,
+        source: NodeDraft,
+        location: &Location,
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let ValueType::Collection(outer) = &source.value_type else {
             return Err(mismatch(location));
         };
@@ -7347,7 +7276,7 @@ impl<'a> Typer<'a> {
         (form, identity): (Accumulation, bool),
         value_type: &ValueType,
         (accumulator, binder): (&str, &str),
-        source: &Node,
+        source: &NodeDraft,
         location: &Location,
     ) -> Result<(Slot, Slot, Arc<CollectionType>), SemanticCheckRefusal> {
         let ValueType::Collection(source_type) = &source.value_type else {
@@ -7384,11 +7313,11 @@ impl<'a> Typer<'a> {
     /// `element`, and its typed item `v`: the element type admits equality.
     fn contains(
         &mut self,
-        collection: Node,
-        item: Node,
+        collection: NodeDraft,
+        item: NodeDraft,
         element: ValueType,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         self.require_member_equality(element, location)?;
         Ok(node(
             NodeKind::Contains(self.push(collection), self.push(item)),
@@ -7423,11 +7352,11 @@ impl Typer<'_> {
     /// `[max(a-1,0), b]` (FSpec FR-145-AC-11).
     fn remove_one(
         &mut self,
-        collection: Node,
-        item: Node,
+        collection: NodeDraft,
+        item: NodeDraft,
         element: ValueType,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         self.require_member_equality(element, location)?;
         let ValueType::Collection(source) = &collection.value_type else {
             return Err(mismatch(&collection.location));
@@ -7458,9 +7387,9 @@ impl Typer<'_> {
     /// occurrence (FSpec FR-145-AC-10).
     fn drop_first(
         &mut self,
-        source: Node,
+        source: NodeDraft,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let ValueType::Collection(collection) = &source.value_type else {
             return Err(mismatch(&source.location));
         };
@@ -7497,7 +7426,7 @@ impl Typer<'_> {
 #[implements("NFR-141-AC-6")]
 fn catalogued_step(
     body: &BodyBuilder,
-    step: &Node,
+    step: &NodeDraft,
     accumulator: Slot,
     value_type: &ValueType,
 ) -> bool {
@@ -7518,8 +7447,7 @@ fn catalogued_step(
         let (Some(left_node), Some(right_node)) = (body.get(*left), body.get(*right)) else {
             return false;
         };
-        let is_accumulator =
-            |operand: &Node| matches!(operand.kind, NodeKind::Local(slot) if slot == accumulator);
+        let is_accumulator = |operand: &NodeDraft| matches!(operand.kind, NodeKind::Local(slot) if slot == accumulator);
         let other_node = if is_accumulator(left_node) {
             right_node
         } else if is_accumulator(right_node) {
@@ -7530,9 +7458,8 @@ fn catalogued_step(
         let NodeKind::Local(other_slot) = &other_node.kind else {
             return false;
         };
-        let branch_is_accumulator = |operand: &Node| is_accumulator(operand);
-        let branch_is_other =
-            |operand: &Node| matches!(operand.kind, NodeKind::Local(slot) if slot == *other_slot);
+        let branch_is_accumulator = |operand: &NodeDraft| is_accumulator(operand);
+        let branch_is_other = |operand: &NodeDraft| matches!(operand.kind, NodeKind::Local(slot) if slot == *other_slot);
         if !((branch_is_accumulator(then) && branch_is_other(otherwise))
             || (branch_is_other(then) && branch_is_accumulator(otherwise)))
         {
@@ -7552,7 +7479,7 @@ fn catalogued_step(
         _ => return false,
     };
     let is_accumulator =
-        |operand: &Node| matches!(operand.kind, NodeKind::Local(slot) if slot == accumulator);
+        |operand: &NodeDraft| matches!(operand.kind, NodeKind::Local(slot) if slot == accumulator);
     let (Some(left_node), Some(right_node)) = (body.get(left), body.get(right)) else {
         return false;
     };
@@ -7567,11 +7494,11 @@ fn catalogued_step(
         return false;
     }
     // Every node of the operand is in the body and none is the accumulator.
-    struct FreeOfAccumulator<'b, F: Fn(&Node) -> bool> {
+    struct FreeOfAccumulator<'b, F: Fn(&NodeDraft) -> bool> {
         body: &'b BodyBuilder,
         is_accumulator: F,
     }
-    impl<F: Fn(&Node) -> bool> filament_walk::Walk for FreeOfAccumulator<'_, F> {
+    impl<F: Fn(&NodeDraft) -> bool> filament_walk::Walk for FreeOfAccumulator<'_, F> {
         type Node = NodeId;
         type Frame = ();
         type Stop = ();
@@ -7583,7 +7510,7 @@ fn catalogued_step(
         ) -> ControlFlow<(), ()> {
             match self.body.get(id) {
                 Some(node) if !(self.is_accumulator)(node) => {
-                    children.extend(super::ir::NodeChildIds::new(&node.kind));
+                    children.extend(filament_checked::node::NodeChildIds::new(&node.kind));
                     ControlFlow::Continue(())
                 }
                 _ => ControlFlow::Break(()),

@@ -12,10 +12,10 @@
 //! over the invocation, admitted by FR-106 from the byte provision, and
 //! settles an FR-072 result on the envelope's arm.
 
+use filament_checked::model::operation::CheckedOperationFrame;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::CheckedOperationFrame;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
@@ -463,7 +463,7 @@ pub(crate) fn resolve_target<'g>(
         });
     }
     let (context, frame) = graph.operation_frame(&selection).ok_or_else(unknown)?;
-    if frame.operation().declaring != context {
+    if frame.operation().declaring() != &context {
         return Err(ReplayRefusal::MalformedOperationTarget {
             operation: target.clone(),
             package: package.clone(),

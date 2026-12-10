@@ -358,7 +358,7 @@ fn run_d10(checked: &spine::CheckedUnit) -> (String, u64) {
             )
             .expect("d1 key"),
         ),
-        effective,
+        effective.clone(),
         ObjectId::new("d1".to_owned()).expect("d1 id"),
     );
     let environment = ObjectEnvironment::new(
@@ -388,7 +388,7 @@ fn run_d10(checked: &spine::CheckedUnit) -> (String, u64) {
     )]));
     let observations = AdmittedObservations {
         usage: AdmissionUsage::default(),
-        clause: clause.identity(),
+        clause: clause.identity().clone(),
         current: None,
         pre: Some(Observation {
             identity: DocumentRef {

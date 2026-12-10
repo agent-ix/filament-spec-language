@@ -3,9 +3,10 @@
 
 use super::{malformed, pending, Nodes, FORMULA_VISITS};
 use crate::BareClauseRefusal;
+use filament_checked::model::hyper::{CopyGenerator, CopyGroup};
 use filament_contract_model::{CheckedNodeId, CheckedTerm};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::{CopyGenerator, CopyGroup, PackageFormulaNode, PackageHyperQuantifier};
+use fsl_semantics::check::{PackageFormulaNode, PackageHyperQuantifier};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -817,10 +818,7 @@ fn copy_group_with_budget(
     if opaque {
         return Ok((
             plain,
-            CopyGroup {
-                classes: Vec::new(),
-                generators: Vec::new(),
-            },
+            fsl_semantics::check::package_copy_group(Vec::new(), Vec::new()),
         ));
     }
     let mut classes: Vec<Vec<usize>> = Vec::new();
@@ -865,11 +863,9 @@ fn copy_group_with_budget(
             let Some(atoms) = exchange(&atom_bytes, &swapped_atoms, budget)? else {
                 continue;
             };
-            generators.push(CopyGenerator {
-                first: earlier,
-                second: later,
-                atoms,
-            });
+            generators.push(fsl_semantics::check::package_copy_generator(
+                earlier, later, atoms,
+            ));
             class.push(later);
             joined = true;
             break;
@@ -880,8 +876,8 @@ fn copy_group_with_budget(
     }
     Ok((
         plain,
-        CopyGroup {
-            classes: classes
+        fsl_semantics::check::package_copy_group(
+            classes
                 .into_iter()
                 .filter(|class| class.len() >= 2)
                 .map(|class| {
@@ -892,7 +888,7 @@ fn copy_group_with_budget(
                 })
                 .collect(),
             generators,
-        },
+        ),
     ))
 }
 #[cfg(test)]
@@ -949,8 +945,8 @@ mod tests {
             )
         };
         let (_, group) = run(0, 2, 2_000, 1_000_000).expect("a small atom-free swap admits");
-        assert_eq!(group.classes, [vec!["t0".to_owned(), "t1".to_owned()]]);
-        assert_eq!(group.generators.len(), 1);
+        assert_eq!(group.classes(), [vec!["t0".to_owned(), "t1".to_owned()]]);
+        assert_eq!(group.generators().len(), 1);
         assert!(
             run(64, 1, 1_000_000, 1_000_000).is_ok(),
             "the formula itself is valid"

@@ -6,6 +6,7 @@
 
 mod completion_boundaries;
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::{
@@ -24,7 +25,6 @@ use fsl_replay::{
 use fsl_route::{
     request::ExtentClassification, routing::RouteDisposition, Candidate, EvidenceKind,
 };
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
 use crate::prob_world::{self, World};
@@ -40,7 +40,7 @@ fn item(world: &World, index: usize, limits: ExactProbLimits) -> NegotiatedItem 
             request_index: RequestIndex::new(index),
             claim: world
                 .claim("Likely")
-                .occurrence()
+                .facts().occurrence()
                 .expect("authored claim")
                 .clone(),
             kind: Capability::ProbabilisticSatisfaction,
@@ -408,7 +408,7 @@ fn mixed_clause_and_exact_members_keep_input_order() {
             request_index: RequestIndex::new(8),
             claim: world
                 .claim("Likely")
-                .occurrence()
+                .facts().occurrence()
                 .expect("authored claim")
                 .clone(),
             kind: Capability::TemporalSatisfaction,

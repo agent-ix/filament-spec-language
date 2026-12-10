@@ -278,18 +278,19 @@ fn a_protocol_over_binding_names_the_admitted_member_type() {
         .protocol("Flow")
         .expect("the checked protocol exists");
     let binder = protocol
-        .slots
-        .binders
+        .slots()
+        .scopes()
+        .binders()
         .first()
         .expect("the over binder exists");
     let instances = model
-        .instances(&binder.value_type)
+        .instances(binder.value_type())
         .expect("the original over domain reads");
     assert!(
         instances.contains(&over),
         "the selected binding belongs to the original domain: {instances:?}"
     );
-    let filament_exact::ValueType::Reference(declared) = &binder.value_type else {
+    let filament_exact::ValueType::Reference(declared) = &binder.value_type() else {
         panic!("a reference over binder");
     };
     model

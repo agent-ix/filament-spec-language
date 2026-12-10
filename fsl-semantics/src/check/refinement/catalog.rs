@@ -14,8 +14,9 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::memory::MemoryModelName;
 
-use super::protocol::MemoryStepKind;
-use super::ProtocolNodeId;
+use super::protocol::MemoryStep;
+use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::refinement::CheckedMemoryStepKind;
 
 /// The checked identity that owns one declared refinement step class.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -69,7 +70,7 @@ pub struct RefinementCatalogClass {
     /// classes, when imported from the owner graph's protocol binder table.
     binder_type_nodes: Option<Vec<NodeKey>>,
     memory_model: Option<MemoryModelName>,
-    memory_step: Option<MemoryStepKind>,
+    memory_step: Option<CheckedMemoryStepKind>,
 }
 
 /// The sole drain operation of a `memory drain` class (FR-375-AC-23).
@@ -101,14 +102,14 @@ impl RefinementCatalogClass {
     /// the store-buffer flush, a no-op under `sc`. Other classes have none.
     pub fn drain(&self) -> Option<&'static str> {
         match self.memory_step? {
-            MemoryStepKind::Drain => Some(STORE_BUFFER_FLUSH),
-            MemoryStepKind::Flush => None,
+            CheckedMemoryStepKind::Drain => Some(STORE_BUFFER_FLUSH),
+            CheckedMemoryStepKind::Flush => None,
         }
     }
 
     /// The memory step kind of a memory class, by construction: `drain` or
     /// `flush`. Declared classes have none.
-    pub fn memory_step(&self) -> Option<MemoryStepKind> {
+    pub fn memory_step(&self) -> Option<CheckedMemoryStepKind> {
         self.memory_step
     }
 
@@ -144,7 +145,7 @@ impl RefinementCatalogClass {
     /// The `memory <kind>` class of `memory_model`, carrying its typed step
     /// kind (and, for `drain`, its store-buffer flush) by construction
     /// rather than by class spelling.
-    pub(super) fn memory(kind: MemoryStepKind, memory_model: MemoryModelName) -> Self {
+    pub(super) fn memory(kind: CheckedMemoryStepKind, memory_model: MemoryModelName) -> Self {
         Self {
             class: format!("memory {}", kind.label()),
             node: None,
@@ -331,7 +332,7 @@ pub(super) fn add_model_operations(
     classes: &mut BTreeMap<CatalogKey, RefinementCatalogClass>,
     alias: &str,
     model: &super::super::lowering::AdmittedModel,
-    operations: &crate::model::operation::OperationTable,
+    operations: &filament_checked::model::operation::OperationTable,
     types: &filament_semantic_value::declaration::TypeEnvironment,
 ) -> Result<(), filament_semantic_value::catalog::InternalFault> {
     let fault = |invariant: &'static str| {

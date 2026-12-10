@@ -148,10 +148,10 @@ impl FixtureDocuments {
             .graph()
             .protocol(protocol)
             .expect("actual checked protocol")
-            .roles
+            .roles()
             .iter()
             .map(|role| fsl_eval::model_subject::RoleBinding {
-                role: role.name.clone(),
+                role: role.name().to_owned(),
                 model: model.to_owned(),
             })
             .collect();
@@ -302,7 +302,7 @@ pub(super) fn with_fixture_routes_and_unbound_subject_for(
         .graph()
         .protocol_node_keys(protocol)
         .expect("original checked protocol keys");
-    let definitions = &protocol_keys.compensations;
+    let definitions = protocol_keys.compensations();
     let (source_budget, source_cancel) = original_controls();
     let mut source = documents.subject(compiled.checked(), protocol);
     source.model.simulation.input = source

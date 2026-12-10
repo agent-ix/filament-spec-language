@@ -32,7 +32,7 @@ use super::{
     ProbabilityWitnessSemanticPhase, RewardProbabilityPhase,
 };
 use crate::ExactProbLimits;
-use fsl_semantics::check::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 
 /// What a subject is built from besides the checked package.
@@ -711,7 +711,8 @@ impl<'p> ProbabilityCheckSubject<'p> {
         if !std::ptr::eq(source_claims, claims) {
             return Err(ProbabilityDocumentError::IdentityMismatch);
         }
-        let claim = bind_claim(claims, item, cancel).map_err(ProbabilityDocumentError::from)?;
+        let claim = bind_claim(claims, super::claim_facts(&self.system), item, cancel)
+            .map_err(ProbabilityDocumentError::from)?;
         instancing_outcome(&self.system, claim).map_err(ProbabilityDocumentError::from)
     }
 }

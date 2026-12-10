@@ -60,12 +60,12 @@ fn along(
     writes: &[i64],
 ) -> Vec<Result<HistoryValues, MappingFailure>> {
     let mut pre = world.concrete_state(&[("value", int(0))]);
-    let mut history = initial_history(world.refinement(), system, &pre);
+    let mut history = initial_history(&world.refinement(), system, &pre);
     let mut found = Vec::new();
     for x in writes {
         let (transition, reached) = write(world, &pre, *x);
         let next = step_history(
-            world.refinement(),
+            &world.refinement(),
             system,
             &history,
             &pre,
@@ -93,7 +93,7 @@ fn identities(graph: &CheckedGraph) -> Vec<filament_exact::NodeKey> {
     graph
         .state_clauses()
         .iter()
-        .map(fsl_semantics::check::CheckedStateClause::identity)
+        .map(|clause| clause.identity().clone())
         .collect()
 }
 
@@ -108,22 +108,23 @@ const BOUNDED: &str =
 fn a_register_with_a_history_row_checks_to_one_history_row() {
     let unit = Unit::register();
     let world = unit.world(&register_history(LAST));
-    let [row] = world.refinement().history() else {
+    let refinement = world.refinement();
+    let [row] = refinement.history() else {
         panic!("one history row");
     };
-    assert_eq!(row.object_type, unit.concrete_key("Register"));
-    assert_eq!(row.field, "last");
+    assert_eq!(row.object_type(), &unit.concrete_key("Register"));
+    assert_eq!(row.field(), "last");
     assert_eq!(
-        row.declared,
-        filament_exact::ValueType::Int(
+        row.declared(),
+        &filament_exact::ValueType::Int(
             filament_exact::IntegerInterval::new(0_i64.into(), 1_i64.into()).expect("a range")
         )
     );
-    assert_eq!(integer(Some(&row.initial)), "0");
-    let [update] = row.updates.as_slice() else {
+    assert_eq!(integer(Some(&row.initial())), "0");
+    let [update] = row.updates() else {
         panic!("one update");
     };
-    assert_eq!(update.operation, unit.concrete_key("Register/write"));
+    assert_eq!(update.operation(), &unit.concrete_key("Register/write"));
 }
 
 /// FR-138-AC-1 (TC-543 step 1): the concrete model's clause node
@@ -267,7 +268,7 @@ fn the_previous_value_is_kept_along_a_behaviour() {
     let world = unit.world(&register_history(LAST));
     let system = world.concrete_system(UNLIMITED);
     let initial = initial_history(
-        world.refinement(),
+        &world.refinement(),
         &system,
         &world.concrete_state(&[("value", int(0))]),
     );
@@ -375,9 +376,9 @@ fn a_history_field_feeds_the_mapping_and_an_unmapped_field_is_hidden() {
         world.concrete_system(UNLIMITED),
         world.abstract_system(UNLIMITED),
     );
-    let history = initial_history(world.refinement(), &concrete, &state(&world));
+    let history = initial_history(&world.refinement(), &concrete, &state(&world));
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &state(&world),
@@ -407,9 +408,9 @@ fn a_history_field_feeds_the_mapping_and_an_unmapped_field_is_hidden() {
         world.concrete_system(UNLIMITED),
         world.abstract_system(UNLIMITED),
     );
-    let history = initial_history(world.refinement(), &concrete, &state(&world));
+    let history = initial_history(&world.refinement(), &concrete, &state(&world));
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &state(&world),
@@ -437,7 +438,7 @@ fn a_history_field_feeds_the_mapping_and_an_unmapped_field_is_hidden() {
 fn check_write(world: &World<'_>, pre: &RefinementPosition, x: i64, at: u64) -> StepVerdict {
     let (transition, reached) = write(world, &pre.concrete, x);
     check_step(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_system(UNLIMITED),
         &world.abstract_system(UNLIMITED),
         pre,
@@ -454,7 +455,7 @@ fn check_write(world: &World<'_>, pre: &RefinementPosition, x: i64, at: u64) -> 
 fn start(world: &World<'_>) -> RefinementPosition {
     let system = world.concrete_system(UNLIMITED);
     let StepVerdict::Passes { post, .. } = check_initial(
-        world.refinement(),
+        &world.refinement(),
         &system,
         &world.abstract_system(UNLIMITED),
         0,
@@ -544,9 +545,10 @@ fn none_initialises_an_option_field_and_nothing_else() {
     let unit = Unit::register();
     let option = "history Impl::Register.maybe : Option<Int[0, 1]> = none { }";
     let world = unit.world(&register_history(&format!("{LAST}\n{option}")));
-    let rows = world.refinement().history();
+    let refinement = world.refinement();
+    let rows = refinement.history();
     assert_eq!(rows.len(), 2);
-    assert!(matches!(&rows[1].initial, Value::Option(held) if held.payload().is_none()));
+    assert!(matches!(&rows[1].initial(), Value::Option(held) if held.payload().is_none()));
     let bad = "history Impl::Register.plain : Int[0, 1] = none { }";
     let found = unit.refused(&register_history(&format!("{LAST}\n{bad}")));
     assert_eq!(codes(&found), [(Code::IllTyped, Some("type-mismatch"))]);
@@ -561,7 +563,7 @@ fn none_initialises_an_option_field_and_nothing_else() {
 fn a_history_field_writes_no_simulation_record() {
     let unit = Unit::register();
     let world = unit.world(&register_history(LAST));
-    assert_eq!(world.refinement().step_simulations(), []);
+    assert_eq!(world.refinement().facts().step_simulations(), []);
 }
 
 /// FR-138-AC-8: `writes` leaves its type on `write(r, 1)` and the `prev` row
@@ -684,7 +686,7 @@ fn an_update_writes_the_receiver_only() {
     let world = unit.world(LIFE);
     let system = world.concrete_system(UNLIMITED);
     let pre = registers(&world, &[("r", 1), ("s", 0)]);
-    let history = initial_history(world.refinement(), &system, &pre);
+    let history = initial_history(&world.refinement(), &system, &pre);
     let (written, reached) = transition(
         &world,
         &unit,
@@ -693,7 +695,7 @@ fn an_update_writes_the_receiver_only() {
         &registers(&world, &[("r", 0), ("s", 0)]),
     );
     let after = step_history(
-        world.refinement(),
+        &world.refinement(),
         &system,
         &history,
         &pre,
@@ -715,7 +717,7 @@ fn a_created_object_starts_at_the_initial_literal_and_a_deleted_one_loses_its_va
     let world = unit.world(LIFE);
     let system = world.concrete_system(UNLIMITED);
     let pre = registers(&world, &[("r", 1)]);
-    let history = initial_history(world.refinement(), &system, &pre);
+    let history = initial_history(&world.refinement(), &system, &pre);
     let (written, reached) = transition(
         &world,
         &unit,
@@ -724,7 +726,7 @@ fn a_created_object_starts_at_the_initial_literal_and_a_deleted_one_loses_its_va
         &registers(&world, &[("r", 0)]),
     );
     let history = step_history(
-        world.refinement(),
+        &world.refinement(),
         &system,
         &history,
         &pre,
@@ -738,7 +740,7 @@ fn a_created_object_starts_at_the_initial_literal_and_a_deleted_one_loses_its_va
     let both = registers(&world, &[("r", 0), ("s", 0)]);
     let (spawned, reached) = transition(&world, &unit, &pre, "spawn", &both);
     let history = step_history(
-        world.refinement(),
+        &world.refinement(),
         &system,
         &history,
         &pre,
@@ -758,7 +760,7 @@ fn a_created_object_starts_at_the_initial_literal_and_a_deleted_one_loses_its_va
         &registers(&world, &[("r", 0)]),
     );
     let history = step_history(
-        world.refinement(),
+        &world.refinement(),
         &system,
         &history,
         &pre,
@@ -811,16 +813,16 @@ fn decimal_and_enum_history_rows_check_and_key() {
             "enum Phase {{ OPEN, SHUT }}\n{}",
             register_history(&format!("{LAST}\n{row}"))
         ));
-        let checked: Vec<&str> = world
-            .refinement()
+        let refinement = world.refinement();
+        let checked: Vec<&str> = refinement
             .history()
             .iter()
-            .map(|row| row.field.as_str())
+            .map(|row| row.field())
             .collect();
         assert_eq!(checked, ["last", "d"], "{declared} = {initial}");
         let system = world.concrete_system(UNLIMITED);
         let values = initial_history(
-            world.refinement(),
+            &world.refinement(),
             &system,
             &world.concrete_state(&[("value", int(0))]),
         );
@@ -906,7 +908,7 @@ fn the_history_values_are_keyed_by_object_then_field() {
     let world = unit.world(&text);
     let system = world.concrete_system(UNLIMITED);
     let pre = registers(&world, &[("r", 1), ("s", 0)]);
-    let history = initial_history(world.refinement(), &system, &pre);
+    let history = initial_history(&world.refinement(), &system, &pre);
     let listed: Vec<(String, String)> = history
         .iter()
         .map(|(object, field, _)| (object.key.clone(), field.to_owned()))
@@ -929,7 +931,7 @@ fn the_history_values_are_keyed_by_object_then_field() {
         &registers(&world, &[("r", 0), ("s", 0)]),
     );
     let after = step_history(
-        world.refinement(),
+        &world.refinement(),
         &system,
         &history,
         &pre,
@@ -1011,7 +1013,7 @@ fn a_failed_update_skips_the_rows_of_its_own_object_only() {
     let system = world.concrete_system(UNLIMITED);
     let pre = registers(&world, &[("r", 0), ("s", 0)]);
     let position = RefinementPosition {
-        history: initial_history(world.refinement(), &system, &pre),
+        history: initial_history(&world.refinement(), &system, &pre),
         concrete: pre.clone(),
         abstract_states: vec![world.abstract_state(&[("value", int(0)), ("prev", int(0))])],
         candidate_clock_blocks: vec![0],
@@ -1025,7 +1027,7 @@ fn a_failed_update_skips_the_rows_of_its_own_object_only() {
         &registers(&world, &[("r", 1), ("s", 0)]),
     );
     let verdict = check_step(
-        world.refinement(),
+        &world.refinement(),
         &system,
         &world.abstract_system(UNLIMITED),
         &position,

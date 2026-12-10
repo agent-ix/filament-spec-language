@@ -131,21 +131,16 @@ fn with_target<R>(
                 return Err(ContractRefusal::Unsupported(claim.form, reason));
             }
             if matches!(claim.target, ContractSubject::Simulation { .. }) {
-                let refinement = package
+                let (refinement, refinement_facts) = package
                     .graph()
-                    .refinements()
-                    .iter()
-                    .find(|refinement| {
-                        refinement
-                            .v2_emission()
-                            .is_ok_and(|emission| emission.identity == *request.claim.node())
-                    })
+                    .refinement_emitting(request.claim.node())
                     .ok_or_else(|| fault("simulation-claim-refinement-is-declared"))?;
                 let operations = refinement
                     .steps()
                     .iter()
-                    .map(|step| {
-                        let (declaring, name) = step.concrete_operation()?;
+                    .enumerate()
+                    .map(|(index, _)| {
+                        let (declaring, name) = refinement_facts.step(index)?.concrete_operation()?;
                         let anchor = package
                             .graph()
                             .operation_anchor_of(declaring.clone(), name)?;
@@ -156,8 +151,9 @@ fn with_target<R>(
                         })
                     })
                     .collect();
+                let refinement = crate::refinement::SourceRefinement::new(refinement, refinement_facts);
                 let simulation = Simulation {
-                    refinement,
+                    refinement: &refinement,
                     world: package,
                     operations,
                     initial: &request.abstract_initial,

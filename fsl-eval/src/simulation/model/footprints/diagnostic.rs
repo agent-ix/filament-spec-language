@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The original static footprint owner under one actual diagnostic constructor.
 
+use filament_checked::model::protocol::{CheckedProtocol};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -11,7 +12,8 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::source::footprint::{
     FootprintDerivationError, FootprintObject, PackageOperation, ReferenceLiterals,
 };
-use fsl_semantics::source::{CheckedBody, CheckedProtocol};
+
+use filament_checked::CheckedBody;
 
 use ix_trace_rs::implements;
 
@@ -356,12 +358,12 @@ impl ModelSystem<'_> {
                     body,
                 } => {
                     let mut parameters = Vec::new();
-                    for binder in &protocol.slots.binders {
+                    for binder in protocol.slots().scopes().binders() {
                         work(values, 1)?;
                         push(
                             values,
                             &mut parameters,
-                            (binder.name.as_str(), &binder.value_type),
+                            (binder.name(), binder.value_type()),
                         )?;
                     }
                     let reads =

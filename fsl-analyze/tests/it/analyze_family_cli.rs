@@ -6,6 +6,7 @@
 //! through the driver binary (`$FSL_BIN`).
 
 use crate::analyze_family_support::{rpc_snapshot, rpc_unit};
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -1082,12 +1083,12 @@ impl fsl_analyze::provider::ExternalProvider for AnsweringProvider {
 pub(crate) const PROCESS_PROVIDER: &str = "fsl.test-process-provider";
 
 pub(crate) fn process_descriptor(backend: &str) -> fsl_route::BackendDescriptor {
-    use fsl_semantics::check::Capability;
+    use filament_checked::model::capability::Capability;
     fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(backend)),
         fsl_route::ProviderOrigin::Process,
         vec![(
-            Some(Capability::ValueValidity.to_wire()),
+            Some(capability_wire(Capability::ValueValidity)),
             Some(fsl_route::Mode::Unbounded.to_wire()),
         )],
         fsl_route::ManifestMembers {

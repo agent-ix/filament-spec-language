@@ -22,7 +22,7 @@ use filament_eval::CallFailure;
 use filament_exact::Meter;
 use fsl_package::checked_views::{
     activation_relation, instance_bound_atoms as view_bound_atoms, temporal_subject,
-    Activation as WireActivation, ClauseOccurrence, FormulaNodeUse, FormulaOperation,
+    ActivationArgument as WireActivation, ClauseOccurrence, FormulaNodeUse, FormulaOperation,
     TemporalSubjectView, ViewRefusal,
 };
 use fsl_package::{
@@ -647,7 +647,7 @@ impl<'p> EvidencePackage<'p> {
                 .temporal_clauses()
                 .get(found.clause)
                 .ok_or_else(unresolved)?;
-            let evaluator_clause = node.clause().evaluator_view();
+            let evaluator_clause = node.clause();
             if !same_formula(graph, evaluator_clause.formula()) {
                 return Err(unreadable("formula-differs"));
             }
@@ -938,24 +938,15 @@ pub fn native_atom_operands(view: &TemporalSubjectView<'_>) -> Vec<Option<Checke
 mod tests {
     use super::{finite_window_profile, operation_of};
     use filament_checked::model::temporal::{FormulaNode, TemporalProfile};
-    use fsl_foundation::source::Span;
-    use fsl_semantics::check::FormulaNode as SourceFormulaNode;
 
     /// FR-516 "Window aggregate atoms": the package cross-check reads no
     /// aggregate node, so `same_formula` never takes it for a `holds` atom.
     #[test]
     fn an_aggregate_node_has_a_package_operation() {
-        let span = Span { start: 0, end: 1 };
-        let source_aggregate = SourceFormulaNode::Aggregate { span };
-        let source_holds = SourceFormulaNode::Holds { span };
-        assert!(matches!(
-            source_aggregate,
-            SourceFormulaNode::Aggregate { span: source_span } if source_span == span
-        ));
-        assert!(matches!(
-            source_holds,
-            SourceFormulaNode::Holds { span: source_span } if source_span == span
-        ));
+        // The provider's `Aggregate` and `Holds` are unit variants; their
+        // source spans are read from `TemporalClauseFacts`, asserted in
+        // `an_aggregate_and_a_holds_atom_read_their_source_spans_from_the_clause_facts`
+        // (tests/it/package_aggregate_route.rs).
         assert_eq!(
             operation_of(&FormulaNode::Aggregate),
             Some(("filament.op.temporal.aggregate", None))

@@ -6,6 +6,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeSet;
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::{BackendId, SourceIdentity};
@@ -15,7 +16,7 @@ use fsl_route::{
     BackendDescriptor, Candidate, CandidateOutcome, DynamicsKind, Mode, ProviderOrigin, Registry,
     SolverBounds,
 };
-use fsl_semantics::check::{Capability, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 

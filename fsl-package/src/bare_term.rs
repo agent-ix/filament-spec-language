@@ -27,7 +27,7 @@ use ix_trace_rs::implements;
 
 type ClauseProtocolFairness = (
     Vec<(
-        fsl_semantics::check::CheckedProtocolFairness,
+        filament_checked::model::protocol::CheckedProtocolFairness,
         fsl_foundation::Span,
     )>,
     Vec<fsl_semantics::check::PackageFairnessMember>,
@@ -39,7 +39,7 @@ use crate::bare_slot::{
     BareProtocolPreparationError, BareSelectionFailure, SlotAdmission, SlotFailure,
 };
 use crate::checked_v2::{wire_graph, wire_graph_with};
-use crate::checked_views::{temporal_subject, Activation, FormulaOperation};
+use crate::checked_views::{temporal_subject, ActivationArgument, FormulaOperation};
 use crate::native_row::{self, NativeRowError};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
@@ -90,11 +90,11 @@ enum ProtocolFairnessOwner {
     },
     Attempt {
         protocol: String,
-        id: fsl_semantics::check::ProtocolNodeId,
+        id: filament_checked::model::protocol::ProtocolNodeId,
     },
     Branch {
         protocol: String,
-        id: fsl_semantics::check::ProtocolNodeId,
+        id: filament_checked::model::protocol::ProtocolNodeId,
         labels: BTreeSet<String>,
     },
     Compensation {
@@ -264,7 +264,7 @@ impl From<crate::checked_views::ClauseBodyRefusal> for BareClauseFormRefusal {
 
 struct FormParts<'a, 'p> {
     over: &'p CheckedNodeId,
-    activation: &'a Activation,
+    activation: &'a ActivationArgument,
     captures: &'a [CheckedNodeId],
     capture_names: &'a [String],
     capture_parameters: &'a [Option<&'p CheckedNodeId>],
@@ -593,9 +593,8 @@ impl<'p> BarePackage<'p> {
         span: fsl_foundation::Span,
         work: &mut W,
     ) -> Result<ClauseProtocolFairness, W::Error> {
-        use fsl_semantics::check::{
-            CheckedProtocolFairness, CheckedProtocolTarget, PackageFairnessMember,
-        };
+        use filament_checked::model::protocol::CheckedProtocolTarget;
+        use fsl_semantics::check::PackageFairnessMember;
 
         let malformed = || BareClauseRefusal::from(fault("fairness-member-is-admitted"));
         let CheckedTerm::Application { arguments, .. } = term else {
@@ -706,18 +705,18 @@ impl<'p> BarePackage<'p> {
                     _ => return Err(malformed().into()),
                 };
                 protocols.push((
-                    CheckedProtocolFairness {
-                        kind: match fairness_kind {
+                    fsl_semantics::check::package_protocol_fairness(
+                        resolved.protocol().to_owned(),
+                        checked_target,
+                        match fairness_kind {
                             CheckedFairnessKind::Weak => FairnessKind::Weak,
                             CheckedFairnessKind::Strong => FairnessKind::Strong,
                         },
-                        protocol: resolved.protocol().to_owned(),
-                        target: checked_target,
-                        granularity: match granularity {
+                        match granularity {
                             CheckedFairnessGranularity::Whole => FairnessGranularity::Whole,
                             CheckedFairnessGranularity::Each => FairnessGranularity::Each,
                         },
-                    },
+                    ),
                     span,
                 ));
             }
@@ -1086,8 +1085,8 @@ impl<'p> BarePackage<'p> {
             || BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(clause.clone()));
         let subject = temporal_subject(package, clause_id).map_err(|_| malformed())?;
         let (trigger, guard) = match subject.activation() {
-            Activation::Origin => (None, None),
-            Activation::Each { trigger, guard } => (Some(trigger), guard.as_ref()),
+            ActivationArgument::Origin => (None, None),
+            ActivationArgument::Each { trigger, guard } => (Some(trigger), guard.as_ref()),
         };
         let clause_index = if locate {
             Some(declaration_index(package, clause_id, "temporal_clause").ok_or_else(malformed)?)
@@ -1453,7 +1452,7 @@ pub struct BareStateClauseDeclaration {
     /// for an invariant or constraint.
     pub operation: Option<BareFrameOperation>,
     /// The observation the clause's kind reads (FR-104).
-    pub observation: fsl_semantics::model::clause_observation::Observation,
+    pub observation: filament_checked::model::observation::Observation,
     /// Whether the clause is an `invariant` (and no `constraint`).
     pub invariant: bool,
 }
@@ -1472,7 +1471,7 @@ impl BarePackage<'_> {
         &self,
     ) -> Result<Vec<BareStateClauseDeclaration>, BareSelectionFailure> {
         use filament_contract_model::{CheckedOperationMember, StateClauseKind};
-        use fsl_semantics::model::clause_observation::Observation;
+        use filament_checked::model::observation::Observation;
         let package = self.package();
         let (_supply, identities) = self.witness()?;
         let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
@@ -1623,7 +1622,7 @@ fn anchor_member<'t>(term: &'t CheckedTerm, name: &str) -> Option<&'t CheckedTer
 /// of the source-checked evaluators": the invariant, precondition and
 /// postcondition bodies from the admitted checked nodes).
 pub struct BareStateClause {
-    observation: fsl_semantics::model::clause_observation::Observation,
+    observation: filament_checked::model::observation::Observation,
     parameters: Vec<(String, usize)>,
     owner_index: usize,
     binders: Vec<NodeKey>,
@@ -1634,7 +1633,7 @@ impl BareStateClause {
     /// The observation the clause's reads take (FR-104): `current` for an
     /// invariant or constraint, `pre` for a precondition, `post` for a
     /// postcondition.
-    pub fn observation(&self) -> fsl_semantics::model::clause_observation::Observation {
+    pub fn observation(&self) -> filament_checked::model::observation::Observation {
         self.observation
     }
 
@@ -1722,7 +1721,7 @@ impl<'p> BarePackage<'p> {
         mut validate: impl FnMut(&ReaderProtocolProjection, &NodeKey) -> Result<(), SlotFailure>,
     ) -> Result<BareStateClause, SlotFailure> {
         use filament_contract_model::StateClauseKind;
-        use fsl_semantics::model::clause_observation::Observation;
+        use filament_checked::model::observation::Observation;
 
         let package = self.package();
         let mut found = None;
@@ -1869,7 +1868,7 @@ impl<'p> BarePackage<'p> {
         name: &str,
     ) -> Result<BareStateClause, BareSelectionFailure> {
         use filament_contract_model::{CheckedOperationMember, StateClauseKind};
-        use fsl_semantics::model::clause_observation::Observation;
+        use filament_checked::model::observation::Observation;
         let package = self.package();
         let (_supply, identities) = self.witness()?;
         let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
@@ -2178,7 +2177,7 @@ impl<'p> BarePackage<'p> {
     pub fn temporal_clause_profile(
         &self,
         clause: &NodeKey,
-    ) -> Result<fsl_semantics::check::TemporalProfile, BareClauseRefusal> {
+    ) -> Result<filament_checked::model::temporal::TemporalProfile, BareClauseRefusal> {
         let node = self.temporal_clause_semantic_node(clause)?;
         let CheckedTerm::Application { operation, .. } = &node.body else {
             return Err(fault("clause-profile-is-admitted").into());
@@ -2191,7 +2190,7 @@ impl<'p> BarePackage<'p> {
             .iter()
             .find(|law| law.role == filament_contract_model::LawRole::TemporalProfile)
             .and_then(|law| {
-                fsl_semantics::check::TemporalProfile::from_identity(&law.definition.identity)
+                fsl_semantics::check::temporal_profile_from_identity(&law.definition.identity)
             })
             .ok_or_else(|| fault("clause-profile-is-admitted"))?;
         Ok(profile)
@@ -2661,7 +2660,9 @@ impl<'p> BarePackage<'p> {
             work,
             ..
         } = resolution;
-        use fsl_semantics::check::{BinaryTemporal, PackageFormulaNode, UnaryTemporal};
+        use filament_checked::model::temporal::BinaryTemporal;
+        use fsl_semantics::check::PackageFormulaNode;
+        use filament_checked::model::temporal::UnaryTemporal;
         let package = self.package();
         work.text(row.name.as_ref())?;
         let name = row.name.as_ref().to_owned();
@@ -2715,9 +2716,11 @@ impl<'p> BarePackage<'p> {
             };
         let over = binder(parts.over)?;
         let (activation, trigger) = match parts.activation {
-            Activation::Origin => (fsl_semantics::check::Activation::Origin, None),
-            Activation::Each { trigger, guard } => (
-                fsl_semantics::check::Activation::Each {
+            ActivationArgument::Origin => {
+                (filament_checked::model::temporal::Activation::Origin, None)
+            }
+            ActivationArgument::Each { trigger, guard } => (
+                filament_checked::model::temporal::Activation::Each {
                     guarded: guard.is_some(),
                 },
                 Some(binder(trigger)?),
@@ -2816,7 +2819,7 @@ impl<'p> BarePackage<'p> {
                 },
             });
         }
-        let profile = fsl_semantics::check::TemporalProfile::from_identity(
+        let profile = fsl_semantics::check::temporal_profile_from_identity(
             &parts.profile.definition.identity,
         )
         .ok_or_else(malformed)?;
@@ -2845,7 +2848,7 @@ impl<'p> BarePackage<'p> {
 #[implements("FR-940-AC-39", "FR-940-AC-58")]
 pub(crate) fn checked_interval(
     interval: &crate::CheckedOperationInterval,
-) -> Option<fsl_semantics::check::CheckedInterval> {
+) -> Option<filament_checked::model::temporal::CheckedInterval> {
     use filament_semantic_value::bound::{TemporalInterval, TemporalUpper};
 
     match interval {
@@ -2854,7 +2857,7 @@ pub(crate) fn checked_interval(
                 None => TemporalUpper::Open,
                 Some(upper) => TemporalUpper::Finite(upper.to_u64()?),
             };
-            Some(fsl_semantics::check::CheckedInterval::Steps(
+            Some(filament_checked::model::temporal::CheckedInterval::Steps(
                 TemporalInterval::new(lower.to_u64()?, upper).ok()?,
             ))
         }
@@ -2882,7 +2885,9 @@ pub(crate) fn checked_interval(
                 }
             }
             .ok()?;
-            Some(fsl_semantics::check::CheckedInterval::Timed(interval))
+            Some(filament_checked::model::temporal::CheckedInterval::Timed(
+                interval,
+            ))
         }
     }
 }

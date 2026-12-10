@@ -97,9 +97,10 @@
 //! use fsl_eval::value::CheckedPackageEvaluation;
 //! use fsl_foundation::QualifiedName;
 //! use fsl_package::CheckedPackage;
-//! use fsl_semantics::{check::CheckedExpression, model::object_environment::ObjectEnvironment};
+//! use fsl_semantics::ExpressionRecord;
+//! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
-//! fn accepted(package: &CheckedPackage, name: &QualifiedName, expression: &CheckedExpression,
+//! fn accepted(package: &CheckedPackage, name: &QualifiedName, expression: &ExpressionRecord,
 //!             objects: &ObjectEnvironment, meter: &mut Meter) {
 //!     let _ = package.call(name, vec![], objects, meter);
 //!     let _ = package.evaluate(expression, vec![], objects, meter);
@@ -211,7 +212,7 @@
 //! is intended to be a simple Boolean.
 //!
 //! ```compile_fail,E0616
-//! use fsl_semantics::check::CheckedExpression;
+//! use filament_checked::model::expression::CheckedExpression;
 //! use filament_semantic_value::checking::CheckingLimits;
 //! fn hand_built(expression: CheckedExpression) -> CheckedExpression {
 //!     CheckedExpression {

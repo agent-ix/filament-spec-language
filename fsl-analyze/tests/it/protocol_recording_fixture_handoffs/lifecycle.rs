@@ -1026,7 +1026,7 @@ finish Done as (d: Boolean) { d };
                 .graph()
                 .protocol_node_keys("Count")
                 .expect("original checked identities")
-                .nodes[&protocol.finish.as_ref().unwrap().0];
+                .nodes()[&protocol.finish().as_ref().unwrap().0];
             let execution =
                 WorkflowInstanceKey::try_new("test/repeat".to_owned(), b"separate-origin".to_vec())
                     .unwrap();

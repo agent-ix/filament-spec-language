@@ -401,10 +401,10 @@ mod tests {
     /// rather than crate-wide). The checking limits and `CheckMode` live in
     /// the layer-SV leaf `filament-semantic-value` and are defined in no scanned
     /// tree ([`assert_not_defined_in_fsl`]).
-    /// `SemanticCheckRefusal` and `FslCheckedGraph` are canonical types, which
+    /// `SemanticCheckRefusal` and `SourceCheckedGraph` are canonical types, which
     /// `arch-lint canonical-types` holds to one definition.
     ///
-    /// **Updated.** The S3 output is FslCheckedGraph, which owns the checking methods.
+    /// **Updated.** The S3 output is SourceCheckedGraph, which owns the checking methods.
     /// CheckedPackage is the separate S4 type owned by fsl-package, so it is
     /// outside this check-scoped assertion and covered by its own TC-243 test.
     /// This test does not itself verify FR-087-AC-9 (TC-256, the
@@ -415,9 +415,9 @@ mod tests {
         let definitions = scan_crate(&workspace_root()).expect("scan runs");
         let methods = [
             ("PackageDeclarations", "check"),
-            ("FslCheckedGraph", "check_expression"),
-            ("FslCheckedGraph", "check_postcondition_expression"),
-            ("FslCheckedGraph", "check_clause_expression"),
+            ("SourceCheckedGraph", "check_expression"),
+            ("SourceCheckedGraph", "check_postcondition_expression"),
+            ("SourceCheckedGraph", "check_clause_expression"),
         ];
         for (self_ty, method) in methods {
             let key = (self_ty.to_owned(), method.to_owned());

@@ -7213,6 +7213,7 @@ pub fn read_outcome_document_owned(
     read_outcome_document_owned_in_context(wire, None)
 }
 
+#[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81")]
 fn read_outcome_document_owned_in_context(
     wire: serde_json::Value,
     context: Option<&crate::DiagnosticReadContext<'_>>,
@@ -7249,12 +7250,27 @@ fn read_outcome_document_owned_in_context(
         .get("items")
         .and_then(serde_json::Value::as_array)
         .expect("the schema requires items");
-    fn record(item: &serde_json::Value) -> &serde_json::Value {
-        item.get("record").unwrap_or(item)
+    // `OutcomeItem` writes these beside `record`; `fsl-analyze`'s analyze and
+    // prove item writer moves them inside it. The prefix locates the one read.
+    fn member<'a>(
+        item: &'a serde_json::Value,
+        name: &str,
+    ) -> Option<(&'static str, &'a serde_json::Value)> {
+        let nested = item.get("record").and_then(|record| record.get(name));
+        nested
+            .map(|value| ("record/", value))
+            .or_else(|| item.get(name).map(|value| ("", value)))
     }
-    let has_stream = items
-        .iter()
-        .any(|item| record(item).get("load_buffering_diagnostics").is_some());
+    const STREAM: &str = "load_buffering_diagnostics";
+    if let Some(position) = items.iter().position(|item| {
+        item.get(STREAM).is_some() && item.get("record").and_then(|r| r.get(STREAM)).is_some()
+    }) {
+        return Err(OutcomeReadError::Schema(LocatedReason::new(
+            format!("/items/{position}/{STREAM}"),
+            "an item carries one diagnostic stream",
+        )));
+    }
+    let has_stream = items.iter().any(|item| member(item, STREAM).is_some());
     if context.is_none() && has_stream {
         return Err(crate::DiagnosticReadError::ContextRequired.into());
     }
@@ -7275,23 +7291,20 @@ fn read_outcome_document_owned_in_context(
             if !context.items.iter().any(|item| item.request_index == index) {
                 return Err(crate::DiagnosticReadError::ItemContext(index).into());
             }
-            let record = record(item);
             if streams.iter().any(|(prior, _, _)| *prior == index) {
                 return Err(crate::DiagnosticReadError::ItemContext(index).into());
             }
-            let stream = record
-                .get("load_buffering_diagnostics")
-                .map(|value| {
+            let stream = member(item, STREAM)
+                .map(|(within, value)| {
                     serde_json::from_value::<crate::RecordedDiagnosticStream>(value.clone())
                         .map_err(|source| OutcomeReadError::Member {
-                            path: format!("/items/{position}/load_buffering_diagnostics"),
+                            path: format!("/items/{position}/{within}{STREAM}"),
                             source,
                         })
                 })
                 .transpose()?;
-            let legacy_pairs = record
-                .get("warnings")
-                .and_then(serde_json::Value::as_array)
+            let legacy_pairs = member(item, "warnings")
+                .and_then(|(_, warnings)| warnings.as_array())
                 .is_some_and(|warnings| {
                     warnings.iter().any(|warning| {
                         warning.get("code").and_then(serde_json::Value::as_str)
@@ -8333,49 +8346,7 @@ impl OutcomeDocument {
                 let owner = output_owner
                     .as_deref_mut()
                     .ok_or(crate::result::CauseCodecError::OutputAdmissionUnavailable)?;
-                let projection =
-                    cause.project_fields(&mut |request| owner.admit_value_funding(request));
-                if let Err(failure) = projection {
-                    if !matches!(
-                        failure,
-                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Unavailable
-                    ) {
-                        return Err(match failure {
-                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Pending => {
-                            crate::result::CauseCodecError::IncompleteProjection(
-                                fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending,
-                            )
-                        }
-                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Unavailable => unreachable!(),
-                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
-                            filament_exact::ValueFundingError::Policy(error),
-                        ) => crate::result::CauseCodecError::IncompleteProjectionAdmission(error),
-                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
-                            filament_exact::ValueFundingError::Allocation { requested },
-                        ) => crate::result::CauseCodecError::IncompleteProjectionNative(
-                            crate::result::IncompleteProjectionNativeFailure::Allocation {
-                                requested,
-                            },
-                        ),
-                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
-                            filament_exact::ValueFundingError::Capacity { requested },
-                        ) => crate::result::CauseCodecError::IncompleteProjectionNative(
-                            crate::result::IncompleteProjectionNativeFailure::Capacity {
-                                requested,
-                            },
-                        ),
-                    });
-                    }
-                }
-                let fields = match cause.projected_fields() {
-                    Ok(fields) => fields
-                        .map(|fields| crate::projected_fields_json(fields, owner))
-                        .transpose()?,
-                    Err(fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable) => None,
-                    Err(state @ fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending) => {
-                        return Err(crate::result::CauseCodecError::IncompleteProjection(state));
-                    }
-                };
+                let fields = crate::result::keep_incomplete_fields_json(cause, owner)?;
                 let value_path = cause
                     .source_value_path()
                     .map(|path| crate::runtime_value_path_json(path, output_owner.as_deref_mut()))
@@ -9049,7 +9020,7 @@ mod tests {
             )
             .expect("nonzero denominator")
         };
-        let confidence = statistical::Confidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10))
+        let confidence = statistical::StatisticalConfidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10))
             .expect("valid confidence");
         let estimate = match decision {
             Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor) => None,
@@ -10338,6 +10309,103 @@ mod tests {
             read.items()[0]["diagnostics"][0]["locus"]["pointer"],
             "/traces/0/states/0/record/fields/value"
         );
+    }
+
+    /// An item holds one diagnostic stream, beside its record or inside it.
+    #[trace("FSpec-FR-331-AC-79")]
+    #[test]
+    fn an_item_with_two_diagnostic_streams_is_refused() {
+        let mut terminal = TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::Proved {
+                basis: ProofBasis::BoundedComplete { depth: 1 },
+                certification: Certification::Certified,
+            },
+        );
+        let items = vec![OutcomeItem::from_terminal(&mut terminal)];
+        let document =
+            OutcomeDocument::settled(Operation::Prove, None, items).with_empty_lifecycle_members();
+        let mut wire: Value =
+            serde_json::from_slice(&document.to_bytes().expect("outcome writes")).expect("JSON");
+        wire["items"][0]["load_buffering_diagnostics"] = json!({});
+        wire["items"][0]["record"]["load_buffering_diagnostics"] = json!({});
+        assert!(matches!(
+            read_outcome_document_owned(wire),
+            Err(OutcomeReadError::Schema(reason))
+                if reason.to_string().contains("one diagnostic stream")
+        ));
+    }
+
+    /// A stream that does not read is located where it was written.
+    #[trace("FSpec-FR-331-AC-79")]
+    #[test]
+    fn an_unreadable_stream_is_located_beside_or_inside_the_record() {
+        let mut terminal = TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::Proved {
+                basis: ProofBasis::BoundedComplete { depth: 1 },
+                certification: Certification::Certified,
+            },
+        );
+        let items = vec![OutcomeItem::from_terminal(&mut terminal)];
+        let document =
+            OutcomeDocument::settled(Operation::Prove, None, items).with_empty_lifecycle_members();
+        let base: Value =
+            serde_json::from_slice(&document.to_bytes().expect("outcome writes")).expect("JSON");
+        let facts = [crate::DiagnosticItemContext {
+            request_index: RequestIndex::new(0),
+            applicable: true,
+            disposition_settled: false,
+        }];
+        let context = crate::DiagnosticReadContext {
+            grant: None,
+            items: &facts,
+        };
+        for (within, expected) in [
+            (None, "/items/0/load_buffering_diagnostics"),
+            (Some("record"), "/items/0/record/load_buffering_diagnostics"),
+        ] {
+            let mut wire = base.clone();
+            let item = &mut wire["items"][0];
+            let holder = match within {
+                Some(name) => &mut item[name],
+                None => item,
+            };
+            holder["load_buffering_diagnostics"] = json!(7);
+            assert!(matches!(
+                read_outcome_document_owned_in_context(wire, Some(&context)),
+                Err(OutcomeReadError::Member { path, .. }) if path == expected
+            ));
+        }
+    }
+
+    /// FR-090-AC-27: unprojectable family fields are refused, not left out.
+    #[trace("FR-090-AC-27", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn an_execute_outcome_refuses_unavailable_family_fields() {
+        use fsl_foundation::semantic_incomplete::{
+            IncompleteFields, IncompleteProjectionState, SemanticIncomplete,
+        };
+        let cause = SemanticIncomplete {
+            code: "unavailable_observation".to_owned(),
+            cause: "missing-required-valuation".to_owned(),
+            fields: IncompleteFields::Unavailable,
+            occurrence_index: None,
+            value_path: None,
+            source: None,
+        };
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 256,
+                output_bytes: 4096,
+            },
+        );
+        assert!(matches!(
+            OutcomeDocument::from_call(&mut CallOutcome::FamilyIncomplete(cause), Some(&mut owner)),
+            Err(crate::CauseCodecError::IncompleteProjection(
+                IncompleteProjectionState::Unavailable
+            ))
+        ));
     }
 
     /// FR-621-AC-18 / FSpec FR-520-AC-15: an analyze item diagnostic with code

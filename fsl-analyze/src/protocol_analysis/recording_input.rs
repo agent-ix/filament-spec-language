@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_exact::NodeKey;
 use fsl_eval::simulation::model::ModelCheckInput;
 use fsl_eval::simulation::protocol::{
@@ -10,8 +11,13 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::value::ProtocolSlot;
 use fsl_package::protocol_view::{self, ControlBody, ControlOperation};
-use fsl_semantics::check::{self, CheckedControl, CheckedControlTree, ProtocolNodeId};
-use fsl_semantics::CheckedBody;
+use fsl_semantics::check::{self};
+use fsl_semantics::source::{
+    package_deadline, package_recording_terms, recording_fifo_binder, PackageRecordingBinder,
+    PackageRecordingControl, PackageRecordingEdge, PackageRecordingFacts,
+};
+use filament_checked::model::protocol::CheckedControlTree;
+use filament_checked::CheckedBody;
 
 use super::obligation_order::{Member, NodeSubject};
 use super::recording::RecordingRefusal;
@@ -56,13 +62,13 @@ pub(super) struct Slots<'a> {
     pub bodies: Vec<NodeBody<'a>>,
     pub choices: Vec<Choice<'a>>,
     pub repeats: Vec<Repeat<'a>>,
-    pub binders: Vec<check::CheckedSlotBinder>,
+    pub binders: Vec<filament_checked::model::protocol::CheckedSlotBinder>,
     pub package_binders: Vec<fsl_package::CheckedNodeId>,
 }
 
 /// Original source metadata or a projection of the original package loop table.
 pub(super) enum Repeat<'a> {
-    Source(&'a check::CheckedRepeat),
+    Source(&'a filament_checked::model::protocol::CheckedRepeat),
     Package {
         node: ProtocolNodeId,
         maximum: Option<u64>,
@@ -73,7 +79,7 @@ impl Repeat<'_> {
     #[implements("FR-895-AC-1", "FR-990-AC-12")]
     pub(super) fn node(&self) -> ProtocolNodeId {
         match self {
-            Self::Source(repeat) => repeat.node,
+            Self::Source(repeat) => repeat.node(),
             Self::Package { node, .. } => *node,
         }
     }
@@ -81,7 +87,7 @@ impl Repeat<'_> {
     #[implements("FR-895-AC-1", "FR-990-AC-12")]
     pub(super) fn maximum(&self) -> Option<u64> {
         match self {
-            Self::Source(repeat) => repeat.max,
+            Self::Source(repeat) => repeat.maximum(),
             Self::Package { maximum, .. } => *maximum,
         }
     }
@@ -90,7 +96,7 @@ impl Repeat<'_> {
 pub(super) enum Ordering<'a> {
     Unordered,
     Fifo {
-        binder: check::CheckedBinder,
+        binder: filament_checked::model::protocol::CheckedBinder,
         key: Body<'a>,
     },
     PackageFifo {
@@ -118,13 +124,13 @@ pub(super) struct Obligations<'a> {
 }
 
 pub(super) enum Compensation<'a> {
-    Source(&'a check::CheckedCompensation),
+    Source(&'a filament_checked::model::protocol::CheckedCompensation),
     Package {
         index: usize,
         effect: ProtocolNodeId,
-        commit: check::CheckedCommit,
+        commit: filament_checked::model::protocol::CheckedCommit,
         clock: &'a str,
-        within: check::CheckedDeadline,
+        within: filament_checked::model::protocol::CheckedDeadline,
     },
 }
 
@@ -134,7 +140,7 @@ impl Compensation<'_> {
         obligations: &'view Obligations<'_>,
     ) -> Result<&'view str, RecordingRefusal> {
         match self {
-            Self::Source(value) => Ok(&value.name),
+            Self::Source(value) => Ok(&value.name()),
             Self::Package { index, .. } => obligations
                 .package
                 .as_ref()
@@ -145,31 +151,31 @@ impl Compensation<'_> {
 
     pub(super) fn effect(&self) -> ProtocolNodeId {
         match self {
-            Self::Source(value) => value.effect,
+            Self::Source(value) => value.effect(),
             Self::Package { effect, .. } => *effect,
         }
     }
     pub(super) fn clock(&self) -> &str {
         match self {
-            Self::Source(value) => &value.clock,
+            Self::Source(value) => &value.clock(),
             Self::Package { clock, .. } => clock,
         }
     }
-    pub(super) fn within(&self) -> check::CheckedDeadline {
+    pub(super) fn within(&self) -> filament_checked::model::protocol::CheckedDeadline {
         match self {
-            Self::Source(value) => value.within,
+            Self::Source(value) => value.within(),
             Self::Package { within, .. } => *within,
         }
     }
-    pub(super) fn commit(&self) -> check::CheckedCommit {
+    pub(super) fn commit(&self) -> filament_checked::model::protocol::CheckedCommit {
         match self {
-            Self::Source(value) => value.commit.clone(),
+            Self::Source(value) => value.commit().clone(),
             Self::Package { commit, .. } => commit.clone(),
         }
     }
     pub(super) fn maximum_attempts(&self, obligations: &Obligations<'_>) -> Option<u64> {
         match self {
-            Self::Source(value) => Some(value.maximum_attempts),
+            Self::Source(value) => Some(value.maximum_attempts()),
             Self::Package { index, .. } => obligations
                 .package
                 .as_ref()?
@@ -179,30 +185,30 @@ impl Compensation<'_> {
 }
 
 pub(super) enum Await<'a> {
-    Source(&'a check::CheckedAwait),
+    Source(&'a filament_checked::model::protocol::CheckedAwait),
     Package {
         node: ProtocolNodeId,
         clock: &'a str,
-        within: check::CheckedDeadline,
+        within: filament_checked::model::protocol::CheckedDeadline,
     },
 }
 
 impl Await<'_> {
     pub(super) fn node(&self) -> ProtocolNodeId {
         match self {
-            Self::Source(value) => value.node,
+            Self::Source(value) => value.node(),
             Self::Package { node, .. } => *node,
         }
     }
     pub(super) fn clock(&self) -> &str {
         match self {
-            Self::Source(value) => &value.clock,
+            Self::Source(value) => &value.clock(),
             Self::Package { clock, .. } => clock,
         }
     }
-    pub(super) fn within(&self) -> check::CheckedDeadline {
+    pub(super) fn within(&self) -> filament_checked::model::protocol::CheckedDeadline {
         match self {
-            Self::Source(value) => value.within,
+            Self::Source(value) => value.within(),
             Self::Package { within, .. } => *within,
         }
     }
@@ -268,17 +274,17 @@ impl ProtocolOrderKeys {
 
     #[implements("FR-990-AC-12", "FR-990-AC-14")]
     fn source(
-        source: &check::CheckedProtocol,
+        source: &filament_checked::model::protocol::CheckedProtocol,
         owner: &fsl_package::CheckedPackage,
     ) -> Result<Self, RecordingRefusal> {
         use filament_semantic_value::protocol::ProtocolNodeKind;
 
         let keys = owner
             .graph()
-            .protocol_node_keys(&source.name)
+            .protocol_node_keys(&source.name())
             .ok_or_else(missing_key)?;
         let mut controls = keys
-            .nodes
+            .nodes()
             .iter()
             .map(|(node, key)| {
                 (
@@ -290,48 +296,48 @@ impl ProtocolOrderKeys {
                 )
             })
             .collect::<BTreeMap<_, _>>();
-        for control in &source.controls.controls {
-            if controls.contains_key(&control.node) {
+        for control in source.controls().controls() {
+            if controls.contains_key(&control.node()) {
                 continue;
             }
             let parent = source
-                .controls
-                .controls
+                .controls()
+                .controls()
                 .iter()
-                .find(|parent| parent.children.contains(&control.node))
+                .find(|parent| parent.children().contains(&control.node()))
                 .ok_or_else(missing_key)?;
-            let member = match control.kind {
+            let member = match control.kind() {
                 ProtocolNodeKind::Case | ProtocolNodeKind::Branch => {
-                    Member::Label(control.name.clone())
+                    Member::Label(control.name().to_owned())
                 }
-                _ if parent.kind == ProtocolNodeKind::Await => {
+                _ if parent.kind() == ProtocolNodeKind::Await => {
                     let edge = source
-                        .edges
+                        .edges()
                         .iter()
                         .find(|edge| {
-                            edge.to.node == control.node
-                                && edge.to.port == check::Port::Enter
+                            edge.to().node() == control.node()
+                                && edge.to().port() == filament_checked::model::protocol::Port::Enter
                                 && matches!(
-                                    edge.kind,
-                                    check::EdgeKind::AwaitSuccess | check::EdgeKind::AwaitTimeout
+                                    edge.kind(),
+                                    filament_checked::model::protocol::EdgeKind::AwaitSuccess | filament_checked::model::protocol::EdgeKind::AwaitTimeout
                                 )
                         })
                         .ok_or_else(missing_key)?;
-                    match edge.kind {
-                        check::EdgeKind::AwaitSuccess => Member::Then,
-                        check::EdgeKind::AwaitTimeout => Member::Timeout,
+                    match edge.kind() {
+                        filament_checked::model::protocol::EdgeKind::AwaitSuccess => Member::Then,
+                        filament_checked::model::protocol::EdgeKind::AwaitTimeout => Member::Timeout,
                         _ => return Err(missing_key()),
                     }
                 }
                 _ => return Err(missing_key()),
             };
             let anchor = keys
-                .nodes
-                .get(&parent.node)
+                .nodes()
+                .get(&parent.node())
                 .cloned()
                 .ok_or_else(missing_key)?;
             controls.insert(
-                control.node,
+                control.node(),
                 NodeSubject {
                     anchor,
                     member: Some(member),
@@ -339,43 +345,43 @@ impl ProtocolOrderKeys {
             );
         }
         if source
-            .finish
+            .finish()
             .as_ref()
             .is_some_and(|(node, _)| !controls.contains_key(node))
         {
             return Err(missing_key());
         }
         let channels = source
-            .channels
+            .channels()
             .iter()
             .enumerate()
             .map(|(index, channel)| {
-                keys.channels
-                    .get(&channel.name)
+                keys.channels()
+                    .get(channel.name())
                     .cloned()
                     .map(|key| (index, key))
                     .ok_or_else(missing_key)
             })
             .collect::<Result<_, _>>()?;
         let roles = source
-            .roles
+            .roles()
             .iter()
             .enumerate()
             .map(|(index, role)| {
-                keys.roles
-                    .get(&role.name)
+                keys.roles()
+                    .get(role.name())
                     .cloned()
                     .map(|key| (index, key))
                     .ok_or_else(missing_key)
             })
             .collect::<Result<_, _>>()?;
         let compensations = source
-            .obligations
-            .compensations
+            .obligations()
+            .compensations()
             .iter()
             .enumerate()
             .map(|(index, _)| {
-                keys.compensations
+                keys.compensations()
                     .get(&index)
                     .cloned()
                     .map(|key| (index, key))
@@ -383,15 +389,15 @@ impl ProtocolOrderKeys {
             })
             .collect::<Result<_, _>>()?;
         let requirements = source
-            .requirements
+            .requirements()
             .iter()
             .enumerate()
             .map(|(index, requirement)| {
                 owner
                     .graph()
                     .temporal_clauses()
-                    .get(requirement.temporal)
-                    .map(|clause| (index, clause.identity()))
+                    .get(requirement.temporal())
+                    .map(|clause| (index, clause.identity().clone()))
                     .ok_or_else(missing_key)
             })
             .collect::<Result<_, _>>()?;
@@ -414,103 +420,103 @@ pub(super) struct Protocol<'a> {
     pub controls: CheckedControlTree,
     pub package_control_nodes: Option<std::collections::BTreeMap<ProtocolNodeId, ProtocolNodeId>>,
     pub roles: Vec<Role>,
-    pub owners: Vec<check::CheckedOwner>,
-    pub vias: Vec<check::CheckedVia>,
-    pub edges: Vec<check::CausalEdge>,
+    pub owners: Vec<filament_checked::model::protocol::CheckedOwner>,
+    pub vias: Vec<filament_checked::model::protocol::CheckedVia>,
+    pub edges: Vec<filament_checked::model::protocol::CausalEdge>,
     pub finish: Option<(ProtocolNodeId, String)>,
     pub slots: Slots<'a>,
     pub channels: Vec<Channel<'a>>,
-    pub requirements: Vec<&'a check::CheckedRequirement>,
+    pub requirements: Vec<&'a filament_checked::model::protocol::CheckedRequirement>,
     pub awaits: Vec<Await<'a>>,
-    pub parallels: Vec<&'a check::CheckedParallel>,
+    pub parallels: Vec<&'a filament_checked::model::protocol::CheckedParallel>,
 }
 
 impl<'a> Protocol<'a> {
     pub(super) fn source(
-        source: &'a check::CheckedProtocol,
+        source: &'a filament_checked::model::protocol::CheckedProtocol,
         owner: &fsl_package::CheckedPackage,
     ) -> Result<Self, RecordingRefusal> {
         let order_keys = ProtocolOrderKeys::source(source, owner)?;
         Ok(Self {
             order_keys,
-            name: source.name.clone(),
+            name: source.name().to_owned(),
             on_each: matches!(
-                source.obligations.activation,
-                check::CheckedActivation::OnEach { .. }
+                source.obligations().activation(),
+                filament_checked::model::protocol::CheckedActivation::OnEach { .. }
             ),
             obligations: Obligations {
                 compensations: source
-                    .obligations
-                    .compensations
+                    .obligations()
+                    .compensations()
                     .iter()
                     .map(Compensation::Source)
                     .collect(),
                 package: None,
             },
-            controls: source.controls.clone(),
+            controls: source.controls().clone(),
             package_control_nodes: None,
             roles: source
-                .roles
+                .roles()
                 .iter()
                 .map(|role| Role {
-                    name: role.name.clone(),
-                    replicated: role.replicated,
+                    name: role.name().to_owned(),
+                    replicated: role.replicated(),
                 })
                 .collect(),
-            owners: source.owners.clone(),
-            vias: source.vias.clone(),
-            edges: source.edges.clone(),
-            finish: source.finish.clone(),
+            owners: source.owners().to_vec(),
+            vias: source.vias().to_vec(),
+            edges: source.edges().to_vec(),
+            finish: source.finish().map(|(node, name)| (node, name.to_owned())),
             slots: Slots {
                 bodies: source
-                    .slots
-                    .bodies
+                    .slots()
+                    .bodies()
                     .iter()
                     .map(|body| NodeBody {
-                        node: body.node,
-                        body: Body::Source(&body.body),
+                        node: body.node(),
+                        body: Body::Source(&body.body()),
                     })
                     .collect(),
                 choices: source
-                    .slots
-                    .choices
+                    .slots()
+                    .choices()
                     .iter()
                     .map(|choice| Choice {
-                        node: choice.node,
+                        node: choice.node(),
                         cases: choice
-                            .cases
+                            .cases()
                             .iter()
                             .map(|case| Case {
-                                name: case.name.clone(),
-                                guard: Body::Source(&case.guard),
+                                name: case.name().to_owned(),
+                                guard: Body::Source(&case.guard()),
                             })
                             .collect(),
                     })
                     .collect(),
-                repeats: source.slots.repeats.iter().map(Repeat::Source).collect(),
-                binders: source.slots.binders.clone(),
+                repeats: source.slots().repeats().iter().map(Repeat::Source).collect(),
+                binders: source.slots().scopes().binders().to_vec(),
                 package_binders: Vec::new(),
             },
             channels: source
-                .channels
+                .channels()
                 .iter()
                 .map(|channel| Channel {
-                    name: channel.name.clone(),
-                    ordering: match &channel.ordering {
-                        check::CheckedOrdering::Unordered => Ordering::Unordered,
-                        check::CheckedOrdering::Fifo { binder, key } => Ordering::Fifo {
-                            binder: (**binder).clone(),
-                            key: Body::Source(key),
+                    name: channel.name().to_owned(),
+                    ordering: match &channel.ordering() {
+                        filament_checked::model::protocol::CheckedOrdering::Unordered => Ordering::Unordered,
+                        filament_checked::model::protocol::CheckedOrdering::Fifo(fifo) => Ordering::Fifo {
+                            binder: recording_fifo_binder(fifo),
+                            key: Body::Source(fifo.key()),
                         },
                     },
-                    delivery: channel.delivery,
-                    capacity: channel.capacity.clone(),
-                    overflow: channel.overflow,
+                    delivery: channel.delivery(),
+                    capacity: channel.capacity().clone(),
+                    overflow: channel.overflow(),
                 })
                 .collect(),
-            requirements: source.requirements.iter().collect(),
-            awaits: source.awaits.iter().map(Await::Source).collect(),
-            parallels: source.parallels.iter().collect(),
+            requirements: source.requirements().iter().collect(),
+            awaits: source.awaits().iter().map(Await::Source).collect(),
+            parallels: source.parallels().iter().collect(),
         })
     }
 
@@ -619,30 +625,23 @@ impl<'a> Protocol<'a> {
             let mut bodies = Vec::new();
             let mut choices = Vec::new();
             let mut owners = Vec::new();
-            let mut binders = vec![check::CheckedSlotBinder {
-                name: "over".to_owned(),
-                value_type: program.over_type.clone(),
-                node: None,
-                ranged: false,
-            }];
+            let mut binders = Vec::new();
             let mut package_binders = vec![program.over.clone()];
             let mut pending: Vec<(ProtocolNodeId, Option<DeclaringCase>)> =
                 vec![(program.root, None)];
             while let Some((id, parent_case)) = pending.pop() {
                 let control = program.controls.get(&id)?;
                 if let Some(DeclaringCase { path, subject }) = parent_case {
-                    let case_id = ProtocolNodeId(controls.len());
+                    let case_id = ProtocolNodeId::new(controls.len());
                     order_keys.controls.insert(case_id, subject);
-                    controls.push(CheckedControl {
-                        node: case_id,
+                    controls.push(PackageRecordingControl {
                         kind: filament_semantic_value::protocol::ProtocolNodeKind::Case,
                         name: path.last()?.clone(),
                         path,
-                        children: vec![ProtocolNodeId(controls.len() + 1)],
-                        observe_only: false,
+                        children: vec![ProtocolNodeId::new(controls.len() + 1)],
                     });
                 }
-                let node = ProtocolNodeId(controls.len());
+                let node = ProtocolNodeId::new(controls.len());
                 ids.insert(id, node);
                 let Some(anchor) = source_controls.get(&id).cloned() else {
                     return Some(Err(missing_key()));
@@ -690,13 +689,11 @@ impl<'a> Protocol<'a> {
                     }
                     _ => return None,
                 };
-                controls.push(CheckedControl {
-                    node,
+                controls.push(PackageRecordingControl {
                     kind,
                     name: control.name.clone(),
                     path: control.path.clone(),
                     children: Vec::new(),
-                    observe_only: false,
                 });
                 // Repeat's original slot is its decision guard, retained by
                 // PackageProtocolProgram; source also keeps that guard outside
@@ -711,11 +708,10 @@ impl<'a> Protocol<'a> {
                 }
                 if let (Some(binder), Some(value_type)) = (&control.binder, &control.binder_type) {
                     package_binders.push(binder.clone());
-                    binders.push(check::CheckedSlotBinder {
+                    binders.push(PackageRecordingBinder {
+                        node,
                         name: control.name.clone(),
                         value_type: value_type.clone(),
-                        node: Some(node),
-                        ranged: true,
                     });
                 }
                 let source_control = program
@@ -725,7 +721,7 @@ impl<'a> Protocol<'a> {
                     .find(|candidate| candidate.id == id)?;
                 if let ControlBody::Choice { owner, cases } = &source_control.body {
                     let role = program.roles.iter().position(|role| &role.node == *owner)?;
-                    owners.push(check::CheckedOwner { node, role });
+                    owners.push((node, role));
                     choices.push(Choice {
                         node,
                         cases: cases
@@ -784,14 +780,16 @@ impl<'a> Protocol<'a> {
             }
             let children = controls
                 .iter()
-                .map(|control| {
+                .enumerate()
+                .map(|(index, control)| {
                     if control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Case {
                         return Some(control.children.clone());
                     }
+                    let node = ProtocolNodeId::new(index);
                     let candidate = program
                         .controls
                         .values()
-                        .find(|candidate| ids.get(&candidate.id) == Some(&control.node))?;
+                        .find(|candidate| ids.get(&candidate.id) == Some(&node))?;
                     if candidate.operation == ControlOperation::Choice {
                         candidate
                             .branches
@@ -801,8 +799,8 @@ impl<'a> Protocol<'a> {
                                 path.push(label.clone());
                                 controls
                                     .iter()
-                                    .find(|control| control.path == path)
-                                    .map(|control| control.node)
+                                    .position(|control| control.path == path)
+                                    .map(ProtocolNodeId::new)
                             })
                             .collect()
                     } else {
@@ -817,7 +815,7 @@ impl<'a> Protocol<'a> {
             for (control, children) in controls.iter_mut().zip(children) {
                 control.children = children;
             }
-            let finish_id = ProtocolNodeId(controls.len());
+            let finish_id = ProtocolNodeId::new(controls.len());
             order_keys.controls.insert(
                 finish_id,
                 NodeSubject {
@@ -832,12 +830,6 @@ impl<'a> Protocol<'a> {
                 });
             }
             package_binders.push(program.finish_binder.clone());
-            binders.push(check::CheckedSlotBinder {
-                name: "finish".to_owned(),
-                value_type: program.finish_binder_type.clone(),
-                node: Some(finish_id),
-                ranged: true,
-            });
             let mut vias = Vec::new();
             let held = program
                 .form
@@ -851,16 +843,10 @@ impl<'a> Protocol<'a> {
                 .edges()
                 .iter()
                 .map(|edge| {
-                    Some(check::CausalEdge {
+                    Some(PackageRecordingEdge {
                         kind: edge.kind,
-                        from: check::PortRef {
-                            node: *held.get(&edge.from.node)?,
-                            port: edge.from.port,
-                        },
-                        to: check::PortRef {
-                            node: *held.get(&edge.to.node)?,
-                            port: edge.to.port,
-                        },
+                        from: (*held.get(&edge.from.node)?, edge.from.port),
+                        to: (*held.get(&edge.to.node)?, edge.to.port),
                     })
                 })
                 .collect::<Option<Vec<_>>>()?;
@@ -868,10 +854,7 @@ impl<'a> Protocol<'a> {
                 let node = *ids.get(&control.id)?;
                 if control.operation == ControlOperation::Repeat {
                     let owner = protocol_view::repeat_owner(control.node).ok()?;
-                    owners.push(check::CheckedOwner {
-                        node,
-                        role: program.roles.iter().position(|role| &role.node == owner)?,
-                    });
+                    owners.push((node, program.roles.iter().position(|role| &role.node == owner)?));
                 }
                 match &control.body {
                     ControlBody::Send { channel, .. } | ControlBody::Receive { channel, .. } => {
@@ -880,30 +863,24 @@ impl<'a> Protocol<'a> {
                             .channels
                             .iter()
                             .find(|candidate| &candidate.node_id == *channel)?;
-                        vias.push(check::CheckedVia {
-                            node,
-                            channel: channel_name(channel_node)?,
-                        });
+                        vias.push((node, channel_name(channel_node)?));
                         let endpoints = protocol_view::channel_endpoints(channel_node).ok()?;
                         let owner = if matches!(control.body, ControlBody::Send { .. }) {
                             endpoints.sender
                         } else {
                             endpoints.receiver
                         };
-                        owners.push(check::CheckedOwner {
-                            node,
-                            role: program.roles.iter().position(|role| &role.node == owner)?,
-                        });
+                        owners.push((node, program.roles.iter().position(|role| &role.node == owner)?));
                     }
                     _ => {
                         if let Some(role) = program.controls.get(&control.id)?.role.as_ref() {
-                            owners.push(check::CheckedOwner {
+                            owners.push((
                                 node,
-                                role: program
+                                program
                                     .roles
                                     .iter()
                                     .position(|candidate| &candidate.node == role)?,
-                            });
+                            ));
                         }
                     }
                 }
@@ -929,8 +906,8 @@ impl<'a> Protocol<'a> {
                 order_keys.compensations.insert(index, identity.clone());
                 let effect = *ids.get(&program.recording_template_effect(index)?)?;
                 let commit = match program.recording_template_commit(index)? {
-                    Some(node) => check::CheckedCommit::Node(*ids.get(&node)?),
-                    None => check::CheckedCommit::Never,
+                    Some(node) => filament_checked::model::protocol::CheckedCommit::Node(*ids.get(&node)?),
+                    None => filament_checked::model::protocol::CheckedCommit::Never,
                 };
                 let (lower, upper) = protocol_view::within(declaration).ok()?;
                 let clock = protocol_view::clock_name(declaration).ok()?;
@@ -939,7 +916,7 @@ impl<'a> Protocol<'a> {
                     effect,
                     commit,
                     clock,
-                    within: check::CheckedDeadline { lower, upper },
+                    within: package_deadline(lower, upper),
                 });
             }
             let mut awaits = Vec::new();
@@ -956,7 +933,7 @@ impl<'a> Protocol<'a> {
                 awaits.push(Await::Package {
                     node: *ids.get(&control.id)?,
                     clock: protocol_view::clock_name(control.node).ok()?,
-                    within: check::CheckedDeadline { lower, upper },
+                    within: package_deadline(lower, upper),
                 });
             }
             let mut channels = Vec::new();
@@ -1026,11 +1003,20 @@ impl<'a> Protocol<'a> {
                     })
                 })
                 .collect::<Option<Vec<_>>>()?;
+            let terms = package_recording_terms(PackageRecordingFacts {
+                controls,
+                over_type: program.over_type.clone(),
+                binders,
+                finish_binder_type: program.finish_binder_type.clone(),
+                owners,
+                vias,
+                edges,
+            });
             Some(Ok(Self {
                 order_keys,
                 name: name.to_owned(),
                 on_each: program.recording_on_each(),
-                controls: CheckedControlTree { controls },
+                controls: terms.controls,
                 package_control_nodes: Some(ids),
                 roles: program
                     .roles
@@ -1040,9 +1026,9 @@ impl<'a> Protocol<'a> {
                         replicated: role.replicated,
                     })
                     .collect(),
-                owners,
-                vias,
-                edges,
+                owners: terms.owners,
+                vias: terms.vias,
+                edges: terms.edges,
                 finish: Some((
                     finish_id,
                     protocol_view::declaration(program.form.finish.node)
@@ -1055,7 +1041,7 @@ impl<'a> Protocol<'a> {
                     bodies,
                     choices,
                     repeats,
-                    binders,
+                    binders: terms.binders,
                     package_binders,
                 },
                 channels,

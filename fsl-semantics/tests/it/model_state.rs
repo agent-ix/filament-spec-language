@@ -10,12 +10,12 @@ use ix_trace_rs::trace;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::{FieldValue, Integer, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::relationship_extent::ExtentState;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::domain_package::OperationEffect;
 use fsl_semantics::model::normalize::ModelRefusalCause;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, declared_type_universe_for, AdmissionFailure, AdmissionRecord,

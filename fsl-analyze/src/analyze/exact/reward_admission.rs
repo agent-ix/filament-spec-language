@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Identifier, ObjectReference, Rational, Value, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
@@ -21,9 +22,11 @@ use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
 };
-use fsl_semantics::check::{
-    CheckedPredicate, CheckedProbabilisticClaim, ProbForm, ProbScheduler, TemporalProfile, Workload,
-};
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::task::Workload;
 
 use ix_trace_rs::implements;
 
@@ -49,7 +52,7 @@ test_support_public!(pub(super),
 #[implements("FR-201-AC-45")]
 fn admit_expected_reward_subject(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
@@ -71,13 +74,13 @@ test_support_public!(pub(super),
 #[implements("FR-201-AC-45")]
 fn admit_expected_reward_subject_with_identity(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: IdentityLimits,
 ) -> Result<(), ProbabilityDocumentError> {
     poll(cancel)?;
-    let ProbForm::ExpectedReward { reward, until, .. } = &claim.form else {
+    let ProbForm::ExpectedReward { reward, until, .. } = &claim.form() else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
@@ -125,14 +128,14 @@ fn admit_expected_reward_subject_with_identity(
 #[cfg(feature = "test-support")]
 pub(super) fn admit_cyclic_dtmc_reward_subject(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: IdentityLimits,
     scope: &mut Scope<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     poll(cancel)?;
-    let ProbForm::ExpectedReward { reward, until, .. } = &claim.form else {
+    let ProbForm::ExpectedReward { reward, until, .. } = &claim.form() else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     Subject {
@@ -159,21 +162,22 @@ fn may_retry(error: &ProbabilityDocumentError) -> bool {
             if matches!(issue.as_ref(), ExactProbBuildIssue::Predicate(_) | ExactProbBuildIssue::PredicateShared(_)))
 }
 
-fn infinite_trace(claim: &CheckedProbabilisticClaim) -> bool {
-    TemporalProfile::from_identity(claim.profile.identity()) == Some(TemporalProfile::InfiniteTrace)
+fn infinite_trace(claim: fsl_replay::ClaimRef<'_>) -> bool {
+    fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
+        == Some(TemporalProfile::InfiniteTrace)
 }
 
-fn untimed(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> bool {
+fn untimed(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     matches!(
-        TimedSystem::for_subject(system, &claim.subject),
+        TimedSystem::for_subject(system, &claim.subject()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     )
 }
 
 struct Subject<'s, 'm> {
     system: &'s ModelSystem<'m>,
-    claim: &'s CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'s>,
     reward: &'s Identifier,
     until: &'s CheckedPredicate,
     limits: ProbabilityDocumentLimits,
@@ -192,7 +196,7 @@ impl Subject<'_, '_> {
         if profile == Profile::CyclicDtmc && !infinite_trace(claim) {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        if !claim.fairness.is_empty() || !untimed(self.system, claim) {
+        if !claim.fairness().is_empty() || !untimed(self.system, claim) {
             return Err(ProbabilityDocumentError::Unsupported);
         }
         let bindings = super::claim_subject::claim_bindings(self.system, claim)?;
@@ -241,8 +245,8 @@ impl Subject<'_, '_> {
         expand: Option<&BTreeSet<Vec<u8>>>,
     ) -> Result<RewardSubject, ProbabilityDocumentError> {
         let claim = self.claim;
-        if !matches!(claim.scheduler, ProbScheduler::Every)
-            || !claim.fairness.is_empty()
+        if !matches!(claim.scheduler(), ProbScheduler::Every)
+            || !claim.fairness().is_empty()
             || !infinite_trace(claim)
             || !untimed(self.system, claim)
         {
@@ -387,7 +391,7 @@ pub(super) struct RewardSubject {
 #[implements("FSpec-FR-412-AC-5")]
 pub(super) fn reward_subject(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     profile: Profile,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -396,7 +400,7 @@ pub(super) fn reward_subject(
     expand: Option<&BTreeSet<Vec<u8>>>,
 ) -> Result<RewardSubject, ProbabilityDocumentError> {
     poll(cancel)?;
-    let ProbForm::ExpectedReward { reward, until, .. } = &claim.form else {
+    let ProbForm::ExpectedReward { reward, until, .. } = &claim.form() else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let subject = Subject {
@@ -412,7 +416,7 @@ pub(super) fn reward_subject(
         (Profile::CyclicMdp, _) => subject.mdp(scope, expand),
         (_, None) => subject.markov(profile, scope),
         (_, Some(_)) => {
-            if !claim.fairness.is_empty() || !untimed(system, claim) || !infinite_trace(claim) {
+            if !claim.fairness().is_empty() || !untimed(system, claim) || !infinite_trace(claim) {
                 return Err(ProbabilityDocumentError::Unsupported);
             }
             let bindings = super::claim_subject::claim_bindings(system, claim)?;
@@ -445,14 +449,14 @@ pub(super) fn reward_subject(
 #[implements("FR-940-AC-39")]
 pub(super) fn reward_objective(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     name: &Identifier,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     storage: &mut u64,
 ) -> Result<fsl_replay::ProbabilityRewardObjective, ProbabilityDocumentError> {
     let value_type = system
-        .reward_value_type(&claim.subject, name.as_str())
+        .reward_value_type(&claim.subject(), name.as_str())
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     charge(storage, limits.storage_bytes, name.as_str().len() as u64)?;
     let unit = match value_type {
@@ -484,7 +488,7 @@ pub(super) fn reward_objective(
         package
             .graph()
             .model_roots()
-            .find(|(selection, _)| **selection == claim.subject.package)
+            .find(|(selection, _)| **selection == claim.subject().package)
             .map(|(_, node)| node)
             .ok_or(ProbabilityDocumentError::Unsupported)?
     } else {
@@ -494,7 +498,7 @@ pub(super) fn reward_objective(
             .ok_or(ProbabilityDocumentError::Unsupported)?
             .package();
         let occurrence = claim
-            .occurrence()
+            .facts().occurrence()
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         let read = package
             .package()

@@ -93,6 +93,7 @@
 //! from its `Enabled` finding, and a run that completes to its horizon
 //! settles `ReductionHorizon`.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use std::cell::{Cell, RefCell};
@@ -104,7 +105,9 @@ use std::sync::Arc;
 
 use filament_canonical as canonical_api;
 use filament_canonical::{Encode, Sink, Writer};
+use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Meter, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
@@ -145,9 +148,7 @@ use fsl_replay::{
     Proviso, ReachedLimit, ReductionCause, RunStats, StepSite, TemporalCounterexample,
     UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{
-    CaptureSite, CheckedTemporalClause, FormulaNodeId as SourceFormulaNodeId,
-};
+
 use ix_trace_rs::implements;
 
 use super::ample::{Atoms, Por};
@@ -226,7 +227,7 @@ pub(super) fn check<'a>(
         ),
         (None, Some(admitted)) => ClauseIdentity::of_admitted(
             &fsl_package::BarePackage::new(admitted),
-            &clause.evaluator_view(),
+            &clause,
         ),
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
@@ -418,7 +419,7 @@ where
         ),
         (None, Some(admitted)) => ClauseIdentity::of_admitted(
             &fsl_package::BarePackage::new(admitted),
-            &clause.evaluator_view(),
+            &clause,
         ),
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
@@ -427,7 +428,7 @@ where
         Err(ClauseRootRefusal::Cancelled(cause)) => Some(cause),
         Err(refusal) => return Err(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(refusal))),
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let protocol_fairness = evaluator_clause.protocol_fairness();
     let full_fairness =
         system.fairness_set_with_targets(evaluator_clause.fairness(), protocol_fairness)?;
@@ -4000,7 +4001,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         totals: &mut Totals,
         accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
-        let evaluator_clause = self.clause.evaluator_view();
+        let evaluator_clause = self.clause;
         let max_automaton_states = self.request.limits.max_automaton_states;
         let meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
         let translated = if S::COUNTED_STEPS {

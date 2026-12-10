@@ -28,10 +28,11 @@ use super::lowering::strongly_connected;
 use super::type_form::{resolve_form, TypeNames};
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType,
-    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord,
-    OperationResult, PopulationRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
+    ObjectTypeRecord, OperationMemberRecord, OperationParameterRecord, OperationResult,
+    PopulationRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
 };
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 
 /// The alias the source model is selected under: empty, so no `model`
 /// declaration can take it and a qualified name never reaches it.

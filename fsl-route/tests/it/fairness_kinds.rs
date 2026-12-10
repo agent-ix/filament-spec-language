@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::FairnessKind;
 use filament_semantic_value::fairness::FairnessKind::{Strong, Weak};
@@ -13,7 +14,6 @@ use fsl_route::{
     FairnessKindsDefect, FairnessKindsMember, FairnessLabel, ManifestMembers, Mode, ProviderOrigin,
     RegistrationCause, Registry,
 };
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
 fn candidate(id: &str) -> Candidate {

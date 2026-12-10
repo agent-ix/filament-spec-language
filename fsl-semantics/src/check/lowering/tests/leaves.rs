@@ -790,7 +790,7 @@ fn eq_over(
     records: Vec<CompositeDeclaration>,
     compared: &str,
     limits: CheckingLimits,
-) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     package(records, vec![equality("eq", ("a", "b"), named(compared))]).check(
         CheckMode::Linked,
         limits,
@@ -798,7 +798,7 @@ fn eq_over(
     )
 }
 
-fn eq_over_node(limits: CheckingLimits) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+fn eq_over_node(limits: CheckingLimits) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     eq_over(vec![node_record()], "Node", limits)
 }
 

@@ -48,7 +48,7 @@ impl<'a> BoundSmtProofRequest<'a> {
         backend: BackendId,
         certificate_request: CertificateRequest<'a>,
     ) -> Option<Self> {
-        if item.kind != fsl_semantics::check::Capability::TemporalSatisfaction
+        if item.kind != filament_checked::model::capability::Capability::TemporalSatisfaction
             || item.backend.as_ref() != Some(&backend)
         {
             return None;

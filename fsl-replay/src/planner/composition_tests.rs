@@ -6,6 +6,7 @@
 
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

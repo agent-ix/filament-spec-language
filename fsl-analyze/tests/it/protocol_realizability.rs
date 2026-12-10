@@ -4,8 +4,10 @@
 
 use crate::fill::CellStarts as _;
 use crate::shared_world::ModelDocuments;
+use fsl_semantics::check::capability_wire;
 use std::collections::BTreeSet;
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{analyze_items, AnalyzeLimits, AnalyzeRecord, DeadlineSupply, Engines};
@@ -30,7 +32,6 @@ use fsl_replay::{
     TerminalValue, Truth, UnavailabilityCause,
 };
 use fsl_route::{Candidate, CandidateOutcome, Registry};
-use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 

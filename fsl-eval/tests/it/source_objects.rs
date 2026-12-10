@@ -492,15 +492,15 @@ impl Unit {
     ) -> Result<AdmittedObservations, AdmissionFailure> {
         let clause = self.graph().state_clause(name).expect("the clause");
         let facts = ClauseFacts {
-            identity: clause.identity(),
+            identity: clause.identity().clone(),
             kind: clause.kind(),
-            context: clause.context(),
+            context: clause.context().clone(),
             operation: clause.operation().map(|operation| OperationFacts {
-                declaring: operation.declaring.clone(),
-                declaration: operation.declaration.clone(),
+                declaring: operation.declaring().clone(),
+                declaration: operation.declaration().clone(),
             }),
             operations: self.graph().scope().operations().clone(),
-            named_populations: clause.named_reads(),
+            named_populations: fsl_semantics::source::state_clause_named_reads(clause),
         };
         admit_observations(
             self.graph().model_inputs(),
@@ -727,8 +727,8 @@ fn frame_check(unit: &Unit, invocation: &DocumentRef) -> (String, Option<String>
         context,
         frame: frame.clone(),
         operation: OperationFacts {
-            declaring: operation_frame.operation().declaring.clone(),
-            declaration: operation_frame.operation().declaration.clone(),
+            declaring: operation_frame.operation().declaring().clone(),
+            declaration: operation_frame.operation().declaration().clone(),
         },
     };
     let admitted = admit_frame_invocation(
@@ -1166,7 +1166,7 @@ fn a_model_owned_anchor_selects_no_source_operation_clause() {
         .expect("a precondition names its operation");
     let anchor = unit
         .graph()
-        .operation_anchor_of(operation.declaring.clone(), operation.declaration.name())
+        .operation_anchor_of(operation.declaring().clone(), operation.declaration().name())
         .expect("the operation has an anchor");
     let clause = SourceOperationClause::Precondition {
         name: "Qs".to_owned(),

@@ -359,7 +359,7 @@ pub(super) fn operation_conjunction<
     O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
 >(
     walk: &Walk<'_, '_>,
-    clauses: &[&fsl_semantics::source::CheckedOperationClause],
+    clauses: &[&filament_checked::model::operation_clause::CheckedOperationClause],
     observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
     combined: Conjunction,
 ) -> Result<Conjunction, ExpansionStop> {
@@ -404,7 +404,7 @@ pub(super) fn operation_conjunction<
                             let name = values.formatted(format_args!(
                                 "{:?} {:?}",
                                 clause.operation(),
-                                clause.member()
+                                fsl_semantics::source::operation_clause_member(clause)
                             ));
                             values.required(name)
                         })?;
@@ -434,7 +434,7 @@ pub(super) fn operation_conjunction<
             }
             continue;
         }
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let evaluation = crate::value::evaluate_operation_contract(
             package,
             &evaluator_clause,
@@ -442,7 +442,13 @@ pub(super) fn operation_conjunction<
             &mut walk.meter(),
         )
         .map_err(|_| stop(BROKEN))?;
-        let name = || format!("{:?} {:?}", clause.operation(), clause.member());
+        let name = || {
+            format!(
+                "{:?} {:?}",
+                clause.operation(),
+                fsl_semantics::source::operation_clause_member(clause)
+            )
+        };
         match verdict(evaluation.outcome, evaluation.location.as_ref()) {
             ClauseEvaluationVerdict::True => {}
             ClauseEvaluationVerdict::False => {

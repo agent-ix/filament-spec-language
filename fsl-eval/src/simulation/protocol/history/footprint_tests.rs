@@ -51,22 +51,24 @@ fn exercise(
         .expect("real authored precondition");
     let anchored = pre.operation().expect("real native operation anchor");
     let operation = OperationRef {
-        declaring: anchored.declaring.clone(),
-        name: anchored.declaration.name(),
-        receiver: pre.context(),
+        declaring: anchored.declaring().clone(),
+        name: anchored.declaration().name(),
+        receiver: pre.context().clone(),
     };
     let instances = system
-        .instances(&ValueType::Reference(pre.context()))
+        .instances(&ValueType::Reference(pre.context().clone()))
         .unwrap();
     let instance = instances.first().expect("actual admitted initial instance");
-    let receiver = system.bound_reference(pre.context(), instance).unwrap();
+    let receiver = system
+        .bound_reference(pre.context().clone(), instance)
+        .unwrap();
     let selected = Arc::new(
         world
             .package
             .graph()
             .state_clauses()
             .iter()
-            .map(|clause| clause.identity())
+            .map(|clause| clause.identity().clone())
             .collect(),
     );
     let field = DeclarationKey {
@@ -374,17 +376,17 @@ fn selection_run(
             .expect("actual authored postcondition");
         let operation = ready.operation().expect("actual source operation anchor");
         (
-            ready.context(),
-            operation.declaring.clone(),
-            operation.declaration.name(),
-            ready.identity(),
-            moved.identity(),
+            ready.context().clone(),
+            operation.declaring().clone(),
+            operation.declaration().name(),
+            ready.identity().clone(),
+            moved.identity().clone(),
             world
                 .package
                 .graph()
                 .state_clauses()
                 .iter()
-                .map(|clause| clause.identity())
+                .map(|clause| clause.identity().clone())
                 .collect(),
         )
     };

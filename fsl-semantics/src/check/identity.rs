@@ -30,9 +30,9 @@
 //! This module (`identity`) is a private submodule of `check` (declared
 //! `mod identity;`, not `pub mod`), so no path outside `crate::check` can
 //! name anything in it directly. [`check::mod`](super) re-exports the
-//! public shapes below at `crate::check`'s own surface. `FslCheckedGraph`
-//! itself (`super::FslCheckedGraph`) exposes only a node-id-keyed accessor for
-//! the model correspondence ([`FslCheckedGraph::resolve_declaration`](super::FslCheckedGraph::resolve_declaration)), never a
+//! public shapes below at `crate::check`'s own surface. `SourceCheckedGraph`
+//! itself (`super::SourceCheckedGraph`) exposes only a node-id-keyed accessor for
+//! the model correspondence ([`SourceCheckedGraph::resolve_declaration`](super::SourceCheckedGraph::resolve_declaration)), never a
 //! name-keyed one, matching R-06's "no name -> identity lookup exists after
 //! the check stage" (FR-088-AC-5).
 //!
@@ -42,8 +42,8 @@
 //! (`super::PackageDeclarations::check`), not only from this module's own
 //! unit tests (round 1 finding 1): every admitted composite and enum
 //! declaration in a checked package's `TypeEnvironment` becomes a real
-//! [`CheckedTypeNode`], and `FslCheckedGraph` exposes them by node id
-//! (`FslCheckedGraph::checked_type_node`).
+//! [`CheckedTypeNode`], and `SourceCheckedGraph` exposes them by node id
+//! (`SourceCheckedGraph::checked_type_node`).
 //!
 //! **One id per declaration.** A composite's checked type node id is its
 //! FR-092 node key, the key `check` mints for the record or tuple's
@@ -61,7 +61,7 @@
 //! The model correspondence ([`ModelCorrespondence`]) has one writer,
 //! `check` (FR-094): lowering records each model declaration node it keys
 //! from the package's admitted domain packages
-//! (`PackageDeclarations::models`), and `FslCheckedGraph::resolve_declaration`
+//! (`PackageDeclarations::models`), and `SourceCheckedGraph::resolve_declaration`
 //! reads it back.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,10 +70,7 @@ use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeMap,
 };
 
-use filament_exact::{
-    DecimalType, EnumShape, FloatType, Identifier, IntegerInterval, NodeKey, RationalDomain,
-    TextType, UnitId, ValueType,
-};
+use filament_exact::{EnumShape, Identifier, NodeKey, ValueType};
 
 use filament_semantic_value::declaration::CompositeShape;
 
@@ -267,7 +264,7 @@ impl CheckedClauseKind {
 
 /// ADR-013 O-04: the checked-node-id -> domain-declaration correspondence
 /// the S3 checker records as it processes a package.
-/// [`FslCheckedGraph::resolve_declaration`](super::FslCheckedGraph::resolve_declaration)
+/// [`SourceCheckedGraph::resolve_declaration`](super::SourceCheckedGraph::resolve_declaration)
 /// (FR-088-AC-2) reads it and nothing else: no consumer re-derives a
 /// `NodeKey`'s `DeclarationKey` by searching source or a collection whose
 /// order no declaration defines (R-05).
@@ -394,7 +391,7 @@ impl ModelCorrespondence {
 //
 // PR #300 review finding 2: the checker's own name -> node id resolution
 // function already exists and is exercised in production --
-// `FslCheckedGraph::function`/`function_identity`/`callable` (`check/mod.rs`),
+// `SourceCheckedGraph::function`/`function_identity`/`callable` (`check/mod.rs`),
 // reached from outside `check` only through `CheckedPackage::call`'s
 // (`fsl_package::CheckedPackage`, via `CheckedPackageEvaluation`)
 // `QualifiedName` lookup (the
@@ -407,66 +404,7 @@ impl ModelCorrespondence {
 // O-14/C-26: checked type descriptors and the kernel `ValueType` conversion
 // ---------------------------------------------------------------------
 
-/// A `scalar_type` checked node's own declared shape (ADR-013 O-14).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ScalarShape {
-    /// `Boolean`.
-    Boolean,
-    /// The unbounded mathematical `Integer`.
-    Integer,
-    /// A `Rational[..]` domain.
-    Rational(RationalDomain),
-    /// A `Decimal[..]` domain.
-    Decimal(DecimalType),
-    /// `Float32`/`Float64`.
-    Float(FloatType),
-    /// A quantity in exactly this unit.
-    Quantity(UnitId),
-    /// A `Text[..]` domain.
-    Text(TextType),
-}
-
-/// One declared member of a sum-type checked node: its own name, which
-/// [`crate::value::enumeration::mint_variant_id`] combines with the
-/// declaring sum's node id to compute the member's `VariantId` (ADR-013 O-14
-/// "Sum types", QC-15).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SumVariant {
-    name: Identifier,
-}
-
-impl SumVariant {
-    /// Declare a sum variant by its own name.
-    pub(super) fn new(name: Identifier) -> Self {
-        Self { name }
-    }
-
-    /// This variant's own declared name.
-    pub fn name(&self) -> &str {
-        self.name.as_str()
-    }
-}
-
-/// [`CheckedTypeNode::Sum`]'s own declared variants (PR #300 review finding
-/// 6), plus whether the declaration selects `ordered enum` semantics
-/// (ADR-013 O-14/OQ-D). Private fields: the only way to build one is
-/// [`Self::new`], which refuses two variants sharing one declared name
-/// rather than silently admitting both (a duplicate would make two different
-/// `VariantId`s answer to the same case name, or -- worse -- collapse under
-/// some future name-keyed lookup; O-06 member identity is declared,
-/// `(declaring node id, name)`, so a name collision within one declaring sum
-/// is exactly the case that identity rule cannot resolve), and, when
-/// `ordered` is `false`, refuses a declared order that is not already sorted
-/// by name -- the same invariant `value::enumeration::AdmittedEnumDeclaration::admit`
-/// enforces over the same FR-141 canonical-member-list rule (declaration
-/// order for an ordered enum, case-identifier byte order otherwise).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SumVariants {
-    ordered: bool,
-    variants: Vec<SumVariant>,
-}
-
-/// [`SumVariants::new`]'s refusal.
+/// [`admit_sum_variants`]'s refusal.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum InvalidSumVariants {
     /// Two variants declared the same name.
@@ -479,163 +417,43 @@ pub enum InvalidSumVariants {
     Unsorted,
 }
 
-impl SumVariants {
-    /// Admit `variants` as one sum's declared members, refusing a duplicate
-    /// declared name and, for `ordered: false`, a declared order that is not
-    /// already sorted by name (ADR-013 O-14/OQ-D).
-    pub fn new(variants: Vec<SumVariant>, ordered: bool) -> Result<Self, InvalidSumVariants> {
-        let mut seen = BTreeSet::new();
-        for variant in &variants {
-            if !seen.insert(variant.name()) {
-                return Err(InvalidSumVariants::Duplicate(variant.name().to_owned()));
-            }
-        }
-        if !ordered && !variants.is_sorted_by(|a, b| a.name() <= b.name()) {
-            return Err(InvalidSumVariants::Unsorted);
-        }
-        Ok(Self { ordered, variants })
-    }
+/// The checked type nodes are the provider's; this module only admits their
+/// parts and converts them.
+use filament_checked::model::type_node::{
+    CheckedTypeNode, CompositeForm, ScalarShape, SumVariant, SumVariants,
+};
 
-    /// The declared variants, in FR-141 canonical order (declaration order
-    /// when [`Self::is_ordered`], case-identifier byte order otherwise --
-    /// [`Self::new`] already refused an unordered declaration whose variants
-    /// arrived in any other order).
-    pub fn iter(&self) -> impl Iterator<Item = &SumVariant> {
-        self.variants.iter()
-    }
-
-    /// Whether this sum selects `ordered enum` semantics.
-    pub fn is_ordered(&self) -> bool {
-        self.ordered
-    }
-
-    /// The declared variant count.
-    pub fn len(&self) -> usize {
-        self.variants.len()
-    }
-
-    /// Whether this sum declares no variant (never a real sum in practice,
-    /// but not this type's own concern to refuse).
-    pub fn is_empty(&self) -> bool {
-        self.variants.is_empty()
+/// Which composite form an admitted declaration shape is.
+pub(super) fn composite_form(shape: &CompositeShape) -> CompositeForm {
+    match shape {
+        CompositeShape::Record(_) => CompositeForm::Record,
+        CompositeShape::Tuple(_) => CompositeForm::Tuple,
+        CompositeShape::Union(_) => CompositeForm::Union,
     }
 }
 
-/// Which composite a [`CheckedTypeNode::Composite`] declaration is, read from
-/// the admitted declaration's shape.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CompositeForm {
-    /// A record: named fields.
-    Record,
-    /// A tuple: positions.
-    Tuple,
-    /// A union: members.
-    Union,
+/// Declare a sum variant by its own name.
+pub(super) fn sum_variant(name: Identifier) -> SumVariant {
+    filament_checked::construct::sum_variant(name)
 }
 
-impl From<&CompositeShape> for CompositeForm {
-    fn from(shape: &CompositeShape) -> Self {
-        match shape {
-            CompositeShape::Record(_) => Self::Record,
-            CompositeShape::Tuple(_) => Self::Tuple,
-            CompositeShape::Union(_) => Self::Union,
+/// Admit `variants` as one sum's declared members, refusing a duplicate
+/// declared name and, for `ordered: false`, a declared order that is not
+/// already sorted by name (ADR-013 O-14/OQ-D).
+pub fn admit_sum_variants(
+    variants: Vec<SumVariant>,
+    ordered: bool,
+) -> Result<SumVariants, InvalidSumVariants> {
+    let mut seen = BTreeSet::new();
+    for variant in &variants {
+        if !seen.insert(variant.name()) {
+            return Err(InvalidSumVariants::Duplicate(variant.name().to_owned()));
         }
     }
-}
-
-/// ADR-013 O-14: a package type declaration, identified by its checked node
-/// id -- one checked graph node per `scalar_type`, `composite_type`,
-/// `bounded_domain` or sum form. A record, tuple or union is found by that
-/// node id (FR-143-AC-6), and [`Self::Composite`] also carries the
-/// declaration's kernel key -- the `TypeEnvironment` handle
-/// (`composite.key()`) that `ValueType::Composite`, the type of a field of
-/// the declaration's type and a replayed composite value all carry, and
-/// that differs from the node id -- and its [`CompositeForm`].
-#[derive(Clone, Eq, PartialEq)]
-pub enum CheckedTypeNode {
-    /// A `scalar_type` node.
-    Scalar {
-        /// This declaration's own checked node id.
-        node: NodeKey,
-        /// The declared scalar shape.
-        shape: ScalarShape,
-    },
-    /// A `composite_type` node: a record, a tuple or a union.
-    Composite {
-        /// This declaration's own checked node id.
-        node: NodeKey,
-        /// The declaration's kernel key: its `TypeEnvironment` handle, the
-        /// key `ValueType::Composite` of it carries.
-        declaration: NodeKey,
-        /// Which composite the declaration is.
-        form: CompositeForm,
-    },
-    /// A `bounded_domain` node: a declared bounded integer domain.
-    BoundedDomain {
-        /// This declaration's own checked node id.
-        node: NodeKey,
-        /// The declared `Int[lo, hi]` bound.
-        bound: IntegerInterval,
-    },
-    /// The sum-type checked node form (ADR-013 O-14 "Sum types"): its own
-    /// node id, plus its declared variants as O-06 members.
-    Sum {
-        /// This declaration's own checked node id.
-        node: NodeKey,
-        /// The declared variants, in source order (their `VariantId`s are
-        /// position-independent regardless, ADR-013 O-14/QC-15).
-        variants: SumVariants,
-    },
-}
-
-impl DebugWith for CheckedTypeNode {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        match self {
-            Self::Scalar { node, shape } => f
-                .debug_struct("Scalar")
-                .field("node", &NodeKeyDebug(node, table))
-                .field("shape", shape)
-                .finish(),
-            Self::Composite {
-                node,
-                declaration,
-                form,
-            } => f
-                .debug_struct("Composite")
-                .field("node", &NodeKeyDebug(node, table))
-                .field("declaration", &NodeKeyDebug(declaration, table))
-                .field("form", form)
-                .finish(),
-            Self::BoundedDomain { node, bound } => f
-                .debug_struct("BoundedDomain")
-                .field("node", &NodeKeyDebug(node, table))
-                .field("bound", bound)
-                .finish(),
-            Self::Sum { node, variants } => f
-                .debug_struct("Sum")
-                .field("node", &NodeKeyDebug(node, table))
-                .field("variants", variants)
-                .finish(),
-        }
+    if !ordered && !variants.is_sorted_by(|a, b| a.name() <= b.name()) {
+        return Err(InvalidSumVariants::Unsorted);
     }
-}
-
-impl std::fmt::Debug for CheckedTypeNode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        standalone(f, self)
-    }
-}
-
-impl CheckedTypeNode {
-    /// This declaration's own checked node id, whichever form it is.
-    pub fn node(&self) -> NodeKey {
-        match self {
-            Self::Scalar { node, .. }
-            | Self::Composite { node, .. }
-            | Self::BoundedDomain { node, .. }
-            | Self::Sum { node, .. } => node.clone(),
-        }
-    }
+    Ok(filament_checked::construct::sum_variants(variants, ordered))
 }
 
 /// ADR-013 C-26: the total conversion, checked type node -> kernel
@@ -650,7 +468,7 @@ impl CheckedTypeNode {
 /// that variant's own name (OQ-F ruling), never from its position in
 /// `variants` (FR-088-AC-10). The kernel `EnumShape` additionally carries
 /// each variant's canonical rank (ADR-013 O-14/OQ-D): `variants` is already
-/// in FR-141 canonical order ([`SumVariants::new`] refused any other order
+/// in FR-141 canonical order ([`admit_sum_variants`] refused any other order
 /// for an unordered sum), so the rank is exactly each variant's index here.
 // PR #300 review finding 11: a checked-in `deny`, not only ADR-011 §5's
 // documented convention -- adding a `CheckedTypeNode` form without a
@@ -670,7 +488,7 @@ pub fn to_kernel_value_type(type_node: &CheckedTypeNode) -> ValueType {
         },
         CheckedTypeNode::Composite { declaration, .. } => ValueType::Composite(declaration.clone()),
         CheckedTypeNode::BoundedDomain { bound, .. } => ValueType::Int(bound.clone()),
-        CheckedTypeNode::Sum { node, variants } => ValueType::Enum(EnumShape::new(
+        CheckedTypeNode::Sum { node, variants, .. } => ValueType::Enum(EnumShape::new(
             variants.is_ordered(),
             variants.iter().map(|variant| {
                 mint_variant_id(node.clone(), variant.name())
@@ -682,11 +500,11 @@ pub fn to_kernel_value_type(type_node: &CheckedTypeNode) -> ValueType {
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
-    use filament_exact::{Integer, Origin, Value};
+    use filament_exact::{Integer, IntegerInterval, Origin, Value};
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::check::family::{OccurrenceMap, OccurrenceRole};
+    use crate::check::family::{DeclarationOccurrences, OccurrenceRole};
 
     fn node_key(fill: u8) -> NodeKey {
         NodeKey::new(
@@ -933,12 +751,12 @@ mod tests {
     /// requirement to the identity and occurrence-key mechanism only), so
     /// the closest *real*, checker-produced case of "one identity, two
     /// occurrences" is a repeated call to the same function -- both use the
-    /// same real `OccurrenceMap` this test exercises directly.
+    /// same real `DeclarationOccurrences` this test exercises directly.
     #[trace("TC-249", "FR-088-AC-3")]
     #[test]
     fn clause_occurrence_keys_disambiguate_structurally_identical_clauses() {
         let clause_node = node_key(9);
-        let mut occurrences: OccurrenceMap<()> = OccurrenceMap::default();
+        let mut occurrences: DeclarationOccurrences<()> = DeclarationOccurrences::default();
         let first = occurrences.record(clause_node.clone(), OccurrenceRole::Claim, ());
         let second = occurrences.record(clause_node.clone(), OccurrenceRole::Claim, ());
 
@@ -1004,27 +822,27 @@ mod tests {
     #[trace("TC-252", "FR-088-AC-9")]
     #[test]
     fn c26_converts_every_non_sum_form() {
-        let scalar = CheckedTypeNode::Scalar {
-            node: node_key(1),
-            shape: ScalarShape::Boolean,
-        };
+        let scalar = filament_checked::construct::checked_type_node_scalar(
+            node_key(1),
+            ScalarShape::Boolean,
+        );
         assert_eq!(to_kernel_value_type(&scalar), ValueType::Boolean);
 
-        let composite = CheckedTypeNode::Composite {
-            node: node_key(2),
-            declaration: node_key(3),
-            form: CompositeForm::Record,
-        };
+        let composite = filament_checked::construct::checked_type_node_composite(
+            node_key(2),
+            node_key(3),
+            CompositeForm::Record,
+        );
         assert_eq!(
             to_kernel_value_type(&composite),
             ValueType::Composite(node_key(3))
         );
 
         let bound = IntegerInterval::new(Integer::zero(), Integer::from(10_i64)).unwrap();
-        let bounded = CheckedTypeNode::BoundedDomain {
-            node: node_key(3),
-            bound: bound.clone(),
-        };
+        let bounded = filament_checked::construct::checked_type_node_bounded_domain(
+            node_key(3),
+            bound.clone(),
+        );
         assert_eq!(to_kernel_value_type(&bounded), ValueType::Int(bound));
     }
 
@@ -1043,12 +861,12 @@ mod tests {
     #[test]
     fn c26_sum_preserves_node_id_and_mints_name_derived_variant_ids() {
         let sum_node = node_key(4);
-        let active = SumVariant::new(identifier("Active"));
-        let closed = SumVariant::new(identifier("Closed"));
-        let sum = CheckedTypeNode::Sum {
-            node: sum_node.clone(),
-            variants: SumVariants::new(vec![active.clone(), closed.clone()], false).unwrap(),
-        };
+        let active = sum_variant(identifier("Active"));
+        let closed = sum_variant(identifier("Closed"));
+        let sum = filament_checked::construct::checked_type_node_sum(
+            sum_node.clone(),
+            admit_sum_variants(vec![active.clone(), closed.clone()], false).unwrap(),
+        );
 
         let converted = to_kernel_value_type(&sum);
 
@@ -1092,16 +910,16 @@ mod tests {
     #[test]
     fn c26_ordered_sum_rank_follows_declared_order_not_identity() {
         let sum_node = node_key(4);
-        let active = SumVariant::new(identifier("Active"));
-        let closed = SumVariant::new(identifier("Closed"));
-        let declared = CheckedTypeNode::Sum {
-            node: sum_node.clone(),
-            variants: SumVariants::new(vec![active.clone(), closed.clone()], true).unwrap(),
-        };
-        let reversed = CheckedTypeNode::Sum {
-            node: sum_node.clone(),
-            variants: SumVariants::new(vec![closed, active], true).unwrap(),
-        };
+        let active = sum_variant(identifier("Active"));
+        let closed = sum_variant(identifier("Closed"));
+        let declared = filament_checked::construct::checked_type_node_sum(
+            sum_node.clone(),
+            admit_sum_variants(vec![active.clone(), closed.clone()], true).unwrap(),
+        );
+        let reversed = filament_checked::construct::checked_type_node_sum(
+            sum_node.clone(),
+            admit_sum_variants(vec![closed, active], true).unwrap(),
+        );
 
         let ValueType::Enum(ref declared_shape) = to_kernel_value_type(&declared) else {
             panic!("sum form must convert to ValueType::Enum");
@@ -1137,9 +955,9 @@ mod tests {
     #[trace("TC-409", "FR-088-AC-11")]
     #[test]
     fn sum_variants_refuses_an_unsorted_unordered_declaration() {
-        let closed = SumVariant::new(identifier("Closed"));
-        let active = SumVariant::new(identifier("Active"));
-        let refusal = SumVariants::new(vec![closed, active], false).unwrap_err();
+        let closed = sum_variant(identifier("Closed"));
+        let active = sum_variant(identifier("Active"));
+        let refusal = admit_sum_variants(vec![closed, active], false).unwrap_err();
         assert_eq!(refusal, InvalidSumVariants::Unsorted);
     }
 
@@ -1162,23 +980,19 @@ mod tests {
         assert_ne!(original_node, renamed_node);
 
         let variants = || {
-            SumVariants::new(
+            admit_sum_variants(
                 vec![
-                    SumVariant::new(identifier("Active")),
-                    SumVariant::new(identifier("Closed")),
+                    sum_variant(identifier("Active")),
+                    sum_variant(identifier("Closed")),
                 ],
                 true,
             )
             .unwrap()
         };
-        let original = CheckedTypeNode::Sum {
-            node: original_node.clone(),
-            variants: variants(),
-        };
-        let renamed = CheckedTypeNode::Sum {
-            node: renamed_node.clone(),
-            variants: variants(),
-        };
+        let original =
+            filament_checked::construct::checked_type_node_sum(original_node.clone(), variants());
+        let renamed =
+            filament_checked::construct::checked_type_node_sum(renamed_node.clone(), variants());
         let ValueType::Enum(ref original_shape) = to_kernel_value_type(&original) else {
             panic!("sum form must convert to ValueType::Enum");
         };
@@ -1208,9 +1022,9 @@ mod tests {
     #[trace("TC-252", "FR-088-AC-10")]
     #[test]
     fn sum_variants_refuses_a_duplicate_declared_name() {
-        let first = SumVariant::new(identifier("Active"));
-        let duplicate = SumVariant::new(identifier("Active"));
-        let refusal = SumVariants::new(vec![first, duplicate], false).unwrap_err();
+        let first = sum_variant(identifier("Active"));
+        let duplicate = sum_variant(identifier("Active"));
+        let refusal = admit_sum_variants(vec![first, duplicate], false).unwrap_err();
         assert_eq!(refusal, InvalidSumVariants::Duplicate("Active".to_owned()));
     }
 }

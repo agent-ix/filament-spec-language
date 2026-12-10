@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The bounded FR-315 encoding of one concrete FR-179 relation tuple.
 
+use filament_checked::model::hyper::CheckedModelRelation;
+use filament_checked::model::observation::Observation;
 use filament_checked::node::NodeKind;
 use filament_exact::Value;
-use fsl_semantics::model::clause_observation::Observation;
-use fsl_semantics::source::CheckedModelRelation;
 
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::ModelSystem;
@@ -33,7 +33,7 @@ pub fn encode_relation_tuple(
     subject: &ModelSubject<'_>,
     arguments: &[Value],
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
-    let mut pending = vec![relation.typed_body().root()];
+    let mut pending = vec![relation.body().root()];
     while let Some(node) = pending.pop() {
         if matches!(
             node.kind(),
@@ -51,12 +51,12 @@ pub fn encode_relation_tuple(
         }
         pending.extend(node.children());
     }
-    if arguments.len() != relation.body_parameters().len() {
+    if arguments.len() != relation.parameters().len() {
         return Err(SmtEncodingRefusal::fault(
             "one concrete value per relation binder",
         ));
     }
-    for (argument, (_, value_type)) in arguments.iter().zip(relation.body_parameters()) {
+    for (argument, (_, value_type)) in arguments.iter().zip(relation.parameters()) {
         let admits = matches!(
             (argument, value_type),
             (Value::Reference(_), filament_exact::ValueType::Reference(_))
@@ -96,7 +96,7 @@ pub fn encode_relation_tuple(
         &views,
         slots.into_iter().map(Some).collect(),
     );
-    let (body, defined) = reader.boolean(relation.typed_body().root())?;
+    let (body, defined) = reader.boolean(relation.body().root())?;
     let refuted = Term::any([!defined.clone(), Term::all([defined, !body])]);
     let mut script = Script::new();
     script.assert(&refuted);

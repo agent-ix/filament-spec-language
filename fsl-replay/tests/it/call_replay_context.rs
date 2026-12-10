@@ -311,10 +311,10 @@ fn parameter(source: &str, function: &str) -> NodeKey {
     .expect("checks")
     .into_value();
     let graph = checked.package().graph();
-    let identity = graph.callable(function).expect("declared").identity;
+    let identity = graph.callable(function).expect("declared").identity();
     graph
         .semantic_graph()
-        .node(identity)
+        .node(identity.clone())
         .and_then(|node| node.function_parameters())
         .expect("a function node")[0]
         .clone()

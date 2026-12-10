@@ -22,7 +22,9 @@ use fsl_replay::{ModelCheckLimit, ReachedLimit};
 use fsl_replay::refinement_data::{
     AbstractProtocolSystemData, ProtocolSystemKind, ReplayStop, ReplayTransitions,
 };
-pub(super) use fsl_replay::{ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness};
+pub(super) use fsl_replay::{
+    ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness,
+};
 
 /// Producer-owned protocol execution over the one native storage type.
 pub(crate) struct AbstractProtocolSystem<'a>(pub AbstractProtocolSystemData<'a>);
@@ -139,8 +141,8 @@ impl<'a> AbstractProtocolSystem<'a> {
                 ),
             ))?;
         let mut required_temporal_fairness = Vec::new();
-        for requirement in &checked_protocol.requirements {
-            let Some(clause) = package.graph().temporal_clauses().get(requirement.temporal) else {
+        for requirement in checked_protocol.requirements() {
+            let Some(clause) = package.graph().temporal_clauses().get(requirement.temporal()) else {
                 return Err(ProtocolRefusal::Fault(
                     filament_semantic_value::catalog::InternalFault::new(
                         "protocol-refinement",
@@ -150,7 +152,7 @@ impl<'a> AbstractProtocolSystem<'a> {
             };
             required_temporal_fairness.extend(clause.clause().fairness().iter().cloned().map(
                 |constraint| RequiredTemporalFairness {
-                    clause: clause.identity(),
+                    clause: clause.identity().clone(),
                     constraint,
                 },
             ));
@@ -289,7 +291,10 @@ impl<'a> AbstractProtocolSystem<'a> {
     }
 
     /// The model state embedded in one protocol candidate.
-    pub(crate) fn model_state<'s>(&self, state: &'s ProtocolCandidate) -> Option<&'s ModelSimState> {
+    pub(crate) fn model_state<'s>(
+        &self,
+        state: &'s ProtocolCandidate,
+    ) -> Option<&'s ModelSimState> {
         match (&self.0.inner, state) {
             (ProtocolSystemKind::Sc(_), ProtocolCandidate::Sc(state)) => Some(state.model()),
             (ProtocolSystemKind::Tso(_), ProtocolCandidate::Tso(state)) => Some(state.model()),
@@ -330,7 +335,9 @@ impl<'a> AbstractProtocolSystem<'a> {
     /// FR-148's specification environment assumptions: the protocol's
     /// derived scheduler and memory fairness members. Authored protocol
     /// constraints are supplied by the checked request when present.
-    pub(crate) fn environment_fairness(&self) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
+    pub(crate) fn environment_fairness(
+        &self,
+    ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
         match &self.0.inner {
             ProtocolSystemKind::Sc(system) => system.fairness_set(&[]),
             ProtocolSystemKind::Tso(system) => system.fairness_set(&[]),

@@ -1070,13 +1070,8 @@ mod tests {
         cancel: &Cancel,
     ) -> (ProbProduct, Option<Analysis>, ExactProbLimits, WorkScope) {
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Probe")
-            .expect("claim");
-        let timed = TimedSystem::for_subject(&system, &claim.subject).expect("named dense time");
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Probe");
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).expect("named dense time");
         let mut limits = ExactProbLimits::default();
         limits.model.limits.max_states = 16_384;
         limits.model.limits.max_transitions = 131_072;

@@ -49,6 +49,7 @@ mod export_surface;
 mod export_temporal_lowering;
 mod fairness_item_path;
 mod float_member_literals;
+mod fr400_canonical_labels;
 mod guarantee_planner;
 mod hybrid_request_items;
 mod mbt_result_record;

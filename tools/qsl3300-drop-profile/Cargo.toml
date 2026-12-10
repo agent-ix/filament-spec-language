@@ -6,6 +6,7 @@ edition = "2021"
 
 [dependencies]
 fsl-foundation = { path = "../../fsl-foundation" }
+filament-checked = { workspace = true }
 filament-exact = { workspace = true }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 

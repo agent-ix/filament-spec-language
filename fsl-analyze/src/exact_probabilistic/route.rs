@@ -4,9 +4,14 @@
 //! [`fsl_eval::simulation::model::en5_admission`]; the certificate checker
 //! establishes the same conditions with its own code.
 
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::BTreeSet;
 
 use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::probabilistic::Weighting;
+use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{Cancel, CancelCause, IntegerDecimalBudget, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::ModelKeyError;
@@ -17,11 +22,17 @@ use fsl_eval::simulation::model::{
 use fsl_replay::{ModelCheckLimit, ProbabilityKeyAdmission};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
-use fsl_semantics::check::{
-    BinaryTemporal, Bound, BoundedMeasure, CheckedInterval, CheckedPredicate,
-    CheckedProbabilisticClaim, CheckedTemporalFormula, ClaimActivation, Event, FormulaNode,
-    FractionMeasure, ProbForm, ProbScheduler, ReachTarget, UnaryTemporal, Weighting,
-};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::CheckedTemporalFormula;
+use filament_checked::model::probabilistic::ClaimActivation;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::FractionMeasure;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
 use ix_trace_rs::implements;
 use num_traits::Zero;
 
@@ -55,7 +66,7 @@ pub(crate) enum TimedRoute {
 pub(crate) fn timed_route(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Option<TimedRoute> {
@@ -69,7 +80,7 @@ pub(crate) fn timed_route(
 pub(crate) fn fairness_free_route(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Option<TimedRoute> {
@@ -89,7 +100,7 @@ pub(crate) fn fairness_free_route(
 pub(crate) fn timed_route_with_limits(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
@@ -100,7 +111,7 @@ pub(crate) fn timed_route_with_limits(
 fn route_of(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     fairness_free: bool,
@@ -140,7 +151,7 @@ fn route_of(
 pub(crate) fn region_product(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Result<bool, ProductStop> {
@@ -152,7 +163,7 @@ pub(crate) fn region_product(
 pub(crate) fn region_product_with_limits(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
@@ -180,28 +191,28 @@ pub(crate) fn region_product_with_limits(
 pub(crate) fn conditions(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     cancel: &Cancel,
 ) -> Result<Option<RouteConditions>, fsl_eval::simulation::ExpansionStop> {
     let Some(delays) = delay_class(system, claim) else {
         return Ok(None);
     };
     let (form, takes_event_maximum) = claim_form(claim);
-    let read_from = match &claim.activation {
-        ClaimActivation::Origin => match elapsed_from(claim) {
+    let read_from = match claim.activation().is_each() {
+        false => match elapsed_from(claim.claim()) {
             Some(from) if !holds_at_every_initial(system, timed, claim, from, cancel)? => {
                 ReadFrom::Later
             }
             _ => ReadFrom::Origin,
         },
-        _ => ReadFrom::Later,
+        true => ReadFrom::Later,
     };
     let Some(evaluator_claim) = system
         .input()
         .probabilistic
         .claims()
         .iter()
-        .find(|candidate| candidate.name() == claim.name)
+        .find(|candidate| candidate.name() == claim.name())
     else {
         return Ok(None);
     };
@@ -211,14 +222,14 @@ pub(crate) fn conditions(
         // process alone reads is named by `form`.
         closed: !digital::strict_reading(timed, claim),
         delays,
-        fairness: !claim.fairness.is_empty(),
+        fairness: !claim.fairness().is_empty(),
         form,
         read_from,
         takes_event_maximum,
         workload_mean_time: workload_mean_time(evaluator_claim),
-        workload: matches!(claim.scheduler, ProbScheduler::Workload(_)),
+        workload: matches!(claim.scheduler(), ProbScheduler::Workload(_)),
         elapsed_quantile: matches!(
-            claim.form,
+            claim.form(),
             ProbForm::Quantile {
                 measure: BoundedMeasure::Elapsed { .. },
                 ..
@@ -231,7 +242,7 @@ pub(crate) fn conditions(
 /// that no delay is the scheduler's (FR-204 "Admission").
 pub(crate) fn every_delay_given(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> bool {
     matches!(delay_class(system, claim), Some(DelayClass::Given))
 }
@@ -239,7 +250,7 @@ pub(crate) fn every_delay_given(
 /// Whether no operation of the subject has a delay line (every delay is free).
 pub(crate) fn every_delay_free(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> bool {
     matches!(delay_class(system, claim), Some(DelayClass::Free))
 }
@@ -250,7 +261,7 @@ pub(crate) fn every_delay_free(
 #[implements("FR-877-AC-20", "FR-877-AC-21")]
 pub(super) fn delay_class(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Option<DelayClass> {
     delay_class_in(system, claim, None).expect("the unbudgeted classifier has no admission refusal")
 }
@@ -260,7 +271,7 @@ pub(super) fn delay_class(
 #[implements("FR-204-AC-45")]
 pub(super) fn delay_class_with_admission(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<Option<DelayClass>, super::ProductRefusal> {
     delay_class_in(system, claim, Some(admission))
@@ -269,7 +280,7 @@ pub(super) fn delay_class_with_admission(
 #[implements("FR-204-AC-45")]
 fn delay_class_in(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     mut admission: Option<&mut ProbabilityKeyAdmission<'_>>,
 ) -> Result<Option<DelayClass>, super::ProductRefusal> {
     if let Some(admission) = admission.as_deref_mut() {
@@ -286,7 +297,7 @@ fn delay_class_in(
         }
         let operation = delay.operation();
         if !claim
-            .subject
+            .subject()
             .owns_operation(operation.model(), operation.key())
         {
             continue;
@@ -381,9 +392,9 @@ fn delay_class_in(
 
 /// The form of `claim` and whether its value is the maximum of a reach,
 /// until or deadline event (the minimum of the matching `always`).
-fn claim_form(claim: &CheckedProbabilisticClaim) -> (ClaimForm, bool) {
+fn claim_form(claim: fsl_replay::ClaimRef<'_>) -> (ClaimForm, bool) {
     let at_most = |bound: &Bound| matches!(bound, Bound::AtMost(_));
-    match &claim.form {
+    match &claim.form() {
         ProbForm::Reach { bound, target } => {
             let always = matches!(target, ReachTarget::Always(_));
             (ClaimForm::Reachability, at_most(bound) != always)
@@ -437,7 +448,7 @@ fn measure_form(measure: &BoundedMeasure, compared: &Bound) -> ClaimForm {
 }
 
 fn fraction_form(fraction: &FractionMeasure) -> ClaimForm {
-    match (&fraction.weight, fraction.timed_window.is_some()) {
+    match (&fraction.weight(), fraction.timed_window().is_some()) {
         (Some(Weighting::Delay), _) => ClaimForm::DelayWeightedFraction,
         (Some(Weighting::Reward(_)), true) => ClaimForm::TimeHorizonMeasure,
         (None, true) => ClaimForm::UnweightedTimeFraction,
@@ -451,7 +462,7 @@ fn fraction_form(fraction: &FractionMeasure) -> ClaimForm {
 pub(super) fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
     let formula = formula.formula();
     let nodes = formula.nodes();
-    let holds = |id: fsl_semantics::check::FormulaNodeId| {
+    let holds = |id: filament_checked::model::temporal::FormulaNodeId| {
         matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. }))
     };
     let shape = |interval: &Option<CheckedInterval>| match interval {
@@ -604,8 +615,10 @@ fn untimed_or_other(formula: &CheckedTemporalFormula) -> ClaimForm {
 }
 
 /// `A` of an elapsed measure, whose first position the measure starts at.
-fn elapsed_from(claim: &CheckedProbabilisticClaim) -> Option<&CheckedPredicate> {
-    match &claim.form {
+fn elapsed_from(
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+) -> Option<&CheckedPredicate> {
+    match &claim.form() {
         ProbForm::Quantile {
             measure: BoundedMeasure::Elapsed { from, .. },
             ..
@@ -629,17 +642,17 @@ fn elapsed_from(claim: &CheckedProbabilisticClaim) -> Option<&CheckedPredicate> 
 fn holds_at_every_initial(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     from: &CheckedPredicate,
     cancel: &Cancel,
 ) -> Result<bool, fsl_eval::simulation::ExpansionStop> {
-    let bindings = match &claim.over {
+    let bindings = match &claim.over() {
         None => vec![None],
         Some(over) => {
-            let ValueType::Reference(object) = &over.value_type else {
+            let ValueType::Reference(object) = over.1 else {
                 return Ok(false);
             };
-            let Ok(instances) = system.instances(&over.value_type) else {
+            let Ok(instances) = system.instances(over.1) else {
                 return Ok(false);
             };
             let mut bindings = Vec::with_capacity(instances.len());
@@ -698,7 +711,7 @@ fn time_lock(
     if timed.timed_model().is_some_and(|model| {
         matches!(
             timed.source().source,
-            fsl_semantics::check::TimeSourceKind::Dense
+            filament_checked::model::temporal::TimeSourceKind::Dense
         ) && model.invariants().is_empty()
             && model.urgency().is_empty()
     }) {

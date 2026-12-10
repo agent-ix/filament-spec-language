@@ -60,7 +60,7 @@ impl ClockDeclarations {
     /// retain their existing unsupported boundary and acquire no encoding.
     pub fn table(
         &self,
-        models: &[crate::CheckedTimedModel],
+        models: &[crate::TimedModelNodes],
     ) -> Result<ClockDeclarationTable, ClockDeclarationTableError> {
         let mut entries = Vec::new();
         let mut run_places = Vec::new();
@@ -118,12 +118,13 @@ fn clock_rows(
     clock: &CheckedClockPlace,
 ) -> Result<
     (
-        Vec<fsl_semantics::check::PlaceStep>,
+        Vec<filament_checked::model::timed::ClockPlaceStep>,
         Vec<fsl_semantics::check::PlaceRow>,
     ),
     InternalFault,
 > {
-    use fsl_semantics::check::{CollectionShape, PlaceRow, PlaceStep};
+    use filament_checked::model::timed::ClockPlaceStep as PlaceStep;
+    use fsl_semantics::check::PlaceRow;
     let steps = clock
         .path
         .iter()
@@ -146,13 +147,9 @@ fn clock_rows(
                         "map" => (false, true, true),
                         _ => return Err(projection_fault("admitted-clock-slot-has-checked-kind")),
                     };
-                    PlaceStep::Slot(CollectionShape {
-                        ordered,
-                        unique,
-                        min: *minimum,
-                        max: *maximum,
-                        map,
-                    })
+                    PlaceStep::Slot(fsl_semantics::check::package_clock_collection_shape(
+                        ordered, unique, *minimum, *maximum, map,
+                    ))
                 }
             })
         })

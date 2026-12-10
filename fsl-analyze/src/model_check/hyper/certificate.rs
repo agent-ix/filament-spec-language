@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer construction of hyper closure and fairness evidence.
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::hyper::HyperForm;
 use fsl_eval::automaton::PropertyAutomaton;
 use fsl_eval::fairness::{Analysis, Constraint, EdgeLabel, Graph, Identity, Outcome, Strength};
 use fsl_eval::hyper::{ComponentStep, HyperFinding, HyperTransition, Property};
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_semantics::check::{CheckedHyperClause, HyperForm};
+
 use ix_trace_rs::implements;
 
 use fsl_replay::{
@@ -59,7 +61,6 @@ pub(super) fn product_certificate(
     Ok(ProductClosureCertificate {
         form: clause
             .form()
-            .cloned()
             .ok_or(ProductClosureRefusal::Input("form"))?,
         instance: instance
             .iter()
@@ -370,7 +371,7 @@ fn fairness_graph(
         let system = systems
             .get(component)
             .ok_or(ProductClosureRefusal::Input("component-system"))?;
-        for constraint in &quantifier.fairness {
+        for constraint in quantifier.fairness() {
             let operation = constraint.operation();
             let text = system
                 .operation_text(operation.declaring_type(), operation.name())

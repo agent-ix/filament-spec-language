@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::fairness::FairnessKind::Weak;
 use filament_semantic_value::memory::MemoryModelName::{self, Ra, Sc, Tso};
 use fsl_foundation::BackendId;
@@ -14,7 +15,6 @@ use fsl_route::{
     ManifestMembers, MaxCasesDefect, MemoryModelsDefect, Mode, ProviderOrigin, ReductionsDefect,
     RegistrationCause, Registry,
 };
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
 fn candidate(id: &str) -> Candidate {

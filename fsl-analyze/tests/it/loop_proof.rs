@@ -18,6 +18,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ObligationKind, ProtocolTemporalItem};
 use fsl_route::request::DerivedLimits;
 use fsl_route::request::ItemKind;
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 
 /// FR-730-AC-4: the request writer has the two derived item kinds a loop
@@ -69,21 +70,22 @@ fn sibling_loop_items_follow_tree_order_after_freedom_items() {
     let protocol = checked.graph().protocol("P").expect("P");
     let repeat = |name| {
         protocol
-            .controls
-            .controls
+            .controls()
+            .controls()
             .iter()
-            .find(|control| control.name == name)
+            .find(|control| control.name() == name)
             .expect("named repeat")
-            .node
+            .node()
     };
-    let zulu = u64::try_from(repeat("Zulu").0).expect("repeat ordinal");
-    let alpha = u64::try_from(repeat("Alpha").0).expect("repeat ordinal");
-    let bounded = u64::try_from(repeat("Bounded").0).expect("repeat ordinal");
+    let zulu = u64::try_from(repeat("Zulu").index()).expect("repeat ordinal");
+    let alpha = u64::try_from(repeat("Alpha").index()).expect("repeat ordinal");
+    let bounded = u64::try_from(repeat("Bounded").index()).expect("repeat ordinal");
     let occurrence = crate::model_settle_support::protocol_anchor(&checked, "P").1;
     let item = ProtocolTemporalItem {
         occurrence: &occurrence,
         subject: &"P",
         protocol,
+        facts: crate::claims::protocol_facts(checked.graph(), protocol),
         models: &[],
         non_atomic_access: false,
     };
@@ -191,6 +193,7 @@ fn loop_items_for_request_count(body: &str, request_count: usize) -> Vec<&'stati
         occurrence: &occurrence,
         subject: &"P",
         protocol,
+        facts: crate::claims::protocol_facts(checked.graph(), protocol),
         models: &[],
         non_atomic_access: false,
     };
@@ -271,6 +274,7 @@ fn analyze_case_items(
             occurrence: &occurrence,
             subject: &subject.protocol,
             protocol,
+            facts: crate::claims::protocol_facts(case.checked.graph(), protocol),
             models: &models,
             non_atomic_access: false,
         }],
@@ -294,16 +298,15 @@ fn analyze_case_items(
         };
         let occurrence = derived.occurrence().clone();
         let case_ref = case;
-        let variant = &protocol
-            .slots
-            .repeats
+        let variant = protocol
+            .slots()
+            .repeats()
             .iter()
-            .find(|candidate| candidate.node == repeat)
+            .find(|candidate| candidate.node() == repeat)
             .expect("repeat")
-            .loop_proof
-            .as_ref()
+            .loop_proof()
             .expect("loop proof")
-            .variant;
+            .variant();
         let item = ProtocolItem {
             request: ProtocolCheckRequest {
                 fingerprint: None,
@@ -706,15 +709,15 @@ fn source_loop_proof_documents_settle_both_item_kinds() {
     let checked = crate::fill::package_with(crate::fill::PROTOCOL_PROFILE, &body);
     let protocol = checked.graph().protocol("P").expect("P");
     let repeat = protocol
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .find(|control| control.name == "Retry")
+        .find(|control| control.name() == "Retry")
         .expect("Retry repeat");
     let repeat_key = checked
         .graph()
         .protocol_node_keys("P")
-        .and_then(|keys| keys.nodes.get(&repeat.node))
+        .and_then(|keys| keys.nodes().get(&repeat.node()))
         .expect("keyed repeat node");
     let mut expected_claim = fsl_replay::claim_locus_wire(
         &filament_semantic_value::provenance::OccurrenceKey::declaration(repeat_key.clone()),
@@ -943,12 +946,12 @@ fn package_protocol_forms_default_loop_items_follow_tree_order_and_maximum_rules
         let protocol = checked.graph().protocol("P").expect("P");
         let ordinal = |name| {
             let control = protocol
-                .controls
-                .controls
+                .controls()
+                .controls()
                 .iter()
-                .find(|control| control.name == name)
+                .find(|control| control.name() == name)
                 .expect("named repeat");
-            u64::try_from(control.node.0).expect("repeat ordinal")
+            u64::try_from(control.node().index()).expect("repeat ordinal")
         };
         let loop_items = document["items"]
             .as_array()

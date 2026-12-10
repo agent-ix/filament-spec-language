@@ -19,7 +19,8 @@ use super::{Binder, Binders, Lowering};
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::LeafTerm;
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
-use crate::check::type_invariant::{CheckedTypeInvariant, LoweredTypeInvariant, TypeSlot};
+use crate::check::type_invariant::{LoweredTypeInvariant, TypeInvariantDraft};
+use filament_checked::model::type_invariant::TypeSlot;
 
 /// The `Origin::TypeDeclaration` name of the checked type invariant keyed by
 /// `clause`, the original key the compiler and the package reader both hold.
@@ -40,7 +41,7 @@ impl Lowering<'_> {
     /// one keyed by its clause, returning the nodes the shared carrier names.
     pub(crate) fn type_invariant(
         &mut self,
-        invariant: &CheckedTypeInvariant,
+        invariant: &TypeInvariantDraft,
     ) -> Result<LoweredTypeInvariant, SemanticCheckRefusal> {
         let at = type_invariant_location(&invariant.clause);
         let unkeyable = || super::fault(&at, KeyFault::UnkeyableRequirements);

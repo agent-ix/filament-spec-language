@@ -49,7 +49,6 @@ use ApplicationBeginRefusal
 use ApplicationEnvironment
 use ApplicationRegistry
 use AppliedReduction
-use Arrival
 use AssumptionIdentity
 use AssumptionOrigin
 use AssumptionSelectedMember
@@ -145,6 +144,7 @@ use ClassDelta
 use ClauseDisposition
 use ClauseEvaluation
 use ClauseEvaluationRequest
+use ClauseHyperIdentity
 use ClauseIdentity
 use ClauseIdentityMismatch
 use ClauseIncomplete
@@ -168,6 +168,8 @@ use ClosedFormDisagreement
 use ClosedFormEvidence
 use ClosedFormOutcome
 use ClosedFormResult
+use ClosedFormScheduleClaim
+use ClosedFormTask
 use ClosureCertificate
 use ClosureOwnerRefusal
 use ClosureRefusal
@@ -206,7 +208,6 @@ use Consumer
 use Corner
 use CounterexampleKind
 use CounterexampleWireError
-use Criticality
 use CrossCheck
 use CrossCheckRefusal
 use CrossCheckRefused
@@ -408,7 +409,6 @@ use HybridWireRefusal
 use HyperCounterexample
 use HyperCounterexampleKind
 use HyperExecutionEdges
-use HyperIdentity
 use HyperLocus
 use HyperOutcome
 use HyperProductIdentity
@@ -873,9 +873,7 @@ use ScalarSmtEncodingRefusal
 use ScalarSmtOperation
 use ScalarSmtQuery
 use Schedule
-use ScheduleClaim
 use ScheduleSubject
-use SchedulingPolicy
 use SelectedAnchor
 use SelectedObject
 use SelectionRefusal
@@ -976,7 +974,6 @@ use SymmetryRefusal
 use Taken
 use TargetMember
 use TargetSelectionRefusal
-use Task
 use TaskArrivalKind
 use TaskArrivalPhase
 use TaskClockCeiling
@@ -1081,7 +1078,6 @@ use ValueTextError
 use VerifiedShadow
 use VerifiedShadowReport
 use VerifiedShadowResult
-use Wcet
 use WeakAccessFailure
 use WeightedLongRunProbabilityDocument
 use WireGraph

@@ -215,7 +215,7 @@ it:
 After C-6, `fsl-eval` names neither `AssemblyRefusal` nor
 `StateObjectTypesFailure`. Its other `fsl_semantics::source` refusal types
 (`PackageClauseRefusal`, `PackageProbabilisticRefusal`) are in the FB-14
-re-export gap that QSL-4412 closes. This record adds none.
+re-export gap that QSL-4446 closes (the T12-H extension moved there from QSL-4412). This record adds none.
 
 ### Visibility
 
@@ -291,7 +291,7 @@ Within this record:
 | Facade surface | `spec/architecture/semantics-root-surface.txt`: the public paths of `fsl_semantics` before the first cut. `arch-lint crate-split` fails when the facade differs, and the facade's explicit item lists are checked against it | QSL-4438 |
 | Ranks, after extraction | Cargo refuses a cycle between crates. One `layering.toml` row per member crate with an exact normal list: value names no other member; model names value; library names model and value; check names library, model and value; the facade names the four members and nothing else | QSL-4417 |
 | Producer and checker | `arch-lint trusted-base` (FR-1051) fails on a workspace crate in no class; the four member crates join the trusted-base row that names `fsl-semantics` today | QSL-4417 |
-| Evaluator reaches no checker internals | FB-14 / T12-H, which QSL-4412 extends to follow re-exports. After C-6 `fsl-eval` names no `check` item through this split; after QSL-4417 the guard names the check crate's paths | QSL-4412, then QSL-4417 |
+| Evaluator reaches no checker internals | FB-14 / T12-H. QSL-4412 adds the `one_checked_type` guard (no second checked type, no partial re-export, expiring allowlist); extending T12-H to follow re-exports moves to QSL-4446. After C-6 `fsl-eval` names no `check` item through this split; after QSL-4417 the guard names the check crate's paths | QSL-4412 (guard), QSL-4446 (T12-H), then QSL-4417 |
 
 The tool's known limits, as ADR-039 records them, apply: function bodies,
 macro bodies and glob re-exports are not followed, so each cut reads the

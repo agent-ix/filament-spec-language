@@ -130,7 +130,7 @@ pub(super) fn prepare(
     originals: Vec<(kernel::Source, Option<ObjectReference>, ObjectReference)>,
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
@@ -140,7 +140,7 @@ pub(super) fn prepare(
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
     let identity = claim_subject::claim_identity(claim)
         .map_err(|_| ProbabilityDocumentError::IdentityMismatch)?;
-    let objective = match &claim.form {
+    let objective = match &claim.form() {
         ProbForm::LongRunFraction {
             bound: Bound::AtLeast(_),
             ..

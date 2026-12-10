@@ -6,6 +6,7 @@
 //! and document writer. The caller negotiates (FR-281), so the run takes the
 //! caller's [`Negotiate`].
 
+use fsl_semantics::check::capability_wire;
 use std::path::Path;
 use std::time::Duration;
 
@@ -983,11 +984,11 @@ mod package_intake_tests {
         let form = fsl_semantics::check::PackageClauseForm {
             name: "C".to_owned(),
             span: Span { start: 0, end: 0 },
-            profile: fsl_semantics::check::TemporalProfile::InfiniteTrace,
+            profile: filament_checked::model::temporal::TemporalProfile::InfiniteTrace,
             package_name: "test".to_owned(),
             over: ("x".to_owned(), filament_exact::ValueType::Boolean),
             clock: "events".to_owned(),
-            activation: fsl_semantics::check::Activation::Origin,
+            activation: filament_checked::model::temporal::Activation::Origin,
             trigger: None,
             captures: Vec::new(),
             populations: Vec::new(),
@@ -998,11 +999,8 @@ mod package_intake_tests {
             temporal_intervals: Vec::new(),
         };
         let types = filament_semantic_value::declaration::TypeEnvironment::default();
-        assert!(
-            fsl_semantics::check::CheckedTemporalClause::of_package_form(form.clone(), &types, 1)
-                .is_ok()
-        );
-        let refusal = fsl_semantics::check::CheckedTemporalClause::of_package_form(form, &types, 0)
+        assert!(fsl_semantics::check::package_clause(form.clone(), &types, 1).is_ok());
+        let refusal = fsl_semantics::check::package_clause(form, &types, 0)
             .expect_err("a real domain traversal exceeds its configured bound");
         let PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(limit)) =
             &refusal
@@ -1454,8 +1452,8 @@ fn validate_protocol_options(bytes: &[u8]) -> Result<()> {
         let kind = item
             .get("kind")
             .and_then(|kind| serde_json::from_str::<String>(kind.get()).ok())
-            .and_then(|kind| fsl_semantics::check::Capability::from_wire(&kind).ok());
-        if kind == Some(fsl_semantics::check::Capability::Realizability) {
+            .and_then(|kind| fsl_semantics::check::capability_from_wire(&kind).ok());
+        if kind == Some(filament_checked::model::capability::Capability::Realizability) {
             for member in ["premises", "assumptions"] {
                 if item.contains_key(member) {
                     return Err(invalid(
@@ -2300,14 +2298,23 @@ fn relation_refinement_or_hyper_item(
         .as_ref()
         .and_then(|temporal| temporal.abstract_subject.as_ref())
         .is_none_or(|subject| {
-            graph.refinements().iter().any(|refinement| {
-                refinement.name() == claim
-                    && refinement.abstract_model_selection().identity == subject.identity
-            })
+            graph
+                .refinements()
+                .iter()
+                .zip(graph.refinement_facts())
+                .any(|(refinement, facts)| {
+                    refinement.name() == claim
+                        && facts.abstract_model_selection().identity == subject.identity
+                })
         });
     names_family
         && abstract_agrees
-        && (item.probabilistic.is_none() || graph.probabilistic_model().claim(claim).is_some())
+        && (item.probabilistic.is_none()
+            || graph
+                .probabilistic_model()
+                .claims()
+                .iter()
+                .any(|checked| checked.name() == claim))
         && item.hybrid.is_none()
         && item.reductions.is_none()
         && item.correspondence.is_none()
@@ -2369,8 +2376,8 @@ mod admitted_simulation_tests {
 /// Protocol analysis, freedom and supplied-replay items stay there too.
 #[implements("FR-940-AC-65")]
 fn loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) -> bool {
+    use filament_checked::model::protocol::CheckedJoinPolicy;
     use fsl_analyze::analyze::document::ItemKindSelection;
-    use fsl_semantics::check::CheckedJoinPolicy;
     let Some((owner, path)) = item
         .claim
         .as_deref()
@@ -2401,25 +2408,31 @@ fn loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) ->
         return false;
     };
     let path = path.split("::").collect::<Vec<_>>();
-    let Some(control) = checked.controls.at_path(&path) else {
+    let Some(control) = checked.controls().controls().iter().find(|control| {
+        control
+            .path()
+            .iter()
+            .map(String::as_str)
+            .eq(path.iter().copied())
+    }) else {
         return false;
     };
     let Some(repeat) = checked
-        .slots
-        .repeats
+        .slots()
+        .repeats()
         .iter()
-        .find(|repeat| repeat.node == control.node && repeat.loop_proof.is_some())
+        .find(|repeat| repeat.node() == control.node() && repeat.loop_proof().is_some())
     else {
         return false;
     };
     subject_agrees
-        && (kind == ItemKindSelection::LoopInvariant || repeat.max.is_none())
+        && (kind == ItemKindSelection::LoopInvariant || repeat.maximum().is_none())
         && temporal.max_depth.is_none()
         && checked
-            .parallels
+            .parallels()
             .iter()
-            .all(|parallel| !matches!(parallel.policy, CheckedJoinPolicy::Predicate { .. }))
-        && checked.relationships.is_empty()
+            .all(|parallel| !matches!(parallel.policy(), CheckedJoinPolicy::Predicate { .. }))
+        && checked.relationships().is_empty()
         && item.probabilistic.is_none()
         && item.hybrid.is_none()
         && item.reductions.is_none()
@@ -2467,7 +2480,7 @@ fn selects_only_timed_claims(
                         graph
                             .timed_models()
                             .iter()
-                            .any(|timed| timed.dimension(&over.object).is_some())
+                            .any(|timed| timed.dimension(&over.object()).is_some())
                     })
                 })
                 && !graph
@@ -2512,11 +2525,16 @@ fn selects_only_timed_claims(
 /// keep the source settlement.
 #[implements("FR-940-AC-65")]
 fn admitted_exact_probability(
-    graph: &fsl_semantics::check::FslCheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     claim: &str,
     item: &ItemSelection,
 ) -> bool {
-    let Some(checked) = graph.probabilistic_model().claim(claim) else {
+    let Some(checked) = graph
+        .probabilistic_model()
+        .claims()
+        .iter()
+        .find(|checked| checked.name() == claim)
+    else {
         return false;
     };
     let exact = match item
@@ -2525,7 +2543,7 @@ fn admitted_exact_probability(
         .and_then(|member| member.get("evidence"))
     {
         Some(evidence) => evidence.as_str() == Some("exact"),
-        None => checked.exact_only(),
+        None => fsl_semantics::check::claim_exact_only(checked),
     };
     // An option is sent only to the backend the item names (FR-967): the source
     // settlement refuses an option with no backend, which the package route
@@ -2548,8 +2566,9 @@ fn admitted_exact_probability(
 /// route settles, aligned on a projection (`align skip`) or not and with or
 /// without a `match` block: its other forms and profiles settle `unsupported`
 /// there where the source settlement runs them.
-fn admitted_universal_hyper(hyper: &fsl_semantics::check::CheckedHyperClause) -> bool {
-    use fsl_semantics::check::{HyperForm, TemporalProfile};
+fn admitted_universal_hyper(hyper: &filament_checked::model::hyper::CheckedHyperClause) -> bool {
+    use filament_checked::model::hyper::HyperForm;
+    use filament_checked::model::temporal::TemporalProfile;
     matches!(
         hyper.form(),
         Some(HyperForm::Universal | HyperForm::ProjectionAligned)
@@ -3254,7 +3273,11 @@ pub(super) fn validate_items(items: Option<&[ItemSelection]>) -> Result<()> {
     fsl_analyze::analyze::document::effect_decision::selections(items.unwrap_or_default())
         .map_err(|error| invalid(&error.pointer, error.message))?;
     for (position, item) in items.unwrap_or_default().iter().enumerate() {
-        if item.kind.as_deref() == Some(fsl_semantics::check::Capability::Composition.to_wire()) {
+        if item.kind.as_deref()
+            == Some(capability_wire(
+                filament_checked::model::capability::Capability::Composition,
+            ))
+        {
             if let Some(premises) = &item.premises {
                 validate_composition_premises(position, premises)
                     .map_err(|defect| invalid(defect.pointer(), defect.message()))?;
@@ -3262,7 +3285,9 @@ pub(super) fn validate_items(items: Option<&[ItemSelection]>) -> Result<()> {
         }
         if item.recording.is_some()
             && item.kind.as_deref()
-                != Some(fsl_semantics::check::Capability::GlobalConformance.to_wire())
+                != Some(capability_wire(
+                    filament_checked::model::capability::Capability::GlobalConformance,
+                ))
         {
             return Err(invalid(
                 &format!("/items/{position}/recording"),
@@ -3277,7 +3302,9 @@ pub(super) fn validate_items(items: Option<&[ItemSelection]>) -> Result<()> {
         }
         if let Some(population) = &item.population {
             if item.kind.as_deref()
-                != Some(fsl_semantics::check::Capability::GlobalConformance.to_wire())
+                != Some(capability_wire(
+                    filament_checked::model::capability::Capability::GlobalConformance,
+                ))
             {
                 return Err(invalid(
                     &format!("/items/{position}/population"),

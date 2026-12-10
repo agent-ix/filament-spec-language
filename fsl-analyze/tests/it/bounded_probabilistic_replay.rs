@@ -429,7 +429,8 @@ fn insufficient_missing_and_equal_mass_are_parity_not_refutations() {
 
 fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
     use fsl_eval::automaton::QualifiedBoundedMonitor;
-    use fsl_semantics::check::{Event, ProbForm};
+    use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let claim = world.claim(name);
     let binding = claim_binding(&system, claim).unwrap();
@@ -437,12 +438,12 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         panic!("formula")
     };
     let context = monitor_context(claim, reference).unwrap();
-    let evaluator_formula = formula.formula().evaluator_view();
+    let evaluator_formula = formula.formula();
     let mut monitor = QualifiedBoundedMonitor::new(&evaluator_formula, &context, 1000).unwrap();
     let predicate = formula.condition(monitor.atom().index()).unwrap();
     let read = |state| {
@@ -840,7 +841,8 @@ fn interval_bounds_and_precision_budget_cannot_be_cast_into_bounded_refutations(
 #[test]
 fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
     use fsl_eval::automaton::{ContextBinding, QualifiedBoundedMonitor};
-    use fsl_semantics::check::{Event, ProbForm};
+    use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
     let world = World::with_universe(&model(CLAIMS), &["m", "other"]);
     let mut request = world.request("Min", ModelCheckLimits::default());
     request.subject.simulation.universes[0]
@@ -886,7 +888,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
         Ok(ProbabilityWitnessReplay::Reproduced(_))
     ));
     let claim = world.claim("Min");
-    let parameter = claim.over.as_ref().unwrap().node().unwrap();
+    let parameter = claim.over().unwrap().2.unwrap();
     let context = monitor_context(claim, witness.binding.as_ref()).unwrap();
     let [actual] = context.binding.as_slice() else {
         panic!("one admitted binding");
@@ -898,7 +900,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         panic!("bounded formula")
     };
@@ -908,7 +910,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
     ] {
         let mut altered = context.clone();
         altered.binding = vec![binding];
-        let evaluator_formula = formula.formula().evaluator_view();
+        let evaluator_formula = formula.formula();
         let mut monitor = QualifiedBoundedMonitor::new(&evaluator_formula, &altered, 1000).unwrap();
         let root = monitor.start(false).unwrap();
         let mut counterfeit = witness.clone();

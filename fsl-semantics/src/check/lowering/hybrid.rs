@@ -33,10 +33,10 @@ use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue,
     MemberTerm, NodeTag, Operation, OperationLaw, Operator, TupleMember, TupleTerm,
 };
-use crate::check::profile::TemporalProfile;
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::check::Signature;
 use crate::value::member::{FairnessTarget, Member, TimedMember};
+use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::CheckedUseLocationSlot as UseSlot;
 use filament_exact::{Identifier, Integer, NodeKey, ValueType};
 use filament_semantic_value::bound::{TemporalInterval, TemporalUpper};
@@ -408,7 +408,7 @@ impl Lowering<'_> {
 
         let law = OperationLaw {
             role: LawRole::TemporalProfile,
-            definition: claim.profile.definition(),
+            definition: crate::check::temporal_profile_definition(claim.profile),
         };
         let clock = self.text_literal(clock_spelling(claim.clock), &at)?;
         let key = self.insert(

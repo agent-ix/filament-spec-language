@@ -7,6 +7,10 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::observation::Observation;
+use filament_checked::model::operation::OperationLookup;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{ObjectId, ObjectReference, ScalarLimits, Value, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -19,14 +23,12 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::footprint::{
     derive_atom_reads, derive_footprint, FootprintObject, SymbolicFootprint, SymbolicLocation,
 };
-use fsl_semantics::check::{FormulaNode, FormulaNodeId, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{
     declared_type_universe_for, DocumentRef, ObservationLimits,
 };
-use fsl_semantics::model::operation::OperationLookup;
 use fsl_semantics::model::population::{
     decide_frame, FrameCharge, FrameDecision, FrameObject, FrameStop,
 };
@@ -1137,12 +1139,12 @@ fn a_reference_literal_in_a_clause_reads_related_population_membership() {
             .expect("the checked literal clause exists")
     };
     let created_reads = system
-        .atom_reads(&over, clause("LiteralIsCreated").body())
+        .atom_reads(&over, clause("LiteralIsCreated").body().root())
         .expect("created literal has an atom footprint");
     assert!(created_reads.contains(&any_membership("cells")));
     assert!(created_reads.contains(&any_membership("spares")));
     let fixed_reads = system
-        .atom_reads(&over, clause("LiteralIsFixed").body())
+        .atom_reads(&over, clause("LiteralIsFixed").body().root())
         .expect("fixed literal has an atom footprint");
     assert!(!fixed_reads.contains(&any_membership("cells")));
     assert!(!fixed_reads.contains(&any_membership("spares")));
@@ -1185,8 +1187,10 @@ fn atom_reads_expand_nested_pure_calls_to_the_symbolic_over_object() {
         .find_map(|(index, node)| matches!(node, FormulaNode::Holds { .. }).then_some(index))
         .expect("the formula contains its holds atom");
     let (condition, _) = temporal
-        .condition(FormulaNodeId::from_arena_index(atom))
+        .conditions()
+        .get(&atom)
         .expect("the holds atom has a checked condition");
+    let condition = condition.root();
     let reads = derive_atom_reads(graph, &subject.model(), temporal.clause().over(), condition)
         .expect("nested local calls have a derivable atom footprint");
     assert_eq!(

@@ -33,31 +33,38 @@
 //! Raw source bytes are not a [`ParsedUnitSource`], and the control with the
 //! right type compiles:
 //!
-//! ```compile_fail
-//! # use fsl_replay::spine::{check, AdmittedModels, DependencyInput, SpineLimits};
+//! ```compile_fail,E0308
+//! # use fsl_replay::spine::{
+//! #     check, AdmittedModels, DependencyInput, SpineLimits, UnitCheckOptions,
+//! # };
 //! # use filament_exact::Cancel;
 //! let _ = check(
 //!     b"language \"ix:native\" edition \"1-draft\";",
-//!     &AdmittedModels::default(),
-//!     &DependencyInput::default(),
-//!     SpineLimits::default(),
-//!     &Cancel::new(),
-//! );
-//! ```
-//!
-//! ```
-//! # use fsl_replay::spine::{
-//! #     check, AdmittedModels, DependencyInput, ParsedUnitSource, SpineLimits,
-//! # };
-//! # use filament_exact::Cancel;
-//! fn control(parsed: &ParsedUnitSource) {
-//!     let _ = check(
-//!         parsed,
+//!     UnitCheckOptions::new(
 //!         "fixture".to_owned(),
 //!         &AdmittedModels::default(),
 //!         &DependencyInput::default(),
 //!         SpineLimits::default(),
 //!         &Cancel::new(),
+//!     ),
+//! );
+//! ```
+//!
+//! ```
+//! # use fsl_replay::spine::{
+//! #     check, AdmittedModels, DependencyInput, ParsedUnitSource, SpineLimits, UnitCheckOptions,
+//! # };
+//! # use filament_exact::Cancel;
+//! fn control(parsed: &ParsedUnitSource) {
+//!     let _ = check(
+//!         parsed,
+//!         UnitCheckOptions::new(
+//!             "fixture".to_owned(),
+//!             &AdmittedModels::default(),
+//!             &DependencyInput::default(),
+//!             SpineLimits::default(),
+//!             &Cancel::new(),
+//!         ),
 //!     );
 //! }
 //! ```
@@ -81,6 +88,7 @@
 //! ```
 
 use filament_semantic_value::checking::CheckMode;
+use fsl_semantics::check::capability_wire;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -99,11 +107,7 @@ use fsl_foundation::SyntaxLimit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package as pkg;
 use fsl_package::{read_import_view, AdmittedPackages, Emission, Import, ImportViewRefusal};
-use fsl_semantics::check::{
-    resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause,
-    CorrespondenceConflict, KeyFault, Obligation, OperandText, PackageDeclarations,
-    SemanticCheckRefusal,
-};
+use fsl_semantics::check::{resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause, CorrespondenceConflict, KeyFault, Obligation, OperandText, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::library::extension::{CoreVocabulary, HeldExtensions};
 use fsl_semantics::library::{ImportView, LibraryName};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -1225,28 +1229,28 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
             Some(PendingObligation {
                 node: occurrence.node().clone(),
                 occurrence: occurrence.clone(),
-                capability_kind: record.requirements().kind().to_wire().to_owned(),
+                capability_kind: capability_wire(record.requirements().kind()).to_owned(),
                 span,
             })
         })
         .collect();
-    for protocol in graph.protocols() {
-        if let Some(keys) = graph.protocol_node_keys(&protocol.name) {
-            for control in protocol.controls.controls.iter().filter(|control| {
-                control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
+    for (protocol, facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
+        if let Some(keys) = graph.protocol_node_keys(protocol.name()) {
+            for control in protocol.controls().controls().iter().filter(|control| {
+                control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
             }) {
-                let Some(node) = keys.nodes.get(&control.node) else {
+                let Some(node) = keys.nodes().get(&control.node()) else {
                     continue;
                 };
                 let Some(body) = protocol
-                    .slots
-                    .bodies
+                    .slots()
+                    .bodies()
                     .iter()
-                    .find(|body| body.node == control.node)
+                    .find(|body| body.node() == control.node())
                 else {
                     continue;
                 };
-                let location = body.body.root().location();
+                let location = body.body().root().location();
                 let Some(region) = regions(location) else {
                     continue;
                 };
@@ -1264,15 +1268,19 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
                 obligations.push(PendingObligation {
                     node: node.clone(),
                     occurrence,
-                    capability_kind: fsl_semantics::check::Capability::GlobalConformance
-                        .to_wire()
-                        .to_owned(),
+                    capability_kind: fsl_semantics::check::capability_wire(
+                        filament_checked::model::capability::Capability::GlobalConformance,
+                    )
+                    .to_owned(),
                     span: fsl_foundation::Span { start, end },
                 });
             }
         }
-        for requirement in &protocol.requirements {
-            let Some(temporal) = graph.temporal_clauses().get(requirement.temporal) else {
+        for (index, requirement) in protocol.requirements().iter().enumerate() {
+            let Some(span) = facts.requirement_span(index) else {
+                continue;
+            };
+            let Some(temporal) = graph.temporal_clauses().get(requirement.temporal()) else {
                 continue;
             };
             let key = temporal.identity();
@@ -1283,12 +1291,13 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
             let occurrence =
                 filament_semantic_value::provenance::OccurrenceKey::new(key.clone(), claim_origin);
             obligations.push(PendingObligation {
-                node: key,
+                node: key.clone(),
                 occurrence,
-                capability_kind: fsl_semantics::check::Capability::TemporalSatisfaction
-                    .to_wire()
-                    .to_owned(),
-                span: requirement.span,
+                capability_kind: fsl_semantics::check::capability_wire(
+                    filament_checked::model::capability::Capability::TemporalSatisfaction,
+                )
+                .to_owned(),
+                span,
             });
         }
     }
@@ -1327,25 +1336,25 @@ fn protocol_check_sites(
                 return None;
             };
             let protocol = graph.protocol(&protocol_form.name.name)?;
-            let keys = graph.protocol_node_keys(&protocol.name)?;
+            let keys = graph.protocol_node_keys(&protocol.name())?;
             Some(
                 protocol
-                    .controls
-                    .controls
+                    .controls()
+                    .controls()
                     .iter()
                     .filter(|control| {
-                        control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
+                        control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
                     })
                     .filter_map(|control| {
-                        let key = keys.nodes.get(&control.node)?;
+                        let key = keys.nodes().get(&control.node())?;
                         let obligation = report.obligations.iter().find(|obligation| {
                             &obligation.node == key
                                 && obligation.capability_kind
-                                    == fsl_semantics::check::Capability::GlobalConformance.to_wire()
+                                    == capability_wire(filament_checked::model::capability::Capability::GlobalConformance)
                         })?;
                         Some(ProtocolCheckSite {
-                            protocol: protocol.name.clone(),
-                            clause: control.name.clone(),
+                            protocol: protocol.name().to_owned(),
+                            clause: control.name().to_owned(),
                             region: obligation.span,
                         })
                     })
@@ -3668,15 +3677,15 @@ fn record_declarations(package: &pkg::CheckedPackage) {
     use filament_semantic_value::provenance::OccurrenceKey;
     let graph = package.graph();
     for state in (0..).map_while(|index| graph.function_state(index)) {
-        if let Some(callable) = graph.callable(state.name) {
+        if let Some(callable) = graph.callable(state.name()) {
             let key = OccurrenceKey::new(
-                callable.identity.clone(),
+                callable.identity().clone(),
                 Origin::new(Role::new("declaration"), 0),
             );
             DECLARATIONS.with(|declarations| {
                 declarations
                     .borrow_mut()
-                    .insert(callable.identity.clone(), key);
+                    .insert(callable.identity().clone(), key);
             });
         }
     }

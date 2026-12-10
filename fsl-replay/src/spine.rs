@@ -39,12 +39,8 @@ pub use fsl_package::{
     ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, EmitRefusal,
 };
 use fsl_package::{ImportViewRefusal, LinkRefusal, OmittedNode};
-use fsl_semantics::check::{
-    AccessClass, AssemblyCause, AssemblyRefusal, CheckCause, ClockSelectionFault, ExtensionCause,
-    Obligation, ProbabilisticCause, ProfileRefusal, ProtocolAnchorCause, ProvedInterval,
-    RefinementCause, RetainedCheckRefusal, RowClass, SemanticCheckRefusal, ShadowedDeclaration,
-    SourceObjectFault, TemporalCause, TimeTypeMismatchReason, TimeUnitCause, TopologyRetained,
-};
+use fsl_semantics::check::{AssemblyCause, AssemblyRefusal, CheckCause, ClockSelectionFault, ExtensionCause, Obligation, ProbabilisticCause, ProfileRefusal, ProtocolAnchorCause, ProvedInterval, RefinementCause, RetainedCheckRefusal, RowClass, SemanticCheckRefusal, ShadowedDeclaration, SourceObjectFault, TemporalCause, TimeTypeMismatchReason, TimeUnitCause, TopologyRetained};
+use filament_checked::model::protocol::AccessClass;
 use fsl_semantics::check::{AssemblyError, AssemblyLimits};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -2746,7 +2742,7 @@ fn check_message_temporal(message: String, cause: &CheckCause) -> String {
         TemporalCause::ProtocolFairnessNotEmitted { constraint, .. } => format!(
             "{message}: the fairness constraint names a target of protocol `{}`, \
                      which is not emitted yet",
-            constraint.protocol
+            constraint.protocol()
         ),
         TemporalCause::InvalidTimedInterval { reason, .. } => {
             format!("{message}: the timed interval is invalid: {reason}")
@@ -3873,10 +3869,7 @@ mod tests {
     };
     use fsl_foundation::{Code, Setting, SettingLimits, SourceIdentity, Span};
     use fsl_semantics::check::Edge;
-    use fsl_semantics::check::{
-        CheckCause, HybridCause, ProtocolAnchorCause, RefinementCause, RefinementRefusal,
-        RefusedProtocolDependency, RowClass, SemanticCheckRefusal,
-    };
+    use fsl_semantics::check::{CheckCause, HybridCause, ProtocolAnchorCause, RefinementCause, RefinementRefusal, RefusedProtocolDependency, RowClass, SemanticCheckRefusal};
     use fsl_semantics::value::DefinitionRole;
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
@@ -3932,10 +3925,7 @@ mod tests {
     #[test]
     fn declared_type_storage_requests_reach_compile_diagnostics() {
         use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
-        use fsl_semantics::check::{
-            CheckingStage, PredicateRole, SlotKind, StateGraphCause, StateModelRefusal,
-            TemporalCause,
-        };
+        use fsl_semantics::check::{CheckingStage, PredicateRole, SlotKind, StateGraphCause, StateModelRefusal, TemporalCause};
         for (amount, unit, name) in [
             (13, StorageUnit::Bytes, "bytes"),
             (31, StorageUnit::AdditionalElements, "additional-elements"),

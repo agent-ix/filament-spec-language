@@ -4,9 +4,11 @@
 //! The coordinator preserves source ordering in its output, while running
 //! prerequisites before dependents. It never selects a negotiated engine.
 
+use fsl_semantics::check::capability_wire;
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 
+use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -19,7 +21,6 @@ use fsl_package::CheckedPackage;
 use fsl_replay::{TerminalRecord, TerminalValue};
 use fsl_route::request::ExtentClassification;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
 use crate::analyze::document::Negotiate;
@@ -480,9 +481,9 @@ fn consumes_initial(package: &CheckedPackage, node: &VerificationPlanNode) -> bo
         .is_some_and(|family| {
             matches!(
                 family,
-                fsl_semantics::check::DeclarationFamily::StateModel
-                    | fsl_semantics::check::DeclarationFamily::TemporalTrace
-                    | fsl_semantics::check::DeclarationFamily::RelationClaim
+                filament_checked::model::capability::DeclarationFamily::StateModel
+                    | filament_checked::model::capability::DeclarationFamily::TemporalTrace
+                    | filament_checked::model::capability::DeclarationFamily::RelationClaim
             )
         });
     let frame_subject = node.method.name == "model_based_test" && selected_frame(package, node);
@@ -837,11 +838,12 @@ impl Execution<'_> {
                     .probabilistic_model()
                     .claims()
                     .iter()
-                    .any(|claim| {
-                        claim.occurrence() == Some(&key)
+                    .zip(package.graph().probabilistic_facts().claims())
+                    .any(|(claim, facts)| {
+                        facts.occurrence() == Some(&key)
                             && matches!(
-                                claim.form,
-                                fsl_semantics::check::ProbForm::LongRunFraction { .. }
+                                claim.form(),
+                                filament_checked::model::probabilistic::ProbForm::LongRunFraction { .. }
                             )
                     })
             {
@@ -857,7 +859,7 @@ impl Execution<'_> {
             .graph()
             .temporal_clauses()
             .iter()
-            .find(|clause| clause.identity() == *key.node() && clause.claim() == key.origin())
+            .find(|clause| clause.identity() == key.node() && clause.claim() == key.origin())
             .map(|clause| clause.clause().fairness().to_vec())
             .unwrap_or_default();
         if let Some(ItemForm::Temporal(temporal)) = &mut form {
@@ -973,7 +975,7 @@ impl Execution<'_> {
             let mut detail = record.diagnostic_detail().cloned().unwrap_or_default();
             detail.insert(
                 "kind".into(),
-                serde_json::Value::String(kind.to_wire().into()),
+                serde_json::Value::String(capability_wire(kind).into()),
             );
             detail.insert(
                 "extent".into(),
@@ -1220,7 +1222,7 @@ fn value_clause_consumes_bits(
                 .ok_or_else(|| plan_fault("value-clause-callable"))?;
             return types_consume_value_bits(
                 callable
-                    .parameters
+                    .parameters()
                     .iter()
                     .map(|(_, ty)| ty.clone())
                     .collect(),

@@ -13,6 +13,7 @@
 //! An expression the checker refuses is discarded, and each family must still
 //! be sampled often enough to mean something.
 
+use fsl_semantics::ExpressionRecord;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -28,7 +29,7 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::Expression;
 use fsl_package::CheckedPackage;
 use fsl_proptest_policy as prop;
-use fsl_semantics::check::{CheckedExpression, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use proptest::prelude::*;
@@ -434,7 +435,7 @@ fn cases() -> BoxedStrategy<Case> {
 /// A case, checked: the package, the checked expression and its node type.
 struct Checked {
     package: CheckedPackage,
-    expression: CheckedExpression,
+    expression: ExpressionRecord,
     node_type: ValueType,
 }
 
@@ -490,7 +491,7 @@ fn check(case: &Case) -> Result<Checked, String> {
             CheckingLimits::default(),
         )
         .map_err(|refusal| format!("{refusal:?}"))?;
-    let node_type = expression.value_type().clone();
+    let node_type = expression.term().body().root().value_type().clone();
     Ok(Checked {
         package: CheckedPackage::link(graph),
         expression,

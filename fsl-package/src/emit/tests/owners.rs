@@ -5,6 +5,7 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::{EffectiveId, Integer};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::ObjectTypeDeclaration;
@@ -15,7 +16,7 @@ use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMe
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Multiplicity, NativeValueType, ObjectTypeRecord,
-    OperationEffect, OperationMemberRecord, OperationResult, ValueTypeRef,
+    OperationMemberRecord, OperationResult, ValueTypeRef,
 };
 use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 

@@ -17,6 +17,7 @@
 //! the object type's `EffectiveId` exactly as `crate::value::model_query`
 //! does (ADR-013 §8 OQ-C ruling).
 
+use fsl_semantics::ExpressionRecord;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
@@ -47,14 +48,13 @@ use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation};
 use fsl_forms::{BinaryOperator, Expression, FunctionDeclaration, TypeForm};
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    AdmittedModel, CheckCause, CheckedExpression, PackageDeclarations, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{AdmittedModel, CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
+use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
-    OperationEffect, PopulationRecord, ValueTypeRef,
+    PopulationRecord, ValueTypeRef,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::EffectiveId;
@@ -751,7 +751,7 @@ fn check(
     package: &CheckedPackage,
     parameters: &[(&str, ValueType)],
     expression: &Expression,
-) -> CheckedExpression {
+) -> ExpressionRecord {
     let parameters = parameters
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
@@ -791,7 +791,7 @@ fn check_refusal(
         Err(refusal) => refusal,
         Ok(checked) => panic!(
             "expected a check refusal, got a checked {:?}",
-            checked.value_type()
+            checked.term().body().root().value_type()
         ),
     }
 }
@@ -806,7 +806,7 @@ fn check_postcondition(
     package: &CheckedPackage,
     parameters: &[(&str, ValueType)],
     expression: &Expression,
-) -> CheckedExpression {
+) -> ExpressionRecord {
     let parameters = parameters
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
@@ -1011,7 +1011,7 @@ fn check_refusal_as_postcondition(
         Err(refusal) => refusal,
         Ok(checked) => panic!(
             "expected a check refusal, got a checked {:?}",
-            checked.value_type()
+            checked.term().body().root().value_type()
         ),
     }
 }
@@ -1214,7 +1214,7 @@ fn l12_all_instances_expression_selects_subtype_population_once() {
     let arguments = vec![population_argument(&scenario)];
 
     let checked = check(&package, &parameters, &expression);
-    let collection_type = match checked.value_type() {
+    let collection_type = match checked.term().body().root().value_type() {
         ValueType::Collection(collection_type) => collection_type.clone(),
         other => panic!("expected a checked collection result type, got {other:?}"),
     };
@@ -1861,7 +1861,7 @@ fn l08_upcast_lookup_result_equals_the_subtype_reference() {
         Expression::name("r".to_owned()),
     );
     assert_eq!(
-        *check(&package, &parameters, &expression).value_type(),
+        *check(&package, &parameters, &expression).term().body().root().value_type(),
         ValueType::Boolean
     );
     let b1 = object_reference(&scenario.universe, &scenario.b, "b1");
@@ -2220,7 +2220,7 @@ fn lookup_expression_admits_a_conforming_reference_type_at_check_time() {
         &parameters,
         &lookup(target.clone(), AbsenceMode::Undefined),
     );
-    assert_eq!(*checked.value_type(), target);
+    assert_eq!(*checked.term().body().root().value_type(), target);
 }
 
 /// TC-198 L03's last case: `lookup<M::A>(p, r)` with `r`
@@ -4196,7 +4196,7 @@ fn tc_441_all_instances_over_an_unbounded_population_is_unbounded() {
     let expression = all_instances(ValueType::Reference(scenario.a));
 
     let checked = check(&package, &parameters, &expression);
-    let ValueType::Collection(collection_type) = checked.value_type() else {
+    let ValueType::Collection(collection_type) = checked.term().body().root().value_type() else {
         panic!("a checked collection result type");
     };
     assert_eq!(collection_type.bound(), None);
@@ -4955,8 +4955,8 @@ pub(super) fn the_adapter_validates_a_population_request_by_its_declared_maximum
         (5, unresolved, Err(RequestRefusal::NotAdmitted)),
     ] {
         let package = package_with_size_function(&scenario, declared);
-        let key = package.graph().callable("F").unwrap().identity;
-        let closure = PackageClosure::<&CheckedPackage, &CheckedExpression>::new(&package);
+        let key = package.graph().callable("F").unwrap().identity().clone();
+        let closure = PackageClosure::<&CheckedPackage, &ExpressionRecord>::new(&package);
         assert_eq!(
             closure.admit_request(&key, &[Value::Population(argument)], &environment),
             expected,

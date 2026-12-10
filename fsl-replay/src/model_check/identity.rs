@@ -14,6 +14,10 @@
 //! the lookup does not find, is `clause-root-unresolved`
 //! ([`ClauseRootRefusal`]).
 
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::NodeKey;
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -25,15 +29,12 @@ use fsl_package::{
     ClauseRootUnresolved, EmissionGraph, EmissionIdentity, EmissionIdentityKind, EmitRefusal,
     ImportViewRefusal, TemporalClockSelection, UseEmissionBudget, V2ReadLimits,
 };
-use fsl_semantics::check::{
-    CheckedHyperClause, CheckedStateGraphClaim, CheckedTemporalClause, TemporalClauseNode,
-};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
 /// The `claim` occurrence of a checked clause `node`: its node id and claim
 /// origin (ADR-013 O-07).
-pub fn node_occurrence(node: &TemporalClauseNode) -> OccurrenceKey {
+pub fn node_occurrence(node: &CheckedTemporalClauseNode) -> OccurrenceKey {
     OccurrenceKey::new(node.identity().clone(), node.claim().clone())
 }
 
@@ -190,6 +191,12 @@ impl ClauseIdentity {
             .ok_or_else(|| ClauseRootRefusal::Undeclared {
                 name: clause.name().to_owned(),
             })?;
+        let facts =
+            package.graph().temporal_clause_facts_of(node).ok_or_else(|| {
+                ClauseRootRefusal::Undeclared {
+                    name: clause.name().to_owned(),
+                }
+            })?;
         let triple = node_occurrence(node);
         // FR-1000's pending reference-literal node lowers to a typed literal
         // leaf which the current I2 expression vocabulary cannot admit yet.
@@ -199,8 +206,8 @@ impl ClauseIdentity {
         if temporal_clause_has_reference_literal(package.graph(), node) {
             return Ok(Self {
                 occurrence: triple,
-                over: Some(node.over()),
-                captures: node
+                over: Some(node.over().clone()),
+                captures: facts
                     .capture_parameters()
                     .iter()
                     .cloned()
@@ -214,7 +221,7 @@ impl ClauseIdentity {
                 return Ok(Self {
                     occurrence: triple,
                     over: identity.over().cloned(),
-                    captures: node
+                    captures: facts
                         .capture_parameters()
                         .iter()
                         .cloned()
@@ -501,11 +508,11 @@ impl StateGraphIdentity {
 /// An HP-5 clause's identity in its package, resolved through FR-488's I2
 /// hyper-root lookup. A replay request cannot supply this identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HyperIdentity {
+pub struct ClauseHyperIdentity {
     occurrence: OccurrenceKey,
 }
 
-impl HyperIdentity {
+impl ClauseHyperIdentity {
     /// The checked `claim` occurrence of the hyper clause.
     pub fn occurrence(&self) -> &OccurrenceKey {
         &self.occurrence
@@ -564,17 +571,18 @@ impl HyperIdentity {
             .hyper_clauses()
             .iter()
             .find(|candidate| {
-                candidate.name() == clause.name()
-                    && candidate.assembled_occurrence() == clause.assembled_occurrence()
+                candidate.name() == clause.name() && candidate.occurrence() == clause.occurrence()
             })
             .ok_or_else(|| ClauseRootRefusal::Undeclared {
                 name: clause.name().to_owned(),
             })?;
-        let occurrence = assembled.assembled_occurrence().cloned().ok_or_else(|| {
-            ClauseRootRefusal::Undeclared {
-                name: clause.name().to_owned(),
-            }
-        })?;
+        let occurrence =
+            assembled
+                .occurrence()
+                .cloned()
+                .ok_or_else(|| ClauseRootRefusal::Undeclared {
+                    name: clause.name().to_owned(),
+                })?;
         // As for temporal clauses above, keep a hyper clause's pending
         // reference literal in its checked representation. The checked
         // assembled occurrence is package-owned and does not come from the
@@ -599,7 +607,7 @@ impl HyperIdentity {
 
 fn node_has_reference_literal(
     graph: &fsl_semantics::CheckedGraph,
-    root: fsl_semantics::check::CheckedNode<'_>,
+    root: filament_checked::CheckedNode<'_>,
 ) -> bool {
     let mut visited_functions = std::collections::BTreeSet::new();
     let mut pending = vec![root];
@@ -607,7 +615,7 @@ fn node_has_reference_literal(
         if let filament_checked::NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
                 if let Some(function) = graph.function_state(*function) {
-                    pending.push(function.body);
+                    pending.push(function.body());
                 }
             }
         }
@@ -624,7 +632,7 @@ fn node_has_reference_literal(
 
 fn temporal_clause_has_reference_literal(
     graph: &fsl_semantics::CheckedGraph,
-    node: &fsl_semantics::check::TemporalClauseNode,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> bool {
     let clause = node.clause();
     let formula = clause.formula();
@@ -632,22 +640,30 @@ fn temporal_clause_has_reference_literal(
         let Some(atom) = formula.node_id(index) else {
             return false;
         };
-        node.condition(atom)
+        node.conditions()
+            .get(&atom.index())
+            .map(|(body, slots)| (body.root(), *slots))
             .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
-            || node.aggregate_conditions(atom).is_some_and(|conditions| {
-                [conditions.value, conditions.filter, conditions.predicate]
-                    .into_iter()
-                    .flatten()
-                    .chain([conditions.threshold])
-                    .any(|(root, _)| node_has_reference_literal(graph, root))
-            })
+            || node
+                .aggregates()
+                .get(&atom.index())
+                .map(|aggregate| aggregate.read())
+                .is_some_and(|conditions| {
+                    [conditions.value, conditions.filter, conditions.predicate]
+                        .into_iter()
+                        .flatten()
+                        .chain([conditions.threshold])
+                        .any(|(root, _)| node_has_reference_literal(graph, root))
+                })
     });
     atom_has_literal
         || node
             .guard()
-            .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
+            .is_some_and(|(root, _)| node_has_reference_literal(graph, root.root()))
         || (0..clause.captures().len()).any(|index| {
-            node.capture(index)
+            node.captures()
+                .get(index)
+                .map(|(body, slots)| (body.root(), *slots))
                 .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
         })
 }
@@ -656,12 +672,12 @@ fn hyper_clause_has_reference_literal(
     graph: &fsl_semantics::CheckedGraph,
     clause: &CheckedHyperClause,
 ) -> bool {
-    (0..clause.body().nodes().len()).any(|index| {
+    (0..clause.formula().nodes().len()).any(|index| {
         clause
-            .body()
+            .formula()
             .node_id(index)
             .and_then(|atom| clause.condition(atom))
-            .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
+            .is_some_and(|condition| node_has_reference_literal(graph, condition.body().root()))
     })
 }
 

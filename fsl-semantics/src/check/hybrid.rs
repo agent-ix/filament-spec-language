@@ -16,7 +16,7 @@ use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 
-use super::profile::TemporalProfile;
+use filament_checked::model::temporal::TemporalProfile;
 
 mod callee;
 mod cause;
@@ -83,7 +83,7 @@ impl TransitionIndex {
 }
 
 /// A hybrid model of the package, by its position in
-/// `FslCheckedGraph::hybrid_models`.
+/// `SourceCheckedGraph::hybrid_models`.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct HybridModelIndex(usize);
 
@@ -93,7 +93,7 @@ impl HybridModelIndex {
         Self(index)
     }
 
-    /// The position in `FslCheckedGraph::hybrid_models`.
+    /// The position in `SourceCheckedGraph::hybrid_models`.
     pub fn get(self) -> usize {
         self.0
     }

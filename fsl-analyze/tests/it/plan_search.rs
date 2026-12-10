@@ -1698,7 +1698,7 @@ fn finite_arguments_keep_mixed_receiver_types_and_source_union_cases() {
     )
     .unwrap();
     let synthesis = &world.package.graph().syntheses()[0];
-    assert_eq!(synthesis.plan().unwrap().shape().receiver_cases.len(), 2);
+    assert_eq!(synthesis.plan().unwrap().shape().receiver_cases().len(), 2);
     let mut rules = SourcePlan::new(&world.package, synthesis, &system, vec![], UNLIMITED).unwrap();
     let result = search_source_for_populations(
         &world,
@@ -1725,8 +1725,8 @@ fn finite_arguments_keep_mixed_receiver_types_and_source_union_cases() {
         .collect();
     assert_eq!(names, ["drain", "drain", "drain"]);
     assert_ne!(
-        rules.operation(&plan.steps[0]).unwrap().declaring,
-        rules.operation(&plan.steps[2]).unwrap().declaring,
+        rules.operation(&plan.steps[0]).unwrap().declaring(),
+        rules.operation(&plan.steps[2]).unwrap().declaring(),
         "the declaring type keeps equal operation basenames distinct"
     );
     let receivers: Vec<_> = plan
@@ -4014,7 +4014,7 @@ fn prepared_policy_readers_release_observations_and_read_changed_states() {
     assert_eq!(world.extra.domain.integer(&violating, "c", "number"), 4);
     let node = &world.package.graph().temporal_clauses()[0];
     let instance = system.instances(&node.clause().over().1).unwrap().remove(0);
-    let policy = StepPolicy::new(&node.clause().evaluator_view()).unwrap();
+    let policy = StepPolicy::new(node.clause()).unwrap();
     let mut meter = Meter::new(UNLIMITED);
     let prepared = system
         .prepare_clause_letters_with_meter(node, &mut meter)
@@ -4146,7 +4146,7 @@ fn prepared_policy_readers_fund_cold_storage_and_keep_actual_atom_work() {
         closed.0 - end.0 < preparation.0,
         "warm atom-free close omits construction"
     );
-    let policy = StepPolicy::new(&node.clause().evaluator_view()).unwrap();
+    let policy = StepPolicy::new(node.clause()).unwrap();
     let mut admission = Meter::new(UNLIMITED);
     policy
         .admit_source_monitor(1, &before, &mut admission)
@@ -4178,7 +4178,7 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
     use fsl_eval::automaton::{PolicyState, SafetyState, StepPolicy};
     let world = positive_policy_world("always holds(c.number >= 0)");
     let node = &world.package.graph().temporal_clauses()[0];
-    let policy = StepPolicy::new(&node.clause().evaluator_view()).unwrap();
+    let policy = StepPolicy::new(node.clause()).unwrap();
     let before = policy
         .encode_source_monitor(
             1,
@@ -4473,7 +4473,7 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
         UNLIMITED,
     )
     .unwrap();
-    let policy = StepPolicy::new(&node.clause().evaluator_view()).unwrap();
+    let policy = StepPolicy::new(node.clause()).unwrap();
     let before = policy
         .encode_source_monitor(0, &[], &mut Meter::new(UNLIMITED))
         .unwrap();

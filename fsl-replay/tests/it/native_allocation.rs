@@ -47,7 +47,7 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
                 .expect("the actual source function identity"),
         )
         .expect("the checked function");
-    let mut node = function.body.evaluator_node();
+    let mut node = function.body();
     while let NodeKind::Coerce(operand, _) = node.kind() {
         node = node.at(*operand);
     }

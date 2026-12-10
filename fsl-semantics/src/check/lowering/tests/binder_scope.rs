@@ -122,7 +122,7 @@ impl Binder {
 fn check_body(
     result: TypeForm,
     body: Expression,
-) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     PackageDeclarations {
         functions: vec![function(
             "f",

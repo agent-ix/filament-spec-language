@@ -40,6 +40,14 @@ use filament_contract_model::{
     ScalarTypeForm, StateForm, ValueForm,
 };
 
+use filament_checked::model::task::{
+    Arrival, CheckedScheduleClaim, CheckedTaskSet, CheckedTaskSets, ScheduleClaim,
+    SchedulingPolicy, Wcet,
+};
+use filament_checked::model::probabilistic::{CheckedProbabilisticModel, Event, ProbForm};
+use filament_checked::model::refinement::CheckedRefinement;
+use filament_checked::model::temporal::TimeSourceKind;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -50,13 +58,12 @@ use fsl_foundation::Code;
 use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionNodes, Arrival, Binding, BindingValue, BodyTerm,
-    CheckedRefinement, CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies,
-    FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry,
-    MemberTerm, NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy,
-    SemanticNode, SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember,
-    TupleTerm, Wcet,
+    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm,
+    FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole,
+    LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Operator,
+    Owner, SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
 };
+use fsl_semantics::source::{ClaimFacts, RefinementFacts};
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
     native_diagnostics_catalog, DefinitionReference, DefinitionRole, HeaderLayer, Member,
@@ -68,9 +75,9 @@ use ix_trace_rs::string_edge;
 use super::{CheckedPackage, EmittedPackage};
 use crate::checked::EmitLimits;
 use crate::checked_v2::{
-    CheckedClockConstraint, CheckedClockGuard, CheckedClockPlace, CheckedClockReset,
-    CheckedConstraintTarget, CheckedGuardPart, CheckedResetTarget, CheckedTimeInvariant,
-    CheckedTimedModel, CheckedUrgency, ClockComparison, ClockPlaces, TimedNodeMetadata,
+    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedResetTarget,
+    ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPlaces, ClockResetNode,
+    TimeInvariantNode, TimedModelNodes, TimedNodeMetadata, UrgencyNode,
 };
 use crate::source_operation::{
     declared_source_operations, source_identity_segment, source_node_for_declaration,
@@ -2438,9 +2445,7 @@ impl<'g> Candidate<'g> {
             Some(graph) => index
                 .and_then(|index| graph.function_check_mode(index))
                 .or_else(|| {
-                    graph
-                        .probabilistic_model()
-                        .reward_function_check_mode(&self.key)
+                    reward_function_check_mode(graph.probabilistic_model(), &self.key)
                 }),
             None => function_modes(index, &self.key),
         }
@@ -4065,24 +4070,24 @@ fn protocol_correlation_rows(
     let mut rows = Vec::new();
     for protocol in graph.protocols() {
         let mut ordinals = BTreeMap::new();
-        for clause in &protocol.slots.related {
-            let source_ordinal = ordinals.entry(clause.node).or_insert(0u64);
+        for clause in protocol.slots().related() {
+            let source_ordinal = ordinals.entry(clause.node()).or_insert(0u64);
             let key = graph
-                .protocol_node_keys(&protocol.name)
-                .and_then(|keys| keys.nodes.get(&clause.node))
+                .protocol_node_keys(protocol.name())
+                .and_then(|keys| keys.nodes().get(&clause.node()))
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
             let control = emitted_node_ids
                 .get(key)
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
-            let path = &protocol
-                .controls
-                .control(clause.node)
+            let path = protocol
+                .controls()
+                .control(clause.node())
                 .ok_or(EmitRefusal::SourceMapInvariant)?
-                .path;
+                .path();
             let location = Location::root(
                 filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
                     name: fsl_semantics::check::protocol_site(
-                        &protocol.name,
+                        protocol.name(),
                         fsl_semantics::check::ProtocolSite::Control(path),
                     ),
                 },
@@ -4105,11 +4110,11 @@ fn protocol_correlation_rows(
             if entries.next().is_some() || entry.regions.is_empty() {
                 return Err(EmitRefusal::SourceMapInvariant);
             }
-            let alias = &protocol
-                .relationships
-                .get(clause.relationship)
+            let alias = protocol
+                .relationships()
+                .get(clause.relationship())
                 .ok_or(EmitRefusal::SourceMapInvariant)?
-                .name;
+                .name();
             let canonical_index = clause
                 .canonical_index()
                 .and_then(|index| u64::try_from(index).ok())
@@ -4118,7 +4123,7 @@ fn protocol_correlation_rows(
                 control: control.clone(),
                 occurrence,
                 canonical_index,
-                alias: alias.as_str().into(),
+                alias: alias.into(),
                 source_ordinal: *source_ordinal,
             });
             *source_ordinal = source_ordinal
@@ -5096,20 +5101,21 @@ fn emission_composites(
             graph
                 .syntheses()
                 .iter()
-                .filter_map(|synthesis| synthesis.plan())
-                .flat_map(|plan| {
+                .filter_map(|synthesis| synthesis.plan().zip(synthesis.plan_facts()))
+                .flat_map(|(plan, facts)| {
                     let shape = plan.shape();
-                    plan.scope()
+                    facts
+                        .scope()
                         .types()
                         .composites()
                         .filter(move |declaration| {
                             let key = declaration.key();
-                            key == shape.plan
-                                || key == shape.state
-                                || key == shape.step
-                                || key == shape.arguments
-                                || shape.receiver_union.as_ref() == Some(&key)
-                                || shape.objects.values().any(|object| object == &key)
+                            key == *shape.plan()
+                                || key == *shape.state()
+                                || key == *shape.step()
+                                || key == *shape.arguments()
+                                || shape.receiver_union() == Some(&key)
+                                || shape.objects().values().any(|object| object == &key)
                         })
                 }),
         )
@@ -5697,11 +5703,11 @@ fn checked_dispatch_tables(
         let mut candidates = Vec::with_capacity(decision.table.entries().len());
         for (selection_key, candidate) in decision.table.entries() {
             let operation_body = graph
-                .function_identity_at(candidate.body)
+                .function_identity_at(candidate.body())
                 .and_then(|identity| emitted_node_ids.get(&identity).cloned())
                 .ok_or_else(refusal)?;
             let effective_precondition = candidate
-                .precondition
+                .precondition()
                 .map(|index| {
                     graph
                         .function_identity_at(index)
@@ -5861,6 +5867,19 @@ fn checked_term_data(
     .then_some(term_data))
 }
 
+/// The mode the reward function `function` was checked under; the provider
+/// model has no such lookup, so the rewards are read directly.
+fn reward_function_check_mode(
+    model: &CheckedProbabilisticModel,
+    function: &NodeKey,
+) -> Option<filament_semantic_value::checking::CheckMode> {
+    model
+        .rewards()
+        .iter()
+        .find(|reward| reward.function() == Some(function))
+        .and_then(|reward| reward.function_mode())
+}
+
 /// FR-498: one `{declaration, occurrence}` row per checked probabilistic
 /// claim, naming the node and `claim` occurrence lowering keyed it at, in
 /// ascending structural `NodeRef` order, then occurrence order. Nothing is
@@ -5871,11 +5890,15 @@ fn checked_probabilistic_claims(
 ) -> Result<Vec<filament_contract_model::CheckedProbabilisticClaim>, EmitRefusal> {
     let claims = graph.probabilistic_model().claims();
     let mut rows = Vec::with_capacity(claims.len());
-    for claim in claims {
+    for (index, claim) in claims.iter().enumerate() {
         let unkeyed = || EmitRefusal::UnkeyedProbabilisticClaim {
-            claim: claim.name.clone(),
+            claim: claim.name().to_owned(),
         };
-        let occurrence = claim.occurrence().ok_or_else(unkeyed)?;
+        let occurrence = graph
+            .probabilistic_facts()
+            .claim(index)
+            .and_then(ClaimFacts::occurrence)
+            .ok_or_else(unkeyed)?;
         let declaration = producer_node_ids
             .get(occurrence.node())
             .cloned()
@@ -6331,6 +6354,7 @@ fn refinement_node(
     ids: &StructuralIds,
     graph: &CheckedGraph,
     refinement: &CheckedRefinement,
+    facts: &RefinementFacts,
     region: &SourceRegion,
 ) -> Result<
     (
@@ -6340,7 +6364,7 @@ fn refinement_node(
     ),
     EmitRefusal,
 > {
-    let emission = refinement.v2_emission().map_err(|error| match error {
+    let emission = facts.v2_emission().map_err(|error| match error {
         fsl_semantics::check::RefinementV2EncodingError::MissingSubject
         | fsl_semantics::check::RefinementV2EncodingError::MissingRows => {
             EmitRefusal::RefinementSubjectNotEmitted
@@ -6355,10 +6379,10 @@ fn refinement_node(
     let concrete_node = node_id(
         ids,
         refinement
-            .concrete_subject_node()
+            .concrete_subject()
             .ok_or(EmitRefusal::RefinementSubjectNotEmitted)?,
     );
-    let id = node_id(ids, emission.identity);
+    let id = node_id(ids, &emission.identity);
     let wire_region = |region: &SourceRegion| CheckedSourceRegion {
         source: source_artifact(region.source()),
         start: region.start(),
@@ -6369,7 +6393,7 @@ fn refinement_node(
     let mut step_rows = Vec::with_capacity(emission.step_sources.len());
     for (ordinal, source) in emission.step_sources.iter().enumerate() {
         let row = graph
-            .refinement_step_region(refinement, *source)
+            .refinement_step_region(facts, *source)
             .filter(|row| row.start() < row.end())
             .ok_or(EmitRefusal::UnlocatedRefinementDeclaration)?;
         let row = wire_region(&row);
@@ -6420,7 +6444,7 @@ fn refinement_node(
             semantic_type: concrete_node,
             dependencies: emission
                 .dependencies
-                .into_iter()
+                .iter()
                 .map(|key| node_id(ids, key))
                 .collect(),
             occurrences: occurrences
@@ -6430,7 +6454,7 @@ fn refinement_node(
             recursion_group: None,
             declaration: None,
             owner: None,
-            body: emission.body,
+            body: emission.body.clone(),
         },
         source_entries,
         step_rows,
@@ -6661,17 +6685,17 @@ fn emit_checked_protocol_results_impl<'a>(
             .protocol_node_keys(declaration)
             .ok_or(EmitRefusal::ProtocolResultInvariant)?;
         let clause_key = keys
-            .clause
-            .clone()
+            .clause()
+            .cloned()
             .ok_or(EmitRefusal::ProtocolResultInvariant)?;
         let mut owned_ids = Vec::new();
         for key in keys
-            .nodes
+            .nodes()
             .values()
-            .chain(keys.channels.values())
-            .chain(keys.roles.values())
-            .chain(keys.compensations.values())
-            .chain(keys.terminal.iter())
+            .chain(keys.channels().values())
+            .chain(keys.roles().values())
+            .chain(keys.compensations().values())
+            .chain(keys.terminal())
         {
             owned_ids.push(node_id(&ids, key));
         }
@@ -6842,17 +6866,16 @@ fn claim_quantity(
 
 fn schedulability_claim_body(
     ids: &StructuralIds,
-    task_set: &fsl_semantics::check::TaskSet,
+    task_set: &CheckedTaskSet,
     claim: &CheckedScheduleClaim,
     text_type: &CheckedNodeId,
     integer_type: &CheckedNodeId,
 ) -> Result<CheckedTerm, EmitRefusal> {
-    let unit = task_set
-        .unit
-        .as_ref()
+    let unit_node = task_set
+        .unit_node()
         .ok_or(EmitRefusal::SourceMapInvariant)?;
-    let unit_type = node_id(ids, &unit.node);
-    let (kind, policy, task, bound) = match &claim.claim {
+    let unit_type = node_id(ids, unit_node);
+    let (kind, policy, task, bound) = match claim.claim() {
         ScheduleClaim::Schedulable(policy) => (
             "schedulable",
             *policy,
@@ -6871,41 +6894,41 @@ fn schedulability_claim_body(
         SchedulingPolicy::Edf => "edf",
         SchedulingPolicy::Amc => "amc",
     };
-    let mut tasks = task_set.tasks.iter().collect::<Vec<_>>();
-    tasks.sort_by(|left, right| left.name.cmp(&right.name));
+    let mut tasks = task_set.tasks().iter().collect::<Vec<_>>();
+    tasks.sort_by(|left, right| left.name().cmp(right.name()));
     let tasks = tasks
         .into_iter()
         .map(|task| {
-            let (arrival, period) = match &task.arrival {
+            let (arrival, period) = match task.arrival() {
                 Arrival::Periodic { period } => ("periodic", period),
                 Arrival::Sporadic { min_interarrival } => ("sporadic", min_interarrival),
             };
-            let (wcet, wcet_hi) = match &task.wcet {
+            let (wcet, wcet_hi) = match task.wcet() {
                 Wcet::Single(wcet) => (wcet, claim_aggregate(Vec::new())),
                 Wcet::Dual { lo, hi } => (lo, claim_quantity(&unit_type, hi)?),
             };
-            let criticality = match task.criticality {
-                fsl_semantics::check::Criticality::Lo => "lo",
-                fsl_semantics::check::Criticality::Hi => "hi",
+            let criticality = match task.criticality() {
+                filament_checked::model::task::Criticality::Lo => "lo",
+                filament_checked::model::task::Criticality::Hi => "hi",
             };
-            let priority = match task.priority {
+            let priority = match task.priority() {
                 Some(value) => {
                     claim_literal(integer_type, LiteralKind::Integer, value.to_string())?
                 }
                 None => claim_aggregate(Vec::new()),
             };
             Ok(claim_aggregate(vec![
-                claim_binding("name", claim_text(text_type, &task.name)?),
+                claim_binding("name", claim_text(text_type, task.name())?),
                 claim_binding("arrival", claim_text(text_type, arrival)?),
                 claim_binding("period", claim_quantity(&unit_type, period)?),
-                claim_binding("deadline", claim_quantity(&unit_type, &task.deadline)?),
-                claim_binding("bcet", claim_quantity(&unit_type, &task.bcet)?),
+                claim_binding("deadline", claim_quantity(&unit_type, task.deadline())?),
+                claim_binding("bcet", claim_quantity(&unit_type, task.bcet())?),
                 claim_binding("wcet", claim_quantity(&unit_type, wcet)?),
                 claim_binding("wcet_hi", wcet_hi),
                 claim_binding("criticality", claim_text(text_type, criticality)?),
                 claim_binding("priority", priority),
-                claim_binding("jitter", claim_quantity(&unit_type, &task.jitter)?),
-                claim_binding("blocking", claim_quantity(&unit_type, &task.blocking)?),
+                claim_binding("jitter", claim_quantity(&unit_type, task.jitter())?),
+                claim_binding("blocking", claim_quantity(&unit_type, task.blocking())?),
             ]))
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
@@ -6923,11 +6946,11 @@ fn schedulability_claim_body(
 /// refused as a broken invariant of the checker.
 fn claims_by_node(
     claims: &[CheckedScheduleClaim],
-) -> Result<BTreeMap<NodeKey, Vec<&CheckedScheduleClaim>>, EmitRefusal> {
-    let mut by_node: BTreeMap<NodeKey, Vec<&CheckedScheduleClaim>> = BTreeMap::new();
-    for claim in claims {
-        let id = claim.node_id().ok_or(EmitRefusal::SourceMapInvariant)?;
-        by_node.entry(id.clone()).or_default().push(claim);
+) -> Result<BTreeMap<NodeKey, Vec<(usize, &CheckedScheduleClaim)>>, EmitRefusal> {
+    let mut by_node: BTreeMap<NodeKey, Vec<(usize, &CheckedScheduleClaim)>> = BTreeMap::new();
+    for (index, claim) in claims.iter().enumerate() {
+        let id = claim.node().ok_or(EmitRefusal::SourceMapInvariant)?;
+        by_node.entry(id.clone()).or_default().push((index, claim));
     }
     Ok(by_node)
 }
@@ -7033,12 +7056,18 @@ fn append_schedulability_claims(
     );
     let boolean_key = fsl_semantics::check::builtin_boolean_type_key(package).map_err(encoding)?;
     let boolean_type = node_id(ids, boolean_key);
+    let claim_span = |index: usize| {
+        graph
+            .task_set_facts()
+            .claim_span(index)
+            .ok_or(EmitRefusal::SourceMapInvariant)
+    };
     let span = by_node
         .values()
         .next()
         .and_then(|claims| claims.first())
-        .ok_or(EmitRefusal::SourceMapInvariant)?
-        .span;
+        .ok_or(EmitRefusal::SourceMapInvariant)
+        .and_then(|(index, _)| claim_span(*index))?;
     let generated_region =
         SourceRegion::new(source.clone(), span.start as u64, span.end as u64).map_err(encoding)?;
     let generated = CheckedSourceRegion {
@@ -7051,36 +7080,28 @@ fn append_schedulability_claims(
     push_scalar_type(nodes, source_map, &boolean_type, "boolean", &generated);
     let mut rows = Vec::new();
     for (key, claims) in by_node {
-        let first = *claims.first().ok_or(EmitRefusal::SourceMapInvariant)?;
+        let (_, first) = *claims.first().ok_or(EmitRefusal::SourceMapInvariant)?;
         let task_set = task_sets
             .task_set_of(first)
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         let id = node_id(ids, &key);
         let mut occurrences = claims
             .iter()
-            .map(|claim| {
-                claim
-                    .occurrence()
-                    .map(|occurrence| occurrence.origin().ordinal())
-                    .ok_or(EmitRefusal::SourceMapInvariant)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|(_, claim)| claim.occurrence())
+            .collect::<Vec<_>>();
         occurrences.sort_unstable();
         occurrences.dedup();
         for ordinal in &occurrences {
-            let claim = claims
+            let (claim_index, claim) = claims
                 .iter()
                 .copied()
-                .find(|claim| {
-                    claim
-                        .occurrence()
-                        .is_some_and(|occurrence| occurrence.origin().ordinal() == *ordinal)
-                })
+                .find(|(_, claim)| claim.occurrence() == *ordinal)
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
+            let claim_span = claim_span(claim_index)?;
             let region = SourceRegion::new(
                 source.clone(),
-                claim.span.start as u64,
-                claim.span.end as u64,
+                claim_span.start as u64,
+                claim_span.end as u64,
             )
             .map_err(encoding)?;
             source_map.push(CheckedSourceMapEntry {
@@ -7097,15 +7118,12 @@ fn append_schedulability_claims(
             rows.push(filament_contract_model::CheckedSchedulabilityClaimRow {
                 declaration: id.clone(),
                 occurrence: *ordinal,
-                task_set: claim.task_set.as_str().into(),
-                release_bindings: if matches!(
-                    &claim.claim,
-                    fsl_semantics::check::ScheduleClaim::Schedulable(_)
-                ) {
+                task_set: claim.task_set().into(),
+                release_bindings: if matches!(claim.claim(), ScheduleClaim::Schedulable(_)) {
                     let mut bindings = task_sets
                         .releases()
                         .iter()
-                        .filter(|release| release.task_set() == claim.task_set)
+                        .filter(|release| release.task_set() == claim.task_set())
                         .map(|release| {
                             let operation = release.operation();
                             let selected_model_identity = operation.key().package.as_str();
@@ -7156,7 +7174,7 @@ fn append_schedulability_claims(
                     let mut bindings = task_sets
                         .mode_switches()
                         .iter()
-                        .filter(|mode| mode.task_set() == claim.task_set)
+                        .filter(|mode| mode.task_set() == claim.task_set())
                         .map(|mode| {
                             let operation = mode.operation();
                             let selected_model_identity = operation.key().package.as_str();
@@ -7231,8 +7249,8 @@ fn append_schedulability_claims(
 }
 
 /// The wire comparison of a checked clock comparison.
-fn clock_comparison(op: fsl_semantics::check::ClockOp) -> ClockComparison {
-    use fsl_semantics::check::ClockOp;
+fn clock_comparison(op: filament_checked::model::task::ClockOp) -> ClockComparison {
+    use filament_checked::model::task::ClockOp;
     match op {
         ClockOp::Less => ClockComparison::Lt,
         ClockOp::LessOrEqual => ClockComparison::Le,
@@ -7272,7 +7290,7 @@ fn occur(
 #[implements("FR-254-AC-14")]
 fn list_claim_constraints(
     ids: &StructuralIds,
-    model: &mut CheckedTimedModel,
+    model: &mut TimedModelNodes,
     claimed: &[(fsl_semantics::check::ConstraintNodes, NodeKey)],
     unit: &CheckedNodeId,
 ) -> Result<(), EmitRefusal> {
@@ -7311,7 +7329,7 @@ fn list_claim_constraints(
             role: CheckedOccurrenceRole::Expression,
             ordinal: 0,
         });
-        model.constraints.push(CheckedClockConstraint {
+        model.constraints.push(ClockConstraintNode {
             metadata,
             target,
             comparison,
@@ -7331,7 +7349,7 @@ fn list_claim_constraints(
 /// the root lists every constraint a part or an invariant names.
 fn write_clauses(
     ids: &StructuralIds,
-    model: &mut CheckedTimedModel,
+    model: &mut TimedModelNodes,
     clauses: &fsl_semantics::check::TimedClauseNodes,
     places: &[CheckedNodeId],
     unit: &CheckedNodeId,
@@ -7339,7 +7357,7 @@ fn write_clauses(
     regions: &mut BTreeMap<CheckedNodeId, Vec<(u64, u64)>>,
 ) -> Result<(), EmitRefusal> {
     use fsl_semantics::check::{ConstraintTargetNodes, ResetTargetNodes};
-    let place = |clock: fsl_semantics::check::ClockId| {
+    let place = |clock: filament_checked::model::timed::ClockId| {
         places
             .get(clock.index())
             .cloned()
@@ -7347,7 +7365,7 @@ fn write_clauses(
                 "a clause names a clock with no place",
             ))
     };
-    let constraint = |model: &mut CheckedTimedModel,
+    let constraint = |model: &mut TimedModelNodes,
                       regions: &mut BTreeMap<CheckedNodeId, Vec<(u64, u64)>>,
                       written: &fsl_semantics::check::ConstraintNodes|
      -> Result<CheckedNodeId, EmitRefusal> {
@@ -7382,7 +7400,7 @@ fn write_clauses(
             model.constraints.len()
         ))?);
         let id = occur(&mut metadata, region, regions, true);
-        model.constraints.push(CheckedClockConstraint {
+        model.constraints.push(ClockConstraintNode {
             metadata,
             target,
             comparison,
@@ -7410,7 +7428,7 @@ fn write_clauses(
         }
         let mut metadata = clause_metadata(placeholder(&format!("guard-{}", model.guards.len()))?);
         occur(&mut metadata, span_region(guard.span), regions, true);
-        model.guards.push(CheckedClockGuard {
+        model.guards.push(ClockGuardNode {
             metadata,
             operation: node_id(ids, &guard.operation),
             parts,
@@ -7445,7 +7463,7 @@ fn write_clauses(
             model.invariants.len()
         ))?);
         occur(&mut metadata, region, regions, true);
-        model.invariants.push(CheckedTimeInvariant {
+        model.invariants.push(TimeInvariantNode {
             metadata,
             predicate,
             binders: invariant
@@ -7490,7 +7508,7 @@ fn write_clauses(
         }
         let mut metadata = clause_metadata(placeholder(&format!("reset-{}", model.resets.len()))?);
         occur(&mut metadata, region, regions, true);
-        model.resets.push(CheckedClockReset {
+        model.resets.push(ClockResetNode {
             metadata,
             operation,
             target,
@@ -8396,11 +8414,47 @@ fn literal_type(nodes: &[CheckedSemanticNodeV2], kind: &str) -> Option<CheckedNo
 pub(crate) fn timed_models_of<'g>(
     graph: &'g fsl_semantics::CheckedGraph,
     source: &'g fsl_semantics::check::ModelTimeSource,
-) -> impl Iterator<Item = &'g fsl_semantics::check::TimedModel> {
+) -> impl Iterator<Item = TimedModelRef<'g>> {
     graph
         .timed_models()
         .iter()
-        .filter(move |timed| timed.is_timed_by(source))
+        .zip(graph.timed_model_facts())
+        .filter(move |(timed, _)| fsl_semantics::check::timed_by(timed, source))
+        .map(|(model, facts)| TimedModelRef { model, facts })
+}
+
+/// One checked timed model with the facts the checker keeps beside it,
+/// index-aligned in the graph.
+#[derive(Clone, Copy)]
+pub(crate) struct TimedModelRef<'g> {
+    model: &'g filament_checked::model::timed::CheckedTimedModel,
+    facts: &'g fsl_semantics::source::TimedModelFacts,
+}
+
+impl<'g> TimedModelRef<'g> {
+    fn place_nodes(&self) -> &'g [NodeKey] {
+        self.model.place_nodes()
+    }
+
+    fn urgency(&self) -> &'g [filament_checked::model::timed::CheckedUrgency] {
+        self.model.urgency()
+    }
+
+    fn urgency_facts(&self) -> &'g [fsl_semantics::source::UrgencyFacts] {
+        self.facts.urgency()
+    }
+
+    fn urgency_predicate_node(&self, index: usize) -> Option<NodeKey> {
+        self.facts.urgency_predicate_node(index)
+    }
+
+    fn clause_nodes(&self) -> Option<&'g fsl_semantics::check::TimedClauseNodes> {
+        self.facts.clause_nodes()
+    }
+
+    fn claim_constraints(&self) -> &'g [(fsl_semantics::check::ConstraintNodes, NodeKey)] {
+        self.facts.claim_constraints()
+    }
 }
 
 /// Emit a complete admitted package using typed timed models for its timed
@@ -8415,7 +8469,7 @@ pub(crate) fn timed_models_of<'g>(
 #[implements("FSpec-FR-322-AC-120", "FSpec-FR-415-AC-17")]
 pub fn emit_timed_models(
     base: &CheckedPackageV2,
-    models: &[CheckedTimedModel],
+    models: &[TimedModelNodes],
     limits: EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
     let artifact_identity = base
@@ -8738,8 +8792,8 @@ fn candidates_of<'g>(
     let unwritten_clauses: HashSet<NodeKey> = graph
         .state_clauses()
         .iter()
-        .filter(|clause| !clause.has_package_clause_node())
-        .map(|clause| clause.identity())
+        .filter(|clause| !graph.state_clause_has_package_node(clause))
+        .map(|clause| clause.identity().clone())
         .collect();
     let local: HashSet<NodeKey> = graph
         .semantic_graph()
@@ -8894,22 +8948,22 @@ fn clock_control_profile(
     nodes: &[CheckedSemanticNodeV2],
 ) -> Option<TemporalProfile> {
     let awaits = graph.protocols().iter().flat_map(|protocol| {
-        protocol.awaits.iter().filter_map(move |awaited| {
-            let control = protocol.controls.control(awaited.node)?;
-            let mut path = vec![protocol.name.as_str(), "run"];
-            path.extend(control.path.iter().map(String::as_str));
-            Some((path, awaited.profile?))
+        protocol.awaits().iter().filter_map(move |awaited| {
+            let control = protocol.controls().control(awaited.node())?;
+            let mut path = vec![protocol.name(), "run"];
+            path.extend(control.path().iter().map(String::as_str));
+            Some((path, awaited.profile()?))
         })
     });
     let compensations = graph.protocols().iter().flat_map(|protocol| {
         protocol
-            .obligations
-            .compensations
+            .obligations()
+            .compensations()
             .iter()
             .filter_map(move |template| {
-                let profile = template.temporal_profile?;
+                let profile = template.temporal_profile()?;
                 Some((
-                    vec![protocol.name.as_str(), "compensate", template.name.as_str()],
+                    vec![protocol.name(), "compensate", template.name()],
                     profile,
                 ))
             })
@@ -8938,24 +8992,32 @@ fn clock_control_profile(
 fn select_probability_formula_profiles(
     graph: &CheckedGraph,
     profiles: &mut Vec<filament_contract_model::CheckedSelection>,
-) {
+) -> Result<(), EmitRefusal> {
     let definitions = graph
         .probabilistic_model()
         .claims()
         .iter()
-        .filter_map(|claim| {
-            (claim.bounded_measure()
+        .enumerate()
+        .filter(|(_, claim)| {
+            fsl_semantics::check::claim_bounded_measure(claim)
                 || matches!(
-                    &claim.form,
-                    fsl_semantics::check::ProbForm::LongRunFraction { .. }
-                        | fsl_semantics::check::ProbForm::Probability {
-                            event: fsl_semantics::check::Event::Formula { .. },
+                    claim.form(),
+                    ProbForm::LongRunFraction { .. }
+                        | ProbForm::Probability {
+                            event: Event::Formula { .. },
                             ..
                         }
-                ))
-            .then_some((claim.profile.authority(), claim.profile.identity()))
+                )
         })
-        .collect::<std::collections::BTreeSet<_>>();
+        .map(|(index, _)| {
+            let profile = graph
+                .probabilistic_facts()
+                .claim(index)
+                .and_then(|facts| facts.profile())
+                .ok_or(EmitRefusal::SourceMapInvariant)?;
+            Ok((profile.authority(), profile.identity()))
+        })
+        .collect::<Result<std::collections::BTreeSet<_>, EmitRefusal>>()?;
     for (authority, identity) in definitions {
         let selection = filament_contract_model::CheckedSelection {
             role: filament_contract_model::CheckedSelectionRole::TemporalProfile,
@@ -8968,6 +9030,7 @@ fn select_probability_formula_profiles(
             profiles.push(selection);
         }
     }
+    Ok(())
 }
 
 /// Whether a written node is a protocol `control`, decoded through IR's closed
@@ -9131,15 +9194,13 @@ fn emit_package_nodes(
     }
     let graph = package.graph();
     let source_keys = source_declaration_key_rewrites(graph)?;
-    let mut timed_models_by_source: BTreeMap<
-        (String, NodeKey),
-        Vec<&fsl_semantics::check::TimedModel>,
-    > = BTreeMap::new();
-    for timed in graph.timed_models() {
+    let mut timed_models_by_source: BTreeMap<(String, NodeKey), Vec<TimedModelRef<'_>>> =
+        BTreeMap::new();
+    for (model, facts) in graph.timed_models().iter().zip(graph.timed_model_facts()) {
         timed_models_by_source
-            .entry((timed.model().to_owned(), timed.model_node().clone()))
+            .entry((model.model().to_owned(), model.model_node().clone()))
             .or_default()
-            .push(timed);
+            .push(TimedModelRef { model, facts });
     }
     let declared_forms = declared_forms_for_emission(graph);
     // FSpec FR-491: a component's subject and clauses are nodes of a
@@ -9195,7 +9256,7 @@ fn emit_package_nodes(
                         candidate.wire_node(ids, &selected_dimension_packages, &|index, key| {
                             match index {
                                 Some(index) => graph.function_check_mode(index),
-                                None => graph.probabilistic_model().reward_function_check_mode(key),
+                                None => reward_function_check_mode(graph.probabilistic_model(), key),
                             }
                         })
                     }
@@ -9275,13 +9336,18 @@ fn emit_package_nodes(
     // FSpec FR-370: a `duration` window typed by a model-owned time unit
     // names that unit's nodes, which S3 does not lower; each is written once,
     // located at the clause that names it.
-    for temporal in graph.temporal_clauses() {
-        let mut model_nodes = temporal.clause().duration_window_model_nodes().peekable();
+    for (temporal, facts) in graph
+        .temporal_clauses()
+        .iter()
+        .zip(graph.temporal_clause_facts())
+    {
+        let mut model_nodes =
+            fsl_semantics::source::duration_window_model_nodes(temporal.clause(), facts).peekable();
         if model_nodes.peek().is_none() {
             continue;
         }
         let location = graph
-            .occurrence(temporal.identity(), temporal.claim())
+            .occurrence(temporal.identity().clone(), temporal.claim())
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         let region = graph
             .region(location)
@@ -9350,7 +9416,7 @@ fn emit_package_nodes(
     move_model_roots_to_end(&mut nodes, &mut source_map);
     map_embedded_body_to_original(graph, &mut nodes, &mut source_map, &mut sources)?;
     let (profile_selections, laws) =
-        lock_profile_selections(graph, &order, &emitted_refinements, &nodes);
+        lock_profile_selections(graph, &order, &emitted_refinements, &nodes)?;
 
     let (edition, definition_selections) =
         catalog_selections(graph.header_layers(), &laws, graph.extension_selections());
@@ -9921,9 +9987,9 @@ fn agent_ix_selection(role: CheckedSelectionRole, identity: &str) -> CheckedSele
 fn lock_profile_selections(
     graph: &CheckedGraph,
     order: &[&Candidate<'_>],
-    emitted_refinements: &[&fsl_semantics::check::CheckedRefinement],
+    emitted_refinements: &[(&CheckedRefinement, &RefinementFacts)],
     nodes: &[CheckedSemanticNodeV2],
-) -> (Vec<CheckedSelection>, Vec<DefinitionReference>) {
+) -> Result<(Vec<CheckedSelection>, Vec<DefinitionReference>), EmitRefusal> {
     let (mut profile_selections, mut laws) = split_laws(order);
     for composition in graph.compositions() {
         if let Some(profile) = composition.composition_profile() {
@@ -9939,12 +10005,12 @@ fn lock_profile_selections(
             );
         }
     }
-    for refinement in emitted_refinements {
+    for (_, facts) in emitted_refinements {
         push_selection(
             &mut profile_selections,
             agent_ix_selection(
                 CheckedSelectionRole::TemporalProfile,
-                refinement.profile().selection.identity.as_str(),
+                facts.profile().selection.identity.as_str(),
             ),
         );
     }
@@ -9956,7 +10022,7 @@ fn lock_profile_selections(
             agent_ix_selection(CheckedSelectionRole::TemporalProfile, profile.identity()),
         );
     }
-    select_probability_formula_profiles(graph, &mut profile_selections);
+    select_probability_formula_profiles(graph, &mut profile_selections)?;
     // A finite trace-set clause names its profile in its body aggregate, so the
     // lock selects that same profile here for the member to resolve against.
     for hyper in graph.finite_hyper_clauses() {
@@ -9982,7 +10048,7 @@ fn lock_profile_selections(
             ),
         );
     }
-    (profile_selections, laws)
+    Ok((profile_selections, laws))
 }
 
 /// What one time source's emission reads and never changes.
@@ -9990,8 +10056,7 @@ fn lock_profile_selections(
 struct TimedSourceContext<'a, 'g> {
     ids: &'a StructuralIds,
     graph: &'a CheckedGraph,
-    timed_models_by_source:
-        &'a BTreeMap<(String, NodeKey), Vec<&'g fsl_semantics::check::TimedModel>>,
+    timed_models_by_source: &'a BTreeMap<(String, NodeKey), Vec<TimedModelRef<'g>>>,
     clock_place_nodes: &'a ClockPlaces,
     text_type: &'a CheckedNodeId,
     rational_type: &'a CheckedNodeId,
@@ -10010,7 +10075,7 @@ struct TimedGraphParts<'a> {
 fn emit_time_source_models(
     ids: &StructuralIds,
     graph: &CheckedGraph,
-    timed_models_by_source: &BTreeMap<(String, NodeKey), Vec<&fsl_semantics::check::TimedModel>>,
+    timed_models_by_source: &BTreeMap<(String, NodeKey), Vec<TimedModelRef<'_>>>,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     use_budget: &mut UseEmissionBudget,
@@ -10121,7 +10186,7 @@ fn write_time_source(
         .declared_in
         .clone()
         .unwrap_or_else(|| graph.source().clone());
-    let mut model = CheckedTimedModel::from_checked_time_source(
+    let mut model = TimedModelNodes::from_checked_time_source(
         source,
         placeholder("source")?,
         root_id,
@@ -10155,10 +10220,7 @@ fn write_time_source(
         "text",
         &generated,
     );
-    if matches!(
-        &source.source,
-        fsl_semantics::check::TimeSourceKind::Tick { .. }
-    ) {
+    if matches!(&source.source, TimeSourceKind::Tick { .. }) {
         push_scalar_type_indexed(
             nodes,
             source_map,
@@ -10177,7 +10239,7 @@ fn write_time_source(
     );
     model.clock_places = source_timed_models
         .iter()
-        .flat_map(|timed| timed.place_nodes())
+        .flat_map(|timed| timed.place_nodes().iter())
         .map(|key| {
             let id = node_id(ids, key);
             let written =
@@ -10217,7 +10279,7 @@ fn write_time_source(
                 owner: None,
             };
             let node = match urgency {
-                fsl_semantics::check::Urgency::When { .. } => CheckedUrgency::When {
+                filament_checked::model::timed::CheckedUrgency::When { .. } => UrgencyNode::When {
                     metadata,
                     predicate: timed
                         .urgency_predicate_node(at)
@@ -10226,37 +10288,38 @@ fn write_time_source(
                             "an emitted `urgent when` has a lowered predicate",
                         ))?,
                 },
-                fsl_semantics::check::Urgency::Operation { operation_name, .. } => {
-                    CheckedUrgency::Operation {
-                        metadata,
-                        model: model.model.clone(),
-                        operation_name: operation_name.clone(),
-                    }
-                }
+                filament_checked::model::timed::CheckedUrgency::Operation {
+                    operation_name,
+                    ..
+                } => UrgencyNode::Operation {
+                    metadata,
+                    model: model.model.clone(),
+                    operation_name: operation_name.clone(),
+                },
             };
-            let span = urgency.span();
+            let span = timed.urgency_facts()[at].span();
             declared.push(((span.start as u64, span.end as u64), node));
         }
     }
     declared.sort_by_key(|(region, _)| *region);
-    let mut urgencies: Vec<CheckedUrgency> = Vec::new();
+    let mut urgencies: Vec<UrgencyNode> = Vec::new();
     for (region, node) in declared {
         let same = urgencies
             .iter_mut()
             .find(|written| match (&**written, &node) {
                 (
-                    CheckedUrgency::When { predicate, .. },
-                    CheckedUrgency::When {
+                    UrgencyNode::When { predicate, .. },
+                    UrgencyNode::When {
                         predicate: other, ..
                     },
                 ) => predicate == other,
                 (
-                    CheckedUrgency::Operation {
+                    UrgencyNode::Operation {
                         model,
                         operation_name,
                         ..
                     },
-                    CheckedUrgency::Operation {
+                    UrgencyNode::Operation {
                         model: other_model,
                         operation_name: other_name,
                         ..
@@ -10267,8 +10330,8 @@ fn write_time_source(
         let (written, metadata) = match same {
             Some(written) => {
                 let metadata = match written {
-                    CheckedUrgency::When { metadata, .. }
-                    | CheckedUrgency::Operation { metadata, .. } => metadata,
+                    UrgencyNode::When { metadata, .. }
+                    | UrgencyNode::Operation { metadata, .. } => metadata,
                 };
                 let ordinal = metadata.occurrences.len() as u64;
                 metadata.occurrences.push(CheckedOccurrence {
@@ -10279,8 +10342,8 @@ fn write_time_source(
             }
             None => {
                 let id = match &node {
-                    CheckedUrgency::When { metadata, .. }
-                    | CheckedUrgency::Operation { metadata, .. } => metadata.node_id.clone(),
+                    UrgencyNode::When { metadata, .. }
+                    | UrgencyNode::Operation { metadata, .. } => metadata.node_id.clone(),
                 };
                 (false, id)
             }
@@ -10297,7 +10360,7 @@ fn write_time_source(
     if let Some(clauses) = source_timed_models
         .first()
         .copied()
-        .and_then(fsl_semantics::check::TimedModel::clause_nodes)
+        .and_then(|timed| timed.clause_nodes())
     {
         let places: Vec<CheckedNodeId> = model
             .clock_places
@@ -10368,7 +10431,7 @@ fn write_time_source(
 
 /// The refinements written beside the graph's own nodes.
 struct EmittedRefinements<'g> {
-    refinements: Vec<&'g fsl_semantics::check::CheckedRefinement>,
+    refinements: Vec<(&'g CheckedRefinement, &'g RefinementFacts)>,
     ids: HashMap<OccurrenceKey, CheckedNodeId>,
     step_rows: Vec<filament_contract_model::CheckedRefinementStepRowRegion>,
 }
@@ -10388,16 +10451,16 @@ fn append_refinement_nodes<'g>(
     let mut emitted_refinements = Vec::new();
     let mut emitted_refinement_ids = HashMap::new();
     let mut step_rows = Vec::new();
-    for refinement in graph.refinements() {
-        if !refinement.v2_emittable() {
+    for (refinement, facts) in graph.refinements().iter().zip(graph.refinement_facts()) {
+        if !facts.v2_emittable() {
             return Err(EmitRefusal::RefinementNotEmitted);
         }
         let region = graph
-            .refinement_declaration_region(refinement)
+            .refinement_declaration_region(facts)
             .filter(|region| region.start() < region.end())
             .ok_or(EmitRefusal::UnlocatedRefinementDeclaration)?;
-        let (mut node, entries, rows) = refinement_node(ids, graph, refinement, &region)?;
-        let occurrence = refinement
+        let (mut node, entries, rows) = refinement_node(ids, graph, refinement, facts, &region)?;
+        let occurrence = facts
             .requirement_occurrence()
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         if emitted_refinement_ids
@@ -10412,7 +10475,7 @@ fn append_refinement_nodes<'g>(
         nodes.insert(insertion, node.clone());
         source_map.extend(entries);
         sources.insert(source_artifact(region.source()));
-        emitted_refinements.push(refinement);
+        emitted_refinements.push((refinement, facts));
     }
     // FR-322: the sidecar is ordered by owner node id, then ordinal.
     step_rows
@@ -10605,12 +10668,16 @@ fn plan_omissions<'p>(
     let mut external: HashSet<NodeKey> = graph
         .model_roots()
         .map(|(_, key)| key)
-        .chain(graph.temporal_clauses().iter().flat_map(|temporal| {
-            temporal
-                .clause()
-                .duration_window_model_nodes()
-                .map(|nominal| nominal.key.clone())
-        }))
+        .chain(
+            graph
+                .temporal_clauses()
+                .iter()
+                .zip(graph.temporal_clause_facts())
+                .flat_map(|(temporal, facts)| {
+                    fsl_semantics::source::duration_window_model_nodes(temporal.clause(), facts)
+                        .map(|nominal| nominal.key.clone())
+                }),
+        )
         .collect();
     let mut selected_models: BTreeSet<&str> = graph
         .model_roots()
@@ -10681,8 +10748,8 @@ pub(crate) fn source_enum_rows(
     let plan_enums = graph
         .syntheses()
         .iter()
-        .filter_map(|synthesis| synthesis.plan())
-        .map(|plan| &plan.shape().operation_enum);
+        .filter_map(|synthesis| synthesis.plan_facts())
+        .map(|facts| facts.operation_enum());
     for binding in graph.scope().enums().iter().chain(plan_enums) {
         let key = binding.declaration.key();
         let Some(structural_node) = emitted.get(&key) else {
@@ -11841,9 +11908,9 @@ fn union_member_rows(
 /// The temporal profile `clock`'s alternative configures.
 fn clock_profile(
     clock: &filament_contract_model::ClockConfiguration,
-) -> fsl_semantics::check::TemporalProfile {
+) -> filament_checked::model::temporal::TemporalProfile {
+    use filament_checked::model::temporal::TemporalProfile;
     use filament_contract_model::ClockConfiguration;
-    use fsl_semantics::check::TemporalProfile;
 
     match clock {
         ClockConfiguration::EventPosition { .. } => TemporalProfile::EventPositionFalseExtension,
@@ -11857,7 +11924,7 @@ fn clock_profile(
 
 /// The definition a lock's `profile_selections` row names for `profile`.
 fn profile_definition(
-    profile: fsl_semantics::check::TemporalProfile,
+    profile: filament_checked::model::temporal::TemporalProfile,
 ) -> filament_contract_model::CheckedArtifactRef {
     filament_contract_model::CheckedArtifactRef {
         authority: "agent-ix".into(),
@@ -11871,7 +11938,7 @@ fn profile_definition(
 fn check_selected_definition(
     source_ref: &RawSourceRef,
     span: fsl_foundation::Span,
-    profile: fsl_semantics::check::TemporalProfile,
+    profile: filament_checked::model::temporal::TemporalProfile,
     selection: &TemporalClockSelection,
 ) -> Result<(), EmitRefusal> {
     if clock_profile(&selection.clock) != profile {
@@ -12194,47 +12261,64 @@ fn claim_name_rows(
     let mut sites: Vec<(OccurrenceKey, &str, fsl_foundation::Span)> = Vec::new();
     for clause in graph.state_clauses() {
         sites.push((
-            OccurrenceKey::new(clause.identity(), clause.claim().clone()),
+            OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()),
             clause.name(),
-            clause.declaration_span(),
+            graph
+                .state_clause_declaration_span(clause)
+                .ok_or(EmitRefusal::SourceMapInvariant)?,
         ));
     }
-    for refinement in graph.refinements() {
-        let occurrence = refinement
+    for (refinement, facts) in graph.refinements().iter().zip(graph.refinement_facts()) {
+        let occurrence = facts
             .requirement_occurrence()
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         sites.push((
             occurrence.clone(),
             refinement.name(),
-            refinement.declaration_span(),
+            facts.declaration_span(),
         ));
     }
-    for claim in graph.state_graph_claims() {
+    for (claim, facts) in graph
+        .state_graph_claims()
+        .iter()
+        .zip(graph.state_graph_claim_facts())
+    {
         let occurrence = claim.occurrence().ok_or(EmitRefusal::SourceMapInvariant)?;
-        sites.push((occurrence.clone(), claim.name(), claim.span()));
+        sites.push((occurrence.clone(), claim.name(), facts.span()));
     }
-    for claim in graph.probabilistic_model().claims() {
-        let occurrence = claim.occurrence().ok_or(EmitRefusal::SourceMapInvariant)?;
-        sites.push((occurrence.clone(), claim.name.as_str(), claim.span));
+    for (claim, facts) in graph
+        .probabilistic_model()
+        .claims()
+        .iter()
+        .zip(graph.probabilistic_facts().claims())
+    {
+        let occurrence = facts.occurrence().ok_or(EmitRefusal::SourceMapInvariant)?;
+        sites.push((occurrence.clone(), claim.name(), facts.span()));
     }
-    for claim in graph.task_sets().claims() {
+    for (index, claim) in graph.task_sets().claims().iter().enumerate() {
         // A claim whose task set did not convert has no node.
-        if let Some(occurrence) = claim.occurrence() {
-            sites.push((occurrence, claim.name.as_str(), claim.span));
+        if let Some(occurrence) = fsl_semantics::source::schedule_claim_occurrence(claim) {
+            let span = graph
+                .task_set_facts()
+                .claim_span(index)
+                .ok_or(EmitRefusal::SourceMapInvariant)?;
+            sites.push((occurrence, claim.name(), span));
         }
     }
-    for relation in graph.step_relations() {
+    for (relation, facts) in graph
+        .step_relations()
+        .iter()
+        .zip(graph.step_relation_facts())
+    {
         if let Some(occurrence) = relation.occurrence() {
-            sites.push((occurrence.clone(), relation.name(), relation.span()));
+            sites.push((occurrence.clone(), relation.name(), facts.span()));
         }
     }
     // FSpec FR-322 "Rows of one declaration": a hyper clause's name is on its
     // `hyperproperty` node; its body wrapper has no name row.
-    for hyper in graph.hyper_clauses() {
-        let occurrence = hyper
-            .assembled_occurrence()
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
-        sites.push((occurrence.clone(), hyper.name(), hyper.span()));
+    for (hyper, facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
+        let occurrence = hyper.occurrence().ok_or(EmitRefusal::SourceMapInvariant)?;
+        sites.push((occurrence.clone(), hyper.name(), facts.span()));
     }
     // A finite-trace hyper clause is likewise one `hyperproperty` claim node.
     for hyper in graph.finite_hyper_clauses() {
@@ -12492,7 +12576,7 @@ fn temporal_binding_rows(
     selections: &[TemporalClockSelection],
     capture: Option<&mut AnalysisGraphCapture>,
 ) -> Result<WrittenTemporalRows, EmitRefusal> {
-    use fsl_semantics::check::TemporalProfile;
+    use filament_checked::model::temporal::TemporalProfile;
 
     #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
     enum MissingClockKind {
@@ -12524,8 +12608,9 @@ fn temporal_binding_rows(
     let mut missing = Vec::new();
     for (position, temporal) in graph.temporal_clauses().iter().enumerate() {
         let clause = temporal.clause();
+        let facts = &graph.temporal_clause_facts()[position];
         let profile = clause.profile();
-        let declaration_key = temporal.identity();
+        let declaration_key = temporal.identity().clone();
         let declaration = producer_node_ids
             .get(&declaration_key)
             .cloned()
@@ -12548,7 +12633,7 @@ fn temporal_binding_rows(
                     source_map,
                     &declaration,
                     &claim_occurrence(temporal.claim().ordinal()),
-                    clause.span(),
+                    facts.span(),
                 )?,
                 declaration,
                 occurrence: temporal.claim().ordinal(),
@@ -12571,13 +12656,13 @@ fn temporal_binding_rows(
             continue;
         }
         let location = graph
-            .occurrence(temporal.identity(), temporal.claim())
+            .occurrence(temporal.identity().clone(), temporal.claim())
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         let region = graph
             .region(location)
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         let source = region.source().clone();
-        let span = clause.span();
+        let span = facts.span();
         let key = (source.clone(), span.start, span.end, None);
         let Some(selection) = selected.remove(&key) else {
             missing.push((
@@ -12585,7 +12670,7 @@ fn temporal_binding_rows(
                 source,
                 span,
                 format!("bounded temporal rule `{}`", clause.name()),
-                temporal.identity(),
+                temporal.identity().clone(),
             ));
             continue;
         };
@@ -12599,8 +12684,7 @@ fn temporal_binding_rows(
         if let filament_contract_model::ClockConfiguration::TimestampedEvent { timestamp_unit } =
             clock
         {
-            if clause
-                .duration_window_units()
+            if fsl_semantics::source::duration_window_units(clause)
                 .any(|unit| !fsl_semantics::check::is_clock_unit_node(unit, timestamp_unit))
             {
                 return Err(EmitRefusal::InvalidTemporalClockValue {
@@ -12610,7 +12694,7 @@ fn temporal_binding_rows(
                 });
             }
         }
-        let declaration_key = temporal.identity();
+        let declaration_key = temporal.identity().clone();
         let declaration = producer_node_ids
             .get(&declaration_key)
             .cloned()
@@ -12627,10 +12711,8 @@ fn temporal_binding_rows(
         rows.push(row);
     }
 
-    for hyper in graph.hyper_clauses() {
-        let occurrence = hyper
-            .assembled_occurrence()
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+    for (hyper, facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
+        let occurrence = hyper.occurrence().ok_or(EmitRefusal::SourceMapInvariant)?;
         // FSpec FR-322 "Temporal clause names": the body wrapper has no name
         // row; the clause is named on its `hyperproperty` node's
         // `claim_names` row.
@@ -12650,7 +12732,7 @@ fn temporal_binding_rows(
             .region(location)
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         let source = region.source().clone();
-        let span = hyper.span();
+        let span = facts.span();
         let clock_name =
             hyper_clock_name(graph, occurrence.node()).ok_or(EmitRefusal::SourceMapInvariant)?;
         // FSpec FR-322 "Hyper clause rows": the rows are keyed on the
@@ -12666,7 +12748,7 @@ fn temporal_binding_rows(
                 source.clone(),
                 span.start,
                 span.end,
-                Some(Box::<str>::from(quantifier.variable.as_str())),
+                Some(Box::<str>::from(quantifier.variable())),
             );
             let Some(selection) = selected.remove(&key) else {
                 missing.push((
@@ -12676,7 +12758,7 @@ fn temporal_binding_rows(
                     format!(
                         "bounded temporal rule `{}` trace `{}`",
                         hyper.name(),
-                        quantifier.variable
+                        quantifier.variable()
                     ),
                     occurrence.node().clone(),
                 ));
@@ -12691,7 +12773,7 @@ fn temporal_binding_rows(
                 clock_name: clock_name.into(),
                 clock: clock.clone(),
                 source_unit: None,
-                trace: Some(quantifier.variable.as_str().into()),
+                trace: Some(quantifier.variable().into()),
             };
             keyed.rows.push((occurrence.node().clone(), row.clone()));
             rows.push(row);
@@ -12761,26 +12843,28 @@ fn temporal_binding_rows(
     // FSpec FR-464: an `await` control reads a clock, so it gets one binding
     // row at its own declaration locus, alongside temporal clauses and
     // compensation templates.
-    for protocol in graph.protocols() {
+    for (protocol, protocol_facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
         let source = graph.source().clone();
-        let Some(keys) = graph.protocol_node_keys(&protocol.name) else {
+        let Some(keys) = graph.protocol_node_keys(protocol.name()) else {
             continue;
         };
-        for awaited in &protocol.awaits {
-            let Some(profile) = awaited.profile else {
+        for (await_index, awaited) in protocol.awaits().iter().enumerate() {
+            let Some(profile) = awaited.profile() else {
                 continue;
             };
             if profile == TemporalProfile::InfiniteTrace {
                 continue;
             }
-            let span = awaited.span;
+            let span = protocol_facts
+                .await_span(await_index)
+                .ok_or(EmitRefusal::SourceMapInvariant)?;
             let key = (source.clone(), span.start, span.end, None);
             let Some(selection) = selected.remove(&key) else {
                 if profile != TemporalProfile::Timed {
-                    let name = format!("await {}::{}", protocol.name, awaited.name);
+                    let name = format!("await {}::{}", protocol.name(), awaited.name());
                     let node = keys
-                        .nodes
-                        .get(&awaited.node)
+                        .nodes()
+                        .get(&awaited.node())
                         .ok_or(EmitRefusal::SourceMapInvariant)?;
                     missing.push((
                         MissingClockKind::Await,
@@ -12794,14 +12878,14 @@ fn temporal_binding_rows(
             };
             check_selected_definition(&source, span, profile, selection)?;
             let clock = &selection.clock;
-            validate_temporal_clock(&source, span, awaited.clock.as_str(), clock)?;
+            validate_temporal_clock(&source, span, awaited.clock(), clock)?;
             // A `timed` protocol clock is checked and takes no row.
             if profile == TemporalProfile::Timed {
                 continue;
             }
             let node_key = keys
-                .nodes
-                .get(&awaited.node)
+                .nodes()
+                .get(&awaited.node())
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
             let declaration = producer_node_ids
                 .get(node_key)
@@ -12820,7 +12904,7 @@ fn temporal_binding_rows(
                 let row = filament_contract_model::TemporalBinding {
                     declaration: declaration.clone(),
                     occurrence: ordinal,
-                    clock_name: awaited.clock.as_str().into(),
+                    clock_name: awaited.clock().into(),
                     clock: clock.clone(),
                     source_unit: None,
                     trace: None,
@@ -12851,21 +12935,24 @@ fn temporal_binding_rows(
         .collect();
     let key_of_id: BTreeMap<&CheckedNodeId, &NodeKey> =
         emitted_node_ids.iter().map(|(key, id)| (id, key)).collect();
-    for protocol in graph.protocols() {
+    for (protocol, protocol_facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
         let source = graph.source().clone();
-        for template in &protocol.obligations.compensations {
-            let Some(profile) = template.temporal_profile else {
+        for (template_index, template) in protocol.obligations().compensations().iter().enumerate()
+        {
+            let Some(profile) = template.temporal_profile() else {
                 continue;
             };
             if profile == TemporalProfile::InfiniteTrace {
                 continue;
             }
-            let path = [protocol.name.as_str(), "compensate", template.name.as_str()];
+            let path = [protocol.name(), "compensate", template.name()];
             let Some(declaration) = compensation_nodes.get(path.as_slice()).copied().cloned()
             else {
                 continue;
             };
-            let span = template.span;
+            let span = protocol_facts
+                .compensation_span(template_index)
+                .ok_or(EmitRefusal::SourceMapInvariant)?;
             let key = (source.clone(), span.start, span.end, None);
             let Some(selection) = selected.remove(&key) else {
                 if profile != TemporalProfile::Timed {
@@ -12873,7 +12960,11 @@ fn temporal_binding_rows(
                         MissingClockKind::CompensationTemplate,
                         source.clone(),
                         span,
-                        format!("compensate template `{}::{}`", protocol.name, template.name),
+                        format!(
+                            "compensate template `{}::{}`",
+                            protocol.name(),
+                            template.name()
+                        ),
                         (*key_of_id
                             .get(&declaration)
                             .ok_or(EmitRefusal::SourceMapInvariant)?)
@@ -12884,7 +12975,7 @@ fn temporal_binding_rows(
             };
             check_selected_definition(&source, span, profile, selection)?;
             let clock = &selection.clock;
-            validate_temporal_clock(&source, span, template.clock.as_str(), clock)?;
+            validate_temporal_clock(&source, span, template.clock(), clock)?;
             // A `timed` protocol clock is checked and takes no row.
             if profile == TemporalProfile::Timed {
                 continue;
@@ -12902,7 +12993,7 @@ fn temporal_binding_rows(
                     let row = filament_contract_model::TemporalBinding {
                         declaration: declaration.clone(),
                         occurrence: ordinal,
-                        clock_name: template.clock.as_str().into(),
+                        clock_name: template.clock().into(),
                         clock: clock.clone(),
                         source_unit: None,
                         trace: None,
@@ -13718,12 +13809,16 @@ fn interned_component_operands<'g>(
         .nodes()
         .map(SemanticNode::key)
         .chain(graph.model_roots().map(|(_, key)| key))
-        .chain(graph.temporal_clauses().iter().flat_map(|temporal| {
-            temporal
-                .clause()
-                .duration_window_model_nodes()
-                .map(|nominal| nominal.key.clone())
-        }))
+        .chain(
+            graph
+                .temporal_clauses()
+                .iter()
+                .zip(graph.temporal_clause_facts())
+                .flat_map(|(temporal, facts)| {
+                    fsl_semantics::source::duration_window_model_nodes(temporal.clause(), facts)
+                        .map(|nominal| nominal.key.clone())
+                }),
+        )
         .chain(abstraction.iter().flat_map(|nodes| {
             std::iter::once(nodes.relation())
                 .chain(nodes.support())

@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
 };
-use fsl_semantics::check::{CheckedProtocol, EdgeKind as InEdge, Port as InPort};
+use filament_checked::model::protocol::{CheckedProtocol, EdgeKind as InEdge, Port as InPort};
 
 use super::protocol_requirements::fixture_w::{
     document, tc134_clock, tc134_selections, tc134_source, TIMED_PROFILES_W, W,
@@ -235,19 +235,19 @@ fn path(segments: &[&str]) -> Vec<String> {
 /// positions, which add no segment.
 fn emitted_name(
     protocol: &CheckedProtocol,
-    control: &fsl_semantics::check::CheckedControl,
+    control: &filament_checked::model::protocol::CheckedControl,
 ) -> Vec<String> {
-    let mut out = path(&[&protocol.name, "run"]);
-    for (depth, segment) in control.path.iter().enumerate() {
-        let prefix = &control.path[..=depth];
+    let mut out = path(&[&protocol.name(), "run"]);
+    for (depth, segment) in control.path().iter().enumerate() {
+        let prefix = &control.path()[..=depth];
         let held = protocol
-            .controls
-            .controls
+            .controls()
+            .controls()
             .iter()
-            .find(|candidate| candidate.path == prefix)
+            .find(|candidate| candidate.path() == prefix)
             .expect("an ancestor control");
         if !matches!(
-            held.kind,
+            held.kind(),
             filament_semantic_value::protocol::ProtocolNodeKind::Branch
                 | filament_semantic_value::protocol::ProtocolNodeKind::Case
         ) {
@@ -266,21 +266,21 @@ fn in_process_pairs(protocol: &CheckedProtocol) -> BTreeSet<Pair> {
         emitted_name(
             protocol,
             protocol
-                .controls
+                .controls()
                 .control(node)
                 .expect("a control of the tree"),
         )
     };
     protocol
-        .edges
+        .edges()
         .iter()
         .map(|edge| {
             (
-                named(edge.from.node),
-                edge.from.port,
-                named(edge.to.node),
-                edge.to.port,
-                edge.kind,
+                named(edge.from().node()),
+                edge.from().port(),
+                named(edge.to().node()),
+                edge.to().port(),
+                edge.kind(),
             )
         })
         .collect()
@@ -309,17 +309,17 @@ fn derived_pairs(package: &CheckedPackageV2) -> Vec<Pair> {
 /// order, the `branch` and `case` positions themselves omitted.
 fn in_process_layout(protocol: &CheckedProtocol) -> Vec<Vec<String>> {
     use filament_semantic_value::protocol::ProtocolNodeKind as Kind;
-    let tree = &protocol.controls;
+    let tree = &protocol.controls();
     let mut layout = Vec::new();
-    let mut pending = vec![tree.root().expect("a run root").node];
+    let mut pending = vec![tree.root().expect("a run root").node()];
     while let Some(id) = pending.pop() {
         let control = tree.control(id).expect("a control of the tree");
-        if !matches!(control.kind, Kind::Branch | Kind::Case) {
+        if !matches!(control.kind(), Kind::Branch | Kind::Case) {
             layout.push(emitted_name(protocol, control));
         }
-        let mut held = control.children.clone();
-        if matches!(control.kind, Kind::Choice | Kind::Parallel) {
-            held.sort_by_key(|child| tree.control(*child).expect("a child").name.clone());
+        let mut held = control.children().to_vec();
+        if matches!(control.kind(), Kind::Choice | Kind::Parallel) {
+            held.sort_by_key(|child| tree.control(*child).expect("a child").name().to_owned());
         }
         pending.extend(held.into_iter().rev());
     }
@@ -343,16 +343,16 @@ fn package_protocol_forms_declaration_ordinals_include_templates_branches_and_ca
     );
     let expected = fixture
         .protocol
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
         .filter(|control| {
             !matches!(
-                control.kind,
+                control.kind(),
                 ProtocolNodeKind::Branch | ProtocolNodeKind::Case
             )
         })
-        .map(|control| (emitted_name(&fixture.protocol, control), control.node))
+        .map(|control| (emitted_name(&fixture.protocol, control), control.node()))
         .collect::<std::collections::BTreeMap<_, _>>();
     let actual = form
         .controls
@@ -366,11 +366,11 @@ fn package_protocol_forms_declaration_ordinals_include_templates_branches_and_ca
     for control in &form.controls {
         let source = fixture
             .protocol
-            .controls
+            .controls()
             .control(control.id)
             .expect("the admitted ordinal names its source control");
         assert_eq!(
-            control.path, source.path,
+            control.path, source.path(),
             "static paths include every branch and case label"
         );
     }
@@ -467,7 +467,7 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
     let clause_node = clause(package);
     let view = protocol_view(package, &clause_node.node_id).unwrap();
     let protocol = &fixture.protocol;
-    let prefix = |kind: &str, last: &str| path(&[&protocol.name, kind, last]);
+    let prefix = |kind: &str, last: &str| path(&[&protocol.name(), kind, last]);
 
     assert_eq!(view.clause(), &clause_node.node_id);
     let names = |ids: &[&CheckedNodeId]| -> Vec<Vec<String>> {
@@ -481,9 +481,9 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
         sorted(names(view.roles())),
         sorted(
             protocol
-                .roles
+                .roles()
                 .iter()
-                .map(|role| prefix("role", &role.name))
+                .map(|role| prefix("role", &role.name()))
                 .collect()
         )
     );
@@ -491,15 +491,15 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
         sorted(names(view.channels())),
         sorted(
             protocol
-                .channels
+                .channels()
                 .iter()
-                .map(|channel| prefix("channel", &channel.name))
+                .map(|channel| prefix("channel", &channel.name()))
                 .collect()
         )
     );
     assert_eq!(
         view.queues().len(),
-        protocol.channels.len(),
+        protocol.channels().len(),
         "one queue per channel"
     );
     assert!(view
@@ -510,10 +510,10 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
         sorted(names(view.compensations())),
         sorted(
             protocol
-                .obligations
-                .compensations
+                .obligations()
+                .compensations()
                 .iter()
-                .map(|template| prefix("compensate", &template.name))
+                .map(|template| prefix("compensate", &template.name()))
                 .collect()
         )
     );
@@ -523,16 +523,16 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
     assert_eq!(&*node(package, required).semantic_form, "temporal_clause");
     assert_eq!(
         view.terminal().map(|id| name(package, id)),
-        Some(path(&[&protocol.name, "terminal"]))
+        Some(path(&[&protocol.name(), "terminal"]))
     );
     assert_eq!(view.scheduling(), Some(Scheduling::Adversarial));
     assert_eq!(
         name(package, view.finish()),
-        path(&[&protocol.name, "finish", "Closed"])
+        path(&[&protocol.name(), "finish", "Closed"])
     );
     assert_eq!(
         name(package, view.run()),
-        path(&[&protocol.name, "run", "Main"])
+        path(&[&protocol.name(), "run", "Main"])
     );
 
     // Layout order: a sequence in execution order, the branches and cases in
@@ -1079,12 +1079,12 @@ fn the_channel_and_queue_views_return_delivery_and_capacity() {
     assert_eq!(delivery(charges).unwrap(), Delivery::AtLeastOnce);
     let held = fixture
         .protocol
-        .channels
+        .channels()
         .iter()
-        .find(|channel| channel.name == "Charges")
+        .find(|channel| channel.name() == "Charges")
         .expect("the checked clause holds the channel");
     assert_eq!(
-        (held.delivery, &held.capacity),
+        (held.delivery(), held.capacity()),
         (
             filament_semantic_value::protocol::ChannelDelivery::AtLeastOnce,
             &filament_semantic_value::protocol::ChannelCapacity::Literal(4)
@@ -1242,7 +1242,7 @@ fn an_interval_channel_emits_and_reads_back_its_delivery_premise() {
         Delivery::Between { lower: 0, upper: 3 }
     );
     assert_eq!(
-        fixture.protocol.channels[0].delivery,
+        fixture.protocol.channels()[0].delivery(),
         filament_semantic_value::protocol::ChannelDelivery::Between { lower: 0, upper: 3 }
     );
     let fsl_charge = by_name(&fixture.fsl_read, "Charges");
@@ -1807,11 +1807,11 @@ fn the_attempts_maximum_equals_the_authored_count_at_the_boundaries() {
     for (count, expected) in [("3", 3), ("1", 1), ("18446744073709551615", u64::MAX)] {
         let fixture = fixture_with_attempts(count);
         let package = &*fixture.admitted;
-        let templates = &fixture.protocol.obligations.compensations;
+        let templates = &fixture.protocol.obligations().compensations();
         assert_eq!(templates.len(), 2);
         for (declared, name) in [("Refund", "Refund"), ("PartialRefund", "PartialRefund")] {
-            let template = templates.iter().find(|t| t.name == name).unwrap();
-            assert_eq!(template.maximum_attempts, expected);
+            let template = templates.iter().find(|t| t.name() == name).unwrap();
+            assert_eq!(template.maximum_attempts(), expected);
             let id = &by_name(package, declared).node_id;
             assert_eq!(
                 attempts_maximum(package, id),
@@ -2039,13 +2039,13 @@ fn the_await_anchor_is_the_kind_and_target_the_node_carries() {
 fn a_channels_ends_and_message_type_are_the_nodes_it_references() {
     let fixture = fixture();
     let package = &*fixture.admitted;
-    assert!(!fixture.protocol.channels.is_empty());
-    for held in &fixture.protocol.channels {
-        let channel = by_name(package, &held.name);
+    assert!(!fixture.protocol.channels().is_empty());
+    for held in fixture.protocol.channels() {
+        let channel = by_name(package, &held.name());
         let ends = channel_endpoints(channel).unwrap();
         assert_eq!(channel_connection(channel).unwrap(), None);
-        assert_eq!(name(package, ends.sender).last(), Some(&held.from));
-        assert_eq!(name(package, ends.receiver).last(), Some(&held.to));
+        assert_eq!(name(package, ends.sender).last(), Some(&held.from().to_owned()));
+        assert_eq!(name(package, ends.receiver).last(), Some(&held.to().to_owned()));
         assert_eq!(&*node(package, ends.sender).semantic_form, "role");
         assert_eq!(&*node(package, ends.receiver).semantic_form, "role");
         let referenced = |member: &str| match channel_argument(channel, member) {

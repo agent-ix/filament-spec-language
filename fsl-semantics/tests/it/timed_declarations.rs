@@ -366,7 +366,7 @@ fn tick_source_resolves_its_operation_and_exact_period() {
         )
         .expect("the operation and positive period check");
     assert!(
-        matches!(&checked.time_sources()[0].source, fsl_semantics::check::TimeSourceKind::Tick { operation, period } if operation == &config_version_identity("attemptUpdate") && *period == filament_exact::Rational::new(1_i64.into(), 2_i64.into()).expect("half"))
+        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { operation, period } if operation == &config_version_identity("attemptUpdate") && *period == filament_exact::Rational::new(1_i64.into(), 2_i64.into()).expect("half"))
     );
     assert!(checked.time_sources()[0].tick_operation_anchor.is_some());
     assert!(checked.time_sources()[0].tick_operation_span.is_some());
@@ -390,7 +390,7 @@ fn unqualified_tick_operation_resolves_to_its_declaration_identity() {
         )
         .expect("a unique model operation resolves");
     assert!(
-        matches!(&checked.time_sources()[0].source, fsl_semantics::check::TimeSourceKind::Tick { operation, .. } if operation == &config_version_identity("attemptUpdate"))
+        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { operation, .. } if operation == &config_version_identity("attemptUpdate"))
     );
     assert!(checked.time_sources()[0].tick_operation_anchor.is_some());
 }
@@ -436,7 +436,7 @@ fn tick_period_converts_exactly_to_the_model_unit() {
         )
         .expect("S3 converts the period exactly");
     assert!(
-        matches!(&checked.time_sources()[0].source, fsl_semantics::check::TimeSourceKind::Tick { period, .. } if *period == filament_exact::Rational::new(3_i64.into(), 1000_i64.into()).expect("three milliseconds"))
+        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } if *period == filament_exact::Rational::new(3_i64.into(), 1000_i64.into()).expect("three milliseconds"))
     );
 }
 
@@ -459,7 +459,7 @@ fn a_ten_to_fortieth_tick_period_is_checked_exactly() {
         )
         .expect("a 10^40 period is representable");
     assert!(
-        matches!(&checked.time_sources()[0].source, fsl_semantics::check::TimeSourceKind::Tick { period, .. } if *period == filament_exact::Rational::from_integer(filament_exact::Integer::power_of_ten(40)))
+        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } if *period == filament_exact::Rational::from_integer(filament_exact::Integer::power_of_ten(40)))
     );
 }
 
@@ -525,7 +525,7 @@ fn tick_sources_check_and_refuse_at_their_spans() {
             &crate::reward_evaluator::ZeroRewardEvaluator,
         )
         .expect("the tick source checks");
-    let fsl_semantics::check::TimeSourceKind::Tick { period, .. } =
+    let filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } =
         &checked.time_sources()[0].source
     else {
         panic!("a tick source: {:?}", checked.time_sources());
@@ -1079,9 +1079,9 @@ fn a_delay_is_recorded_exactly_in_the_models_unit_and_a_free_delay_is_none() {
     let thousand = |n: i64| filament_exact::Rational::new(n.into(), 1_i64.into()).expect("integer");
     assert_eq!(
         delay.distribution(),
-        &fsl_semantics::check::DelayDistribution::UniformRange {
-            a: thousand(1000),
-            b: thousand(3000),
+        &filament_checked::model::probabilistic::DelayDistribution::UniformRange {
+            lower: thousand(1000),
+            upper: thousand(3000),
         }
     );
     assert_eq!(
@@ -1270,7 +1270,7 @@ fn a_delay_on_an_unknown_operation_refuses_as_unresolved() {
 #[trace("TC-708")]
 #[test]
 fn boundary_and_recorded_delay_distributions_read_back_exactly() {
-    use fsl_semantics::check::DelayDistribution;
+    use filament_checked::model::probabilistic::DelayDistribution;
     let recorded = |declaration: &str| -> DelayDistribution {
         let checked = check_delays(true, &format!("{ATTEMPT} ~ {declaration};"))
             .unwrap_or_else(|refusals| panic!("{declaration} checks: {refusals:?}"));
@@ -1286,15 +1286,15 @@ fn boundary_and_recorded_delay_distributions_read_back_exactly() {
     assert_eq!(
         recorded("uniform[2 ms, 2 ms]"),
         DelayDistribution::UniformRange {
-            a: milliseconds(2, 1),
-            b: milliseconds(2, 1),
+            lower: milliseconds(2, 1),
+            upper: milliseconds(2, 1),
         }
     );
     assert_eq!(
         recorded("uniform[0 ms, 0 ms]"),
         DelayDistribution::UniformRange {
-            a: milliseconds(0, 1),
-            b: milliseconds(0, 1),
+            lower: milliseconds(0, 1),
+            upper: milliseconds(0, 1),
         }
     );
     assert_eq!(
@@ -1566,7 +1566,7 @@ fn tick_period(packages: &[(&str, &str, Vec<u8>)], body: &str) -> filament_exact
     let (_, checked) = check_selected(packages, body);
     let graph = checked.unwrap_or_else(|refusals| panic!("{body}: {refusals:?}"));
     match &graph.time_sources()[0].source {
-        fsl_semantics::check::TimeSourceKind::Tick { period, .. } => period.clone(),
+        filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } => period.clone(),
         other => panic!("a tick source: {other:?}"),
     }
 }

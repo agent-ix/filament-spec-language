@@ -68,7 +68,7 @@ fn universal_parity(bound: u64, expected: &str) {
     let form = bare
         .hyper_clause_form(&occurrence)
         .expect("existing universal package form is readable");
-    let rebuilt = fsl_semantics::check::CheckedHyperClause::of_package_form(
+    let (rebuilt, rebuilt_facts) = fsl_semantics::source::package_hyper_clause(
         form,
         bare.world().expect("package world").types(),
         1_000_000,
@@ -76,7 +76,7 @@ fn universal_parity(bound: u64, expected: &str) {
     .expect("existing source-free constructor accepts Equal");
     assert_eq!(
         rebuilt.form(),
-        Some(&fsl_semantics::check::HyperForm::Universal)
+        Some(filament_checked::model::hyper::HyperForm::Universal)
     );
     let tight = (expected == "proved").then(|| {
         let selected = bare.claim_name("Tight").expect("named tight claim");
@@ -91,7 +91,7 @@ fn universal_parity(bound: u64, expected: &str) {
         let form = bare
             .hyper_clause_form(&occurrence)
             .expect("the tight claim's form is readable");
-        fsl_semantics::check::CheckedHyperClause::of_package_form(
+        fsl_semantics::source::package_hyper_clause(
             form,
             bare.world().expect("package world").types(),
             1_000_000,
@@ -102,9 +102,9 @@ fn universal_parity(bound: u64, expected: &str) {
         &ws,
         &bare,
         &models,
-        &rebuilt,
+        (&rebuilt, &rebuilt_facts),
         expected == "proved",
-        tight.as_ref(),
+        tight.as_ref().map(|(clause, _)| clause),
     );
     ws.write("program.fsl", b"not a native unit");
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
@@ -422,9 +422,12 @@ fn check_universal_atoms_and_certificate<'a>(
     ws: &Workspace,
     bare: &'a BarePackage<'a>,
     packages: &'a fsl_semantics::model::intake::ModelPackageInput,
-    clause: &fsl_semantics::check::CheckedHyperClause,
+    (clause, facts): (
+        &filament_checked::model::hyper::CheckedHyperClause,
+        &fsl_semantics::source::HyperClauseFacts,
+    ),
     holds: bool,
-    tight: Option<&fsl_semantics::check::CheckedHyperClause>,
+    tight: Option<&filament_checked::model::hyper::CheckedHyperClause>,
 ) {
     use crate::counter::UNLIMITED;
     use filament_exact::{Cancel, Meter, ValueType};
@@ -446,8 +449,8 @@ fn check_universal_atoms_and_certificate<'a>(
         .expect("source oracle compiles before source deletion");
     let source = compiled.checked();
     let source_clause = &source.graph().hyper_clauses()[0];
-    let evaluator_clause = clause.evaluator_view();
-    let source_evaluator_clause = source_clause.evaluator_view();
+    let evaluator_clause = clause;
+    let source_evaluator_clause = source_clause;
     let snapshot = std::fs::read(ws.path("start.json")).expect("snapshot");
     let snapshots = [(
         fsl_semantics::model::observation::document_reference(&snapshot)
@@ -492,13 +495,13 @@ fn check_universal_atoms_and_certificate<'a>(
     .expect("source letters");
     let parameter = &clause.parameters()[0];
     let instance = package_system
-        .instances(&ValueType::Reference(parameter.object.clone()))
+        .instances(&ValueType::Reference(parameter.object().clone()))
         .expect("instances")
         .into_iter()
         .next()
         .expect("one Counter");
     let instance = [ParameterBinding {
-        parameter: parameter.name.clone(),
+        parameter: parameter.name().to_owned(),
         instance,
     }];
     let initial = package_system
@@ -533,8 +536,8 @@ fn check_universal_atoms_and_certificate<'a>(
     let mut evaluated = 0;
     for left in &states {
         for right in &states {
-            for (index, formula) in clause.body().nodes().iter().enumerate() {
-                if !matches!(formula, fsl_semantics::check::FormulaNode::Holds { .. }) {
+            for (index, formula) in clause.formula().nodes().iter().enumerate() {
+                if !matches!(formula, filament_checked::model::temporal::FormulaNode::Holds { .. }) {
                     continue;
                 }
                 let evaluator_atom =
@@ -581,7 +584,7 @@ fn check_universal_atoms_and_certificate<'a>(
                         .expect("native package subject")
                 })
                 .collect(),
-            claim: clause.assembled_occurrence().expect("occurrence").clone(),
+            claim: clause.occurrence().expect("occurrence").clone(),
             position_limit: 10_000,
         },
         meter: UNLIMITED,
@@ -592,6 +595,7 @@ fn check_universal_atoms_and_certificate<'a>(
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause,
+            facts,
             evaluator_clause: &evaluator_clause,
             subjects: subjects
                 .iter()
@@ -667,7 +671,7 @@ fn check_universal_atoms_and_certificate<'a>(
                             .expect("native package subject")
                         })
                         .collect(),
-                    claim: tight.assembled_occurrence().expect("occurrence").clone(),
+                    claim: tight.occurrence().expect("occurrence").clone(),
                     position_limit: 10_000,
                 },
                 meter: UNLIMITED,

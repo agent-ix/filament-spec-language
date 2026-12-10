@@ -1105,13 +1105,13 @@ fn a_canonical_relationship_binds_through_real_model_intake() {
         )
         .expect("a declared relationship resolves");
     let protocol = graph.protocol("OrderFlow").expect("checked OrderFlow");
-    assert_eq!(protocol.relationships.len(), 1);
+    assert_eq!(protocol.relationships().len(), 1);
     assert_eq!(
-        protocol.relationships[0].key.node,
+        protocol.relationships()[0].key().node,
         "ix://acme/orders/relationship/OrderShipment"
     );
-    let ends: Vec<_> = protocol.relationships[0]
-        .ends
+    let ends: Vec<_> = protocol.relationships()[0]
+        .ends()
         .iter()
         .map(|end| {
             let filament_exact::ValueType::Reference(id) = end else {
@@ -1209,50 +1209,56 @@ pub(in crate::emit::tests) fn tc134_selections(
     for temporal in graph.temporal_clauses() {
         selections.push((
             crate::emit::tests::node_id(temporal.identity()),
-            temporal.clause().span(),
+            crate::emit::tests::temporal_span(&graph, temporal),
         ));
     }
-    for hyper in graph.hyper_clauses() {
-        let Some(occurrence) = hyper.assembled_occurrence() else {
+    for (hyper, facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
+        let Some(occurrence) = hyper.occurrence() else {
             continue;
         };
-        selections.push((crate::emit::tests::node_id(occurrence.node()), hyper.span()));
+        selections.push((crate::emit::tests::node_id(occurrence.node()), facts.span()));
     }
-    for protocol in graph.protocols() {
-        let Some(keys) = graph.protocol_node_keys(&protocol.name) else {
+    for (protocol, protocol_facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
+        let Some(keys) = graph.protocol_node_keys(protocol.name()) else {
             continue;
         };
-        for (index, template) in protocol.obligations.compensations.iter().enumerate() {
+        for (index, template) in protocol.obligations().compensations().iter().enumerate() {
             if !matches!(
-                template.temporal_profile,
+                template.temporal_profile(),
                 Some(
-                    fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                        | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                        | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+                    filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                 )
             ) {
                 continue;
             }
-            let Some(key) = keys.compensations.get(&index) else {
+            let Some(key) = keys.compensations().get(&index) else {
                 continue;
             };
-            selections.push((crate::emit::tests::node_id(key), template.span));
+            selections.push((
+                crate::emit::tests::node_id(key),
+                protocol_facts.compensation_span(index).expect("a template span"),
+            ));
         }
-        for awaited in &protocol.awaits {
+        for (index, awaited) in protocol.awaits().iter().enumerate() {
             if !matches!(
-                awaited.profile,
+                awaited.profile(),
                 Some(
-                    fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                        | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                        | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+                    filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                 )
             ) {
                 continue;
             }
-            let Some(key) = keys.nodes.get(&awaited.node) else {
+            let Some(key) = keys.nodes().get(&awaited.node()) else {
                 continue;
             };
-            selections.push((crate::emit::tests::node_id(key), awaited.span));
+            selections.push((
+                crate::emit::tests::node_id(key),
+                protocol_facts.await_span(index).expect("an await span"),
+            ));
         }
     }
     selections.sort_by(|left, right| left.0.cmp(&right.0));
@@ -1279,7 +1285,7 @@ fn tc134_timed_fixture_binds_every_compensation_node_and_temporal_declaration() 
     let compensation_count: usize = graph
         .protocols()
         .iter()
-        .map(|protocol| protocol.obligations.compensations.len())
+        .map(|protocol| protocol.obligations().compensations().len())
         .sum();
     assert_eq!(
         compensation_count, 2,
@@ -1546,7 +1552,11 @@ fn tc134_explicit_temporal_declaration_refuses_each_unfit_clock_selection() {
         .graph()
         .protocols()
         .iter()
-        .flat_map(|protocol| protocol.obligations.compensations.iter().map(|c| c.span))
+        .zip(package.graph().protocol_facts())
+        .flat_map(|(protocol, facts)| {
+            (0..protocol.obligations().compensations().len())
+                .map(|index| facts.compensation_span(index).expect("a template span"))
+        })
         .collect();
     let compensation_at = |selections: &[crate::emit::TemporalClockSelection], span| {
         selections
@@ -1885,7 +1895,11 @@ fn a_missing_template_clock_names_the_compensate_template() {
         .graph()
         .protocols()
         .iter()
-        .flat_map(|protocol| protocol.obligations.compensations.iter().map(|c| c.span))
+        .zip(package.graph().protocol_facts())
+        .flat_map(|(protocol, facts)| {
+            (0..protocol.obligations().compensations().len())
+                .map(|index| facts.compensation_span(index).expect("a template span"))
+        })
         .next()
         .expect("a compensation");
     let mut missing = selections.clone();

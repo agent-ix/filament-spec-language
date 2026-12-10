@@ -5,7 +5,7 @@ use super::*;
 use crate::probability_certificate::bounded_monitor::{
     BoundedMonitor, Handle, MonitorError, Verdict,
 };
-use fsl_semantics::check::Event;
+use filament_checked::model::probabilistic::Event;
 use ix_trace_rs::implements;
 
 #[implements("FR-203-AC-32", "FR-1051-AC-25")]
@@ -26,34 +26,34 @@ pub(super) fn replay(
                 timed_horizon: None,
                 ..
             },
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
     };
-    let fair_unbounded_eventual = !claim.fairness.is_empty()
-        && claim.scheduler == fsl_semantics::check::ProbScheduler::Every
+    let fair_unbounded_eventual = !claim.fairness().is_empty()
+        && *claim.scheduler() == filament_checked::model::probabilistic::ProbScheduler::Every
         && *horizon == 0
         && matches!(
             formula
                 .formula()
                 .nodes()
                 .get(formula.formula().root().index()),
-            Some(fsl_semantics::check::FormulaNode::Unary {
-                operator: fsl_semantics::check::UnaryTemporal::Eventually,
+            Some(filament_checked::model::temporal::FormulaNode::Unary {
+                operator: filament_checked::model::temporal::UnaryTemporal::Eventually,
                 interval: None,
                 ..
             })
         )
-        && fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-            == Some(fsl_semantics::check::TemporalProfile::InfiniteTrace);
+        && fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
+            == Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace);
     match bound {
         Bound::AtLeast(threshold) | Bound::AtMost(threshold) => {
             check_bits(threshold, limits.max_rational_bits)?
         }
     }
-    if !claim.fairness.is_empty() && !fair_unbounded_eventual
+    if !claim.fairness().is_empty() && !fair_unbounded_eventual
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject),
+            TimedSystem::for_subject(system, &claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -64,9 +64,9 @@ pub(super) fn replay(
     if reference != witness.binding.as_ref() {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let context = probabilistic_formula_monitor_context(claim, reference)?;
+    let context = probabilistic_formula_monitor_context(system, claim, reference)?;
     let mut monitor = BoundedMonitor::new(
-        &formula.formula().evaluator_view(),
+        &formula.formula(),
         &context,
         limits.model.max_automaton_states,
     )

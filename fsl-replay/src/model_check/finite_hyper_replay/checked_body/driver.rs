@@ -9,7 +9,9 @@ use super::hyper::{Context, Stack};
 use super::ordering::{Application, Position};
 use super::stop::{fault, Halt};
 use super::{collections, frames::Frame, ordering, scalar::Scalar, union, values::Values};
+use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::{Connective, NodeKind, Visit};
+use filament_checked::CheckedNode;
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult, LiveContext};
 use filament_exact::Undefined;
 use filament_exact::{
@@ -26,8 +28,7 @@ use filament_semantic_value::stop::{outcome_into_stop, Stop};
 use fsl_eval::value::collections::ValueCollectionHalt as CollectionHalt;
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Sequence, Shape, Spec};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::source::CheckedNode;
-use fsl_semantics::{CheckedExpression, CheckedGraph};
+use fsl_semantics::CheckedGraph;
 use std::mem;
 
 struct Package<'a> {
@@ -84,7 +85,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
     ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
         Self::root(
             graph,
-            expression.root(),
+            expression.body().root(),
             expression.slots(),
             expression.formed_units(),
             arguments,
@@ -96,7 +97,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
     pub(super) fn function(
         graph: &'a CheckedGraph,
-        function: fsl_semantics::check::FunctionState<'a>,
+        function: filament_checked::model::function::FunctionState<'a>,
         arguments: Vec<Value>,
         objects: &'a ObjectEnvironment,
         meter: &'run mut filament_exact::Meter,
@@ -104,9 +105,9 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
     ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
         Self::root(
             graph,
-            function.body,
-            function.slots,
-            function.formed_units,
+            function.body(),
+            function.slots(),
+            function.formed_units(),
             arguments,
             objects,
             meter,
@@ -118,7 +119,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
         graph: &'a CheckedGraph,
         root: CheckedNode<'a>,
         slots: usize,
-        formed: &fsl_semantics::FormedUnits,
+        formed: &filament_checked::model::function::FormedUnits,
         arguments: Vec<Value>,
         objects: &'a ObjectEnvironment,
         meter: &'run mut filament_exact::Meter,
@@ -168,7 +169,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
         world: World<'a>,
         root: N,
         slots: usize,
-        formed: Option<&fsl_semantics::FormedUnits>,
+        formed: Option<&filament_checked::model::function::FormedUnits>,
         arguments: Vec<Value>,
         objects: &'a ObjectEnvironment,
         meter: &'run mut filament_exact::Meter,
@@ -177,7 +178,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
     ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
         let mut units = UnitScope::new(world.types().units());
         if let Some(formed) = formed {
-            formed.evaluator_view().seed(&mut units);
+            formed.seed(&mut units);
         }
         let flags = context.map_or_else(
             || vec![false; slots.max(arguments.len())],

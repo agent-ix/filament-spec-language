@@ -4,6 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::certificate::scc::{has_fair_cycle, ProductGraph};
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, LimitKind, Meter, ScalarLimits, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::FairnessGranularity;
@@ -22,9 +26,7 @@ use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
     TemporalPosition, TupleLetters,
 };
-use fsl_semantics::check::{
-    CheckedHyperClause, FormulaNode, FormulaNodeId, HyperForm, PredicateRole,
-};
+use fsl_semantics::check::PredicateRole;
 use ix_trace_rs::implements;
 
 use crate::execute::ReplayRefusal;
@@ -58,7 +60,7 @@ pub(super) fn replay_evidence<S>(
     accounting: ScalarLimits,
     cancel: &Cancel,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
-    if clause.form() != Some(&HyperForm::SingleExistential) {
+    if clause.form() != Some(HyperForm::SingleExistential) {
         return Err(refused(ModelTraceRefusal::HyperShape {
             reason: "names a hyper clause that is not HP-5",
         }));
@@ -66,7 +68,7 @@ pub(super) fn replay_evidence<S>(
     let Some(quantifier) = clause.quantifiers().first() else {
         return Err(fault("an-HP-5-clause-has-one-quantifier"));
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let bindings = hyper_bindings(system, clause, evidence.over())?;
     let letters = CheckedHyperLetters::for_evaluator(evaluator, &evaluator_clause, vec![system])
         .map_err(|_| fault("the-HP-5-letters-match-the-subject"))?;
@@ -100,7 +102,7 @@ pub(super) fn replay_evidence<S>(
                     &letters,
                     &bindings,
                     lasso,
-                    &quantifier.variable,
+                    &quantifier.variable(),
                     accounting,
                     cancel,
                 )? {
@@ -197,7 +199,7 @@ fn hyper_bindings(
         .map(|(parameter, instance)| {
             let admitted = super::replay::claim_instances_for_replay(
                 system,
-                &ValueType::Reference(parameter.object.clone()),
+                &ValueType::Reference(parameter.object().clone()),
             )?;
             if !admitted.as_slice().iter().any(|candidate| {
                 candidate.population == instance.population && candidate.key == instance.key
@@ -205,7 +207,7 @@ fn hyper_bindings(
                 return Err(refused(ModelTraceRefusal::OverBinding));
             }
             Ok(ParameterBinding {
-                parameter: parameter.name.clone(),
+                parameter: parameter.name().to_owned(),
                 instance: instance.clone(),
             })
         })
@@ -323,7 +325,7 @@ fn replay_lasso(
         system,
         &loop_states,
         trace_lasso.clone(),
-        &clause.quantifiers()[0].fairness,
+        &clause.quantifiers()[0].fairness(),
     )?
     .is_some()
     {
@@ -349,7 +351,7 @@ fn replay_lasso(
         positions: &positions,
     };
     let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     match evaluate_tuple(
         &evaluator_clause,
         &[component],
@@ -384,7 +386,7 @@ pub(super) fn atom_location(
 ) -> Option<&ExpressionLocation> {
     clause
         .condition(atom)
-        .map(|(condition, _)| condition.location())
+        .map(|condition| condition.body().root().location())
 }
 
 #[implements("FR-090-AC-27")]
@@ -418,7 +420,7 @@ fn replay_undefined(
                 .graph()
                 .state_clauses()
                 .iter()
-                .find(|candidate| candidate.body().location() == expected_locus)
+                .find(|candidate| candidate.body().root().location() == expected_locus)
                 .map(|candidate| candidate.name().to_owned())
         });
         let Some(clause_name) = clause_name else {
@@ -457,12 +459,12 @@ fn replay_undefined(
     }
     let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
     for (position_index, (state, _)) in positions.iter().enumerate() {
-        for (index, node) in clause.body().nodes().iter().enumerate() {
+        for (index, node) in clause.formula().nodes().iter().enumerate() {
             if !matches!(node, FormulaNode::Holds { .. }) {
                 continue;
             }
             let atom = clause
-                .body()
+                .formula()
                 .node_id(index)
                 .ok_or_else(|| fault("a-formula-node-has-an-id"))?;
             let Some(location) = atom_location(clause, atom) else {
@@ -518,7 +520,7 @@ fn replay_product_trap(
     accounting: ScalarLimits,
     cancel: &Cancel,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let built = HyperProduct::new(HyperInputs {
         systems: vec![system],
         instance: bindings,
@@ -872,7 +874,7 @@ fn fairness_constraints(
     let fairness = clause
         .quantifiers()
         .first()
-        .map_or(&[][..], |quantifier| quantifier.fairness.as_slice());
+        .map_or(&[][..], |quantifier| quantifier.fairness());
     let mut constraints = Vec::new();
     for constraint in fairness {
         let operation = constraint.operation();

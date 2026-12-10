@@ -5,6 +5,7 @@
 //! policy, or claimed component membership participates in source admission.
 //! The replay crate reconstructs the same relation independently.
 
+use filament_checked::model::timed::CheckedClockWritten;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,7 +17,7 @@ use fsl_eval::simulation::model::{
     ScheduledIdentity, TimedState, TimedStop, TimedSystem, TimedTerminalClass,
 };
 use fsl_replay::{ModelCheckLimit, ProbabilityKeyAdmission};
-use fsl_semantics::source::Written;
+
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive};
@@ -212,7 +213,7 @@ pub(crate) fn timed_error(error: TimedStop) -> BuildError {
 pub(crate) fn source(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    subject: &fsl_semantics::check::ModelSubjectRef,
+    subject: &filament_checked::model::probabilistic::ModelSubjectRef,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     meter: &mut Meter,
@@ -223,7 +224,7 @@ pub(crate) fn source(
     }
     if !matches!(
         timed.source().source,
-        fsl_semantics::source::TimeSourceKind::Dense
+        filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         // dense free delays are required.
         return Err(BuildError::OutsideStage);
@@ -517,7 +518,7 @@ pub(crate) fn source(
     if !result.full_resets
         && timed.model().clocks().iter().any(|clock| {
             clock.presence_bit()
-                || !matches!(clock.path(), [fsl_semantics::source::PlaceStep::Field(_)])
+                || !matches!(clock.path(), [filament_checked::model::timed::ClockPlaceStep::Field(_)])
         })
     {
         return Err(BuildError::OutsideStage);
@@ -553,8 +554,8 @@ fn observed_fields(
             budget.step()?;
             let range = timed.model().clock_parameters().iter().find(|range| {
                 range.position() == *position
-                    && range.operation().declaring == declaring
-                    && range.operation().declaration.name() == name
+                    && range.operation().declaring() == &declaring
+                    && range.operation().declaration().name() == name
             });
             match range {
                 Some(range) => {
@@ -925,7 +926,7 @@ pub(crate) fn source_reset_values_with_budget<'t, E>(
             resets
                 .writes()
                 .len()
-                .saturating_mul(std::mem::size_of::<&Written>()),
+                .saturating_mul(std::mem::size_of::<&CheckedClockWritten>()),
             1,
         )?;
         pending.reserve_exact(resets.writes().len());
@@ -934,7 +935,7 @@ pub(crate) fn source_reset_values_with_budget<'t, E>(
     while let Some(written) = pending.pop() {
         admit(0, 1)?;
         match written {
-            Written::Fresh(values) => {
+            CheckedClockWritten::Fresh(values) => {
                 admit(
                     values
                         .len()
@@ -944,27 +945,27 @@ pub(crate) fn source_reset_values_with_budget<'t, E>(
                 fresh_values.reserve_exact(values.len());
                 fresh_values.extend(values.iter().map(|(_, value)| value));
             }
-            Written::Literal { occurrences, .. } => {
+            CheckedClockWritten::Literal { occurrences, .. } => {
                 admit(
                     occurrences
                         .len()
-                        .saturating_mul(std::mem::size_of::<&Written>()),
+                        .saturating_mul(std::mem::size_of::<&CheckedClockWritten>()),
                     0,
                 )?;
                 pending.reserve_exact(occurrences.len());
                 pending.extend(occurrences);
             }
-            Written::Filter(inner) | Written::Flatten(inner) | Written::Convert(inner) => {
-                admit(std::mem::size_of::<&Written>(), 0)?;
+            CheckedClockWritten::Filter(inner) | CheckedClockWritten::Flatten(inner) | CheckedClockWritten::Convert(inner) => {
+                admit(std::mem::size_of::<&CheckedClockWritten>(), 0)?;
                 pending.reserve_exact(1);
                 pending.push(inner);
             }
-            Written::Map { source, body } => {
-                admit(2_usize.saturating_mul(std::mem::size_of::<&Written>()), 0)?;
+            CheckedClockWritten::Map { source, body } => {
+                admit(2_usize.saturating_mul(std::mem::size_of::<&CheckedClockWritten>()), 0)?;
                 pending.reserve_exact(2);
                 pending.extend([&**source, &**body]);
             }
-            Written::Field { .. } | Written::Element(_) => {}
+            CheckedClockWritten::Field { .. } | CheckedClockWritten::Element(_) => {}
         }
     }
     Ok(fresh_values)

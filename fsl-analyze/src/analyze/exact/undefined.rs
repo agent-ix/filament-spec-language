@@ -24,7 +24,7 @@ use ix_trace_rs::implements;
 #[implements("FR-621-AC-37")]
 pub(super) fn run(
     simulation: ModelSimulationRequest<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     path: UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -37,7 +37,7 @@ pub(super) fn run(
     // The checked-subject undefined entry is independent of the numerical
     // threshold and covers each supported product-predicate read.
     if !matches!(
-        claim.form,
+        claim.form(),
         ProbForm::Reach { .. }
             | ProbForm::Probability { .. }
             | ProbForm::MeanOfFraction { .. }
@@ -48,10 +48,7 @@ pub(super) fn run(
     ) {
         return not_yet(NOT_YET);
     }
-    let refusal_claim = match &claim.activation {
-        fsl_semantics::check::ClaimActivation::Origin => Some(claim),
-        fsl_semantics::check::ClaimActivation::Each { .. } => None,
-    };
+    let refusal_claim = (!claim.activation().is_each()).then_some(claim);
     let checker = check_subject(&simulation, cancel);
     let system = match admit_in_scope(simulation, work.clone(), cancel) {
         Ok(system) => system,
@@ -94,7 +91,7 @@ pub(super) fn run(
     );
     match replay {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
-            let bound = match &claim.form {
+            let bound = match &claim.form() {
                 ProbForm::MeanTime { bound, .. } => {
                     fsl_replay::shared_wire::ProbabilisticBound::expected_elapsed(bound)
                 }
@@ -106,7 +103,7 @@ pub(super) fn run(
                     bound
                 }
             };
-            let Some(occurrence) = claim.occurrence() else {
+            let Some(occurrence) = claim.facts().occurrence() else {
                 return broken();
             };
             let wire = fsl_replay::probabilistic_undefined_wire(
@@ -140,7 +137,7 @@ pub(super) fn failure(
     error: ProbabilityWitnessError,
     subject: SubjectLimits<'_>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
-    claim: Option<&fsl_semantics::check::CheckedProbabilisticClaim>,
+    claim: Option<fsl_replay::ClaimRef<'_>>,
 ) -> EngineReport {
     match error {
         ProbabilityWitnessError::Subject(error) => {
@@ -192,7 +189,7 @@ fn retain_scheduler_choice(
 #[implements("FR-196-AC-12")]
 fn materialize(
     system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     path: &UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -207,7 +204,7 @@ fn materialize(
 #[implements("FR-196-AC-13", "FR-202-AC-25", "FR-203-AC-33")]
 fn materialize_inner(
     system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     path: &UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -224,7 +221,7 @@ fn materialize_inner(
     {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let binding = match (&claim.over, &path.binding) {
+    let binding = match (&claim.over(), &path.binding) {
         (None, None) => None,
         (Some(_), Some(selected)) => Some(
             claim_subject::claim_bindings(system, claim)?
@@ -235,10 +232,10 @@ fn materialize_inner(
         _ => return Err(ProbabilityWitnessError::Refused),
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
-    let instance = match (&claim.activation, &path.key.activation_binding) {
-        (fsl_semantics::check::ClaimActivation::Origin, None) => None,
-        (fsl_semantics::check::ClaimActivation::Each { value_type, .. }, Some(selected)) => {
-            let filament_exact::ValueType::Reference(object) = value_type.as_ref() else {
+    let instance = match (claim.activation().value_type(), &path.key.activation_binding) {
+        (None, None) => None,
+        (Some(value_type), Some(selected)) => {
+            let filament_exact::ValueType::Reference(object) = value_type else {
                 return Err(ProbabilityWitnessError::Refused);
             };
             let instances = system
@@ -256,12 +253,12 @@ fn materialize_inner(
         _ => return Err(ProbabilityWitnessError::Refused),
     };
     let timed = path.key.certificate_state.is_some();
-    let measured = claim.bounded_measure() && !timed;
+    let measured = fsl_semantics::check::claim_bounded_measure(claim.claim()) && !timed;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let mut measure_meter = work.meter().with_cancel(cancel.clone());
     let mut measure_storage = 0;
     let reward = if measured {
-        let kind = match claim.form {
+        let kind = match claim.form() {
             ProbForm::Quantile { .. } => fsl_replay::MeasurePayoffKind::Satisfied,
             ProbForm::MeanOfFraction { .. } => fsl_replay::MeasurePayoffKind::Fraction,
             _ => fsl_replay::MeasurePayoffKind::Event,
@@ -282,7 +279,7 @@ fn materialize_inner(
         None
     };
     let measure_scope = std::cell::RefCell::new((measure_meter, measure_storage));
-    let monitor = match (&claim.form, monitor) {
+    let monitor = match (&claim.form(), monitor) {
         (
             ProbForm::Probability {
                 event: Event::Formula { formula, .. },
@@ -293,7 +290,7 @@ fn materialize_inner(
             let context = claim_subject::monitor_context(claim, reference)?;
             Some(
                 QualifiedBoundedMonitor::from_observation_monitor(
-                    &formula.formula().evaluator_view(),
+                    formula.formula(),
                     &context,
                     monitor,
                     limits.model.max_automaton_states,
@@ -366,13 +363,13 @@ fn materialize_inner(
         let ProbForm::Probability {
             event: Event::Formula { formula, .. },
             ..
-        } = &claim.form
+        } = &claim.form()
         else {
             return Err(ProbabilityWitnessError::Refused);
         };
         let context = claim_subject::monitor_context(claim, reference)?;
         let mut initial_monitor = QualifiedBoundedMonitor::for_observations(
-            &formula.formula().evaluator_view(),
+            formula.formula(),
             &context,
             limits.model.max_automaton_states,
         )
@@ -487,7 +484,7 @@ fn materialize_inner(
     let mut state = initial.clone();
     let timed_system = if timed {
         Some(
-            TimedSystem::for_subject(system, &claim.subject)
+            TimedSystem::for_subject(system, &claim.subject())
                 .map_err(|_| ProbabilityWitnessError::Refused)?,
         )
     } else {
@@ -519,7 +516,7 @@ fn materialize_inner(
         .key
         .certificate_state
         .as_ref()
-        .and_then(|_| TimedSystem::for_subject(system, &claim.subject).ok())
+        .and_then(|_| TimedSystem::for_subject(system, &claim.subject()).ok())
         .map(|_| {
             path.steps.iter().fold(
                 Rational::from_integer(filament_exact::Integer::zero()),
@@ -646,7 +643,7 @@ fn materialize_inner(
         };
         let scheduler_source = match step.choice_source.as_deref() {
             Some(source) => Some(key(source)?),
-            None if !timed && matches!(claim.scheduler, ProbScheduler::Every) => {
+            None if !timed && matches!(claim.scheduler(), ProbScheduler::Every) => {
                 Some(source_key.clone())
             }
             None => None,
@@ -743,7 +740,7 @@ fn materialize_inner(
         if measured
             && timed_system.is_none()
             && step.resolved.is_some()
-            && matches!(claim.scheduler, ProbScheduler::Every)
+            && matches!(claim.scheduler(), ProbScheduler::Every)
         {
             let (control, sums) = measure_source
                 .as_ref()
@@ -984,12 +981,7 @@ mod receipt_tests {
                 long_run_fraction holds(quotient(1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}", crate::timed_world::DENSE),
             filament_semantic_value::checking::CheckMode::Kernel,
         );
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
         let cancel = Cancel::new();
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
         let ProbBuild::Undefined(path) = crate::exact_probabilistic::build_product(
@@ -1048,12 +1040,7 @@ mod receipt_tests {
             "a timed receipt cannot fall back to Identity(selected)"
         );
 
-        let every_claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("EveryQ")
-            .unwrap();
+        let every_claim = crate::test_claims::claim_ref(world.package.graph(), "EveryQ");
         let ProbBuild::Undefined(every_path) = crate::exact_probabilistic::build_product(
             ProductRequest {
                 subject: fsl_eval::model_subject::ModelSubject {

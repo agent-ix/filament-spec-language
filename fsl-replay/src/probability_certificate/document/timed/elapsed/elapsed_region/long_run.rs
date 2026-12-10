@@ -21,14 +21,15 @@ pub(in crate::probability_certificate) use undefined_prefix::first_free_undefine
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{Integer, ObjectReference, Rational};
 use fsl_eval::simulation::model::{
     ClockValuation, GuardedStep, GuardedSteps, ModelSimState, ScheduledIdentity, TimedState,
     TimedSystem,
 };
-use fsl_semantics::check::{
-    CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler, Weighting,
-};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 use num_traits::ToPrimitive;
 
@@ -1455,7 +1456,7 @@ impl SourceGraph {
             nodes.push(fairness::FairGraphState { actions, enabled });
         }
         let mut obligations = Vec::new();
-        for constraint in &claim.fairness {
+        for constraint in claim.fairness() {
             budget.work(1)?;
             let operation = constraint.operation();
             let operation = timed
@@ -1914,7 +1915,7 @@ fn enumerate_stages(
         predicate: _,
         weight: Some(Weighting::Delay),
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(Error::ObjectiveMismatch);
     };
@@ -1923,15 +1924,15 @@ fn enumerate_stages(
     }
     if timed_system.is_free_delay()
         || timed_system.tick_period().is_some()
-        || timed_system.source().source != fsl_semantics::check::TimeSourceKind::Dense
+        || timed_system.source().source != filament_checked::model::temporal::TimeSourceKind::Dense
     {
         return Err(unavailable());
     }
     let source = SourceContext::new(timed_system, caps, scale);
-    let bindings = match &claim.over {
+    let bindings = match &claim.over() {
         None => vec![None],
         Some(over) => {
-            let filament_exact::ValueType::Reference(object) = &over.value_type else {
+            let filament_exact::ValueType::Reference(object) = over.1 else {
                 return Err(
                     crate::probability_certificate::ExactProbabilityGraphError::UnsupportedBinding
                         .into(),
@@ -1939,7 +1940,7 @@ fn enumerate_stages(
             };
             let instances = timed_system
                 .system()
-                .claim_instances(&over.value_type)
+                .claim_instances(over.1)
                 .map_err(|error| match error {
                     fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
                         crate::probability_certificate::instance_graph_error(error)
@@ -1960,9 +1961,9 @@ fn enumerate_stages(
             bindings
         }
     };
-    let instances = match &claim.activation {
-        ClaimActivation::Origin => vec![None],
-        ClaimActivation::Each { value_type, .. } => {
+    let instances = match claim.activation().value_type() {
+        None => vec![None],
+        Some(value_type) => {
             activation::references(timed_system.system(), value_type, budget)?
                 .into_iter()
                 .map(|instance| Some((instance, ActivationPhase::Waiting)))
@@ -2833,7 +2834,7 @@ mod tests {
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.graph().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -2903,7 +2904,7 @@ mod tests {
         );
         let system = world.system();
         let claim = &world.package.graph().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -2979,7 +2980,7 @@ mod tests {
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.graph().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let limits = crate::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
@@ -3115,9 +3116,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Lower")
+            .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let limits = crate::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
             system.meter_limits(),
@@ -3193,9 +3194,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Upper")
+            .find(|claim| claim.name() == "Upper")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
             system.meter_limits(),
@@ -3405,9 +3406,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Lower")
+            .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
         let limits = crate::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
             system.meter_limits(),
@@ -3632,9 +3633,11 @@ mod tests {
             .package
             .graph()
             .probabilistic_model()
-            .claim("Q")
+            .claims()
+            .iter()
+            .find(|claim| claim.name() == "Q")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
         let limits = crate::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
             system.meter_limits(),
@@ -4157,9 +4160,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Lower")
+            .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
         let limits = crate::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
             system.meter_limits(),
@@ -4471,9 +4474,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Upper")
+            .find(|claim| claim.name() == "Upper")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         assert_eq!(timed.places().len(), 1);
         let cancel = filament_exact::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
@@ -4855,9 +4858,9 @@ mod tests {
                 .probabilistic_model()
                 .claims()
                 .iter()
-                .find(|claim| claim.name == "Upper")
+                .find(|claim| claim.name() == "Upper")
                 .unwrap();
-            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
             let cancel = filament_exact::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.states = 16384;
@@ -5014,9 +5017,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Each")
+            .find(|claim| claim.name() == "Each")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.states = 16384;
@@ -5114,9 +5117,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Given")
+            .find(|claim| claim.name() == "Given")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.states = 16384;
@@ -5249,10 +5252,10 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Given")
+            .find(|claim| claim.name() == "Given")
             .unwrap();
         let foreign_timed =
-            TimedSystem::for_subject(&foreign_system, &foreign_claim.subject).unwrap();
+            TimedSystem::for_subject(&foreign_system, &foreign_claim.subject()).unwrap();
         let initial = foreign_timed
             .initial()
             .expect("the foreign timed initial states construct")
@@ -5260,7 +5263,7 @@ mod tests {
         let foreign_frame = Frame::initial(&foreign_timed, &initial, &[2], &mut budget).unwrap();
         let foreign_binding = activation::references(
             &foreign_system,
-            &foreign_claim.over.as_ref().unwrap().value_type,
+            foreign_claim.over().unwrap().1,
             &mut budget,
         )
         .unwrap()
@@ -5401,9 +5404,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Grid")
+            .find(|claim| claim.name() == "Grid")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();

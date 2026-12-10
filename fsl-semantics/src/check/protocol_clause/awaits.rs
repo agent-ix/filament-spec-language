@@ -12,10 +12,10 @@ use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 
 use super::refusal;
-use super::types::{CheckedAwait, ProtocolNodeId};
-use crate::check::profile::TemporalProfile;
-use crate::check::protocol_obligation::CheckedDeadline;
 use crate::check::refusal::{ProtocolAnchorCause, SemanticCheckRefusal};
+use filament_checked::construct;
+use filament_checked::model::protocol::{CheckedAwait, ProtocolNodeId};
+use filament_checked::model::temporal::TemporalProfile;
 
 /// The profile selections an `await` reads: the selected protocol
 /// profile's identity, which an awaited-form refusal names, and whether the
@@ -38,8 +38,9 @@ pub(crate) struct Selections<'a> {
 pub(super) fn check(
     protocol: &ProtocolDeclarationForm,
     selections: Selections<'_>,
-) -> Result<Vec<CheckedAwait>, Vec<(Span, SemanticCheckRefusal)>> {
+) -> Result<(Vec<CheckedAwait>, Vec<Span>), Vec<(Span, SemanticCheckRefusal)>> {
     let mut checked = Vec::with_capacity(protocol.awaits.len());
+    let mut spans = Vec::with_capacity(protocol.awaits.len());
     let mut refusals = Vec::new();
     for form in &protocol.awaits {
         let name = &form.name.name;
@@ -79,10 +80,9 @@ pub(super) fn check(
             }
         }
         let within = match form.within.upper {
-            IntervalUpper::Finite(upper) if form.within.lower <= upper => Some(CheckedDeadline {
-                lower: form.within.lower,
-                upper,
-            }),
+            IntervalUpper::Finite(upper) if form.within.lower <= upper => {
+                Some(construct::checked_deadline(form.within.lower, upper))
+            }
             IntervalUpper::Finite(upper) => {
                 refusals.push(window(
                     name,
@@ -98,18 +98,18 @@ pub(super) fn check(
             }
         };
         if let Some(within) = within {
-            checked.push(CheckedAwait {
-                node: ProtocolNodeId(form.declaration),
-                name: form.name.name.clone(),
-                span: form.span,
-                clock: form.clock.text.clone(),
+            spans.push(form.span);
+            checked.push(construct::checked_await(
+                ProtocolNodeId::new(form.declaration),
+                form.name.name.clone(),
+                form.clock.text.clone(),
                 within,
-                profile: selections
+                selections
                     .temporal
                     .iter()
                     .find(|(alias, _)| *alias == form.using.alias)
                     .map(|(_, profile)| *profile),
-            });
+            ));
         }
     }
     for template in &protocol.compensations {
@@ -131,7 +131,7 @@ pub(super) fn check(
         }
     }
     if refusals.is_empty() {
-        Ok(checked)
+        Ok((checked, spans))
     } else {
         Err(refusals)
     }

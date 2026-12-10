@@ -8,7 +8,7 @@ use fsl_replay::{
     GeneralLongRunControl, ProbabilityDocumentError, ProbabilityKeyAdmission,
     ProbabilityProductKey, Schedule,
 };
-use fsl_semantics::check::ProbScheduler;
+use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::super::Geometry;
@@ -299,7 +299,7 @@ where
             return Ok(Vec::new());
         }
         let model = std::rc::Rc::clone(&self.source.positions[ready].model);
-        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+        if matches!(self.claim.scheduler(), ProbScheduler::Workload(_)) {
             self.potential_laws_in(
                 &model,
                 geometry,
@@ -490,7 +490,7 @@ where
                 continue;
             }
             let system = self.system;
-            if let ProbScheduler::Workload(name) = &self.claim.scheduler {
+            if let ProbScheduler::Workload(name) = &self.claim.scheduler() {
                 let workload = system
                     .input()
                     .probabilistic
@@ -683,19 +683,14 @@ mod work_tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
-        let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("native delay fraction")
         };
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let reference = world.reference("c");
         let instance = system
-            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()

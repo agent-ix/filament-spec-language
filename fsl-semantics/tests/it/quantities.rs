@@ -6,6 +6,7 @@
 //! compound-unit fixtures and U01–U23 are self-authored preimages, checked
 //! for admission against the real `value` boundary.
 
+use filament_checked::model::type_node::ScalarShape;
 use filament_exact::NodeKey;
 use filament_exact::{
     ChargePoint, Incomplete, InjectedDenial, Integer, IntegerInterval, LimitKind, Meter, Outcome,
@@ -23,7 +24,7 @@ use filament_semantic_value::semantic_node::{InvalidSemanticGraph, SemanticGraph
 use filament_semantic_value::unit::{
     CompoundUnitCause, Dimension, InvalidCompoundUnit, NotAUnitKey, UnitGraph,
 };
-use fsl_semantics::check::{to_kernel_value_type, CheckedTypeNode, ScalarShape};
+use fsl_semantics::check::to_kernel_value_type;
 use fsl_semantics::value::{
     admit_unit_graph, CompoundUnitPreimage, DimensionPreimage, NodeOwner, NominalRefusal,
     OwnerSelection, OwnerSubject, UnitPreimage,
@@ -926,10 +927,10 @@ fn tc_411_unit_ids_are_declared_node_keys_or_compound_digests() {
     );
     // C-26 carries the id into the kernel type unchanged.
     assert_eq!(
-        to_kernel_value_type(&CheckedTypeNode::Scalar {
-            node: m,
-            shape: ScalarShape::Quantity(metre.clone()),
-        }),
+        to_kernel_value_type(&filament_checked::construct::checked_type_node_scalar(
+            m,
+            ScalarShape::Quantity(metre.clone()),
+        )),
         filament_exact::ValueType::Quantity(metre)
     );
     // C-30 admits only a unit's node key.

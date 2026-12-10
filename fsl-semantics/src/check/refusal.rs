@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Located checking refusals and their closed codes and causes.
 
-use super::protocol_memory::AccessClass;
+use filament_checked::model::protocol::AccessClass;
 use filament_checked::node::EndSide;
 use filament_exact::IllTypedCause;
 use filament_exact::{EffectiveId, NodeKey};
@@ -1884,7 +1884,7 @@ pub enum TemporalCause {
     /// Located at the constraint's name.
     ProtocolFairnessNotEmitted {
         /// The resolved constraint.
-        constraint: Box<super::temporal_clause::CheckedProtocolFairness>,
+        constraint: Box<filament_checked::model::protocol::CheckedProtocolFairness>,
         /// The constraint name's span.
         span: Span,
     },
@@ -1953,7 +1953,7 @@ pub enum TemporalCause {
         /// The clock role, as written.
         role: String,
         /// The clause's profile.
-        profile: super::profile::TemporalProfile,
+        profile: filament_checked::model::temporal::TemporalProfile,
         /// The clock string's span.
         span: Span,
     },
@@ -1983,7 +1983,7 @@ pub enum TemporalCause {
         /// The clause's declared name.
         declaration: String,
         /// The clause's profile.
-        profile: super::TemporalProfile,
+        profile: filament_checked::model::temporal::TemporalProfile,
         /// The clock argument's span.
         span: Span,
     },
@@ -3611,8 +3611,8 @@ pub enum CheckCause {
         /// The method's source span.
         span: Span,
     },
-    /// `invalid_package` / `invalid-value`: a supplied [`super::DispatchTable`]
-    /// or [`super::DispatchOperation`] is malformed — an out-of-range table
+    /// `invalid_package` / `invalid-value`: a supplied [`filament_checked::model::dispatch::DispatchTable`]
+    /// or [`filament_checked::model::dispatch::DispatchOperation`] is malformed — an out-of-range table
     /// or function index, or a candidate whose signature does not match its
     /// dispatch operation's declared arity or types. Checked upfront in
     /// [`super::PackageDeclarations::check`], before any node is typed, so
@@ -3924,8 +3924,8 @@ pub enum DispatchFunctionRole {
 }
 
 /// The typed detail of [`CheckCause::InvalidDispatchDeclaration`]: what
-/// exactly is malformed about a supplied [`super::DispatchTable`] or
-/// [`super::DispatchOperation`], with the actual field/index path
+/// exactly is malformed about a supplied [`filament_checked::model::dispatch::DispatchTable`] or
+/// [`filament_checked::model::dispatch::DispatchOperation`], with the actual field/index path
 /// (`native-diagnostics.md`'s `invalid_package`/`invalid-value` row) rather
 /// than a free-form summary.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

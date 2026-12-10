@@ -113,7 +113,7 @@ fn clause_fact_inventory_step_interval() {
     assert_eq!(public.formula, run.formula);
     assert_eq!(metered.formula, metered_run.formula);
     let Some(fsl_semantics::check::PackageFormulaNode::Unary {
-        interval: Some(fsl_semantics::check::CheckedInterval::Steps(interval)),
+        interval: Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)),
         ..
     }) = public.formula.first()
     else {
@@ -547,7 +547,7 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
         filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
     );
     let world = bare.world().expect("package type environment");
-    let clause = fsl_semantics::check::CheckedTemporalClause::of_package_run_form(
+    let (clause, _) = fsl_semantics::source::package_run_clause(
         bare.temporal_clause_run_form_for_use(&claim, &mut budget)
             .expect("admitted aggregate form"),
         world.types(),
@@ -581,7 +581,7 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
                 .to_owned()
         })
         .collect();
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = &clause;
     let mut meter = filament_exact::Meter::new(fsl_replay::AccountingLimits::default().0);
     let window = fsl_eval::temporal::TimestampedTrace::admit_progressed(
         &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&evaluator_clause),

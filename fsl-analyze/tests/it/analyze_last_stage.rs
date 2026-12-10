@@ -5,6 +5,7 @@
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::monitor::{MonitorOutcome, MonitorRefusal};
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -163,12 +164,12 @@ impl fsl_analyze::provider::ExternalProvider for Proving {
 }
 
 fn proving_provider() -> fsl_analyze::analyze::Engine {
-    use fsl_semantics::check::Capability;
+    use filament_checked::model::capability::Capability;
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(PROVIDER)),
         fsl_route::ProviderOrigin::Process,
         vec![(
-            Some(Capability::ValueValidity.to_wire()),
+            Some(capability_wire(Capability::ValueValidity)),
             Some(fsl_route::Mode::Unbounded.to_wire()),
         )],
         fsl_route::ManifestMembers {

@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 
+use filament_checked::model::hyper::HyperForm;
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
@@ -12,7 +13,6 @@ use fsl_eval::simulation::{
     ExpansionLimit, StateKey, StateKeyMap, StateKeySet, TransitionSystem, BOUND_POSITIONS,
 };
 use fsl_eval::value::ModelRelationEvaluation;
-use fsl_semantics::check::HyperForm;
 use ix_trace_rs::implements;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 

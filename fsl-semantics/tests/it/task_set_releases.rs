@@ -143,8 +143,8 @@ fn a_mode_switch_is_checked_in_source_order_and_requires_a_release_to_back_a_cla
         .task_sets()
         .claims()
         .iter()
-        .find(|claim| claim.task_set == "Ctl")
-        .and_then(|claim| claim.occurrence())
+        .find(|claim| claim.task_set() == "Ctl")
+        .and_then(fsl_semantics::check::schedule_claim_occurrence)
         .expect("a keyed schedulability claim");
     assert!(!unbacked.requirements()[&claim]
         .requirements()
@@ -163,10 +163,9 @@ fn only_a_task_set_with_a_checked_release_requires_a_task_product() {
         .task_sets()
         .claims()
         .iter()
-        .find(|claim| claim.task_set == "Ctl")
+        .find(|claim| claim.task_set() == "Ctl")
         .expect("a schedulability claim");
-    let release_occurrence = release_claim
-        .occurrence()
+    let release_occurrence = fsl_semantics::check::schedule_claim_occurrence(release_claim)
         .expect("a keyed schedulability claim");
     assert!(released.requirements()[&release_occurrence]
         .requirements()
@@ -177,12 +176,11 @@ fn only_a_task_set_with_a_checked_release_requires_a_task_product() {
         .task_sets()
         .claims()
         .iter()
-        .find(|claim| claim.task_set == "Ctl")
+        .find(|claim| claim.task_set() == "Ctl")
         .expect("a schedulability claim");
-    let unbacked_occurrence = unbacked_claim
-        .occurrence()
+    let unbacked_occurrence = fsl_semantics::check::schedule_claim_occurrence(unbacked_claim)
         .expect("a keyed schedulability claim");
-    assert_eq!(release_claim.node_id(), unbacked_claim.node_id());
+    assert_eq!(release_claim.node(), unbacked_claim.node());
     assert_eq!(release_occurrence, unbacked_occurrence);
     assert!(!unreleased.requirements()[&unbacked_occurrence]
         .requirements()
@@ -394,7 +392,11 @@ fn mode_switches_are_recorded_in_source_order_beside_the_releases() {
         (second.task_set(), second.operation().name()),
         ("Ctl", "attemptUpdate")
     );
-    assert!(first.span().start < second.span().start);
+    let facts = graph.task_set_facts();
+    assert!(
+        facts.mode_switch_span(0).expect("a span").start
+            < facts.mode_switch_span(1).expect("a span").start
+    );
     // A unit with no `mode` declaration records none.
     assert!(checked("").task_sets().mode_switches().is_empty());
 }

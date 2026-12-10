@@ -7,10 +7,10 @@ use filament_exact::{NodeKey, Origin, ReservationDenied};
 use filament_semantic_value::location::ExpressionLocation;
 
 use super::footprint::FootprintBudget;
-use super::FslCheckedGraph;
+use super::SourceCheckedGraph;
 use crate::source::BodyTerm;
 
-impl FslCheckedGraph {
+impl SourceCheckedGraph {
     /// Borrow this original checked protocol's lowered binder/point keys.
     /// All possible native text-index comparison work is admitted before the
     /// original lookup; neither the source owner nor its key table is copied.
@@ -105,19 +105,19 @@ impl FslCheckedGraph {
     #[implements("FR-226-AC-13")]
     pub fn authenticates_checked_body_with_work<E>(
         &self,
-        body: &super::ir::CheckedBody,
+        body: &filament_checked::CheckedBody,
         work: &mut impl FnMut(u64) -> Result<(), E>,
     ) -> Result<bool, E> {
         work(1)?;
         let identity = body.identity();
-        let owner = std::sync::Arc::as_ptr(identity) as usize;
+        let owner = identity.lookup_key();
         for _ in 0..self.checked_node_keys.len() {
             work(1)?;
         }
         let Some(retained) = self.checked_node_keys.get(&owner) else {
             return Ok(false);
         };
-        Ok(std::sync::Arc::ptr_eq(identity, &retained.owner))
+        Ok(identity.ptr_eq(&retained.owner))
     }
 
     /// Visit this original graph's recorded locations and the native occurrence

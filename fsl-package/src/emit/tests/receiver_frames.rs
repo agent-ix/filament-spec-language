@@ -6,6 +6,7 @@
 //! frame step over edited copies. The expected bodies are the vectors of
 //! TC-1043's "Expected Results", written here from the test case.
 
+use filament_checked::model::domain_package::OperationEffect;
 use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::Code;
@@ -1050,7 +1051,7 @@ fn both_scopes_of_one_field_refuse_conflicting_binding_in_either_order() {
 fn a_deletes_self_frame_grants_the_receiver_only_and_differs_from_deletes_type() {
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
-    use fsl_semantics::model::domain_package::{DomainPackageRecord, OperationEffect};
+    use fsl_semantics::model::domain_package::{DomainPackageRecord};
     use fsl_semantics::model::index::ModelIndex;
     use fsl_semantics::model::intake::{admit, read_domain_package};
     use fsl_semantics::model::normalize::ModelRefusalCause;

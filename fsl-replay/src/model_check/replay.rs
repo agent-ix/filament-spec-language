@@ -1690,7 +1690,7 @@ fn replay_model_trace_from_package_with_target<
                 terminals: input.input().terminal_keys(),
             });
         }
-        let (native_clause, clause) = input
+        let (native_clause, _facts) = input
             .temporal_clause_with_source(
                 envelope.occurrence_key(),
                 filament_semantic_value::checking::CheckingLimits::default().nodes(),
@@ -1707,7 +1707,7 @@ fn replay_model_trace_from_package_with_target<
                     },
                 })
             })?;
-        let occurrence = identity::admitted_clause_occurrence(&bare, &clause)
+        let occurrence = identity::admitted_clause_occurrence(&bare, &native_clause)
             .map_err(|_| fault("package-clause-identity"))?;
         let expected =
             OccurrenceKey::new(envelope.clause_node().clone(), occurrence.origin().clone());
@@ -1719,10 +1719,10 @@ fn replay_model_trace_from_package_with_target<
                 expected_key: Box::new(expected),
             }));
         }
-        admit_replay_fairness(&payload.fairness, clause.fairness())?;
+        admit_replay_fairness(&payload.fairness, native_clause.fairness())?;
         let letters = own_clause_letters(&system, &native_clause, envelope.occurrence_key())?;
         let formula = Some(FormulaReplay {
-            clause: &clause,
+            clause: &native_clause,
             letters: &letters,
             meter,
         });
@@ -1886,7 +1886,7 @@ fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexamp
                 .map_err(ReplayRefusal::Admission)?;
                 system.cancel_plan_with(cancel);
                 poll_cancel(cancel)?;
-                let evaluator_clause = clause.map(|clause| clause.evaluator_view());
+                let evaluator_clause = clause.map(|clause| clause);
                 let letters = clause
                     .map(|clause| own_clause_letters(&system, clause, envelope.occurrence_key()))
                     .transpose()?;
@@ -2081,7 +2081,7 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
             .temporal_clauses()
             .iter()
             .find(|node| {
-                node.identity() == *envelope.clause_node()
+                node.identity() == envelope.clause_node()
                     && node.claim() == envelope.occurrence_key().origin()
             })
             .or_else(|| {
@@ -2089,25 +2089,24 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
                     .graph()
                     .temporal_clauses()
                     .iter()
-                    .find(|node| node.identity() == *envelope.clause_node())
+                    .find(|node| node.identity() == envelope.clause_node())
             })
             .ok_or_else(|| {
                 refused(ModelTraceRefusal::UnknownTemporalClause {
                     clause_node: envelope.clause_node().clone(),
                 })
             })?;
-        let expected_key = OccurrenceKey::new(node.identity(), node.claim().clone());
-        if envelope.clause_node() != &node.identity() || envelope.occurrence_key() != &expected_key
-        {
+        let expected_key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
+        if envelope.clause_node() != node.identity() || envelope.occurrence_key() != &expected_key {
             return Err(refused(ModelTraceRefusal::ItemIdentity {
                 clause_node: envelope.clause_node().clone(),
                 occurrence_key: Box::new(envelope.occurrence_key().clone()),
-                expected_node: node.identity(),
+                expected_node: node.identity().clone(),
                 expected_key: Box::new(expected_key),
             }));
         }
         let clause = node.clause();
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let payload: &TemporalCounterexample = envelope.family_payload().borrow();
         admit_replay_fairness(&payload.fairness, clause.fairness())?;
         let system = ModelSystem::new_with_cancel(subject.simulation(), cancel)
@@ -2201,7 +2200,7 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
         let letters = clause
             .map(|clause| own_clause_letters(&system, clause, envelope.occurrence_key()))
             .transpose()?;
-        let clause = clause.map(|clause| clause.evaluator_view());
+        let clause = clause.map(|clause| clause);
         let formula = clause
             .as_ref()
             .zip(letters.as_ref())
@@ -2422,7 +2421,7 @@ fn replay_protocol_trace_with_target<
             };
             let loop_proof_target = match &payload.kind {
                 CounterexampleKind::LoopProof(proof) => Some(ProtocolLoopProofTarget {
-                    repeat: fsl_semantics::check::ProtocolNodeId(proof.repeat),
+                    repeat: filament_checked::model::protocol::ProtocolNodeId::new(proof.repeat),
                     kind: match proof.obligation {
                         crate::model_check::counterexample::LoopProofObligation::Invariant => {
                             ProtocolLoopProofKind::Invariant
@@ -2717,7 +2716,7 @@ fn replay_protocol_trace_from_package_with_target<
     let replay_occurrence = protocol_occurrence.unwrap_or_else(|| envelope.occurrence_key());
     let loop_proof_target = match &payload.kind {
         CounterexampleKind::LoopProof(proof) => Some(ProtocolLoopProofTarget {
-            repeat: fsl_semantics::check::ProtocolNodeId(proof.repeat),
+            repeat: filament_checked::model::protocol::ProtocolNodeId::new(proof.repeat),
             kind: match proof.obligation {
                 crate::model_check::counterexample::LoopProofObligation::Invariant => {
                     ProtocolLoopProofKind::Invariant
@@ -2748,7 +2747,7 @@ fn replay_protocol_trace_from_package_with_target<
                 .ok_or_else(|| fault("package-loop-proof-repeat-identity"))?;
             filament_exact::Origin::new(
                 filament_exact::Role::new("repeat"),
-                u64::try_from(repeat.id.0)
+                u64::try_from(repeat.id.index())
                     .map_err(|_| fault("package-loop-proof-repeat-ordinal"))?,
             )
         } else {
@@ -2784,7 +2783,7 @@ fn replay_protocol_trace_from_package_with_target<
                     },
                 })
             })?;
-        let occurrence = identity::admitted_clause_occurrence(&bare, &clause)
+        let occurrence = identity::admitted_clause_occurrence(&bare, &native_clause)
             .map_err(|_| fault("package-clause-identity"))?;
         let expected = OccurrenceKey::new(replay_node.clone(), occurrence.origin().clone());
         if expected != *replay_occurrence || occurrence.node() != replay_node {
@@ -2872,7 +2871,7 @@ struct ProtocolReplay<'r> {
     payload: &'r TemporalCounterexample<ProtocolTransition>,
     /// What the checker rebuilds the fairness set from: its own subject.
     inputs: FairnessInputs,
-    clause: Option<&'r fsl_semantics::check::CheckedTemporalClause>,
+    clause: Option<&'r filament_checked::model::temporal::CheckedTemporalClause>,
     claim: &'r OccurrenceKey,
     meter: ScalarLimits,
 }
@@ -2904,7 +2903,7 @@ impl ProtocolReplay<'_> {
         system: &ProtocolSystem<'_, M>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let payload = self.payload;
-        let evaluator_clause = self.clause.map(|clause| clause.evaluator_view());
+        let evaluator_clause = self.clause.map(|clause| clause);
         let clause = evaluator_clause.as_ref();
         let result_of = |settlement| ModelTraceReplayResult {
             settlement,
@@ -3039,7 +3038,7 @@ impl ProtocolReplay<'_> {
                         system
                             .loop_proof_violation(&position.state)
                             .is_some_and(|violation| {
-                                violation.repeat.0 == claimed.repeat
+                                violation.repeat.index() == claimed.repeat
                                     && loop_proof_failure(violation.failure.clone())
                                         == Some(claimed.failure)
                             });
@@ -3202,14 +3201,14 @@ fn names_task_product_item(package: &CheckedPackage, occurrence: &OccurrenceKey)
     let task_sets = package.graph().task_sets();
     task_sets.claims().iter().any(|claim| {
         matches!(
-            claim.claim,
-            fsl_semantics::check::ScheduleClaim::Schedulable(_)
-        ) && claim.occurrence().as_ref() == Some(occurrence)
+            claim.claim(),
+            filament_checked::model::task::ScheduleClaim::Schedulable(_)
+        ) && fsl_semantics::source::schedule_claim_occurrence(claim).as_ref() == Some(occurrence)
             && task_sets.task_set_of(claim).is_some_and(|set| {
                 task_sets
                     .releases()
                     .iter()
-                    .any(|r| r.task_set() == set.name)
+                    .any(|r| r.task_set() == set.name())
             })
     })
 }
@@ -3272,9 +3271,9 @@ fn resolve_item<'p, T: SubjectTransition>(
     package: &'p CheckedPackage,
     anchors: DerivedAnchors<'_>,
     check_fairness: impl FnOnce(
-        &fsl_semantics::check::CheckedTemporalClause,
+        &filament_checked::model::temporal::CheckedTemporalClause,
     ) -> Result<(), ReplayRefusal>,
-) -> Result<Option<&'p fsl_semantics::check::CheckedTemporalClause>, ReplayRefusal> {
+) -> Result<Option<&'p filament_checked::model::temporal::CheckedTemporalClause>, ReplayRefusal> {
     let (for_deadlock, for_race) = derived_items(payload);
     let for_lock = matches!(payload.kind, CounterexampleKind::TimeLock);
     if for_deadlock || for_race || for_lock {
@@ -3292,7 +3291,7 @@ fn resolve_item<'p, T: SubjectTransition>(
                 package
                     .graph()
                     .protocol_node_keys(name)
-                    .and_then(|keys| keys.clause.clone())
+                    .and_then(|keys| keys.clause().cloned())
                     .into_iter()
                     .collect::<Vec<_>>(),
                 "declaration",
@@ -3335,19 +3334,18 @@ fn resolve_item<'p, T: SubjectTransition>(
         let Some(clause_node) = package
             .graph()
             .protocol_node_keys(name)
-            .and_then(|keys| keys.clause.clone())
+            .and_then(|keys| keys.clause().cloned())
         else {
             return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
                 clause_node: item_node.clone(),
             }));
         };
-        let valid_repeat = package.graph().protocol(name).is_some_and(|protocol| {
-            protocol
-                .slots
-                .repeats
-                .iter()
-                .any(|repeat| repeat.node.0 == proof.repeat && repeat.loop_proof.is_some())
-        });
+        let valid_repeat =
+            package.graph().protocol(name).is_some_and(|protocol| {
+                protocol.slots().repeats().iter().any(|repeat| {
+                    repeat.node().index() == proof.repeat && repeat.loop_proof().is_some()
+                })
+            });
         if !valid_repeat {
             return Err(identity_mismatch(
                 clause_node.clone(),
@@ -3377,7 +3375,7 @@ fn resolve_item<'p, T: SubjectTransition>(
         .temporal_clauses()
         .iter()
         .find(|candidate| {
-            candidate.identity() == *item_node && candidate.claim() == item_occurrence.origin()
+            candidate.identity() == item_node && candidate.claim() == item_occurrence.origin()
         })
         // Structurally equal clauses share a node: the whole key names the
         // declaration, and a node whose occurrence is not declared still
@@ -3387,7 +3385,7 @@ fn resolve_item<'p, T: SubjectTransition>(
                 .graph()
                 .temporal_clauses()
                 .iter()
-                .find(|candidate| candidate.identity() == *item_node)
+                .find(|candidate| candidate.identity() == item_node)
         });
     let Some(found) = found else {
         return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
@@ -3439,21 +3437,21 @@ fn derived_items<T: SubjectTransition>(payload: &TemporalCounterexample<T>) -> (
 fn resolve_invariant<'p, P: FamilyPayload>(
     envelope: &WitnessEnvelope<P>,
     package: &'p CheckedPackage,
-) -> Result<Option<&'p fsl_semantics::check::CheckedStateClause>, ReplayRefusal> {
+) -> Result<Option<&'p filament_checked::model::state_clause::CheckedStateClause>, ReplayRefusal> {
     let Some(clause) = package
         .graph()
         .state_clauses()
         .iter()
-        .find(|clause| clause.is_invariant() && clause.identity() == *envelope.clause_node())
+        .find(|clause| clause.is_invariant() && clause.identity() == envelope.clause_node())
     else {
         return Ok(None);
     };
-    let expected = OccurrenceKey::new(clause.identity(), clause.claim().clone());
+    let expected = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     if expected != *envelope.occurrence_key() {
         return Err(refused(ModelTraceRefusal::ItemIdentity {
             clause_node: envelope.clause_node().clone(),
             occurrence_key: Box::new(envelope.occurrence_key().clone()),
-            expected_node: clause.identity(),
+            expected_node: clause.identity().clone(),
             expected_key: Box::new(expected),
         }));
     }
@@ -3599,7 +3597,7 @@ struct FormulaReplay<'a> {
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn own_clause_letters<'s, 'p>(
     system: &'s ModelSystem<'p>,
-    clause: &'s fsl_semantics::check::CheckedTemporalClause,
+    clause: &'s filament_checked::model::temporal::CheckedTemporalClause,
     claim: &'s OccurrenceKey,
 ) -> Result<ClauseLetters<'s, 'p>, ReplayRefusal> {
     let letters = match system.source_package() {
@@ -3608,7 +3606,7 @@ fn own_clause_letters<'s, 'p>(
                 .graph()
                 .temporal_clauses()
                 .iter()
-                .find(|node| node.identity() == *claim.node() && node.claim() == claim.origin())
+                .find(|node| node.identity() == claim.node() && node.claim() == claim.origin())
                 .ok_or_else(|| {
                     refused(ModelTraceRefusal::UnknownTemporalClause {
                         clause_node: claim.node().clone(),

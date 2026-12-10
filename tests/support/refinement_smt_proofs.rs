@@ -36,9 +36,11 @@ pub(crate) fn with_request<T>(
         package: world.package(),
         refinement: world
             .refinement()
+            .facts()
             .v2_emission()
             .expect("the refinement emits")
-            .identity,
+            .identity
+            .clone(),
         concrete: &concrete,
         abstract_: &abstract_,
     };
@@ -71,11 +73,14 @@ pub(crate) fn smt_request<'a>(
 /// The declaration position of the step row whose class is spelled
 /// `spelling`.
 pub(crate) fn row_of(world: &World, spelling: &str) -> u64 {
-    let position = world
-        .refinement()
-        .steps()
-        .iter()
-        .position(|row| row.spelling().ends_with(spelling))
+    let refinement = world.refinement();
+    let position = (0..refinement.steps().len())
+        .position(|index| {
+            refinement
+                .facts()
+                .step(index)
+                .is_some_and(|step| step.spelling().ends_with(spelling))
+        })
         .expect("the row exists");
     u64::try_from(position).expect("a small position")
 }

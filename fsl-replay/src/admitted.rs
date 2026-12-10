@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::type_node::{CheckedTypeNode, CompositeForm};
 use filament_exact::{
     EnumShape, Identifier, Integer, NodeKey, Rational, UnionMember, UnitId, ValueType, VariantId,
 };
@@ -25,7 +26,6 @@ use fsl_foundation::diagnostic::FaultEnvelope;
 use fsl_foundation::Code;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{CheckedTypeNode, CompositeForm};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::CheckedGraph;
@@ -991,6 +991,7 @@ fn composite_table(
                 node,
                 declaration,
                 form,
+                ..
             } => match form {
                 CompositeForm::Record => (node.clone(), declaration.clone(), AdmittedShape::Record),
                 CompositeForm::Tuple => (node.clone(), declaration.clone(), AdmittedShape::Tuple),

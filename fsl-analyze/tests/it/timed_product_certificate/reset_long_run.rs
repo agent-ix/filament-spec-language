@@ -1093,12 +1093,7 @@ fn assert_restricted_r_requires_general(world: &World, name: &str, fixture: &str
     )
     .expect("the reference has an honest restricted-R document");
     restricted.certificate.identity = claim_identity(
-        world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(name)
-            .expect("the original claim"),
+        crate::claims::claim_ref(world.package.graph(), name),
     )
     .expect("the original claim identity");
     for projection in [
@@ -1823,12 +1818,7 @@ fn mismatched_source_metadata_precedes_scoped_worker_evaluation() {
         if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits),
         "the real reward-admitting factory cannot fit in the metadata-only padding"
     );
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Upper")
-        .expect("claim");
+    let claim = crate::claims::claim_ref(world.package.graph(), "Upper");
     let item = claim_identity(claim).expect("identity");
     offered.certificate.identity = item.clone();
     offered.certificate.optimization = fsl_replay::LongRunOptimization::Minimum;

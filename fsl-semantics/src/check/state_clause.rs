@@ -18,12 +18,14 @@
 //! [`StateClauseForm`]: fsl_forms::StateClauseForm
 //! [`PackageDeclarations::check`]: super::PackageDeclarations::check
 
+use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
+use filament_checked::model::operation::ClauseOperation;
+use filament_checked::model::population::PopulationDomain;
 use filament_checked::node::{AuthoredBound, NodeKind};
-use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{EffectiveId, Identifier, NodeKey, Origin, ValueType};
+use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_forms::{ClauseKind, DeclarationSpans, Expression};
@@ -33,20 +35,23 @@ use fsl_foundation::selection::AuthoredProfileSelection;
 use super::check::{bind_parameters, Signatures, StateContext, Typer};
 use super::claims::{wire, RequirementRecord};
 use super::facts::{CheckedFacts, Definedness};
-use super::ir::{CheckedBody, CheckedNode, DispatchTable};
 use super::lowering::{AdmittedModel, LoweredClause};
-use super::observation::Observations;
+use super::observation::observations_of;
 use super::references::{body_objects, ModelReferences};
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
-use super::{Capability, Scope};
+use super::Scope;
 use crate::family::{
     classify_domains, classify_extent, CheckContext, CheckOutcome, ClaimExtent, ClassifyFailure,
     FamilyContract, Requirements,
 };
-use crate::model::clause_observation::Observation;
 use crate::model::domain_package::DomainPackageRecord;
-use crate::model::operation::OperationDeclaration;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::capability::Capability;
+use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::model::observation::Observation;
+use filament_checked::model::observation::Observations;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -63,116 +68,6 @@ pub(crate) fn observation_of(kind: StateClauseKind) -> Observation {
         StateClauseKind::Invariant | StateClauseKind::Constraint => Observation::Current,
         StateClauseKind::Precondition => Observation::Pre,
         StateClauseKind::Postcondition => Observation::Post,
-    }
-}
-
-/// The operation a `pre` or `post` clause names, resolved in its context
-/// type's effective view (FR-103).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ClauseOperation {
-    /// The object type that declares the operation: the context type, or
-    /// the ancestor the context type inherits it from.
-    pub declaring: EffectiveId,
-    /// The operation.
-    pub declaration: OperationDeclaration,
-}
-
-/// FR-115 (ADR-017 PF-3): a `Frame` selection's operation, resolved once
-/// against a checked package by
-/// [`FslCheckedGraph::resolve_operation`](super::FslCheckedGraph::resolve_operation):
-/// the object type's declaration key, which carries its domain package, and
-/// the operation's identifier, looked up under that key. Its fields are
-/// private, so no other path builds one:
-/// ```compile_fail,E0451
-/// # use fsl_semantics::check::OperationSelection;
-/// let forged = OperationSelection {
-///     object: todo!(),
-///     operation: todo!(),
-/// };
-/// ```
-/// Its public name remains usable outside the checker:
-/// ```no_run
-/// use fsl_semantics::check::OperationSelection;
-/// fn holds(selection: OperationSelection) -> OperationSelection { selection }
-/// ```
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OperationSelection {
-    pub(super) object: DeclarationKey,
-    pub(super) operation: Identifier,
-}
-
-impl OperationSelection {
-    /// The object type's declaration key.
-    pub fn object(&self) -> &DeclarationKey {
-        &self.object
-    }
-
-    /// The operation's identifier.
-    pub fn operation(&self) -> &Identifier {
-        &self.operation
-    }
-}
-
-/// FR-115: one operation that a state clause or a protocol attempt of the
-/// unit names, with the identities of its FR-105 `state`/`operation_anchor`
-/// and `state`/`frame` nodes and the frame's own `generated` occurrence
-/// (FR-104). There is one per (declaring object type, operation name),
-/// however many clauses and attempts name the operation; an operation that
-/// none names has none, since the package holds no frame node for it
-/// (FR-105).
-#[derive(Clone, Eq, PartialEq)]
-pub struct CheckedOperationFrame {
-    pub(crate) operation: ClauseOperation,
-    pub(crate) anchor: NodeKey,
-    pub(crate) frame: NodeKey,
-    pub(crate) frame_origin: Origin,
-}
-
-impl DebugWith for CheckedOperationFrame {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        let Self {
-            operation,
-            anchor,
-            frame,
-            frame_origin,
-        } = self;
-        f.debug_struct("CheckedOperationFrame")
-            .field("operation", &operation)
-            .field("anchor", &NodeKeyDebug(anchor, table))
-            .field("frame", &NodeKeyDebug(frame, table))
-            .field("frame_origin", &frame_origin)
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for CheckedOperationFrame {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        standalone(f, self)
-    }
-}
-
-impl CheckedOperationFrame {
-    /// The operation, resolved as FR-104 resolves a clause's operation.
-    pub fn operation(&self) -> &ClauseOperation {
-        &self.operation
-    }
-
-    /// The operation's `state`/`operation_anchor` node identity.
-    pub fn anchor(&self) -> NodeKey {
-        self.anchor.clone()
-    }
-
-    /// The operation's `state`/`frame` node identity.
-    pub fn frame(&self) -> NodeKey {
-        self.frame.clone()
-    }
-
-    /// The `Origin` of the frame node's own `generated` occurrence
-    /// (FR-104-AC-5): with the frame node's wire identity, the occurrence
-    /// key the frame's `operation-contract` requirement is recorded under
-    /// and a frame counterexample names (FR-116).
-    pub fn frame_origin(&self) -> &Origin {
-        &self.frame_origin
     }
 }
 
@@ -347,14 +242,14 @@ impl ClauseView<'_> {
             parameters.extend(self.binders.iter().cloned());
             return (parameters, false);
         };
-        let result = match (self.kind, operation.declaration.result()) {
+        let result = match (self.kind, operation.declaration().result()) {
             (StateClauseKind::Postcondition, Some(result)) => {
                 parameters.push(("result".to_owned(), result.clone()));
                 true
             }
             _ => false,
         };
-        parameters.extend(operation.declaration.parameters().iter().cloned());
+        parameters.extend(operation.declaration().parameters().iter().cloned());
         parameters.extend(self.binders.iter().cloned());
         (parameters, result)
     }
@@ -367,13 +262,13 @@ enum FunctionGraph<'a> {
         functions: &'a [&'a CheckedBody],
     },
     Imported {
-        graph: &'a super::FslCheckedGraph,
+        graph: &'a super::SourceCheckedGraph,
         package: &'a str,
     },
 }
 
 impl<'a> FunctionGraph<'a> {
-    fn imported(self, callee: &NodeKey) -> Option<&'a super::FslCheckedGraph> {
+    fn imported(self, callee: &NodeKey) -> Option<&'a super::SourceCheckedGraph> {
         match self {
             Self::Local { scope, .. } => scope.imported_graph(callee),
             Self::Imported { graph, .. } => graph.scope.imported_graph(callee),
@@ -388,7 +283,7 @@ enum FunctionTarget<'a> {
         index: usize,
     },
     Imported {
-        graph: &'a super::FslCheckedGraph,
+        graph: &'a super::SourceCheckedGraph,
         package: &'a str,
         index: usize,
     },
@@ -408,7 +303,7 @@ impl<'a> FunctionGraph<'a> {
 }
 
 fn enqueue_calls<'a>(
-    body: super::ir::CheckedNode<'a>,
+    body: filament_checked::CheckedNode<'a>,
     graph: FunctionGraph<'a>,
     pending: &mut Vec<(FunctionGraph<'a>, FunctionTarget<'a>)>,
 ) {
@@ -448,11 +343,11 @@ fn enqueue_calls<'a>(
 /// The worklist follows each reachable function once, across local and
 /// imported checked graphs, so forwarding a reference alone does not count.
 fn reads_object_through_calls(
-    root: super::ir::CheckedNode<'_>,
+    root: filament_checked::CheckedNode<'_>,
     scope: &Scope,
     functions: &[&CheckedBody],
 ) -> bool {
-    fn has_object_read(root: super::ir::CheckedNode<'_>) -> bool {
+    fn has_object_read(root: filament_checked::CheckedNode<'_>) -> bool {
         root.descendants().into_iter().any(|node| {
             matches!(
                 node.kind(),
@@ -495,7 +390,7 @@ fn reads_object_through_calls(
                 let Some(function) = graph.function_state(index) else {
                     return true;
                 };
-                ((Some(package), function.name.to_owned()), function.body)
+                ((Some(package), function.name().to_owned()), function.body())
             }
             _ => return true,
         };
@@ -518,7 +413,7 @@ pub(crate) fn check_type_invariant<'a>(
     declarations: &ClauseDeclarations<'a>,
     functions: &[&CheckedBody],
     cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-) -> Result<(super::type_invariant::CheckedTypeInvariant, u64), SemanticCheckRefusal> {
+) -> Result<(super::type_invariant::TypeInvariantDraft, u64), SemanticCheckRefusal> {
     let typed = check_clause(
         &invariant.view(),
         declarations,
@@ -537,7 +432,7 @@ pub(crate) fn check_type_invariant<'a>(
         }));
     }
     Ok((
-        super::type_invariant::CheckedTypeInvariant {
+        super::type_invariant::TypeInvariantDraft {
             clause: invariant.invariant.clause.clone(),
             owner: invariant.invariant.owner.clone(),
             applies_to: invariant.applies_to.clone(),
@@ -605,36 +500,6 @@ impl<'a> ClauseDeclarations<'a> {
             unit: self.unit,
             preconditions: self.preconditions,
         }
-    }
-}
-
-/// One population domain of a requested item (FR-104 "Requirements"): the
-/// population's own declared member object type (never the clause's
-/// context, which may be one of its proper subtypes, SR-736 FND-010) and
-/// its ordinal among its package's population declarations in ascending
-/// `DeclarationKey` order.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct PopulationDomain {
-    pub(crate) object: EffectiveId,
-    pub(crate) ordinal: usize,
-    /// The maximum of the unit's authored bound on this population
-    /// (FR-380), which makes it a `Population(Some(N))` domain; `None` is
-    /// the unbounded `Population(None)` domain.
-    pub(crate) maximum: Option<u64>,
-}
-
-impl PopulationDomain {
-    /// The population's own declared member object type: the type of an
-    /// object parameter bound to it, whose instances a model check lists
-    /// from the subject's universe (FR-125 Instancing).
-    pub fn object(&self) -> EffectiveId {
-        self.object.clone()
-    }
-
-    /// The authored maximum that makes this population domain bounded.
-    #[implements("FR-940-AC-54")]
-    pub fn maximum(&self) -> Option<u64> {
-        self.maximum
     }
 }
 
@@ -721,11 +586,7 @@ pub(crate) fn population_of(
         // The domain names the population's own covering member type, not
         // `object` (SR-736 FND-010): `Sub` and `ConfigVersion` clauses over
         // `config_history` key the same `PopulationDomain`.
-        [(ordinal, _, member, bound)] => Ok(Some(PopulationDomain {
-            object: member.clone(),
-            ordinal: *ordinal,
-            maximum: bound.map(|bound| bound.maximum),
-        })),
+        [(ordinal, _, member, bound)] => Ok(Some(filament_checked::construct::population_domain(member.clone(), *ordinal, bound.map(|bound| bound.maximum)))),
         many => {
             let mut keys: Vec<DeclarationKey> =
                 many.iter().map(|(_, key, _, _)| (*key).clone()).collect();
@@ -754,11 +615,7 @@ pub(crate) fn populations_overlapping(
         .map(|(ordinal, key, member, bound)| {
             (
                 key,
-                PopulationDomain {
-                    object: member,
-                    ordinal,
-                    maximum: bound.map(|bound| bound.maximum),
-                },
+                filament_checked::construct::population_domain(member, ordinal, bound.map(|bound| bound.maximum)),
             )
         })
         .collect();
@@ -801,7 +658,7 @@ pub(crate) fn walked_populations(
 /// The domain and authored bound of each population of `named` that the
 /// checked `root` names (FR-391 "Requirements").
 pub(crate) fn named_domains(
-    root: super::ir::CheckedNode<'_>,
+    root: filament_checked::CheckedNode<'_>,
     named: &super::check::NamedScope,
 ) -> Vec<(PopulationDomain, Option<AuthoredBound>)> {
     root.descendants()
@@ -1052,7 +909,7 @@ fn check_clause_typed(
         kind: form.kind,
         operation: form
             .operation
-            .map(|operation| operation.declaration.name().to_owned()),
+            .map(|operation| operation.declaration().name().to_owned()),
         authored_operation: form.authored_operation.map(str::to_owned),
         self_slot: 0,
         result_slot: has_result.then_some(1),
@@ -1061,7 +918,7 @@ fn check_clause_typed(
     // with the unit bounds of each, for its assignments `self.f = c`.
     let mut assigned = Vec::new();
     if let (StateClauseKind::Postcondition, Some(operation)) = (form.kind, form.operation) {
-        for key in operation.declaration.effect().written_fields() {
+        for key in operation.declaration().effect().written_fields() {
             let bounds = input.scope.field_bounds(&key.node);
             if bounds.is_empty() {
                 continue;
@@ -1099,12 +956,13 @@ fn check_clause_typed(
     let slots = typer.slots();
     let slot_names = typer.slot_names().to_vec();
     let formed_units = typer.into_formed_units();
-    let observations = Observations::of(body.root(), form.observation(), parameters.len());
+    let observations = observations_of(body.root(), form.observation(), parameters.len());
     let facts = Definedness::new(
         parameters.len(),
         input.dispatch_tables,
         &input.scope.dispatch_operations,
     )
+    .with_source_facts(&input.scope.facts)
     .with_observations(&observations)
     .with_preconditions(input.preconditions, usize::from(has_result))
     .check_and_retain(body.root())?;
@@ -1137,7 +995,7 @@ fn check_clause_typed(
             )?;
             if walked
                 .clone()
-                .is_some_and(|domain| domain.maximum.is_some())
+                .is_some_and(|domain| domain.maximum().is_some())
             {
                 let bound = walked_bound(input.models, object, input.scope.types());
                 linked.extend(bound.map(|bound| (node.id(), bound)));
@@ -1157,8 +1015,7 @@ fn check_clause_typed(
             named_bounds.extend(bound);
         }
     }
-    let mut body = body;
-    body.link_populations(linked);
+    let body = input.scope.facts.link_populations(&body, linked);
     let mut claims = vec![ClauseClaim {
         subject: ClaimSubject::Clause,
         populations: clause_populations.into_iter().collect(),
@@ -1172,15 +1029,15 @@ fn check_clause_typed(
     let mut bounds: Vec<AuthoredBound> = claims
         .iter()
         .flat_map(|claim| &claim.populations)
-        .filter(|domain| domain.maximum.is_some() && !named_only.contains(*domain))
-        .filter_map(|domain| walked_bound(input.models, domain.object.clone(), input.scope.types()))
+        .filter(|domain| domain.maximum().is_some() && !named_only.contains(*domain))
+        .filter_map(|domain| walked_bound(input.models, domain.object().clone(), input.scope.types()))
         .chain(named_bounds)
         .collect();
     bounds.sort_by(|left, right| left.label.cmp(&right.label));
     bounds.dedup();
     let population_types = claims
         .iter()
-        .flat_map(|claim| claim.populations.iter().map(|domain| domain.object.clone()))
+        .flat_map(|claim| claim.populations.iter().map(|domain| domain.object().clone()))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -1201,203 +1058,34 @@ fn check_clause_typed(
     })
 }
 
-/// One invariant, constraint, precondition or postcondition S3 checked
-/// (FR-104 "Outputs"): its kind, context,
-/// operation, checked Boolean body with each model read's observation, its
-/// node identity and its `claim` occurrence.
-pub struct CheckedStateClause {
-    pub(crate) name: String,
-    pub(crate) kind: StateClauseKind,
-    pub(crate) context: EffectiveId,
-    pub(crate) operation: Option<ClauseOperation>,
-    pub(crate) parameters: Vec<(String, ValueType)>,
-    pub(crate) body: CheckedBody,
-    pub(crate) slots: usize,
-    pub(crate) observations: Observations,
-    pub(crate) identity: NodeKey,
-    pub(crate) claim: Origin,
-    pub(crate) spans: DeclarationSpans,
-    pub(crate) has_result: bool,
-    pub(crate) bounds: Vec<AuthoredBound>,
-    pub(crate) presence_only_postcondition: bool,
-}
-
-impl DebugWith for CheckedStateClause {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        let Self {
-            name,
-            kind,
-            context,
-            operation,
-            parameters,
-            body,
-            slots,
-            observations,
-            identity,
-            claim,
-            spans,
-            has_result,
-            bounds,
-            presence_only_postcondition: _,
-        } = self;
-        f.debug_struct("CheckedStateClause")
-            .field("name", &name)
-            .field("kind", &kind)
-            .field("context", &context)
-            .field("operation", &operation)
-            .field("parameters", &parameters)
-            .field("body", &body)
-            .field("slots", &slots)
-            .field("observations", &observations)
-            .field("identity", &NodeKeyDebug(identity, table))
-            .field("claim", &claim)
-            .field("spans", &spans)
-            .field("has_result", &has_result)
-            .field("bounds", &bounds)
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for CheckedStateClause {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        standalone(f, self)
-    }
-}
-
-impl CheckedStateClause {
-    /// The authored bound of each bounded population the clause ranges over
-    /// (FR-380), ascending by label.
-    pub fn population_bounds(&self) -> &[AuthoredBound] {
-        &self.bounds
-    }
-
-    /// The declared name.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// Invariant, precondition or postcondition.
-    pub fn kind(&self) -> StateClauseKind {
-        self.kind
-    }
-
-    /// Whether the clause is an invariant, the kind a refinement's per-step
-    /// records take as hypotheses (FR-146).
-    pub fn is_invariant(&self) -> bool {
-        self.kind == StateClauseKind::Invariant
-    }
-
-    /// The observation the clause's own reads take (FR-104, FR-107):
-    /// `current` for an invariant, `pre` for a precondition, `post` for a
-    /// postcondition.
-    pub fn observation(&self) -> Observation {
-        observation_of(self.kind)
-    }
-
-    /// The context object type `M::T`, by its effective identity.
-    pub fn context(&self) -> EffectiveId {
-        self.context.clone()
-    }
-
-    /// The operation a `pre` or `post` clause names.
-    pub fn operation(&self) -> Option<&ClauseOperation> {
-        self.operation.as_ref()
-    }
-
-    /// `self`, then `result` when bound, then the operation's parameters,
-    /// each with its type, in slot order.
-    pub fn parameters(&self) -> &[(String, ValueType)] {
-        &self.parameters
-    }
-
-    /// Whether slot 1 is `result` (a postcondition of an operation with a
-    /// declared result; never true for an invariant or a precondition, or
-    /// a postcondition of an operation with none). FR-104 "Behavior": the
-    /// evaluator (S6a) reads this typed field to decide whether to bind
-    /// `result`, instead of comparing a parameter's name.
-    pub fn binds_result(&self) -> bool {
-        self.has_result
-    }
-
-    /// The checked Boolean body.
-    pub fn body(&self) -> CheckedNode<'_> {
-        self.body.root()
-    }
-
-    /// The evaluation slot count.
-    pub fn slots(&self) -> usize {
-        self.slots
-    }
-
-    /// Every model read of the body and the observation it reads at, by
-    /// the read's location.
-    pub fn reads(&self) -> impl Iterator<Item = (&Location, Observation)> {
-        self.observations.iter()
-    }
-
-    /// Whether this declaration has a package clause node. A presence-only
-    /// postcondition remains its original presence-read expression (CW-05).
-    /// The result is retained from the original timed conjunct classifier.
-    #[implements("FSpec-FR-322-AC-267")]
-    pub fn has_package_clause_node(&self) -> bool {
-        !self.presence_only_postcondition
-    }
-
-    /// Borrow the original admitted read table for native frame evaluation.
-    /// This projects no clause body and creates no observation map.
-    #[implements("FR-226-AC-13")]
-    pub fn read_observations(&self) -> &BTreeMap<Location, Observation> {
-        self.observations.as_map()
-    }
-
-    /// The clause's node identity: its `state_clause` node's key. Two
-    /// clauses of equal kind, anchor and body share it (FR-104-AC-6).
-    pub fn identity(&self) -> NodeKey {
-        self.identity.clone()
-    }
-
-    /// The clause's node identity, by reference.
-    pub fn node(&self) -> &NodeKey {
-        &self.identity
-    }
-
-    /// The clause's `claim` occurrence of its node (ADR-013 O-07).
-    pub fn claim(&self) -> &Origin {
-        &self.claim
-    }
-
-    /// The span of the whole declaration, from its first keyword to its
-    /// closing byte (FSpec FR-322 "Clause declaration regions").
-    pub fn declaration_span(&self) -> fsl_foundation::Span {
-        self.spans.declaration
-    }
-
-    /// FR-391 "Evaluation": each domain-package population the body names,
-    /// by its declaration identity, with the observation it is read at, in
-    /// body order and once each. FR-106 requires each complete in the
-    /// snapshot of its observation.
-    pub fn named_reads(&self) -> Vec<(String, Observation)> {
-        let mut reads: Vec<(String, Observation)> = Vec::new();
-        for node in self.body.root().descendants() {
-            let (NodeKind::AllInstances { population } | NodeKind::Lookup { population, .. }) =
-                node.kind()
-            else {
-                continue;
-            };
-            let NodeKind::NamedPopulation { population, .. } = node.at(*population).kind() else {
-                continue;
-            };
-            let observation = self
-                .observations
-                .of_read(node.location())
-                .unwrap_or_else(|| self.observation());
-            let read = (population.node.clone(), observation);
-            if !reads.contains(&read) {
-                reads.push(read);
-            }
+/// FR-391 "Evaluation": each domain-package population the body of `clause`
+/// names, by its declaration identity, with the observation it is read at, in
+/// body order and once each. FR-106 requires each complete in the snapshot of
+/// its observation.
+pub fn state_clause_named_reads(
+    clause: &filament_checked::model::state_clause::CheckedStateClause,
+) -> Vec<(String, Observation)> {
+    let mut reads: Vec<(String, Observation)> = Vec::new();
+    for node in clause.body().root().descendants() {
+        let (NodeKind::AllInstances { population } | NodeKind::Lookup { population, .. }) =
+            node.kind()
+        else {
+            continue;
+        };
+        let NodeKind::NamedPopulation { population, .. } = node.at(*population).kind() else {
+            continue;
+        };
+        let observation = clause
+            .read_observations()
+            .get(node.location())
+            .copied()
+            .unwrap_or_else(|| clause.observation());
+        let read = (population.node.clone(), observation);
+        if !reads.contains(&read) {
+            reads.push(read);
         }
-        reads
     }
+    reads
 }
 
 /// The `operation-contract` requirement record of one claim (FR-104
@@ -1459,7 +1147,7 @@ pub(crate) fn record(
     for (domain, object) in populations {
         // An authored bound makes the population a `Population(Some(N))`
         // domain, which is not an unbounded domain (FR-380, ADR-014 §4).
-        if domain.maximum.is_some() {
+        if domain.maximum().is_some() {
             continue;
         }
         domains.insert(
@@ -1482,20 +1170,20 @@ pub(crate) fn record(
 /// references it (ADR-017 AR-4).
 pub(crate) fn operation_reference(operation: &ClauseOperation) -> (EffectiveId, String) {
     (
-        operation.declaring.clone(),
-        operation.declaration.name().to_owned(),
+        operation.declaring().clone(),
+        operation.declaration().name().to_owned(),
     )
 }
 
 /// `domain`'s ADR-012 §15.7 key, `object` being its member type's
 /// `model`/`object_type` node: the one place a population's key is built,
-/// for a requirement record and for `FslCheckedGraph::population_domain`
+/// for a requirement record and for `SourceCheckedGraph::population_domain`
 /// alike.
 pub(crate) fn population_key(
     domain: &PopulationDomain,
     object: NodeKey,
 ) -> Result<DomainKey, filament_semantic_value::catalog::InternalFault> {
-    let ordinal = u32::try_from(domain.ordinal).map_err(|_| {
+    let ordinal = u32::try_from(domain.ordinal()).map_err(|_| {
         filament_semantic_value::catalog::InternalFault::new(
             "check.requirements",
             "population-ordinal-past-u32",
@@ -1546,17 +1234,17 @@ pub(crate) fn frame_record(
     position_limit: u64,
     location: &Location,
 ) -> Result<RequirementRecord, SemanticCheckRefusal> {
-    let receiver = ValueType::Reference(operation.declaring.clone());
+    let receiver = ValueType::Reference(operation.declaring().clone());
     let mut roots: Vec<(NodeKey, &ValueType)> = vec![(frame.clone(), &receiver)];
     roots.extend(
         operation
-            .declaration
+            .declaration()
             .result()
             .map(|result| (frame.clone(), result)),
     );
     roots.extend(
         operation
-            .declaration
+            .declaration()
             .parameters()
             .iter()
             .map(|(_, value_type)| (frame.clone(), value_type)),
@@ -1624,7 +1312,7 @@ pub(crate) fn clause_records(
         let populations: Vec<(PopulationDomain, NodeKey)> = entry
             .populations
             .iter()
-            .map(|domain| object_of(domain.object.clone()).map(|object| (domain.clone(), object)))
+            .map(|domain| object_of(domain.object().clone()).map(|object| (domain.clone(), object)))
             .collect::<Option<_>>()
             .ok_or_else(unkeyable)?;
         match entry.subject {
@@ -1696,7 +1384,7 @@ mod tests {
 
     use super::*;
     use crate::check::identity::ModelCorrespondence;
-    use crate::model::domain_package::OperationEffect;
+    use filament_checked::model::domain_package::OperationEffect;
 
     fn node_key(fill: u8) -> NodeKey {
         filament_exact::NodeKey::new(
@@ -1745,24 +1433,24 @@ mod tests {
             deletes: Vec::new(),
             ..Default::default()
         };
-        let operation = ClauseOperation {
-            declaring: filament_exact::EffectiveId::new(
+        let operation = filament_checked::construct::clause_operation(
+            filament_exact::EffectiveId::new(
                 None,
                 filament_exact::OriginalDeclarationKey::new("fixture", "o9"),
             ),
-            declaration: OperationDeclaration::new("ship", Vec::new(), None, effect),
-        };
-        let frame = CheckedOperationFrame {
+            filament_checked::construct::operation_declaration("ship", Vec::new(), None, effect),
+        );
+        let frame = filament_checked::construct::checked_operation_frame(
             operation,
-            anchor: node_key(1),
-            frame: node_key(2),
-            frame_origin: Origin::new(Role::new("state"), 0),
-        };
+            node_key(1),
+            node_key(2),
+            Origin::new(Role::new("state"), 0),
+        );
 
         // Step 2: the frame's declared subjects are read straight off the
         // operation's own effect, unchanged from the domain package --
         // never re-derived from `anchor`/`frame` or any node search.
-        let declared = frame.operation().declaration.effect();
+        let declared = frame.operation().declaration().effect();
         assert_eq!(declared.modifies, vec![modifies_decl.clone()]);
         assert_eq!(declared.creates, vec![creates_decl.clone()]);
         assert!(declared.deletes.is_empty());

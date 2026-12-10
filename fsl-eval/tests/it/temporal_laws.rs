@@ -269,6 +269,7 @@ mod operator_laws {
     //! the full outcome (pending and undefined included) at every represented position.
     //! The laws run under event-position, timestamped finite-window, and infinite-trace
     //! profiles, including closed traces, finite prefixes and lassos where admitted.
+    use filament_checked::model::temporal::FormulaNode;
     use filament_checked::model::temporal::FormulaNodeId;
     use filament_exact::Meter;
     use fsl_eval::temporal::{
@@ -279,7 +280,7 @@ mod operator_laws {
         WindowVerdict,
     };
     use fsl_proptest_policy as prop;
-    use fsl_semantics::check::{FormulaNode, SCALAR_LIMITS_UNLIMITED};
+    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
     use ix_trace_rs::trace;
     use proptest::prelude::*;
 
@@ -538,15 +539,20 @@ mod operator_laws {
             _meter: &mut Meter,
         ) -> Result<AtomReading, LetterStop> {
             self.atom_reads += 1;
-            let Some(FormulaNode::Holds { span }) = self
+            let Some(FormulaNode::Holds) = self
                 .fixture
                 .source_clause
                 .formula()
                 .nodes()
                 .get(atom.index())
-            else {
-                panic!("the letter reads only holds atoms");
-            };
+        else {
+            panic!("the letter reads only holds atoms");
+        };
+        let span = self
+            .fixture
+            .facts
+            .atom_span(atom.index())
+            .expect("a holds atom has its source span");
             let text = &self.fixture.text[span.start..span.end];
             let bit = if text.ends_with("= 1)") {
                 0

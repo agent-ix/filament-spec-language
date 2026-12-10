@@ -30,12 +30,17 @@
 //! permutation maps it to. A counterexample is lifted back to concrete
 //! states through the permutations, as FR-161 lifts EN-1's.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::task::ClockOp as EvaluatorClockOp;
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::TimedPropertyForm;
 use filament_exact::{Cancel, Integer, Meter, Rational};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
@@ -54,9 +59,7 @@ use fsl_replay::{
     InstanceVerdict, Lasso, NonZeno, ReductionCause, SymmetryRefusal, TemporalCounterexample,
     TimedPoint, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{
-    CheckedTemporalClause, ClockOp, FormulaNodeId, TemporalProfile, TimedPropertyForm,
-};
+
 use fsl_semantics::family::ClassifyFailure;
 use num_bigint::BigInt;
 
@@ -303,7 +306,7 @@ pub(super) struct SymbolicEdge {
 /// How a new node is reached: an edge from a stored node, with its step
 /// and piece.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Arrival {
+pub(super) struct ZoneArrival {
     pub(super) from: usize,
     pub(super) step: Option<(usize, usize)>,
     pub(super) piece: Option<usize>,
@@ -942,7 +945,7 @@ fn reads_unreduced_graph<S>(
         ZoneCheckItem::TimeLockFreedom => true,
         ZoneCheckItem::DeadlockFreedom => false,
         ZoneCheckItem::Clause { clause, .. } => {
-            let evaluator_clause = clause.evaluator_view();
+            let evaluator_clause = clause;
             if !clause.fairness().is_empty() {
                 states_non_zeno(clause)
             } else if fsl_eval::automaton::invariant_atom(&evaluator_clause).is_some() {
@@ -996,7 +999,7 @@ fn judge_plan<'r, S>(
     let max_automaton_states = budget.bound(Setting::ZoneCheckMaxAutomatonStates);
     let judged = match request.item {
         ZoneCheckItem::Clause { clause, letters } => {
-            let evaluator_clause = clause.evaluator_view();
+            let evaluator_clause = clause;
             // The search reads no fairness: a clause declaring one is
             // decided on the liveness product, whatever its form.
             let fair = !clause.fairness().is_empty();
@@ -1765,7 +1768,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         q: usize,
         zone: Dbm,
         initial: Option<usize>,
-        arrival: Option<Arrival>,
+        arrival: Option<ZoneArrival>,
     ) -> Result<Option<usize>, Halt> {
         Ok(match self.insert_at(state, q, zone, initial, arrival)? {
             Inserted::New(node) => Some(node),
@@ -1783,7 +1786,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         q: usize,
         zone: Dbm,
         initial: Option<usize>,
-        arrival: Option<Arrival>,
+        arrival: Option<ZoneArrival>,
     ) -> Result<Inserted, Halt> {
         let (state, mut zone, permutation) = self.canonical(state, zone)?;
         // A place that is not live at the state (an absent or dropped
@@ -2124,7 +2127,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 if let Some(h) = horizon {
                     successor.zone.free(h)?;
                 }
-                let arrival = Arrival {
+                let arrival = ZoneArrival {
                     from: node,
                     step: Some((successor.step, successor.part)),
                     piece: None,
@@ -2173,7 +2176,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 if at.is_empty() {
                     continue;
                 }
-                let arrival = Arrival {
+                let arrival = ZoneArrival {
                     from: node,
                     step: Some((successor.step, successor.part)),
                     piece: period.is_none().then_some(piece),
@@ -2207,7 +2210,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 };
                 let read = self.window_step(q, &state, stamp, true)?;
                 self.settle(&state, &mut at)?;
-                let arrival = Arrival {
+                let arrival = ZoneArrival {
                     from: node,
                     step: None,
                     piece: period.is_none().then_some(piece),
@@ -3236,7 +3239,7 @@ fn scaled_bounds(
     // Every guard part, and every part of a quantifier family below one
     // (FR-230 "Quantified reads"): a family's template constrains each slot
     // place of its clock.
-    let mut parts: Vec<&fsl_semantics::check::ConvexPart> = model
+    let mut parts: Vec<&filament_checked::model::timed::CheckedClockGuardPart> = model
         .guards()
         .iter()
         .flat_map(|guard| guard.parts())
@@ -3348,7 +3351,7 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ZoneCheckRefusal {
 /// instances that nests no interval operator under another; `None` for any
 /// other clause, which the liveness product reads.
 fn flat_window(
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     instances: usize,
     period: Option<Rational>,
     max_states: u64,
@@ -3359,7 +3362,7 @@ fn flat_window(
     ) {
         return Ok(None);
     }
-    let formula = clause.formula().evaluator_view();
+    let formula = clause.formula();
     match WindowClaim::new(&formula, instances, period, max_states) {
         Ok(claim) => Ok(Some(claim)),
         Err(WindowRefusal::NestedWindow) => Ok(None),

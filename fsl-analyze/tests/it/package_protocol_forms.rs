@@ -101,11 +101,15 @@ pub(crate) fn with_routes<'c>(
     let clocks = graph
         .protocols()
         .iter()
-        .flat_map(|protocol| &protocol.obligations.compensations)
-        .map(|template| {
+        .zip(graph.protocol_facts())
+        .flat_map(|(protocol, facts)| {
+            (0..protocol.obligations().compensations().len())
+                .map(move |index| facts.compensation_span(index))
+        })
+        .map(|span| {
             fsl_package::TemporalClockSelection::new(
                 graph.source().clone(),
-                template.span,
+                span.expect("the checker keeps the span of each template"),
                 fsl_package::ClockConfiguration::Timed { unit: "s".into() },
             )
         })
@@ -417,24 +421,24 @@ fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_
         let protocol = checked.graph().protocol("Pay").expect("Pay");
         let repeats = ["First", "Second"].map(|name| {
             protocol
-                .controls
-                .controls
+                .controls()
+                .controls()
                 .iter()
-                .find(|control| control.name == name)
+                .find(|control| control.name() == name)
                 .expect("authored repeat")
         });
-        assert!(repeats[0].node.0 < repeats[1].node.0);
-        first_ordinals.push(repeats[0].node.0);
+        assert!(repeats[0].node().index() < repeats[1].node().index());
+        first_ordinals.push(repeats[0].node().index());
         let expected = repeats
             .iter()
             .flat_map(|repeat| {
                 [
                     (
-                        u64::try_from(repeat.node.0).expect("ordinal"),
+                        u64::try_from(repeat.node().index()).expect("ordinal"),
                         "loop-invariant",
                     ),
                     (
-                        u64::try_from(repeat.node.0).expect("ordinal"),
+                        u64::try_from(repeat.node().index()).expect("ordinal"),
                         "loop-termination",
                     ),
                 ]
@@ -460,7 +464,7 @@ fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_
                     .flat_map(|repeat| {
                         ["loop-invariant", "loop-termination"].map(|kind| {
                             json!({
-                                "claim": format!("Pay::{}", repeat.path.join("::")),
+                                "claim": format!("Pay::{}", repeat.path().join("::")),
                                 "kind": "temporal-satisfaction",
                                 "temporal": {"item_kind": kind}
                             })
@@ -964,12 +968,12 @@ fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus
         .graph()
         .protocol("R")
         .expect("R")
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .find(|control| control.name == "Retry")
+        .find(|control| control.name() == "Retry")
         .expect("Retry")
-        .node;
+        .node();
     with_case_routes(&case, "R", |source, package, _| {
         for item in [
             ModelCheckItem::DeadlockFreedom,

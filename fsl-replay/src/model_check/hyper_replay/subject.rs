@@ -3,10 +3,11 @@
 
 use std::borrow::Cow;
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use filament_exact::{Cancel, ScalarLimits, ValueType};
 use fsl_eval::hyper::ParameterBinding;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_semantics::check::CheckedHyperClause;
+use fsl_semantics::source::HyperClauseFacts;
 use ix_trace_rs::implements;
 
 use crate::certificate::subject::{CheckedProductSubject, SubjectPackage};
@@ -61,7 +62,7 @@ pub(super) fn with_replay<T>(
 #[implements("FR-1051-AC-4")]
 pub(crate) fn hyper_clause<'a>(
     request: &CheckedProductSubject<'a>,
-) -> Result<Cow<'a, CheckedHyperClause>, ReplayRefusal> {
+) -> Result<(Cow<'a, CheckedHyperClause>, Cow<'a, HyperClauseFacts>), ReplayRefusal> {
     let first = request
         .subjects
         .first()
@@ -75,17 +76,19 @@ pub(crate) fn hyper_clause<'a>(
             "hyper subject belongs to another checked owner",
         ));
     }
-    let clause = match first.package {
-        SubjectPackage::Source { package, .. } => Cow::Borrowed(
-            package
-                .graph()
+    let (clause, facts) = match first.package {
+        SubjectPackage::Source { package, .. } => {
+            let graph = package.graph();
+            let (clause, facts) = graph
                 .hyper_clauses()
                 .iter()
-                .find(|clause| clause.assembled_occurrence() == Some(&request.claim))
-                .ok_or_else(|| shape_error("claim does not select a checked hyper clause"))?,
-        ),
-        SubjectPackage::Package(owner) => Cow::Owned(
-            owner
+                .zip(graph.hyper_clause_facts())
+                .find(|(clause, _)| clause.occurrence() == Some(&request.claim))
+                .ok_or_else(|| shape_error("claim does not select a checked hyper clause"))?;
+            (Cow::Borrowed(clause), Cow::Borrowed(facts))
+        }
+        SubjectPackage::Package(owner) => {
+            let (clause, facts, _) = owner
                 .hyper_clause_with_source(&request.claim, request.position_limit)
                 .map_err(|failure| match failure.pending_fact() {
                     Some((fact, node)) => {
@@ -96,16 +99,16 @@ pub(crate) fn hyper_clause<'a>(
                         })
                     }
                     None => shape_error("claim does not select an admitted hyper clause"),
-                })?
-                .0,
-        ),
+                })?;
+            (Cow::Owned(clause), Cow::Owned(facts))
+        }
     };
-    if request.subjects.len() != clause.aliases().len() {
+    if request.subjects.len() != clause.identity().aliases().len() {
         return Err(shape_error(
             "hyper subject count differs from its checked aliases",
         ));
     }
-    Ok(clause)
+    Ok((clause, facts))
 }
 
 /// Reconstruct the authored clause and its alias systems before instance admission.
@@ -114,15 +117,15 @@ pub(crate) fn with_subjects<T>(
     request: &CheckedProductSubject<'_>,
     read: impl FnOnce(&CheckedHyperClause, &[ModelSystem<'_>]) -> Result<T, ReplayRefusal>,
 ) -> Result<T, ReplayRefusal> {
-    let clause = hyper_clause(request)?;
-    let evaluator_clause = clause.evaluator_view();
+    let (clause, facts) = hyper_clause(request)?;
+    let evaluator_clause = &*clause;
     let owned = request
         .subjects
         .iter()
-        .zip(clause.aliases())
+        .zip(clause.identity().aliases())
         .map(|(subject, alias)| {
             let simulation = subject.simulation();
-            let system = match clause.package_subject_models() {
+            let system = match facts.package_subject_models() {
                 Some(models) => ModelSystem::for_hyper_alias_with_package_models(
                     simulation,
                     &evaluator_clause,
@@ -146,9 +149,10 @@ fn read_instance<T>(
     read: impl FnOnce(&HyperReplay<'_, '_>) -> Result<T, ReplayRefusal>,
 ) -> Result<T, ReplayRefusal> {
     let named = &request.instance;
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let slot = |alias: &str| {
         clause
+            .identity()
             .aliases()
             .iter()
             .position(|known| known.as_str() == alias)
@@ -157,7 +161,7 @@ fn read_instance<T>(
     let systems = clause
         .quantifiers()
         .iter()
-        .map(|quantifier| Ok(&owned[slot(quantifier.alias.as_str())?]))
+        .map(|quantifier| Ok(&owned[slot(quantifier.model_alias())?]))
         .collect::<Result<Vec<_>, ReplayRefusal>>()?;
     if named.len() != clause.parameters().len() {
         return Err(shape_error(
@@ -169,9 +173,9 @@ fn read_instance<T>(
         .iter()
         .map(|parameter| {
             Ok((
-                &parameter.name,
-                &parameter.object,
-                &owned[slot(parameter.alias.as_str())?],
+                parameter.name(),
+                parameter.object(),
+                &owned[slot(parameter.alias())?],
             ))
         })
         .collect::<Result<Vec<_>, ReplayRefusal>>()?;
@@ -281,7 +285,17 @@ pub(crate) fn relation_descriptor(
                 .iter()
                 .find(|relation| relation.occurrence() == Some(&request.claim))
                 .ok_or_else(|| shape_error("claim does not select a checked relation"))?;
-            ModelRelationDescriptor::of_source(package, selected).map_err(ReplayRefusal::Fault)?
+            {
+                let facts = package
+                    .graph()
+                    .step_relations()
+                    .iter()
+                    .position(|relation| std::ptr::eq(relation, selected))
+                    .and_then(|index| package.graph().step_relation_facts().get(index))
+                    .ok_or_else(|| shape_error("claim does not select a checked relation"))?;
+                ModelRelationDescriptor::of_source(package, selected, facts)
+                    .map_err(ReplayRefusal::Fault)?
+            }
         }
         SubjectPackage::Package(owner) => {
             let package = owner.package();

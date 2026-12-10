@@ -34,11 +34,8 @@ use fsl_forms::{
 };
 use fsl_foundation::Span;
 
-use super::ir::CheckedBody;
 use super::lowering::{protocol_location, ProtocolSite};
-use super::protocol_obligation::{
-    model_state_reads, span_of, type_body, wraps, CheckedBinder, Goal,
-};
+use super::protocol_obligation::{model_state_reads, span_of, type_body, wraps, Goal};
 use super::refusal::{
     AliasKind, ChannelEnd, CheckCause, JoinFault, ProtocolAnchorCause, SemanticCheckRefusal,
 };
@@ -46,49 +43,11 @@ use super::state_clause::ClauseDeclarations;
 use super::type_form::resolve_form;
 use super::Scope;
 use crate::family::CheckContext;
-
-/// A checked channel's ordering premise (FR-218 "Channels").
-#[derive(Clone, Debug, PartialEq)]
-pub enum CheckedOrdering {
-    /// `ordering unordered`: no binder and no key.
-    Unordered,
-    /// `ordering fifo by (binder: T) { key }`.
-    Fifo {
-        /// The message binder, of the channel's `carries` type.
-        binder: Box<CheckedBinder>,
-        /// The checked key, whose type admits `=`.
-        key: Box<CheckedBody>,
-    },
-}
-
-/// One channel FR-218 has checked: its roles, its payload type and its four
-/// premises, each exactly as written (FR-218 "Channels"). The capacity of a
-/// `symbolic(name)` channel keeps the name unresolved.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CheckedChannel {
-    /// The declared channel name.
-    pub name: String,
-    /// The declared `from` role.
-    pub from: String,
-    /// The declared `to` role.
-    pub to: String,
-    /// The systems connection this channel traverses, when authored as
-    /// `via Link` (FR-897).
-    pub connection: Option<filament_checked::key::DeclarationKey>,
-    /// The `carries` type, resolved.
-    pub carries: ValueType,
-    /// The ordering premise.
-    pub ordering: CheckedOrdering,
-    /// The delivery premise.
-    pub delivery: ChannelDelivery,
-    /// The capacity premise.
-    pub capacity: ChannelCapacity,
-    /// The overflow premise, loss selector included.
-    pub overflow: ChannelOverflow,
-    /// The span of the whole declaration, where S4 locates the channel and
-    /// its queue (FR-383).
-    pub span: Span,
-}
+use filament_checked::construct;
+use filament_checked::model::protocol::{
+    CheckedChannel, CheckedOrdering, CheckedRelationship, CheckedRole, ConnectionDirection,
+};
+use filament_checked::CheckedBody;
 
 fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
@@ -115,12 +74,12 @@ struct Keys<'k, 'a, 'c> {
 pub(super) fn check(
     protocol: &ProtocolDeclarationForm,
     alias_names: &BTreeMap<String, AliasKind>,
-    relationships: &[super::protocol_relationship::CheckedRelationship],
-    checked_roles: &[super::protocol_clause::CheckedRole],
+    relationships: &[CheckedRelationship],
+    checked_roles: &[CheckedRole],
     models: &[super::lowering::AdmittedModel],
     declarations: &ClauseDeclarations<'_>,
     cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
-) -> Result<(Vec<CheckedChannel>, u64), Vec<SemanticCheckRefusal>> {
+) -> Result<(Vec<CheckedChannel>, Vec<Span>, u64), Vec<SemanticCheckRefusal>> {
     let scope = declarations.scope;
     let mut cx = cx.reborrow(scope);
     let mut keys = Keys {
@@ -166,6 +125,7 @@ pub(super) fn check(
     }
 
     let mut checked = Vec::with_capacity(protocol.channels.len());
+    let mut spans = Vec::with_capacity(protocol.channels.len());
     for channel in &protocol.channels {
         if let Some(channel) = check_channel(
             &protocol.name.name,
@@ -179,7 +139,8 @@ pub(super) fn check(
             &mut keys,
             &mut refusals,
         ) {
-            checked.push(channel);
+            spans.push(channel.1);
+            checked.push(channel.0);
         }
     }
     refuse_duplicate_channels(&protocol.channels, &mut refusals);
@@ -192,7 +153,7 @@ pub(super) fn check(
     refuse_repeated_members(protocol, &mut refusals);
 
     if refusals.is_empty() {
-        return Ok((checked, keys.nodes));
+        return Ok((checked, spans, keys.nodes));
     }
     // Source position order; the sort is stable, so refusals at one span
     // keep the order they were found in.
@@ -204,8 +165,8 @@ pub(super) fn check(
 /// connection is checked against.
 #[derive(Clone, Copy)]
 struct ChannelModels<'a> {
-    relationships: &'a [super::protocol_relationship::CheckedRelationship],
-    checked_roles: &'a [super::protocol_clause::CheckedRole],
+    relationships: &'a [CheckedRelationship],
+    checked_roles: &'a [CheckedRole],
     models: &'a [super::lowering::AdmittedModel],
 }
 
@@ -218,7 +179,7 @@ fn check_channel(
     channel_models: ChannelModels<'_>,
     keys: &mut Keys<'_, '_, '_>,
     refusals: &mut Vec<(Span, SemanticCheckRefusal)>,
-) -> Option<CheckedChannel> {
+) -> Option<(CheckedChannel, Span)> {
     let ChannelModels {
         relationships,
         checked_roles,
@@ -315,18 +276,20 @@ fn check_channel(
     if refusals.len() != before {
         return None;
     }
-    Some(CheckedChannel {
-        name: channel.name.name.clone(),
-        from: channel.from.name.clone(),
-        to: channel.to.name.clone(),
-        connection,
-        carries: carries?,
-        ordering: ordering?,
-        delivery: channel.delivery.value,
-        capacity: channel.capacity.value.clone(),
-        overflow: channel.overflow.value,
-        span: channel.span,
-    })
+    Some((
+        construct::checked_channel(
+            channel.name.name.clone(),
+            channel.from.name.clone(),
+            channel.to.name.clone(),
+            carries?,
+            connection,
+            ordering?,
+            channel.delivery.value,
+            channel.capacity.value.clone(),
+            channel.overflow.value,
+        ),
+        channel.span,
+    ))
 }
 
 /// FR-897: resolve and check the optional connection carried by a channel.
@@ -336,8 +299,8 @@ fn check_channel(
 fn check_channel_connection(
     _protocol: &str,
     channel: &ChannelForm,
-    relationships: &[super::protocol_relationship::CheckedRelationship],
-    roles: &[super::protocol_clause::CheckedRole],
+    relationships: &[CheckedRelationship],
+    roles: &[CheckedRole],
     models: &[super::lowering::AdmittedModel],
     carries: Option<&ValueType>,
     refusals: &mut Vec<(Span, SemanticCheckRefusal)>,
@@ -345,7 +308,7 @@ fn check_channel_connection(
     let via = channel.via.as_ref()?;
     let Some(relationship) = relationships
         .iter()
-        .find(|relationship| relationship.name == via.name)
+        .find(|relationship| relationship.name() == via.name)
     else {
         refusals.push((
             via.span,
@@ -357,7 +320,7 @@ fn check_channel_connection(
         ));
         return None;
     };
-    let Some(connection) = &relationship.connection else {
+    let Some(connection) = relationship.connection() else {
         refusals.push((
             via.span,
             refusal(ProtocolAnchorCause::ChannelConnectionExport {
@@ -365,59 +328,56 @@ fn check_channel_connection(
                 name: via.name.clone(),
                 required: "connection",
                 actual: "relationship",
-                export: Box::new(relationship.key.clone()),
+                export: Box::new(relationship.key().clone()),
                 span: via.span,
             }),
         ));
         return None;
     };
-    let mut endpoint_role =
-        |name: &str, span: Span| -> Option<&super::protocol_clause::CheckedRole> {
-            let role = roles.iter().find(|role| role.name == name)?;
-            if role.model_member.is_none() {
-                refusals.push((
+    let mut endpoint_role = |name: &str, span: Span| -> Option<&CheckedRole> {
+        let role = roles.iter().find(|role| role.name() == name)?;
+        if role.model_member().is_none() {
+            refusals.push((
+                span,
+                refusal(ProtocolAnchorCause::ChannelPortRole {
+                    channel: channel.name.name.clone(),
+                    role: name.to_owned(),
                     span,
-                    refusal(ProtocolAnchorCause::ChannelPortRole {
-                        channel: channel.name.name.clone(),
-                        role: name.to_owned(),
-                        span,
-                    }),
-                ));
-                return None;
-            }
-            Some(role)
-        };
+                }),
+            ));
+            return None;
+        }
+        Some(role)
+    };
     let from = endpoint_role(&channel.from.name, channel.from.span)?;
     let to = endpoint_role(&channel.to.name, channel.to.span)?;
-    let (expected, source_interface) = match connection.direction {
-        crate::model::domain_package::RelationshipDirection::SourceToTarget => (
-            [connection.ports[0].clone(), connection.ports[1].clone()],
-            connection.interfaces[0].clone(),
+    let (expected, source_interface) = match connection.direction() {
+        ConnectionDirection::SourceToTarget => (
+            [connection.ports()[0].clone(), connection.ports()[1].clone()],
+            connection.interfaces()[0].clone(),
         ),
-        crate::model::domain_package::RelationshipDirection::TargetToSource => (
-            [connection.ports[1].clone(), connection.ports[0].clone()],
-            connection.interfaces[1].clone(),
+        ConnectionDirection::TargetToSource => (
+            [connection.ports()[1].clone(), connection.ports()[0].clone()],
+            connection.interfaces()[1].clone(),
         ),
-        crate::model::domain_package::RelationshipDirection::Bidirectional => (
-            [connection.ports[0].clone(), connection.ports[1].clone()],
-            connection.interfaces[0].clone(),
+        ConnectionDirection::Bidirectional => (
+            [connection.ports()[0].clone(), connection.ports()[1].clone()],
+            connection.interfaces()[0].clone(),
         ),
-        crate::model::domain_package::RelationshipDirection::Undirected => (
-            [connection.ports[0].clone(), connection.ports[1].clone()],
-            connection.interfaces[0].clone(),
+        ConnectionDirection::Undirected => (
+            [connection.ports()[0].clone(), connection.ports()[1].clone()],
+            connection.interfaces()[0].clone(),
         ),
     };
-    let actual_from = from.model_member.as_ref()?;
-    let actual_to = to.model_member.as_ref()?;
+    let actual_from = from.model_member()?;
+    let actual_to = to.model_member()?;
     let actual = [actual_from.clone(), actual_to.clone()];
     let forward = actual == expected;
-    let reverse = connection.direction
-        == crate::model::domain_package::RelationshipDirection::Bidirectional
+    let reverse = connection.direction() == ConnectionDirection::Bidirectional
         && actual == [expected[1].clone(), expected[0].clone()];
-    let direction_supported =
-        connection.direction != crate::model::domain_package::RelationshipDirection::Undirected;
-    let same_model = from.model_selection.as_deref() == Some(connection.model_selection.as_str())
-        && to.model_selection.as_deref() == Some(connection.model_selection.as_str());
+    let direction_supported = connection.direction() != ConnectionDirection::Undirected;
+    let same_model = from.model_selection() == Some(connection.model_selection())
+        && to.model_selection() == Some(connection.model_selection());
     if !same_model || !direction_supported || (!forward && !reverse) {
         refusals.push((
             via.span,
@@ -433,9 +393,9 @@ fn check_channel_connection(
     }
     let model = models
         .iter()
-        .find(|model| model.selection().identity == connection.model_selection);
+        .find(|model| model.selection().identity == connection.model_selection());
     let source_interface = if reverse {
-        connection.interfaces[1].clone()
+        connection.interfaces()[1].clone()
     } else {
         source_interface
     };
@@ -461,7 +421,7 @@ fn check_channel_connection(
         ));
         return None;
     }
-    Some(relationship.key.clone())
+    Some(relationship.key().clone())
 }
 
 /// FR-218 "Channels": `ordering fifo by (m: T) { key }`. `T` resolves and
@@ -592,13 +552,9 @@ fn check_fifo(
         ));
         return None;
     }
-    Some(CheckedOrdering::Fifo {
-        binder: Box::new(CheckedBinder {
-            name: binder.name.name.clone(),
-            value_type: binder_type,
-        }),
-        key: Box::new(body),
-    })
+    Some(CheckedOrdering::Fifo(Box::new(
+        construct::checked_fifo_ordering(binder.name.name.clone(), binder_type, body, 1),
+    )))
 }
 
 impl Keys<'_, '_, '_> {
@@ -912,7 +868,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::super::{
-        ChannelEnd, CheckCause, FslCheckedGraph, JoinFault, PackageDeclarations,
+        ChannelEnd, CheckCause, SourceCheckedGraph, JoinFault, PackageDeclarations,
         ProtocolAnchorCause, SemanticCheckRefusal,
     };
     use super::CheckedChannel;
@@ -1009,7 +965,7 @@ mod tests {
         }
     }
 
-    fn checks(declarations: &str) -> FslCheckedGraph {
+    fn checks(declarations: &str) -> SourceCheckedGraph {
         let (_, assembled) = assemble(declarations);
         assembled
             .check(
@@ -1129,11 +1085,11 @@ mod tests {
         }
     }
 
-    fn recorded(graph: &FslCheckedGraph) -> &[CheckedChannel] {
+    fn recorded(graph: &SourceCheckedGraph) -> &[CheckedChannel] {
         &graph
             .protocol("Pipeline")
             .expect("the checked protocol")
-            .channels
+            .channels()
     }
 
     /// FR-218-AC-27 (TC-1056 row 51): a second protocol `Billing` that also
@@ -1153,9 +1109,9 @@ mod tests {
             .iter()
             .flat_map(|protocol| {
                 protocol
-                    .channels
+                    .channels()
                     .iter()
-                    .map(|channel| (protocol.name.as_str(), channel.name.as_str()))
+                    .map(|channel| (protocol.name(), channel.name()))
             })
             .collect();
         assert_eq!(held, [("Pipeline", "Pay"), ("Billing", "Pay")]);
@@ -1190,7 +1146,7 @@ mod tests {
         let graph = checks(&pipeline(&channels.join("\n"), RUN));
         let overflows: Vec<ChannelOverflow> = recorded(&graph)
             .iter()
-            .map(|checked| checked.overflow)
+            .map(|checked| checked.overflow())
             .collect();
         assert_eq!(
             overflows,
@@ -1227,24 +1183,35 @@ mod tests {
         let [base, delivery, tail, new] = recorded(&graph) else {
             panic!("four channels: {:?}", recorded(&graph));
         };
-        assert_eq!(base.ordering, super::CheckedOrdering::Unordered);
-        assert_eq!(base.delivery, ChannelDelivery::ExactlyOncePremise);
-        assert_eq!(base.capacity, ChannelCapacity::Symbolic("Bound".to_owned()));
-        assert_eq!(base.overflow, ChannelOverflow::Loss(LossSelector::Head));
-        assert_eq!((base.from.as_str(), base.to.as_str()), ("Seller", "Buyer"));
+        assert_eq!(base.ordering(), &super::CheckedOrdering::Unordered);
+        assert_eq!(base.delivery(), ChannelDelivery::ExactlyOncePremise);
+        assert_eq!(
+            base.capacity(),
+            &ChannelCapacity::Symbolic("Bound".to_owned())
+        );
+        assert_eq!(base.overflow(), ChannelOverflow::Loss(LossSelector::Head));
+        assert_eq!((base.from(), base.to()), ("Seller", "Buyer"));
 
         // Each variant differs from the base in its one premise alone.
-        assert_eq!(delivery.delivery, ChannelDelivery::AtMostOnce);
-        assert_eq!(delivery.overflow, base.overflow);
-        assert_eq!(delivery.capacity, base.capacity);
-        assert_eq!(tail.overflow, ChannelOverflow::Loss(LossSelector::Tail));
-        assert_eq!(tail.delivery, base.delivery);
-        assert_eq!(new.overflow, ChannelOverflow::Loss(LossSelector::New));
-        assert_eq!(new.delivery, base.delivery);
-        let same_but_place = |other: &CheckedChannel| CheckedChannel {
-            name: base.name.clone(),
-            span: base.span,
-            ..other.clone()
+        assert_eq!(delivery.delivery(), ChannelDelivery::AtMostOnce);
+        assert_eq!(delivery.overflow(), base.overflow());
+        assert_eq!(delivery.capacity(), base.capacity());
+        assert_eq!(tail.overflow(), ChannelOverflow::Loss(LossSelector::Tail));
+        assert_eq!(tail.delivery(), base.delivery());
+        assert_eq!(new.overflow(), ChannelOverflow::Loss(LossSelector::New));
+        assert_eq!(new.delivery(), base.delivery());
+        let same_but_place = |other: &CheckedChannel| {
+            filament_checked::construct::checked_channel(
+                base.name().to_owned(),
+                other.from().to_owned(),
+                other.to().to_owned(),
+                other.carries().clone(),
+                other.connection().cloned(),
+                other.ordering().clone(),
+                other.delivery(),
+                other.capacity().clone(),
+                other.overflow(),
+            )
         };
         assert_ne!(*base, same_but_place(delivery));
         assert_ne!(*base, same_but_place(tail));
@@ -1270,9 +1237,12 @@ mod tests {
             let [checked] = recorded(&graph) else {
                 panic!("one checked channel: {:?}", recorded(&graph));
             };
-            assert_eq!(checked.delivery, ChannelDelivery::Between { lower, upper });
-            assert_eq!(checked.capacity, ChannelCapacity::Literal(2));
-            assert_eq!(checked.overflow, ChannelOverflow::Block);
+            assert_eq!(
+                checked.delivery(),
+                ChannelDelivery::Between { lower, upper }
+            );
+            assert_eq!(checked.capacity(), &ChannelCapacity::Literal(2));
+            assert_eq!(checked.overflow(), ChannelOverflow::Block);
         }
 
         let source = pipeline(&channel("Pay", ENDS, "Plain", "[4,3]", "2", "block"), RUN);
@@ -1591,7 +1561,7 @@ mod tests {
     #[trace("TC-657")]
     #[test]
     fn the_scheduling_member_is_part_of_the_checked_protocol() {
-        use super::super::CheckedScheduling;
+        use filament_checked::model::protocol::CheckedScheduling;
         for (members, expected) in [
             ("", CheckedScheduling::Fair),
             ("terminal any;", CheckedScheduling::Fair),
@@ -1599,7 +1569,7 @@ mod tests {
         ] {
             let graph = checks(&pipeline(members, RUN));
             let checked = graph.protocol("Pipeline").expect("the checked protocol");
-            assert_eq!(checked.slots.scheduling, expected, "{members}");
+            assert_eq!(checked.scheduling(), expected, "{members}");
         }
     }
 
@@ -1619,13 +1589,15 @@ mod tests {
         );
         let graph = checks(&declarations);
         let checked = graph.protocol("Pipeline").expect("checked protocol");
-        let [parallel] = &checked.parallels[..] else {
-            panic!("one checked parallel: {:?}", checked.parallels);
+        let [parallel] = &checked.parallels()[..] else {
+            panic!("one checked parallel: {:?}", checked.parallels());
         };
-        let crate::check::CheckedJoinPolicy::Predicate { function } = &parallel.policy else {
+        let filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } =
+            &parallel.policy()
+        else {
             panic!(
                 "predicate join holds a checked function key: {:?}",
-                parallel.policy
+                parallel.policy()
             );
         };
         assert_eq!(
@@ -1702,7 +1674,7 @@ mod tests {
         assert!(graph
             .protocol("Flow")
             .expect("the checked protocol")
-            .channels
+            .channels()
             .is_empty());
 
         let with_channel = flow.replacen(
@@ -1716,11 +1688,14 @@ mod tests {
         let [recorded] = &graph
             .protocol("Flow")
             .expect("the checked protocol")
-            .channels[..]
+            .channels()[..]
         else {
             panic!("one channel");
         };
-        assert_eq!(recorded.overflow, ChannelOverflow::Loss(LossSelector::New));
-        assert_eq!(recorded.delivery, ChannelDelivery::Unknown);
+        assert_eq!(
+            recorded.overflow(),
+            ChannelOverflow::Loss(LossSelector::New)
+        );
+        assert_eq!(recorded.delivery(), ChannelDelivery::Unknown);
     }
 }

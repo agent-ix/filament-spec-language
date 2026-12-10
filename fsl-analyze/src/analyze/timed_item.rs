@@ -9,6 +9,8 @@
 //! as the zone search, its certificate check and the replay of its
 //! counterexample (FR-237, through `replay_model_trace`'s timed reading).
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, TimedSubjectRefusal,
@@ -25,7 +27,7 @@ use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, TemporalClauseNode};
+
 use ix_trace_rs::implements;
 
 use super::clause_item::{
@@ -70,7 +72,7 @@ pub(super) fn zone_clause_item<'a>(
         .graph()
         .temporal_clauses()
         .iter()
-        .find(|node| node.identity() == *key.node() && node.claim() == key.origin())?;
+        .find(|node| node.identity() == key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
     clause_name(node).ok()?;
     let (binding, form, input, invocation) = (
@@ -119,7 +121,7 @@ struct Run<'r, 'a> {
     binding: &'r SubjectBinding<'a>,
     limits: AnalyzeLimits,
     provision: &'r SourceProvision,
-    node: &'a TemporalClauseNode,
+    node: &'a CheckedTemporalClauseNode,
     model: &'r str,
     form: &'r TemporalItem,
     invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
@@ -231,8 +233,8 @@ fn run(
                 ReplayShape {
                     target: RequestTargetWire::state_clause(name.clone()),
                     members: ReplayTargetMembers::state_clause(name.clone()),
-                    node: node.identity(),
-                    occurrence: OccurrenceKey::new(node.identity(), node.claim().clone()),
+                    node: node.identity().clone(),
+                    occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
                     transcript: CLAUSE_TRANSCRIPT,
                 },
                 payload,

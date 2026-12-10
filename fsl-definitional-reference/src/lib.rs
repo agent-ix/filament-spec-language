@@ -8,12 +8,13 @@
 
 #![forbid(unsafe_code)]
 
+use filament_checked::model::probabilistic::{CheckedReward, ProbScheduler};
 use filament_checked::node::NodeKind;
 use filament_exact::{Meter, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{ProbScheduler, Reward, RewardEvaluationFailure, RewardEvaluator};
+use fsl_semantics::check::{RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -270,7 +271,7 @@ pub fn validate_conjunctive_guards(graph: &CheckedGraph) -> Result<(), Reference
         if clause.kind() != StateClauseKind::Precondition || clause.operation().is_none() {
             continue;
         }
-        let mut pending = vec![clause.body()];
+        let mut pending = vec![clause.body().root()];
         while let Some(node) = pending.pop() {
             if matches!(
                 node.kind(),
@@ -290,11 +291,11 @@ impl RewardEvaluator for ReferenceRewardEvaluator {
     fn evaluate(
         &self,
         _graph: &CheckedGraph,
-        reward: &Reward,
+        reward: &CheckedReward,
         arguments: Vec<Value>,
         _meter: &mut Meter,
     ) -> Result<Value, RewardEvaluationFailure> {
-        let expression = reward.expression();
+        let expression = reward.body().root();
         match expression.kind() {
             NodeKind::Literal(literal)
                 if matches!(

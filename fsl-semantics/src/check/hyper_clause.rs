@@ -15,12 +15,19 @@
 //! claim.
 
 use crate::check::Edge;
+use filament_checked::model::hyper::{
+    self as provider, ArgumentRead, AtomSlot, CheckedAtomCondition, CheckedHyperClause,
+    CheckedModelRelation, CheckedQuantifier, CheckedStepPredicate, CopyGenerator, CopyGroup, HyperForm,
+    HyperIdentity, HyperUnsupported, ObjectParameter, StepRead,
+};
+use super::source_facts::{HyperClauseFacts, MatchConjunctFacts, RelationFacts};
+use filament_checked::model::operation::OperationKey;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use crate::fault::hyper_clause as fault;
-use crate::model::clause_observation::Observation;
+use filament_checked::model::observation::Observation;
 use filament_exact::{CollectionKind, EffectiveId, Identifier, NodeKey, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
@@ -40,30 +47,35 @@ use fsl_foundation::diagnostic::{Code, StageFailure, Staged};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::abstraction::{AbstractionKey, CheckedAbstractionRelation, OperationKey};
+use super::abstraction::{AbstractionKey, CheckedAbstractionRelation};
 use super::check::{HyperTyping, Signatures, Typer};
-use super::ir::{CheckedBody, CheckedNode};
-use super::profile::TemporalProfile;
 use super::refusal::{CheckCause, Obligation, SemanticCheckRefusal, TemporalCause};
-use super::state_clause::{populations_overlapping, PopulationDomain};
-use super::temporal_clause::FormulaNodeId;
+use super::state_clause::populations_overlapping;
 use super::temporal_clause::{
-    build_formula, checked_constraint, checked_operators, in_safety_fragment, CheckedFormula,
-    CheckedOperator, IntervalReading, TemporalClaim, TemporalDeclarations,
+    self, build_formula, checked_constraint, checked_operators, in_safety_fragment, CheckedOperator,
+    IntervalReading, TemporalDeclarations,
 };
+use filament_checked::model::temporal::{CheckedFormula, TemporalClaim};
+use super::AdmittedModel;
 use super::Scope;
-use super::{AdmittedModel, Capability};
 use crate::family::requirements::{classify_domains, ClaimExtent, ClassifyFailure, Requirements};
 use crate::family::{CheckContext, CheckOutcome, FamilyContract};
-use crate::model::operation::OperationLookup;
 use crate::model::state::StateModel;
+use filament_checked::model::capability::Capability;
+use filament_checked::model::operation::OperationLookup;
+use filament_checked::model::population::PopulationDomain;
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 
+mod draft;
 pub(crate) mod emission;
-mod evaluator_view;
 pub(crate) mod lowering;
 
 pub use crate::evaluator::decodable_argument;
-pub use lowering::{operation_text, AtomSlot, STUTTER_TEXT};
+pub(crate) use draft::{AtomData, ConjunctData, HyperClauseDraft, RelationDraft};
+pub use lowering::{operation_text, STUTTER_TEXT};
 
 /// The stage name this module's faults report.
 const STAGE: &str = "check.hyper";
@@ -120,7 +132,7 @@ pub struct HyperDeclarations<'a> {
     /// The unit's declared functions, which a body's calls resolve against.
     pub(crate) signatures: &'a Signatures,
     /// The unit's dispatch tables, which a condition's definedness reads.
-    pub(crate) dispatch_tables: &'a [super::DispatchTable],
+    pub(crate) dispatch_tables: &'a [filament_checked::model::dispatch::DispatchTable],
     /// The unit's checking limits, which a condition is typed under.
     pub(crate) checking_limits: filament_semantic_value::checking::CheckingLimits,
     /// The caller's cancellation handle, polled at every node charge.
@@ -159,329 +171,117 @@ impl<'a> HyperDeclarations<'a> {
 
 /// The `TemporalTrace` family's `hyper` and `relation` productions (ADR-023
 /// DS-1).
-pub struct HyperTraceFamily;
+pub(crate) struct HyperTraceFamily;
 
-/// A model alias a `hyper` clause binds a trace variable to.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ModelAlias(String);
+/// The name the slot of the step read `read` is bound under in a conjunct's
+/// condition; `None` for `stutter`, which is a literal. `written` is the
+/// operation as an argument read's label writes it, the one thing the
+/// provider's argument read does not carry.
+pub(crate) fn step_slot_name(read: &StepRead, written: Option<&str>) -> Option<String> {
+    let (trace, label) = match read {
+        StepRead::Operation { trace } => (trace.as_str(), StepLabelForm::Operation),
+        StepRead::Receiver { trace, .. } => (trace.as_str(), StepLabelForm::Receiver),
+        StepRead::Argument(argument) => (
+            argument.trace(),
+            StepLabelForm::Argument {
+                operation: written?.to_owned(),
+                parameter: argument.parameter().to_owned(),
+            },
+        ),
+        StepRead::Stutter => return None,
+    };
+    Some(lowering::step_slot_name(trace, &label))
+}
 
-impl ModelAlias {
-    /// The alias as written.
-    pub fn as_str(&self) -> &str {
-        &self.0
+/// The type of the read's slot: a `String` for an operation, the receiver
+/// key or the argument `Option<T>` otherwise (FR-487 "Lowered form").
+pub(crate) fn step_slot_type(read: &StepRead) -> Option<ValueType> {
+    match read {
+        StepRead::Operation { .. } => Some(ValueType::String),
+        StepRead::Receiver { object, .. } => Some(ValueType::Option(std::sync::Arc::new(
+            ValueType::Reference(object.clone()),
+        ))),
+        StepRead::Argument(argument) => Some(argument_read_type(argument)),
+        StepRead::Stutter => None,
     }
 }
 
-/// One object parameter `v: V::T` of its alias's model (FR-172 "Object
-/// parameters").
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ObjectParameter {
-    /// The parameter's name.
-    pub name: String,
-    /// The alias whose model declares the type.
-    pub alias: ModelAlias,
-    /// The declared object type `T`.
-    pub object: EffectiveId,
-    /// Every population of the alias's model that overlaps `T`, in
-    /// declaration-key order; empty when none does.
-    pub populations: Vec<PopulationDomain>,
+/// The type of an argument read: `Option<T>`, present exactly when the step
+/// is an `O` step.
+pub fn argument_read_type(argument: &ArgumentRead) -> ValueType {
+    ValueType::Option(std::sync::Arc::new(argument.parameter_type().clone()))
 }
 
-/// One checked quantifier: its kind, variable, model alias and fairness set.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedQuantifier {
-    /// Universal or existential.
-    pub kind: QuantifierKind,
-    /// The trace variable.
-    pub variable: String,
-    /// The model whose behaviours the variable ranges over.
-    pub alias: ModelAlias,
-    /// The variable's fairness set, each constraint once, in source order of
-    /// first occurrence.
-    pub fairness: Vec<FairnessConstraint>,
-}
-
-impl CheckedQuantifier {
-    /// Whether the quantifier is `forall`.
-    pub fn is_universal(&self) -> bool {
-        self.kind == QuantifierKind::Forall
+/// The provider's spelling of a source quantifier kind.
+pub(crate) const fn trace_quantifier_kind(kind: QuantifierKind) -> provider::QuantifierKind {
+    match kind {
+        QuantifierKind::Forall => provider::QuantifierKind::Forall,
+        QuantifierKind::Exists => provider::QuantifierKind::Exists,
     }
 }
 
-/// One step label a `match` conjunct reads, typed by its trace's model
-/// (FR-172 "Indexed atoms and step labels").
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum StepRead {
-    /// `t.step.op`: the operation of the step into the current position, or
-    /// the stutter label.
-    Operation {
-        /// The trace variable.
-        trace: String,
-    },
-    /// `t.step.receiver`: the step's receiver key.
-    Receiver {
-        /// The trace variable.
-        trace: String,
-        /// The one object type `T` that declares every operation of the
-        /// trace's model that has a receiver: the key is `Reference<T>`.
-        object: EffectiveId,
-    },
-    /// `t.step.O.p`: the argument `p` of operation `O`, of type `Option<T>`
-    /// for `p: T`.
-    Argument(Box<ArgumentRead>),
-    /// `stutter`.
-    Stutter,
+/// How many of the quantifier prefix's leading variables are universal.
+/// Every existential variable follows them: an `exists` before a `forall` is
+/// HP-4 (FR-173).
+pub fn hyper_universals(clause: &CheckedHyperClause) -> usize {
+    clause
+        .quantifiers()
+        .iter()
+        .take_while(|quantifier| quantifier.kind() == provider::QuantifierKind::Forall)
+        .count()
 }
 
-/// The argument of a step a `match` conjunct reads.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ArgumentRead {
-    /// The trace variable.
-    pub trace: String,
-    /// The operation `O`.
-    pub operation: OperationKey,
-    /// The operation as the label writes it.
-    pub written: String,
-    /// The parameter `p`.
-    pub parameter: String,
-    /// The parameter's index among the operation's parameters.
-    pub index: usize,
-    /// The parameter's type `T`.
-    pub parameter_type: ValueType,
+/// Whether the clause has a `match` conjunct that reads universal variables
+/// only: a source-checked one or one read from a package.
+pub fn has_universal_match(clause: &CheckedHyperClause) -> bool {
+    !clause.mu_universal().is_empty() || !clause.package_steps().mu_universal().is_empty()
 }
 
-impl StepRead {
-    /// The name the read's slot is bound under in a conjunct's condition;
-    /// `None` for `stutter`, which is a literal.
-    pub(crate) fn slot_name(&self) -> Option<String> {
-        let (trace, label) = match self {
-            Self::Operation { trace } => (trace, StepLabelForm::Operation),
-            Self::Receiver { trace, .. } => (trace, StepLabelForm::Receiver),
-            Self::Argument(argument) => (
-                &argument.trace,
-                StepLabelForm::Argument {
-                    operation: argument.written.clone(),
-                    parameter: argument.parameter.clone(),
-                },
-            ),
-            Self::Stutter => return None,
+/// Whether the clause has a `match` conjunct that reads an existential
+/// variable: a source-checked one or one read from a package.
+pub fn has_existential_match(clause: &CheckedHyperClause) -> bool {
+    !clause.mu_existential().is_empty() || !clause.package_steps().mu_existential().is_empty()
+}
+
+/// The trace variables the package conjunct reads, in order of first read.
+pub(crate) fn conjunct_variables(slots: &[StepRead]) -> Vec<String> {
+    let mut variables: Vec<String> = Vec::new();
+    for read in slots {
+        let trace = match read {
+            StepRead::Operation { trace } | StepRead::Receiver { trace, .. } => trace.as_str(),
+            StepRead::Argument(argument) => argument.trace(),
+            StepRead::Stutter => continue,
         };
-        Some(lowering::step_slot_name(trace, &label))
-    }
-
-    /// The type of the read's slot: a `String` for an operation, the
-    /// receiver key or the argument `Option<T>` otherwise (FR-487 "Lowered
-    /// form").
-    pub(crate) fn slot_type(&self) -> Option<ValueType> {
-        match self {
-            Self::Operation { .. } => Some(ValueType::String),
-            Self::Receiver { object, .. } => Some(ValueType::Option(std::sync::Arc::new(
-                ValueType::Reference(object.clone()),
-            ))),
-            Self::Argument(argument) => Some(argument.read_type()),
-            Self::Stutter => None,
+        if !variables.iter().any(|seen| seen == trace) {
+            variables.push(trace.to_owned());
         }
     }
+    variables
 }
 
-impl ArgumentRead {
-    /// The type of the read: `Option<T>`, present exactly when the step is an
-    /// `O` step.
-    pub fn read_type(&self) -> ValueType {
-        ValueType::Option(std::sync::Arc::new(self.parameter_type.clone()))
+/// The HP-4 classification reason, if `form` is unsupported by every
+/// negotiation arm (FR-396, FR-399).
+pub const fn hyper_unsupported_reason(form: &HyperForm) -> Option<HyperUnsupported> {
+    match form {
+        HyperForm::Other { reason } => Some(*reason),
+        HyperForm::StepRelation
+        | HyperForm::Universal
+        | HyperForm::ForallExistsSafety
+        | HyperForm::SingleExistential
+        | HyperForm::ProjectionAligned => None,
     }
 }
 
-/// One top-level conjunct of a `match` block (ADR-023 HM-3).
-#[derive(Clone, Debug, PartialEq)]
-pub struct CheckedStepPredicate {
-    root: ExprId,
-    span: Span,
-    variables: Vec<String>,
-    reads: Vec<StepRead>,
-    slots: Vec<StepRead>,
-    condition: lowering::ConjunctCondition,
-}
-
-impl CheckedStepPredicate {
-    /// The conjunct's root node in [`CheckedHyperClause::match_expression`].
-    pub fn root(&self) -> ExprId {
-        self.root
-    }
-
-    /// The conjunct's span.
-    pub fn span(&self) -> Span {
-        self.span
-    }
-
-    /// The trace variables the conjunct reads, in order of first read.
-    pub fn variables(&self) -> &[String] {
-        &self.variables
-    }
-
-    /// The typed step-label reads of the conjunct, in source order.
-    pub fn reads(&self) -> &[StepRead] {
-        &self.reads
-    }
-
-    /// The conjunct's distinct step-label reads, in order of first read;
-    /// slot `k` of its condition is entry `k` (FR-487). `stutter` is not a
-    /// read.
-    pub fn slots(&self) -> &[StepRead] {
-        &self.slots
-    }
-
-    /// The conjunct's checked condition and its slot count.
-    pub fn condition(&self) -> (CheckedNode<'_>, usize) {
-        (self.condition.body.root(), self.condition.slots)
-    }
-
-    /// The conjunct's lowered condition with the names of its slots.
-    pub(crate) fn lowered(&self) -> &lowering::ConjunctCondition {
-        &self.condition
-    }
-}
-
-/// The form ADR-023 section 3 classifies a clause into.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum HyperForm {
-    /// HP-1: a `relation` over model executions.
-    StepRelation,
-    /// HP-2: every quantifier universal, aligned in lockstep.
-    Universal,
-    /// HP-3: universal quantifiers, then existential ones, over a safety body.
-    ForallExistsSafety,
-    /// HP-4: a form negotiation settles V-8.
-    Other {
-        /// The rule that placed the clause here.
-        reason: HyperUnsupported,
-    },
-    /// HP-5: exactly one existential quantifier.
-    SingleExistential,
-    /// HP-6: every quantifier universal, aligned on a projection.
-    ProjectionAligned,
-}
-
-impl HyperForm {
-    /// The HP-4 classification reason, if this form is unsupported by every
-    /// negotiation arm (FR-396, FR-399).
-    pub const fn unsupported_reason(&self) -> Option<HyperUnsupported> {
-        match self {
-            Self::Other { reason } => Some(*reason),
-            Self::StepRelation
-            | Self::Universal
-            | Self::ForallExistsSafety
-            | Self::SingleExistential
-            | Self::ProjectionAligned => None,
-        }
-    }
-
-    /// Classify package-read quantifier facts with the same HP-4 rule used by
-    /// source checking. Each pair is the quantifier kind and whether that
-    /// quantifier has a non-empty fairness set.
-    #[implements("FR-173-AC-5")]
-    pub fn classify_package_facts(
-        quantifiers: &[(QuantifierKind, bool)],
-        aligned: bool,
-        safety: bool,
-    ) -> Self {
-        classify_facts(quantifiers, aligned, safety)
-    }
-}
-
-/// Which rule of ADR-023 section 3 places a clause in HP-4.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum HyperUnsupported {
-    /// An `exists` before a `forall`.
-    ExistentialBeforeUniversal,
-    /// An `exists` beside another quantifier, over a body outside the safety
-    /// fragment or with a non-empty fairness set.
-    ExistentialOutsideSafety,
-    /// `align skip` with an `exists`, or over a body outside the safety
-    /// fragment.
-    ProjectionOutsideSafety,
-}
-
-/// The classes of universal variables that can be swapped without changing the
-/// clause (FR-174 "Copy-swap detection"): empty when none can.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct CopyGroup {
-    /// Each class of two or more swappable variables, in quantifier order.
-    pub classes: Vec<Vec<String>>,
-    /// One generator for each pair of consecutive variables of a class, which
-    /// together generate the symmetric group of the class. EN-1 permutes the
-    /// states of the body's automaton with them (FR-174 "Canonicalisation").
-    pub generators: Vec<CopyGenerator>,
-}
-
-/// The exchange of two universal variables, as it acts on the body's atoms.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CopyGenerator {
-    /// The position in quantifier order of the first variable.
-    pub first: usize,
-    /// The position in quantifier order of the second variable.
-    pub second: usize,
-    /// For each `holds` atom of the body, in arena order, the atom whose
-    /// normal form is its normal form with the two variables exchanged. An
-    /// involution.
-    pub atoms: Vec<usize>,
-}
-
-/// Everything that changes a clause's meaning (ADR-023 HV-7): the subject
-/// aliases in order, the object parameters, the quantifier prefix with each
-/// variable's kind, alias and fairness set, `match`, `align skip` and the body.
-/// Operands of `and`, `or`, `=` and `!=` are in the normal form of FR-174.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HyperIdentity {
-    aliases: Vec<ModelAlias>,
-    parameters: Vec<ObjectParameter>,
-    prefix: Vec<(QuantifierKind, ModelAlias, Vec<FairnessConstraint>)>,
-    mu_universal: Vec<u8>,
-    mu_existential: Vec<u8>,
-    align_skip: Vec<OperationKey>,
-    body: Vec<u8>,
-}
-
-/// A hyper clause over `behaviours`, checked (FR-172 "Outputs").
-#[derive(Clone, Debug)]
-pub struct CheckedHyperClause {
-    name: String,
-    span: Span,
-    profile: TemporalProfile,
-    aliases: Vec<ModelAlias>,
-    /// Package subject aliases joined to their authenticated model-root identities.
-    /// Source clauses resolve their aliases through the source package instead.
-    package_subject_models: Option<BTreeMap<String, Arc<str>>>,
-    parameters: Vec<ObjectParameter>,
-    quantifiers: Vec<CheckedQuantifier>,
-    match_expression: Option<Expression>,
-    mu_universal: Vec<CheckedStepPredicate>,
-    mu_existential: Vec<CheckedStepPredicate>,
-    align_skip: Vec<OperationKey>,
-    operators: Vec<CheckedOperator>,
-    body: CheckedFormula,
-    form: Option<HyperForm>,
-    copy_group: CopyGroup,
-    claim: TemporalClaim,
-    identity: HyperIdentity,
-    atom_slots: Vec<AtomSlot>,
-    atoms: BTreeMap<usize, lowering::AtomCondition>,
-    /// Package atom identities, with no source-checked expression body.
-    package_atoms: BTreeMap<usize, (NodeKey, usize)>,
-    /// Package `match` conjuncts that read universal variables only, with no
-    /// source-checked body. Empty for a source-checked clause.
-    package_mu_universal: Vec<PackageStep>,
-    /// Package `match` conjuncts that read an existential variable.
-    package_mu_existential: Vec<PackageStep>,
-    /// The `align skip` operation anchors of a package clause.
-    package_align_skip: Vec<NodeKey>,
-    /// The span of each quantifier's written constraint that resolved to
-    /// each member of its fairness set, in fairness-set order.
-    fairness_spans: Vec<Vec<Span>>,
-    /// The `claim` occurrence of the clause's `hyperproperty` node, set when
-    /// the package is assembled (FR-488 "Outputs"); `None` for a clause no
-    /// package assembled.
-    occurrence: Option<OccurrenceKey>,
+/// Classify package-read quantifier facts with the same HP-4 rule used by
+/// source checking. Each pair is the quantifier kind and whether that
+/// quantifier has a non-empty fairness set.
+#[implements("FR-173-AC-5")]
+pub fn classify_package_hyper_facts(
+    quantifiers: &[(QuantifierKind, bool)],
+    aligned: bool,
+    safety: bool,
+) -> HyperForm {
+    classify_facts(quantifiers, aligned, safety)
 }
 
 /// One object parameter of a package hyper form (FR-940).
@@ -543,18 +343,7 @@ pub struct PackageMatchConjunct {
 impl PackageMatchConjunct {
     /// The trace variables the conjunct reads, in order of first read.
     pub fn variables(&self) -> Vec<String> {
-        let mut variables: Vec<String> = Vec::new();
-        for read in &self.slots {
-            let trace = match read {
-                StepRead::Operation { trace } | StepRead::Receiver { trace, .. } => trace,
-                StepRead::Argument(argument) => &argument.trace,
-                StepRead::Stutter => continue,
-            };
-            if !variables.contains(trace) {
-                variables.push(trace.clone());
-            }
-        }
-        variables
+        conjunct_variables(&self.slots)
     }
 
     /// Whether the conjunct reads an existential variable of `quantifiers`:
@@ -575,15 +364,6 @@ pub struct PackageAlignSkip {
     pub operation: OperationKey,
     /// Its operation anchor node.
     pub anchor: NodeKey,
-}
-
-/// A package `match` conjunct of a rebuilt clause.
-#[derive(Clone, Debug)]
-struct PackageStep {
-    variables: Vec<String>,
-    slots: Vec<StepRead>,
-    condition: NodeKey,
-    condition_slots: usize,
 }
 
 /// The source-independent facts of a lockstep universal hyper clause.
@@ -648,7 +428,7 @@ pub struct CheckedFiniteHyperClause {
     quantifiers: Vec<CheckedFiniteTraceQuantifier>,
     body: fsl_forms::Expression,
     body_spans: ExpressionSpans,
-    typed_body: super::ir::CheckedBody,
+    typed_body: filament_checked::CheckedBody,
     body_slots: usize,
     body_formed_units: filament_semantic_value::quantity::UnitTable,
     body_parameters: Vec<(String, ValueType)>,
@@ -694,7 +474,7 @@ impl CheckedFiniteHyperClause {
         &self.body_spans
     }
     /// The typed Boolean body.
-    pub(crate) fn typed_body(&self) -> &super::ir::CheckedBody {
+    pub(crate) fn typed_body(&self) -> &filament_checked::CheckedBody {
         &self.typed_body
     }
     /// The body parameter names and their checked field types.
@@ -725,711 +505,306 @@ impl CheckedFiniteHyperClause {
     }
 }
 
-impl CheckedHyperClause {
-    /// Project evaluator-readable hyper data while retaining source metadata
-    /// (regions and component routing) on the FSL checked value.
-    #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::hyper::CheckedHyperClause {
-        use filament_checked::model::hyper as evaluator;
-        use filament_checked::model::operation::OperationKey as EvaluatorOperationKey;
-
-        let operation = |key: &OperationKey| EvaluatorOperationKey {
-            declaring: key.declaring.clone(),
-            operation: key.operation.clone(),
-        };
-        let parameters = self
+/// Rebuild a source-free supported hyper clause from its package facts.
+/// Atom conditions retain only their node keys and slot counts.
+///
+/// # Errors
+/// Refuses an unsupported profile, malformed arena, unknown alias or
+/// inconsistent atom slot; it never constructs a partial checked clause.
+///
+/// Facts the package keeps none of are empty: the `match` expression, the
+/// conjunct spans, the fairness spans and each parameter's populations (which
+/// [`PackageHyperForm::bind_populations`] hands over in `form`).
+#[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-17")]
+pub fn package_hyper_clause(
+    form: PackageHyperForm,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    position_limit: u64,
+) -> Result<(CheckedHyperClause, HyperClauseFacts), super::PackageClauseRefusal> {
+    use super::PackageClauseRefusal::{Domains, Shape};
+    use filament_checked::construct;
+    if !matches!(
+        form.profile,
+        TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
+    ) {
+        return Err(super::PackageClauseRefusal::Profile(form.profile));
+    }
+    if form.subject_models.len() != form.aliases.len()
+        || form.aliases.iter().any(|alias| {
+            form.subject_models
+                .get(alias)
+                .is_none_or(|identity| identity.is_empty())
+        })
+    {
+        return Err(Shape);
+    }
+    if form.aliases.is_empty()
+        || form.normal_body.is_empty()
+        || form.aliases.iter().collect::<BTreeSet<_>>().len() != form.aliases.len()
+        || form
             .parameters
             .iter()
-            .map(|parameter| {
-                filament_checked::construct::hyper_object_parameter(
-                    parameter.name.clone(),
-                    parameter.alias.as_str().to_owned(),
-                    parameter.object.clone(),
-                )
-            })
-            .collect::<Vec<_>>();
-        let quantifiers = self
+            .map(|p| &p.name)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != form.parameters.len()
+        || form
             .quantifiers
             .iter()
-            .map(|quantifier| {
-                filament_checked::construct::checked_quantifier(
-                    match quantifier.kind {
-                        QuantifierKind::Forall => evaluator::QuantifierKind::Forall,
-                        QuantifierKind::Exists => evaluator::QuantifierKind::Exists,
-                    },
-                    quantifier.variable.clone(),
-                    quantifier.alias.as_str().to_owned(),
-                    quantifier.fairness.clone(),
-                )
-            })
-            .collect::<Vec<_>>();
-        let align_skip = self.align_skip.iter().map(operation).collect();
-        let form = self.form.as_ref().map(|form| match form {
-            HyperForm::StepRelation => evaluator::HyperForm::StepRelation,
-            HyperForm::Universal => evaluator::HyperForm::Universal,
-            HyperForm::ForallExistsSafety => evaluator::HyperForm::ForallExistsSafety,
-            HyperForm::SingleExistential => evaluator::HyperForm::SingleExistential,
-            HyperForm::ProjectionAligned => evaluator::HyperForm::ProjectionAligned,
-            HyperForm::Other { reason } => evaluator::HyperForm::Other {
-                reason: match reason {
-                    HyperUnsupported::ExistentialBeforeUniversal => {
-                        evaluator::HyperUnsupported::ExistentialBeforeUniversal
-                    }
-                    HyperUnsupported::ExistentialOutsideSafety => {
-                        evaluator::HyperUnsupported::ExistentialOutsideSafety
-                    }
-                    HyperUnsupported::ProjectionOutsideSafety => {
-                        evaluator::HyperUnsupported::ProjectionOutsideSafety
-                    }
-                },
-            },
-        });
-        let copy_group = filament_checked::construct::copy_group(
-            self.copy_group.classes.clone(),
-            self.copy_group
-                .generators
-                .iter()
-                .map(|generator| {
-                    filament_checked::construct::copy_generator(
-                        generator.first,
-                        generator.second,
-                        generator.atoms.clone(),
-                    )
-                })
-                .collect(),
-        );
-        let step_read = |read: &StepRead| match read {
-            StepRead::Operation { trace } => evaluator::StepRead::Operation {
-                trace: trace.clone(),
-            },
-            StepRead::Receiver { trace, object } => evaluator::StepRead::Receiver {
-                trace: trace.clone(),
-                object: object.clone(),
-            },
-            StepRead::Argument(argument) => {
-                evaluator::StepRead::Argument(Box::new(filament_checked::construct::argument_read(
-                    argument.trace.clone(),
-                    operation(&argument.operation),
-                    argument.parameter.clone(),
-                    argument.index,
-                    argument.parameter_type.clone(),
-                )))
-            }
-            StepRead::Stutter => evaluator::StepRead::Stutter,
-        };
-        let predicates = |predicates: &[CheckedStepPredicate]| {
-            predicates
-                .iter()
-                .map(|predicate| {
-                    let condition = predicate.condition.body.evaluator_view().clone();
-                    filament_checked::construct::checked_step_predicate(
-                        predicate.variables.clone(),
-                        predicate.reads.iter().map(step_read).collect(),
-                        predicate.slots.iter().map(step_read).collect(),
-                        condition,
-                        predicate.condition.slots,
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        let atom_slots = self
-            .atom_slots
-            .iter()
-            .map(|slot| filament_checked::construct::atom_slot(slot.trace, slot.parameter))
-            .collect();
-        let atoms = self
-            .atoms
-            .iter()
-            .map(|(index, atom)| {
-                (
-                    *index,
-                    filament_checked::construct::checked_atom_condition(
-                        atom.body.evaluator_view().clone(),
-                        atom.slots,
-                        atom.components.clone(),
-                    ),
-                )
-            })
-            .collect();
-        let prefix = self
-            .identity
-            .prefix
-            .iter()
-            .map(|(kind, alias, fairness)| {
-                (
-                    match kind {
-                        QuantifierKind::Forall => evaluator::QuantifierKind::Forall,
-                        QuantifierKind::Exists => evaluator::QuantifierKind::Exists,
-                    },
-                    alias.as_str().to_owned(),
-                    fairness.clone(),
-                )
-            })
-            .collect();
-        let package_predicates = |steps: &[PackageStep]| {
-            steps
-                .iter()
-                .map(|step| {
-                    filament_checked::construct::package_step_predicate(
-                        step.variables.clone(),
-                        step.slots.iter().map(step_read).collect(),
-                        step.slots.iter().map(step_read).collect(),
-                        step.condition.clone(),
-                        step.condition_slots,
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        let identity = filament_checked::construct::hyper_identity_with_package_steps(
-            self.identity
-                .aliases
-                .iter()
-                .map(|alias| alias.as_str().to_owned())
-                .collect(),
-            parameters.clone(),
-            prefix,
-            self.identity.mu_universal.clone(),
-            self.identity.mu_existential.clone(),
-            self.identity.align_skip.iter().map(operation).collect(),
-            self.identity.body.clone(),
-            package_predicates(&self.package_mu_universal),
-            package_predicates(&self.package_mu_existential),
-            self.package_align_skip.clone(),
-        );
-        filament_checked::construct::checked_hyper_clause(
-            self.name.clone(),
-            self.profile.evaluator_view(),
-            quantifiers,
-            parameters,
-            align_skip,
-            self.body.evaluator_view(),
-            form,
-            copy_group,
-            predicates(&self.mu_universal),
-            predicates(&self.mu_existential),
-            atom_slots,
-            atoms,
-            self.package_atoms.clone(),
-            identity,
-            None,
-            self.occurrence.as_ref().map(|occurrence| {
-                filament_semantic_value::provenance::OccurrenceKey::new(
-                    occurrence.node().clone(),
-                    occurrence.origin().clone(),
-                )
-            }),
-            self.claim.evaluator_view(),
-        )
+            .map(|q| &q.variable)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != form.quantifiers.len()
+    {
+        return Err(Shape);
     }
-
-    /// Rebuild a source-free supported hyper clause from its package facts.
-    /// Atom conditions retain only their node keys and slot counts.
-    ///
-    /// # Errors
-    /// Refuses an unsupported profile, malformed arena, unknown alias or
-    /// inconsistent atom slot; it never constructs a partial checked clause.
-    #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-17")]
-    pub fn of_package_form(
-        form: PackageHyperForm,
-        types: &filament_semantic_value::declaration::TypeEnvironment,
-        position_limit: u64,
-    ) -> Result<Self, super::PackageClauseRefusal> {
-        use super::PackageClauseRefusal::{Domains, Shape};
-        if !matches!(
-            form.profile,
-            TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
-        ) {
-            return Err(super::PackageClauseRefusal::Profile(form.profile));
-        }
-        if form.subject_models.len() != form.aliases.len()
-            || form.aliases.iter().any(|alias| {
-                form.subject_models
-                    .get(alias)
-                    .is_none_or(|identity| identity.is_empty())
-            })
-        {
-            return Err(Shape);
-        }
-        if form.aliases.is_empty()
-            || form.normal_body.is_empty()
-            || form.aliases.iter().collect::<BTreeSet<_>>().len() != form.aliases.len()
-            || form
-                .parameters
-                .iter()
-                .map(|p| &p.name)
-                .collect::<BTreeSet<_>>()
-                .len()
-                != form.parameters.len()
-            || form
-                .quantifiers
-                .iter()
-                .map(|q| &q.variable)
-                .collect::<BTreeSet<_>>()
-                .len()
-                != form.quantifiers.len()
-        {
-            return Err(Shape);
-        }
-        let aliases: Vec<ModelAlias> = form.aliases.into_iter().map(ModelAlias).collect();
-        let quantifiers: Vec<CheckedQuantifier> = form
-            .quantifiers
-            .into_iter()
-            .map(|q| CheckedQuantifier {
-                variable: q.variable,
-                kind: q.kind,
-                alias: ModelAlias(q.alias),
-                fairness: q.fairness,
-            })
-            .collect();
-        if quantifiers.is_empty() || quantifiers.iter().any(|q| !aliases.contains(&q.alias)) {
-            return Err(Shape);
-        }
-        let mut parameters = Vec::with_capacity(form.parameters.len());
-        for p in form.parameters {
-            let alias = ModelAlias(p.alias);
-            if !aliases.contains(&alias) {
-                return Err(Shape);
-            }
-            parameters.push(ObjectParameter {
-                name: p.name,
-                alias,
-                object: p.object,
-                populations: p.populations,
-            });
-        }
-        if form.atom_slots.iter().any(|slot| {
-            slot.parameter >= parameters.len()
-                || slot.trace >= quantifiers.len()
-                || parameters[slot.parameter].alias != quantifiers[slot.trace].alias
-        }) {
-            return Err(Shape);
-        }
-        let (body, operators) = CheckedFormula::of_package_nodes(&form.formula)?;
-        // FR-173 over the package facts, as S3 classifies them: a form with a
-        // fairness set has no package form read yet, so only HP-2, HP-3, HP-5
-        // and HP-6 are rebuilt.
-        if quantifiers.iter().any(|q| !q.fairness.is_empty()) {
-            return Err(Shape);
-        }
-        let safety = form.profile == TemporalProfile::EventPositionFalseExtension
-            || in_safety_fragment(&body);
-        let hyper_form = classify(&quantifiers, !form.align_skip.is_empty(), safety);
-        if matches!(hyper_form, HyperForm::Other { .. }) {
-            return Err(Shape);
-        }
-        let package_quantifiers: Vec<PackageHyperQuantifier> = quantifiers
-            .iter()
-            .map(|q| PackageHyperQuantifier {
-                variable: q.variable.clone(),
-                kind: q.kind,
-                alias: q.alias.as_str().to_owned(),
-                fairness: q.fairness.clone(),
-            })
-            .collect();
-        let mut package_mu_universal = Vec::new();
-        let mut package_mu_existential = Vec::new();
-        let mut normal_universal = Vec::new();
-        let mut normal_existential = Vec::new();
-        for conjunct in form.match_conjuncts {
-            let variables = conjunct.variables();
-            if conjunct.binders.len() != conjunct.slots.len()
-                || variables.iter().any(|variable| {
-                    !quantifiers
-                        .iter()
-                        .any(|quantifier| &quantifier.variable == variable)
-                })
-            {
-                return Err(Shape);
-            }
-            let existential = conjunct.reads_existential(&package_quantifiers);
-            let step = PackageStep {
-                variables,
-                condition_slots: conjunct.slots.len(),
-                slots: conjunct.slots,
-                condition: conjunct.condition,
-            };
-            if existential {
-                normal_existential.push(conjunct.normal);
-                package_mu_existential.push(step);
-            } else {
-                normal_universal.push(conjunct.normal);
-                package_mu_universal.push(step);
-            }
-        }
-        let matched = !package_mu_universal.is_empty() || !package_mu_existential.is_empty();
-        let conjunction = |mut operands: Vec<Vec<u8>>| {
-            if !matched {
-                return Vec::new();
-            }
-            operands.sort();
-            node_bytes(b"conjunction", &operands)
-        };
-        let mu_universal_bytes = conjunction(normal_universal);
-        let mu_existential_bytes = conjunction(normal_existential);
-        let align_operations: Vec<OperationKey> = form
-            .align_skip
-            .iter()
-            .map(|skipped| skipped.operation.clone())
-            .collect();
-        let package_align_skip: Vec<NodeKey> = form
-            .align_skip
-            .into_iter()
-            .map(|skipped| skipped.anchor)
-            .collect();
-        let mut package_atoms = BTreeMap::new();
-        for (index, node, slots) in form.atoms {
-            if !matches!(
-                body.nodes().get(index),
-                Some(super::FormulaNode::Holds { .. })
-            ) || slots != form.atom_slots.len()
-                || package_atoms.insert(index, (node, slots)).is_some()
-            {
-                return Err(Shape);
-            }
-        }
-        if body.nodes().iter().enumerate().any(|(index, node)| {
-            matches!(node, super::FormulaNode::Holds { .. }) && !package_atoms.contains_key(&index)
-        }) {
-            return Err(Shape);
-        }
-        let atom_count = package_atoms.len();
-        let mut seen = BTreeSet::new();
-        let mut expected = Vec::new();
-        let mut previous_class = None;
-        for class in &form.copy_group.classes {
-            if class.len() < 2 {
-                return Err(Shape);
-            }
-            let mut indices = Vec::with_capacity(class.len());
-            for variable in class {
-                let index = quantifiers
-                    .iter()
-                    .position(|q| &q.variable == variable)
-                    .ok_or(Shape)?;
-                if !seen.insert(index) || indices.last().is_some_and(|last| *last >= index) {
-                    return Err(Shape);
-                }
-                indices.push(index);
-            }
-            let first = indices[0];
-            if previous_class.is_some_and(|previous| previous >= first)
-                || indices
-                    .iter()
-                    .any(|index| quantifiers[*index].alias != quantifiers[first].alias)
-            {
-                return Err(Shape);
-            }
-            previous_class = Some(first);
-            expected.extend(indices.windows(2).map(|pair| (pair[0], pair[1])));
-        }
-        expected.sort_unstable_by_key(|pair| pair.1);
-        if expected.len() != form.copy_group.generators.len() {
-            return Err(Shape);
-        }
-        for (generator, pair) in form.copy_group.generators.iter().zip(expected) {
-            if generator.first >= quantifiers.len()
-                || generator.second >= quantifiers.len()
-                || generator.first == generator.second
-                || (generator.first, generator.second) != pair
-                || generator.atoms.len() != atom_count
-                || generator
-                    .atoms
-                    .iter()
-                    .enumerate()
-                    .any(|(at, other)| generator.atoms.get(*other) != Some(&at))
-            {
-                return Err(Shape);
-            }
-        }
-        let roots: Vec<ValueType> = parameters
-            .iter()
-            .map(|parameter| ValueType::Reference(parameter.object.clone()))
-            .collect();
-        let domains = classify_domains(&roots.iter().collect::<Vec<_>>(), types, position_limit)
-            .map_err(Domains)?;
-        let identity = HyperIdentity {
-            aliases: aliases.clone(),
-            parameters: parameters.clone(),
-            prefix: quantifiers
-                .iter()
-                .map(|q| (q.kind, q.alias.clone(), q.fairness.clone()))
-                .collect(),
-            mu_universal: mu_universal_bytes,
-            mu_existential: mu_existential_bytes,
-            align_skip: align_operations.clone(),
-            body: form.normal_body,
-        };
-        let fairness_spans = vec![Vec::new(); quantifiers.len()];
-        // FR-174 detects swaps among the universal variables of a form with
-        // no existential one, as S3 does: any other form has none.
-        let copy_group = if matches!(
-            hyper_form,
-            HyperForm::Universal | HyperForm::ProjectionAligned
-        ) {
-            form.copy_group
-        } else {
-            CopyGroup::default()
-        };
-        Ok(Self {
-            name: form.name,
-            span: form.span,
-            profile: form.profile,
-            aliases,
-            package_subject_models: Some(form.subject_models),
-            parameters,
-            quantifiers,
-            match_expression: None,
-            mu_universal: Vec::new(),
-            mu_existential: Vec::new(),
-            align_skip: align_operations,
-            operators,
-            body,
-            form: Some(hyper_form),
-            copy_group,
-            claim: TemporalClaim::new(
-                domains,
-                form.profile == TemporalProfile::InfiniteTrace,
-                true,
-            ),
-            identity,
-            atom_slots: form.atom_slots,
-            atoms: BTreeMap::new(),
-            package_atoms,
-            package_mu_universal,
-            package_mu_existential,
-            package_align_skip,
-            fairness_spans,
-            occurrence: Some(form.occurrence),
-        })
-    }
-
-    /// A package atom's node key and slot count, with no source body.
-    pub fn package_atom(&self, atom: FormulaNodeId) -> Option<(&NodeKey, usize)> {
-        self.package_atoms
-            .get(&atom.index())
-            .map(|(node, slots)| (node, *slots))
-    }
-
-    /// The clause with every object parameter bound to the model alias
-    /// `alias` after S3 (test-support only): a clause no well-formed request
-    /// carries when `alias` is no alias of the clause.
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn with_parameter_alias_after_s3(mut self, alias: &str) -> Self {
-        for parameter in &mut self.parameters {
-            parameter.alias = ModelAlias(alias.to_owned());
-        }
-        self
-    }
-}
-
-impl CheckedHyperClause {
-    /// The checked temporal-satisfaction claim over this clause's behaviours.
-    pub fn claim(&self) -> &TemporalClaim {
-        &self.claim
-    }
-
-    /// The declared clause name.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The span of the clause's declaration.
-    pub fn span(&self) -> Span {
-        self.span
-    }
-
-    /// The one temporal profile the clause was checked under. A clause under
-    /// any profile but infinite-trace records it and no form (ADR-023 HS-7).
-    pub fn profile(&self) -> TemporalProfile {
-        self.profile
-    }
-
-    /// The distinct subject aliases, in order of first use: the request
-    /// supplies one model subject for each (ADR-023 HM-6).
-    pub fn aliases(&self) -> &[ModelAlias] {
-        &self.aliases
-    }
-
-    /// Authenticated model identities of a package form's subject aliases.
-    /// Source clauses retain no package mapping and resolve through their graph.
-    pub fn package_subject_models(&self) -> Option<&BTreeMap<String, Arc<str>>> {
-        self.package_subject_models.as_ref()
-    }
-
-    /// The object parameters, in source order.
-    pub fn parameters(&self) -> &[ObjectParameter] {
-        &self.parameters
-    }
-
-    /// The declared object type of parameter `index`.
-    pub fn parameter_object_type(&self, index: usize) -> Option<&EffectiveId> {
-        self.parameters
-            .get(index)
-            .map(|parameter| &parameter.object)
-    }
-
-    /// The quantifier prefix, in source order.
-    pub fn quantifiers(&self) -> &[CheckedQuantifier] {
-        &self.quantifiers
-    }
-
-    /// How many of the quantifier prefix's leading variables are universal.
-    /// Every existential variable follows them: an `exists` before a
-    /// `forall` is HP-4 (FR-173).
-    pub fn universals(&self) -> usize {
-        self.quantifiers
-            .iter()
-            .take_while(|quantifier| quantifier.kind == QuantifierKind::Forall)
-            .count()
-    }
-
-    /// The `match` block's expression; `None` when there is no block.
-    pub fn match_expression(&self) -> Option<&Expression> {
-        self.match_expression.as_ref()
-    }
-
-    /// The `match` conjuncts that read universal variables only (`mu_U`).
-    pub fn mu_universal(&self) -> &[CheckedStepPredicate] {
-        &self.mu_universal
-    }
-
-    /// The `match` conjuncts that read an existential variable (`mu_E`).
-    pub fn mu_existential(&self) -> &[CheckedStepPredicate] {
-        &self.mu_existential
-    }
-
-    /// Whether the clause has a `match` conjunct that reads universal
-    /// variables only: a source-checked one or one read from a package.
-    pub fn has_universal_match(&self) -> bool {
-        !self.mu_universal.is_empty() || !self.package_mu_universal.is_empty()
-    }
-
-    /// Whether the clause has a `match` conjunct that reads an existential
-    /// variable: a source-checked one or one read from a package.
-    pub fn has_existential_match(&self) -> bool {
-        !self.mu_existential.is_empty() || !self.package_mu_existential.is_empty()
-    }
-
-    /// The operations whose steps the traces skip when they align; empty for
-    /// lockstep.
-    pub fn align_skip(&self) -> &[OperationKey] {
-        &self.align_skip
-    }
-
-    /// Every operator node of the body, connectives included, in arena order.
-    pub fn operators(&self) -> &[CheckedOperator] {
-        &self.operators
-    }
-
-    /// The checked body, over indexed atoms.
-    pub fn body(&self) -> &CheckedFormula {
-        &self.body
-    }
-
-    /// The clause's form (FR-173); `None` under a profile other than
-    /// infinite-trace and event-position false-extension.
-    pub fn form(&self) -> Option<&HyperForm> {
-        self.form.as_ref()
-    }
-
-    /// The swappable classes of universal variables (FR-174); empty unless
-    /// the clause is HP-2 or HP-6 and has a symmetry.
-    pub fn copy_group(&self) -> &CopyGroup {
-        &self.copy_group
-    }
-
-    /// The clause's identity members (ADR-023 HV-7).
-    pub fn identity(&self) -> &HyperIdentity {
-        &self.identity
-    }
-
-    /// One entry per atom slot, in slot order (FR-487 "Atom slots"): every
-    /// atom of the clause has the same slot list.
-    pub fn atom_slots(&self) -> &[AtomSlot] {
-        &self.atom_slots
-    }
-
-    /// The checked condition of the `holds` atom `atom` and its slot count;
-    /// `None` for a node that is not a `holds` atom of the body.
-    pub fn condition(&self, atom: FormulaNodeId) -> Option<(CheckedNode<'_>, usize)> {
-        let condition = self.atoms.get(&atom.index())?;
-        Some((condition.root(), condition.slots))
-    }
-
-    /// The component (trace variable index, quantifier order) selected by each
-    /// model read or indexed reference literal in the `holds` atom `atom`,
-    /// keyed by the checked node's location. Reference literals use this
-    /// mapping for subject-specific created-object lookup (W38).
-    pub fn component_reads(&self, atom: FormulaNodeId) -> Option<&BTreeMap<Location, usize>> {
-        self.atoms.get(&atom.index()).map(|atom| &atom.components)
-    }
-
-    /// Both parts' `match` conjuncts in source order, as `(part, index in
-    /// that part)`, ordered by [`CheckedStepPredicate::span`] start (FR-488
-    /// "Inputs"). The package keeps no part or index, so the split between
-    /// `mu_U` and `mu_E` is recomputed from the checked clause.
-    pub fn conjuncts(&self) -> Vec<(MatchPart, usize)> {
-        let mut ordered: Vec<(usize, MatchPart, usize)> = self
-            .mu_universal
-            .iter()
-            .enumerate()
-            .map(|(index, conjunct)| (conjunct.span.start, MatchPart::Universal, index))
-            .chain(
-                self.mu_existential
-                    .iter()
-                    .enumerate()
-                    .map(|(index, conjunct)| (conjunct.span.start, MatchPart::Existential, index)),
+    let aliases: Vec<String> = form.aliases;
+    let quantifiers: Vec<CheckedQuantifier> = form
+        .quantifiers
+        .into_iter()
+        .map(|q| {
+            construct::checked_quantifier(
+                trace_quantifier_kind(q.kind),
+                q.variable,
+                q.alias,
+                q.fairness,
             )
-            .collect();
-        ordered.sort_by_key(|(start, _, _)| *start);
-        ordered
-            .into_iter()
-            .map(|(_, part, index)| (part, index))
-            .collect()
+        })
+        .collect();
+    if quantifiers.is_empty()
+        || quantifiers
+            .iter()
+            .any(|q| !aliases.iter().any(|alias| alias == q.model_alias()))
+    {
+        return Err(Shape);
     }
-
-    /// The `claim` occurrence `[node, "claim", ordinal]` (ADR-013 O-07) of
-    /// the clause's `hyperproperty` node: the `clause` member of FR-315's
-    /// `HyperProductIdentity`. The emitter assigns it when the package is
-    /// assembled, so a clause that was checked and not assembled has none.
-    /// A consumer reads clauses from `FslCheckedGraph::hyper_clauses()`, which
-    /// are all assembled, never from `HyperTraceFamily::check`.
-    pub fn assembled_occurrence(&self) -> Option<&OccurrenceKey> {
-        self.occurrence.as_ref()
-    }
-
-    /// The same clause, assembled into a package at `occurrence`.
-    pub(crate) fn assembled_at(mut self, occurrence: OccurrenceKey) -> Self {
-        self.occurrence = Some(occurrence);
-        self
-    }
-
-    /// The span of each quantifier's written fairness constraints, one per
-    /// member of its fairness set.
-    pub(crate) fn fairness_spans(&self) -> &[Vec<Span>] {
-        &self.fairness_spans
-    }
-
-    /// The checked condition of each `holds` atom, by arena index.
-    pub(crate) fn atom_conditions(&self) -> &BTreeMap<usize, lowering::AtomCondition> {
-        &self.atoms
-    }
-
-    /// Hand the compound units typing formed to lowering, which keys them.
-    pub(crate) fn take_formed_units(
-        &mut self,
-    ) -> Vec<filament_semantic_value::quantity::UnitTable> {
-        let mut units = Vec::new();
-        for atom in self.atoms.values_mut() {
-            units.push(std::mem::take(&mut atom.formed_units));
+    let mut parameters = Vec::with_capacity(form.parameters.len());
+    let mut populations = Vec::with_capacity(form.parameters.len());
+    for p in form.parameters {
+        if !aliases.contains(&p.alias) {
+            return Err(Shape);
         }
-        for conjunct in self.mu_universal.iter_mut().chain(&mut self.mu_existential) {
-            units.push(std::mem::take(&mut conjunct.condition.formed_units));
-        }
-        units
+        parameters.push(construct::hyper_object_parameter(p.name, p.alias, p.object));
+        populations.push(p.populations);
     }
+    if form.atom_slots.iter().any(|slot| {
+        slot.parameter() >= parameters.len()
+            || slot.trace() >= quantifiers.len()
+            || parameters[slot.parameter()].alias() != quantifiers[slot.trace()].model_alias()
+    }) {
+        return Err(Shape);
+    }
+    let (body, operators) = super::temporal_clause::package::package_formula(&form.formula)?;
+    // FR-173 over the package facts, as S3 classifies them: a form with a
+    // fairness set has no package form read yet, so only HP-2, HP-3, HP-5
+    // and HP-6 are rebuilt.
+    if quantifiers.iter().any(|q| !q.fairness().is_empty()) {
+        return Err(Shape);
+    }
+    let safety =
+        form.profile == TemporalProfile::EventPositionFalseExtension || in_safety_fragment(&body);
+    let hyper_form = classify(&quantifiers, !form.align_skip.is_empty(), safety);
+    if matches!(hyper_form, HyperForm::Other { .. }) {
+        return Err(Shape);
+    }
+    let package_quantifiers: Vec<PackageHyperQuantifier> = quantifiers
+        .iter()
+        .map(|q| PackageHyperQuantifier {
+            variable: q.variable().to_owned(),
+            kind: match q.kind() {
+                provider::QuantifierKind::Forall => QuantifierKind::Forall,
+                provider::QuantifierKind::Exists => QuantifierKind::Exists,
+            },
+            alias: q.model_alias().to_owned(),
+            fairness: q.fairness().to_vec(),
+        })
+        .collect();
+    let mut package_mu_universal = Vec::new();
+    let mut package_mu_existential = Vec::new();
+    let mut normal_universal = Vec::new();
+    let mut normal_existential = Vec::new();
+    for conjunct in form.match_conjuncts {
+        let variables = conjunct.variables();
+        if conjunct.binders.len() != conjunct.slots.len()
+            || variables.iter().any(|variable| {
+                !quantifiers
+                    .iter()
+                    .any(|quantifier| quantifier.variable() == variable)
+            })
+        {
+            return Err(Shape);
+        }
+        let existential = conjunct.reads_existential(&package_quantifiers);
+        let step = construct::package_step_predicate(
+            variables,
+            conjunct.slots.clone(),
+            conjunct.slots.clone(),
+            conjunct.condition,
+            conjunct.slots.len(),
+        );
+        if existential {
+            normal_existential.push(conjunct.normal);
+            package_mu_existential.push(step);
+        } else {
+            normal_universal.push(conjunct.normal);
+            package_mu_universal.push(step);
+        }
+    }
+    let matched = !package_mu_universal.is_empty() || !package_mu_existential.is_empty();
+    let conjunction = |mut operands: Vec<Vec<u8>>| {
+        if !matched {
+            return Vec::new();
+        }
+        operands.sort();
+        node_bytes(b"conjunction", &operands)
+    };
+    let mu_universal_bytes = conjunction(normal_universal);
+    let mu_existential_bytes = conjunction(normal_existential);
+    let align_operations: Vec<OperationKey> = form
+        .align_skip
+        .iter()
+        .map(|skipped| skipped.operation.clone())
+        .collect();
+    let package_align_skip: Vec<NodeKey> = form
+        .align_skip
+        .into_iter()
+        .map(|skipped| skipped.anchor)
+        .collect();
+    let mut package_atoms = BTreeMap::new();
+    for (index, node, slots) in form.atoms {
+        if !matches!(
+            body.nodes().get(index),
+            Some(filament_checked::model::temporal::FormulaNode::Holds)
+        ) || slots != form.atom_slots.len()
+            || package_atoms.insert(index, (node, slots)).is_some()
+        {
+            return Err(Shape);
+        }
+    }
+    if body.nodes().iter().enumerate().any(|(index, node)| {
+        matches!(node, filament_checked::model::temporal::FormulaNode::Holds)
+            && !package_atoms.contains_key(&index)
+    }) {
+        return Err(Shape);
+    }
+    let atom_count = package_atoms.len();
+    let mut seen = BTreeSet::new();
+    let mut expected = Vec::new();
+    let mut previous_class = None;
+    for class in form.copy_group.classes() {
+        if class.len() < 2 {
+            return Err(Shape);
+        }
+        let mut indices = Vec::with_capacity(class.len());
+        for variable in class {
+            let index = quantifiers
+                .iter()
+                .position(|q| q.variable() == variable)
+                .ok_or(Shape)?;
+            if !seen.insert(index) || indices.last().is_some_and(|last| *last >= index) {
+                return Err(Shape);
+            }
+            indices.push(index);
+        }
+        let first = indices[0];
+        if previous_class.is_some_and(|previous| previous >= first)
+            || indices
+                .iter()
+                .any(|index| quantifiers[*index].model_alias() != quantifiers[first].model_alias())
+        {
+            return Err(Shape);
+        }
+        previous_class = Some(first);
+        expected.extend(indices.windows(2).map(|pair| (pair[0], pair[1])));
+    }
+    expected.sort_unstable_by_key(|pair| pair.1);
+    if expected.len() != form.copy_group.generators().len() {
+        return Err(Shape);
+    }
+    for (generator, pair) in form.copy_group.generators().iter().zip(expected) {
+        if generator.first() >= quantifiers.len()
+            || generator.second() >= quantifiers.len()
+            || generator.first() == generator.second()
+            || (generator.first(), generator.second()) != pair
+            || generator.atoms().len() != atom_count
+            || generator
+                .atoms()
+                .iter()
+                .enumerate()
+                .any(|(at, other)| generator.atoms().get(*other) != Some(&at))
+        {
+            return Err(Shape);
+        }
+    }
+    let roots: Vec<ValueType> = parameters
+        .iter()
+        .map(|parameter| ValueType::Reference(parameter.object().clone()))
+        .collect();
+    let domains = classify_domains(&roots.iter().collect::<Vec<_>>(), types, position_limit)
+        .map_err(Domains)?;
+    let identity = construct::hyper_identity_with_package_steps(
+        aliases,
+        parameters.clone(),
+        quantifiers
+            .iter()
+            .map(|q| (q.kind(), q.model_alias().to_owned(), q.fairness().to_vec()))
+            .collect(),
+        mu_universal_bytes,
+        mu_existential_bytes,
+        align_operations.clone(),
+        form.normal_body,
+        package_mu_universal,
+        package_mu_existential,
+        package_align_skip,
+    );
+    let fairness_spans = vec![Vec::new(); quantifiers.len()];
+    // FR-174 detects swaps among the universal variables of a form with no
+    // existential one, as S3 does: any other form has none.
+    let copy_group = if matches!(
+        hyper_form,
+        HyperForm::Universal | HyperForm::ProjectionAligned
+    ) {
+        form.copy_group
+    } else {
+        CopyGroup::default()
+    };
+    let draft = HyperClauseDraft {
+        name: form.name,
+        profile: form.profile,
+        quantifiers,
+        parameters,
+        align_skip: align_operations,
+        formula: body,
+        form: Some(hyper_form),
+        copy_group,
+        mu_universal: Vec::new(),
+        mu_existential: Vec::new(),
+        atom_slots: form.atom_slots,
+        atoms: BTreeMap::new(),
+        package_atoms,
+        identity,
+        claim: temporal_clause::view::claim_of(
+            domains,
+            form.profile == TemporalProfile::InfiniteTrace,
+            true,
+        ),
+        facts: HyperClauseFacts {
+            span: form.span,
+            subject_models: Some(form.subject_models),
+            populations,
+            match_expression: None,
+            universal: Vec::new(),
+            existential: Vec::new(),
+            operators,
+            fairness_spans,
+        },
+        atom_data: BTreeMap::new(),
+        universal_data: Vec::new(),
+        existential_data: Vec::new(),
+    };
+    Ok(draft.publish(Some(form.occurrence)))
 }
+
 
 /// Which part of a `match` block a conjunct belongs to (FR-172, ADR-023
 /// HM-3).
@@ -1441,81 +816,6 @@ pub enum MatchPart {
     Existential,
 }
 
-/// A `relation` over model executions, checked (FR-172 "Outputs").
-#[derive(Clone)]
-pub struct CheckedModelRelation {
-    name: String,
-    span: Span,
-    executions: Vec<(String, OperationKey)>,
-    /// The selected model alias for each execution, aligned with
-    /// `executions`.
-    execution_aliases: Vec<String>,
-    /// The used model aliases in this source unit's declaration order.
-    aliases: Vec<String>,
-    /// The source body, retained for diagnostics and source maps.
-    body: Expression,
-    /// The body expression's source spans for S4 source-map entries.
-    body_spans: ExpressionSpans,
-    /// The typed value body that S4 lowers, with one local slot for every
-    /// execution's self, result (when present) and parameters.
-    typed_body: CheckedBody,
-    /// The body binder names and types in the slot order above.
-    body_parameters: Vec<(String, ValueType)>,
-    /// The execution and state observation selected by each model read.
-    component_reads: BTreeMap<Location, (usize, Observation)>,
-    claim: TemporalClaim,
-    code_domains: BTreeMap<(usize, Vec<u32>), DomainKind>,
-    /// The S4 step-relation node key, once assembled.
-    identity: Option<filament_exact::NodeKey>,
-    /// Its `claim` occurrence, once assembled.
-    occurrence: Option<OccurrenceKey>,
-}
-
-impl DebugWith for CheckedModelRelation {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        let Self {
-            name,
-            span,
-            executions,
-            execution_aliases,
-            aliases,
-            body,
-            body_spans,
-            typed_body,
-            body_parameters,
-            component_reads,
-            claim,
-            code_domains,
-            identity,
-            occurrence,
-        } = self;
-        f.debug_struct("CheckedModelRelation")
-            .field("name", &name)
-            .field("span", &span)
-            .field("executions", &executions)
-            .field("execution_aliases", &execution_aliases)
-            .field("aliases", &aliases)
-            .field("body", &body)
-            .field("body_spans", &body_spans)
-            .field("typed_body", &typed_body)
-            .field("body_parameters", &body_parameters)
-            .field("component_reads", &component_reads)
-            .field("claim", &claim)
-            .field("code_domains", &code_domains)
-            .field(
-                "identity",
-                &identity.as_ref().map(|key| NodeKeyDebug(key, table)),
-            )
-            .field("occurrence", &occurrence)
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for CheckedModelRelation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        standalone(f, self)
-    }
-}
 
 /// The `operation-contract` requirement of a step relation's code claim
 /// (FR-180 "Hand-over"), before the checked nodes it is keyed by exist.
@@ -1558,123 +858,52 @@ impl OperationContractClaim {
     }
 }
 
-impl CheckedModelRelation {
-    /// The declared relation name.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The span of the relation's declaration.
-    pub fn span(&self) -> Span {
-        self.span
-    }
-
-    /// Each execution variable and the model operation it ranges over, in
-    /// order.
-    pub fn executions(&self) -> &[(String, OperationKey)] {
-        &self.executions
-    }
-
-    /// The selected model alias for each execution, in source order.
-    pub fn execution_aliases(&self) -> &[String] {
-        &self.execution_aliases
-    }
-
-    /// The distinct used model aliases, in model declaration order.
-    pub fn aliases(&self) -> &[String] {
-        &self.aliases
-    }
-
-    /// The relation's body, every read of which was typed under the value
-    /// profile: a Boolean over each execution's arguments, result and
-    /// receiver's pre-state and post-state. S4 lowers it to FR-322 terms.
-    pub fn body(&self) -> &Expression {
-        &self.body
-    }
-
-    /// The source spans of the checked relation body.
-    pub(crate) fn body_spans(&self) -> &ExpressionSpans {
-        &self.body_spans
-    }
-
-    /// The typed S3 body whose nodes S4 lowers.
-    pub fn typed_body(&self) -> &CheckedBody {
-        &self.typed_body
-    }
-
-    /// The typed body binders, in the order their local slots name them.
-    pub fn body_parameters(&self) -> &[(String, ValueType)] {
-        &self.body_parameters
-    }
-
-    /// Execution index and pre/post observation for each model read.
-    pub fn component_reads(&self) -> &BTreeMap<Location, (usize, Observation)> {
-        &self.component_reads
-    }
-
-    /// The relation's form: always HP-1 (FR-173).
-    pub fn form(&self) -> HyperForm {
-        HyperForm::StepRelation
-    }
-
-    /// The model claim: `temporal-satisfaction` over the model's behaviours.
-    pub fn model_claim(&self) -> &TemporalClaim {
-        &self.claim
-    }
-
-    /// The code claim (ADR-023 XC-1), present only when every execution's
-    /// operation is bound to an implementation by `abstraction`.
-    pub fn code_claim(
-        &self,
-        abstraction: &CheckedAbstractionRelation,
-    ) -> Option<OperationContractClaim> {
-        self.executions
-            .iter()
-            .all(|(_, operation)| {
-                abstraction
-                    .get(&AbstractionKey::Frame(operation.clone()))
-                    .is_some()
-            })
-            .then(|| OperationContractClaim {
-                domains: self.code_domains.clone(),
-            })
-    }
-
-    /// The step-relation node key after S4 assembly.
-    pub fn identity(&self) -> Option<filament_exact::NodeKey> {
-        self.identity.clone()
-    }
-
-    /// The node's `claim` occurrence after S4 assembly.
-    pub fn occurrence(&self) -> Option<&OccurrenceKey> {
-        self.occurrence.as_ref()
-    }
-
-    pub(crate) fn assembled_at(
-        mut self,
-        identity: filament_exact::NodeKey,
-        occurrence: OccurrenceKey,
-    ) -> Self {
-        self.identity = Some(identity);
-        self.occurrence = Some(occurrence);
-        self
-    }
+/// The code claim of a step relation (ADR-023 XC-1), present only when every
+/// execution's operation is bound to an implementation by `abstraction`.
+pub fn relation_code_claim(
+    executions: &[filament_checked::model::hyper::RelationExecution],
+    facts: &RelationFacts,
+    abstraction: &CheckedAbstractionRelation,
+) -> Option<OperationContractClaim> {
+    executions
+        .iter()
+        .all(|execution| {
+            abstraction
+                .get(&AbstractionKey::Frame(execution.operation().clone()))
+                .is_some()
+        })
+        .then(|| OperationContractClaim {
+            domains: facts.code_domains().clone(),
+        })
 }
-
-/// A clause checked by [`HyperTraceFamily::check`].
+/// A clause checked by [`HyperTraceFamily::check`], while the package is
+/// being built.
 #[derive(Clone, Debug)]
-pub enum CheckedHyper {
+pub(crate) enum HyperChecked {
     /// A hyper clause over `behaviours`.
-    Behaviours(Box<CheckedHyperClause>),
+    Behaviours(Box<HyperClauseDraft>),
     /// A hyper clause over a request-supplied finite trace population.
     Finite(Box<CheckedFiniteHyperClause>),
     /// A relation over model executions.
-    Relation(Box<CheckedModelRelation>),
+    Relation(Box<RelationDraft>),
+}
+
+/// A clause checked as the assembler's check would (test-support only), with
+/// no package assembled: each record is the provider's with its facts.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug)]
+pub enum CheckedHyper {
+    /// A hyper clause over `behaviours`.
+    Behaviours(Box<(CheckedHyperClause, HyperClauseFacts)>),
+    /// A hyper clause over a request-supplied finite trace population.
+    Finite(Box<CheckedFiniteHyperClause>),
+    /// A relation over model executions.
+    Relation(Box<(CheckedModelRelation, RelationFacts)>),
 }
 
 impl FamilyContract for HyperTraceFamily {
     type Form = HyperDeclaration;
-    type Checked = CheckedHyper;
+    type Checked = HyperChecked;
     type Cause = SemanticCheckRefusal;
     type Declarations<'a> = HyperDeclarations<'a>;
     type Claim = TemporalClaim;
@@ -1682,15 +911,19 @@ impl FamilyContract for HyperTraceFamily {
     fn check<'a>(
         form: &HyperDeclaration,
         cx: &mut CheckContext<'a, HyperDeclarations<'a>>,
-    ) -> CheckOutcome<CheckedHyper, SemanticCheckRefusal> {
+    ) -> CheckOutcome<HyperChecked, SemanticCheckRefusal> {
         check_declaration(form, cx).map(Staged::new)
     }
 
-    fn requirements(checked: &CheckedHyper) -> Vec<TemporalClaim> {
+    fn requirements(checked: &HyperChecked) -> Vec<TemporalClaim> {
         match checked {
-            CheckedHyper::Behaviours(clause) => vec![clause.claim.clone()],
-            CheckedHyper::Finite(_) => vec![TemporalClaim::new(BTreeMap::new(), false, false)],
-            CheckedHyper::Relation(relation) => vec![relation.claim.clone()],
+            HyperChecked::Behaviours(clause) => vec![clause.claim.clone()],
+            HyperChecked::Finite(_) => vec![temporal_clause::view::claim_of(
+                BTreeMap::new(),
+                false,
+                false,
+            )],
+            HyperChecked::Relation(relation) => vec![relation.claim.clone()],
         }
     }
 }
@@ -2109,7 +1342,7 @@ fn earliest(found: Vec<Found>) -> Result<(), StageFailure<SemanticCheckRefusal>>
 fn check_declaration<'a>(
     declaration: &HyperDeclaration,
     cx: &mut CheckContext<'a, HyperDeclarations<'a>>,
-) -> Result<CheckedHyper, StageFailure<SemanticCheckRefusal>> {
+) -> Result<HyperChecked, StageFailure<SemanticCheckRefusal>> {
     let declarations = cx.declarations();
     *declarations.clause_source.borrow_mut() = declarations
         .temporal
@@ -2118,11 +1351,11 @@ fn check_declaration<'a>(
         .cloned();
     let checked = match declaration {
         HyperDeclaration::Behaviours(form) => check_behaviours(form, declarations, cx)
-            .map(|clause| CheckedHyper::Behaviours(Box::new(clause))),
+            .map(|clause| HyperChecked::Behaviours(Box::new(clause))),
         HyperDeclaration::Finite(form) => check_finite(form, declarations, cx)
-            .map(|clause| CheckedHyper::Finite(Box::new(clause))),
+            .map(|clause| HyperChecked::Finite(Box::new(clause))),
         HyperDeclaration::Relation(form) => check_relation(form, declarations, cx)
-            .map(|relation| CheckedHyper::Relation(Box::new(relation))),
+            .map(|relation| HyperChecked::Relation(Box::new(relation))),
     };
     // The source is this clause's alone: a lookup outside a clause check
     // reads no clause's unit.
@@ -2313,12 +1546,14 @@ struct Variables<'f> {
 }
 
 impl Variables<'_> {
-    fn alias_of(&self, name: &str) -> Option<&ModelAlias> {
-        self.by_name.get(name).map(|quantifier| &quantifier.alias)
+    fn alias_of(&self, name: &str) -> Option<&str> {
+        self.by_name
+            .get(name)
+            .map(|quantifier| quantifier.model_alias())
     }
 
-    fn kind_of(&self, name: &str) -> Option<QuantifierKind> {
-        self.by_name.get(name).map(|quantifier| quantifier.kind)
+    fn kind_of(&self, name: &str) -> Option<provider::QuantifierKind> {
+        self.by_name.get(name).map(|quantifier| quantifier.kind())
     }
 }
 
@@ -2326,7 +1561,7 @@ fn check_behaviours<'a>(
     form: &HyperBehavioursForm,
     declarations: &HyperDeclarations<'a>,
     cx: &mut CheckContext<'a, HyperDeclarations<'a>>,
-) -> Result<CheckedHyperClause, StageFailure<SemanticCheckRefusal>> {
+) -> Result<HyperClauseDraft, StageFailure<SemanticCheckRefusal>> {
     let temporal = &declarations.temporal;
     let scope = temporal.scope;
     let clause_index = declarations.behaviours_checked.get();
@@ -2341,10 +1576,10 @@ fn check_behaviours<'a>(
     let variables = Variables {
         by_name: quantifiers
             .iter()
-            .map(|quantifier| (quantifier.variable.as_str(), quantifier))
+            .map(|quantifier| (quantifier.variable(), quantifier))
             .collect(),
     };
-    let parameters = checked_parameters(form, declarations, &aliases, &mut found);
+    let (parameters, populations) = checked_parameters(form, declarations, &aliases, &mut found);
 
     // The body: operators and intervals as the clause's profile checks them. A
     // clause under the event-position profile is bounded (FR-326): every
@@ -2375,24 +1610,24 @@ fn check_behaviours<'a>(
     };
     let trace_names: Vec<&str> = quantifiers
         .iter()
-        .map(|quantifier| quantifier.variable.as_str())
+        .map(|quantifier| quantifier.variable())
         .collect();
     let parameter_names: Vec<&str> = parameters
         .iter()
-        .map(|parameter| parameter.name.as_str())
+        .map(|parameter| parameter.name())
         .collect();
     let slots = lowering::AtomSlots::of(
         &quantifiers
             .iter()
-            .map(|quantifier| (quantifier.variable.as_str(), quantifier.alias.as_str()))
+            .map(|quantifier| (quantifier.variable(), quantifier.model_alias()))
             .collect::<Vec<_>>(),
         &parameters
             .iter()
             .map(|parameter| {
                 (
-                    parameter.name.as_str(),
-                    parameter.alias.as_str(),
-                    parameter.object.clone(),
+                    parameter.name(),
+                    parameter.alias(),
+                    parameter.object().clone(),
                 )
             })
             .collect::<Vec<_>>(),
@@ -2400,11 +1635,11 @@ fn check_behaviours<'a>(
     let first_trace = |parameter: &str| {
         let alias = parameters
             .iter()
-            .find(|candidate| candidate.name == parameter)
-            .map(|candidate| &candidate.alias)?;
+            .find(|candidate| candidate.name() == parameter)
+            .map(|candidate| candidate.alias())?;
         quantifiers
             .iter()
-            .position(|quantifier| &quantifier.alias == alias)
+            .position(|quantifier| quantifier.model_alias() == alias)
     };
     let mut nodes = declarations.nodes_used.get();
     let mut atoms: BTreeMap<usize, lowering::AtomCondition> = BTreeMap::new();
@@ -2442,7 +1677,9 @@ fn check_behaviours<'a>(
                         &condition.spans,
                         &parameters
                             .iter()
-                            .map(|parameter| (parameter.name.clone(), parameter.object.clone()))
+                            .map(|parameter| {
+                                (parameter.name().to_owned(), parameter.object().clone())
+                            })
                             .collect(),
                         &BTreeMap::new(),
                         scope,
@@ -2486,7 +1723,7 @@ fn check_behaviours<'a>(
                     &mut nodes,
                     &location,
                     draft.root,
-                    (&draft.slots, draft.labels.clone()),
+                    (&draft.slots, &draft.slot_written, draft.labels.clone()),
                     (&block.expression, &locate),
                 ) {
                     Ok(condition) => lowered.push(condition),
@@ -2507,27 +1744,8 @@ fn check_behaviours<'a>(
 
     let align_skip = checked_align_skip(form, &quantifiers, &aliases, declarations, &mut found);
     earliest(std::mem::take(&mut found))?;
-    let predicates = |drafts: Vec<ConjunctDraft>,
-                      lowered: Vec<lowering::ConjunctCondition>|
-     -> Result<Vec<CheckedStepPredicate>, StageFailure<SemanticCheckRefusal>> {
-        if drafts.len() != lowered.len() {
-            return Err(fault("conjuncts-lowered"));
-        }
-        Ok(drafts
-            .into_iter()
-            .zip(lowered)
-            .map(|(draft, condition)| CheckedStepPredicate {
-                root: draft.root,
-                span: draft.span,
-                variables: draft.variables,
-                reads: draft.reads,
-                slots: draft.slots,
-                condition,
-            })
-            .collect())
-    };
-    let mu_universal = predicates(universal_drafts, lowered_universal)?;
-    let mu_existential = predicates(existential_drafts, lowered_existential)?;
+    let universal = conjuncts_of(universal_drafts, lowered_universal)?;
+    let existential = conjuncts_of(existential_drafts, lowered_existential)?;
 
     let intervals: BTreeMap<_, _> = operators
         .iter()
@@ -2559,14 +1777,14 @@ fn check_behaviours<'a>(
             &quantifiers,
             &form.body,
             match_expression.as_ref(),
-            &mu_universal,
+            &universal.roots(),
         ),
         _ => CopyGroup::default(),
     };
 
     let roots: Vec<ValueType> = parameters
         .iter()
-        .map(|parameter| ValueType::Reference(parameter.object.clone()))
+        .map(|parameter| ValueType::Reference(parameter.object().clone()))
         .collect();
     let root_refs: Vec<&ValueType> = roots.iter().collect();
     let parameter_domains = classify_domains(&root_refs, scope.types(), temporal.position_limit)
@@ -2582,40 +1800,123 @@ fn check_behaviours<'a>(
         &quantifiers,
         &form.body,
         match_expression.as_ref(),
-        (&mu_universal, &mu_existential),
+        (&universal.roots(), &existential.roots()),
         &align_skip,
     );
-    Ok(CheckedHyperClause {
+    let atom_slots = slots.slots().to_vec();
+    let (provider_atoms, atom_data) = split_atoms(atoms);
+    Ok(HyperClauseDraft {
         name: form.name.name.clone(),
-        span: form.span,
         profile,
-        aliases,
-        package_subject_models: None,
-        parameters,
         quantifiers,
-        match_expression,
-        mu_universal,
-        mu_existential,
+        parameters,
         align_skip,
-        operators,
-        body,
+        formula: body,
         form: form_class,
         copy_group,
-        claim: TemporalClaim::new(
+        mu_universal: universal.predicates,
+        mu_existential: existential.predicates,
+        atom_slots,
+        atoms: provider_atoms,
+        package_atoms: BTreeMap::new(),
+        identity,
+        claim: temporal_clause::view::claim_of(
             parameter_domains,
             profile == TemporalProfile::InfiniteTrace,
             true,
         ),
-        identity,
-        atom_slots: slots.slots().to_vec(),
-        atoms,
-        package_atoms: BTreeMap::new(),
-        package_mu_universal: Vec::new(),
-        package_mu_existential: Vec::new(),
-        package_align_skip: Vec::new(),
-        fairness_spans,
-        occurrence: None,
+        facts: HyperClauseFacts {
+            span: form.span,
+            subject_models: None,
+            populations,
+            match_expression,
+            universal: universal.facts,
+            existential: existential.facts,
+            operators,
+            fairness_spans,
+        },
+        atom_data,
+        universal_data: universal.data,
+        existential_data: existential.data,
     })
+}
+
+/// Check that each draft lowered, and keep the provider predicate, source
+/// facts and lowering data of each.
+fn conjuncts_of(
+    drafts: Vec<ConjunctDraft>,
+    lowered: Vec<lowering::ConjunctCondition>,
+) -> Result<Conjuncts, StageFailure<SemanticCheckRefusal>> {
+    if drafts.len() != lowered.len() {
+        return Err(fault("conjuncts-lowered"));
+    }
+    let mut conjuncts = Conjuncts::default();
+    for (draft, condition) in drafts.into_iter().zip(lowered) {
+        conjuncts.facts.push(MatchConjunctFacts {
+            root: draft.root,
+            span: draft.span,
+        });
+        conjuncts.data.push(ConjunctData {
+            slot_names: condition.slot_names,
+            formed_units: condition.formed_units,
+            written: draft.slot_written,
+        });
+        conjuncts
+            .predicates
+            .push(filament_checked::construct::checked_step_predicate(
+                draft.variables,
+                draft.reads,
+                draft.slots,
+                condition.body,
+                condition.slots,
+            ));
+    }
+    Ok(conjuncts)
+}
+
+/// Split each lowered atom into its provider condition and its lowering data.
+fn split_atoms(
+    atoms: BTreeMap<usize, lowering::AtomCondition>,
+) -> (
+    BTreeMap<usize, CheckedAtomCondition>,
+    BTreeMap<usize, AtomData>,
+) {
+    let mut provider_atoms = BTreeMap::new();
+    let mut atom_data = BTreeMap::new();
+    for (index, atom) in atoms {
+        provider_atoms.insert(
+            index,
+            filament_checked::construct::checked_atom_condition(
+                atom.body,
+                atom.slots,
+                atom.components,
+            ),
+        );
+        atom_data.insert(
+            index,
+            AtomData {
+                slot_names: atom.slot_names,
+                formed_units: atom.formed_units,
+                read_spans: atom.read_spans,
+            },
+        );
+    }
+    (provider_atoms, atom_data)
+}
+
+/// One part of a clause's `match` conjuncts as checked: the provider
+/// predicates, their source facts and what lowering reads of each.
+#[derive(Default)]
+struct Conjuncts {
+    predicates: Vec<CheckedStepPredicate>,
+    facts: Vec<MatchConjunctFacts>,
+    data: Vec<ConjunctData>,
+}
+
+impl Conjuncts {
+    fn roots(&self) -> Vec<ExprId> {
+        self.facts.iter().map(|facts| facts.root).collect()
+    }
 }
 
 /// The quantifiers, each bound to its alias and its fairness set. A quantifier
@@ -2657,12 +1958,12 @@ fn checked_quantifiers(
         }
         let (fairness, fairness_spans) =
             checked_fairness(quantifier, &alias.name, declarations, found);
-        checked.push(CheckedQuantifier {
-            kind: quantifier.kind,
-            variable: quantifier.variable.name.clone(),
-            alias: ModelAlias(alias.name.clone()),
+        checked.push(filament_checked::construct::checked_quantifier(
+            trace_quantifier_kind(quantifier.kind),
+            quantifier.variable.name.clone(),
+            alias.name.clone(),
             fairness,
-        });
+        ));
         spans.push(fairness_spans);
     }
     Ok((checked, spans))
@@ -2703,7 +2004,7 @@ fn resolve_operation<'s>(
 ) -> Result<
     (
         FairnessOperation,
-        &'s crate::model::operation::OperationDeclaration,
+        &'s filament_checked::model::operation::OperationDeclaration,
     ),
     TemporalCause,
 > {
@@ -2739,11 +2040,11 @@ fn resolve_operation<'s>(
 }
 
 /// The distinct aliases of `quantifiers`, in order of first use.
-fn distinct_aliases(quantifiers: &[CheckedQuantifier]) -> Vec<ModelAlias> {
-    let mut aliases: Vec<ModelAlias> = Vec::new();
+fn distinct_aliases(quantifiers: &[CheckedQuantifier]) -> Vec<String> {
+    let mut aliases: Vec<String> = Vec::new();
     for quantifier in quantifiers {
-        if !aliases.contains(&quantifier.alias) {
-            aliases.push(quantifier.alias.clone());
+        if !aliases.iter().any(|alias| alias == quantifier.model_alias()) {
+            aliases.push(quantifier.model_alias().to_owned());
         }
     }
     aliases
@@ -2769,11 +2070,12 @@ fn operation_key(
 fn checked_parameters(
     form: &HyperBehavioursForm,
     declarations: &HyperDeclarations<'_>,
-    aliases: &[ModelAlias],
+    aliases: &[String],
     found: &mut Vec<Found>,
-) -> Vec<ObjectParameter> {
+) -> (Vec<ObjectParameter>, Vec<Vec<PopulationDomain>>) {
     let scope = declarations.temporal.scope;
     let mut checked = Vec::new();
+    let mut populations = Vec::new();
     let mut seen: Vec<&str> = Vec::new();
     for parameter in &form.parameters {
         let name = parameter.name.name.clone();
@@ -2801,7 +2103,7 @@ fn checked_parameters(
             .first()
             .map(String::as_str)
             .unwrap_or_default();
-        if !aliases.iter().any(|bound| bound.as_str() == alias) {
+        if !aliases.iter().any(|bound| bound == alias) {
             found.push(Found::Hyper(HyperCause::UnboundParameterAlias {
                 parameter: name,
                 span,
@@ -2815,18 +2117,18 @@ fn checked_parameters(
             }));
             continue;
         };
-        checked.push(ObjectParameter {
+        populations.push(populations_overlapping(
+            declarations.models,
+            object.clone(),
+            scope.types(),
+        ));
+        checked.push(filament_checked::construct::hyper_object_parameter(
             name,
-            alias: ModelAlias(alias.to_owned()),
-            populations: populations_overlapping(
-                declarations.models,
-                object.clone(),
-                scope.types(),
-            ),
+            alias.to_owned(),
             object,
-        });
+        ));
     }
-    checked
+    (checked, populations)
 }
 
 /// One node of an expression with the span of its CST node and its parent.
@@ -3072,7 +2374,7 @@ fn check_atom(
     variables: &Variables<'_>,
     found: &mut Vec<Found>,
 ) {
-    let parameter = |name: &str| parameters.iter().find(|parameter| parameter.name == name);
+    let parameter = |name: &str| parameters.iter().find(|parameter| parameter.name() == name);
     let enclosing = lowering::enclosing_reads(expression);
     let mut located: Vec<Option<Span>> = vec![None; expression.len()];
     walk(expression, spans, |visit| {
@@ -3140,7 +2442,7 @@ fn check_atom(
                             _ => None,
                         };
                         if let (Some(owner), Some(alias)) = (root_parameter, trace_alias) {
-                            if &owner.alias != alias {
+                            if owner.alias() != alias {
                                 let at = located.get(read.index()).copied().flatten();
                                 found.push(Found::Hyper(HyperCause::MismatchedTrace {
                                     span: at.unwrap_or(span),
@@ -3169,6 +2471,8 @@ struct ConjunctDraft {
     variables: Vec<String>,
     reads: Vec<StepRead>,
     slots: Vec<StepRead>,
+    /// The operation as the label writes it, for each of `slots`.
+    slot_written: Vec<Option<String>>,
     /// The operation text of each label constant the conjunct writes.
     labels: BTreeMap<String, String>,
 }
@@ -3338,7 +2642,7 @@ fn check_match(
         let span = located
             .and_then(|id| block.spans.span(id))
             .ok_or_else(|| fault("conjunct-has-span"))?;
-        let mut reads = Vec::new();
+        let mut reads: Vec<(StepRead, Option<String>)> = Vec::new();
         let mut variable_names: Vec<String> = Vec::new();
         let mut labels: BTreeMap<String, String> = BTreeMap::new();
         let mut subtree = vec![(conjunct, located)];
@@ -3360,7 +2664,7 @@ fn check_match(
                         found.push(Found::Hyper(HyperCause::BodyIllTyped { span }));
                     }
                 }
-                ExprNode::Stutter => reads.push(StepRead::Stutter),
+                ExprNode::Stutter => reads.push((StepRead::Stutter, None)),
                 ExprNode::Name(name) => match qualify(declarations, name) {
                     Qualified::Operation(alias, key) => {
                         if label_constant_of(node, &alias, &parents, variables) {
@@ -3452,11 +2756,11 @@ fn check_match(
             });
         }
         let existential_conjunct = reads_existential(conjunct, |name| {
-            variables.kind_of(name) == Some(QuantifierKind::Exists)
+            variables.kind_of(name) == Some(provider::QuantifierKind::Exists)
         });
-        let mut slots: Vec<StepRead> = Vec::new();
+        let mut slots: Vec<(StepRead, Option<String>)> = Vec::new();
         for read in &reads {
-            if !matches!(read, StepRead::Stutter) && !slots.contains(read) {
+            if !matches!(read.0, StepRead::Stutter) && !slots.contains(read) {
                 slots.push(read.clone());
             }
         }
@@ -3464,8 +2768,9 @@ fn check_match(
             root: conjunct.id(),
             span,
             variables: variable_names,
-            reads,
-            slots,
+            reads: reads.into_iter().map(|(read, _)| read).collect(),
+            slot_written: slots.iter().map(|(_, written)| written.clone()).collect(),
+            slots: slots.into_iter().map(|(read, _)| read).collect(),
             labels,
         };
         if existential_conjunct {
@@ -3511,7 +2816,7 @@ fn label_compared(
         // A name that is no operation is refused as the state read or the
         // missing name it is, not as a misused label.
         ExprNode::Name(name) => match qualify(declarations, name) {
-            Qualified::Operation(written, _) => written == alias.as_str(),
+            Qualified::Operation(written, _) => written == alias,
             Qualified::Nothing | Qualified::Member | Qualified::Other => true,
         },
         _ => false,
@@ -3542,7 +2847,7 @@ fn label_constant_of(
     matches!(
         node.tree().at(other).node(),
         ExprNode::StepLabel { trace, label: StepLabelForm::Operation }
-            if variables.alias_of(trace).is_some_and(|bound| bound.as_str() == alias)
+            if variables.alias_of(trace).is_some_and(|bound| bound == alias)
     )
 }
 
@@ -3559,7 +2864,7 @@ fn step_read(
     variables: &Variables<'_>,
     declarations: &HyperDeclarations<'_>,
     span: Span,
-) -> Result<StepRead, HyperCause> {
+) -> Result<(StepRead, Option<String>), HyperCause> {
     let alias = variables
         .alias_of(trace)
         .ok_or_else(|| HyperCause::UnknownTrace {
@@ -3567,14 +2872,20 @@ fn step_read(
             span,
         })?;
     match label {
-        StepLabelForm::Operation => Ok(StepRead::Operation {
-            trace: trace.to_owned(),
-        }),
-        StepLabelForm::Receiver => Ok(StepRead::Receiver {
-            trace: trace.to_owned(),
-            object: receiver_object(declarations, alias.as_str())
-                .ok_or(HyperCause::MatchReadsState { span })?,
-        }),
+        StepLabelForm::Operation => Ok((
+            StepRead::Operation {
+                trace: trace.to_owned(),
+            },
+            None,
+        )),
+        StepLabelForm::Receiver => Ok((
+            StepRead::Receiver {
+                trace: trace.to_owned(),
+                object: receiver_object(declarations, alias)
+                    .ok_or(HyperCause::MatchReadsState { span })?,
+            },
+            None,
+        )),
         StepLabelForm::Argument {
             operation,
             parameter,
@@ -3584,12 +2895,12 @@ fn step_read(
                 span,
             };
             let name = NameForm {
-                name: format!("{}::{operation}", alias.as_str()),
-                segments: vec![alias.as_str().to_owned(), operation.clone()].into(),
+                name: format!("{alias}::{operation}"),
+                segments: vec![alias.to_owned(), operation.clone()].into(),
                 span,
             };
             let (resolved, declaration) =
-                resolve_operation(declarations, alias.as_str(), &name).map_err(|_| unresolved())?;
+                resolve_operation(declarations, alias, &name).map_err(|_| unresolved())?;
             let index = declaration
                 .parameters()
                 .iter()
@@ -3599,15 +2910,16 @@ fn step_read(
             if !decodable_argument(value_type) {
                 return Err(HyperCause::BodyUnsupported { span });
             }
-            Ok(StepRead::Argument(Box::new(ArgumentRead {
-                trace: trace.to_owned(),
-                operation: operation_key(declarations, alias.as_str(), &resolved)
-                    .ok_or_else(unresolved)?,
-                written: operation.clone(),
-                parameter: parameter.clone(),
-                index,
-                parameter_type: value_type.clone(),
-            })))
+            Ok((
+                StepRead::Argument(Box::new(filament_checked::construct::argument_read(
+                    trace.to_owned(),
+                    operation_key(declarations, alias, &resolved).ok_or_else(unresolved)?,
+                    parameter.clone(),
+                    index,
+                    value_type.clone(),
+                ))),
+                Some(operation.clone()),
+            ))
         }
     }
 }
@@ -3642,7 +2954,7 @@ fn receiver_object(declarations: &HyperDeclarations<'_>, alias: &str) -> Option<
 fn checked_align_skip(
     form: &HyperBehavioursForm,
     quantifiers: &[CheckedQuantifier],
-    aliases: &[ModelAlias],
+    aliases: &[String],
     declarations: &HyperDeclarations<'_>,
     found: &mut Vec<Found>,
 ) -> Vec<OperationKey> {
@@ -3655,7 +2967,7 @@ fn checked_align_skip(
     let mut keys: Vec<OperationKey> = Vec::new();
     for entry in &skip.operations {
         let alias = entry.name.split("::").next().unwrap_or_default();
-        if !aliases.iter().any(|bound| bound.as_str() == alias) {
+        if !aliases.iter().any(|bound| bound == alias) {
             found.push(Found::Hyper(HyperCause::AlignSkipUnbound {
                 span: entry.span,
             }));
@@ -3678,7 +2990,7 @@ fn checked_align_skip(
     }
     if quantifiers
         .iter()
-        .any(|quantifier| !quantifier.fairness.is_empty())
+        .any(|quantifier| !quantifier.fairness().is_empty())
     {
         for written in form
             .quantifiers
@@ -3706,11 +3018,14 @@ trait QuantifierFacts {
 
 impl QuantifierFacts for CheckedQuantifier {
     fn kind(&self) -> QuantifierKind {
-        self.kind
+        match CheckedQuantifier::kind(self) {
+            provider::QuantifierKind::Forall => QuantifierKind::Forall,
+            provider::QuantifierKind::Exists => QuantifierKind::Exists,
+        }
     }
 
     fn has_fairness(&self) -> bool {
-        !self.fairness.is_empty()
+        !self.fairness().is_empty()
     }
 }
 
@@ -4312,14 +3627,13 @@ pub(super) fn encode_event(formula: &TemporalFormulaForm, binder: Option<&str>) 
 /// conjunction under `swap`, and whether an opaque node reads a trace variable.
 fn encode_conjuncts(
     expression: Option<&Expression>,
-    predicates: &[CheckedStepPredicate],
+    roots: &[ExprId],
     swap: Swap<'_>,
 ) -> (Vec<u8>, bool) {
     let Some(expression) = expression else {
         return (Vec::new(), false);
     };
-    let roots: Vec<ExprId> = predicates.iter().map(|predicate| predicate.root).collect();
-    let encodings = encode_expression(expression, swap, &roots);
+    let encodings = encode_expression(expression, swap, roots);
     let mut operands = encodings.kept;
     operands.sort();
     (
@@ -4335,23 +3649,22 @@ fn copy_group(
     quantifiers: &[CheckedQuantifier],
     body: &TemporalFormulaForm,
     match_expression: Option<&Expression>,
-    mu_universal: &[CheckedStepPredicate],
+    mu_universal: &[ExprId],
 ) -> CopyGroup {
     let universal: Vec<&CheckedQuantifier> = quantifiers
         .iter()
-        .filter(|quantifier| quantifier.kind == QuantifierKind::Forall)
+        .filter(|quantifier| quantifier.kind() == provider::QuantifierKind::Forall)
         .collect();
     let (plain_body, _) = encode_formula(body, Swap(None, None));
     let (plain_mu, _) = encode_conjuncts(match_expression, mu_universal, Swap(None, None));
     let (plain_atoms, _) = atom_encodings(body, Swap(None, None));
     let swappable = |first: &CheckedQuantifier, second: &CheckedQuantifier| {
-        if first.alias != second.alias || !same_set(&first.fairness, &second.fairness) {
+        if first.model_alias() != second.model_alias()
+            || !same_set(first.fairness(), second.fairness())
+        {
             return false;
         }
-        let swap = Swap(
-            Some((first.variable.as_str(), second.variable.as_str())),
-            None,
-        );
+        let swap = Swap(Some((first.variable(), second.variable())), None);
         let (swapped_body, body_opaque) = encode_formula(body, swap);
         let (swapped_mu, mu_opaque) = encode_conjuncts(match_expression, mu_universal, swap);
         !body_opaque && !mu_opaque && swapped_body == plain_body && swapped_mu == plain_mu
@@ -4378,7 +3691,7 @@ fn copy_group(
         classes
             .entry(class_of[position])
             .or_default()
-            .push(variable.variable.as_str());
+            .push(variable.variable());
     }
     // A generator for each pair of consecutive variables of a class. A class
     // whose pair cannot be matched atom for atom is left out, so the group
@@ -4386,7 +3699,7 @@ fn copy_group(
     let position = |name: &str| {
         quantifiers
             .iter()
-            .position(|quantifier| quantifier.variable == name)
+            .position(|quantifier| quantifier.variable() == name)
     };
     let mut kept: Vec<Vec<String>> = Vec::new();
     let mut generators = Vec::new();
@@ -4395,11 +3708,11 @@ fn copy_group(
             .windows(2)
             .map(|pair| {
                 let (swapped, _) = atom_encodings(body, Swap(Some((pair[0], pair[1])), None));
-                Some(CopyGenerator {
-                    first: position(pair[0])?,
-                    second: position(pair[1])?,
-                    atoms: atom_exchange(&plain_atoms, &swapped)?,
-                })
+                Some(filament_checked::construct::copy_generator(
+                    position(pair[0])?,
+                    position(pair[1])?,
+                    atom_exchange(&plain_atoms, &swapped)?,
+                ))
             })
             .collect();
         if let Some(pairs) = pairs {
@@ -4407,10 +3720,7 @@ fn copy_group(
             kept.push(class.into_iter().map(str::to_owned).collect());
         }
     }
-    CopyGroup {
-        classes: kept,
-        generators,
-    }
+    filament_checked::construct::copy_group(kept, generators)
 }
 
 /// The normal-form encoding of each `holds` atom of `body` under `swap`, in
@@ -4456,30 +3766,34 @@ fn same_set(first: &[FairnessConstraint], second: &[FairnessConstraint]) -> bool
 }
 
 fn identity(
-    aliases: &[ModelAlias],
+    aliases: &[String],
     parameters: &[ObjectParameter],
     quantifiers: &[CheckedQuantifier],
     body: &TemporalFormulaForm,
     match_expression: Option<&Expression>,
-    (mu_universal, mu_existential): (&[CheckedStepPredicate], &[CheckedStepPredicate]),
+    (mu_universal, mu_existential): (&[ExprId], &[ExprId]),
     align_skip: &[OperationKey],
 ) -> HyperIdentity {
-    HyperIdentity {
-        aliases: aliases.to_vec(),
-        parameters: parameters.to_vec(),
-        prefix: quantifiers
+    filament_checked::construct::hyper_identity(
+        aliases.to_vec(),
+        parameters.to_vec(),
+        quantifiers
             .iter()
             .map(|quantifier| {
-                let mut fairness = quantifier.fairness.clone();
+                let mut fairness = quantifier.fairness().to_vec();
                 fairness.sort();
-                (quantifier.kind, quantifier.alias.clone(), fairness)
+                (
+                    quantifier.kind(),
+                    quantifier.model_alias().to_owned(),
+                    fairness,
+                )
             })
             .collect(),
-        mu_universal: encode_conjuncts(match_expression, mu_universal, Swap(None, None)).0,
-        mu_existential: encode_conjuncts(match_expression, mu_existential, Swap(None, None)).0,
-        align_skip: align_skip.to_vec(),
-        body: encode_formula(body, Swap(None, None)).0,
-    }
+        encode_conjuncts(match_expression, mu_universal, Swap(None, None)).0,
+        encode_conjuncts(match_expression, mu_existential, Swap(None, None)).0,
+        align_skip.to_vec(),
+        encode_formula(body, Swap(None, None)).0,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -4490,7 +3804,7 @@ fn check_relation(
     form: &ModelRelationForm,
     declarations: &HyperDeclarations<'_>,
     cx: &mut CheckContext<'_, HyperDeclarations<'_>>,
-) -> Result<CheckedModelRelation, StageFailure<SemanticCheckRefusal>> {
+) -> Result<RelationDraft, StageFailure<SemanticCheckRefusal>> {
     let temporal = &declarations.temporal;
     let scope = temporal.scope;
     let mut found: Vec<Found> = Vec::new();
@@ -4552,7 +3866,10 @@ fn check_relation(
             ));
         }
         execution_fields.insert(binding.variable.name.clone(), fields);
-        executions.push((binding.variable.name.clone(), key));
+        executions.push(filament_checked::construct::relation_execution(
+            binding.variable.name.clone(),
+            key,
+        ));
         execution_aliases.push(alias.to_owned());
     }
     earliest(found)?;
@@ -4637,21 +3954,21 @@ fn check_relation(
         .filter(|alias| execution_aliases.contains(alias))
         .cloned()
         .collect();
-    Ok(CheckedModelRelation {
+    Ok(RelationDraft {
         name: form.name.name.clone(),
-        span: form.span,
         executions,
-        execution_aliases,
         aliases,
-        body: form.body.expression.clone(),
-        body_spans: form.body.spans.clone(),
         typed_body,
-        body_parameters,
+        parameters: body_parameters,
         component_reads,
-        claim: TemporalClaim::new(BTreeMap::new(), true, true),
-        code_domains,
-        identity: None,
-        occurrence: None,
+        claim: temporal_clause::view::claim_of(BTreeMap::new(), true, true),
+        facts: RelationFacts {
+            span: form.span,
+            execution_aliases,
+            body: form.body.expression.clone(),
+            body_spans: form.body.spans.clone(),
+            code_domains,
+        },
     })
 }
 
@@ -4668,7 +3985,7 @@ fn relation_component_reads(
         .enumerate()
         .map(|(index, execution)| (execution.variable.name.as_str(), index))
         .collect();
-    let observations = super::observation::Observations::of(
+    let observations = super::observation::observations_of(
         typed_body.root(),
         Observation::Current,
         parameter_count,
@@ -4803,7 +4120,17 @@ pub fn check_hyper_clauses(
                 &mut scopes,
             )
             .with_source_owner(package.source_owners.get(clause.name()).cloned());
-            HyperTraceFamily::check(clause, &mut cx).map(Staged::into_value)
+            HyperTraceFamily::check(clause, &mut cx)
+                .map(Staged::into_value)
+                .map(|checked| match checked {
+                    HyperChecked::Behaviours(draft) => {
+                        CheckedHyper::Behaviours(Box::new(draft.publish(None)))
+                    }
+                    HyperChecked::Finite(finite) => CheckedHyper::Finite(finite),
+                    HyperChecked::Relation(draft) => {
+                        CheckedHyper::Relation(Box::new(draft.publish(None, None)))
+                    }
+                })
         })
         .collect()
 }

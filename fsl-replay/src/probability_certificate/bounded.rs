@@ -8,29 +8,28 @@ use fsl_eval::automaton::{
     StateContext,
 };
 use fsl_eval::simulation::model::PredicateReading;
-use fsl_semantics::check::CheckedTemporalFormula;
+use filament_checked::model::probabilistic::CheckedTemporalFormula;
 use ix_trace_rs::implements;
 
 /// Derive FR-338's monitor context from the assembled claim and its actual
 /// subject binding, retaining the real S3 parameter node and instance key.
 #[implements("FR-1051-AC-25", "FR-338-AC-4")]
 pub(crate) fn probabilistic_formula_monitor_context(
+    system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     binding: Option<&ObjectReference>,
 ) -> Result<StateContext, ExactProbabilityGraphError> {
-    let profile = fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
+    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         // The checker refuses a non-temporal profile (`not-temporal-profile`,
         // probabilistic/claim.rs), so a checked claim always has one.
-        .map(fsl_semantics::evaluator::temporal_profile)
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
-    let occurrence = claim
-        .occurrence()
+    let occurrence = super::claim_occurrence(system, claim)
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
-    let binding = match (&claim.over, binding) {
+    let binding = match (&claim.over(), binding) {
         (None, None) => Vec::new(),
         (Some(over), Some(reference)) => vec![ContextBinding {
             parameter: over
-                .node()
+                .2
                 .ok_or(ExactProbabilityGraphError::ClaimNotBound)?
                 .clone(),
             value: ContextBindingValue::Instance(reference.object().as_str().to_owned()),
@@ -179,7 +178,7 @@ fn enumerate_controlled(
     if limits.states == 0 {
         return Err(state_limit(0, 1));
     }
-    let evaluator_formula = formula.formula().evaluator_view();
+    let evaluator_formula = formula.formula();
     let mut monitor = BoundedMonitor::new(
         // The document ceiling counts product states, not internal NFA
         // states. Each newly queued product is checked against it below.

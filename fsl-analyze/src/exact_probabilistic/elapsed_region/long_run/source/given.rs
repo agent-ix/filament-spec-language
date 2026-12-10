@@ -525,7 +525,7 @@ mod eligible_map_tests {
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
     use fsl_replay::{ProbabilityDocumentLimits, ProbabilityKeyAdmission};
-    use fsl_semantics::check::ProbForm;
+    use filament_checked::model::probabilistic::ProbForm;
     use ix_trace_rs::trace;
 
     fn exercise(maximum: u64, all_ineligible: bool) {
@@ -551,13 +551,8 @@ mod eligible_map_tests {
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
         let timed = TimedSystem::new(&system, "M").unwrap();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
-        let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("native delay fraction")
         };
         let DelayDistribution::Discrete(rows) =
@@ -581,7 +576,7 @@ mod eligible_map_tests {
         );
         let reference = world.reference("c");
         let instance = system
-            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()

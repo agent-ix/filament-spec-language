@@ -4,15 +4,20 @@
 //! fragment, and decides a state-graph claim or a bounded probability claim on
 //! it by its definition.
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_checked::model::state_graph::CheckedStatePredicate;
+use filament_checked::model::state_graph::CheckedStatePredicateView;
+use filament_checked::model::state_graph::StateGraphFormView;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::VecDeque;
 
+use filament_checked::model::probabilistic::{Bound, CheckedProbabilisticClaim, Event, ProbForm};
+use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Integer, Rational, Value};
 use filament_semantic_value::bound::TemporalUpper;
-use fsl_semantics::check::{
-    BinaryTemporal, Bound, CheckedInterval, CheckedProbabilisticClaim, CheckedStateGraphClaim,
-    CheckedStatePredicate, Event, FormulaNode, FormulaNodeId, ProbForm, StateGraphForm,
-    UnaryTemporal,
-};
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
 };
@@ -212,9 +217,9 @@ impl ReferenceModel {
         predicate: &CheckedStatePredicate,
         instance: &Value,
     ) -> Result<Vec<bool>, ReferenceRefusal> {
-        match predicate {
-            CheckedStatePredicate::ConstantTrue => Ok(vec![true; self.states.len()]),
-            CheckedStatePredicate::Checked(body) => self
+        match predicate.view() {
+            CheckedStatePredicateView::ConstantTrue => Ok(vec![true; self.states.len()]),
+            CheckedStatePredicateView::Checked(body) => self
                 .states
                 .iter()
                 .map(|state| {
@@ -227,7 +232,7 @@ impl ReferenceModel {
                     )
                 })
                 .collect(),
-            CheckedStatePredicate::Package(_) => {
+            CheckedStatePredicateView::Package(_) => {
                 Err(refuse("state-graph predicate without a source body"))
             }
         }
@@ -253,20 +258,20 @@ impl ReferenceModel {
         let reachable = reachable_from(&successors, &self.initial);
         let mut holds = true;
         for instance in instances {
-            holds &= match claim.form() {
-                StateGraphForm::Possible { target } => {
+            holds &= match claim.form().view() {
+                StateGraphFormView::Possible { target } => {
                     let labels = self.labels(graph, target, instance)?;
                     let can_reach = can_reach_target(&successors, &labels);
                     self.initial.iter().all(|state| can_reach[*state])
                 }
-                StateGraphForm::AlwaysPossible { from, target } => {
+                StateGraphFormView::AlwaysPossible { from, target } => {
                     let from = self.labels(graph, from, instance)?;
                     let can_reach =
                         can_reach_target(&successors, &self.labels(graph, target, instance)?);
                     (0..self.states.len())
                         .all(|state| !(reachable[state] && from[state]) || can_reach[state])
                 }
-                StateGraphForm::UniquePath { from, to } => {
+                StateGraphFormView::UniquePath { from, to } => {
                     let from = self.labels(graph, from, instance)?;
                     let to = self.labels(graph, to, instance)?;
                     (0..self.states.len()).all(|state| {
@@ -418,7 +423,7 @@ pub fn decide_bounded_probability_claim(
         event: Event::Formula {
             formula, horizon, ..
         },
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(refuse(
             "probabilistic claim form outside bounded probability",
@@ -473,7 +478,7 @@ pub fn decide_bounded_probability_claim(
 /// Whether the formula node holds at position `at` of a finite trace.
 fn formula_holds(
     graph: &CheckedGraph,
-    checked: &fsl_semantics::check::CheckedTemporalFormula,
+    checked: &filament_checked::model::probabilistic::CheckedTemporalFormula,
     node: FormulaNodeId,
     at: usize,
     trace: &[&ReferenceFiniteState],
@@ -506,6 +511,7 @@ fn formula_holds(
                 .ok_or_else(|| refuse("holds atom without a checked condition"))?;
             let body = predicate
                 .body()
+                .map(|body| body.root())
                 .ok_or_else(|| refuse("claim predicate without a source body"))?;
             evaluate_boolean(
                 graph,

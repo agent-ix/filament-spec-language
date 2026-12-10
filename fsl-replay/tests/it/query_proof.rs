@@ -69,7 +69,7 @@ fn checked_map_collection_is_explicitly_unsupported_at_proof_transfer() {
         .graph()
         .state_clause("QueryCandidate")
         .expect("the selected clause is present in the checked package");
-    let mut pending = vec![clause.body()];
+    let mut pending = vec![clause.body().root()];
     let mut map_nodes = Vec::new();
     while let Some(node) = pending.pop() {
         if matches!(
@@ -109,7 +109,7 @@ fn checked_map_collection_is_explicitly_unsupported_at_proof_transfer() {
             .state_clause(name)
             .expect("selected checked clause")
             .identity();
-        assert_eq!(unsupported.query.clause, selected_clause);
+        assert_eq!(unsupported.query.clause, selected_clause.clone());
         if name == "QueryCandidate" {
             assert_eq!(unsupported.query.node, map_nodes[0]);
         }

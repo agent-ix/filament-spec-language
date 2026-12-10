@@ -14,7 +14,7 @@ use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, ObjectReference, Outcome, Rational, Value};
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::source::CheckedExpression;
+use fsl_semantics::ExpressionRecord;
 
 use super::observed::HoldsStop;
 use super::window::{WindowRead, WindowSource};
@@ -26,12 +26,12 @@ use crate::value::evaluate_over_admitted_environment;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ObservedWindowExpressions<'a> {
     /// The term's filter, a Boolean; absent admits every position.
-    pub filter: Option<&'a CheckedExpression>,
+    pub filter: Option<&'a ExpressionRecord>,
     /// The term's value expression, a number; read for `sum`, `min`, `max`
     /// and `quantile`.
-    pub value: Option<&'a CheckedExpression>,
+    pub value: Option<&'a ExpressionRecord>,
     /// The predicate of `fraction holds(P)`, a Boolean.
-    pub predicate: Option<&'a CheckedExpression>,
+    pub predicate: Option<&'a ExpressionRecord>,
 }
 
 /// A [`WindowSource`] over the object environment of each position of an
@@ -74,7 +74,7 @@ impl<'a> ObservedWindowSource<'a> {
     #[deny(clippy::wildcard_enum_match_arm)]
     fn read(
         &mut self,
-        expression: &CheckedExpression,
+        expression: &ExpressionRecord,
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<WindowRead<Value>, LetterStop> {
@@ -148,7 +148,7 @@ impl<'a> ObservedWindowSource<'a> {
 
     fn boolean(
         &mut self,
-        expression: &CheckedExpression,
+        expression: &ExpressionRecord,
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<WindowRead<bool>, LetterStop> {

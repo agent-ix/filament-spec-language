@@ -109,7 +109,7 @@ impl Run<'_, '_> {
             }
         }
         totals.depth = depth;
-        let universals = source_clause.universals();
+        let universals = fsl_semantics::source::hyper_universals(source_clause);
         let mut matched = false;
         let mut fold = instance_fold(instances)?;
         'instances: for instance in instances {
@@ -211,7 +211,7 @@ impl Run<'_, '_> {
         if let Some(outcome) = combined(fold, &totals)? {
             return Ok(outcome);
         }
-        if source_clause.has_universal_match() && !matched {
+        if fsl_semantics::source::has_universal_match(source_clause) && !matched {
             return Ok(HyperOutcome::Undecided {
                 cause: UndecidedCause::VacuousMatch,
                 stats: totals.stats(),
@@ -294,7 +294,7 @@ impl Run<'_, '_> {
         if let Some(outcome) = combined(fold, &totals)? {
             return Ok(outcome);
         }
-        if source_clause.has_universal_match() && !matched {
+        if fsl_semantics::source::has_universal_match(source_clause) && !matched {
             return Ok(HyperOutcome::Undecided {
                 cause: UndecidedCause::VacuousMatch,
                 stats: totals.stats(),

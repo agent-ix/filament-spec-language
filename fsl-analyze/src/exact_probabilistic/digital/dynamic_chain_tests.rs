@@ -10,13 +10,8 @@ fn fraction(numerator: u64, denominator: u64) -> Rational {
 
 fn episode(world: &crate::timed_world::World, name: &str) -> Vec<Planned> {
     let system = world.system();
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim(name)
-        .unwrap();
-    let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+    let claim = crate::test_claims::claim_ref(world.package.graph(), name);
+    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs")

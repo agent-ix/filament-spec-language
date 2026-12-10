@@ -5,11 +5,8 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{Presence, TextProfile, TextType};
-use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType,
-    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord,
-    OperationResult, PopulationRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
-};
+use filament_checked::model::domain_package::OperationEffect;
+use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType, ObjectTypeRecord, OperationMemberRecord, OperationParameterRecord, OperationResult, PopulationRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef};
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 
 // ---------------------------------------------------------------------------

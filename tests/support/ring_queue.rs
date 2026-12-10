@@ -31,7 +31,7 @@ impl fsl_semantics::check::RewardEvaluator for NoRewards {
     fn evaluate(
         &self,
         _graph: &CheckedGraph,
-        _reward: &fsl_semantics::check::Reward,
+        _reward: &filament_checked::model::probabilistic::CheckedReward,
         _arguments: Vec<filament_exact::Value>,
         _meter: &mut filament_exact::Meter,
     ) -> Result<filament_exact::Value, fsl_semantics::check::RewardEvaluationFailure> {
@@ -206,7 +206,12 @@ pub(crate) fn operation(
     value
 }
 
-pub(crate) fn object_type(package: &str, name: &str, fields: Vec<Value>, operations: Vec<Value>) -> Value {
+pub(crate) fn object_type(
+    package: &str,
+    name: &str,
+    fields: Vec<Value>,
+    operations: Vec<Value>,
+) -> Value {
     declaration(
         package,
         name,
@@ -634,7 +639,9 @@ pub(super) fn check_clock_refinement(body: &str) -> Result<Checked, Vec<Refused>
 }
 
 /// [`check_clock_refinement`] with the observation-backed heap integer fields.
-pub(super) fn check_clock_refinement_with_heap_integer(body: &str) -> Result<Checked, Vec<Refused>> {
+pub(super) fn check_clock_refinement_with_heap_integer(
+    body: &str,
+) -> Result<Checked, Vec<Refused>> {
     check_models(
         &queue_spec(),
         ("C", CLOCKS, &clock_calls_with_heap_integer()),

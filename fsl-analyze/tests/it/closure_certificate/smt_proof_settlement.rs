@@ -7,6 +7,7 @@
 
 use std::{ffi::OsString, num::NonZeroUsize, path::Path, time::Duration};
 
+use filament_checked::model::capability::Capability;
 use filament_contract_codegen::smt::temporal::{
     run_and_settle_temporal_smt_proof, TemporalSmtProofResult,
 };
@@ -27,7 +28,6 @@ use fsl_replay::{
     OutcomeStage, SmtProofBasis, SmtProofOutcome, SmtQueryKind, TerminalRecord, TerminalValue,
 };
 use fsl_route::request::ExtentClassification;
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
 use super::*;

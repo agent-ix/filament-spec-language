@@ -16,6 +16,9 @@ use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
 mod alias_identity;
+mod parameters;
+
+use parameters::{clause_context, first_parameter};
 
 use super::{
     admit_types_with, model_field, model_operation, model_value_type, AssemblyCause, AssemblyError,
@@ -26,17 +29,18 @@ use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{
     AliasTypeRecord, ClauseRecord, DomainPackage, DomainPackageRecord, EnumRecord,
     FieldMemberRecord, MapTypeRecord, Multiplicity, NamespaceRecord, NativeValueType,
-    OperationEffect, OperationMemberRecord, OperationParameterRecord, OperationResult,
-    OptionTypeRecord, RecordValueTypeRecord, ScalarTypeRecord, ScalarValueDomain,
-    SequenceTypeRecord, StateMachineRecord, StateMachineStateRecord, StateMachineTransitionRecord,
-    TuplePositionRecord, TupleValueTypeRecord, ValueTypeRef, VariantRecord,
+    OperationMemberRecord, OperationParameterRecord, OperationResult, OptionTypeRecord,
+    RecordValueTypeRecord, ScalarTypeRecord, ScalarValueDomain, SequenceTypeRecord,
+    StateMachineRecord, StateMachineStateRecord, StateMachineTransitionRecord, TuplePositionRecord,
+    TupleValueTypeRecord, ValueTypeRef, VariantRecord,
 };
 use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
 use crate::model::intake::SelectedModel;
 use crate::model::normalize::{normalize, NormalizeOutcome};
 use crate::value::layer::{HeaderLayer, LayerForm};
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::{DomainPackageRef, OperationEffect};
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
@@ -665,7 +669,7 @@ fn the_assembler_keeps_temporal_clauses_and_refuses_an_undeclared_alias() {
             .collect::<Vec<_>>(),
         [
             ("v", None),
-            ("t", Some(crate::check::TemporalProfile::InfiniteTrace))
+            ("t", Some(TemporalProfile::InfiniteTrace))
         ]
     );
 
@@ -2641,7 +2645,7 @@ fn predicate_and_enum_nodes_lower_to_their_fr_092_forms() {
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .expect("the package checks");
-    let node_of = |graph: &crate::check::FslCheckedGraph| {
+    let node_of = |graph: &crate::check::SourceCheckedGraph| {
         let key = graph
             .function_identity("Positive")
             .expect("Positive is checked");
@@ -4953,7 +4957,7 @@ fn model_population_projection_is_unique_across_package_aliases() {
 /// `declarations` in a unit selecting `example/config-version` as `Config`
 /// and then as `History`, under the model profile `s`, assembled and
 /// checked.
-fn check_two_aliases(declarations: &str) -> crate::check::FslCheckedGraph {
+fn check_two_aliases(declarations: &str) -> crate::check::SourceCheckedGraph {
     let source_text = text(
         "profile s = \"filament.model.complete/v1\";\n",
         &format!(
@@ -5019,7 +5023,7 @@ fn a_second_alias_names_every_package_type_as_the_first_alias_does() {
         checked
             .callable(name)
             .unwrap_or_else(|| panic!("{name} is checked"))
-            .parameters
+            .parameters()
             .iter()
             .map(|(_, value_type)| value_type.clone())
             .collect()
@@ -5084,7 +5088,7 @@ fn a_second_alias_projects_no_package_fact_twice() {
     };
     let once = check_with("model Config = \"example/config-version\";\n");
     let twice = check_two_aliases(clauses);
-    let model_nodes = |checked: &crate::check::FslCheckedGraph| -> Vec<filament_exact::NodeKey> {
+    let model_nodes = |checked: &crate::check::SourceCheckedGraph| -> Vec<filament_exact::NodeKey> {
         let mut nodes: Vec<_> = checked
             .semantic_graph()
             .nodes()
@@ -5167,7 +5171,7 @@ fn a_unit_record_keeps_its_bare_name_apart_from_both_alias_spellings() {
     let parameters: Vec<ValueType> = checked
         .callable("local")
         .expect("local is checked")
-        .parameters
+        .parameters()
         .iter()
         .map(|(_, value_type)| value_type.clone())
         .collect();
@@ -5266,7 +5270,7 @@ fn two_units_name_one_package_through_their_own_aliases() {
         checked
             .callable(name)
             .unwrap_or_else(|| panic!("{name} is checked"))
-            .parameters
+            .parameters()
             .iter()
             .map(|(_, value_type)| value_type.clone())
             .collect()
@@ -5294,28 +5298,6 @@ fn two_units_name_one_package_through_their_own_aliases() {
         .expect("the canonical native clock support type is declared");
     assert_eq!(clock.key(), crate::check::clock_reference_target());
     assert_eq!(checked.model_roots().count(), 1);
-}
-
-/// The object type `function`'s first parameter names, in `checked`.
-fn first_parameter(checked: &crate::check::FslCheckedGraph, function: &str) -> ValueType {
-    checked
-        .callable(function)
-        .unwrap_or_else(|| panic!("{function} is checked"))
-        .parameters[0]
-        .1
-        .clone()
-}
-
-/// The object type the invariant `clause` is over, in `checked`.
-fn clause_context(checked: &crate::check::FslCheckedGraph, clause: &str) -> ValueType {
-    ValueType::Reference(
-        checked
-            .state_clauses()
-            .iter()
-            .find(|checked| checked.name() == clause)
-            .unwrap_or_else(|| panic!("{clause} is checked"))
-            .context(),
-    )
 }
 
 /// FR-480-AC-18 (QSL-1613): two units that each select one package under
@@ -5388,7 +5370,7 @@ fn one_alias_two_units_bind_to_two_packages_names_each_units_own_package() {
     .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
     let a = first_parameter(&checked, "fa");
     let b = first_parameter(&checked, "fb");
-    let m = checked.callable("fa").expect("fa is checked").parameters[1]
+    let m = checked.callable("fa").expect("fa is checked").parameters()[1]
         .1
         .clone();
     assert!(matches!(&a, ValueType::Reference(_)), "{a:?}");
@@ -5587,12 +5569,12 @@ fn a_whole_model_role_on_a_shared_alias_selects_its_own_units_package() {
         let protocol = checked
             .protocols()
             .iter()
-            .find(|protocol| protocol.name == name)
+            .find(|protocol| protocol.name() == name)
             .unwrap_or_else(|| panic!("{name} is checked"));
-        let [role] = protocol.roles.as_slice() else {
-            panic!("{name} has one role: {:?}", protocol.roles);
+        let [role] = protocol.roles() else {
+            panic!("{name} has one role: {:?}", protocol.roles());
         };
-        role.model_selection.clone()
+        role.model_selection().clone()
     };
     assert_eq!(selection("Pa").as_deref(), Some("example/config-version"));
     assert_eq!(
@@ -5696,7 +5678,8 @@ fn aggregate_units_resolve_types_and_retain_the_declaring_source() {
     let second = assemble(vec![(source_a.clone(), unit_a), (source_b.clone(), unit_b)]);
 
     let callable = first.callable("px").expect("px is checked");
-    assert!(matches!(&callable.parameters[0].1, ValueType::Composite(_)));
+    let parameters = callable.parameters();
+    assert!(matches!(&parameters[0].1, ValueType::Composite(_)));
     let region = first
         .region(&Location::root(Origin::TypeDeclaration {
             name: "Point".to_owned(),
@@ -5745,7 +5728,7 @@ fn aggregate_units_resolve_types_and_retain_the_declaring_source() {
         assert_literal_point_key("c", "a", &a_text, "authority alone varies");
     let (identity_variant, source_v) =
         assert_literal_point_key("repo", "v", &a_text, "identity alone varies");
-    let point_owner = |graph: &crate::check::FslCheckedGraph| {
+    let point_owner = |graph: &crate::check::SourceCheckedGraph| {
         graph
             .semantic_graph()
             .nodes()

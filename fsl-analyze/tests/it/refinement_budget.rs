@@ -36,7 +36,7 @@ fn run(world: &RingWorld, work: u64) -> SafetyOutcome {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(meter(work)),
                 proof_bounds: Vec::new(),
@@ -93,7 +93,7 @@ fn certified(world: &RingWorld, work: u64) -> SimulationCertificateRequest<'_> {
             Vec::new(),
         )
         .expect("the concrete input names its package"),
-        refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+        refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     }
 }
@@ -107,7 +107,7 @@ fn heavy() -> RingWorld {
 
 fn systems<'w>(world: &'w RingWorld, work: u64) -> RefinementSystems<'w> {
     open_systems(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_request(meter(work)),
         world.package(),
         vec![world.abstract_initial()],
@@ -142,7 +142,7 @@ fn put(
         })
         .expect("put(1) takes the empty ring to one item");
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &systems.concrete,
         &systems.abstract_system,
         &pre,
@@ -173,7 +173,7 @@ fn an_abstract_contract_over_the_budget_stops_the_step_check() {
     let systems = systems(&world, b);
     let (transition, reached, pre) = put(&world, &systems);
     let result = check_step(
-        world.refinement(),
+        &world.refinement(),
         &systems.concrete,
         &systems.abstract_system,
         &pre,
@@ -439,7 +439,7 @@ fn refinement_refuses_at_max_states_before_keying_the_later_initial_states() {
             RefinementCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
-                refinement: world.refinement(),
+                refinement: &world.refinement(),
                 concrete: ModelSubject {
                     simulation,
                     proof_bounds: Vec::new(),

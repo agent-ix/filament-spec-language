@@ -14,19 +14,20 @@
 //! manifest does not carry, the [`ProviderOrigin`];
 //! [`descriptor`] converts the rest through FR-288's one conversion.
 
+use filament_checked::model::capability::Capability;
 use fsl_foundation::bound::DomainKind;
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, EvidenceKind, ManifestMembers, Mode,
     ProviderOrigin, RegistrationRefusal,
 };
-use fsl_semantics::check::Capability;
+use fsl_semantics::check::capability_wire;
 
 /// EN-4's backend identity, the identity its terminal records name.
 pub const BACKEND_ID: &str = "en-4";
 
 /// The (kind, mode) pairs EN-4 advertises: exactly one.
 pub const ADVERTISED: [(Option<&str>, Option<&str>); 1] = [(
-    Some(Capability::ProbabilisticSatisfaction.to_wire()),
+    Some(capability_wire(Capability::ProbabilisticSatisfaction)),
     Some(Mode::Unbounded.to_wire()),
 )];
 

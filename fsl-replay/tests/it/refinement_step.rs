@@ -47,7 +47,7 @@ fn step(
 /// The position of `concrete`, whose abstract state is its mapping.
 fn position(world: &World, concrete: &ModelState) -> RefinementPosition {
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_system(UNLIMITED),
         &world.abstract_system(UNLIMITED),
         concrete,
@@ -73,7 +73,7 @@ fn verdict(
 ) -> StepVerdict {
     let (transition, reached) = step(world, pre, operation, post);
     check_step(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_system(UNLIMITED),
         &world.abstract_system(UNLIMITED),
         &position(world, pre),
@@ -119,7 +119,7 @@ fn the_initial_state_and_the_compare_and_set_steps_pass() {
     let world = World::new(&cas_refines_counter());
     let initial = cas_state(0, 0, false, 0, false);
     let StepVerdict::Passes { post, taken } = check_initial(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_system(UNLIMITED),
         &world.abstract_system(UNLIMITED),
         0,
@@ -176,7 +176,7 @@ fn an_initial_state_with_another_value_is_not_abstract() {
     );
     assert_eq!(
         fails_with(check_initial(
-            world.refinement(),
+            &world.refinement(),
             &world.concrete_system(UNLIMITED),
             &world.abstract_system(UNLIMITED),
             0,
@@ -292,7 +292,7 @@ fn a_swapped_system_is_a_fault_not_a_verdict() {
     let concrete = world.concrete_system(UNLIMITED);
     let abstracted = world.abstract_system(UNLIMITED);
     let verdict = check_step(
-        world.refinement(),
+        &world.refinement(),
         &abstracted,
         &concrete,
         &position(&world, &pre),
@@ -304,7 +304,7 @@ fn a_swapped_system_is_a_fault_not_a_verdict() {
     )
     .verdict;
     assert!(matches!(verdict, StepVerdict::Fault(_)), "{verdict:?}");
-    let verdict = check_initial(world.refinement(), &abstracted, &concrete, 0, &pre);
+    let verdict = check_initial(&world.refinement(), &abstracted, &concrete, 0, &pre);
     assert!(matches!(verdict, StepVerdict::Fault(_)), "{verdict:?}");
 }
 
@@ -320,7 +320,7 @@ fn a_failed_step_names_its_position_and_counts_the_transitions_it_judged() {
     let post = cas_state(1, 0, false, 0, false);
     let (transition, reached) = step(&world, &pre, "commitB", &post);
     let result = check_step(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_system(UNLIMITED),
         &world.abstract_system(UNLIMITED),
         &position(&world, &pre),

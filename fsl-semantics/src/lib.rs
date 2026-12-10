@@ -25,15 +25,13 @@ pub mod check;
 mod fault;
 pub use check::evaluator;
 pub use check::{clock_reference_target, PackageDeclarations};
-pub use check::{CheckedExpression, CheckedNode, FormedUnits, FslCheckedGraph as CheckedGraph};
+pub use check::{ExpressionRecord, SourceCheckedGraph as CheckedGraph};
 pub use check::{RewardEvaluationFailure, RewardEvaluator};
-pub use source::CheckedBody;
 pub mod family;
 pub mod library;
 pub mod model;
 pub mod source;
 pub mod value;
-pub use check::StatePredicate;
 
 #[cfg(test)]
 pub(crate) fn test_package_input<'a>(

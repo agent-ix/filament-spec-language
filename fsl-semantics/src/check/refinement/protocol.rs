@@ -26,95 +26,59 @@ use fsl_forms::{
 use fsl_foundation::Span;
 
 use super::{
-    CheckedRefinement, Checker, Findings, NameSegments, ObjectType, RefinementCause,
-    RefinementFairness, RefinementRefusal, RefinementThreadTarget, RowClass, Side, StepClass,
-    StepRow, StepTarget, UnsupportedFeature,
+    CheckedStepClass, Checker, Findings, NameSegments, ObjectType, RefinementCause,
+    RefinementDraft, RefinementFairness, RefinementRefusal, RefinementThreadTarget, RowClass, Side,
+    StepRowDraft, StepTargetDraft, UnsupportedFeature,
 };
 use crate::check::check::ScopedHistory;
 use crate::check::lowering::AdmittedModel;
-use crate::check::protocol_clause::{BoundAttempt, CheckedProtocol, ProtocolNodeId};
-use crate::check::protocol_obligation::CheckedActivation;
+use crate::check::protocol_clause::{BoundAttempt, ProtocolDraft};
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::check::state_clause::ClauseDeclarations;
 use crate::family::CheckContext;
-use crate::model::operation::OperationDeclaration;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::operation::OperationDeclaration;
+use filament_checked::model::protocol::CheckedActivation;
+use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::refinement::{
+    CheckedChannelStepKind, CheckedMemoryStepKind, CheckedProtocolStepKind, CheckedRoleStepKind,
+};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 
-/// A step of a protocol node (ADR-027 ST-2 to ST-9) that has no operation
-/// and so needs a row of its own.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum ProtocolStepKind {
-    /// An `effect`, a domain `event` or a `commit` (ST-2).
-    Event,
-    /// A `send` (ST-3).
-    Send,
-    /// A `receive` (ST-4).
-    Receive,
-    /// The `fork` of a `parallel` (ST-6).
-    Fork,
-    /// The `join` of a `parallel` (ST-7).
-    Join,
-    /// The `timeout` of an `await` (ST-8).
-    Timeout,
-    /// The `finish` node (ST-9).
-    Finish,
-}
-
-/// A step of a channel (ADR-027 ST-5).
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum ChannelStepKind {
-    /// `duplicate`.
-    Duplicate,
-    /// `lose`.
-    Lose,
-}
-
-/// A step of a replicated role (ADR-027 ST-14, ST-15).
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum RoleStepKind {
-    /// `spawn`.
-    Spawn,
-    /// `retire`.
-    Retire,
-}
-
-/// An internal step of a memory model (ADR-027 ST-10, SE-1 d).
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum MemoryStepKind {
-    /// The `drain` of a thread's pending writes, a class of every
-    /// source-default model (FSpec FR-375 "Checked class catalog"): `tso`'s
-    /// store-buffer flush in FIFO order, a no-op under `sc` and `ra`.
-    Drain,
-    /// `tso`'s `flush` of the oldest buffered write (ADR-025 TSO-4).
-    Flush,
-}
-
-impl MemoryStepKind {
+/// What the refinement checker knows of a provider memory step kind.
+pub(crate) trait MemoryStep: Sized + Copy + 'static {
     /// The kind's spelling in a `memory <kind>` row.
-    pub fn label(self) -> &'static str {
+    fn label(self) -> &'static str;
+
+    /// The internal step kinds of `model`: `drain` for every source-default
+    /// model, and `flush` for `tso`.
+    fn of_model(model: MemoryModelName) -> &'static [Self];
+
+    /// What a refinement needs of the kind: a row of its own, for `drain`
+    /// as for `flush` (FR-432-AC-22: the drain class is catalogued for every
+    /// source-default model and nothing defaults, so its row is mandatory
+    /// even under `sc`, where the class is a no-op).
+    fn need(self) -> Need;
+}
+
+impl MemoryStep for CheckedMemoryStepKind {
+    fn label(self) -> &'static str {
         match self {
             Self::Drain => "drain",
             Self::Flush => "flush",
         }
     }
 
-    /// The internal step kinds of `model`: `drain` for every source-default
-    /// model, and `flush` for `tso`.
-    pub(super) fn of_model(model: MemoryModelName) -> &'static [Self] {
+    fn of_model(model: MemoryModelName) -> &'static [Self] {
         match model {
             MemoryModelName::Sc | MemoryModelName::Ra => &[Self::Drain],
             MemoryModelName::Tso => &[Self::Drain, Self::Flush],
         }
     }
 
-    /// What a refinement needs of the kind: a row of its own, for `drain`
-    /// as for `flush` (FR-432-AC-22: the drain class is catalogued for every
-    /// source-default model and nothing defaults, so its row is mandatory
-    /// even under `sc`, where the class is a no-op).
     fn need(self) -> Need {
         Need::Row
     }
@@ -292,10 +256,10 @@ pub(super) fn classify<'f>(
 /// the protocol clause wait for the checked clause (FR-136 "Order of the
 /// checks").
 pub(crate) struct ProtocolRefinement<'f> {
-    pub(super) checked: CheckedRefinement,
+    pub(super) checked: RefinementDraft,
     /// The operation rows that checked, with their position among the
     /// declaration's rows.
-    pub(super) operations: Vec<(usize, StepRow)>,
+    pub(super) operations: Vec<(usize, StepRowDraft)>,
     /// The operation of every operation row written.
     pub(super) written: Vec<DeclarationKey>,
     pub(super) selection: Selection,
@@ -329,7 +293,7 @@ pub(super) struct Typing {
 /// The concrete protocol clause of a refinement, as the unit checked it.
 pub(crate) struct ProtocolClause<'a> {
     pub(crate) form: &'a ProtocolDeclarationForm,
-    pub(crate) checked: &'a CheckedProtocol,
+    pub(crate) checked: &'a ProtocolDraft,
     /// The attempts' operations, as `protocol_clause::check` bound them.
     pub(crate) attempts: &'a [BoundAttempt],
 }
@@ -367,7 +331,7 @@ impl SelectedProtocol {
 /// How a step class is written as a row, which S3 resolves a row's left side
 /// against.
 struct Entry {
-    class: StepClass,
+    class: CheckedStepClass,
     keyword: Option<StepClassKeyword>,
     name: String,
     /// The kind of row a refusal for a missing row names.
@@ -381,8 +345,8 @@ impl Entry {
     /// `activate <protocol>` or `memory <kind>`.
     fn spelling(&self, protocol: &str) -> String {
         match (&self.class, self.keyword) {
-            (StepClass::MemoryStep(_), _) => format!("memory {}", self.name),
-            (StepClass::Trigger, _) => format!("activate {protocol}"),
+            (CheckedStepClass::MemoryStep(_), _) => format!("memory {}", self.name),
+            (CheckedStepClass::Trigger, _) => format!("activate {protocol}"),
             (_, Some(keyword)) => format!("{} {protocol}::{}", keyword.as_str(), self.name),
             (_, None) => format!("{protocol}::{}", self.name),
         }
@@ -399,11 +363,11 @@ enum Need {
 
 fn node_entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel, entries: &mut Vec<Entry>) {
     let tree = &clause.checked.controls;
-    for control in &tree.controls {
-        let node = control.node;
-        let name = control.name.clone();
-        let row = |kind| StepClass::ProtocolNode { kind, node };
-        let mut plain = |class: StepClass, keyword, row, need| {
+    for control in tree.controls() {
+        let node = control.node();
+        let name = control.name().to_owned();
+        let row = |kind| CheckedStepClass::ProtocolNode { kind, node };
+        let mut plain = |class: CheckedStepClass, keyword, row, need| {
             entries.push(Entry {
                 class,
                 keyword,
@@ -412,51 +376,56 @@ fn node_entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel, entries: 
                 need,
             });
         };
-        match control.kind {
+        match control.kind() {
             ProtocolNodeKind::Attempt => {
                 let operation = clause
                     .attempts
                     .iter()
-                    .find(|bound| bound.declaration == node.0)
+                    .find(|bound| bound.declaration == node.index())
                     .and_then(|bound| concrete.operation_key(&bound.operation))
                     .cloned();
                 plain(
-                    StepClass::AttemptNode(node),
+                    CheckedStepClass::AttemptNode(node),
                     None,
                     RowClass::Node,
                     Need::OrOperation(operation),
                 );
             }
             ProtocolNodeKind::Effect | ProtocolNodeKind::Event | ProtocolNodeKind::Commit => plain(
-                row(ProtocolStepKind::Event),
+                row(CheckedProtocolStepKind::Event),
                 None,
                 RowClass::Node,
                 Need::Row,
             ),
             ProtocolNodeKind::Send => {
-                plain(row(ProtocolStepKind::Send), None, RowClass::Node, Need::Row);
+                plain(
+                    row(CheckedProtocolStepKind::Send),
+                    None,
+                    RowClass::Node,
+                    Need::Row,
+                );
             }
             ProtocolNodeKind::Receive => plain(
-                row(ProtocolStepKind::Receive),
+                row(CheckedProtocolStepKind::Receive),
                 None,
                 RowClass::Node,
                 Need::Row,
             ),
             ProtocolNodeKind::Await => plain(
-                row(ProtocolStepKind::Timeout),
+                row(CheckedProtocolStepKind::Timeout),
                 None,
                 RowClass::Node,
                 Need::Row,
             ),
             ProtocolNodeKind::Parallel => {
                 plain(
-                    row(ProtocolStepKind::Fork),
+                    row(CheckedProtocolStepKind::Fork),
                     Some(StepClassKeyword::Fork),
                     RowClass::Node,
                     Need::Row,
                 );
                 plain(
-                    row(ProtocolStepKind::Join),
+                    row(CheckedProtocolStepKind::Join),
                     Some(StepClassKeyword::Join),
                     RowClass::Node,
                     Need::Row,
@@ -477,8 +446,8 @@ fn node_entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel, entries: 
     }
     if let Some((node, name)) = &clause.checked.finish {
         entries.push(Entry {
-            class: StepClass::ProtocolNode {
-                kind: ProtocolStepKind::Finish,
+            class: CheckedStepClass::ProtocolNode {
+                kind: CheckedProtocolStepKind::Finish,
                 node: *node,
             },
             keyword: None,
@@ -496,15 +465,15 @@ fn outermost_parallels(clause: &ProtocolClause<'_>) -> Vec<ProtocolNodeId> {
     let Some(root) = tree.root() else {
         return found;
     };
-    let mut pending = vec![root.node];
+    let mut pending = vec![root.node()];
     while let Some(node) = pending.pop() {
         let Some(control) = tree.control(node) else {
             continue;
         };
-        if control.kind == ProtocolNodeKind::Parallel {
+        if control.kind() == ProtocolNodeKind::Parallel {
             found.push(node);
         } else {
-            pending.extend(control.children.iter().rev());
+            pending.extend(control.children().iter().rev());
         }
     }
     found
@@ -517,64 +486,74 @@ fn entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel) -> Vec<Entry> 
     let mut entries = Vec::new();
     node_entries(clause, concrete, &mut entries);
     let obligations = &clause.checked.obligations;
-    for template in &obligations.compensations {
-        let operation = concrete.operation_key(&template.operation).cloned();
+    for template in obligations.compensations() {
+        let operation = concrete.operation_key(&template.operation()).cloned();
         entries.push(Entry {
-            class: StepClass::CompensationAttempt(template.name.clone()),
+            class: CheckedStepClass::CompensationAttempt(template.name().to_owned()),
             keyword: None,
-            name: template.name.clone(),
+            name: template.name().to_owned(),
             row: RowClass::Template,
             need: Need::OrOperation(operation),
         });
         // These apply no operation, so each needs a row of its own.
-        let name = || template.name.clone();
+        let name = || template.name().to_owned();
         for (class, keyword) in [
-            (StepClass::CompensationEnd(name()), StepClassKeyword::Cend),
-            (StepClass::CompensationFail(name()), StepClassKeyword::Cfail),
             (
-                StepClass::CompensationTimeout(name()),
+                CheckedStepClass::CompensationEnd(name()),
+                StepClassKeyword::Cend,
+            ),
+            (
+                CheckedStepClass::CompensationFail(name()),
+                StepClassKeyword::Cfail,
+            ),
+            (
+                CheckedStepClass::CompensationTimeout(name()),
                 StepClassKeyword::Ctimeout,
             ),
             (
-                StepClass::CompensationExpire(name()),
+                CheckedStepClass::CompensationExpire(name()),
                 StepClassKeyword::Cexpire,
             ),
         ] {
             entries.push(Entry {
                 class,
                 keyword: Some(keyword),
-                name: template.name.clone(),
+                name: template.name().to_owned(),
                 row: RowClass::Template,
                 need: Need::Row,
             });
         }
     }
     for channel in &clause.checked.channels {
-        let admits = |kind| match (kind, channel.delivery) {
+        let admits = |kind| match (kind, channel.delivery()) {
             (
-                ChannelStepKind::Duplicate,
+                CheckedChannelStepKind::Duplicate,
                 ChannelDelivery::Unknown | ChannelDelivery::AtLeastOnce,
             )
-            | (ChannelStepKind::Lose, ChannelDelivery::Unknown | ChannelDelivery::AtMostOnce) => {
-                true
-            }
+            | (
+                CheckedChannelStepKind::Lose,
+                ChannelDelivery::Unknown | ChannelDelivery::AtMostOnce,
+            ) => true,
             (_, ChannelDelivery::ExactlyOncePremise)
             | (_, ChannelDelivery::Between { .. })
-            | (ChannelStepKind::Duplicate, ChannelDelivery::AtMostOnce)
-            | (ChannelStepKind::Lose, ChannelDelivery::AtLeastOnce) => false,
+            | (CheckedChannelStepKind::Duplicate, ChannelDelivery::AtMostOnce)
+            | (CheckedChannelStepKind::Lose, ChannelDelivery::AtLeastOnce) => false,
         };
         for (kind, keyword) in [
-            (ChannelStepKind::Duplicate, StepClassKeyword::Duplicate),
-            (ChannelStepKind::Lose, StepClassKeyword::Lose),
+            (
+                CheckedChannelStepKind::Duplicate,
+                StepClassKeyword::Duplicate,
+            ),
+            (CheckedChannelStepKind::Lose, StepClassKeyword::Lose),
         ] {
             if admits(kind) {
                 entries.push(Entry {
-                    class: StepClass::Channel {
+                    class: CheckedStepClass::Channel {
                         kind,
-                        channel: channel.name.clone(),
+                        channel: channel.name().to_owned(),
                     },
                     keyword: Some(keyword),
-                    name: channel.name.clone(),
+                    name: channel.name().to_owned(),
                     row: RowClass::Channel,
                     need: Need::Row,
                 });
@@ -587,26 +566,30 @@ fn entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel) -> Vec<Entry> 
         };
         let retires = matches!(replicated.lifetime, RoleLifetime::Until(_));
         for (kind, keyword, wanted) in [
-            (RoleStepKind::Spawn, StepClassKeyword::Spawn, true),
-            (RoleStepKind::Retire, StepClassKeyword::Retire, retires),
+            (CheckedRoleStepKind::Spawn, StepClassKeyword::Spawn, true),
+            (
+                CheckedRoleStepKind::Retire,
+                StepClassKeyword::Retire,
+                retires,
+            ),
         ] {
             if wanted {
                 entries.push(Entry {
-                    class: StepClass::Role {
+                    class: CheckedStepClass::Role {
                         kind,
-                        role: role.name.clone(),
+                        role: role.name().to_owned(),
                     },
                     keyword: Some(keyword),
-                    name: role.name.clone(),
+                    name: role.name().to_owned(),
                     row: RowClass::Role,
                     need: Need::Row,
                 });
             }
         }
     }
-    if matches!(obligations.activation, CheckedActivation::OnEach { .. }) {
+    if matches!(obligations.activation(), CheckedActivation::OnEach { .. }) {
         entries.push(Entry {
-            class: StepClass::Trigger,
+            class: CheckedStepClass::Trigger,
             keyword: Some(StepClassKeyword::Activate),
             name: clause.form.name.name.clone(),
             row: RowClass::Trigger,
@@ -615,14 +598,21 @@ fn entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel) -> Vec<Entry> 
     }
     // One `memory <kind>` row covers a kind for every outermost `parallel`,
     // since the row names no node (FR-136).
-    let memory = &clause.checked.memory.parallels;
-    let kinds: BTreeSet<MemoryStepKind> = outermost_parallels(clause)
+    let memory = &clause.checked.memory.parallels();
+    let mut kinds: Vec<CheckedMemoryStepKind> = outermost_parallels(clause)
         .into_iter()
-        .filter_map(|node| memory.iter().find(|parallel| parallel.node == node))
-        .flat_map(|parallel| MemoryStepKind::of_model(parallel.memory).iter().copied())
+        .filter_map(|node| memory.iter().find(|parallel| parallel.node() == node))
+        .flat_map(|parallel| {
+            CheckedMemoryStepKind::of_model(parallel.memory())
+                .iter()
+                .copied()
+        })
         .collect();
+    // `drain` before `flush`; the provider's kinds are not `Ord`.
+    kinds.sort_by_key(|kind| matches!(kind, CheckedMemoryStepKind::Flush));
+    kinds.dedup();
     entries.extend(kinds.into_iter().map(|kind| Entry {
-        class: StepClass::MemoryStep(kind),
+        class: CheckedStepClass::MemoryStep(kind),
         keyword: None,
         name: kind.label().to_owned(),
         row: RowClass::Memory,
@@ -635,8 +625,8 @@ fn entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel) -> Vec<Entry> 
 fn spelled(entry: &Entry, concrete: &str, protocol: &str) -> String {
     let keyword = entry.keyword.map(StepClassKeyword::as_str);
     let name = match entry.class {
-        StepClass::MemoryStep(kind) => return format!("memory {}", kind.label()),
-        StepClass::Trigger => format!("{concrete}::{protocol}"),
+        CheckedStepClass::MemoryStep(kind) => return format!("memory {}", kind.label()),
+        CheckedStepClass::Trigger => format!("{concrete}::{protocol}"),
         _ => format!("{concrete}::{protocol}::{}", entry.name),
     };
     match keyword {
@@ -680,7 +670,7 @@ impl ProtocolRefinement<'_> {
         declarations: &ClauseDeclarations<'a>,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
     ) -> (
-        Result<(CheckedRefinement, SelectedProtocol), Vec<SemanticCheckRefusal>>,
+        Result<(RefinementDraft, SelectedProtocol), Vec<SemanticCheckRefusal>>,
         u64,
     ) {
         let Self {
@@ -786,8 +776,8 @@ impl ProtocolRefinement<'_> {
 }
 
 /// The default scheduler members of a concrete protocol subject (FR-137).
-fn scheduler_fairness(protocol: &CheckedProtocol) -> Vec<RefinementFairness> {
-    use crate::check::CheckedScheduling;
+fn scheduler_fairness(protocol: &ProtocolDraft) -> Vec<RefinementFairness> {
+    use filament_checked::model::protocol::CheckedScheduling;
     use filament_semantic_value::protocol::ProtocolNodeKind;
 
     if protocol.slots.scheduling == CheckedScheduling::Adversarial {
@@ -795,30 +785,30 @@ fn scheduler_fairness(protocol: &CheckedProtocol) -> Vec<RefinementFairness> {
     }
     let tree = &protocol.controls;
     let mut members = vec![RefinementFairness::Scheduler(RefinementThreadTarget::Root)];
-    for control in &tree.controls {
-        if control.kind != ProtocolNodeKind::Parallel {
+    for control in tree.controls() {
+        if control.kind() != ProtocolNodeKind::Parallel {
             continue;
         }
-        let parallel = control.path.join("/");
+        let parallel = control.path().join("/");
         for child in control
-            .children
+            .children()
             .iter()
             .filter_map(|node| tree.control(*node))
         {
-            if child.kind == ProtocolNodeKind::Branch {
+            if child.kind() == ProtocolNodeKind::Branch {
                 members.push(RefinementFairness::Scheduler(
                     RefinementThreadTarget::Branch {
                         parallel: parallel.clone(),
-                        branch: child.name.clone(),
+                        branch: child.name().to_owned(),
                     },
                 ));
             }
         }
     }
-    for compensation in &protocol.obligations.compensations {
+    for compensation in protocol.obligations.compensations() {
         members.push(RefinementFairness::Scheduler(
             RefinementThreadTarget::CompensationTemplate {
-                name: compensation.name.clone(),
+                name: compensation.name().to_owned(),
             },
         ));
     }
@@ -840,8 +830,8 @@ fn side_of<'s>(
 
 /// What `complete` hands the row checks.
 struct ProtocolRows<'r, 'f> {
-    checked: &'r mut CheckedRefinement,
-    operations: Vec<(usize, StepRow)>,
+    checked: &'r mut RefinementDraft,
+    operations: Vec<(usize, StepRowDraft)>,
     written: Vec<DeclarationKey>,
     selection: Selection,
     rows: Vec<(usize, &'f StepRowForm)>,
@@ -880,13 +870,14 @@ impl<'a> Checker<'_, 'a> {
         let entries = entries(clause, concrete);
         let concrete_alias = checked.concrete_model.clone();
         let protocol = clause.form.name.name.clone();
-        let mut resolved: Vec<(usize, StepRow)> = Vec::new();
-        let mut first_rows: Vec<(StepClass, Span)> = Vec::new();
+        let mut resolved: Vec<(usize, StepRowDraft)> = Vec::new();
+        let mut first_rows: Vec<(CheckedStepClass, Span)> = Vec::new();
         for (index, row) in rows {
             let entry: &Entry = match &row.source {
                 StepSourceForm::Memory(kind) => {
                     let mut kinds = entries.iter().filter(|entry| {
-                        matches!(entry.class, StepClass::MemoryStep(_)) && entry.name == kind.name
+                        matches!(entry.class, CheckedStepClass::MemoryStep(_))
+                            && entry.name == kind.name
                     });
                     let Some(entry) = kinds.next() else {
                         self.findings.unresolved(&kind.name, kind.span, None);
@@ -907,7 +898,7 @@ impl<'a> Checker<'_, 'a> {
                     let mut named = entries.iter().filter(|entry| {
                         entry.keyword == *kind
                             && entry.name == wanted
-                            && !matches!(entry.class, StepClass::MemoryStep(_))
+                            && !matches!(entry.class, CheckedStepClass::MemoryStep(_))
                     });
                     match (named.next(), named.next()) {
                         (Some(entry), None) => entry,
@@ -940,8 +931,8 @@ impl<'a> Checker<'_, 'a> {
             }
             first_rows.push((entry.class.clone(), row.span));
             let target = match &row.target {
-                StepTargetForm::Stutter { .. } => StepTarget::Stutter,
-                StepTargetForm::Any { .. } => StepTarget::Any,
+                StepTargetForm::Stutter { .. } => StepTargetDraft::Stutter,
+                StepTargetForm::Any { .. } => StepTargetDraft::Any,
                 StepTargetForm::Node {
                     span,
                     node,
@@ -1031,7 +1022,7 @@ impl<'a> Checker<'_, 'a> {
             };
             resolved.push((
                 index,
-                StepRow {
+                StepRowDraft {
                     class: entry.class.clone(),
                     target,
                     spelling: entry.spelling(&protocol),
@@ -1077,27 +1068,30 @@ impl<'a> Checker<'_, 'a> {
 /// node or a template's `cattempt` applies; `None` for a step with no
 /// operation.
 fn applied_operation(
-    class: &StepClass,
+    class: &CheckedStepClass,
     clause: &ProtocolClause<'_>,
 ) -> Option<(EffectiveId, OperationDeclaration)> {
     match class {
-        StepClass::AttemptNode(node) => {
+        CheckedStepClass::AttemptNode(node) => {
             let bound = clause
                 .attempts
                 .iter()
-                .find(|bound| bound.declaration == node.0)?;
-            Some((bound.receiver.clone(), bound.operation.declaration.clone()))
+                .find(|bound| bound.declaration == node.index())?;
+            Some((
+                bound.receiver.clone(),
+                bound.operation.declaration().clone(),
+            ))
         }
-        StepClass::CompensationAttempt(name) => {
+        CheckedStepClass::CompensationAttempt(name) => {
             let template = clause
                 .checked
                 .obligations
-                .compensations
+                .compensations()
                 .iter()
-                .find(|template| template.name == *name)?;
+                .find(|template| template.name() == *name)?;
             Some((
-                template.operation.declaring.clone(),
-                template.operation.declaration.clone(),
+                template.operation().declaring().clone(),
+                template.operation().declaration().clone(),
             ))
         }
         _ => None,

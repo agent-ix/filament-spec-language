@@ -59,7 +59,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
     let seams = world.seams();
     let cancel = Cancel::new();
     let instance = instance();
-    let evaluator_clause = world.extra.clause.evaluator_view();
+    let evaluator_clause = &world.extra.clause;
     let mut product = HyperProduct::new(HyperInputs {
         systems: vec![&system; world.extra.clause.quantifiers().len()],
         instance: &instance,
@@ -106,7 +106,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
         .collect::<Vec<_>>();
     members.sort();
     let forged = ProductClosureCertificate {
-        form: fsl_semantics::check::HyperForm::Universal,
+        form: filament_checked::model::hyper::HyperForm::Universal,
         instance: instance
             .iter()
             .map(|binding| (binding.parameter.clone(), binding.instance.key.clone()))
@@ -129,7 +129,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
                 })
                 .collect(),
             claim: (&world.extra.clause)
-                .assembled_occurrence()
+                .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
             position_limit: u64::MAX,

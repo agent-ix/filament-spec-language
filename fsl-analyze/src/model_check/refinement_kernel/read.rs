@@ -7,9 +7,9 @@ use fsl_replay::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
     RefinementRead, StepMapping,
 };
-use fsl_semantics::check::{
-    AbstractSide, AbstractStepClass, HistoryRow, RefinementFairness, StepTarget,
-};
+use fsl_semantics::check::{AbstractSide, AbstractStepClass, RefinementFairness};
+use filament_checked::model::refinement::CheckedHistoryRow;
+use filament_checked::model::refinement::CheckedStepTarget;
 use ix_trace_rs::implements;
 
 #[implements("FR-630-AC-1")]
@@ -18,7 +18,7 @@ pub(crate) fn step_simulation_occurrences(
 ) -> Box<dyn Iterator<Item = (&str, u64)> + '_> {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => {
-            Box::new(owner.step_simulations().iter().map(|entry| {
+            Box::new(owner.facts().step_simulations().iter().map(|entry| {
                 let origin = entry.occurrence().origin();
                 (origin.role().as_str(), origin.ordinal())
             }))
@@ -32,7 +32,7 @@ pub(crate) fn step_simulation_occurrences(
     }
 }
 
-pub(crate) fn refinement_history(refinement: &dyn RefinementRead) -> &[HistoryRow] {
+pub(crate) fn refinement_history(refinement: &dyn RefinementRead) -> &[CheckedHistoryRow] {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => owner.history(),
         RefinementMemberView::Package(_) => &[],
@@ -42,7 +42,7 @@ pub(crate) fn refinement_history(refinement: &dyn RefinementRead) -> &[HistoryRo
 #[implements("FR-630-AC-13")]
 pub(crate) fn abstract_side(refinement: &dyn RefinementRead) -> &AbstractSide {
     match refinement.member_view() {
-        RefinementMemberView::Source(owner) => owner.abstract_side(),
+        RefinementMemberView::Source(owner) => owner.facts().abstract_side(),
         RefinementMemberView::Package(owner) => &owner.abstract_side,
     }
 }
@@ -79,6 +79,7 @@ pub(crate) fn population_mappings(
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => Box::new(
             owner
+                .refinement()
                 .populations()
                 .iter()
                 .map(|row| row as &dyn PopulationMapping),
@@ -97,7 +98,7 @@ pub(crate) fn object_mappings(
 ) -> Box<dyn Iterator<Item = &dyn ObjectMapping> + '_> {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => {
-            Box::new(owner.objects().iter().map(|row| row as &dyn ObjectMapping))
+            Box::new(owner.refinement().objects().iter().map(|row| row as &dyn ObjectMapping))
         }
         RefinementMemberView::Package(owner) => {
             Box::new(owner.objects.iter().map(|row| row as &dyn ObjectMapping))
@@ -110,7 +111,7 @@ pub(crate) fn step_mappings(
 ) -> Box<dyn Iterator<Item = &dyn StepMapping> + '_> {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => {
-            Box::new(owner.steps().iter().map(|row| row as &dyn StepMapping))
+            Box::new(owner.refinement().steps().iter().map(|row| row as &dyn StepMapping))
         }
         RefinementMemberView::Package(owner) => {
             Box::new(owner.steps.iter().map(|row| row as &dyn StepMapping))
@@ -124,6 +125,7 @@ pub(crate) fn concrete_operation_fairness(
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => Box::new(
             owner
+                .facts()
                 .concrete_fairness()
                 .iter()
                 .filter_map(|member| match member {
@@ -141,6 +143,7 @@ pub(crate) fn abstract_operation_fairness(
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => Box::new(
             owner
+                .facts()
                 .abstract_fairness()
                 .iter()
                 .filter_map(|member| match member {
@@ -157,7 +160,7 @@ pub(super) fn field_mappings(
 ) -> Box<dyn Iterator<Item = &dyn FieldMapping> + '_> {
     match object.member_view() {
         ObjectMappingView::Source(owner) => {
-            Box::new(owner.fields.iter().map(|row| row as &dyn FieldMapping))
+            Box::new(owner.fields().iter().map(|row| row as &dyn FieldMapping))
         }
         ObjectMappingView::Package(owner) => {
             Box::new(owner.fields.iter().map(|row| row as &dyn FieldMapping))
@@ -168,8 +171,8 @@ pub(super) fn field_mappings(
 #[implements("FR-940-AC-54")]
 pub(super) fn step_target(row: &dyn StepMapping) -> MappingTarget<'_> {
     match row.member_view() {
-        StepMappingView::Source(owner) => match &owner.target {
-            StepTarget::Abstract {
+        StepMappingView::Source(owner) => match &owner.target() {
+            CheckedStepTarget::Abstract {
                 operation,
                 target_type,
                 receiver,
@@ -185,7 +188,7 @@ pub(super) fn step_target(row: &dyn StepMapping) -> MappingTarget<'_> {
                     .collect(),
                 binds_result: *binds_result,
             },
-            StepTarget::Node {
+            CheckedStepTarget::Node {
                 protocol,
                 node,
                 arguments,
@@ -197,8 +200,8 @@ pub(super) fn step_target(row: &dyn StepMapping) -> MappingTarget<'_> {
                     .map(|row| row.as_ref().map(|row| row as &dyn MappingExpression))
                     .collect(),
             },
-            StepTarget::Stutter => MappingTarget::Stutter,
-            StepTarget::Any => MappingTarget::Any,
+            CheckedStepTarget::Stutter => MappingTarget::Stutter,
+            CheckedStepTarget::Any => MappingTarget::Any,
         },
         StepMappingView::Package(owner) => match &owner.target {
             fsl_replay::refinement_data::PackageTarget::Operation(operation) => {

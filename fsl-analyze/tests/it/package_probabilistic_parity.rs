@@ -4,7 +4,8 @@
 use filament_exact::{Meter, Value};
 use fsl_eval::simulation::model::ModelEvaluator;
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
-use fsl_semantics::check::{ProbForm, ReachTarget};
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, document_reference, DocumentProvision, ObservationLimits,
@@ -547,15 +548,11 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     assert_eq!(package.stdout, source.stdout, "whole serialized result");
 
     let checked = compiled.checked();
-    let claim = checked
-        .graph()
-        .probabilistic_model()
-        .claim("Eventually")
-        .expect("the exact claim is checked");
+    let claim = crate::claims::claim_ref(checked.graph(), "Eventually");
     let ProbForm::Reach {
         target: ReachTarget::Eventually(predicate),
         ..
-    } = &claim.form
+    } = claim.form()
     else {
         panic!("the fixture is an exact eventuality");
     };

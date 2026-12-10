@@ -517,6 +517,7 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
             assert!(
                 clause
                     .body()
+                    .root()
                     .children()
                     .iter()
                     .any(|node| node.value_type() == &p),
@@ -531,7 +532,7 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
         .find(|(parameter, _)| parameter == "by")
         .expect("the inherited Gauge::adjust operation retains its by parameter");
     assert_eq!(inherited_by.1, p);
-    let gauge_read = gauge.body().children()[0];
+    let gauge_read = gauge.body().root().children()[0];
     assert!(matches!(gauge_read.kind(), NodeKind::Local(1)));
     assert_eq!(
         gauge_read.value_type(),
@@ -539,18 +540,30 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
         "the inherited Gauge::adjust::by parameter retains Meter::adjust::by's declared type"
     );
     assert_eq!(
-        checked.graph.state_clause("S1").unwrap().body().id(),
-        checked.graph.state_clause("S2").unwrap().body().id(),
+        checked.graph.state_clause("S1").unwrap().body().root().id(),
+        checked.graph.state_clause("S2").unwrap().body().root().id(),
         "qualified and bare `step` resolve to the same checked node"
     );
-    let qualified_step = checked.graph.state_clause("S1").unwrap().body().children();
-    let bare_step = checked.graph.state_clause("S2").unwrap().body().children();
+    let qualified_step = checked
+        .graph
+        .state_clause("S1")
+        .unwrap()
+        .body()
+        .root()
+        .children();
+    let bare_step = checked
+        .graph
+        .state_clause("S2")
+        .unwrap()
+        .body()
+        .root()
+        .children();
     assert_eq!(qualified_step[0].id(), bare_step[0].id());
 
     // `self` takes slot 0 and a postcondition's `result` slot 1, ahead of
     // `by`, `step` and `steps`.
     for (name, step_slot, steps_slot) in [("QuantifierPre", 2, 3), ("QuantifierPost", 3, 4)] {
-        let body = checked.graph.state_clause(name).unwrap().body();
+        let body = checked.graph.state_clause(name).unwrap().body().root();
         let NodeKind::Query {
             visit,
             slot,
@@ -609,6 +622,7 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
         .state_clause("LetStep")
         .unwrap()
         .body()
+        .root()
         .children();
     assert!(matches!(let_children[0].kind(), NodeKind::Local(1)));
     let let_comparison = let_children[1].children();
@@ -630,6 +644,7 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
         .state_clause("PostLet")
         .unwrap()
         .body()
+        .root()
         .children();
     assert!(matches!(post_let[0].kind(), NodeKind::Local(2)));
     let post_comparison = post_let[1].children();
@@ -641,6 +656,7 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
         .state_clause("AfterLet")
         .unwrap()
         .body()
+        .root()
         .children();
     let after_let_comparison = after_let[1].children();
     assert!(matches!(after_let_comparison[0].kind(), NodeKind::Local(2)));
@@ -755,7 +771,7 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
         .parameters()
         .iter()
         .any(|(name, ty)| name == "by" && ty == &p));
-    let dial_operands = dial_clause.body().children();
+    let dial_operands = dial_clause.body().root().children();
     assert!(matches!(dial_operands[0].kind(), NodeKind::Local(1)));
     assert_eq!(dial_operands[0].value_type(), &p);
     assert_eq!(dial_operands[1].value_type(), &p);

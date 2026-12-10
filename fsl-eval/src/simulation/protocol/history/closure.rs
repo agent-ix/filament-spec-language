@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native evidence for a quiescent named-receive's exhausted input relation.
 
-use fsl_semantics::source::ProtocolNodeId;
+use filament_checked::model::protocol::ProtocolNodeId;
 
 use super::driver::{self, Configuration, ParallelIndex, Status, Stop, ThreadIndex};
 use super::native::Native;

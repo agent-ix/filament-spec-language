@@ -1225,7 +1225,7 @@ fn the_actual_combined_checked_unit_retains_its_source_and_time_facts() {
         .iter()
         .find(|node| node.clause().name() == "C")
         .expect("the retained selected clause");
-    assert_eq!(&clause.identity(), root.plan().subject().clause_node());
+    assert_eq!(clause.identity(), root.plan().subject().clause_node());
     assert_eq!(graph.time_sources().len(), 1);
     let source = &graph.time_sources()[0];
     assert_eq!(source.model, "M");
@@ -1238,7 +1238,7 @@ fn the_actual_combined_checked_unit_retains_its_source_and_time_facts() {
         })
         .expect("the selected model object key")
     );
-    assert_eq!(source.source, fsl_semantics::check::TimeSourceKind::Dense);
+    assert_eq!(source.source, filament_checked::model::temporal::TimeSourceKind::Dense);
     assert!(source.tick_operation_anchor.is_none());
     assert!(source.tick_operation_key.is_none());
     assert!(source
@@ -1680,7 +1680,7 @@ fn reach_model_type(reached: ReachedModelType) {
         .expect("the owner retained its association value");
     assert!(matches!(
         root.checked_unit().package().graph().time_sources()[0].source,
-        fsl_semantics::check::TimeSourceKind::Dense
+        filament_checked::model::temporal::TimeSourceKind::Dense
     ));
     let authority = filament_contract_model::SelectedMonitorAuthorityRow::try_new(
         package.admission_binding(),

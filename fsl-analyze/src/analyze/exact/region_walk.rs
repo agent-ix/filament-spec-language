@@ -11,7 +11,7 @@ use crate::exact_probabilistic::ProductAction;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_eval::simulation::model::{ClockValuation, ModelSimState, ModelSystem, TimedSystem};
 use fsl_replay::ClockPlace;
-use fsl_semantics::check::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -69,7 +69,7 @@ pub(super) fn is_region_key(key: &fsl_replay::ProbabilityProductKey) -> bool {
 /// the key's identity-sorted order never decides which clock a place is.
 pub(super) fn region_key_places(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     key: &fsl_replay::ProbabilityProductKey,
 ) -> Option<KeyPlaces> {
     let root: JsonValue = serde_json::from_slice(key.as_bytes()).ok()?;
@@ -79,7 +79,7 @@ pub(super) fn region_key_places(
     }
     let scale = number(keyed.get(3)?)?;
     let listed = keyed.get(4)?.as_array()?;
-    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
+    let timed = TimedSystem::for_subject(system, &claim.subject()).ok()?;
     if listed.len() != timed.places().len() {
         return None;
     }
@@ -167,10 +167,10 @@ fn classes(places: &[ClockPlace]) -> Vec<u32> {
 /// Whether `key` holds a claim clock after its model clocks.
 fn holds_claim_clock(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     key: &fsl_replay::ProbabilityProductKey,
 ) -> Option<bool> {
-    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
+    let timed = TimedSystem::for_subject(system, &claim.subject()).ok()?;
     Some(region_key_places(system, claim, key)?.places.len() > timed.places().len())
 }
 
@@ -178,11 +178,11 @@ fn holds_claim_clock(
 #[implements("FR-203-AC-27", "FR-877-AC-20", "FR-877-AC-22")]
 pub(super) fn initial_walk(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     key: &fsl_replay::ProbabilityProductKey,
     selected: &ModelSimState,
 ) -> Result<Option<Walk>, fsl_eval::simulation::ExpansionStop> {
-    let Ok(timed) = TimedSystem::for_subject(system, &claim.subject) else {
+    let Ok(timed) = TimedSystem::for_subject(system, &claim.subject()) else {
         return Ok(None);
     };
     let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
@@ -239,7 +239,7 @@ impl Walk {
     pub(super) fn elapsed_of(
         &self,
         system: &ModelSystem<'_>,
-        claim: &CheckedProbabilisticClaim,
+        claim: fsl_replay::ClaimRef<'_>,
         run: (&ModelSimState, &Cancel),
         action: &ProductAction,
         post: &fsl_replay::ProbabilityProductKey,
@@ -287,7 +287,7 @@ impl Walk {
     fn race_elapsed(
         &self,
         system: &ModelSystem<'_>,
-        claim: &CheckedProbabilisticClaim,
+        claim: fsl_replay::ClaimRef<'_>,
         source: &ModelSimState,
         row: &fsl_replay::FreeDelayRow,
         post: &fsl_replay::ProbabilityProductKey,
@@ -370,7 +370,7 @@ impl Walk {
     pub(super) fn advance(
         &mut self,
         system: &ModelSystem<'_>,
-        claim: &CheckedProbabilisticClaim,
+        claim: fsl_replay::ClaimRef<'_>,
         elapsed: &Rational,
         stepped: Option<ClockValuation>,
         post: &fsl_replay::ProbabilityProductKey,

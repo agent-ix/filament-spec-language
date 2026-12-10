@@ -3,7 +3,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::state_graph::StatePredicate;
+use filament_checked::model::temporal::CheckedAggregateConditionsRef;
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
+use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::UnaryTemporal;
+use filament_checked::CheckedNode;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
     Cancel, Meter, Origin, Outcome, Rational, Role, ScalarLimits, Value, ValueType,
@@ -18,11 +27,6 @@ use fsl_eval::temporal::{
     DEFAULT_MAX_WINDOW_VALUES,
 };
 use fsl_foundation::source_map::NativeLanguage;
-use fsl_semantics::check::{
-    CheckedAggregateConditionsRef, CheckedInterval, CheckedNode, FormulaNode,
-    FormulaNodeId as SourceFormulaNodeId, StatePredicate, TemporalClauseNode, TemporalProfile,
-    UnaryTemporal,
-};
 use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits, Provisions};
 use ix_trace_rs::implements;
 
@@ -311,7 +315,7 @@ impl<'a> SubjectSamples<'a> {
 /// beside the letter.
 pub(crate) fn read_subject_letter(
     package: &fsl_package::CheckedPackage,
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     samples: SubjectSamples<'_>,
     position: u64,
     max_window_values: u64,
@@ -333,11 +337,11 @@ pub(crate) fn read_subject_letter(
     let at = TemporalPosition::new(position);
     let clause = node.clause();
     let activates = match clause.activation() {
-        fsl_semantics::check::Activation::Origin => position == 0,
-        fsl_semantics::check::Activation::Each { .. } => true,
+        filament_checked::model::temporal::Activation::Origin => position == 0,
+        filament_checked::model::temporal::Activation::Each { .. } => true,
     };
     let activation = match clause.activation() {
-        fsl_semantics::check::Activation::Each { guarded: true } => {
+        filament_checked::model::temporal::Activation::Each { guarded: true } => {
             match letters.activation(at, meter).ok()? {
                 AtomReading::True => Some(true),
                 AtomReading::False => Some(false),
@@ -352,7 +356,7 @@ pub(crate) fn read_subject_letter(
     if captured
         && !matches!(
             clause.activation(),
-            fsl_semantics::check::Activation::Origin
+            filament_checked::model::temporal::Activation::Origin
         )
     {
         return None;
@@ -469,7 +473,7 @@ pub(super) fn run_subject_observing(
         refused: None,
         fixed: BTreeMap::new(),
     };
-    let evaluator_clause = node.clause().evaluator_view();
+    let evaluator_clause = node.clause();
     let (result, inactive) = fsl_eval::temporal::evaluate_reporting_inactive(
         &evaluator_clause,
         TemporalTrace::Finite { len },
@@ -520,7 +524,7 @@ pub(super) fn run_subject_observing(
 /// `usage`. The batch run and FR-820's carried state build it alike.
 #[implements("FR-330-AC-17")]
 pub(crate) fn subject_report(
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     result: Result<fsl_eval::temporal::TemporalOutcomeView, fsl_eval::temporal::TemporalRefusal>,
     inactive: bool,
     undefined_atom: Option<usize>,
@@ -572,8 +576,10 @@ pub(crate) fn subject_report(
         let Some(atom) = atom else {
             return report;
         };
-        let occurrence =
-            OccurrenceKey::new(node.identity(), Origin::new(Role::new("expression"), atom));
+        let occurrence = OccurrenceKey::new(
+            node.identity().clone(),
+            Origin::new(Role::new("expression"), atom),
+        );
         report.decisive = Some(crate::TemporalDecisive::aggregate(
             occurrence,
             position,
@@ -605,7 +611,7 @@ pub(crate) struct SubjectRead {
 /// read, by position, the newest included.
 fn carried_letters<'a>(
     package: &'a fsl_package::CheckedPackage,
-    node: &'a TemporalClauseNode,
+    node: &'a CheckedTemporalClauseNode,
     values: &'a BTreeMap<u64, Value>,
     captures: &'a [Value],
     empty: &'a LetterTape,
@@ -644,7 +650,7 @@ fn carried_letters<'a>(
 /// stream is unchanged.
 pub(crate) fn push_subject_sample(
     package: &fsl_package::CheckedPackage,
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     stream: &mut fsl_eval::temporal::ClauseStream,
     values: &BTreeMap<u64, Value>,
     captures: &[Value],
@@ -662,7 +668,7 @@ pub(crate) fn push_subject_sample(
         position,
         max_window_values,
     );
-    let evaluator_clause = node.clause().evaluator_view();
+    let evaluator_clause = node.clause();
     stream.push(
         &evaluator_clause,
         &mut letters,
@@ -682,7 +688,7 @@ pub(crate) fn push_subject_sample(
 /// stream; returns what [`push_subject_sample`] recorded there.
 pub(crate) fn reread_subject_stop(
     package: &fsl_package::CheckedPackage,
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     stream: &mut fsl_eval::temporal::ClauseStream,
     values: &BTreeMap<u64, Value>,
     captures: &[Value],
@@ -702,7 +708,7 @@ pub(crate) fn reread_subject_stop(
         position,
         max_window_values,
     );
-    let evaluator_clause = node.clause().evaluator_view();
+    let evaluator_clause = node.clause();
     stream.reread_stop(
         &evaluator_clause,
         &mut letters,
@@ -721,7 +727,7 @@ pub(crate) fn reread_subject_stop(
 /// violation at `at` reads: the aggregate root's own position, or the window
 /// of a root `always[l, u]`; `None` when the clause reports no decisive
 /// aggregate.
-pub(crate) fn decisive_reach(node: &TemporalClauseNode) -> Option<(u64, u64)> {
+pub(crate) fn decisive_reach(node: &CheckedTemporalClauseNode) -> Option<(u64, u64)> {
     let formula = node.clause().formula();
     if !formula
         .nodes()
@@ -747,7 +753,7 @@ pub(crate) fn decisive_reach(node: &TemporalClauseNode) -> Option<(u64, u64)> {
 }
 
 fn decisive_aggregate(
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     outcome: &TemporalOutcome,
     atom_values: &BTreeMap<(usize, u64), Option<bool>>,
 ) -> Option<(usize, u64)> {
@@ -976,7 +982,8 @@ fn temporal_clock_selections(
             let selected = profiles
                 .iter()
                 .find(|profile| profile.selection.alias == clause.profile.alias)?;
-            let profile = TemporalProfile::from_identity(&selected.selection.identity)?;
+            let profile =
+                fsl_semantics::check::temporal_profile_from_identity(&selected.selection.identity)?;
             let clock = match profile {
                 TemporalProfile::EventPositionFalseExtension => ClockConfiguration::EventPosition {
                     sequence_authority: "caller-supplied-trace".into(),
@@ -1080,7 +1087,7 @@ impl StatePredicate for Predicate<'_> {
 
 struct TraceSubjectLetters<'a> {
     package: &'a fsl_package::CheckedPackage,
-    node: &'a TemporalClauseNode,
+    node: &'a CheckedTemporalClauseNode,
     samples: SubjectSamples<'a>,
     /// FR-194's window limit.
     max_window_values: u64,
@@ -1207,7 +1214,12 @@ impl TraceSubjectLetters<'_> {
             );
             return Ok(reading);
         }
-        if let Some(expressions) = self.node.aggregate_conditions(atom) {
+        if let Some(expressions) = self
+            .node
+            .aggregates()
+            .get(&atom.index())
+            .map(|aggregate| aggregate.read())
+        {
             let checked = self
                 .node
                 .clause()
@@ -1259,7 +1271,9 @@ impl TraceSubjectLetters<'_> {
         }
         let (body, slots) = self
             .node
-            .condition(atom)
+            .conditions()
+            .get(&atom.index())
+            .map(|(body, slots)| (body.root(), *slots))
             .ok_or_else(|| fault("holds-condition-retained"))?;
         let bindings = self.bindings(position)?;
         let reading = match self.evaluate(body, slots, bindings, meter)? {
@@ -1311,7 +1325,8 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
-        let Some((guard, slots)) = self.node.guard() else {
+        let Some((guard, slots)) = self.node.guard().map(|(body, slots)| (body.root(), slots))
+        else {
             return Ok(AtomReading::True);
         };
         if let Some(letter) = self.samples.letter(position.index()) {
@@ -1352,7 +1367,12 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
             bindings.push(bindings[0].clone());
         }
         for index in 0..self.node.clause().captures().len() {
-            let Some((body, slots)) = self.node.capture(index) else {
+            let Some((body, slots)) = self
+                .node
+                .captures()
+                .get(index)
+                .map(|(body, slots)| (body.root(), *slots))
+            else {
                 return Err(fault("capture-expression-retained"));
             };
             let value = self.evaluate(body, slots, bindings.clone(), meter)?;
@@ -1366,7 +1386,7 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
                         .node
                         .clause()
                         .captures()
-                        .nth(index)
+                        .get(index)
                         .map(|(name, _)| name.to_owned())
                         .ok_or_else(|| fault("capture-name-retained"))?;
                     // FR-860 "Capture faults": the undefined activation is

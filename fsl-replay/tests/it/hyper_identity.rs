@@ -87,7 +87,7 @@ fn the_identity_is_the_clause_the_subjects_and_the_instance() {
     let base = identity(&world, &instance("v")).expect("the request is identified");
     assert_eq!(
         Some(base.clause()),
-        world.clause().assembled_occurrence(),
+        world.clause().occurrence(),
         "the clause member is the assembled occurrence"
     );
     assert_eq!(base.subjects(), [SubjectIdentity::of(&world.subject())]);
@@ -178,7 +178,7 @@ fn a_missing_or_foreign_subject_names_its_alias() {
     };
     let aliases: Vec<&str> = world
         .clause()
-        .aliases()
+        .identity().aliases()
         .iter()
         .map(|alias| alias.as_str())
         .collect();
@@ -253,7 +253,7 @@ fn a_package_with_no_emission_names_product_identity() {
 #[test]
 fn an_unassembled_clause_names_product_identity_and_charges_nothing() {
     let world = World::new(&["v"], false, &non_interference(EQUAL_INPUTS, ""));
-    assert!(world.unassembled.assembled_occurrence().is_none());
+    assert!(world.unassembled.occurrence().is_none());
     let subjects = [world.subject()];
     let mut meter = Meter::new(UNLIMITED);
     let refusal = refused(HyperProductIdentity::of(&HyperQueryRequest {
@@ -303,7 +303,7 @@ fn two_clauses_of_one_package_differ_in_the_clause_member() {
     let world = World::new(&["v"], false, &declarations);
     let clauses = world.package().graph().hyper_clauses();
     assert_eq!(clauses.len(), 2);
-    let of = |clause: &fsl_semantics::check::CheckedHyperClause| {
+    let of = |clause: &filament_checked::model::hyper::CheckedHyperClause| {
         let subjects = [world.subject()];
         let mut meter = Meter::new(UNLIMITED);
         HyperProductIdentity::of(&HyperQueryRequest {
@@ -328,7 +328,7 @@ fn two_clauses_of_one_package_differ_in_the_clause_member() {
 #[test]
 fn a_parameter_with_an_unknown_alias_is_a_fault() {
     let world = World::new(&["v"], false, &non_interference(EQUAL_INPUTS, ""));
-    let altered = world.clause().clone().with_parameter_alias_after_s3("Z");
+    let altered = crate::altered_clause::with_parameter_alias(world.clause(), "Z");
     let subjects = [world.subject()];
     let mut meter = Meter::new(UNLIMITED);
     let result = HyperProductIdentity::of(&HyperQueryRequest {
@@ -339,7 +339,12 @@ fn a_parameter_with_an_unknown_alias_is_a_fault() {
         encoding: SmtEncodingLimits::default(),
     });
     assert!(
-        matches!(result, Err(SmtEncodingRefusal::Fault(_))),
+        matches!(
+            &result,
+            Err(SmtEncodingRefusal::Fault(fault))
+                if fault.stage() == "smt-encoding"
+                    && fault.invariant() == "a parameter names an alias of the clause"
+        ),
         "{result:?}"
     );
 }

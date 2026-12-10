@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Value;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
@@ -31,7 +32,7 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::SubjectSystem;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
-use fsl_semantics::check::{PackageDeclarations, TemporalProfile};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -357,7 +358,8 @@ pub(crate) fn tcb_01_event_position_selection(
     let mut selections: Vec<_> = graph
         .temporal_clauses()
         .iter()
-        .filter_map(|temporal| {
+        .zip(graph.temporal_clause_facts())
+        .filter_map(|(temporal, facts)| {
             let clause = temporal.clause();
             if clause.profile() != TemporalProfile::EventPositionFalseExtension {
                 return None;
@@ -365,7 +367,7 @@ pub(crate) fn tcb_01_event_position_selection(
             assert_eq!(clause.clock(), "model-steps");
             Some(TemporalClockSelection::new(
                 graph.source().clone(),
-                clause.span(),
+                facts.span(),
                 ClockConfiguration::EventPosition {
                     sequence_authority: "order-events".into(),
                 },
@@ -373,14 +375,16 @@ pub(crate) fn tcb_01_event_position_selection(
         })
         .collect();
     for protocol in graph.protocols() {
-        for awaited in &protocol.awaits {
-            if awaited.profile != Some(TemporalProfile::EventPositionFalseExtension) {
+        for (at, awaited) in protocol.awaits().iter().enumerate() {
+            if awaited.profile() != Some(TemporalProfile::EventPositionFalseExtension) {
                 continue;
             }
-            assert_eq!(awaited.clock, "model-steps");
+            assert_eq!(awaited.clock(), "model-steps");
             selections.push(TemporalClockSelection::new(
                 graph.source().clone(),
-                awaited.span,
+                crate::claims::protocol_facts(graph, protocol)
+                    .await_span(at)
+                    .expect("the await's span"),
                 ClockConfiguration::EventPosition {
                     sequence_authority: "order-events".into(),
                 },

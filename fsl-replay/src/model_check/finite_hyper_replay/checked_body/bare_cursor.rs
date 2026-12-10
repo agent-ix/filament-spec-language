@@ -5,14 +5,16 @@
 //! call the producer evaluator; the checker driver owns their execution.
 
 use filament_checked::model::dispatch::DispatchOperation;
+use filament_checked::node::NodeChildIds;
+use filament_checked::node::NodeId;
 use filament_checked::node::{CheckedLiteral, NodeKind, RecordField};
+use filament_checked::CheckedNode;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::{BareWorld, ReaderProtocolProjection};
-use fsl_semantics::source::{CheckedNode, NodeChildIds, NodeId};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -75,33 +77,10 @@ impl<'a> Cursor<'a> for CheckedNode<'a> {
     }
     fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<(Self, usize)> {
         let function = graph?.function_state(function)?;
-        Some((function.body, function.slots))
+        Some((function.body(), function.slots()))
     }
     fn callee_name(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<&'a str> {
-        Some(graph?.function_state(function)?.name)
-    }
-}
-
-impl<'a> Cursor<'a> for filament_checked::CheckedNode<'a> {
-    type Child = filament_checked::node::NodeId;
-    fn kind(self) -> &'a NodeKind<Self::Child, CheckedLiteral> {
-        self.kind()
-    }
-    fn at(self, child: Self::Child) -> Self {
-        self.at(child)
-    }
-    fn value_type(self) -> &'a ValueType {
-        self.value_type()
-    }
-    fn location(self) -> Option<&'a ExpressionLocation> {
-        Some(self.location())
-    }
-    fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<(Self, usize)> {
-        let function = graph?.function_state(function)?;
-        Some((function.body.evaluator_node(), function.slots))
-    }
-    fn callee_name(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<&'a str> {
-        Some(graph?.function_state(function)?.name)
+        Some(graph?.function_state(function)?.name())
     }
 }
 

@@ -6,7 +6,10 @@
 use crate::fault::clock_path as fault;
 use filament_semantic_value::catalog::InternalFault;
 
-use crate::check::{CollectionShape as CheckedCollectionShape, PlaceRow, PlaceStep};
+use crate::check::PlaceRow;
+use filament_checked::model::timed::{
+    ClockCollectionShape as CheckedCollectionShape, ClockPlaceStep,
+};
 
 use super::identity::{
     Carrier, CarrierLayer, CarrierLeaf, CollectionKind, CollectionShape, Decimal, DeclarationScope,
@@ -23,7 +26,7 @@ use super::identity::{
 #[ix_trace_rs::string_edge]
 pub fn normalize<E: From<InternalFault>>(
     scope: DeclarationScope,
-    steps: &[PlaceStep],
+    steps: &[ClockPlaceStep],
     rows: &[PlaceRow],
     normalize_text: impl Fn(&str) -> String,
     normalize_member: impl Fn(&str, &str) -> Result<String, E>,
@@ -39,7 +42,7 @@ pub fn normalize<E: From<InternalFault>>(
             return Err(fault("clock-path-ends-in-validated-native-clock").into());
         }
         let selecting = match step {
-            PlaceStep::Field(name) => {
+            ClockPlaceStep::Field(name) => {
                 if let Ok(position) = Decimal::new(name) {
                     PathEntry::Tuple {
                         position,
@@ -61,11 +64,11 @@ pub fn normalize<E: From<InternalFault>>(
                     }
                 }
             }
-            PlaceStep::Union(name) => PathEntry::Case {
+            ClockPlaceStep::Union(name) => PathEntry::Case {
                 name: name.clone(),
                 carrier: carrier.clone(),
             },
-            PlaceStep::Slot(shape) => PathEntry::Collection {
+            ClockPlaceStep::Slot(shape) => PathEntry::Collection {
                 shape: collection(*shape)?,
                 carrier: carrier.clone(),
             },
@@ -102,7 +105,7 @@ fn without_optional(mut rendered: &str) -> &str {
 #[ix_trace_rs::string_edge]
 fn carrier<E: From<InternalFault>>(
     mut text: &str,
-    following: &[PlaceStep],
+    following: &[ClockPlaceStep],
     scope_of: &impl Fn(&str) -> Result<Option<DeclarationScope>, E>,
 ) -> Result<Carrier, E> {
     let mut layers = Vec::new();
@@ -127,7 +130,7 @@ fn carrier<E: From<InternalFault>>(
         let Some((payload, kind)) = wrapper else {
             break;
         };
-        let Some(PlaceStep::Slot(shape)) = following.get(traversed) else {
+        let Some(ClockPlaceStep::Slot(shape)) = following.get(traversed) else {
             return Err(fault("clock-collection-carrier-has-typed-slot").into());
         };
         let shape = collection(*shape)?;
@@ -147,10 +150,10 @@ fn carrier<E: From<InternalFault>>(
         CarrierLeaf::Declared(scope)
     } else {
         match following.get(traversed) {
-            Some(PlaceStep::Field(name)) if Decimal::new(name).is_ok() => CarrierLeaf::Tuple,
-            Some(PlaceStep::Field(_)) => CarrierLeaf::Record,
-            Some(PlaceStep::Union(_)) => CarrierLeaf::Union,
-            Some(PlaceStep::Slot(_)) | None => {
+            Some(ClockPlaceStep::Field(name)) if Decimal::new(name).is_ok() => CarrierLeaf::Tuple,
+            Some(ClockPlaceStep::Field(_)) => CarrierLeaf::Record,
+            Some(ClockPlaceStep::Union(_)) => CarrierLeaf::Union,
+            Some(ClockPlaceStep::Slot(_)) | None => {
                 return Err(
                     fault("clock-carrier-has-authenticated-declared-or-structural-type").into(),
                 )
@@ -161,17 +164,17 @@ fn carrier<E: From<InternalFault>>(
 }
 
 fn collection(shape: CheckedCollectionShape) -> Result<CollectionShape, InternalFault> {
-    if shape.map {
+    if shape.is_map() {
         return Err(fault("clock-map-has-no-positional-identity"));
     }
     Ok(CollectionShape {
-        kind: match (shape.ordered, shape.unique) {
+        kind: match (shape.ordered(), shape.unique()) {
             (true, false) => CollectionKind::Sequence,
             (false, true) => CollectionKind::Set,
             (false, false) => CollectionKind::Bag,
             (true, true) => CollectionKind::OrderedSet,
         },
-        minimum: shape.min.into(),
-        maximum: shape.max.map(Into::into),
+        minimum: shape.min().into(),
+        maximum: shape.max().map(Into::into),
     })
 }

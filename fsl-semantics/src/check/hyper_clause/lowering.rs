@@ -16,9 +16,20 @@
 //! literals.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::OperationKey;
 use filament_checked::node::NodeKind;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::check::check::{bind_parameters, HyperTyping, NamedScope, Scope, StateContext, Typer};
+use crate::check::facts::Definedness;
+use crate::check::observation::observations_of;
+use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
+use crate::check::{AdmittedModel, Signatures};
+use crate::family::CheckContext;
+use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::model::observation::Observation;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 use filament_exact::{Cancel, EffectiveId, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::{
@@ -29,17 +40,9 @@ use fsl_forms::{ExprId, ExprNode, Expression, ExpressionSpans, StepLabelForm};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use crate::check::abstraction::OperationKey;
-use crate::check::check::{bind_parameters, HyperTyping, NamedScope, Scope, StateContext, Typer};
-use crate::check::facts::Definedness;
-use crate::check::ir::{CheckedBody, CheckedNode};
-use crate::check::observation::Observations;
-use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
-use crate::check::{AdmittedModel, DispatchTable, Signatures};
-use crate::family::CheckContext;
-use crate::model::clause_observation::Observation;
+use filament_checked::model::hyper::{AtomSlot, StepRead};
 
-use super::StepRead;
+use super::{step_slot_name as read_slot_name, step_slot_type};
 
 /// The text a `String` label holds at a stutter step, and `stutter` lowers to.
 pub use crate::evaluator::STUTTER_TEXT;
@@ -92,16 +95,6 @@ pub(crate) fn operation_text_for_match(
             "canonical-declaration-identity-encoding-failed",
         ))
     })
-}
-
-/// One slot of every atom of a clause (FR-487 "Atom slots"): the object
-/// parameter `parameter` in the component of the trace variable `trace`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AtomSlot {
-    /// The trace variable's index in quantifier order.
-    pub trace: usize,
-    /// The object parameter's index in source order.
-    pub parameter: usize,
 }
 
 /// The checked condition of one `holds` atom and what it reads.
@@ -280,7 +273,7 @@ impl AtomSlots {
         for (trace, (variable, alias)) in traces.iter().enumerate() {
             for (parameter, (name, parameter_alias, object)) in parameters.iter().enumerate() {
                 if parameter_alias == alias {
-                    slots.push(AtomSlot { trace, parameter });
+                    slots.push(filament_checked::construct::atom_slot(trace, parameter));
                     names.push(atom_slot_name(name, variable));
                     types.push(ValueType::Reference(object.clone()));
                 }
@@ -475,7 +468,7 @@ pub(crate) fn lower_atom<'a>(
     let slot_count = typer.slots();
     let slot_names = typer.slot_names().to_vec();
     let formed_units = typer.into_formed_units();
-    let observations = Observations::of(body.root(), Observation::Current, bound.len());
+    let observations = observations_of(body.root(), Observation::Current, bound.len());
     let mut components = BTreeMap::new();
     let mut read_spans = BTreeMap::new();
     for (read, _) in observations.iter() {
@@ -552,7 +545,7 @@ pub(crate) fn lower_conjunct<'a>(
     nodes: &'a mut u64,
     location: &Location,
     root: ExprId,
-    (slots, labels): (&[StepRead], BTreeMap<String, String>),
+    (slots, written, labels): (&[StepRead], &[Option<String>], BTreeMap<String, String>),
     (expression, locate): (&Expression, Locate<'_>),
 ) -> Result<ConjunctCondition, Refused> {
     let refused = |refusal: SemanticCheckRefusal| Refused {
@@ -564,7 +557,13 @@ pub(crate) fn lower_conjunct<'a>(
     };
     let bound: Vec<(String, ValueType)> = slots
         .iter()
-        .filter_map(|read| Some((read.slot_name()?, read.slot_type()?)))
+        .zip(written)
+        .filter_map(|(read, written)| {
+            Some((
+                read_slot_name(read, written.as_deref())?,
+                step_slot_type(read)?,
+            ))
+        })
         .collect();
     let mut typer = typer(
         typing,

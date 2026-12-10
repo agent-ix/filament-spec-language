@@ -681,7 +681,7 @@ pub fn replay_projection_counterexample(
         } => {
             let choice_port = PortRef {
                 node: choice.clone(),
-                port: fsl_package::protocol_view::Port::Enter,
+                port: filament_checked::model::protocol::Port::Enter,
             };
             match structure.classify(&ce.role, &choice_port) {
                 None => return Err(WalkDisagreement::UnknownChoice),

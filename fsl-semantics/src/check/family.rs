@@ -71,11 +71,13 @@ use fsl_foundation::Setting;
 use super::check::{bind_parameters, Signature, Signatures, Typer};
 use super::facts::{CallSite, Definedness};
 use super::imports::ImportedNames;
-use super::ir::{CheckedBody, Node};
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
+use super::source_facts::NodeDraft;
 use super::AdmittedImport;
-use super::{DeclarationRegions, DispatchTable, Scope};
+use super::{DeclarationRegions, Scope};
 use crate::family::ClassifyFailure;
+use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::CheckedBody;
 use filament_exact::IeeeWidth;
 use filament_exact::IllTypedCause;
 use filament_exact::QuantityCarrier;
@@ -1022,17 +1024,17 @@ impl<'a> TargetTypes<'a> {
 ///
 /// **An application inside a clause expression is not (PR #303 review,
 /// finding N4; type name corrected, round 3 finding F5).**
-/// `FslCheckedGraph::check_clause_expression` (`check/mod.rs`) -- the entry
+/// `SourceCheckedGraph::check_clause_expression` (`check/mod.rs`) -- the entry
 /// every precondition, postcondition and operation body clause checks
 /// through -- builds its own `Typer` directly, with its own declaration-local
 /// `nodes` counter and one enclosing shared `CheckContext`; it is a
-/// standalone public entry point on `FslCheckedGraph`, not something
+/// standalone public entry point on `SourceCheckedGraph`, not something
 /// `ValueFunctionFamily::check` (or anything else reached from it) calls. An
 /// `Expression::Call` inside such a clause still reaches this same
 /// application check, through that `Typer`'s own dispatch -- the
 /// algorithm is identical either way -- but that call is not, today, reached
 /// "through the contract" the way a declaration body's own application is;
-/// only the `FslCheckedGraph` caller that invoked `check_clause_expression`
+/// only the `SourceCheckedGraph` caller that invoked `check_clause_expression`
 /// knows it happened at all.
 ///
 /// The shared context reaches nested model checks through the typer.
@@ -1395,17 +1397,17 @@ impl<'a> Application<'a> {
     /// The application node over its checked `arguments`.
     pub(crate) fn finish(
         self,
-        arguments: Vec<super::ir::NodeId>,
+        arguments: Vec<filament_checked::node::NodeId>,
         argument_types: Vec<ValueType>,
         location: &CheckLocation,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         match self {
             // FR-093: the call's identity is the key of the `expression`
             // node `check::lowering` builds for it once its callee is keyed.
             Self::Function {
                 function,
                 signature,
-            } => Ok(Node {
+            } => Ok(NodeDraft {
                 kind: NodeKind::Call {
                     function,
                     arguments,
@@ -1423,7 +1425,7 @@ impl<'a> Application<'a> {
                 function,
                 signature,
                 ..
-            } => Ok(Node {
+            } => Ok(NodeDraft {
                 kind: NodeKind::ImportedCall {
                     callee,
                     function,
@@ -1437,7 +1439,7 @@ impl<'a> Application<'a> {
                 type_argument: None,
                 binder_annotation: None,
             }),
-            Self::Tuple { declaration, .. } => Ok(Node {
+            Self::Tuple { declaration, .. } => Ok(NodeDraft {
                 kind: NodeKind::Tuple {
                     declaration: declaration.clone(),
                     arguments,
@@ -1489,7 +1491,7 @@ impl<'a> Application<'a> {
                         ));
                     }
                 };
-                Ok(Node {
+                Ok(NodeDraft {
                     kind,
                     value_type: if intrinsic.yields_float() {
                         ValueType::Float(*float)
@@ -1683,6 +1685,7 @@ pub(crate) fn check_declaration_body(
         input.dispatch_tables,
         &input.scope.dispatch_operations,
     )
+    .with_source_facts(&input.scope.facts)
     .with_check_mode(input.mode);
     definedness.check(body.root())?;
     // The measure's own definedness is checked in `Linked` mode in every
@@ -1696,6 +1699,7 @@ pub(crate) fn check_declaration_body(
             input.dispatch_tables,
             &input.scope.dispatch_operations,
         )
+        .with_source_facts(&input.scope.facts)
         .check(measure.root())?;
     }
     Ok(CheckedDeclarationBody {
@@ -1730,7 +1734,7 @@ pub(crate) fn check_declaration_body(
 /// nesting depth never multiplies their cost. The ascending iterations rank
 /// the keys once per call (`super::key_order`).
 #[derive(Clone, Eq, PartialEq)]
-pub(crate) struct OccurrenceMap<S> {
+pub(crate) struct DeclarationOccurrences<S> {
     spans: HashMap<NodeKey, Roles<S>>,
 }
 
@@ -1739,7 +1743,7 @@ type Roles<S> = BTreeMap<OccurrenceRole, Spans<S>>;
 
 /// One role's occurrences of one node, ascending by ordinal. The ordinals
 /// are the repeat counts `0..n` unless an occurrence was placed at its own
-/// ordinal ([`OccurrenceMap::record_at`]), so a placed ordinal costs one
+/// ordinal ([`DeclarationOccurrences::record_at`]), so a placed ordinal costs one
 /// entry however large it is.
 #[derive(Clone, Eq, PartialEq)]
 struct Spans<S>(Vec<(u64, S)>);
@@ -1786,7 +1790,7 @@ pub(crate) struct OrdinalTaken;
 
 /// Each occurrence's node is written through [`NodeKeyDebug`], so under a
 /// [`scoped`] call no node's text repeats.
-impl<S: fmt::Debug> DebugWith for OccurrenceMap<S> {
+impl<S: fmt::Debug> DebugWith for DeclarationOccurrences<S> {
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
         f.debug_list()
             .entries(
@@ -1797,7 +1801,7 @@ impl<S: fmt::Debug> DebugWith for OccurrenceMap<S> {
     }
 }
 
-impl<S: fmt::Debug> std::fmt::Debug for OccurrenceMap<S> {
+impl<S: fmt::Debug> std::fmt::Debug for DeclarationOccurrences<S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         standalone(f, self)
     }
@@ -1867,7 +1871,7 @@ impl OccurrenceRole {
 // A hand-written `Default`, not `#[derive(Default)]`: the derive macro adds
 // an `S: Default` bound even though `HashMap::default()` needs none -- a
 // known derive-macro imprecision, not a real requirement on the span type.
-impl<S> Default for OccurrenceMap<S> {
+impl<S> Default for DeclarationOccurrences<S> {
     fn default() -> Self {
         Self {
             spans: HashMap::new(),
@@ -1875,7 +1879,7 @@ impl<S> Default for OccurrenceMap<S> {
     }
 }
 
-impl<S> OccurrenceMap<S> {
+impl<S> DeclarationOccurrences<S> {
     /// Take out the latest occurrence of `identity` under `role`, undoing
     /// one [`Self::record`]; every other occurrence stays.
     pub(crate) fn retract_last(&mut self, identity: &NodeKey, role: OccurrenceRole) {
@@ -2402,6 +2406,7 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
             &declarations.own_signature.parameters,
             declarations.location,
             declarations.scope.types(),
+            &declarations.scope.facts,
             cx.limits().node_count,
         )
         .map_err(|failure| match failure {
@@ -2418,67 +2423,7 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]
-mod tests {
-    use super::fixtures::{empty_scope, root_location};
-    use super::*;
-    use fsl_forms::{BuiltinType, TypeForm};
-
-    const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
-
-    /// FR-306-AC-5: a rebind undoes the records it added under a claim node,
-    /// the latest of each role, and no other occurrence of that node.
-    #[ix_trace_rs::trace("TC-804", "FR-306-AC-5")]
-    #[test]
-    fn retracting_the_latest_occurrence_of_a_role_keeps_the_others() {
-        let node = filament_exact::NodeKey::new(
-            "pkg",
-            vec![filament_exact::PathSegment::Text("claim".to_owned())],
-            0,
-        )
-        .expect("a structural key");
-        let mut map = OccurrenceMap::default();
-        map.record(node.clone(), OccurrenceRole::Anchor, "anchor");
-        map.record(node.clone(), OccurrenceRole::Declaration, "earlier");
-        map.record(node.clone(), OccurrenceRole::Declaration, "added");
-        map.record(node.clone(), OccurrenceRole::Claim, "added");
-
-        map.retract_last(&node, OccurrenceRole::Declaration);
-        map.retract_last(&node, OccurrenceRole::Claim);
-
-        let left: Vec<_> = map.iter().map(|(_, _, span)| *span).collect();
-        assert_eq!(left, ["anchor", "earlier"]);
-    }
-
-    /// A `Convert` target that does not resolve is refused while measuring,
-    /// with the checker's own missing-name refusal, not measured as spelling.
-    #[test]
-    fn an_unresolved_target_is_refused_while_measuring() {
-        let scope = empty_scope();
-        let location = root_location();
-        let declaration = FunctionDeclaration::new(
-            "g",
-            Vec::new(),
-            TypeForm::builtin(BuiltinType::Integer, SPAN),
-            None,
-            Expression::convert(TypeForm::name("Nowhere", SPAN), Expression::integer(1_i64)),
-        );
-        let signature = Signature {
-            name: "g".to_owned(),
-            parameters: Vec::new(),
-            result: ValueType::Integer,
-            callable_by_name: true,
-        };
-        let refusal = measure_declaration(
-            &declaration,
-            &signature,
-            &TargetTypes::new(&scope, &location),
-        )
-        .unwrap_err();
-        assert!(
-            matches!(refusal.cause.as_ref(), CheckCause::MissingName(name) if name == "Nowhere")
-        );
-    }
-}
+mod tests;
 
 /// Test fixtures shared by `check`'s own tests and by the layer-5
 /// evaluator's tests (`value::expression::family`), which reach them across
@@ -2668,7 +2613,7 @@ pub(super) mod fixtures {
     ) -> Scope {
         Scope::new(
             types,
-            crate::model::operation::OperationTable::default(),
+            filament_checked::model::operation::OperationTable::default(),
             Vec::new(),
             aliases,
             Vec::new(),
@@ -3208,8 +3153,8 @@ pub(crate) mod checking_tests {
     /// make it fail) and left the tag on what remained -- two diagnostic
     /// counts, each compared only to the literal `1` the loop already
     /// guarantees by construction. Comparing `CheckedDeclaration` by `==`
-    /// is not available: its checked `Node` tree deliberately carries no
-    /// `PartialEq` (`ir.rs`'s own doc on `Node`'s privacy), and adding one
+    /// is not available: its checked `NodeDraft` tree deliberately carries no
+    /// `PartialEq` (`ir.rs`'s own doc on `NodeDraft`'s privacy), and adding one
     /// across the whole IR is a change no ticket here owns. This repo's own
     /// established substitute for exactly this situation --
     /// `fsl-eval/tests/it/collection_algebra.rs` and
@@ -3531,7 +3476,15 @@ pub(crate) mod checking_tests {
         let mut findings = Vec::new();
         for file in &files {
             let text = std::fs::read_to_string(file).expect("source reads");
+            // The one per-unit accumulator behind `Scope` (FR-400): it is
+            // owned by one scope and its clones, never reachable from a
+            // static, and the checked graph that holds the scope must be
+            // `Send + Sync`.
+            let per_unit_accumulator = file.ends_with("check/source_facts.rs");
             for finding in global_state_findings(&text) {
+                if per_unit_accumulator && finding == "type Mutex" {
+                    continue;
+                }
                 findings.push(format!("{}: {finding}", file.display()));
             }
         }
@@ -4130,7 +4083,7 @@ pub(crate) mod checking_tests {
     #[trace("TC-160", "FR-062-AC-2")]
     #[test]
     fn occurrence_ordinals_are_per_identity_and_role() {
-        let mut map = OccurrenceMap::default();
+        let mut map = DeclarationOccurrences::default();
         let a = fill_key(1);
         let b = fill_key(2);
         let first = map.record(a.clone(), OccurrenceRole::Expression, (0, 3));
@@ -4158,7 +4111,7 @@ pub(crate) mod checking_tests {
             OccurrenceRole::Expression,
             OccurrenceRole::Generated,
         ];
-        let mut map = OccurrenceMap::default();
+        let mut map = DeclarationOccurrences::default();
         let mut recorded: Vec<(NodeKey, OccurrenceRole, Origin)> = Vec::new();
         // A fixed linear congruential sequence: deterministic, and it
         // interleaves every (identity, role) pair many times.

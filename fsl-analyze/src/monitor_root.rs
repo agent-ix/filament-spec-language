@@ -187,7 +187,7 @@ fn compile(
 fn clause_of<'p>(
     package: &'p CheckedPackage,
     name: &str,
-) -> Result<&'p fsl_semantics::check::TemporalClauseNode, PlanRootRefusal> {
+) -> Result<&'p filament_checked::model::temporal::CheckedTemporalClauseNode, PlanRootRefusal> {
     let mut named = package
         .graph()
         .temporal_clauses()

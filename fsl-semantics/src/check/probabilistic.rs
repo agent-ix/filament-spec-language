@@ -21,7 +21,7 @@
 //! (thresholds, confidence parameters, a quantile over a fraction), then, once
 //! well formed, its resolution and typing -- subject, profile, scheduler,
 //! rewards, predicates, units and event -- recorded as a
-//! [`CheckedProbabilisticClaim`] with its obligation identity (FR-186). The
+//! [`ClaimDraft`] with its obligation identity (FR-186). The
 //! forms only exact evidence decides (FR-195) are typed with them: an
 //! unbounded reachability event under the infinite-trace profile and an
 //! `expected accumulate` claim. The forms the timed checks own refuse
@@ -33,25 +33,38 @@ mod exact;
 pub(crate) use exact::{value as exact_value, ExactFault};
 mod model;
 mod node_key;
+mod view;
+pub use view::{
+    claim_application_location, claim_bounded_measure, claim_declaration_location,
+    claim_exact_only, claim_exact_only_form, claim_interval_location, claim_over_location,
+    claim_reads_clock, formula_member_path, probabilistic_claim_requirements,
+    probabilistic_declaration_location, timed_form_member_path,
+};
 
+pub use claim::{admit_confidence, weighting_reward, weighting_reward_name};
 pub use claim::{
-    ActivationGuard, Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
-    CheckedTemporalFormula, ClaimActivation, ClaimClockPart, ClaimMemberPath, ClaimNormalForm,
-    Confidence, Event, FractionMeasure, ModelSubjectRef, OverBinding, PackageEachActivation,
-    PackageGuard, PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbForm,
-    ProbScheduler, ReachTarget, Weighting,
+    package_claim, package_temporal_formula, ClaimMemberPath, ClaimNormalForm, OverBinding,
+    PackageEachActivation, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
+};
+pub(crate) use claim::{
+    ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
+    PredicateDraft, ProbFormDraft, ReachDraft, TemporalFormulaDraft,
 };
 pub(crate) use model::{
     check, precondition_reads, site_spans, PreconditionRead, ProbabilisticInput, Unresolved,
 };
+pub use model::declaration_location;
+pub(crate) use model::{evaluation_location, ProbabilisticModelDraft, RewardDraft};
 pub use model::{
-    CheckedProbabilisticModel, Delay, DelayDistribution, PackageDelay, PackageDelayFamily,
-    PackageLiteral, PackageProbabilistic, PackageProbabilisticRefusal, PackageRandomParameter,
-    PackageReward, PackageSupport, PackageWeight, PackageWorkload, PreconditionSite,
-    ProbabilisticFeature, ProbabilisticOperation, RandomParameter, ReadReward, Reward,
-    SupportValue, Workload,
+    package_probabilistic_model, PackageDelay, PackageDelayFamily, PackageLiteral,
+    PackageProbabilistic, PackageProbabilisticRefusal, PackageRandomParameter, PackageReward,
+    PackageSupport, PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticFeature,
 };
-pub use node_key::{ClaimReadFault, ClaimReads, FairnessRead, SchedulerRead, Statement};
+pub use node_key::{
+    claim_reads, claim_reward_read, delay_node_key, random_parameter_node_key, reward_node_key,
+    workload_model_node_key, workload_node_key, ClaimReadFault, ClaimReads, FairnessRead,
+    SchedulerRead, Statement,
+};
 
 use filament_exact::Integer;
 use filament_semantic_value::location::{

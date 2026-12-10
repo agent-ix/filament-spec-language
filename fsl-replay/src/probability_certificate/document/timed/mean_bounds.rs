@@ -39,8 +39,8 @@ pub(super) fn check(
     if !matches!(bound, Bound::AtLeast(_)) {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    if !claim.fairness.is_empty()
-        || !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
+    if !claim.fairness().is_empty()
+        || !matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every)
         || document.optimization != ProbabilityObjective::Minimum
         || document.cyclic_dtmc
         || document.event.is_some()

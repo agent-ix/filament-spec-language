@@ -187,7 +187,7 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
             .expect("the complete-value source checks");
             let graph = checked.package().graph();
             let function = graph.function_state(0).expect("the authored function");
-            let mut pending = vec![function.body];
+            let mut pending = vec![function.body()];
             let mut operators = 0;
             while let Some(node) = pending.pop() {
                 if matches!(node.kind(), NodeKind::IntegerDivision { .. }) {

@@ -5,9 +5,7 @@
 //! unary `-`, `+`, `-` and `*`; guards, resets, invariants and initial
 //! conditions are Boolean combinations of comparisons of such terms.
 
-use fsl_semantics::check::{
-    ArithmeticOp, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex,
-};
+use fsl_semantics::check::{ArithmeticOp, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex};
 use fsl_semantics::CheckedGraph;
 use std::ops::ControlFlow;
 
@@ -570,7 +568,7 @@ mod tests {
         let drag_body_call = graph
             .function_state(1)
             .expect("the drag function exists")
-            .body
+            .body()
             .id()
             .index();
         let div = || {

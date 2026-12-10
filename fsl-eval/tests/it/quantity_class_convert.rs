@@ -112,7 +112,7 @@ fn fraction(numerator: i64, denominator: i64) -> Rational {
 /// `magnitude` of that parameter's unit.
 fn truth_at(package: &CheckedPackage, name: &str, magnitude: Rational) -> bool {
     let callable = package.graph().callable(name).expect("a callable");
-    let ValueType::Quantity(unit) = &callable.parameters[0].1 else {
+    let ValueType::Quantity(unit) = &callable.parameters()[0].1 else {
         panic!("{name} takes a quantity");
     };
     let evaluation = package
@@ -131,9 +131,9 @@ fn truth_at(package: &CheckedPackage, name: &str, magnitude: Rational) -> bool {
 
 fn truth_at_many(package: &CheckedPackage, name: &str, magnitudes: &[Rational]) -> bool {
     let callable = package.graph().callable(name).expect("a callable");
-    assert_eq!(callable.parameters.len(), magnitudes.len(), "{name} arity");
+    assert_eq!(callable.parameters().len(), magnitudes.len(), "{name} arity");
     let arguments = callable
-        .parameters
+        .parameters()
         .iter()
         .zip(magnitudes)
         .map(|((_, value_type), magnitude)| {
@@ -1040,7 +1040,7 @@ fn package_class_conversions_and_compound_operations_match_source() {
                 quantity(&source),
                 "{name}: value and unit"
             );
-            let expected_type = package.graph().callable(name).expect("the callable").result;
+            let expected_type = package.graph().callable(name).expect("the callable").result();
             assert_eq!(
                 expected_type,
                 &ValueType::Quantity(quantity(&bytes).unit().clone())

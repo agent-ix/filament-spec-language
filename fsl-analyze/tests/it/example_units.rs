@@ -568,7 +568,7 @@ pub(crate) struct Versions<'w> {
 impl<'w> Versions<'w> {
     pub(crate) fn new(world: &'w World, reads: Vec<fn(i64) -> Option<bool>>) -> Self {
         let atoms = fsl_eval::automaton::translate(
-            &world.extra.clauses[0].evaluator_view(),
+            &world.extra.clauses[0],
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )

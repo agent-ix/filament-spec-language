@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{ClockConfiguration, ClockExactNumber};
 use filament_exact::ValueType;
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
@@ -22,7 +23,6 @@ use fsl_package::{
     clock_kind, is_model_binding_name, profile_clock_kind, ClockSelectionCause,
     ClockSelectionDeclaration, ClockSelectionRefusal, EmitRefusal, TemporalClockSelection,
 };
-use fsl_semantics::check::TemporalProfile;
 use ix_trace_rs::implements;
 
 use super::{region, CheckedUnit, CompileRefusal, ParsedUnitSource};
@@ -497,10 +497,14 @@ fn declarations(
 ) -> Result<Vec<Declaration<'_>>, filament_canonical::Error> {
     let graph = package.graph();
     let mut declarations = Vec::new();
-    for node in graph.temporal_clauses() {
+    for (node, facts) in graph
+        .temporal_clauses()
+        .iter()
+        .zip(graph.temporal_clause_facts())
+    {
         let clause = node.clause();
         let Some(source) = graph
-            .occurrence(node.identity(), node.claim())
+            .occurrence(node.identity().clone(), node.claim())
             .and_then(|location| graph.region(location))
             .map(|region| region.source().clone())
         else {
@@ -518,7 +522,7 @@ fn declarations(
             },
             trace_aliases: None,
             source,
-            span: clause.span(),
+            span: facts.span(),
         });
     }
     // FR-640: a hyper clause ranges over its models' behaviours, so each
@@ -527,9 +531,9 @@ fn declarations(
     // the object type the clause's parameters bind for that model, the same
     // text a single-trace clause over that type uses; `None` when the
     // parameters bind no one type of it.
-    for hyper in graph.hyper_clauses() {
+    for (hyper, hyper_facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
         let Some(source) = hyper
-            .assembled_occurrence()
+            .occurrence()
             .and_then(|occurrence| graph.occurrence(occurrence.node().clone(), occurrence.origin()))
             .and_then(|location| graph.region(location))
             .map(|region| region.source().clone())
@@ -543,8 +547,8 @@ fn declarations(
                 let mut types = hyper
                     .parameters()
                     .iter()
-                    .filter(|parameter| parameter.alias == quantifier.alias)
-                    .map(|parameter| subject_authority(parameter.object.original()))
+                    .filter(|parameter| parameter.alias() == quantifier.model_alias())
+                    .map(|parameter| subject_authority(parameter.object().original()))
                     .collect::<Result<Vec<_>, _>>()?;
                 types.sort();
                 types.dedup();
@@ -563,11 +567,11 @@ fn declarations(
                 hyper
                     .quantifiers()
                     .iter()
-                    .map(|quantifier| quantifier.variable.clone())
+                    .map(|quantifier| quantifier.variable().to_owned())
                     .collect(),
             ),
             source,
-            span: hyper.span(),
+            span: hyper_facts.span(),
         });
     }
     for hyper in graph.finite_hyper_clauses() {
@@ -587,33 +591,39 @@ fn declarations(
             span: hyper.span(),
         });
     }
-    for protocol in graph.protocols() {
-        for await_form in &protocol.awaits {
-            let Some(profile) = await_form.profile else {
+    for (protocol, facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
+        for (index, await_form) in protocol.awaits().iter().enumerate() {
+            let Some(profile) = await_form.profile() else {
+                continue;
+            };
+            let Some(span) = facts.await_span(index) else {
                 continue;
             };
             declarations.push(Declaration {
-                name: &await_form.name,
+                name: &await_form.name(),
                 profile,
-                clock: &await_form.clock,
+                clock: &await_form.clock(),
                 model: None,
                 trace_aliases: None,
                 source: graph.source().clone(),
-                span: await_form.span,
+                span,
             });
         }
-        for template in &protocol.obligations.compensations {
-            let Some(profile) = template.temporal_profile else {
+        for (index, template) in protocol.obligations().compensations().iter().enumerate() {
+            let Some(profile) = template.temporal_profile() else {
+                continue;
+            };
+            let Some(span) = facts.compensation_span(index) else {
                 continue;
             };
             declarations.push(Declaration {
-                name: &template.name,
+                name: &template.name(),
                 profile,
-                clock: &template.clock,
+                clock: &template.clock(),
                 model: None,
                 trace_aliases: None,
                 source: graph.source().clone(),
-                span: template.span,
+                span,
             });
         }
     }

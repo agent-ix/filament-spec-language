@@ -15,7 +15,10 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityPackageRequest, ProbabilityProductKey,
     ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySubjectInput,
 };
-use fsl_semantics::check::{Bound, CheckedProbabilisticClaim, ProbForm, ReachTarget};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
 use ix_trace_rs::trace;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -52,10 +55,26 @@ fn claims(world: &World) -> &[CheckedProbabilisticClaim] {
     world.package().graph().probabilistic_model().claims()
 }
 
-fn by_form(world: &World, wanted: impl Fn(&ProbForm) -> bool) -> &CheckedProbabilisticClaim {
-    claims(world)
+fn claim_refs(world: &World) -> Vec<fsl_replay::ClaimRef<'_>> {
+    let graph = world.package().graph();
+    graph
+        .probabilistic_model()
+        .claims()
         .iter()
-        .find(|claim| wanted(&claim.form))
+        .zip(graph.probabilistic_facts().claims())
+        .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
+        .collect()
+}
+
+fn by_form(world: &World, wanted: impl Fn(&ProbForm) -> bool) -> fsl_replay::ClaimRef<'_> {
+    let graph = world.package().graph();
+    graph
+        .probabilistic_model()
+        .claims()
+        .iter()
+        .zip(graph.probabilistic_facts().claims())
+        .find(|(claim, _)| wanted(&claim.form()))
+        .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
         .expect("the claim with that form")
 }
 
@@ -64,7 +83,7 @@ fn threshold(
     target: fn(&Bound) -> Option<&Rational>,
     numerator: i64,
     denominator: i64,
-) -> &CheckedProbabilisticClaim {
+) -> fsl_replay::ClaimRef<'_> {
     let wanted = Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap();
     by_form(world, |form| match form {
         ProbForm::Reach {
@@ -89,8 +108,9 @@ fn at_most(bound: &Bound) -> Option<&Rational> {
     }
 }
 
-fn node_of(claim: &CheckedProbabilisticClaim) -> NodeKey {
+fn node_of(claim: fsl_replay::ClaimRef<'_>) -> NodeKey {
     claim
+        .facts()
         .occurrence()
         .expect("a checked claim has a package identity")
         .node()
@@ -614,8 +634,8 @@ fn binder_refuses_unbound_nodes_and_unsupported_forms() {
     let certificate = rooted(&root, one());
 
     // A node no claim of the full list carries binds nothing.
-    let foreign = node_of(&claims(&other)[0]);
-    assert!(claims(&world).iter().all(|claim| node_of(claim) != foreign));
+    let foreign = node_of(claim_refs(&other)[0]);
+    assert!(claim_refs(&world).into_iter().all(|claim| node_of(claim) != foreign));
     assert_eq!(
         check(&system, claims(&world), &foreign, &certificate),
         Err(ExactProbabilityGraphError::ClaimNotBound)

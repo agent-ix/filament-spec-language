@@ -26,10 +26,10 @@ fn objective(
     maximum: bool,
     graph: &Network,
 ) -> ProbabilityObjective {
-    match (&claim.scheduler, maximum) {
-        (fsl_semantics::check::ProbScheduler::Every, false) => ProbabilityObjective::Minimum,
-        (fsl_semantics::check::ProbScheduler::Every, true) => ProbabilityObjective::Maximum,
-        (fsl_semantics::check::ProbScheduler::Workload(_), _)
+    match (&claim.scheduler(), maximum) {
+        (filament_checked::model::probabilistic::ProbScheduler::Every, false) => ProbabilityObjective::Minimum,
+        (filament_checked::model::probabilistic::ProbScheduler::Every, true) => ProbabilityObjective::Maximum,
+        (filament_checked::model::probabilistic::ProbScheduler::Workload(_), _)
             if graph
                 .actions
                 .iter()
@@ -37,10 +37,10 @@ fn objective(
         {
             ProbabilityObjective::Workload
         }
-        (fsl_semantics::check::ProbScheduler::Workload(_), false) => {
+        (filament_checked::model::probabilistic::ProbScheduler::Workload(_), false) => {
             ProbabilityObjective::WorkloadMinimum
         }
-        (fsl_semantics::check::ProbScheduler::Workload(_), true) => {
+        (filament_checked::model::probabilistic::ProbScheduler::Workload(_), true) => {
             ProbabilityObjective::WorkloadMaximum
         }
     }
@@ -112,13 +112,10 @@ pub(in super::super) fn eligible(
 ) -> bool {
     super::query(claim).is_some()
         && !timed.is_free_delay()
-        && matches!(
-            claim.activation,
-            fsl_semantics::check::ClaimActivation::Origin
-        )
-        && claim.fairness.is_empty()
+        && !claim.activation().is_each()
+        && claim.fairness().is_empty()
         && !timed.carries_clocks()
-        && timed.source().source == fsl_semantics::check::TimeSourceKind::Dense
+        && timed.source().source == filament_checked::model::temporal::TimeSourceKind::Dense
         && matches!(
             super::super::admission::delays_of(system, claim),
             Ok(fsl_eval::simulation::model::DelayClass::Free
@@ -202,7 +199,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
     fn truth(
         &self,
         state: &ModelSimState,
-        predicate: &fsl_semantics::check::CheckedPredicate,
+        predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     ) -> Result<bool, Error> {
         if predicate.clock_parts().is_some() {
             return Err(Error::Unsupported);
@@ -893,8 +890,8 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     .map_err(|_| Error::Unsupported)?
             };
             let workload = matches!(
-                self.claim.scheduler,
-                fsl_semantics::check::ProbScheduler::Workload(_)
+                self.claim.scheduler(),
+                filament_checked::model::probabilistic::ProbScheduler::Workload(_)
             );
             admit_workload(self.system, self.claim, &actions)?;
             let mut weighted = Vec::new();
@@ -2491,7 +2488,7 @@ pub(in super::super) fn replay_subsystem(
         return Err(WitnessError::Refused);
     }
     let subsystem = witness.subsystem.as_ref().ok_or(WitnessError::Refused)?;
-    let timed = TimedSystem::for_subject(system, &claim.subject).map_err(|_| Error::Unsupported)?;
+    let timed = TimedSystem::for_subject(system, &claim.subject()).map_err(|_| Error::Unsupported)?;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let mut meter = document_limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
@@ -2788,8 +2785,8 @@ fn finite_scheduler<'a>(
             }
             continue;
         }
-        let kind = match ctx.claim.scheduler {
-            fsl_semantics::check::ProbScheduler::Every => matches!(
+        let kind = match ctx.claim.scheduler() {
+            filament_checked::model::probabilistic::ProbScheduler::Every => matches!(
                 action,
                 ProductAction::Identity(_)
                     | ProductAction::UnitDelay
@@ -2797,7 +2794,7 @@ fn finite_scheduler<'a>(
             ),
             // The policy selects the weighted kernel, not one of its
             // randomly selected semantic operation identities.
-            fsl_semantics::check::ProbScheduler::Workload(_) => matches!(
+            filament_checked::model::probabilistic::ProbScheduler::Workload(_) => matches!(
                 action,
                 ProductAction::WorkloadResolve { .. }
                     | ProductAction::UnitDelay
@@ -3333,9 +3330,9 @@ mod tests {
                 .probabilistic_model()
                 .claims()
                 .iter()
-                .find(|claim| claim.name == name)
+                .find(|claim| claim.name() == name)
                 .expect("the real checked quantile claim");
-            let timed = TimedSystem::new(&system, &claim.subject.alias)
+            let timed = TimedSystem::new(&system, &claim.subject().alias)
                 .expect("the real timed subject admits");
             let limits = ProbabilityDocumentLimits::for_exact(
                 &crate::ExactProbLimits::default(),

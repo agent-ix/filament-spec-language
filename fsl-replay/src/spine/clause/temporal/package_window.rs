@@ -3,13 +3,15 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Meter, NodeKey, Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::temporal::{HoldsStop, PackagePositions, TimestampedTrace};
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::{Source, SourceIdentity, Span};
 use fsl_package::occurrence_source::{OccurrenceSourceRefusal, UseSourceRefusal};
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNode, FormulaNodeId};
 use ix_trace_rs::implements;
 
 use super::package_selection::PackageSelectionNotRead;
@@ -42,7 +44,6 @@ pub(super) struct Context<'a, 'p> {
     pub package: &'a fsl_package::BarePackage<'p>,
     pub evaluator: &'a dyn fsl_eval::simulation::model::ModelEvaluator,
     pub clause: &'a CheckedTemporalClause,
-    pub evaluator_clause: filament_checked::model::temporal::CheckedTemporalClause,
     pub key: &'a NodeKey,
     pub name: &'a str,
     pub sources: &'a [Source],
@@ -118,7 +119,6 @@ impl<'a, 'p> Context<'a, 'p> {
             package,
             evaluator,
             clause,
-            evaluator_clause: clause.evaluator_view(),
             key,
             name,
             sources,
@@ -510,7 +510,7 @@ impl<'a, 'p> Context<'a, 'p> {
         let observed = if !self.clause.aggregates().is_empty() {
             fsl_eval::temporal::evaluate_package_window_with_aggregates(
                 self.evaluator,
-                &self.evaluator_clause,
+                self.clause,
                 self.key,
                 positions,
                 trace,
@@ -529,7 +529,7 @@ impl<'a, 'p> Context<'a, 'p> {
         } else if let Some(budget) = self.native_join_budget.as_ref() {
             fsl_eval::temporal::evaluate_package_finite_window_for_use(
                 self.evaluator,
-                &self.evaluator_clause,
+                self.clause,
                 self.key,
                 positions,
                 trace,
@@ -546,7 +546,7 @@ impl<'a, 'p> Context<'a, 'p> {
         } else {
             fsl_eval::temporal::evaluate_package_finite_window(
                 self.evaluator,
-                &self.evaluator_clause,
+                self.clause,
                 self.key,
                 positions,
                 trace,
@@ -595,11 +595,8 @@ impl<'a, 'p> Context<'a, 'p> {
                 )));
             }
         };
-        let mut requested: Vec<FormulaNodeId> = evaluation
-            .support
-            .iter()
-            .map(|pair| super::source_formula_node_id(pair.atom))
-            .collect();
+        let mut requested: Vec<FormulaNodeId> =
+            evaluation.support.iter().map(|pair| pair.atom).collect();
         let mut named_atom = None;
         if let fsl_eval::temporal::WindowVerdict::Indeterminate {
             reason:
@@ -608,7 +605,7 @@ impl<'a, 'p> Context<'a, 'p> {
             ..
         } = &evaluation.verdict
         {
-            let atom = super::source_formula_node_id(*atom);
+            let atom = *atom;
             named_atom = Some(atom);
             requested.push(atom)
         }
@@ -620,7 +617,7 @@ impl<'a, 'p> Context<'a, 'p> {
         ) = &evaluation.verdict
         {
             if let Some(atom) = evaluation.undefined_atom {
-                let atom = super::source_formula_node_id(atom);
+                let atom = atom;
                 named_atom = Some(atom);
                 requested.push(atom);
             }
@@ -695,12 +692,8 @@ impl<'a, 'p> Context<'a, 'p> {
                 });
             }
         };
-        let Some(verdict) = super::window_verdict(
-            evaluation.verdict,
-            &names,
-            guard,
-            evaluation.undefined_atom.map(super::source_formula_node_id),
-        )?
+        let Some(verdict) =
+            super::window_verdict(evaluation.verdict, &names, guard, evaluation.undefined_atom)?
         else {
             return Ok(WindowRun::stopped(ClauseDisposition::EvaluateFault(
                 filament_semantic_value::catalog::InternalFault::new(
@@ -799,7 +792,7 @@ pub(super) fn progressed(
             }
         },
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     match TimestampedTrace::admit_progressed(
         &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&evaluator_clause),
         trace.iter().map(super::observation_identity).collect(),
@@ -943,7 +936,7 @@ pub(super) fn run(
             let mut observed = if let Some(budget) = context.native_join_budget.as_ref() {
                 fsl_eval::temporal::evaluate_package_positions_decisive_for_use(
                     context.evaluator,
-                    &context.evaluator_clause,
+                    context.clause,
                     context.key,
                     positions,
                     shape,
@@ -954,7 +947,7 @@ pub(super) fn run(
             } else {
                 fsl_eval::temporal::evaluate_package_positions_decisive(
                     context.evaluator,
-                    &context.evaluator_clause,
+                    context.clause,
                     context.key,
                     positions,
                     shape,

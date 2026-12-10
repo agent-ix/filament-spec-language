@@ -2,10 +2,10 @@
 //! Producer-retained expression identities read by execution backends.
 
 use super::*;
-use crate::check::ir::CheckedNode;
+use filament_checked::CheckedNode;
 use filament_semantic_value::checking::CheckMode;
 
-fn source(text: &str) -> FslCheckedGraph {
+fn source(text: &str) -> SourceCheckedGraph {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -37,7 +37,7 @@ fn source(text: &str) -> FslCheckedGraph {
     .expect("the source checks")
 }
 
-fn graph_body(graph: &FslCheckedGraph, name: &str) -> NodeKey {
+fn graph_body(graph: &SourceCheckedGraph, name: &str) -> NodeKey {
     graph
         .semantic_graph()
         .node(graph.function_identity(name).expect("declared function"))
@@ -79,7 +79,7 @@ fn checked_operation_keys_are_the_graphs_shared_structural_identities() {
         "function w using v(a: Integer, b: Integer): Integer pure { (a + b) * (a + b) }\n\
          function other using v(a: Integer, b: Integer): Integer pure { a * b }",
     );
-    let root = graph.function_state(0).expect("w").body;
+    let root = graph.function_state(0).expect("w").body();
     let [left, right] = children(root);
     let root_key = graph_body(&graph, "w");
     assert_eq!(graph.node_key(root), Some(&root_key));
@@ -145,7 +145,7 @@ fn checked_operation_keys_are_the_graphs_shared_structural_identities() {
 #[test]
 fn checked_operation_keys_resolve_recursive_call_drafts() {
     let graph = check(vec![recursive("f", "f")]).expect("the recursive function checks");
-    let root = graph.function_state(0).expect("f").body;
+    let root = graph.function_state(0).expect("f").body();
     assert_eq!(graph.node_key(root), Some(&graph_body(&graph, "f")));
     let call = root
         .descendants()
@@ -173,7 +173,7 @@ fn checked_operation_keys_resolve_recursive_call_drafts() {
 #[test]
 fn inline_literals_have_no_expression_key_and_locals_name_their_parameter() {
     let graph = source("function f using v(x: Integer): Integer pure { x + 1 }");
-    let root = graph.function_state(0).expect("f").body;
+    let root = graph.function_state(0).expect("f").body();
     let [local, literal] = children(root);
     assert!(
         graph.node_key(literal).is_none(),
@@ -199,7 +199,7 @@ fn a_cloned_body_keeps_its_owning_graph_context_without_shared_mutation() {
         .clone();
     let scope = empty_scope();
     let owner = SourceOwner::new("different", "owner").expect("valid source owner");
-    let mut occurrences = OccurrenceMap::default();
+    let mut occurrences = DeclarationOccurrences::default();
     let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
     let mut lowering = Lowering::new_with_source_owners(
         &scope,
@@ -241,7 +241,7 @@ fn a_cloned_body_keeps_its_owning_graph_context_without_shared_mutation() {
         "building another context never mutates the original graph or body"
     );
     let foreign = source("function f using v(): Boolean pure { true and false }");
-    let foreign_node = foreign.function_state(0).expect("foreign f").body;
+    let foreign_node = foreign.function_state(0).expect("foreign f").body();
     assert!(
         graph.node_key(foreign_node).is_none(),
         "structural equality grants no body ownership"
@@ -264,7 +264,7 @@ fn resolution_visits(functions: usize, pending: bool) -> usize {
     let graph = source(&declarations);
     let scope = empty_scope();
     let owner = SourceOwner::new("node-keys", "unit").expect("valid source owner");
-    let mut occurrences = OccurrenceMap::default();
+    let mut occurrences = DeclarationOccurrences::default();
     let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
     let mut lowering = Lowering::new_with_source_owners(
         &scope,
@@ -284,7 +284,7 @@ fn resolution_visits(functions: usize, pending: bool) -> usize {
         let root = graph
             .function_state(index)
             .expect("the function exists")
-            .body;
+            .body();
         lowering
             .expression(root, &mut Binders::new(&[], &[]))
             .expect("the independent closed expression lowers");

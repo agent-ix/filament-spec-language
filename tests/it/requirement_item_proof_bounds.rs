@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{Integer, NodeKey, PathSegment};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
@@ -18,7 +19,6 @@ use fsl_route::request::{
     items_from_requirements, BoundRefusal, ExtentClassification, RequirementItem,
 };
 use fsl_route::Registry;
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
 use super::request_builder::package;

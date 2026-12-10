@@ -14,6 +14,7 @@
 use std::collections::BTreeSet;
 
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::node::StepIdentityField;
 use filament_exact::{Cancel, Meter};
@@ -27,7 +28,7 @@ use fsl_eval::simulation::protocol::StepReads;
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
 use fsl_semantics::model::object_environment::StepPosition;
-use fsl_semantics::source::{ClauseStepReads, ProtocolNodeId};
+use fsl_semantics::source::ClauseStepReads;
 use ix_trace_rs::trace;
 
 use crate::fill::{contracts, protocol};
@@ -59,14 +60,14 @@ fn node_of(make: fn(&str) -> Case, kind: &str, node: &str) -> usize {
     let case = make(&format!(
         "always[0,1] holds(present({read}) or not present({read}))"
     ));
-    let reads = case.checked.graph().temporal_clauses()[0].step_reads();
+    let reads = fsl_semantics::source::clause_step_reads(&case.checked.graph().temporal_clauses()[0]);
     let ids = if kind == "message" {
         reads.message
     } else {
         reads.delivery
     };
     assert_eq!(ids.len(), 1, "the clause reads one {kind}: {ids:?}");
-    ids.into_iter().next().expect("one id").0
+    ids.into_iter().next().expect("one id").index()
 }
 
 type Checked = Result<
@@ -155,7 +156,7 @@ impl ModelLetters for Reading {
 fn a_step_reading_claim_sees_every_protocol_step() {
     let case = case();
     let reading = Reading(ClauseStepReads {
-        message: BTreeSet::from([ProtocolNodeId(node_of(real_case, "message", "Tx"))]),
+        message: BTreeSet::from([ProtocolNodeId::new(node_of(real_case, "message", "Tx"))]),
         ..Default::default()
     });
     let item = |letters| ModelCheckItem::Clause {
@@ -219,9 +220,11 @@ impl ModelLetters for Recorder {
     }
 
     fn step_reads(&self) -> StepReads {
-        let message =
-            BTreeSet::from([ProtocolNodeId(self.nodes[0]), ProtocolNodeId(self.nodes[1])]);
-        let delivery = BTreeSet::from([ProtocolNodeId(self.nodes[1])]);
+        let message = BTreeSet::from([
+            ProtocolNodeId::new(self.nodes[0]),
+            ProtocolNodeId::new(self.nodes[1]),
+        ]);
+        let delivery = BTreeSet::from([ProtocolNodeId::new(self.nodes[1])]);
         StepReads::Source(ClauseStepReads {
             message,
             delivery,

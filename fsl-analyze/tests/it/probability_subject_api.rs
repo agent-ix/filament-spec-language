@@ -29,9 +29,7 @@ fn accepted(check: &Result<ExactProbabilityCertificateCheck, ProbabilityDocument
     matches!(check, Ok(ExactProbabilityCertificateCheck::Accepted(_)))
 }
 
-pub(crate) fn route_item(
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-) -> ObligationIdentity {
+pub(crate) fn route_item(claim: fsl_replay::ClaimRef<'_>) -> ObligationIdentity {
     claim_identity(claim).expect("the claim's identity")
 }
 
@@ -90,11 +88,13 @@ fn bounded_monitor_keys_are_rederived_on_source_and_package_routes() {
     let bytes = serde_json::to_vec(&document).unwrap();
     let changed = serde_json::to_vec(&changed).unwrap();
     let mut routes = Vec::new();
-    world.on_both_routes(|route, subject, claims| {
+    world.on_both_routes(|route, subject, claims, facts| {
         routes.push(route.to_owned());
         let claim = claims
             .iter()
-            .find(|claim| claim.name == "Bounded")
+            .zip(facts.claims())
+            .find(|(claim, _)| claim.name() == "Bounded")
+            .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
             .expect("both routes carry the bounded claim");
         let item = route_item(claim);
         let checked = subject.check_document(claims, &item, &bytes, limits(), &Cancel::new());
@@ -134,11 +134,13 @@ fn bounded_population_predicate_reads_the_admitted_catalog_on_both_routes() {
     let document = crate::probability_forgery_support::proof(&world, "Present");
     let bytes = serde_json::to_vec(&document).unwrap();
     let mut routes = Vec::new();
-    world.on_both_routes(|route, subject, claims| {
+    world.on_both_routes(|route, subject, claims, facts| {
         routes.push(route.to_owned());
         let claim = claims
             .iter()
-            .find(|claim| claim.name == "Present")
+            .zip(facts.claims())
+            .find(|(claim, _)| claim.name() == "Present")
+            .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
             .expect("both routes project the population predicate");
         let checked =
             subject.check_document(claims, &route_item(claim), &bytes, limits(), &Cancel::new());
@@ -168,11 +170,13 @@ fn bounded_undefined_observation_replays_on_source_and_package_routes() {
         .request("Undefined", fsl_replay::ModelCheckLimits::default())
         .limits;
     let mut routes = Vec::new();
-    world.on_both_routes(|route, subject, claims| {
+    world.on_both_routes(|route, subject, claims, facts| {
         routes.push(route.to_owned());
         let claim = claims
             .iter()
-            .find(|claim| claim.name == "Undefined")
+            .zip(facts.claims())
+            .find(|(claim, _)| claim.name() == "Undefined")
+            .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
             .expect("the package projection retains the bounded G claim");
         let item = route_item(claim);
         assert_eq!(
@@ -227,7 +231,7 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
     let bytes = produce(&world, "Likely");
     let name = "Likely";
     let work = WorkScope::new(prob_world::UNLIMITED);
-    world.on_both_routes(|route, subject, claims| {
+    world.on_both_routes(|route, subject, claims, _facts| {
         let item = route_item(world.claim(name));
         let item = &item;
         let cancel = Cancel::new();
@@ -352,7 +356,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
     let foreign = twin.package.graph().probabilistic_model().claims();
     let bytes = produce(&world, "Lower");
     let name = "Lower";
-    world.on_both_routes(|route, subject, claims| {
+    world.on_both_routes(|route, subject, claims, _facts| {
         let item = route_item(world.claim(name));
         let item = &item;
         assert!(
@@ -448,7 +452,7 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
     let foreign = twin.package.graph().probabilistic_model().claims();
     let bytes = produce(&world, "Likely");
     let name = "Likely";
-    world.on_both_routes(|route, subject, claims| {
+    world.on_both_routes(|route, subject, claims, _facts| {
         let item = route_item(world.claim(name));
         let item = &item;
         assert!(
@@ -466,7 +470,7 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
             "{route}: the bounded-fair entry refuses another list"
         );
         assert!(
-            claims.iter().any(|claim| claim.name == name),
+            claims.iter().any(|claim| claim.name() == name),
             "{route}: the bounded-fair claim is projected"
         );
         for phase in [
@@ -514,7 +518,7 @@ fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
     let foreign = twin.package.graph().probabilistic_model().claims();
     let bytes = produce(&world, "Likely");
     let name = "Likely";
-    world.on_both_routes(|route, subject, claims| {
+    world.on_both_routes(|route, subject, claims, _facts| {
         let item = route_item(world.claim(name));
         let item = &item;
         assert!(
@@ -621,7 +625,7 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
     let foreign = twin.package.graph().probabilistic_model().claims();
     let bytes = produce(&world, "Cost");
     let name = "Cost";
-    world.on_both_routes(|route, subject, claims| {
+    world.on_both_routes(|route, subject, claims, _facts| {
         let item = route_item(world.claim(name));
         let item = &item;
         assert!(
@@ -689,11 +693,12 @@ fn reachability_over_no_instances_is_no_instance_on_both_routes() {
     let item = {
         let occurrence = world
             .claim("Likely")
+            .facts()
             .occurrence()
             .expect("a package identity");
         ObligationIdentity::new(occurrence.node().clone(), None, 0)
     };
-    world.on_both_routes(|route, subject, claims| {
+    world.on_both_routes(|route, subject, claims, _facts| {
         assert!(
             matches!(
                 subject.check_exact_reachability(

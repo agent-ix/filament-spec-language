@@ -48,17 +48,17 @@ use fsl_semantics::check::{
     checked_dispatch_operation, object_type_supertypes, DispatchBridgeRefusal, DispatchRoot,
     OperationClauses,
 };
-use fsl_semantics::check::{
-    AdmittedModel, CheckCause, DispatchCandidate, DispatchFunctionRole, DispatchOperation,
-    DispatchTable, InvalidDispatchDeclaration, ModelClause, PackageDeclarations,
-    SemanticCheckRefusal,
-};
+use filament_checked::model::dispatch::DispatchOperation;
+use fsl_semantics::check::{AdmittedModel, CheckCause, DispatchFunctionRole, InvalidDispatchDeclaration, ModelClause, PackageDeclarations, SemanticCheckRefusal};
+use filament_checked::model::dispatch::DispatchCandidate;
+use filament_checked::model::dispatch::DispatchTable;
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
+use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType,
-    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationResult, ProcessRecord,
+    ObjectTypeRecord, OperationMemberRecord, OperationResult, ProcessRecord,
     ValueTypeRef,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
@@ -256,7 +256,7 @@ fn one_candidate_package(
         other => panic!("this fixture only supports Integer/Boolean results, not {other:?}"),
     };
     let mut functions = vec![FunctionDeclaration::clause(
-        "candidate.body",
+        "candidate.body()",
         vec![("self".to_owned(), receiver_type_form())],
         crate::support::type_form::type_form(&result),
         None,
@@ -284,14 +284,10 @@ fn one_candidate_package(
     if let Some(index) = precondition_index {
         model_clauses.insert(index, size_clause(DeclaredClauseKind::Precondition));
     }
-    let table = DispatchTable::new(
+    let table = filament_checked::construct::dispatch_table(
         vec![(
             receiver_type.clone(),
-            DispatchCandidate {
-                body: 0,
-                precondition: precondition_index,
-                precondition_clauses,
-            },
+            filament_checked::construct::dispatch_candidate(0, precondition_index, precondition_clauses),
         )],
         1,
     );
@@ -515,7 +511,7 @@ fn dispatch_argument_admits_a_reference_upcast() {
             CheckingLimits::default(),
         )
         .expect("a proper subtype argument must be admitted as a static upcast");
-    assert_eq!(*checked.value_type(), ValueType::Integer);
+    assert_eq!(*checked.term().body().root().value_type(), ValueType::Integer);
 }
 
 /// `Money <- TaxedMoney` and the unrelated `Fee`, declared beside the
@@ -564,7 +560,7 @@ fn record_dispatch_package_guarded(
     // The candidate body reads the argument's `amount`, so the value that
     // reaches it is observable.
     package.functions[0] = FunctionDeclaration::clause(
-        "candidate.body",
+        "candidate.body()",
         package.functions[0].parameters.clone(),
         crate::support::type_form::type_form(&ValueType::Integer),
         None,
@@ -628,7 +624,7 @@ fn dispatch_argument_admits_a_conforming_record_and_refuses_the_rest() {
     };
     for admitted in [taxed, money.clone()] {
         let checked = check(admitted).expect("a record conforming to Money is admitted");
-        assert_eq!(*checked.value_type(), ValueType::Integer);
+        assert_eq!(*checked.term().body().root().value_type(), ValueType::Integer);
     }
     let refusal = check(fee).expect_err("an unrelated record is refused");
     assert_state_model_ill_typed(&refusal, IllTypedCause::TypeMismatch, "type-mismatch");
@@ -856,7 +852,7 @@ fn dispatch_argument_refuses_an_unrelated_reference_type() {
 
 /// D07: a synthesized dispatch candidate body is never
 /// `callable_by_name` — an ordinary named `Call` targeting it by its
-/// internal name (`"candidate.body"`) is refused `missing-name`, the same
+/// internal name (`"candidate.body()"`) is refused `missing-name`, the same
 /// as any other undeclared name, closing the bypass that would otherwise
 /// let an ordinary function body reach a dispatch candidate's own body or
 /// precondition clause without ever going through `dispatch_call`'s
@@ -872,7 +868,7 @@ fn synthesized_dispatch_candidate_is_not_callable_by_name() {
         crate::support::type_form::type_form(&ValueType::Integer),
         None,
         Expression::call(
-            "candidate.body".to_owned(),
+            "candidate.body()".to_owned(),
             vec![Expression::name("self".to_owned())],
         ),
     ));
@@ -886,8 +882,8 @@ fn synthesized_dispatch_candidate_is_not_callable_by_name() {
     assert!(
         refusals
             .iter()
-            .any(|refusal: &SemanticCheckRefusal| matches!(refusal.cause.as_ref(), CheckCause::MissingName(name) if name == "candidate.body")),
-        "expected a MissingName(\"candidate.body\") refusal, got {refusals:?}"
+            .any(|refusal: &SemanticCheckRefusal| matches!(refusal.cause.as_ref(), CheckCause::MissingName(name) if name == "candidate.body()")),
+        "expected a MissingName(\"candidate.body()\") refusal, got {refusals:?}"
     );
 }
 
@@ -994,7 +990,7 @@ fn check_postcondition_expression_still_admits_a_real_postcondition() {
             CheckingLimits::default(),
         )
         .expect("check_postcondition_expression must still admit an ordinary postcondition");
-    assert_eq!(checked.value_type(), &ValueType::Boolean);
+    assert_eq!(checked.term().body().root().value_type(), &ValueType::Boolean);
 }
 
 /// FR-151: an out-of-range candidate body function index is refused
@@ -1007,14 +1003,10 @@ fn check_postcondition_expression_still_admits_a_real_postcondition() {
 fn dispatch_candidate_with_an_out_of_range_body_index_is_refused_invalid_dispatch() {
     let receiver_type = object_type("ix://test/orders/dispatch-calls.Receiver");
     let mut package = one_candidate_package(receiver_type.clone(), None, ValueType::Integer);
-    package.dispatch_tables[0] = DispatchTable::new(
+    package.dispatch_tables[0] = filament_checked::construct::dispatch_table(
         vec![(
             receiver_type,
-            DispatchCandidate {
-                body: 99,
-                precondition: None,
-                precondition_clauses: Vec::new(),
-            },
+            filament_checked::construct::dispatch_candidate(99, None, Vec::new()),
         )],
         1,
     );
@@ -1095,7 +1087,7 @@ fn dispatch_candidate_with_a_mismatched_arity_is_refused_invalid_dispatch() {
     assert_eq!(
         location,
         &Location::root(Origin::Body {
-            function: "candidate.body".to_owned(),
+            function: "candidate.body()".to_owned(),
             index: 0,
         }),
         "an Arity refusal must point at the candidate function's own declaration, not the expression root"
@@ -1113,7 +1105,7 @@ fn dispatch_candidate_with_a_mismatched_parameter_type_is_refused_invalid_dispat
     let mut package = one_candidate_package(receiver_type, None, ValueType::Integer);
     package.dispatch_operations[0].parameters = vec![ValueType::Integer];
     package.functions[0] = FunctionDeclaration::clause(
-        "candidate.body",
+        "candidate.body()",
         vec![
             ("self".to_owned(), receiver_type_form()),
             (
@@ -1155,7 +1147,7 @@ fn dispatch_candidate_with_a_mismatched_parameter_type_is_refused_invalid_dispat
     assert_eq!(
         location,
         &Location::root(Origin::Body {
-            function: "candidate.body".to_owned(),
+            function: "candidate.body()".to_owned(),
             index: 0,
         }),
         "a ParameterType refusal must point at the candidate function's own declaration, not the expression root"
@@ -1201,7 +1193,7 @@ fn dispatch_candidate_with_a_mismatched_result_type_is_refused_invalid_dispatch(
     assert_eq!(
         location,
         &Location::root(Origin::Body {
-            function: "candidate.body".to_owned(),
+            function: "candidate.body()".to_owned(),
             index: 0,
         }),
         "a ResultType refusal must point at the candidate function's own declaration, not the expression root"
@@ -1514,14 +1506,10 @@ fn d06_two_operations_sharing_one_table_report_the_operation_actually_dispatched
             DeclaredClauseKind::Precondition,
         ),
     ];
-    let table = DispatchTable::new(
+    let table = filament_checked::construct::dispatch_table(
         vec![(
             receiver_type.clone(),
-            DispatchCandidate {
-                body: 0,
-                precondition: Some(1),
-                precondition_clauses: vec![1],
-            },
+            filament_checked::construct::dispatch_candidate(0, Some(1), vec![1]),
         )],
         1,
     );
@@ -2594,7 +2582,8 @@ invariant I using v on A at current { true }
                 .graph()
                 .state_clause(clause_name)
                 .expect("the invariant is checked")
-                .identity(),
+                .identity()
+                .clone(),
             current: Some(current.clone()),
             pre: None,
             post: None,
@@ -3448,14 +3437,10 @@ fn dispatch_declaration_refusals_are_the_same_under_both_check_modes() {
     let functions = package().functions.len();
     let function_out_of_range = || {
         let mut declarations = package();
-        declarations.dispatch_tables[0] = DispatchTable::new(
+        declarations.dispatch_tables[0] = filament_checked::construct::dispatch_table(
             vec![(
                 receiver_type.clone(),
-                DispatchCandidate {
-                    body: functions,
-                    precondition: None,
-                    precondition_clauses: Vec::new(),
-                },
+                filament_checked::construct::dispatch_candidate(functions, None, Vec::new()),
             )],
             1,
         );

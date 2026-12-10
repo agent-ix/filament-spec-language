@@ -19,6 +19,10 @@
 use crate::check::Edge;
 use std::collections::BTreeMap;
 
+use filament_checked::construct;
+use filament_checked::model::protocol::{
+    CheckedConnection, CheckedRelationship, ConnectionDirection,
+};
 use filament_exact::ValueType;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -32,33 +36,17 @@ use super::refusal::{CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
 use crate::model::domain_package::DomainPackageRecord;
 use filament_checked::key::DeclarationKey;
 
-/// One checked `relationship r = M::R;` member (FR-218 "Outputs").
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedRelationship {
-    /// The protocol-local name `r`.
-    pub name: String,
-    /// The declaration key of the model relationship `M::R` names.
-    pub key: DeclarationKey,
-    /// The types of its source and target ends, in that order.
-    pub ends: [ValueType; 2],
-    /// Systems connection facts retained for channel `via` validation.
-    pub connection: Option<CheckedConnection>,
-    /// The span of the whole member.
-    pub span: Span,
-}
-
-/// The admitted Port ends and direction of a protocol relationship that is a
-/// systems Connection.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedConnection {
-    /// Source and target Port declaration keys, in model declaration order.
-    pub ports: [DeclarationKey; 2],
-    /// The declared direction.
-    pub direction: crate::model::domain_package::RelationshipDirection,
-    /// The selected model identity.
-    pub model_selection: String,
-    /// The effective interface types of the source and target Ports.
-    pub interfaces: [filament_exact::EffectiveId; 2],
+/// The provider's spelling of a declared connection direction.
+fn connection_direction(
+    direction: crate::model::domain_package::RelationshipDirection,
+) -> ConnectionDirection {
+    use crate::model::domain_package::RelationshipDirection as Declared;
+    match direction {
+        Declared::SourceToTarget => ConnectionDirection::SourceToTarget,
+        Declared::TargetToSource => ConnectionDirection::TargetToSource,
+        Declared::Bidirectional => ConnectionDirection::Bidirectional,
+        Declared::Undirected => ConnectionDirection::Undirected,
+    }
 }
 
 fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
@@ -110,8 +98,9 @@ pub(crate) fn check(
     protocol: &ProtocolDeclarationForm,
     models: &[AdmittedModel],
     scope: &Scope,
-) -> Result<Vec<CheckedRelationship>, Vec<(Span, SemanticCheckRefusal)>> {
+) -> Result<(Vec<CheckedRelationship>, Vec<Span>), Vec<(Span, SemanticCheckRefusal)>> {
     let mut refusals = Vec::new();
+    let mut spans = Vec::new();
     let mut by_name: BTreeMap<&str, Vec<Span>> = BTreeMap::new();
     for relationship in &protocol.relationships {
         by_name
@@ -222,18 +211,18 @@ pub(crate) fn check(
             };
             Some((
                 ends,
-                CheckedConnection {
-                    ports: [
+                construct::checked_connection(
+                    [
                         record.source.type_identity.clone(),
                         record.target.type_identity.clone(),
                     ],
-                    direction: record.direction,
-                    model_selection: model.selection().identity.clone(),
-                    interfaces: [
+                    connection_direction(record.direction),
+                    model.selection().identity.clone(),
+                    [
                         model.object_type_id(&source_port.value_type)?,
                         model.object_type_id(&target_port.value_type)?,
                     ],
-                },
+                ),
             ))
         });
         let ends = match (
@@ -256,16 +245,16 @@ pub(crate) fn check(
                 }
             },
         };
-        checked.push(CheckedRelationship {
-            name: relationship.name.name.clone(),
-            key: record.key.clone(),
+        spans.push(relationship.span);
+        checked.push(construct::checked_relationship(
+            relationship.name.name.clone(),
+            record.key.clone(),
             ends,
-            connection: connection.map(|(_, connection)| connection),
-            span: relationship.span,
-        });
+            connection.map(|(_, connection)| connection),
+        ));
     }
     if refusals.is_empty() {
-        Ok(checked)
+        Ok((checked, spans))
     } else {
         Err(refusals)
     }

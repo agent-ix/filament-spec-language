@@ -21,11 +21,12 @@ use crate::check::claims::BinderSite;
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{BindingValue, BodyTerm, LeafTerm, MemberTerm};
 use crate::check::refinement::{
-    CheckedRefinement, CheckedRow, KeyedCatalogClass, KeyedFairnessRow, KeyedHistoryRow,
-    KeyedObjectRow, KeyedPopulationRow, KeyedRefinementRows, KeyedStepRow, KeyedStepTarget,
-    StepClass, StepTarget,
+    KeyedCatalogClass, KeyedFairnessRow, KeyedHistoryRow, KeyedObjectRow, KeyedPopulationRow,
+    KeyedRefinementRows, KeyedStepRow, KeyedStepTarget,
 };
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
+use crate::check::{RefinementDraft, RowDraft, StepTargetDraft};
+use filament_checked::model::refinement::CheckedStepClass;
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::fairness::FairnessConstraint;
 
@@ -35,7 +36,7 @@ impl Lowering<'_> {
     /// catalog entry's. `location` is the refinement declaration's own.
     pub(crate) fn refinement_rows(
         &mut self,
-        refinement: &CheckedRefinement,
+        refinement: &RefinementDraft,
         location: &Location,
     ) -> Result<KeyedRefinementRows, SemanticCheckRefusal> {
         let catalog = refinement.class_catalog_keys();
@@ -43,10 +44,10 @@ impl Lowering<'_> {
         for row in refinement.populations() {
             rows.populations.push(KeyedPopulationRow {
                 abstract_population: self.located(location, |this| {
-                    this.population_reference_node(&row.abstract_population, location)
+                    this.population_reference_node(&row.abstract_population(), location)
                 })?,
                 concrete_population: self.located(location, |this| {
-                    this.population_reference_node(&row.concrete_population, location)
+                    this.population_reference_node(&row.concrete_population(), location)
                 })?,
             });
         }
@@ -92,13 +93,13 @@ impl Lowering<'_> {
         for (source, row) in refinement.steps().iter().enumerate() {
             let source_node = match (&row.class, catalog) {
                 (_, Some(catalog)) => catalog_node(catalog.concrete(), row.spelling(), location)?,
-                (StepClass::Operation(operation), None) => {
+                (CheckedStepClass::Operation(operation), None) => {
                     Some(self.operation_anchor_of(operation, location)?)
                 }
                 (_, None) => return Err(rows_fault(location, "a-protocol-row-has-a-catalog")),
             };
             let target = match &row.target {
-                StepTarget::Abstract {
+                StepTargetDraft::Abstract {
                     operation,
                     target_type,
                     receiver,
@@ -111,7 +112,7 @@ impl Lowering<'_> {
                     receiver: self.row_term(receiver)?,
                     arguments: self.row_arguments(arguments)?,
                 },
-                StepTarget::Node {
+                StepTargetDraft::Node {
                     protocol,
                     node,
                     arguments,
@@ -126,8 +127,8 @@ impl Lowering<'_> {
                         arguments: self.row_arguments(arguments)?,
                     }
                 }
-                StepTarget::Stutter => KeyedStepTarget::Stutter,
-                StepTarget::Any => KeyedStepTarget::Any,
+                StepTargetDraft::Stutter => KeyedStepTarget::Stutter,
+                StepTargetDraft::Any => KeyedStepTarget::Any,
             };
             rows.steps.push(KeyedStepRow {
                 source_class: row.spelling().to_owned(),
@@ -234,7 +235,7 @@ impl Lowering<'_> {
 
     /// The lowered term of one row expression, over one `parameter` node per
     /// binder of its context.
-    fn row_term(&mut self, row: &CheckedRow) -> Result<LeafTerm, SemanticCheckRefusal> {
+    fn row_term(&mut self, row: &RowDraft) -> Result<LeafTerm, SemanticCheckRefusal> {
         let location = Location::root(Origin::TypeDeclaration {
             name: row.site.clone(),
         });
@@ -263,7 +264,7 @@ impl Lowering<'_> {
     /// A step target's arguments, `_` as `None`.
     fn row_arguments(
         &mut self,
-        arguments: &[Option<CheckedRow>],
+        arguments: &[Option<RowDraft>],
     ) -> Result<Vec<Option<LeafTerm>>, SemanticCheckRefusal> {
         arguments
             .iter()
@@ -368,7 +369,7 @@ mod tests {
 
     use super::*;
     use crate::check::family::fixtures::{empty_scope, fixture_source};
-    use crate::check::family::OccurrenceMap;
+    use crate::check::family::DeclarationOccurrences;
     use crate::check::lowering::generated_location;
     use crate::check::lowering::test_support::view::preimage;
     use crate::check::node_key::SourceOwner;
@@ -382,7 +383,7 @@ mod tests {
     fn an_absent_payload_inside_a_present_option_is_a_node_the_option_value_names() {
         let scope = empty_scope();
         let owner = SourceOwner::from(&fixture_source());
-        let mut occurrences = OccurrenceMap::default();
+        let mut occurrences = DeclarationOccurrences::default();
         let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
         let mut lowering = Lowering::new_with_source_owners(
             &scope,

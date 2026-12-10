@@ -12,19 +12,19 @@
 //! Every walk keeps its own explicit order (tree order, or its reverse), so a
 //! control tree of any depth is read without recursion.
 
+use filament_checked::model::protocol::{CheckedActivation, CheckedCommit, CheckedJoinPolicy, CheckedLifetime, CheckedOrdering, CheckedOutstanding, CheckedProtocol, CheckedTerminalMember, ControlStep, EdgeKind, Port};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::protocol::CaptureOwner;
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::protocol::{
     AccessOrdering, ChannelDelivery, ChannelOverflow, LossSelector,
 };
-use fsl_semantics::source::{
-    CaptureOwner, CheckedActivation, CheckedBody, CheckedCommit, CheckedJoinPolicy,
-    CheckedLifetime, CheckedOrdering, CheckedOutstanding, CheckedProtocol, CheckedTerminalMember,
-    ControlStep, EdgeKind, Port, ProtocolNodeId,
-};
+
+use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 
 use super::{Capacities, ProtocolRefusal, Unsupported};
@@ -94,7 +94,7 @@ pub(super) struct Loop<'a> {
 /// The native proof authority retained by a repeat on either input route.
 #[derive(Clone)]
 pub(super) enum LoopProof<'a> {
-    Source(&'a fsl_semantics::source::CheckedLoopProof),
+    Source(&'a filament_checked::model::protocol::CheckedLoopProof),
     Package(Box<super::package_program::PackageLoopProof>),
 }
 
@@ -284,7 +284,7 @@ pub(super) struct Replicated<'a> {
 }
 
 /// `activation on each (x: T) when {g}` (ADR-027 AE-1, ST-13).
-pub(super) struct Activation<'a> {
+pub(super) struct ProtocolActivation<'a> {
     /// The trigger record's type.
     pub(super) record_type: ValueType,
     /// The authored guard; `None` when no guard was written.
@@ -400,7 +400,7 @@ pub(super) struct Program<'a> {
     /// event, `attempt`, `send` or `receive` node it owns.
     pub(super) acting: BTreeMap<ProtocolNodeId, usize>,
     /// The activation of an `activation on each` clause.
-    pub(super) activation: Option<Activation<'a>>,
+    pub(super) activation: Option<ProtocolActivation<'a>>,
     /// The binder slot of the activation binder.
     pub(super) activation_slot: Option<usize>,
     /// Whether anything reads the activation binder after the instance
@@ -460,22 +460,14 @@ fn refuse_unsupported(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
 ) -> Result<(), ProtocolRefusal> {
-    for control in &protocol.controls.controls {
-        if matches!(control.step(), ControlStep::Unstepped(_)) {
-            return Err(ProtocolRefusal::fault(
-                "a-checked-protocol-control-is-stepped",
-            ));
-        }
-    }
     // The pre-check (TS-5) has already refused an unbounded record type.
     refuse_unenumerable_records(
         model,
         protocol
-            .slots
-            .binders
+            .slots().scopes().binders()
             .iter()
-            .filter(|binder| binder.ranged)
-            .map(|binder| &binder.value_type),
+            .filter(|binder| binder.ranged())
+            .map(|binder| binder.value_type()),
     )
 }
 
@@ -501,52 +493,52 @@ fn templates<'p>(
     protocol: &'p CheckedProtocol,
     replicated: &[(usize, Replicated<'p>)],
 ) -> Result<Vec<Template<'p>>, ProtocolRefusal> {
-    let obligations = &protocol.obligations;
+    let obligations = &protocol.obligations();
     let captures = |indices: &[usize]| -> Result<Vec<(String, Expression<'_>)>, ProtocolRefusal> {
         indices
             .iter()
             .map(|index| {
                 obligations
-                    .captures
+                    .captures()
                     .get(*index)
                     .map(|capture| {
                         (
-                            capture.name.clone(),
-                            Expression::Source(&capture.initializer),
+                            capture.name().to_owned(),
+                            Expression::Source(&capture.initializer()),
                         )
                     })
                     .ok_or_else(|| ProtocolRefusal::fault("a-template-capture-is-a-capture"))
             })
             .collect()
     };
-    let mut templates = Vec::with_capacity(obligations.compensations.len());
-    for template in &obligations.compensations {
-        let relation = &template.retry.relation;
-        let name = format!("{}::{}", protocol.name, template.name);
+    let mut templates = Vec::with_capacity(obligations.compensations().len());
+    for template in obligations.compensations() {
+        let relation = &template.retry().relation();
+        let name = format!("{}::{}", protocol.name(), template.name());
         templates.push(Template {
             identity: None,
             name,
-            effect: template.effect,
-            declaring: template.operation.declaring.clone(),
-            operation: template.operation.declaration.name().to_owned(),
-            trigger: template.trigger.value_type.clone(),
-            guard: Expression::Source(&template.guard),
-            registration: captures(&template.registration_captures)?,
-            activation: captures(&template.activation_captures)?,
-            attempts: template.maximum_attempts,
-            attempt_type: template.attempt_type.clone(),
+            effect: template.effect(),
+            declaring: template.operation().declaring().clone(),
+            operation: template.operation().declaration().name().to_owned(),
+            trigger: template.trigger().value_type().clone(),
+            guard: Expression::Source(&template.guard()),
+            registration: captures(&template.registration_captures())?,
+            activation: captures(&template.activation_captures())?,
+            attempts: template.maximum_attempts(),
+            attempt_type: template.attempt_type().clone(),
             keeps_attempt: relation.reads_local(0),
             retry: Expression::Source(relation),
-            commit: match template.commit {
+            commit: match template.commit() {
                 CheckedCommit::Never => None,
                 CheckedCommit::Node(node) => Some(node),
             },
-            recovery_type: template.recover.binder.value_type.clone(),
-            reads_recovery: template.recover.predicate.reads_local(0),
-            recover: Expression::Source(&template.recover.predicate),
+            recovery_type: template.recover().binder().value_type().clone(),
+            reads_recovery: template.recover().predicate().reads_local(0),
+            recover: Expression::Source(&template.recover().predicate()),
             role: replicated
                 .iter()
-                .position(|(role, _)| *role == template.role),
+                .position(|(role, _)| *role == template.role()),
         });
     }
     Ok(templates)
@@ -763,25 +755,24 @@ fn replicated_roles(
     protocol: &CheckedProtocol,
 ) -> Result<Vec<(usize, Replicated<'_>)>, ProtocolRefusal> {
     protocol
-        .slots
-        .roles
+        .slots().replicated_roles()
         .iter()
         .map(|checked| {
             let role = protocol
-                .roles
-                .get(checked.role)
+                .roles()
+                .get(checked.role())
                 .ok_or_else(|| ProtocolRefusal::fault("a-replicated-role-is-a-role"))?;
             let object = role
-                .context
-                .clone()
+                .context()
+                .cloned()
                 .ok_or_else(|| ProtocolRefusal::fault("a-replicated-role-has-an-object-type"))?;
             Ok((
-                checked.role,
+                checked.role(),
                 Replicated {
-                    name: role.name.clone(),
+                    name: role.name().to_owned(),
                     object,
-                    max: checked.max,
-                    lifetime: match &checked.lifetime {
+                    max: checked.max(),
+                    lifetime: match &checked.lifetime() {
                         CheckedLifetime::Workflow => Lifetime::Workflow,
                         CheckedLifetime::Scope(_) => Lifetime::Scope,
                         CheckedLifetime::Until { predicate, .. } => {
@@ -789,10 +780,10 @@ fn replicated_roles(
                         }
                     },
                     owns: protocol
-                        .owners
+                        .owners()
                         .iter()
-                        .filter(|owner| owner.role == checked.role)
-                        .map(|owner| owner.node)
+                        .filter(|owner| owner.role() == checked.role())
+                        .map(|owner| owner.node())
                         .collect(),
                 },
             ))
@@ -898,37 +889,36 @@ impl<'a> Program<'a> {
         capacities: &Capacities,
     ) -> Result<Self, ProtocolRefusal> {
         refuse_unsupported(model, protocol)?;
-        let tree = &protocol.controls.controls;
+        let tree = protocol.controls().controls();
         let root = tree
             .first()
-            .map(|control| control.node)
+            .map(|control| control.node())
             .ok_or_else(|| ProtocolRefusal::fault("a-protocol-has-a-run-control"))?;
         let mut controls: BTreeMap<ProtocolNodeId, Control> = BTreeMap::new();
         for control in tree {
             controls.insert(
-                control.node,
+                control.node(),
                 Control {
                     step: control.step(),
-                    name: control.name.clone(),
-                    text: control.path.join("/"),
+                    name: control.name().to_owned(),
+                    text: control.path().join("/"),
                     parent: None,
-                    children: control.children.clone(),
+                    children: control.children().to_vec(),
                 },
             );
         }
         for control in tree {
-            for child in &control.children {
+            for child in control.children() {
                 if let Some(entry) = controls.get_mut(child) {
-                    entry.parent = Some(control.node);
+                    entry.parent = Some(control.node());
                 }
             }
         }
 
         let slots: Vec<Option<ProtocolNodeId>> = protocol
-            .slots
-            .binders
+            .slots().scopes().binders()
             .iter()
-            .map(|binder| binder.node)
+            .map(|binder| binder.node())
             .collect();
         let binder_of: BTreeMap<ProtocolNodeId, usize> = slots
             .iter()
@@ -936,10 +926,9 @@ impl<'a> Program<'a> {
             .filter_map(|(slot, node)| node.map(|node| (node, slot)))
             .collect();
         let readers: Vec<BTreeSet<ProtocolNodeId>> = protocol
-            .slots
-            .readers
+            .slots().scopes().readers()
             .iter()
-            .map(|readers| readers.readers.iter().copied().collect())
+            .map(|readers| readers.1.iter().copied().collect())
             .collect();
         if readers.len() != slots.len() {
             return Err(ProtocolRefusal::fault("readers-align-with-binders"));
@@ -948,76 +937,74 @@ impl<'a> Program<'a> {
         // Slot 0 is the `over` input. Any other binder with no node (the
         // activation binder, a capture) has no value this system binds, so a
         // slot that reads one is refused before any state is built.
-        let activation = match &protocol.obligations.activation {
+        let activation = match &protocol.obligations().activation() {
             CheckedActivation::Origin => None,
             CheckedActivation::OnEach {
                 record_type, guard, ..
-            } => Some(Activation {
+            } => Some(ProtocolActivation {
                 record_type: (**record_type).clone(),
                 guard: guard.as_ref().map(ActivationGuard::Source),
             }),
         };
         // The activation binder has no node: its value is the trigger record
         // of the instance that reads it.
-        let activation_slot = match &protocol.obligations.activation {
+        let activation_slot = match &protocol.obligations().activation() {
             CheckedActivation::Origin => None,
             CheckedActivation::OnEach { binder, .. } => Some(
                 protocol
-                    .slots
-                    .binders
+                    .slots().scopes().binders()
                     .iter()
-                    .position(|candidate| candidate.node.is_none() && candidate.name == *binder)
+                    .position(|candidate| candidate.node().is_none() && candidate.name() == *binder)
                     .ok_or_else(|| ProtocolRefusal::fault("an-activation-binder-has-a-slot"))?,
             ),
         };
         let captures: Vec<Capture<'_>> = protocol
-            .obligations
-            .captures
+            .obligations()
+            .captures()
             .iter()
-            .filter(|capture| capture.owner == CaptureOwner::Protocol)
+            .filter(|capture| capture.owner() == CaptureOwner::Protocol)
             .map(|capture| Capture {
-                name: capture.name.clone(),
-                initializer: CaptureInitializer::Source(&capture.initializer),
+                name: capture.name().to_owned(),
+                initializer: CaptureInitializer::Source(&capture.initializer()),
             })
             .collect();
         let capture_slots = captures
             .iter()
             .map(|capture| {
                 protocol
-                    .slots
-                    .binders
+                    .slots().scopes().binders()
                     .iter()
                     .position(|candidate| {
-                        candidate.node.is_none() && candidate.name == capture.name
+                        candidate.node().is_none() && candidate.name() == capture.name
                     })
                     .ok_or_else(|| ProtocolRefusal::fault("a-protocol-capture-has-a-slot"))
             })
             .collect::<Result<Vec<_>, _>>()?;
         let body_of = |node: ProtocolNodeId| {
             protocol
-                .slots
-                .bodies
+                .slots()
+                .bodies()
                 .iter()
-                .find(|body| body.node == node)
-                .map(|body| &body.body)
+                .find(|body| body.node() == node)
+                .map(|body| body.body())
         };
 
         let mut attempts = BTreeMap::new();
-        for attempt in &protocol.attempts {
-            let node = ProtocolNodeId(attempt.declaration);
+        for attempt in protocol.attempts() {
+            let node = ProtocolNodeId::new(attempt.declaration());
             let binder = binder_of.get(&node).copied();
             let binds = binder.filter(|slot| {
-                protocol.slots.binders.get(*slot).is_some_and(|binder| {
-                    attempt.operation.declaration.result() == Some(&binder.value_type)
+                protocol.slots().scopes().binders().get(*slot).is_some_and(|binder| {
+                    attempt.operation().declaration().result() == Some(&binder.value_type())
                 })
             });
             attempts.insert(
                 node,
                 Attempt {
-                    declaring: attempt.operation.declaring.clone(),
-                    operation: attempt.operation.declaration.name().to_owned(),
-                    receiver: attempt.receiver.clone(),
-                    contracts: std::sync::Arc::new(attempt.contracts.iter().cloned().collect()),
+                    declaring: attempt.operation().declaring().clone(),
+                    operation: attempt.operation().declaration().name().to_owned(),
+                    receiver: attempt.receiver().clone(),
+                    contracts: std::sync::Arc::new(attempt.contracts().iter().cloned().collect()),
                     constraint: body_of(node),
                     binds,
                 },
@@ -1025,17 +1012,17 @@ impl<'a> Program<'a> {
         }
 
         let mut recommendations = BTreeMap::new();
-        for recommendation in &protocol.recommendations {
-            let node = ProtocolNodeId(recommendation.declaration);
+        for recommendation in protocol.recommendations() {
+            let node = ProtocolNodeId::new(recommendation.declaration());
             recommendations.insert(
                 node,
                 Recommendation {
-                    role: recommendation.role.clone(),
-                    declaring: recommendation.operation.declaring.clone(),
-                    operation: recommendation.operation.declaration.name().to_owned(),
-                    receiver: recommendation.receiver.clone(),
+                    role: recommendation.role().to_owned(),
+                    declaring: recommendation.operation().declaring().clone(),
+                    operation: recommendation.operation().declaration().name().to_owned(),
+                    receiver: recommendation.receiver().clone(),
                     contracts: std::sync::Arc::new(
-                        recommendation.contracts.iter().cloned().collect(),
+                        recommendation.contracts().iter().cloned().collect(),
                     ),
                     constraint: body_of(node),
                 },
@@ -1043,9 +1030,9 @@ impl<'a> Program<'a> {
         }
 
         let mut joins = BTreeMap::new();
-        for parallel in &protocol.parallels {
+        for parallel in protocol.parallels() {
             let control = controls
-                .get(&parallel.node)
+                .get(&parallel.node())
                 .ok_or_else(|| ProtocolRefusal::fault("a-parallel-is-a-control"))?;
             let mut branches = Vec::with_capacity(control.children.len());
             for branch in &control.children {
@@ -1058,11 +1045,11 @@ impl<'a> Program<'a> {
                 branches.push((label.name.clone(), body));
             }
             joins.insert(
-                parallel.node,
+                parallel.node(),
                 Join {
-                    policy: parallel.policy.clone(),
-                    joined: parallel.joined.clone(),
-                    outstanding: parallel.outstanding,
+                    policy: parallel.policy().clone(),
+                    joined: parallel.joined().to_vec(),
+                    outstanding: parallel.outstanding(),
                     branches,
                 },
             );
@@ -1070,69 +1057,69 @@ impl<'a> Program<'a> {
 
         let edge_to = |kind: EdgeKind, from: ProtocolNodeId, port: Port| {
             protocol
-                .edges
+                .edges()
                 .iter()
-                .find(|edge| edge.kind == kind && edge.from.node == from && edge.from.port == port)
-                .map(|edge| edge.to.node)
+                .find(|edge| edge.kind() == kind && edge.from().node() == from && edge.from().port() == port)
+                .map(|edge| edge.to().node())
         };
         let child_of = |node: &ProtocolNodeId| controls.get(node).map(|c| c.children.clone());
 
         let mut loops = BTreeMap::new();
-        for repeat in &protocol.slots.repeats {
-            let children = child_of(&repeat.node)
+        for repeat in protocol.slots().repeats() {
+            let children = child_of(&repeat.node())
                 .ok_or_else(|| ProtocolRefusal::fault("a-repeat-is-a-control"))?;
             // The body is the child the back edge returns to.
             let body = children
                 .iter()
                 .copied()
                 .find(|child| {
-                    protocol.edges.iter().any(|edge| {
-                        edge.kind == EdgeKind::RepeatBack
-                            && edge.from.node == *child
-                            && edge.to.node == *child
+                    protocol.edges().iter().any(|edge| {
+                        edge.kind() == EdgeKind::RepeatBack
+                            && edge.from().node() == *child
+                            && edge.to().node() == *child
                     })
                 })
                 .ok_or_else(|| ProtocolRefusal::fault("a-repeat-has-a-body"))?;
             let exhausted = children.iter().copied().find(|child| *child != body);
             loops.insert(
-                repeat.node,
+                repeat.node(),
                 Loop {
                     body,
                     exhausted,
-                    max: repeat.max,
-                    post_test: repeat.post_test,
-                    guard: LoopGuard::Source(&repeat.guard),
-                    proof: repeat.loop_proof.as_ref().map(LoopProof::Source),
+                    max: repeat.maximum(),
+                    post_test: repeat.post_test(),
+                    guard: LoopGuard::Source(repeat.guard()),
+                    proof: repeat.loop_proof().map(LoopProof::Source),
                 },
             );
         }
 
         let mut choices = BTreeMap::new();
-        for choice in &protocol.slots.choices {
-            let children = child_of(&choice.node)
+        for choice in protocol.slots().choices() {
+            let children = child_of(&choice.node())
                 .ok_or_else(|| ProtocolRefusal::fault("a-choice-is-a-control"))?;
-            let mut cases = Vec::with_capacity(choice.cases.len());
-            for case in &choice.cases {
+            let mut cases = Vec::with_capacity(choice.cases().len());
+            for case in choice.cases() {
                 let node = children
                     .iter()
                     .copied()
-                    .find(|child| controls.get(child).is_some_and(|c| c.name == case.name))
+                    .find(|child| controls.get(child).is_some_and(|c| c.name == case.name()))
                     .ok_or_else(|| ProtocolRefusal::fault("a-case-is-a-child-of-its-choice"))?;
-                cases.push((node, ChoiceGuard::Source(&case.guard)));
+                cases.push((node, ChoiceGuard::Source(&case.guard())));
             }
-            choices.insert(choice.node, cases);
+            choices.insert(choice.node(), cases);
         }
 
         let mut awaits = BTreeMap::new();
-        for awaited in &protocol.awaits {
-            let event = edge_to(EdgeKind::AwaitSuccess, awaited.node, Port::Enter)
+        for awaited in protocol.awaits() {
+            let event = edge_to(EdgeKind::AwaitSuccess, awaited.node(), Port::Enter)
                 .ok_or_else(|| ProtocolRefusal::fault("an-await-has-an-event"))?;
             let then = edge_to(EdgeKind::AwaitSuccess, event, Port::Exit)
                 .ok_or_else(|| ProtocolRefusal::fault("an-await-has-a-then"))?;
-            let timeout = edge_to(EdgeKind::AwaitTimeout, awaited.node, Port::Enter)
+            let timeout = edge_to(EdgeKind::AwaitTimeout, awaited.node(), Port::Enter)
                 .ok_or_else(|| ProtocolRefusal::fault("an-await-has-a-timeout"))?;
             awaits.insert(
-                awaited.node,
+                awaited.node(),
                 Await {
                     event,
                     then,
@@ -1147,10 +1134,9 @@ impl<'a> Program<'a> {
                 .copied()
                 .ok_or_else(|| ProtocolRefusal::fault("an-event-node-has-a-binder"))?;
             let record_type = protocol
-                .slots
-                .binders
+                .slots().scopes().binders()
                 .get(slot)
-                .map(|binder| binder.value_type.clone())
+                .map(|binder| binder.value_type().clone())
                 .ok_or_else(|| ProtocolRefusal::fault("an-event-binder-has-a-type"))?;
             Ok(Record {
                 constraint: body_of(node),
@@ -1174,60 +1160,60 @@ impl<'a> Program<'a> {
             }
         }
         let mut related = BTreeMap::<ProtocolNodeId, Vec<Related<'a>>>::new();
-        for clause in &protocol.slots.related {
+        for clause in protocol.slots().related() {
             let relationship = protocol
-                .relationships
-                .get(clause.relationship)
+                .relationships()
+                .get(clause.relationship())
                 .ok_or_else(|| ProtocolRefusal::fault("a-related-clause-has-a-relationship"))?;
-            related.entry(clause.node).or_default().push(Related {
-                relationship: relationship.key.clone(),
-                alias: &relationship.name,
-                ends: RelatedEnds::Source([&clause.ends[0], &clause.ends[1]]),
+            related.entry(clause.node()).or_default().push(Related {
+                relationship: relationship.key().clone(),
+                alias: &relationship.name(),
+                ends: RelatedEnds::Source([&clause.ends()[0], &clause.ends()[1]]),
             });
         }
 
-        let mut channels = Vec::with_capacity(protocol.channels.len());
-        for channel in &protocol.channels {
-            let capacity_value = fsl_semantics::evaluator::channel_capacity(&channel.capacity);
+        let mut channels = Vec::with_capacity(protocol.channels().len());
+        for channel in protocol.channels() {
+            let capacity_value = fsl_semantics::evaluator::channel_capacity(&channel.capacity());
             let capacity = capacities
                 .resolve(&capacity_value)
                 .map_err(ProtocolRefusal::Capacity)?;
-            let overflow = fsl_semantics::evaluator::channel_overflow(channel.overflow);
-            let delivery = fsl_semantics::evaluator::channel_delivery(channel.delivery);
+            let overflow = fsl_semantics::evaluator::channel_overflow(channel.overflow());
+            let delivery = fsl_semantics::evaluator::channel_delivery(channel.delivery());
             channels.push(Channel {
-                name: format!("{}::{}", protocol.name, channel.name),
+                name: format!("{}::{}", protocol.name(), channel.name()),
                 // A capacity past the address space admits every queue a run
                 // can hold.
                 capacity: usize::try_from(capacity).unwrap_or(usize::MAX),
                 overflow,
                 delivery,
-                send_ordered: channel.ordering == CheckedOrdering::Unordered
+                send_ordered: matches!(channel.ordering(), CheckedOrdering::Unordered)
                     && matches!(
                         overflow,
                         ChannelOverflow::Loss(LossSelector::Head | LossSelector::Tail)
                     ),
-                key: match &channel.ordering {
+                key: match channel.ordering() {
                     CheckedOrdering::Unordered => None,
-                    CheckedOrdering::Fifo { key, .. } => Some(ChannelKey::Source(key)),
+                    CheckedOrdering::Fifo(fifo) => Some(ChannelKey::Source(fifo.key())),
                 },
             });
         }
         let mut messages = BTreeMap::new();
-        for via in &protocol.vias {
+        for via in protocol.vias() {
             let channel = protocol
-                .channels
+                .channels()
                 .iter()
-                .position(|channel| channel.name == via.channel)
+                .position(|channel| channel.name() == via.channel())
                 .ok_or_else(|| ProtocolRefusal::fault("a-message-names-a-channel"))?;
             let from = protocol
-                .edges
+                .edges()
                 .iter()
-                .find(|edge| edge.kind == EdgeKind::Message && edge.to.node == via.node)
-                .map(|edge| edge.from.node);
+                .find(|edge| edge.kind() == EdgeKind::Message && edge.to().node() == via.node())
+                .map(|edge| edge.from().node());
             messages.insert(
-                via.node,
+                via.node(),
                 Message {
-                    record: record(via.node)?,
+                    record: record(via.node())?,
                     channel,
                     from,
                 },
@@ -1235,7 +1221,7 @@ impl<'a> Program<'a> {
         }
 
         let (finish_node, finish_name) = protocol
-            .finish
+            .finish()
             .clone()
             .ok_or_else(|| ProtocolRefusal::fault("a-protocol-has-a-finish"))?;
         let finish_slot = binder_of
@@ -1243,14 +1229,13 @@ impl<'a> Program<'a> {
             .copied()
             .ok_or_else(|| ProtocolRefusal::fault("a-finish-has-a-binder"))?;
         let finish_type = protocol
-            .slots
-            .binders
+            .slots().scopes().binders()
             .get(finish_slot)
-            .map(|binder| binder.value_type.clone())
+            .map(|binder| binder.value_type().clone())
             .ok_or_else(|| ProtocolRefusal::fault("a-finish-binder-has-a-type"))?;
         let finish = Finish {
             node: finish_node,
-            text: finish_name,
+            text: finish_name.to_owned(),
             constraint: body_of(finish_node),
             binder: (finish_slot, finish_type),
         };
@@ -1258,13 +1243,13 @@ impl<'a> Program<'a> {
         let replicated = replicated_roles(protocol)?;
         let templates = templates(protocol, &replicated)?;
         let acting = protocol
-            .owners
+            .owners()
             .iter()
             .filter_map(|owner| {
                 let index = replicated
                     .iter()
-                    .position(|(role, _)| *role == owner.role)?;
-                let steps = controls.get(&owner.node).is_some_and(|control| {
+                    .position(|(role, _)| *role == owner.role())?;
+                let steps = controls.get(&owner.node()).is_some_and(|control| {
                     matches!(
                         control.step,
                         ControlStep::Attempt
@@ -1273,7 +1258,7 @@ impl<'a> Program<'a> {
                             | ControlStep::Event
                     )
                 });
-                steps.then_some((owner.node, index))
+                steps.then_some((owner.node(), index))
             })
             .collect();
         // Of a template's stages only a registration capture reads the
@@ -1302,13 +1287,13 @@ impl<'a> Program<'a> {
             awaits,
             checks,
             fences: protocol
-                .memory
-                .fences
+                .memory()
+                .fences()
                 .iter()
                 .map(|fence| {
                     (
-                        fence.node,
-                        fsl_semantics::evaluator::access_ordering(fence.ordering),
+                        fence.node(),
+                        fsl_semantics::evaluator::access_ordering(fence.ordering()),
                     )
                 })
                 .collect(),
@@ -1324,22 +1309,21 @@ impl<'a> Program<'a> {
             readers,
             binder_of,
             binder_types: protocol
-                .slots
-                .binders
+                .slots().scopes().binders()
                 .iter()
-                .map(|binder| binder.value_type.clone())
+                .map(|binder| binder.value_type().clone())
                 .collect(),
-            terminal: match &protocol.slots.terminal {
+            terminal: match &protocol.terminal() {
                 CheckedTerminalMember::None => Terminal::None,
                 CheckedTerminalMember::Any => Terminal::Any,
                 CheckedTerminalMember::When { predicate, .. } => Terminal::SourceWhen(predicate),
             },
             templates,
             effects: protocol
-                .edges
+                .edges()
                 .iter()
-                .filter(|edge| edge.kind == EdgeKind::Effect)
-                .map(|edge| (edge.to.node, edge.from.node))
+                .filter(|edge| edge.kind() == EdgeKind::Effect)
+                .map(|edge| (edge.to().node(), edge.from().node()))
                 .collect(),
             spans: BTreeMap::new(),
             reader_positions: Vec::new(),
@@ -1488,7 +1472,7 @@ impl<'a> Program<'a> {
         // body, so settling and parent walks follow the same native topology.
         let mut next_synthetic_id = controls
             .keys()
-            .map(|node| node.0)
+            .map(|node| node.index())
             .max()
             .unwrap_or(0)
             .saturating_add(1);
@@ -1504,7 +1488,7 @@ impl<'a> Program<'a> {
                 parallel.operation == fsl_package::protocol_view::ControlOperation::Choice;
             let mut branch_ids = Vec::with_capacity(parallel.branches.len());
             for (label, body) in &parallel.branches {
-                let branch = ProtocolNodeId(next_synthetic_id);
+                let branch = ProtocolNodeId::new(next_synthetic_id);
                 next_synthetic_id = next_synthetic_id.saturating_add(1);
                 let body_control = controls
                     .get_mut(body)
@@ -1579,7 +1563,7 @@ impl<'a> Program<'a> {
             binder_types.push(activation.value_type.clone());
             slot
         });
-        let activation = package.activation.as_ref().map(|activation| Activation {
+        let activation = package.activation.as_ref().map(|activation| ProtocolActivation {
             record_type: activation.value_type.clone(),
             guard: activation.guard.clone().map(ActivationGuard::Package),
         });
@@ -1760,7 +1744,7 @@ impl<'a> Program<'a> {
             );
         }
 
-        let finish_node = ProtocolNodeId(next_synthetic_id);
+        let finish_node = ProtocolNodeId::new(next_synthetic_id);
         let finish_slot = slots.len();
         slots.push(Some(finish_node));
         package_binders.push(Some(package.finish_binder.clone()));
@@ -2177,8 +2161,7 @@ impl<'a> Program<'a> {
             | ControlStep::Event
             | ControlStep::Fence
             | ControlStep::Finish
-            | ControlStep::CompensateTemplate
-            | ControlStep::Unstepped(_) => {
+            | ControlStep::CompensationTemplate => {
                 return Err(ProtocolRefusal::fault("a-parent-holds-controls"));
             }
         };
@@ -2511,8 +2494,7 @@ impl<'a> Program<'a> {
                         | ControlStep::Fence
                         | ControlStep::Await
                         | ControlStep::Finish
-                        | ControlStep::CompensateTemplate
-                        | ControlStep::Unstepped(_) => walk.stops = true,
+                        | ControlStep::CompensationTemplate => walk.stops = true,
                     }
                 }
                 Cursor::Guard(node) => {
@@ -2568,8 +2550,7 @@ impl<'a> Program<'a> {
                         | ControlStep::Event
                         | ControlStep::Fence
                         | ControlStep::Finish
-                        | ControlStep::CompensateTemplate
-                        | ControlStep::Unstepped(_) => {
+                        | ControlStep::CompensationTemplate => {
                             return Err(ProtocolRefusal::fault("a-parent-holds-controls"));
                         }
                     }
@@ -2631,8 +2612,7 @@ impl<'a> Program<'a> {
                 | ControlStep::Event
                 | ControlStep::Fence
                 | ControlStep::Finish
-                | ControlStep::CompensateTemplate
-                | ControlStep::Unstepped(_) => true,
+                | ControlStep::CompensationTemplate => true,
             };
             if !escapes {
                 return Ok(false);

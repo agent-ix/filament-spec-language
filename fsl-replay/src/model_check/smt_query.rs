@@ -102,7 +102,7 @@ impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
                             .temporal_clauses()
                             .iter()
                             .find(|node| {
-                                node.identity() == *claim.node() && node.claim() == claim.origin()
+                                node.identity() == claim.node() && node.claim() == claim.origin()
                             })
                             .ok_or_else(unlisted)?
                             .clause(),
@@ -169,7 +169,7 @@ pub fn encode_smt_query<I, S: SmtQuerySubject<I> + ?Sized>(
 /// letters, which do not affect the FR-315 query.
 pub fn encode_temporal_smt_query(
     subject: &ModelSubject<'_>,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     kind: SmtQueryKind,
     limits: &SmtEncodingLimits,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {

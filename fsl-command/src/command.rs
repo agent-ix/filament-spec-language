@@ -5383,37 +5383,51 @@ fn handoff_clock_selections(
         let name = graph
             .temporal_clauses()
             .iter()
-            .find(|node| node.clause().span() == selection.declaration_span)
-            .map(|node| node.clause().name().to_owned())
+            .zip(graph.temporal_clause_facts())
+            .find(|(_, facts)| facts.span() == selection.declaration_span)
+            .map(|(node, _)| node.clause().name().to_owned())
             .or_else(|| {
                 graph
                     .protocols()
                     .iter()
-                    .flat_map(|protocol| &protocol.obligations.compensations)
-                    .find(|template| template.span == selection.declaration_span)
-                    .map(|template| template.name.clone())
+                    .zip(graph.protocol_facts())
+                    .flat_map(|(protocol, facts)| {
+                        protocol
+                            .obligations()
+                            .compensations()
+                            .iter()
+                            .enumerate()
+                            .map(move |(index, template)| {
+                                (template, facts.compensation_span(index))
+                            })
+                    })
+                    .find(|(_, span)| *span == Some(selection.declaration_span))
+                    .map(|(template, _)| template.name().to_owned())
             })
             .or_else(|| {
                 graph
                     .hyper_clauses()
                     .iter()
-                    .find(|hyper| hyper.span() == selection.declaration_span)
-                    .map(|hyper| hyper.name().to_owned())
+                    .zip(graph.hyper_clause_facts())
+                    .find(|(_, facts)| facts.span() == selection.declaration_span)
+                    .map(|(hyper, _)| hyper.name().to_owned())
             });
         let Some(name) = name else {
             let awaited = graph
                 .protocols()
                 .iter()
-                .flat_map(|protocol| {
+                .zip(graph.protocol_facts())
+                .flat_map(|(protocol, facts)| {
                     protocol
-                        .awaits
+                        .awaits()
                         .iter()
-                        .map(move |awaited| (protocol, awaited))
+                        .enumerate()
+                        .map(move |(index, awaited)| (protocol, awaited, facts.await_span(index)))
                 })
-                .find(|(_, awaited)| awaited.span == selection.declaration_span);
-            if let Some((protocol, awaited)) = awaited {
+                .find(|(_, _, span)| *span == Some(selection.declaration_span));
+            if let Some((protocol, awaited, _)) = awaited {
                 let found = crate::emit_checked_v2::ClockSelection {
-                    clause: format!("await {}::{}", protocol.name, awaited.name),
+                    clause: format!("await {}::{}", protocol.name(), awaited.name()),
                     clock: selection.clock.clone(),
                 };
                 if !named.contains(&found) {

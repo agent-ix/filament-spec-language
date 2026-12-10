@@ -18,7 +18,11 @@
 //! captures or the activation from being checked, and the refusals come
 //! back in source order.
 
+use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
+use filament_checked::model::operation::ClauseOperation;
+use filament_checked::model::protocol::CaptureOwner;
+use filament_checked::model::protocol::CaptureStage;
 use filament_checked::node::NodeKind;
 mod cause;
 #[cfg(all(test, not(feature = "test-heavy")))]
@@ -46,213 +50,41 @@ use super::check::{
     bind_parameters, reserved_slot_refusal, NamedScope, Scope, StateContext, Typer,
 };
 use super::facts::Definedness;
-use super::ir::CheckedBody;
 use super::lowering::{protocol_location, ProtocolSite};
-use super::observation::Observations;
-use super::protocol_clause::{CheckedProtocol, ProtocolNodeId};
+use super::observation::observations_of;
+use super::protocol_clause::ProtocolDraft;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
-use super::state_clause::{population_of, ClauseDeclarations, ClauseOperation, PopulationDomain};
+use super::state_clause::{population_of, ClauseDeclarations};
 use super::type_form::resolve_form;
 use crate::family::CheckContext;
-use crate::model::clause_observation::Observation;
-use crate::model::operation::OperationLookup;
+use filament_checked::construct;
+use filament_checked::model::observation::Observation;
+use filament_checked::model::operation::OperationLookup;
+use filament_checked::model::protocol::{
+    CheckedActivation, CheckedBinder, CheckedCapture, CheckedCommit, CheckedCompensation,
+    CheckedObligations, ProtocolNodeId,
+};
+use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::CheckedBody;
 
 /// A slot no local carries: a protocol has no `self`, so a `self` written in
 /// one of its expressions finds no binding.
 const NO_SLOT: usize = usize::MAX;
 
-/// Which stage list a capture belongs to (FR-381 Outputs).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CaptureStage {
-    /// A capture of the protocol.
-    Protocol,
-    /// A capture of a template written before `activate`.
-    Registration,
-    /// A capture of a template written in the activation block.
-    Activation,
-}
-
-/// What a capture belongs to.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CaptureOwner {
-    /// The protocol clause.
-    Protocol,
-    /// The template at this index of [`CheckedObligations::compensations`].
-    Compensation(usize),
-}
-
-/// One capture S3 checked (FR-381 Outputs): `CheckedCapture{name,
-/// declared_type, stage, initializer, owner}`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CheckedCapture {
-    /// The capture's name.
-    pub name: String,
-    /// The declared type.
-    pub declared_type: ValueType,
-    /// The stage the capture is evaluated in.
-    pub stage: CaptureStage,
-    /// The checked initializer.
-    pub initializer: CheckedBody,
-    /// The name each slot of the initializer is bound under, indexed by slot: the
-    /// names the stage may read, then the binders the initializer itself introduces
-    /// (a query, `let` or aggregate binder).
-    pub slot_names: Vec<String>,
-    /// The clause or the template that owns the capture.
-    pub owner: CaptureOwner,
-}
-
-/// A binder with the type it declares.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedBinder {
-    /// The binder's name.
-    pub name: String,
-    /// The binder's declared type.
-    pub value_type: ValueType,
-}
-
-/// The protocol's activation (FR-381 Outputs).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum CheckedActivation {
-    /// `activation on origin`: no binder and no guard.
-    #[default]
-    Origin,
-    /// `activation on each (binder: record_type) when (guard)`.
-    OnEach {
-        /// The activation binder's name.
-        binder: String,
-        /// The binder's declared type.
-        record_type: Box<ValueType>,
-        /// The guard; `None` for the guard that is always true. A written
-        /// `when ({true})` is a different clause from an absent guard.
-        guard: Option<CheckedBody>,
-        /// The name each slot of the guard is bound under, indexed by slot;
-        /// empty when there is no guard.
-        guard_slot_names: Vec<String>,
-    },
-}
-
-/// A template's closed `within [lower, upper]` deadline.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CheckedDeadline {
-    /// The lower bound.
-    pub lower: u64,
-    /// The upper bound, at least the lower bound.
-    pub upper: u64,
-}
-
-/// A template's `retry` binders and relation.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CheckedRetry {
-    /// The `earlier` binder.
-    pub earlier: CheckedBinder,
-    /// The `later` binder.
-    pub later: CheckedBinder,
-    /// The Boolean relation.
-    pub relation: CheckedBody,
-    /// The name each slot of the relation is bound under, indexed by slot: the
-    /// names the stage may read, then the binders the relation itself introduces
-    /// (a query, `let` or aggregate binder).
-    pub slot_names: Vec<String>,
-}
-
-/// A template's `recover` binder and predicate.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CheckedRecovery {
-    /// The recovery binder.
-    pub binder: CheckedBinder,
-    /// The Boolean predicate.
-    pub predicate: CheckedBody,
-    /// The name each slot of the predicate is bound under, indexed by slot: the
-    /// names the stage may read, then the binders the predicate itself introduces
-    /// (a query, `let` or aggregate binder).
-    pub slot_names: Vec<String>,
-}
-
-/// A template's `commit` member.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CheckedCommit {
-    /// `commit never`: no earlier cutoff.
-    Never,
-    /// `commit N`: the `commit` node `N` names.
-    Node(ProtocolNodeId),
-}
-
-/// One `compensate` template S3 checked (FR-381 Outputs).
-#[derive(Clone, Debug, PartialEq)]
-pub struct CheckedCompensation {
-    /// The template's name.
-    pub name: String,
-    /// The span of the whole `compensate` template: the exact locus an
-    /// explicit clock selection names (FSpec FR-322-AC-305).
-    pub span: Span,
-    /// The clock text the template reads (`clock "<string>"`), the
-    /// `clock_name` of its temporal binding row (FSpec FR-466 argument 5).
-    pub clock: String,
-    /// The temporal profile selected by the template's `using` alias, for
-    /// the package lock row required when this template is emitted.
-    pub temporal_profile: Option<super::profile::TemporalProfile>,
-    /// The one forward `effect` node it registers for.
-    pub effect: ProtocolNodeId,
-    /// The index of the `by` role among the protocol's roles.
-    pub role: usize,
-    /// The resolved operation. The identity of its shared anchor and frame
-    /// node is [`CheckedProtocol::compensation_operations`]'s entry at this
-    /// template's index, minted at S4.
-    pub operation: ClauseOperation,
-    /// The population domain of the type declaring the operation, which
-    /// the operation's frame record names (FR-104 "Requirements").
-    pub(crate) frame_population: Option<PopulationDomain>,
-    /// The forward binder.
-    pub forward: CheckedBinder,
-    /// The registration captures, as indices into
-    /// [`CheckedObligations::captures`], in source order.
-    pub registration_captures: Vec<usize>,
-    /// The trigger binder.
-    pub trigger: CheckedBinder,
-    /// The Boolean trigger guard.
-    pub guard: CheckedBody,
-    /// The name each slot of the guard is bound under, indexed by slot: the
-    /// names the stage may read, then the binders the guard itself introduces
-    /// (a query, `let` or aggregate binder).
-    pub guard_slot_names: Vec<String>,
-    /// The activation captures, as indices into
-    /// [`CheckedObligations::captures`], in source order.
-    pub activation_captures: Vec<usize>,
-    /// The closed deadline.
-    pub within: CheckedDeadline,
-    /// The maximum number of attempts, counting the initial attempt; at
-    /// least one.
-    pub maximum_attempts: u64,
-    /// The attempt type: a record type or an event type.
-    pub attempt_type: ValueType,
-    /// The retry relation.
-    pub retry: CheckedRetry,
-    /// The commit boundary.
-    pub commit: CheckedCommit,
-    /// The recovery binder and predicate.
-    pub recover: CheckedRecovery,
-}
-
-/// What S3 checked of a protocol's obligations (FR-381 Outputs): the
-/// activation, every capture of every stage and every template, each in
-/// source order.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct CheckedObligations {
-    /// The activation.
-    pub activation: CheckedActivation,
-    /// The protocol's captures, then each template's registration and
-    /// activation captures, in source order.
-    pub captures: Vec<CheckedCapture>,
-    /// The templates, in source order.
-    pub compensations: Vec<CheckedCompensation>,
-    /// Compound units formed while checking protocol obligation expressions.
+/// The provider obligations of one protocol with the FSL-only facts that go
+/// with them.
+pub(crate) struct ObligationsChecked {
+    pub(crate) obligations: CheckedObligations,
+    /// The span of each compensation template, in `obligations` order.
+    pub(crate) compensation_spans: Vec<Span>,
+    /// The units the obligations' bodies formed.
     pub(crate) formed_units: filament_semantic_value::quantity::UnitTable,
 }
 
 /// What [`check`] found.
 pub(crate) enum Obligations {
     /// Every obligation checked, with the package's running node total.
-    Checked(Box<CheckedObligations>, u64),
+    Checked(Box<ObligationsChecked>, u64),
     /// Refusals, in source order.
     Refused(Vec<SemanticCheckRefusal>),
     /// A declared type did not resolve. The binder-type check of
@@ -434,8 +266,9 @@ pub(super) enum Goal<'g> {
 /// protocol profile's identity, which a dominance refusal names.
 pub(crate) fn check<'a>(
     protocol: &ProtocolDeclarationForm,
-    anchors: Option<&CheckedProtocol>,
+    anchors: Option<&ProtocolDraft>,
     profile: Option<&str>,
+    temporal: &[(&str, TemporalProfile)],
     declarations: &ClauseDeclarations<'a>,
     cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
 ) -> Obligations {
@@ -443,12 +276,14 @@ pub(crate) fn check<'a>(
         protocol,
         anchors,
         profile,
+        temporal,
         input: declarations,
         universe: Universe::of(protocol),
         nodes: declarations.nodes_used,
         refusals: Vec::new(),
         incomplete: false,
         formed_units: filament_semantic_value::quantity::UnitTable::default(),
+        compensation_spans: Vec::new(),
     };
     let mut scope_cx = cx.reborrow(declarations.scope);
     let checked = checker.run(&mut scope_cx);
@@ -467,8 +302,11 @@ fn refusal(cause: ObligationCause) -> SemanticCheckRefusal {
 
 struct Checker<'c, 'a> {
     protocol: &'c ProtocolDeclarationForm,
-    anchors: Option<&'c CheckedProtocol>,
+    anchors: Option<&'c ProtocolDraft>,
     profile: Option<&'c str>,
+    /// The unit's temporal profiles by alias: a template reads its clock
+    /// under one of them.
+    temporal: &'c [(&'c str, TemporalProfile)],
     input: &'c ClauseDeclarations<'a>,
     universe: Universe,
     nodes: u64,
@@ -476,6 +314,8 @@ struct Checker<'c, 'a> {
     /// Some part did not check and produced no refusal of this checker.
     incomplete: bool,
     formed_units: filament_semantic_value::quantity::UnitTable,
+    /// The span of each compensation template checked so far.
+    compensation_spans: Vec<Span>,
 }
 
 impl Checker<'_, '_> {
@@ -507,12 +347,14 @@ impl Checker<'_, '_> {
             );
         }
         match checked {
-            Some(mut checked) if !self.incomplete => {
-                checked
-                    .formed_units
-                    .append(std::mem::take(&mut self.formed_units));
-                Obligations::Checked(Box::new(checked), self.nodes)
-            }
+            Some(checked) if !self.incomplete => Obligations::Checked(
+                Box::new(ObligationsChecked {
+                    obligations: checked,
+                    compensation_spans: self.compensation_spans,
+                    formed_units: self.formed_units,
+                }),
+                self.nodes,
+            ),
             Some(_) | None => Obligations::Unresolved,
         }
     }
@@ -651,18 +493,20 @@ impl Checker<'_, '_> {
             };
             let before = self.refusals.len();
             match self.template(&types, template, &mut captures, cx) {
-                Some(checked) => compensations.push(checked),
+                Some(checked) => {
+                    compensations.push(checked);
+                    self.compensation_spans.push(form.span);
+                }
                 None if self.refusals.len() == before => self.incomplete = true,
                 None => {}
             }
         }
 
-        Some(CheckedObligations {
-            activation: activation?,
+        Some(construct::checked_obligations(
+            activation?,
             captures,
             compensations,
-            formed_units: filament_semantic_value::quantity::UnitTable::default(),
-        })
+        ))
     }
 
     /// The names `stage` may read in `template`, at capture `position` for a
@@ -873,14 +717,14 @@ impl Checker<'_, '_> {
             declared,
         };
         let (initializer, slot_names) = self.expression(site, &form.value, goal, cx)?;
-        Some(CheckedCapture {
-            name: form.parameter.name.name.clone(),
-            declared_type: declared.clone(),
+        Some(construct::checked_capture(
+            form.parameter.name.name.clone(),
+            declared.clone(),
             stage,
             initializer,
             slot_names,
             owner,
-        })
+        ))
     }
 
     /// The node the anchor at `site` inside `form` resolved to.
@@ -897,7 +741,7 @@ impl Checker<'_, '_> {
     /// The record type of the `effect` node `effect`: the type of its `as`
     /// binder.
     fn effect_type(&self, effect: ProtocolNodeId) -> Option<ValueType> {
-        let binder = super::protocol_clause::record_binder(self.protocol, effect.0)?;
+        let binder = super::protocol_clause::record_binder(self.protocol, effect.index())?;
         self.resolve(&binder.value_type)
     }
 
@@ -919,7 +763,7 @@ impl Checker<'_, '_> {
         let name = |node: ProtocolNodeId| {
             self.protocol
                 .declarations
-                .get(node.0)
+                .get(node.index())
                 .map(|declaration| declaration.name.name.clone())
                 .unwrap_or_default()
         };
@@ -999,10 +843,9 @@ impl Checker<'_, '_> {
         }
 
         let within = match form.within.upper {
-            IntervalUpper::Finite(upper) if form.within.lower <= upper => Some(CheckedDeadline {
-                lower: form.within.lower,
-                upper,
-            }),
+            IntervalUpper::Finite(upper) if form.within.lower <= upper => {
+                Some(construct::checked_deadline(form.within.lower, upper))
+            }
             IntervalUpper::Finite(upper) => {
                 self.refuse(ObligationCause::Deadline {
                     compensation: name.to_owned(),
@@ -1093,11 +936,15 @@ impl Checker<'_, '_> {
         }
 
         let binder = |declared: &Option<ValueType>, name: &str| {
-            declared.as_ref().map(|value_type| CheckedBinder {
-                name: name.to_owned(),
-                value_type: value_type.clone(),
-            })
+            declared
+                .as_ref()
+                .map(|value_type| construct::checked_binder(name.to_owned(), value_type.clone()))
         };
+        let temporal_profile = self
+            .temporal
+            .iter()
+            .find(|(alias, _)| *alias == form.using.alias)
+            .map(|(_, profile)| *profile);
         let build = move || -> Option<CheckedCompensation> {
             let (guard, guard_slot_names) = guard?;
             let (relation, relation_slot_names) = relation?;
@@ -1107,37 +954,36 @@ impl Checker<'_, '_> {
             let activation_captures = (captures.len() + registration.len()
                 ..captures.len() + registration.len() + activation.len())
                 .collect::<Vec<_>>();
-            let compensation = CheckedCompensation {
-                name: name.to_owned(),
-                span: form.span,
-                clock: form.clock.text.clone(),
-                temporal_profile: None,
-                effect: effect?,
-                role: role?,
-                operation: operation?,
-                frame_population: frame_population?,
-                forward: binder(&own.forward, &form.forward.name.name)?,
+            let compensation = construct::checked_compensation(
+                name.to_owned(),
+                form.clock.text.clone(),
+                temporal_profile,
+                effect?,
+                role?,
+                operation?,
+                frame_population?,
+                binder(&own.forward, &form.forward.name.name)?,
                 registration_captures,
-                trigger: binder(&own.trigger, &form.trigger.name.name)?,
+                binder(&own.trigger, &form.trigger.name.name)?,
                 guard,
                 guard_slot_names,
                 activation_captures,
-                within: within?,
-                maximum_attempts: form.attempts.count,
-                attempt_type: attempt_type?,
-                retry: CheckedRetry {
-                    earlier: binder(&own.earlier, &form.retry.earlier.name.name)?,
-                    later: binder(&own.later, &form.retry.later.name.name)?,
+                within?,
+                form.attempts.count,
+                attempt_type?,
+                construct::checked_retry(
+                    binder(&own.earlier, &form.retry.earlier.name.name)?,
+                    binder(&own.later, &form.retry.later.name.name)?,
                     relation,
-                    slot_names: relation_slot_names,
-                },
-                commit: commit?,
-                recover: CheckedRecovery {
-                    binder: binder(&own.recovery, &form.recover.binder.name.name)?,
+                    relation_slot_names,
+                ),
+                commit?,
+                construct::checked_recovery(
+                    binder(&own.recovery, &form.recover.binder.name.name)?,
                     predicate,
-                    slot_names: predicate_slot_names,
-                },
-            };
+                    predicate_slot_names,
+                ),
+            );
             captures.extend(registration);
             captures.extend(activation);
             Some(compensation)
@@ -1178,10 +1024,10 @@ impl Checker<'_, '_> {
             OperationLookup::Declared {
                 declaring,
                 operation,
-            } => Some(ClauseOperation {
+            } => Some(filament_checked::construct::clause_operation(
                 declaring,
-                declaration: operation.clone(),
-            }),
+                operation.clone(),
+            )),
             OperationLookup::Missing => {
                 self.refuse(ObligationCause::MissingOperation {
                     compensation: name.to_owned(),
@@ -1210,10 +1056,10 @@ impl Checker<'_, '_> {
         &mut self,
         form: &CompensationForm,
         operation: &ClauseOperation,
-    ) -> Option<Option<PopulationDomain>> {
+    ) -> Option<Option<filament_checked::model::population::PopulationDomain>> {
         match population_of(
             self.input.models,
-            operation.declaring.clone(),
+            operation.declaring().clone(),
             self.scope().types(),
         ) {
             Ok(domain) => Some(domain),
@@ -1332,12 +1178,13 @@ impl Checker<'_, '_> {
                 return None;
             }
         }
-        let observations = Observations::of(body.root(), Observation::Current, site.bound.len());
+        let observations = observations_of(body.root(), Observation::Current, site.bound.len());
         let defined = Definedness::new(
             site.bound.len(),
             self.input.dispatch_tables,
             &self.input.scope.dispatch_operations,
         )
+        .with_source_facts(&self.input.scope.facts)
         .with_observations(&observations)
         .check(body.root());
         if let Err(refusal) = defined {

@@ -2,10 +2,11 @@
 //! FR-248: the closed-form checker rejects claimed response evidence above its bound.
 
 use filament_exact::{Integer, Rational};
+use filament_checked::model::task::{Arrival, Criticality, Wcet};
 use fsl_replay::{
-    recompute, Arrival, Cancel, ClosedFormCheck, ClosedFormDisagreement, ClosedFormEvidence,
-    ClosedFormOutcome, Criticality, JobIterates, ScheduleClaim, ScheduleSubject, Task,
-    TaskFixpoint, TaskSet, Wcet,
+    recompute, Cancel, ClosedFormCheck, ClosedFormDisagreement, ClosedFormEvidence,
+    ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, JobIterates, ScheduleSubject,
+    TaskFixpoint, TaskSet,
 };
 use ix_trace_rs::trace;
 
@@ -17,7 +18,7 @@ fn integer(value: i64) -> Rational {
 #[test]
 fn a_response_time_one_too_small_is_rejected() {
     let task_id = filament_exact::Identifier::new("task").expect("valid test identifier");
-    let task = Task {
+    let task = ClosedFormTask {
         name: task_id.clone(),
         arrival: Arrival::Periodic { period: integer(4) },
         deadline: integer(4),
@@ -34,7 +35,7 @@ fn a_response_time_one_too_small_is_rejected() {
     let task_set = TaskSet::new(set_name, vec![task]).expect("valid task set");
     let subject = ScheduleSubject::new(
         task_set,
-        ScheduleClaim::Response {
+        ClosedFormScheduleClaim::Response {
             task: task_id.clone(),
             bound: integer(1),
         },

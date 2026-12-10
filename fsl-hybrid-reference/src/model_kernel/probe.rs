@@ -715,10 +715,11 @@ pub(super) fn flowpipe<'g>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_checked::model::temporal::TemporalProfile;
     use filament_exact::Identifier;
     use fsl_semantics::check::{
         CheckedHybridModel, CheckedMode, CompareOp, ContinuousVariable, HybridModelIndex,
-        HybridTerm, InitialEntry, ModeIndex, TemporalProfile, VariableClass, VariableIndex,
+        HybridTerm, InitialEntry, ModeIndex, VariableClass, VariableIndex,
     };
     use ix_trace_rs::trace;
     use serde_json::json;

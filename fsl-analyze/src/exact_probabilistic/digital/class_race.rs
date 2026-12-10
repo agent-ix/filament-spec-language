@@ -65,10 +65,10 @@ impl Builder<'_, '_, '_> {
         if self.subdivisions == 1
             || !state.tied.is_empty()
             || matches!(self.form, Form::MeanTime { .. } | Form::Window(_))
-            || matches!(self.claim.form, ProbForm::Quantile { .. })
+            || matches!(self.claim.form(), ProbForm::Quantile { .. })
                 && super::super::route::every_delay_free(self.system, self.claim)
             || !matches!(
-                self.claim.form,
+                self.claim.form(),
                 ProbForm::Reach { .. }
                     | ProbForm::Probability {
                         event: Event::Formula { .. },

@@ -237,10 +237,10 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         .claims()
         .iter()
         .find(|selected| {
-            selected.occurrence().as_ref() == Some(claim)
+            fsl_semantics::source::schedule_claim_occurrence(selected).as_ref() == Some(claim)
                 && matches!(
-                    selected.claim,
-                    fsl_semantics::check::ScheduleClaim::Schedulable(_)
+                    selected.claim(),
+                    filament_checked::model::task::ScheduleClaim::Schedulable(_)
                 )
         })
         .ok_or(TaskProductTraceReplayRefusal::Claim)?;
@@ -250,7 +250,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     let mut releases = tasks
         .releases()
         .iter()
-        .filter(|release| release.task_set() == task_set.name);
+        .filter(|release| release.task_set() == task_set.name());
     let first = releases
         .next()
         .ok_or(TaskProductTraceReplayRefusal::Claim)?;
@@ -270,7 +270,8 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         package_identity,
         max_clocks,
     )?;
-    let product = fsl_eval::simulation::model::TaskProductSystem::new(timed, &checked_claim.name)?;
+    let product =
+        fsl_eval::simulation::model::TaskProductSystem::new(timed, &checked_claim.name())?;
     let mut steps = Vec::with_capacity(counterexample.prefix.len());
     for (index, step) in counterexample.prefix.iter().enumerate() {
         let Some(delay) = step.delay.clone() else {
@@ -3621,10 +3622,10 @@ pub fn state_key_wire(
 
 #[cfg(test)]
 mod tests {
+    use filament_checked::model::temporal::FormulaNodeId;
     use filament_exact::{Integer, Origin, Role, Undefined};
     use filament_semantic_value::model_transition::ModelTransition;
     use fsl_eval::simulation::StateKey;
-    use fsl_semantics::check::FormulaNodeId;
     use ix_trace_rs::trace;
 
     use super::*;

@@ -33,6 +33,7 @@
 //!   site, holds when the occurrence completed, and is not decisive when the
 //!   call path never reached it.
 
+use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
     Cancel, Integer, IntegerInterval, Meter, NodeKey, Outcome, Role, Undefined, Value, ValueType,
@@ -45,7 +46,6 @@ use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation};
 use fsl_foundation::budget::BudgetStop;
 use fsl_foundation::QualifiedName;
 use fsl_package::{AnalysisView, BarePackage, BareSelectionFailure, CheckedPackage};
-use fsl_semantics::check::Capability;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use std::sync::Arc;
 
@@ -293,16 +293,16 @@ impl<'p> ValueTarget<'p> {
     pub(crate) fn scalar_smt_source(
         &self,
     ) -> Option<(
-        &'p fsl_semantics::check::FslCheckedGraph,
-        fsl_semantics::source::CheckedNode<'p>,
+        &'p fsl_semantics::CheckedGraph,
+        filament_checked::CheckedNode<'p>,
     )> {
         let Evaluator::Source(package) = self.evaluator else {
             return None;
         };
         let graph = package.graph();
         let function = graph.callable(&self.name.render_dotted())?;
-        let state = graph.function_by_identity(function.identity)?;
-        Some((graph, state.body))
+        let state = graph.function_by_identity(function.identity().clone())?;
+        Some((graph, state.body()))
     }
 
     /// Opaque identity for an FR-1065 query bound to this exact target and
@@ -337,17 +337,17 @@ impl<'p> ValueTarget<'p> {
             .map_err(|_| fault("function-name-is-an-identifier"))?;
         let semantic = graph.semantic_graph();
         let parameters = semantic
-            .node(callable.identity.clone())
+            .node(callable.identity().clone())
             .and_then(|node| node.function_parameters())
             .ok_or_else(|| fault("callable-identity-is-a-function-node"))?;
-        if parameters.len() != callable.parameters.len() {
+        if parameters.len() != callable.parameters().len() {
             return Err(fault("function-node-parameters-match-signature"));
         }
         // FR-484 "Forms" and FSpec FR-290: a clause is a Boolean `expression`
         // node at occurrence role `claim` or `declaration`; for a `Boolean`
         // function that node is its body. Either role selects the one clause.
         let is_clause_key = semantic
-            .node(callable.identity.clone())
+            .node(callable.identity().clone())
             .and_then(|node| node.function_body())
             .is_some_and(|body| {
                 *claim.node() == body
@@ -355,7 +355,7 @@ impl<'p> ValueTarget<'p> {
                     && graph.occurrence(body, claim.origin()).is_some()
             });
         let form = if is_clause_key {
-            if *callable.result != ValueType::Boolean {
+            if *callable.result() != ValueType::Boolean {
                 return Err(ValueCheckSelection::NoForm);
             }
             ClaimForm::Clause
@@ -378,7 +378,7 @@ impl<'p> ValueTarget<'p> {
         let types = graph.scope().types();
         let parameters = parameters
             .into_iter()
-            .zip(callable.parameters)
+            .zip(callable.parameters())
             .map(|(node, (_, value_type))| TargetParameter {
                 node,
                 domain: parameter_domain(value_type, types),

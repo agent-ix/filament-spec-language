@@ -858,6 +858,7 @@ name = "facade-contract-consumer"
 version = "0.1.0"
 dependencies = [
  "filament-canonical",
+ "filament-checked",
  "filament-contract-model",
  "filament-exact",
  "filament-observation",
@@ -928,7 +929,7 @@ dependencies = [
 [[package]]
 name = "filament-checked"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=cd699785467c85f2c83387cedbc756a612c692d8#cd699785467c85f2c83387cedbc756a612c692d8"
+source = "git+https://github.com/agent-ix/filament-eval?rev=0a10b546aaff34ccd8fb7290741692df0dba35fe#0a10b546aaff34ccd8fb7290741692df0dba35fe"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
@@ -967,7 +968,7 @@ dependencies = [
 [[package]]
 name = "filament-eval"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=cd699785467c85f2c83387cedbc756a612c692d8#cd699785467c85f2c83387cedbc756a612c692d8"
+source = "git+https://github.com/agent-ix/filament-eval?rev=0a10b546aaff34ccd8fb7290741692df0dba35fe#0a10b546aaff34ccd8fb7290741692df0dba35fe"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -980,7 +981,7 @@ dependencies = [
 [[package]]
 name = "filament-eval-corpus"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=cd699785467c85f2c83387cedbc756a612c692d8#cd699785467c85f2c83387cedbc756a612c692d8"
+source = "git+https://github.com/agent-ix/filament-eval?rev=0a10b546aaff34ccd8fb7290741692df0dba35fe#0a10b546aaff34ccd8fb7290741692df0dba35fe"
 dependencies = [
  "filament-eval",
  "filament-exact",
@@ -2781,6 +2782,7 @@ dependencies = [
 name = "qsl3300-drop-profile"
 version = "0.0.0"
 dependencies = [
+ "filament-checked",
  "filament-exact",
  "filament-semantic-value",
  "fsl-foundation",
@@ -4026,11 +4028,13 @@ version = "0.1.0"
 dependencies = [
  "arch-lint",
  "filament-canonical",
+ "filament-checked",
  "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-observation",
  "filament-semantic-value",
+ "filament-spec-language",
  "filament-specification-qualification",
  "filament-walk",
  "fsl-analyze",

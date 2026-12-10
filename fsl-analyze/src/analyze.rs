@@ -71,6 +71,8 @@ pub use request::{
     SourceProvision, TemporalItem,
 };
 
+use filament_checked::model::capability::Capability;
+use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::{Cancel, ObjectReference, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -93,7 +95,7 @@ use fsl_replay::{
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, RegistrationRefusal};
 use fsl_route::{NegotiationCause, NegotiationOutcome};
-use fsl_semantics::check::{Capability, DeclarationFamily};
+use fsl_semantics::check::{capability_applies_to_declaration, capability_wire, ALL_CAPABILITIES};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, ObservationLimits};
 use ix_trace_rs::implements;
@@ -439,9 +441,9 @@ impl Engine {
     /// Never for a well-formed `id`.
     #[cfg(feature = "test-support")]
     pub fn probe(id: &str) -> Self {
-        let advertisements = Capability::ALL
+        let advertisements = ALL_CAPABILITIES
             .iter()
-            .map(|kind| (Some(kind.to_wire()), Some(Mode::Bounded.to_wire())))
+            .map(|kind| (Some(capability_wire(*kind)), Some(Mode::Bounded.to_wire())))
             .collect::<Vec<_>>();
         Self::new(
             fsl_route::descriptor_from_manifest(
@@ -591,7 +593,7 @@ fn hybrid_reference_descriptor() -> Result<BackendDescriptor, RegistrationRefusa
         ProviderOrigin::Linked,
         [Mode::Bounded, Mode::Unbounded].map(|mode| {
             (
-                Some(Capability::TemporalSatisfaction.to_wire()),
+                Some(capability_wire(Capability::TemporalSatisfaction)),
                 Some(mode.to_wire()),
             )
         }),
@@ -630,15 +632,15 @@ fn combined_value_hybrid_descriptor() -> Result<BackendDescriptor, RegistrationR
         ProviderOrigin::Linked,
         [
             (
-                Some(Capability::ValueValidity.to_wire()),
+                Some(capability_wire(Capability::ValueValidity)),
                 Some(Mode::Bounded.to_wire()),
             ),
             (
-                Some(Capability::TemporalSatisfaction.to_wire()),
+                Some(capability_wire(Capability::TemporalSatisfaction)),
                 Some(Mode::Bounded.to_wire()),
             ),
             (
-                Some(Capability::TemporalSatisfaction.to_wire()),
+                Some(capability_wire(Capability::TemporalSatisfaction)),
                 Some(Mode::Unbounded.to_wire()),
             ),
         ],
@@ -2198,10 +2200,10 @@ pub fn claim_requires_function_invocation(
     model: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     binding: &SubjectBinding<'_>,
     item: &request::ClaimItem,
-    family: Option<fsl_semantics::check::DeclarationFamily>,
+    family: Option<filament_checked::model::capability::DeclarationFamily>,
 ) -> bool {
     let can_emit_function_target = (item.kind == Capability::FiniteReplay
-        && family == Some(fsl_semantics::check::DeclarationFamily::Protocol))
+        && family == Some(filament_checked::model::capability::DeclarationFamily::Protocol))
         || (matches!(
             item.kind,
             Capability::TemporalSatisfaction | Capability::GlobalConformance
@@ -2227,7 +2229,7 @@ pub fn claim_requires_function_invocation(
 pub fn claim_item_family(
     package: &fsl_package::CheckedPackage,
     item: &request::ClaimItem,
-) -> Option<fsl_semantics::check::DeclarationFamily> {
+) -> Option<filament_checked::model::capability::DeclarationFamily> {
     let item_kind = match item.form.as_ref() {
         Some(request::ItemForm::Temporal(temporal)) => temporal.item_kind,
         _ => fsl_route::request::ItemKind::Formula,
@@ -3197,7 +3199,7 @@ impl Payload {
         use serde_json::{json, Value};
         let entries: Vec<(&str, Value)> = match self {
             Self::None => Vec::new(),
-            Self::Kind(kind) => vec![("kind", json!(kind.to_wire()))],
+            Self::Kind(kind) => vec![("kind", json!(capability_wire(*kind)))],
             Self::Backend(backend) => vec![("backend", json!(backend.as_str()))],
             Self::Inconsistent { candidate, .. } => {
                 vec![("candidates", json!([candidate.as_str()]))]
@@ -3207,7 +3209,7 @@ impl Payload {
                 candidate,
                 modes,
             } => vec![
-                ("kind", json!(kind.to_wire())),
+                ("kind", json!(capability_wire(*kind))),
                 ("candidate", json!(candidate.as_str())),
                 (
                     "modes",
@@ -3243,7 +3245,7 @@ impl Payload {
                 vec![("bound", json!(bound)), ("found", json!(found))]
             }
             Self::NotEmitted { kind, backend } => vec![
-                ("kind", json!(kind.to_wire())),
+                ("kind", json!(capability_wire(*kind))),
                 ("backend", json!(backend.as_str())),
                 ("reason", json!("package-not-emitted")),
             ],
@@ -3254,7 +3256,7 @@ impl Payload {
             } => {
                 let mut entries = vec![
                     ("request_index", json!(request_index.get())),
-                    ("capability", json!(capability.to_wire())),
+                    ("capability", json!(capability_wire(*capability))),
                 ];
                 if let Some(family) = family {
                     entries.push(("family", json!(family_label(*family))));
@@ -3684,7 +3686,7 @@ impl<'a> AnalyzeItem<'a> {
         self.diagnostic_grant_required
             && self
                 .family
-                .is_some_and(|family| self.kind.applies_to_declaration(family))
+                .is_some_and(|family| capability_applies_to_declaration(self.kind, family))
             && matches!(&self.work, Some(ItemWork::Engine(_)))
             && match &self.disposition {
                 RouteDisposition::Supported(candidate) => engines
@@ -3709,7 +3711,7 @@ impl<'a> AnalyzeItem<'a> {
         };
         if self
             .family
-            .is_none_or(|family| !self.kind.applies_to_declaration(family))
+            .is_none_or(|family| !capability_applies_to_declaration(self.kind, family))
         {
             return None;
         }
@@ -5518,7 +5520,7 @@ fn run(
             diagnostic,
         }))
     };
-    if family.is_none_or(|family| !kind.applies_to_declaration(family)) {
+    if family.is_none_or(|family| !capability_applies_to_declaration(kind, family)) {
         let diagnostic = DispositionDiagnostic {
             code: CatalogCode::new("invalid_capability", "inapplicable-kind"),
             payload: Payload::Inapplicable {

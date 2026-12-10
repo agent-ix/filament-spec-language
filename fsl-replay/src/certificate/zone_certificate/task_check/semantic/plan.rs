@@ -6,18 +6,18 @@ use ix_trace_rs::implements;
 use super::funding::{self, Checked, Funding};
 
 use filament_checked::model::task::{Arrival, Criticality, Task, Wcet};
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use fsl_eval::simulation::model::{
     TaskProductModeSwitch, TaskProductPlan, TaskProductPlanRefusal, TaskProductRelease,
     TaskProductTask, TimedSystem,
 };
-use fsl_semantics::source::TimeSourceKind;
 
 /// Resolve the authored claim and its model/package-qualified declarations.
 #[implements("FR-249-AC-7")]
 pub(in super::super) fn select<'a>(
     timed: &TimedSystem<'_, 'a>,
-    authored: &fsl_semantics::check::CheckedScheduleClaim,
+    authored: &filament_checked::model::task::CheckedScheduleClaim,
     funding: &dyn Funding,
 ) -> Checked<TaskProductPlan<'a>> {
     funding::spend(funding, 1)?;
@@ -29,16 +29,16 @@ pub(in super::super) fn select<'a>(
         .input()
         .source_package()
         .ok_or(TaskProductPlanRefusal::MissingTaskSet)?;
-    let declarations = package.graph().evaluator_task_sets();
+    let declarations = package.graph().task_sets();
     for candidate in declarations.claims() {
         funding::spend(
             funding,
             candidate
                 .name()
                 .len()
-                .saturating_add(authored.name.len())
+                .saturating_add(authored.name().len())
                 .saturating_add(candidate.task_set().len())
-                .saturating_add(authored.task_set.len())
+                .saturating_add(authored.task_set().len())
                 .saturating_add(1),
         )?;
     }
@@ -46,10 +46,10 @@ pub(in super::super) fn select<'a>(
         .claims()
         .iter()
         .find(|candidate| {
-            candidate.name() == authored.name
-                && candidate.task_set() == authored.task_set
-                && candidate.occurrence() == authored.occurrence
-                && candidate.node() == authored.node_id()
+            candidate.name() == authored.name()
+                && candidate.task_set() == authored.task_set()
+                && candidate.occurrence() == authored.occurrence()
+                && candidate.node() == authored.node()
         })
         .ok_or(TaskProductPlanRefusal::MissingClaim)?;
     for candidate in declarations.task_sets() {

@@ -12,8 +12,8 @@ use super::{
 };
 use filament_contract_model::CheckedNodeId;
 use fsl_package::{
-    CheckedClockConstraint, CheckedConstraintTarget, CheckedResetTarget, CheckedTimedModel,
-    CheckedUrgency, ClockComparison, ClockPathStep, TimedNodeMetadata,
+    CheckedConstraintTarget, CheckedResetTarget, ClockComparison, ClockConstraintNode,
+    ClockPathStep, TimedModelNodes, TimedNodeMetadata, UrgencyNode,
 };
 use std::collections::BTreeMap;
 
@@ -101,7 +101,7 @@ impl Model {
     pub(super) fn read(
         lowerer: &mut Lowerer<'_>,
         clauses: &[ClauseRead],
-        models: &[CheckedTimedModel],
+        models: &[TimedModelNodes],
         wanted: &[(String, usize)],
     ) -> Lower<Option<Self>> {
         let Some(clause) = clauses.iter().find(|clause| clause.timed_root.is_some()) else {
@@ -298,13 +298,13 @@ impl Model {
             let mut urgency = Vec::new();
             for rule in &model.urgencies {
                 match rule {
-                    CheckedUrgency::When {
+                    UrgencyNode::When {
                         predicate: term, ..
                     } => {
                         let term = predicate(lowerer, term)?;
                         urgency.push(Keyed::new(lowerer, term));
                     }
-                    CheckedUrgency::Operation {
+                    UrgencyNode::Operation {
                         operation_name,
                         metadata,
                         ..
@@ -810,7 +810,7 @@ fn read_term(lowerer: &mut Lowerer<'_>, term: &CheckedNodeId) -> Lower<Low> {
 
 fn restriction(
     lowerer: &mut Lowerer<'_>,
-    model: &CheckedTimedModel,
+    model: &TimedModelNodes,
     places: &[&CheckedNodeId],
     term: &CheckedNodeId,
     constraints: &[CheckedNodeId],
@@ -833,7 +833,7 @@ fn restriction(
 fn read_bound(
     lowerer: &mut Lowerer<'_>,
     places: &[&CheckedNodeId],
-    bound: &CheckedClockConstraint,
+    bound: &ClockConstraintNode,
 ) -> Lower<Bound> {
     if let CheckedConstraintTarget::Place {
         place,

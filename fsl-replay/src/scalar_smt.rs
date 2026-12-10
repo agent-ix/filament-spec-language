@@ -9,11 +9,11 @@ mod script;
 use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, OrderedKind,
 };
+use filament_checked::CheckedNode;
 use filament_exact::{Cancel, Integer, NodeKey, OrderingOperator, Value};
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
-use fsl_semantics::source::CheckedNode;
 use ix_trace_rs::implements;
 
 use self::script::{Comparison, Script, Sort, Term};
@@ -140,7 +140,7 @@ pub fn encode_scalar_smt_query(
         .ok_or_else(|| unsupported("unlocated scalar occurrence", target, 0))?;
     let mut pending = vec![(
         root,
-        Vec::<(CheckedNode<'_>, fsl_semantics::source::NodeId)>::new(),
+        Vec::<(CheckedNode<'_>, filament_checked::node::NodeId)>::new(),
     )];
     let mut selected = None;
     while let Some((node, path)) = pending.pop() {
@@ -481,7 +481,7 @@ fn validate_fragment(
 
 fn encode_term(
     node: CheckedNode<'_>,
-    graph: &fsl_semantics::check::FslCheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     parameters: &[crate::value_check::TargetParameter],
     target: &ValueTarget<'_>,
     locals: &mut Vec<(usize, ScalarTerm)>,

@@ -125,6 +125,9 @@ use crate::semantic_incomplete::SemanticIncomplete;
 use filament_canonical::Limits as CanonicalLimits;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
+use filament_checked::model::observation::Observation;
+use filament_checked::model::operation::OperationDeclaration;
 use filament_checked::model::operation::OperationKey;
 use filament_exact::{
     ClockPlaceReference, EffectiveId, Incomplete, Integer, IntegerDecimalBudget, IntegerInterval,
@@ -143,12 +146,9 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::clause_observation::Observation;
-use fsl_semantics::model::domain_package::OperationEffect;
 use fsl_semantics::model::observation::{
     AdmissionFailure, AdmissionRecord, AnchorKind, DocumentRef, ObservationLimits, SelectedAnchor,
 };
-use fsl_semantics::model::operation::OperationDeclaration;
 use fsl_semantics::model::state::{StateField, StateModel};
 
 use crate::model_subject::ModelInstance;
@@ -1493,7 +1493,7 @@ pub struct ModelSystem<'a> {
     /// is over one (FR-140's `WrongSystem` check reads it).
     over: Option<String>,
     types: &'a TypeEnvironment,
-    operations: &'a fsl_semantics::model::operation::OperationTable,
+    operations: &'a filament_checked::model::operation::OperationTable,
     /// What the system reads of its package; its `terminal` declarations
     /// (FR-411) resolved when the system was built.
     input: ModelCheckInput<'a>,
@@ -2905,12 +2905,13 @@ impl<'a> ModelSystem<'a> {
         alias: &str,
     ) -> Result<Self, AdmissionFailure> {
         let models = request.source_package().and_then(|package| {
-            package
-                .graph()
+            let graph = package.graph();
+            graph
                 .hyper_clauses()
                 .iter()
-                .find(|source| source.name() == clause.name())
-                .and_then(|source| source.package_subject_models())
+                .zip(graph.hyper_clause_facts())
+                .find(|(source, _)| source.name() == clause.name())
+                .and_then(|(_, facts)| facts.package_subject_models())
         });
         Self::for_hyper_alias_with_models(request, clause, alias, models)
     }
@@ -3338,17 +3339,17 @@ impl<'a> ModelSystem<'a> {
         let mut counts: Vec<ClockCount> = Vec::new();
         for timed in input.timed_models {
             for clock in timed.clocks() {
-                let [fsl_semantics::source::PlaceStep::Field(name), fsl_semantics::source::PlaceStep::Slot(shape)] =
+                let [filament_checked::model::timed::ClockPlaceStep::Field(name), filament_checked::model::timed::ClockPlaceStep::Slot(shape)] =
                     clock.path()
                 else {
                     continue;
                 };
                 // A set's elements differ in their data part, which a bare
                 // clock lacks (FR-120's `p` = 1).
-                let max = if shape.unique {
-                    Some(shape.max.unwrap_or(1).min(1))
+                let max = if shape.unique() {
+                    Some((*shape).max().unwrap_or(1).min(1))
                 } else {
-                    shape.max
+                    (*shape).max()
                 };
                 // FR-230 "Presence bit", FR-230-AC-41/42: a
                 // `Sequence<Option<Clock>>` holds one presence bit for each
@@ -3359,11 +3360,12 @@ impl<'a> ModelSystem<'a> {
                         ValueType::collection(filament_exact::CollectionType::new(
                             filament_exact::CollectionKind::Sequence,
                             ValueType::Boolean,
-                            filament_exact::CardinalityBound::new(shape.min.min(max), max).ok(),
+                            filament_exact::CardinalityBound::new((*shape).min().min(max), max)
+                                .ok(),
                         ))
                     }
                     Some(max) => filament_exact::IntegerInterval::new(
-                        filament_exact::Integer::from(shape.min.min(max)),
+                        filament_exact::Integer::from((*shape).min().min(max)),
                         filament_exact::Integer::from(max),
                     )
                     .map(ValueType::Int)
@@ -3374,7 +3376,7 @@ impl<'a> ModelSystem<'a> {
                 for (type_key, declared) in &fields {
                     let below = model
                         .type_identity(type_key)
-                        .is_some_and(|identity| types.conforms(identity, clock.owner()));
+                        .is_some_and(|identity| types.conforms(identity, clock.owner().clone()));
                     let held = declared.iter().any(|field| field.key == *clock.field())
                         || counts.iter().any(|(key, field, _, _)| {
                             key == type_key && field.key == *clock.field()
@@ -3390,7 +3392,7 @@ impl<'a> ModelSystem<'a> {
                             value_type: value_type.clone(),
                             optional: false,
                         },
-                        shape.min,
+                        (*shape).min(),
                         max,
                     ));
                 }
@@ -3408,7 +3410,7 @@ impl<'a> ModelSystem<'a> {
         let mut bits: Vec<(DeclarationKey, StateField)> = Vec::new();
         for timed in input.timed_models {
             for clock in timed.clocks() {
-                let (true, [fsl_semantics::source::PlaceStep::Field(name)]) =
+                let (true, [filament_checked::model::timed::ClockPlaceStep::Field(name)]) =
                     (clock.presence_bit(), clock.path())
                 else {
                     continue;
@@ -3416,7 +3418,7 @@ impl<'a> ModelSystem<'a> {
                 for (type_key, declared) in &fields {
                     let below = model
                         .type_identity(type_key)
-                        .is_some_and(|identity| types.conforms(identity, clock.owner()));
+                        .is_some_and(|identity| types.conforms(identity, clock.owner().clone()));
                     let held = declared.iter().any(|field| field.key == *clock.field())
                         || bits
                             .iter()
@@ -4839,7 +4841,7 @@ impl<'a> ModelSystem<'a> {
     /// The operations in `identity`'s effective view (FR-103, FR-081), by name.
     fn applications_of(
         types: &TypeEnvironment,
-        operations: &fsl_semantics::model::operation::OperationTable,
+        operations: &filament_checked::model::operation::OperationTable,
         model: &StateModel,
         identity: EffectiveId,
     ) -> Result<Vec<Application>, AdmissionFailure> {
@@ -4853,7 +4855,7 @@ impl<'a> ModelSystem<'a> {
         }
         let mut applications = Vec::new();
         for name in names {
-            let fsl_semantics::model::operation::OperationLookup::Declared {
+            let filament_checked::model::operation::OperationLookup::Declared {
                 declaring,
                 operation,
             } = operations.resolve(types, identity.clone(), &name)
@@ -4944,7 +4946,7 @@ impl<'a> ModelSystem<'a> {
         frames::finite_result_constants(operation_clauses, result_type).or_else(|| {
             let state_clauses = package.graph().state_clauses().iter().filter(|clause| {
                 clause.operation().is_some_and(|selected| {
-                    &selected.declaring == declaring && selected.declaration.name() == operation
+                    selected.declaring() == declaring && selected.declaration().name() == operation
                 })
             });
             frames::finite_state_result_constants(state_clauses, result_type)
@@ -4966,7 +4968,7 @@ impl<'a> ModelSystem<'a> {
         frames::result_contract_locus(operation_clauses).or_else(|| {
             let state_clauses = package.graph().state_clauses().iter().filter(|clause| {
                 clause.operation().is_some_and(|selected| {
-                    &selected.declaring == declaring && selected.declaration.name() == operation
+                    selected.declaring() == declaring && selected.declaration().name() == operation
                 })
             });
             frames::state_result_contract_locus(state_clauses)
@@ -5350,7 +5352,8 @@ impl<'a> ModelSystem<'a> {
             BTreeMap::new();
         for timed in self.input.timed_models {
             for clock in timed.clocks() {
-                let Some(fsl_semantics::source::PlaceStep::Field(name)) = clock.path().first()
+                let Some(filament_checked::model::timed::ClockPlaceStep::Field(name)) =
+                    clock.path().first()
                 else {
                     continue;
                 };
@@ -5358,7 +5361,7 @@ impl<'a> ModelSystem<'a> {
                     continue;
                 }
                 clock_fields
-                    .entry(clock.owner())
+                    .entry(clock.owner().clone())
                     .or_default()
                     .insert(name.clone(), clock.field());
             }
@@ -6580,12 +6583,12 @@ pub(super) fn clock_reference_domains(
             for timed in system.input.timed_models {
                 for (clock, template) in timed.clocks().iter().zip(timed.place_nodes()) {
                     if selectors.is_some_and(|maxima| maxima.contains_key(template))
-                        || clock.slots().any(|shape| shape.map)
+                        || clock.slots().any(|shape| shape.is_map())
                     {
                         continue;
                     }
                     for (at, step) in clock.path().iter().enumerate() {
-                        if !matches!(step, fsl_semantics::source::PlaceStep::Slot(shape) if shape.max.is_none())
+                        if !matches!(step, filament_checked::model::timed::ClockPlaceStep::Slot(shape) if (*shape).max().is_none())
                         {
                             continue;
                         }

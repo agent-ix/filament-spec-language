@@ -6,15 +6,17 @@
 
 mod recording;
 
+use filament_checked::model::protocol::{CheckedJoinPolicy, CheckedOutstanding};
 use std::collections::BTreeMap;
 
+use filament_checked::model::protocol::{EdgeKind, Port, ProtocolNodeId};
 use filament_eval::CallFailure;
 use filament_exact::{Meter, NodeKey};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
 use fsl_package::protocol_view::{
     self, ChannelOrdering, ControlBody, ControlOperation, Delivery, Overflow, ParallelJoinPolicy,
-    ProtocolExecutionView, ProtocolNodeId, ProtocolRoleModel, QueueCapacity,
+    ProtocolExecutionView, ProtocolRoleModel, QueueCapacity,
 };
 use ix_trace_rs::implements;
 
@@ -83,9 +85,9 @@ pub struct PackageControl {
 
 #[derive(Clone, Debug)]
 pub(super) struct PackageJoin {
-    pub(super) policy: fsl_semantics::source::CheckedJoinPolicy,
+    pub(super) policy: filament_checked::model::protocol::CheckedJoinPolicy,
     pub(super) joined: Vec<String>,
-    pub(super) outstanding: Option<fsl_semantics::source::CheckedOutstanding>,
+    pub(super) outstanding: Option<filament_checked::model::protocol::CheckedOutstanding>,
 }
 
 /// An admitted channel and its queue premises, before subject binding.
@@ -661,9 +663,7 @@ impl<'a> PackageProtocolProgram<'a> {
                 .map_err(|_| {
                     PackageProgramRefusal::MissingIdentity(form.protocol.clause().clone())
                 })?;
-            let edge_to = |kind: protocol_view::EdgeKind,
-                           from: &fsl_package::CheckedNodeId,
-                           port: protocol_view::Port| {
+            let edge_to = |kind: EdgeKind, from: &fsl_package::CheckedNodeId, port: Port| {
                 relation
                     .edges()
                     .iter()
@@ -671,7 +671,7 @@ impl<'a> PackageProtocolProgram<'a> {
                         edge.kind == kind
                             && &edge.from.node == from
                             && edge.from.port == port
-                            && edge.to.port == protocol_view::Port::Enter
+                            && edge.to.port == Port::Enter
                     })
                     .and_then(|edge| id_by_node.get(&edge.to.node).map(|id| (&edge.to.node, *id)))
                     .ok_or(PackageProgramRefusal::UnknownControl)
@@ -681,21 +681,11 @@ impl<'a> PackageProtocolProgram<'a> {
                 .iter()
                 .filter(|control| control.operation == ControlOperation::Await)
             {
-                let (event_node, event) = edge_to(
-                    protocol_view::EdgeKind::AwaitSuccess,
-                    &control.node.node_id,
-                    protocol_view::Port::Enter,
-                )?;
-                let (_, then) = edge_to(
-                    protocol_view::EdgeKind::AwaitSuccess,
-                    event_node,
-                    protocol_view::Port::Exit,
-                )?;
-                let (_, timeout) = edge_to(
-                    protocol_view::EdgeKind::AwaitTimeout,
-                    &control.node.node_id,
-                    protocol_view::Port::Enter,
-                )?;
+                let (event_node, event) =
+                    edge_to(EdgeKind::AwaitSuccess, &control.node.node_id, Port::Enter)?;
+                let (_, then) = edge_to(EdgeKind::AwaitSuccess, event_node, Port::Exit)?;
+                let (_, timeout) =
+                    edge_to(EdgeKind::AwaitTimeout, &control.node.node_id, Port::Enter)?;
                 awaits.insert(
                     control.id,
                     super::program::Await {
@@ -806,7 +796,6 @@ impl<'a> PackageProtocolProgram<'a> {
             };
             let join = match &control.body {
                 ControlBody::Parallel { join, .. } => {
-                    use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding};
                     let policy = match join.policy {
                         ParallelJoinPolicy::All => CheckedJoinPolicy::All,
                         ParallelJoinPolicy::Any => CheckedJoinPolicy::Any,

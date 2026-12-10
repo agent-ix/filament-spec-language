@@ -656,9 +656,10 @@ mod tests {
     #[test]
     fn slotless_records_name_the_node_they_are_about() {
         use crate::model::domain_package::{
-            ClauseRecord, OperationEffect, OperationMemberRecord, RelationshipDirection,
-            RelationshipEnd, RelationshipRecord,
+            ClauseRecord, OperationMemberRecord, RelationshipDirection, RelationshipEnd,
+            RelationshipRecord,
         };
+        use filament_checked::model::domain_package::OperationEffect;
         let multiplicity = Multiplicity {
             lower: 0,
             upper: None,

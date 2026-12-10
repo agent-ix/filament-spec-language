@@ -6,11 +6,11 @@
 //! the state holds a position by value only where a reading did not reduce to
 //! a letter ([`TapeEntry::Held`]).
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::{Activation, FormulaNode};
 use filament_exact::{Meter, ObjectReference, Value};
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::source::TemporalClauseNode;
 
 use super::letters::{AtomReading, CaptureReading, TemporalLetters, UndefinedCause};
 use super::observed::{ObservedLetters, ObservedPositions};
@@ -226,7 +226,7 @@ impl LetterTape {
 /// keeps the sample by value. Window aggregates are not read here.
 pub fn read_sample_letter(
     package: &CheckedPackage,
-    clause: &TemporalClauseNode,
+    clause: &CheckedTemporalClauseNode,
     sample: &Value,
     meter: &mut Meter,
 ) -> TapeEntry {
@@ -243,7 +243,7 @@ pub fn read_sample_letter(
 /// environment ([`TapeEntry::Object`]).
 pub fn read_object_letter(
     package: &CheckedPackage,
-    clause: &TemporalClauseNode,
+    clause: &CheckedTemporalClauseNode,
     environment: ObjectEnvironment,
     over: &ObjectReference,
     meter: &mut Meter,
@@ -267,14 +267,14 @@ pub fn read_object_letter(
 /// there does not reduce to one.
 fn read_letter(
     package: &CheckedPackage,
-    clause: &TemporalClauseNode,
+    clause: &CheckedTemporalClauseNode,
     positions: ObservedPositions<'_>,
     meter: &mut Meter,
 ) -> Option<TapeLetter> {
     let mut letters =
         ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len: 1 });
     let at = TemporalPosition::new(0);
-    let checked = clause.clause().evaluator_view();
+    let checked = clause.clause();
     let formula = checked.formula();
     let mut atoms = Vec::new();
     for (index, node) in formula.nodes().iter().enumerate() {

@@ -1154,7 +1154,7 @@ mod tests {
     }
 
     /// The other half of the resolution mechanism `real_model_check_edge_is_empty`
-    /// (TC-262) relies on: a direct `use crate::check::DispatchTable;` is
+    /// (TC-262) relies on: a direct `use filament_checked::model::dispatch::DispatchTable;` is
     /// recorded `direct: true`. Retagged from TC-176/FR-068-AC-9 (retired
     /// by FR-074) for the same reason as the test above.
     #[trace("TC-262", "FR-074-AC-3")]

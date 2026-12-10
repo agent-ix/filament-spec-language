@@ -1381,7 +1381,7 @@ pub(crate) fn node_bytes(
 pub(crate) fn clock_place_bytes(
     object: &filament_exact::ObjectReference,
     field: &DeclarationKey,
-    path: &[fsl_semantics::source::PlaceStep],
+    path: &[filament_checked::model::timed::ClockPlaceStep],
     slots: &[usize],
     identity: IdentityLimits,
     budget: &mut dyn ModelKeyBudget,
@@ -2091,17 +2091,12 @@ mod tests {
     fn clock_place_fixture() -> (
         filament_exact::ObjectReference,
         DeclarationKey,
-        Vec<fsl_semantics::source::PlaceStep>,
+        Vec<filament_checked::model::timed::ClockPlaceStep>,
         Vec<usize>,
     ) {
-        use fsl_semantics::source::PlaceStep;
-        let shape = fsl_semantics::check::CollectionShape {
-            ordered: true,
-            unique: false,
-            min: 0,
-            max: Some(10),
-            map: false,
-        };
+        use filament_checked::model::timed::ClockPlaceStep;
+        let shape =
+            filament_checked::construct::clock_collection_shape(true, false, 0, Some(10), false);
         (
             scheduled_fixture().0.receiver,
             DeclarationKey {
@@ -2109,11 +2104,11 @@ mod tests {
                 node: "Cell/timers".into(),
             },
             vec![
-                PlaceStep::Field("timers".into()),
-                PlaceStep::Slot(shape),
-                PlaceStep::Union("active".into()),
-                PlaceStep::Field("nested".into()),
-                PlaceStep::Slot(shape),
+                ClockPlaceStep::Field("timers".into()),
+                ClockPlaceStep::Slot(shape),
+                ClockPlaceStep::Union("active".into()),
+                ClockPlaceStep::Field("nested".into()),
+                ClockPlaceStep::Slot(shape),
             ],
             vec![2, 7],
         )

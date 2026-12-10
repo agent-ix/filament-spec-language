@@ -13,6 +13,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::node::NodeKind;
 use filament_exact::{Meter, NodeKey, ScalarLimits, ValueType};
 use filament_semantic_value::value_path::ObservationIdentity;
@@ -21,7 +23,6 @@ use fsl_eval::temporal::{
     evaluate_package_positions_decisive_for_use, DecisiveAtom, PackagePositions,
 };
 use fsl_eval::value::{CheckedPackageEvaluation, HoldsAtom, HoldsBinders};
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNode};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
@@ -370,7 +371,7 @@ fn evaluate_snapshots(
         ..
     } = trace
     {
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let timing = (
             prefix
                 .iter()
@@ -406,7 +407,7 @@ fn evaluate_snapshots(
             ),
         }
     } else {
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         match context.native_join_budget.as_ref() {
             Some(shared) => evaluate_package_positions_decisive_for_use(
                 input.evaluator,
@@ -661,7 +662,7 @@ fn run_model(
         Err(_) => return fault("model-clause-has-letters"),
     };
     let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let evaluated =
         match evaluate_model_trace(&system, &payload, &evaluator_clause, &letters, accounting) {
             Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,

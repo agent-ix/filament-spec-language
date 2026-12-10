@@ -35,11 +35,12 @@
 
 use std::cmp::Ordering;
 
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::AggregateKind;
+use filament_checked::model::temporal::AggregateWindow;
+use filament_checked::model::temporal::CheckedAggregate;
 use filament_exact::{Charge, ChargePoint, ComparisonOperator, Integer, Meter, Rational};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::source::{
-    AggregateComparison, AggregateKind as CheckedKind, AggregateWindow, CheckedAggregate,
-};
 
 use super::finite_window::Valuation;
 use super::letters::{AtomReading, LetterStop, UndefinedCause};
@@ -51,24 +52,6 @@ pub const MAX_WINDOW_VALUES_SETTING: &str = "monitor.max_window_values";
 
 /// The published default of `max_window_values`: 2^20 values.
 pub const DEFAULT_MAX_WINDOW_VALUES: u64 = 1 << 20;
-
-/// The aggregate an atom computes over its window (ADR-024 WA-1).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AggregateKind {
-    /// The number of gathered positions.
-    Count,
-    /// The sum of the gathered values.
-    Sum,
-    /// The least gathered value.
-    Min,
-    /// The greatest gathered value.
-    Max,
-    /// The share of gathered positions where the predicate holds.
-    Fraction,
-    /// The nearest-rank quantile: the `ceil(q * n)`-th smallest of the `n`
-    /// gathered values, for `0 < q < 1`.
-    Quantile(Rational),
-}
 
 /// A past window `past[a, b]` with `a <= b` (ADR-024 WA-2).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -598,33 +581,26 @@ impl AggregateAtom {
         checked: &CheckedAggregate,
         threshold: Rational,
     ) -> Result<Self, TermRefusal> {
-        let kind = match &checked.kind {
-            CheckedKind::Count => AggregateKind::Count,
-            CheckedKind::Sum => AggregateKind::Sum,
-            CheckedKind::Min => AggregateKind::Min,
-            CheckedKind::Max => AggregateKind::Max,
-            CheckedKind::Fraction => AggregateKind::Fraction,
-            CheckedKind::Quantile(level) => AggregateKind::Quantile(level.clone()),
-        };
-        let window = match &checked.window {
+        let kind = checked.kind().clone();
+        let window = match &checked.window() {
             AggregateWindow::Positions { lower, upper } => PastWindow::Positions {
                 a: *lower,
                 b: *upper,
             },
             AggregateWindow::Duration(window) => PastWindow::Duration {
-                a: window.lower.clone(),
-                b: window.upper.clone(),
+                a: window.lower().clone(),
+                b: window.upper().clone(),
             },
         };
-        let operator = match checked.comparison {
-            AggregateComparison::Less => ComparisonOperator::Less,
-            AggregateComparison::LessEqual => ComparisonOperator::LessOrEqual,
-            AggregateComparison::Equal => ComparisonOperator::Equal,
-            AggregateComparison::GreaterEqual => ComparisonOperator::GreaterOrEqual,
-            AggregateComparison::Greater => ComparisonOperator::Greater,
+        let operator = match checked.comparison() {
+            ClockOp::Less => ComparisonOperator::Less,
+            ClockOp::LessOrEqual => ComparisonOperator::LessOrEqual,
+            ClockOp::Equal => ComparisonOperator::Equal,
+            ClockOp::GreaterOrEqual => ComparisonOperator::GreaterOrEqual,
+            ClockOp::Greater => ComparisonOperator::Greater,
         };
         Ok(Self::new(
-            AggregateTerm::new(kind, window, checked.min_count)?,
+            AggregateTerm::new(kind, window, checked.min_count())?,
             operator,
             threshold,
         ))

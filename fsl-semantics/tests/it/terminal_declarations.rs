@@ -4,13 +4,12 @@
 //! whose one population ranges over `ConfigVersion`, so the predicate's
 //! `self` is a `ConfigVersion`.
 
+use filament_checked::model::terminal::TerminalDeclaration;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::Span;
-use fsl_semantics::check::{
-    AssemblyCause, AssemblyError, SemanticCheckRefusal, TerminalDeclaration,
-};
+use fsl_semantics::check::{AssemblyCause, AssemblyError, SemanticCheckRefusal};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;

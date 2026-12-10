@@ -4,13 +4,14 @@
 //! for the other, and the duplicate-registration conflict an evidence
 //! difference causes. Also the twelve-kind registration (FR-057).
 
+use filament_checked::model::capability::Capability;
 use fsl_foundation::BackendId;
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, CandidateOutcome, EvidenceKind,
     EvidenceKindsDefect, FairnessKindsMember, ItemEvidence, ManifestMembers, Mode, ProviderOrigin,
     RegistrationCause, RegistrationRefusal, Registry,
 };
-use fsl_semantics::check::Capability;
+use fsl_semantics::check::{capability_wire, ALL_CAPABILITIES};
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 
@@ -170,12 +171,12 @@ fn a_refused_evidence_set_leaves_the_earlier_registration_standing() {
 #[trace("FR-075-AC-12")]
 fn a_non_probabilistic_descriptor_needs_no_evidence_kinds() {
     let mut others = 0;
-    for &kind in Capability::ALL {
+    for &kind in ALL_CAPABILITIES {
         if kind == Capability::ProbabilisticSatisfaction {
             continue;
         }
         others += 1;
-        let admitted = admit("p", kind.to_wire(), None)
+        let admitted = admit("p", capability_wire(kind), None)
             .unwrap_or_else(|refusal| panic!("{kind:?} refused: {refusal}"));
         assert!(admitted.evidence_kinds().is_empty(), "{kind:?}");
     }
@@ -335,16 +336,16 @@ fn an_evidence_difference_is_a_duplicate_backend_conflict() {
 #[trace("TC-155", "FR-057-AC-8")]
 fn every_one_of_the_twelve_kinds_registers_and_routes() {
     let mut registry = Registry::new();
-    for (index, &kind) in Capability::ALL.iter().enumerate() {
+    for (index, &kind) in ALL_CAPABILITIES.iter().enumerate() {
         let evidence: Option<&[&str]> =
             (kind == Capability::ProbabilisticSatisfaction).then_some(&["statistical"][..]);
         let id = format!("backend-{index}");
         registry
-            .register(admit(&id, kind.to_wire(), evidence).expect("admitted"))
+            .register(admit(&id, capability_wire(kind), evidence).expect("admitted"))
             .unwrap();
     }
-    assert_eq!(Capability::ALL.len(), 12);
-    for (index, &kind) in Capability::ALL.iter().enumerate() {
+    assert_eq!(ALL_CAPABILITIES.len(), 12);
+    for (index, &kind) in ALL_CAPABILITIES.iter().enumerate() {
         let got = ids(registry.candidates_for_evidence(
             kind,
             &ItemEvidence::Kind(EvidenceKind::Statistical),

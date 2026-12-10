@@ -20,15 +20,16 @@ use crate::check::node_key::{
 };
 use crate::check::refusal::SemanticCheckRefusal;
 use crate::check::state_graph_claim::{
-    state_graph_location, CheckedStateGraphClaim, CheckedStatePredicate, Site, StateGraphForm,
+    node_predicates, state_graph_location, Site, StateGraphClaimDraft,
 };
+use filament_checked::model::state_graph::{CheckedStatePredicate, StateGraphFormView};
 
 /// One checked state-graph claim, as lowering reads it.
 pub(crate) struct StateGraphClaimInput<'a> {
     /// The claim's index among the unit's state-graph claims.
     pub(crate) index: usize,
     /// The checked claim.
-    pub(crate) claim: &'a CheckedStateGraphClaim,
+    pub(crate) claim: &'a StateGraphClaimDraft,
 }
 
 /// A lowered state-graph claim's keys.
@@ -58,8 +59,8 @@ impl Lowering<'_> {
             Some(over) => {
                 let over_at = at(Site::Over);
                 let semantic_type =
-                    self.binder_type(&ValueType::Reference(over.object.clone()), None, &over_at)?;
-                let parameter = self.parameter(&over.name, 0, semantic_type.clone(), &over_at)?;
+                    self.binder_type(&ValueType::Reference(over.object().clone()), None, &over_at)?;
+                let parameter = self.parameter(over.name(), 0, semantic_type.clone(), &over_at)?;
                 self.record(semantic_type.clone(), OccurrenceRole::Type, over_at);
                 scope.push(Binder {
                     slot: 0,
@@ -70,20 +71,34 @@ impl Lowering<'_> {
             }
         };
 
-        let (from, target) = claim.node_predicates();
+        let (from, target) = node_predicates(claim.form());
         let from = from
             .map(|predicate| {
-                self.state_predicate(predicate, Site::From, input.index, boolean.clone(), &scope)
+                self.state_predicate(
+                    predicate,
+                    claim.from_slot_names(),
+                    Site::From,
+                    input.index,
+                    boolean.clone(),
+                    &scope,
+                )
             })
             .transpose()?;
         let target =
-            self.state_predicate(target, Site::Target, input.index, boolean.clone(), &scope)?;
+            self.state_predicate(
+                target,
+                claim.target_slot_names(),
+                Site::Target,
+                input.index,
+                boolean.clone(),
+                &scope,
+            )?;
 
         let kind = self.text_literal(
-            match claim.form() {
-                StateGraphForm::Possible { .. } => "possible",
-                StateGraphForm::AlwaysPossible { .. } => "always-possible",
-                StateGraphForm::UniquePath { .. } => "unique-path",
+            match claim.form().view() {
+                StateGraphFormView::Possible { .. } => "possible",
+                StateGraphFormView::AlwaysPossible { .. } => "always-possible",
+                StateGraphFormView::UniquePath { .. } => "unique-path",
             },
             &claim_at,
         )?;
@@ -116,6 +131,7 @@ impl Lowering<'_> {
     fn state_predicate(
         &mut self,
         predicate: &CheckedStatePredicate,
+        slot_names: &[String],
         site: Site,
         index: usize,
         boolean: NodeKey,
@@ -124,7 +140,7 @@ impl Lowering<'_> {
         let at = state_graph_location(index, site);
         match predicate.written() {
             Some(written) => {
-                let mut binders = Binders::new(written.slot_names(), scope);
+                let mut binders = Binders::new(slot_names, scope);
                 self.expression(written.body(), &mut binders)
             }
             None => {

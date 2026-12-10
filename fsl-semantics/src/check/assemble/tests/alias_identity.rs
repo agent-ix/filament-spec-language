@@ -11,7 +11,8 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use ix_trace_rs::trace;
 
 use super::assemble_model_units_with;
-use crate::check::{FslCheckedGraph, TerminalDeclaration};
+use crate::check::SourceCheckedGraph;
+use filament_checked::model::terminal::TerminalDeclaration;
 
 const ORIGINAL: &str = "example/config-version";
 const ALTERNATE: &str = "example/alternate-config-version";
@@ -26,7 +27,7 @@ const PROFILES: &str = "profile s = \"filament.model.complete/v1\";\n\
 
 /// Units `a` and `b`, binding `N` to `packages[0]` and `packages[1]`, with
 /// the declarations `a` and `b`, checked as one package.
-fn checked(packages: [&str; 2], a: &str, b: &str) -> FslCheckedGraph {
+fn checked(packages: [&str; 2], a: &str, b: &str) -> SourceCheckedGraph {
     let a = format!("model N = {:?};\n{a}", packages[0]);
     let b = format!("model N = {:?};\n{b}", packages[1]);
     assemble_model_units_with(PROFILES, &[("a", &a), ("b", &b)])
@@ -67,7 +68,7 @@ fn an_operation_through_a_shared_alias_is_its_own_units_packages_operation() {
         for (unit, package) in ["a", "b"].into_iter().zip(packages) {
             let workload = model.workload(&format!("W{unit}")).expect("the workload");
             let weighted: Vec<&str> = workload
-                .weights()
+                .operations()
                 .iter()
                 .map(|(operation, _)| operation.key().package.as_str())
                 .collect();
@@ -94,16 +95,16 @@ fn a_claims_normal_form_names_its_own_packages_operations_only() {
             .into_iter()
             .zip([packages, [packages[1], packages[0]]])
         {
-            let claim = graph
+            let position = graph
                 .probabilistic_model()
-                .claim(&format!("C{unit}"))
+                .claims()
+                .iter()
+                .position(|claim| claim.name() == format!("C{unit}"))
                 .expect("the claim");
-            assert_eq!(claim.subject.package.identity, own);
-            let bytes = claim
-                .normal_form
-                .as_ref()
-                .expect("a source claim")
-                .as_bytes();
+            let claim = &graph.probabilistic_model().claims()[position];
+            let facts = &graph.probabilistic_facts().claims()[position];
+            assert_eq!(claim.subject().package.identity, own);
+            let bytes = facts.normal_form().expect("a source claim").as_bytes();
             assert!(contains(bytes, &format!("{own}/")), "{packages:?}: C{unit}");
             assert!(
                 !contains(bytes, other),
@@ -174,7 +175,7 @@ fn each_package_under_a_shared_alias_has_its_own_terminal_record() {
     let declared = |name: &str| {
         format!("terminal {name} using s on N when {{ self.versionNumber = 1000 }};\n")
     };
-    let records = |graph: &FslCheckedGraph| {
+    let records = |graph: &SourceCheckedGraph| {
         let mut records: Vec<(String, bool)> = graph
             .terminals()
             .iter()
@@ -275,8 +276,12 @@ fn two_units_binding_one_package_still_share_one_model() {
             .collect();
         assert_eq!(rewarded, [package, package]);
         for unit in ["a", "b"] {
-            let claim = model.claim(&format!("C{unit}")).expect("the claim");
-            assert_eq!(claim.subject.package.identity, package);
+            let claim = model
+                .claims()
+                .iter()
+                .find(|claim| claim.name() == format!("C{unit}"))
+                .expect("the claim");
+            assert_eq!(claim.subject().package.identity, package);
         }
     }
 }
@@ -305,21 +310,22 @@ fn a_plan_synthesis_through_a_shared_alias_reads_its_own_units_package() {
                 .and_then(|synthesis| synthesis.plan())
                 .expect("the plan synthesis");
             let shape = plan.shape();
-            assert!(!shape.populations.is_empty(), "{packages:?}: {name}");
-            for population in &shape.populations {
+            assert!(!shape.populations().is_empty(), "{packages:?}: {name}");
+            for population in shape.populations() {
                 assert_eq!(
-                    population.key.package, package,
+                    population.key().package,
+                    package,
                     "{packages:?}: {name} population {}",
-                    population.field
+                    population.field()
                 );
             }
-            assert!(!shape.operations.is_empty(), "{packages:?}: {name}");
+            assert!(!shape.operations().is_empty(), "{packages:?}: {name}");
             let declaring: Vec<String> = shape
-                .operations
+                .operations()
                 .iter()
-                .map(|operation| format!("{:?}", operation.declaring))
+                .map(|operation| format!("{:?}", operation.declaring()))
                 .collect();
-            let all = shape.operations.len();
+            let all = shape.operations().len();
             assert_eq!(
                 declaring
                     .iter()
@@ -387,30 +393,32 @@ fn refinement_rows_keep_the_declaring_units_model_package_identities() {
         .unwrap_or_else(|refusals| panic!("both refinement units check: {refusals:?}"));
 
     for (name, package) in [("RefA", ORIGINAL), ("RefB", ALTERNATE)] {
-        let refinement = graph
+        let position = graph
             .refinements()
             .iter()
-            .find(|refinement| refinement.name() == name)
+            .position(|refinement| refinement.name() == name)
             .expect("the unit's checked refinement");
+        let refinement = &graph.refinements()[position];
+        let facts = &graph.refinement_facts()[position];
         assert_eq!(
-            refinement.abstract_model_selection().identity,
+            facts.abstract_model_selection().identity,
             package,
             "{name}: abstract model selection"
         );
         assert_eq!(
-            refinement.concrete_model_selection().identity,
+            facts.concrete_model_selection().identity,
             package,
             "{name}: concrete model selection"
         );
         let [population] = refinement.populations() else {
             panic!("{name}: one population row: {:?}", refinement.populations());
         };
-        assert_eq!(population.abstract_population.package, package, "{name}");
-        assert_eq!(population.concrete_population.package, package, "{name}");
+        assert_eq!(population.abstract_population().package, package, "{name}");
+        assert_eq!(population.concrete_population().package, package, "{name}");
         let [object] = refinement.objects() else {
             panic!("{name}: one object row: {:?}", refinement.objects());
         };
-        assert_eq!(object.abstract_type.package, package, "{name}");
-        assert_eq!(object.concrete_type.package, package, "{name}");
+        assert_eq!(object.abstract_type().package, package, "{name}");
+        assert_eq!(object.concrete_type().package, package, "{name}");
     }
 }

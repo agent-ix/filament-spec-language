@@ -2430,8 +2430,7 @@ mod tests {
                 .graph()
                 .protocol_node_keys("Frames")
                 .expect("original checked keys")
-                .clause
-                .as_ref()
+                .clause()
                 .expect("actual original clause");
             result = Some(Arc::new([node.clone()].into_iter().collect()));
         });

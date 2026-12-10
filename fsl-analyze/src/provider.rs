@@ -19,8 +19,10 @@ pub use fsl_replay::{
     HybridAnswer, HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal,
     UnsupportedConstruct,
 };
+use fsl_semantics::check::capability_wire;
 use std::collections::BTreeMap;
 
+use filament_checked::model::capability::Capability;
 use filament_exact::NodeKey;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
@@ -35,7 +37,6 @@ use fsl_replay::{Certification, InconclusiveCause, Value};
 use fsl_route::request::{ExtentClassification, ItemKind, RequirementItem};
 use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderOrigin, Registry};
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::Capability;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
@@ -1656,7 +1657,7 @@ fn request_item_wire(
         .map_err(|_| serde_json::Error::custom("a request index outside the FR-331 count range"))?;
     let mut wire = serde_json::json!({
         "request_index": index,
-        "kind": item.kind().to_wire(),
+        "kind": capability_wire(item.kind()),
         "claim": {
             "node": node_wire(graph, item.node())?,
             "occurrence": {"role": origin.role().as_str(), "ordinal": origin.ordinal()},
@@ -2411,7 +2412,7 @@ pub(crate) fn package_composition_provider_item<'a>(
 
 /// What [`package_composition_provider_item`] builds an item from.
 pub(crate) struct PackageCompositionProviderInput<'a> {
-    pub(crate) family: Option<fsl_semantics::check::DeclarationFamily>,
+    pub(crate) family: Option<filament_checked::model::capability::DeclarationFamily>,
     pub(crate) packages: &'a ModelPackageInput,
     pub(crate) routed: Option<RequirementItem>,
     pub(crate) emit: EmitLimits,
@@ -2421,7 +2422,7 @@ pub(crate) struct PackageCompositionProviderInput<'a> {
 
 /// What [`package_provider_item`] builds an item from.
 pub(crate) struct PackageProviderInput<'a> {
-    pub(crate) family: Option<fsl_semantics::check::DeclarationFamily>,
+    pub(crate) family: Option<filament_checked::model::capability::DeclarationFamily>,
     pub(crate) packages: &'a ModelPackageInput,
     pub(crate) routed: Option<RequirementItem>,
     pub(crate) emit: EmitLimits,

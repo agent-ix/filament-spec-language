@@ -267,8 +267,8 @@ impl Context<'_, '_, '_> {
             return Ok(vec![(probability.clone(), point.clone())]);
         }
         let workload = matches!(
-            self.claim.scheduler,
-            fsl_semantics::check::ProbScheduler::Workload(_)
+            self.claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         );
         if !workload && tied.len() > 1 {
             return Ok(vec![(
@@ -400,8 +400,8 @@ impl Context<'_, '_, '_> {
             .iter()
             .any(|action| discrete_delay(self.system, &action.identity.operation).is_some());
         let workload = matches!(
-            self.claim.scheduler,
-            fsl_semantics::check::ProbScheduler::Workload(_)
+            self.claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         );
         if !has_given && !workload {
             return Ok(false);
@@ -1449,9 +1449,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Labels")
+            .find(|claim| claim.name() == "Labels")
             .expect("the checked quantile");
-        let timed = TimedSystem::new(&system, &claim.subject.alias).expect("timed model");
+        let timed = TimedSystem::new(&system, &claim.subject().alias).expect("timed model");
         let cancel = Cancel::new();
         let limits = ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
@@ -1548,9 +1548,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Rows")
+            .find(|claim| claim.name() == "Rows")
             .expect("the checked quantile");
-        let timed = TimedSystem::new(&system, &claim.subject.alias).expect("the timed hand model");
+        let timed = TimedSystem::new(&system, &claim.subject().alias).expect("the timed hand model");
         let cancel = Cancel::new();
         let limits = ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),

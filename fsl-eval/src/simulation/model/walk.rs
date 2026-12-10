@@ -752,7 +752,7 @@ impl<'s, 'a> Walk<'s, 'a> {
     pub(super) fn operation_clause_diagnostic<O: std::borrow::Borrow<Observation>>(
         &self,
         package: &fsl_package::CheckedPackage,
-        clause: &fsl_semantics::source::CheckedOperationClause,
+        clause: &filament_checked::model::operation_clause::CheckedOperationClause,
         observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
     ) -> Result<
         fsl_foundation::diagnostic::DiagnosticEvaluation<
@@ -762,11 +762,10 @@ impl<'s, 'a> Walk<'s, 'a> {
     > {
         let points = self.diagnostic_points.ok_or_else(|| stop(BROKEN))?;
         points.clear_invocation();
-        use fsl_semantics::source::StatePredicate;
         let frame = super::diagnostic_frames::operation_frame(
             self,
             observations,
-            clause.binds_result(),
+            clause.has_result(),
             clause.slots(),
         )?;
         let construct = self
@@ -808,7 +807,7 @@ impl<'s, 'a> Walk<'s, 'a> {
     pub(super) fn state_clause_diagnostic<O: std::borrow::Borrow<Observation>>(
         &self,
         package: &fsl_package::CheckedPackage,
-        clause: &fsl_semantics::source::CheckedStateClause,
+        clause: &filament_checked::model::state_clause::CheckedStateClause,
         observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
     ) -> Result<
         Result<
@@ -886,7 +885,7 @@ impl<'s, 'a> Walk<'s, 'a> {
     > {
         let points = self.diagnostic_points.ok_or_else(|| stop(BROKEN))?;
         points.clear_invocation();
-        use fsl_semantics::model::clause_observation::Observation as Instant;
+        use filament_checked::model::observation::Observation as Instant;
         let (world, declarations, _) = self
             .diagnostic_package_clauses
             .ok_or_else(|| stop(BROKEN))?;
@@ -1667,8 +1666,10 @@ impl<'s, 'a> Walk<'s, 'a> {
 pub(super) struct Selected<'c> {
     pub(super) preconditions: Vec<&'c ClauseInfo>,
     pub(super) postconditions: Vec<&'c ClauseInfo>,
-    pub(super) operation_preconditions: Vec<&'c fsl_semantics::source::CheckedOperationClause>,
-    pub(super) operation_postconditions: Vec<&'c fsl_semantics::source::CheckedOperationClause>,
+    pub(super) operation_preconditions:
+        Vec<&'c filament_checked::model::operation_clause::CheckedOperationClause>,
+    pub(super) operation_postconditions:
+        Vec<&'c filament_checked::model::operation_clause::CheckedOperationClause>,
 }
 
 /// A contract finding with the keys its position among its siblings follows:

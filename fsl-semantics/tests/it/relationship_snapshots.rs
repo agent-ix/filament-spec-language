@@ -14,20 +14,20 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::OperationEffect;
+use filament_checked::model::operation::OperationDeclaration;
 use filament_exact::ObjectReference;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::relationship_extent::Resolution;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::domain_package::OperationEffect;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{
     admit_observations, AdmissionFailure, AdmissionRecord, AdmittedObservations, AnchorKind,
     ClauseFacts, ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits,
     ObservationRole, Provisions, SelectedAnchor, SelectedObject,
 };
-use fsl_semantics::model::operation::OperationDeclaration;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -476,12 +476,12 @@ impl Admission {
         let invocations = BTreeMap::new();
         let clause = self.graph.state_clause("SysOk").expect("SysOk is checked");
         let facts = ClauseFacts {
-            identity: clause.identity(),
+            identity: clause.identity().clone(),
             kind: clause.kind(),
-            context: clause.context(),
+            context: clause.context().clone(),
             operation: None,
             operations: Default::default(),
-            named_populations: clause.named_reads(),
+            named_populations: fsl_semantics::source::state_clause_named_reads(clause),
         };
         let admitted = admit_observations(
             self.graph.model_selections(),
@@ -1259,17 +1259,22 @@ impl Admission {
             .expect("the clause is checked");
         let operation = checked_clause.operation().expect("an operation clause");
         let facts = ClauseFacts {
-            identity: checked_clause.identity(),
+            identity: checked_clause.identity().clone(),
             kind: checked_clause.kind(),
-            context: checked_clause.context(),
+            context: checked_clause.context().clone(),
             operation: Some(fsl_semantics::model::observation::OperationFacts {
-                declaring: operation.declaring.clone(),
+                declaring: operation.declaring().clone(),
                 // The test supplies the frame the operation is checked
                 // with, to vary it without a package per row.
-                declaration: OperationDeclaration::new("rehome", Vec::new(), None, effect.clone()),
+                declaration: filament_checked::construct::operation_declaration(
+                    "rehome",
+                    Vec::new(),
+                    None,
+                    effect.clone(),
+                ),
             }),
             operations: Default::default(),
-            named_populations: checked_clause.named_reads(),
+            named_populations: fsl_semantics::source::state_clause_named_reads(checked_clause),
         };
         admit_observations(
             self.graph.model_selections(),
@@ -1295,7 +1300,7 @@ impl Admission {
     fn check_frame(
         &self,
         documents: &Documents,
-        effect: &fsl_semantics::model::domain_package::OperationEffect,
+        effect: &filament_checked::model::domain_package::OperationEffect,
     ) -> Result<fsl_semantics::model::observation::FrameVerdict, AdmissionFailure> {
         self.run_frame(documents, Some(effect))
     }
@@ -1313,7 +1318,7 @@ impl Admission {
     fn run_frame(
         &self,
         documents: &Documents,
-        supplied: Option<&fsl_semantics::model::domain_package::OperationEffect>,
+        supplied: Option<&filament_checked::model::domain_package::OperationEffect>,
     ) -> Result<fsl_semantics::model::observation::FrameVerdict, AdmissionFailure> {
         use fsl_semantics::model::observation::{
             admit_frame_invocation, FrameFacts, OperationFacts,
@@ -1331,8 +1336,8 @@ impl Admission {
             context,
             frame: frame.frame(),
             operation: OperationFacts {
-                declaring: frame.operation().declaring.clone(),
-                declaration: frame.operation().declaration.clone(),
+                declaring: frame.operation().declaring().clone(),
+                declaration: frame.operation().declaration().clone(),
             },
         };
         let admitted = admit_frame_invocation(
@@ -1348,7 +1353,7 @@ impl Admission {
             &documents.invocation,
             ObservationLimits::default(),
         )?;
-        let effect = supplied.unwrap_or_else(|| frame.operation().declaration.effect());
+        let effect = supplied.unwrap_or_else(|| frame.operation().declaration().effect());
         Ok(admitted
             .check_frame(effect)
             .expect("check 11 does not fault"))
@@ -1382,8 +1387,8 @@ fn effect(
     modifies: &[DeclarationKey],
     creates: &[&str],
     deletes: &[&str],
-) -> fsl_semantics::model::domain_package::OperationEffect {
-    fsl_semantics::model::domain_package::OperationEffect {
+) -> filament_checked::model::domain_package::OperationEffect {
+    filament_checked::model::domain_package::OperationEffect {
         modifies: modifies.to_vec(),
         creates: creates.iter().map(|name| key(name)).collect(),
         deletes: deletes.iter().map(|name| key(name)).collect(),
@@ -1788,7 +1793,7 @@ fn a_frame_a_package_declares_with_modifies_of_a_relationship_grants_its_links()
         .operation_frame(&selection)
         .expect("a frame");
     assert_eq!(
-        frame.operation().declaration.effect().modifies,
+        frame.operation().declaration().effect().modifies,
         vec![housing_key()]
     );
     // The frame node carries one relationship entry and no field entry.

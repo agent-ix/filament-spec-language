@@ -102,10 +102,10 @@ fn a_positive_delay_loop_that_never_takes_an_enabled_abstract_class_refutes() {
         loop_steps,
         [(true, Some(Rational::from_integer(Integer::one())))]
     );
-    let [refinement] = world.package.graph().refinements() else {
-        panic!("one refinement");
+    let [facts] = world.package.graph().refinement_facts() else {
+        panic!("one refinement's facts");
     };
-    let constraint = refinement
+    let constraint = facts
         .abstract_operation_fairness()
         .next()
         .expect("the ensure row")
@@ -779,10 +779,10 @@ fn world_constraint(
     world: &Refining,
     name: &str,
 ) -> filament_semantic_value::fairness::FairnessConstraint {
-    let [refinement] = world.package.graph().refinements() else {
-        panic!("one refinement");
+    let [facts] = world.package.graph().refinement_facts() else {
+        panic!("one refinement's facts");
     };
-    refinement
+    facts
         .abstract_operation_fairness()
         .find(|constraint| constraint.operation().name() == name)
         .cloned()

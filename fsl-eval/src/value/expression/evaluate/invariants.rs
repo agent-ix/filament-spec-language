@@ -3,10 +3,10 @@
 
 use super::*;
 use filament_checked::node::{CheckedLiteral, RecordSlot};
+use filament_checked::CheckedBody;
 use filament_exact::{IntegerInterval, ValueArc};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::location::ExpressionOwner as Origin;
-use fsl_semantics::source::CheckedBody;
 use ix_trace_rs::trace;
 
 #[path = "../../../../../tests/support/admitted_charge.rs"]
@@ -89,16 +89,14 @@ type SourceCheckedBody = CheckedBody;
 
 fn evaluator_body(
     operands: Vec<ValueType>,
-    kind: impl FnOnce(&[fsl_semantics::check::NodeId]) -> NodeKind<fsl_semantics::check::NodeId>,
+    kind: impl FnOnce(&[filament_checked::node::NodeId]) -> NodeKind<filament_checked::node::NodeId>,
     result: ValueType,
 ) -> filament_checked::CheckedBody {
-    SourceCheckedBody::fixture(operands, kind, result)
-        .evaluator_view()
-        .clone()
+    SourceCheckedBody::fixture(operands, kind, result).clone()
 }
 
 fn body(
-    kind: impl FnOnce(&[fsl_semantics::check::NodeId]) -> NodeKind<fsl_semantics::check::NodeId>,
+    kind: impl FnOnce(&[filament_checked::node::NodeId]) -> NodeKind<filament_checked::node::NodeId>,
 ) -> filament_checked::CheckedBody {
     evaluator_body(
         vec![ValueType::Boolean, ValueType::Boolean],
@@ -289,20 +287,19 @@ fn finish_tasks(machine: &mut CheckedMachine<'_, '_>) -> Result<(), Halt> {
 }
 
 fn checked_dispatch_package() -> fsl_package::CheckedPackage {
-    checked_dispatch_package_with_candidate(fsl_semantics::check::DispatchCandidate {
-        body: 0,
-        precondition: Some(1),
-        precondition_clauses: vec![1],
-    })
+    checked_dispatch_package_with_candidate(filament_checked::construct::dispatch_candidate(
+        0,
+        Some(1),
+        vec![1],
+    ))
 }
 
 fn checked_dispatch_package_with_candidate(
-    candidate: fsl_semantics::check::DispatchCandidate,
+    candidate: filament_checked::model::dispatch::DispatchCandidate,
 ) -> fsl_package::CheckedPackage {
+    use filament_checked::model::dispatch::DispatchOperation;
     use fsl_forms::{BuiltinType, Expression, FunctionDeclaration, TypeForm};
-    use fsl_semantics::check::{
-        DispatchOperation, DispatchTable as SourceDispatchTable, PackageDeclarations,
-    };
+    use fsl_semantics::check::PackageDeclarations;
     let span = fsl_foundation::Span { start: 0, end: 0 };
     let owner = reference().object_type().clone();
     let (types, model) = admitted_owner_fixture(vec![]);
@@ -348,7 +345,7 @@ fn checked_dispatch_package_with_candidate(
             selected_operation: "step".to_owned(),
             table: 0,
         }];
-        declarations.dispatch_tables = vec![SourceDispatchTable::new(
+        declarations.dispatch_tables = vec![filament_checked::construct::dispatch_table(
             vec![(owner.clone(), candidate)],
             1,
         )];
@@ -366,16 +363,16 @@ fn checked_dispatch_package_with_candidate(
 }
 
 fn evaluator_dispatch_table_with_candidate(
-    candidate: fsl_semantics::check::DispatchCandidate,
+    candidate: filament_checked::model::dispatch::DispatchCandidate,
 ) -> Vec<filament_checked::model::dispatch::DispatchTable> {
     let receiver = reference().object_type().clone();
     vec![filament_checked::construct::dispatch_table(
         vec![(
             receiver,
             filament_checked::construct::dispatch_candidate(
-                candidate.body,
-                candidate.precondition,
-                candidate.precondition_clauses,
+                candidate.body(),
+                candidate.precondition(),
+                candidate.precondition_clauses().to_vec(),
             ),
         )],
         1,
@@ -403,7 +400,6 @@ fn set_frames(machine: &mut CheckedMachine<'_, '_>, frames: Vec<Vec<Option<Value
 #[test]
 #[trace("TC-917", "FR-090-AC-15", "FR-090-AC-16")]
 fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
-    use fsl_semantics::check::DispatchCandidate;
     let node = body(|ids| NodeKind::Dispatch {
         receiver: ids[0],
         operation: 0,
@@ -462,11 +458,9 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
     ] {
         let package = checked_dispatch_package();
         let graph = package.graph();
-        let dispatch_tables = evaluator_dispatch_table_with_candidate(DispatchCandidate {
-            body: selected,
-            precondition,
-            precondition_clauses: vec![],
-        });
+        let dispatch_tables = evaluator_dispatch_table_with_candidate(
+            filament_checked::construct::dispatch_candidate(selected, precondition, vec![]),
+        );
         probe_package_with_dispatch_tables!(
             "evaluation-callable-unresolved",
             m,
@@ -519,7 +513,6 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
 #[test]
 #[trace("TC-917", "FR-090-AC-16")]
 fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
-    use fsl_semantics::check::DispatchCandidate;
     let objects = ObjectEnvironment::default();
     let receiver = reference();
     let node = evaluator_body(
@@ -533,11 +526,13 @@ fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
         ValueType::Boolean,
     );
     for guarded in [true, false] {
-        let package = checked_dispatch_package_with_candidate(DispatchCandidate {
-            body: 0,
-            precondition: guarded.then_some(1),
-            precondition_clauses: guarded.then_some(1).into_iter().collect(),
-        });
+        let package = checked_dispatch_package_with_candidate(
+            filament_checked::construct::dispatch_candidate(
+                0,
+                guarded.then_some(1),
+                guarded.then_some(1).into_iter().collect(),
+            ),
+        );
         let graph = package.graph();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let mut machine = Machine::new(
@@ -724,7 +719,7 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
         fsl_package::EmitLimits::fixture(),
     )
     .unwrap();
-    let callee = library.graph().callable("Body").unwrap().identity.clone();
+    let callee = library.graph().callable("Body").unwrap().identity().clone();
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
@@ -930,7 +925,7 @@ fn query_stop_provenance_rejects_a_missing_selected_position_at_the_real_quantif
             .unwrap(),
     );
     let graph = package.graph();
-    let node = graph.function_state(0).unwrap().body;
+    let node = graph.function_state(0).unwrap().body();
     let objects = ObjectEnvironment::default();
     for missing_position in [true, false] {
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
@@ -942,7 +937,7 @@ fn query_stop_provenance_rejects_a_missing_selected_position_at_the_real_quantif
             graph.evaluator_dispatch_tables(),
         );
         claim_level(&mut machine);
-        let mut i = iteration(node.evaluator_node());
+        let mut i = iteration(node);
         i.state.next = 1;
         let provenance = Provenance::member(
             ObservationIdentity {
@@ -2081,7 +2076,7 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
         .unwrap_or_else(|_| panic!("typed branch fixture"));
     machine.push_value(Value::Boolean(false), false);
     machine
-        .step(Task::Branch(branch.root().evaluator_node()))
+        .step(Task::Branch(branch.term().body().root()))
         .unwrap_or_else(|_| panic!("checked branch"));
     finish_tasks(&mut machine).unwrap_or_else(|_| panic!("branch result"));
     assert!(matches!(
@@ -2924,7 +2919,6 @@ fn a_seq_integer_after_the_first_keeps_its_bounds_owner_not_the_merged_results()
 #[test]
 #[trace("FR-520-AC-11", "TC-1315")]
 fn a_dispatched_call_binds_the_receivers_owner_to_its_callee_frames() {
-    use fsl_semantics::check::DispatchCandidate;
     let objects = ObjectEnvironment::default();
     let receiver = reference();
     let node = evaluator_body(
@@ -2938,11 +2932,13 @@ fn a_dispatched_call_binds_the_receivers_owner_to_its_callee_frames() {
         ValueType::Boolean,
     );
     for guarded in [true, false] {
-        let package = checked_dispatch_package_with_candidate(DispatchCandidate {
-            body: 0,
-            precondition: guarded.then_some(1),
-            precondition_clauses: guarded.then_some(1).into_iter().collect(),
-        });
+        let package = checked_dispatch_package_with_candidate(
+            filament_checked::construct::dispatch_candidate(
+                0,
+                guarded.then_some(1),
+                guarded.then_some(1).into_iter().collect(),
+            ),
+        );
         let graph = package.graph();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let mut machine = Machine::new(

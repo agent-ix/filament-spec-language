@@ -5,12 +5,13 @@
 //! tests (`it/state_model_family.rs`) re-exports it.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{EffectiveId, FieldValue, ObjectId, ObjectReference, Value, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_semantics::check::{
-    checked_dispatch_operation, DispatchRoot, DispatchTable, OperationClauses, PackageDeclarations,
+    checked_dispatch_operation, DispatchRoot, OperationClauses, PackageDeclarations,
 };
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use fsl_semantics::model::dispatch::GeneralizationClosure;
@@ -214,16 +215,20 @@ pub(crate) fn declarations_over(
         .dispatch_tables
         .into_iter()
         .map(|table| {
-            let mut candidate = table
-                .linked_for(&a)
-                .expect("one concrete model type")
-                .clone();
-            candidate.body += offset;
-            candidate.precondition = candidate.precondition.map(|index| index + offset);
-            for index in &mut candidate.precondition_clauses {
-                *index += offset;
-            }
-            DispatchTable::new(vec![(a.clone(), candidate)], table.candidate_count())
+            let original = table.linked_for(&a).expect("one concrete model type");
+            let candidate = filament_checked::construct::dispatch_candidate(
+                original.body() + offset,
+                original.precondition().map(|index| index + offset),
+                original
+                    .precondition_clauses()
+                    .iter()
+                    .map(|index| index + offset)
+                    .collect(),
+            );
+            filament_checked::construct::dispatch_table(
+                vec![(a.clone(), candidate)],
+                table.candidate_count(),
+            )
         })
         .collect();
     (declarations, view, source)

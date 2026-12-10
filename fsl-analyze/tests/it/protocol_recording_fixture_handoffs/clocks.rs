@@ -23,8 +23,8 @@ fn genuine_source_and_package_exact_clock_readings_preserve_window_witness_and_c
                 .graph()
                 .protocol_node_keys("P")
                 .expect("actual checked key owner")
-                .nodes[&original_protocol
-                .finish
+                .nodes()[&original_protocol
+                .finish()
                 .as_ref()
                 .expect("declared Finish")
                 .0];

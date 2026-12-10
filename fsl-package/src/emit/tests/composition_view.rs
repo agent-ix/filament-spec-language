@@ -766,15 +766,17 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     let named = read
         .claim_name("Fair")
         .expect("the actual fair clause name");
-    let source = dependency
+    let source_position = dependency
         .package
         .graph()
         .temporal_clauses()
         .iter()
-        .find(|clause| clause.clause().name() == "Fair")
+        .position(|clause| clause.clause().name() == "Fair")
         .expect("source clause");
+    let source = &dependency.package.graph().temporal_clauses()[source_position];
+    let source_facts = &dependency.package.graph().temporal_clause_facts()[source_position];
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-        source.identity(),
+        source.identity().clone(),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), named.occurrence.ordinal),
     );
     // The production metadata seam indexes this authentic owner once and
@@ -995,36 +997,33 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     ));
     let world = bare.world().expect("owning world");
     let mut bounded = form.clone();
-    bounded.profile = fsl_semantics::check::TemporalProfile::EventPositionFalseExtension;
+    bounded.profile =
+        filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension;
     assert!(
         matches!(
-            fsl_semantics::check::CheckedTemporalClause::of_package_run_form(
-                bounded,
-                world.types(),
-                1_000_000
-            ),
+            fsl_semantics::source::package_run_clause(bounded, world.types(), 1_000_000),
             Err(fsl_semantics::check::PackageClauseRefusal::Profile(
-                fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+                filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
             ))
         ),
         "read-back does not admit operation fairness under a bounded profile"
     );
-    let rebuilt = fsl_semantics::check::CheckedTemporalClause::of_package_form(
-        form,
-        world.types(),
-        1_000_000,
-    )
-    .expect("the checked package clause retains its actual fairness");
+    let (rebuilt, rebuilt_facts) =
+        fsl_semantics::source::package_clause(form, world.types(), 1_000_000)
+            .expect("the checked package clause retains its actual fairness");
     assert_eq!(rebuilt.fairness(), source.clause().fairness());
     assert_eq!(rebuilt.property_form(), source.clause().property_form());
     assert_eq!(
-        rebuilt
-            .claim()
-            .requirements_over(fsl_semantics::family::ClaimExtent::Bounded),
-        source
-            .clause()
-            .claim()
-            .requirements_over(fsl_semantics::family::ClaimExtent::Bounded)
+        fsl_semantics::source::claim_requirements_over(
+            rebuilt.claim(),
+            rebuilt_facts.unsupported_punctual(),
+            fsl_semantics::family::ClaimExtent::Bounded
+        ),
+        fsl_semantics::source::claim_requirements_over(
+            source.clause().claim(),
+            source_facts.unsupported_punctual(),
+            fsl_semantics::family::ClaimExtent::Bounded
+        )
     );
     let paid = budget.consumed();
     let mut exact = NativeJoinBudget::new(work, storage);

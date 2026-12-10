@@ -123,7 +123,7 @@ fn evaluate_row_outcome(
     let mut meter = Meter::new(UNLIMITED);
     evaluate_refinement_row(
         package,
-        &queue.fields[row].expression.evaluator_view(),
+        &queue.fields()[row].expression(),
         &observed,
         vec![Value::Reference(receiver)],
         &mut meter,
@@ -390,7 +390,7 @@ fn raw_clock_data_outcomes_on_the_refinement_route() {
                 assert!(declared, "only a declared place should admit");
                 let evaluation = evaluate_refinement_row(
                     &package,
-                    &queue.fields[0].expression.evaluator_view(),
+                    &queue.fields()[0].expression(),
                     &environment,
                     vec![Value::Reference(owner.clone())],
                     &mut meter,
@@ -448,7 +448,7 @@ fn numeric_selectors_do_not_authorize_a_map_template() {
         .timed_models()
         .iter()
         .flat_map(|model| model.clocks().iter())
-        .find(|clock| clock.slots().any(|shape| shape.map))
+        .find(|clock| clock.slots().any(|shape| shape.is_map()))
         .expect("actual map declaration");
     assert_eq!(map_clock.field(), &key(CLOCKS, "Call/mo"));
     let declared = DeclaredClockPlaces::with_declaration_table(

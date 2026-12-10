@@ -33,7 +33,7 @@ fn reference_interprets_a_checked_postcondition_over_pre_and_current_states() {
             NodeKey::new("test/coin", vec![PathSegment::Text("Coin".to_owned())], 0)
                 .expect("the fixture identity is well formed"),
         ),
-        clause.context(),
+        clause.context().clone(),
         ObjectId::new("c").expect("the fixture object id is non-empty"),
     ));
     let before = fsl_definitional_reference::ReferenceFiniteState::new([(
@@ -51,7 +51,7 @@ fn reference_interprets_a_checked_postcondition_over_pre_and_current_states() {
 
     assert!(fsl_definitional_reference::evaluate_boolean(
         graph,
-        clause.body(),
+        clause.body().root(),
         &[receiver],
         &before,
         &after,
@@ -84,7 +84,7 @@ fn reference_refuses_an_uninterpreted_conjunct_even_after_false() {
             NodeKey::new("test/coin", vec![PathSegment::Text("Coin".to_owned())], 0)
                 .expect("the seed receiver identity is valid"),
         ),
-        clause.context(),
+        clause.context().clone(),
         ObjectId::new("c").expect("the seed object id is non-empty"),
     ));
     let state = fsl_definitional_reference::ReferenceFiniteState::new([(
@@ -95,7 +95,7 @@ fn reference_refuses_an_uninterpreted_conjunct_even_after_false() {
     .expect("the finite initial state is admitted");
     let refusal = fsl_definitional_reference::evaluate_boolean(
         graph,
-        clause.body(),
+        clause.body().root(),
         &[receiver],
         &state,
         &state,
@@ -131,7 +131,7 @@ fn qsl_923_reference_refutes_the_never_set_output_lasso() {
             NodeKey::new("test/coin", vec![PathSegment::Text("Coin".to_owned())], 0)
                 .expect("the seed receiver identity is valid"),
         ),
-        atom.context(),
+        atom.context().clone(),
         ObjectId::new("c").expect("the seed object id is non-empty"),
     ));
     let state = fsl_definitional_reference::ReferenceFiniteState::new([(
@@ -144,14 +144,14 @@ fn qsl_923_reference_refutes_the_never_set_output_lasso() {
         .expect("step(0) forever is a one-state lasso");
     assert!(!fsl_definitional_reference::evaluate_boolean(
         graph,
-        atom.body(),
+        atom.body().root(),
         std::slice::from_ref(&receiver),
         lasso.initial(),
         lasso.initial(),
     )
     .expect("the checked predicate reads the seed state"));
     assert!(!lasso
-        .eventually(graph, atom.body(), &[receiver])
+        .eventually(graph, atom.body().root(), &[receiver])
         .expect("the lasso interpreter evaluates every distinct position"));
     // Hand derivation: P is false initially and forever, hence (not P) is
     // true but eventually P is false; true AND false is false.
@@ -184,7 +184,7 @@ fn qsl_3324_reference_does_not_invent_an_observation_during_a_race_delay() {
             NodeKey::new("test/coin", vec![PathSegment::Text("Coin".to_owned())], 0)
                 .expect("the seed receiver identity is valid"),
         ),
-        predicate.context(),
+        predicate.context().clone(),
         ObjectId::new("c").expect("the seed object id is non-empty"),
     ));
     let at_start = fsl_definitional_reference::ReferenceFiniteState::new([(
@@ -208,7 +208,7 @@ fn qsl_3324_reference_does_not_invent_an_observation_during_a_race_delay() {
     assert!(!path
         .eventually_within(
             graph,
-            predicate.body(),
+            predicate.body().root(),
             &[receiver],
             &time(0_i64),
             &time(2_i64),
@@ -373,7 +373,7 @@ fn qsl_3478_reference_finds_no_path_from_the_trapped_phase() {
             NodeKey::new("test/coin", vec![PathSegment::Text("Coin".to_owned())], 0)
                 .expect("the seed receiver identity is valid"),
         ),
-        clause.context(),
+        clause.context().clone(),
         ObjectId::new("c").expect("the seed object id is non-empty"),
     ));
     let states = fsl_definitional_reference::ReferenceFiniteState::enumerate(vec![(
@@ -430,7 +430,7 @@ fn reference_interprets_checked_random_support_probability_and_reward() {
             NodeKey::new("test/coin", vec![PathSegment::Text("Coin".to_owned())], 0)
                 .expect("the seed receiver identity is valid"),
         ),
-        clause.context(),
+        clause.context().clone(),
         ObjectId::new("c").expect("the seed object id is non-empty"),
     ));
     let state = fsl_definitional_reference::ReferenceFiniteState::new([(
@@ -453,7 +453,7 @@ fn reference_interprets_checked_random_support_probability_and_reward() {
         &locals,
         &state,
         &state,
-        clause.body(),
+        clause.body().root(),
     )
     .expect("the reference evaluates each checked support value");
     let expected_reward = fsl_definitional_reference::checked_support_expected_reward(
@@ -463,7 +463,7 @@ fn reference_interprets_checked_random_support_probability_and_reward() {
         &[Value::Integer(Integer::zero())],
         &state,
         &state,
-        reward.expression(),
+        reward.body().root(),
     )
     .expect("the reference evaluates the checked integer reward");
     let half = filament_exact::Rational::new(Integer::one(), Integer::from(2_i64)).unwrap();
@@ -505,7 +505,7 @@ fn qsl_3414_reference_builds_the_one_step_mdp_from_checked_support() {
             NodeKey::new("test/tossed", vec![PathSegment::Text("Coin".to_owned())], 0)
                 .expect("the seed receiver identity is valid"),
         ),
-        clause.context(),
+        clause.context().clone(),
         ObjectId::new("c").expect("the seed object id is non-empty"),
     ));
     let locals = [receiver, Value::Integer(Integer::zero())];
@@ -570,7 +570,7 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
             NodeKey::new("test/tossed", vec![PathSegment::Text("Coin".to_owned())], 0)
                 .expect("the fixture identity is valid"),
         ),
-        clause.context(),
+        clause.context().clone(),
         ObjectId::new("c").expect("the fixture object id is valid"),
     ));
     let states = fsl_definitional_reference::ReferenceFiniteState::enumerate(vec![(
@@ -593,7 +593,7 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
     let reference_verdict = |name: &str| {
         fsl_definitional_reference::decide_bounded_probability_claim(
             graph,
-            world.claim(name),
+            world.claim(name).claim(),
             &chain,
             &states,
             0,
@@ -1218,7 +1218,7 @@ fn reference_refuses_a_bounded_claim_past_its_horizon_bound() {
             NodeKey::new("test/tossed", vec![PathSegment::Text("Coin".to_owned())], 0)
                 .expect("the fixture identity is valid"),
         ),
-        clause.context(),
+        clause.context().clone(),
         ObjectId::new("c").expect("the fixture object id is valid"),
     ));
     let states = fsl_definitional_reference::ReferenceFiniteState::enumerate(vec![(
@@ -1240,7 +1240,7 @@ fn reference_refuses_a_bounded_claim_past_its_horizon_bound() {
     .expect("the checked support fixes each post-state");
     let refusal = fsl_definitional_reference::decide_bounded_probability_claim(
         graph,
-        world.claim("Far"),
+        world.claim("Far").claim(),
         &chain,
         &states,
         0,

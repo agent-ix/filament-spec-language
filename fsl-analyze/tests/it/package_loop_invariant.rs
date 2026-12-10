@@ -218,9 +218,8 @@ fn literal_loop_invariant_source_evaluator_has_no_charges() {
             &[],
         )
         .expect("snapshot admits");
-        let proof = graph.protocol("P").expect("P").slots.repeats[0]
-            .loop_proof
-            .as_ref()
+        let proof = graph.protocol("P").expect("P").slots().repeats()[0]
+            .loop_proof()
             .expect("proof");
         let mut meter = Meter::new(ScalarLimits {
             integer_bits: 0,
@@ -236,7 +235,7 @@ fn literal_loop_invariant_source_evaluator_has_no_charges() {
             projection_bytes: 0,
         });
         let evaluated = checked
-            .evaluate_protocol_slot(&proof.invariant, vec![], &objects, &mut meter)
+            .evaluate_protocol_slot(proof.invariant(), vec![], &objects, &mut meter)
             .expect("literal evaluates");
         assert!(matches!(evaluated.outcome,
             filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(filament_exact::Value::Boolean(value)))

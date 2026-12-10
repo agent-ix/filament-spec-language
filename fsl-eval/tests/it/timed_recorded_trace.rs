@@ -10,6 +10,10 @@ use filament_checked::model::temporal::FormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::temporal_laws::assert_temporal_outcome;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use fsl_semantics::source::{ClauseCheck, TemporalClauseFacts};
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Integer, Meter, Rational};
 use fsl_eval::temporal::{
     evaluate_timed_at, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
@@ -17,8 +21,7 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    check_clauses, CheckedTemporalClause, ClockConfiguration, FormulaNode, PackageDeclarations,
-    TemporalProfile, SCALAR_LIMITS_UNLIMITED,
+    check_clauses, ClockConfiguration, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
@@ -45,7 +48,7 @@ fn unit(clock: &str, body: &str) -> String {
 /// `timed_unit` is the `unit` of its `{"kind": "timed"}` configuration
 /// (FR-933), `None` for no configuration. The check takes it as the request
 /// path does, keyed by clock name.
-fn check(text: &str, timed_unit: Option<&str>) -> Vec<Result<CheckedTemporalClause, String>> {
+fn check(text: &str, timed_unit: Option<&str>) -> Vec<Result<ClauseCheck, String>> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -93,6 +96,7 @@ fn check(text: &str, timed_unit: Option<&str>) -> Vec<Result<CheckedTemporalClau
 struct Samples<'a> {
     text: &'a str,
     clause: &'a CheckedTemporalClause,
+    facts: &'a TemporalClauseFacts,
     samples: Vec<(bool, bool)>,
 }
 
@@ -103,10 +107,13 @@ impl TemporalLetters for Samples<'_> {
         position: TemporalPosition,
         _meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
-        let Some(FormulaNode::Holds { span }) = self.clause.formula().nodes().get(atom.index())
-        else {
+        let Some(FormulaNode::Holds) = self.clause.formula().nodes().get(atom.index()) else {
             panic!("the letter reads only holds atoms");
         };
+        let span = self
+            .facts
+            .atom_span(atom.index())
+            .expect("a holds atom has its source span");
         let at = usize::try_from(position.index()).expect("a small position");
         let (req, ack) = self.samples[at];
         let value = match &self.text[span.start..span.end] {
@@ -150,8 +157,8 @@ fn ms(value: u64) -> Rational {
 fn a_timed_clause_over_a_record_trace_subject_is_checked_and_evaluated_pointwise() {
     let text = unit("plant", ACK);
     let mut checked = check(&text, Some("ms"));
-    let clause = match checked.pop() {
-        Some(Ok(clause)) if checked.is_empty() => clause,
+    let (clause, facts) = match checked.pop() {
+        Some(Ok((clause, facts))) if checked.is_empty() => (clause, facts),
         other => panic!("one admitted clause, not {other:?}"),
     };
     assert_eq!(clause.profile(), TemporalProfile::Timed);
@@ -160,11 +167,12 @@ fn a_timed_clause_over_a_record_trace_subject_is_checked_and_evaluated_pointwise
         let mut letters = Samples {
             text: &text,
             clause: &clause,
+            facts: &facts,
             samples,
         };
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate_timed_at(
-            &clause.evaluator_view(),
+            &clause,
             &trace,
             TemporalPosition::new(0),
             &mut letters,
@@ -218,8 +226,8 @@ fn timed_intervals_compare_rational_stamps_exactly() {
         "unit us : Time = rational(1, 1000000) * s;\nunit ms :",
     );
     let mut checked = check(&text, Some("ms"));
-    let clause = match checked.pop() {
-        Some(Ok(clause)) if checked.is_empty() => clause,
+    let (clause, facts) = match checked.pop() {
+        Some(Ok((clause, facts))) if checked.is_empty() => (clause, facts),
         other => panic!("one admitted clause, not {other:?}"),
     };
     let third = |numerator: i64| {
@@ -230,11 +238,12 @@ fn timed_intervals_compare_rational_stamps_exactly() {
         let mut letters = Samples {
             text: &text,
             clause: &clause,
+            facts: &facts,
             samples: vec![(false, false), (false, true)],
         };
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate_timed_at(
-            &clause.evaluator_view(),
+            &clause,
             &trace,
             TemporalPosition::new(0),
             &mut letters,
@@ -259,19 +268,20 @@ fn timed_intervals_compare_rational_stamps_exactly() {
 fn a_later_stamp_completes_a_timed_window_without_through() {
     let text = unit("plant", ACK);
     let mut checked = check(&text, Some("ms"));
-    let clause = match checked.pop() {
-        Some(Ok(clause)) if checked.is_empty() => clause,
+    let (clause, facts) = match checked.pop() {
+        Some(Ok((clause, facts))) if checked.is_empty() => (clause, facts),
         other => panic!("one admitted clause, not {other:?}"),
     };
     let run = |stamps: Vec<Rational>, samples: Vec<(bool, bool)>| {
         let mut letters = Samples {
             text: &text,
             clause: &clause,
+            facts: &facts,
             samples,
         };
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate_timed_at(
-            &clause.evaluator_view(),
+            &clause,
             &TimedTrace::new(stamps).unwrap(),
             TemporalPosition::new(0),
             &mut letters,
@@ -312,18 +322,19 @@ fn a_role_clock_clause_reads_its_bounds_in_its_binding_unit() {
     let outcome = |body: &str, stamps: Vec<Rational>| {
         let text = text(body);
         let mut checked = check(&text, Some("ms"));
-        let clause = match checked.pop() {
-            Some(Ok(clause)) if checked.is_empty() => clause,
+        let (clause, facts) = match checked.pop() {
+            Some(Ok((clause, facts))) if checked.is_empty() => (clause, facts),
             other => panic!("{body}: one admitted clause, not {other:?}"),
         };
         let mut letters = Samples {
             text: &text,
             clause: &clause,
+            facts: &facts,
             samples: vec![(false, false), (false, true)],
         };
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate_timed_at(
-            &clause.evaluator_view(),
+            &clause,
             &TimedTrace::new(stamps).unwrap(),
             TemporalPosition::new(0),
             &mut letters,

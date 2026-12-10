@@ -5,12 +5,13 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNode;
 use filament_exact::{Integer, Rational};
 use fsl_eval::temporal::{
     definitely_before, within_bound, TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome,
     TickStep,
 };
-use fsl_semantics::check::{CheckedInterval, FormulaNode};
 use ix_trace_rs::trace;
 
 use crate::timed_trace::timed;
@@ -57,7 +58,7 @@ impl Plan {
     fn monitor(&self) -> TickMonitorReference<'_> {
         let mut bounds = BTreeMap::new();
         let mut capacities = BTreeMap::new();
-        for operator in self.fixture.source_clause.operators() {
+        for operator in self.fixture.facts.operators() {
             if let Some(CheckedInterval::Timed(interval)) = &operator.interval {
                 let scale = ratio(1000, 1);
                 let lower = interval.lower().mul(&scale);
@@ -127,7 +128,7 @@ fn deadline_outcome(uncertainty: Rational, ack_tick: u64, watermark: Option<u64>
     }
     let eventually = plan
         .fixture
-        .source_clause
+        .facts
         .operators()
         .iter()
         .find(|operator| operator.interval.is_some())
@@ -163,7 +164,7 @@ fn watermark_settles_the_open_deadline_and_a_poll_does_not() {
     let ack = plan.holds()[1];
     let node = plan
         .fixture
-        .source_clause
+        .facts
         .operators()
         .iter()
         .find(|operator| operator.interval.is_some())
@@ -194,7 +195,7 @@ fn overflow_outcome(body: &str, events: u64, probe: Option<u64>) -> Option<TickO
     let p = plan.holds()[0];
     let node = plan
         .fixture
-        .source_clause
+        .facts
         .operators()
         .iter()
         .find(|operator| operator.interval.is_some())
@@ -248,7 +249,7 @@ fn after_a_gap_history_is_gone_and_past_windows_are_indeterminate() {
     let p = plan.holds()[0];
     let node = plan
         .fixture
-        .source_clause
+        .facts
         .operators()
         .iter()
         .find(|operator| operator.interval.is_some())
@@ -310,7 +311,7 @@ fn counter_wraps_and_a_gap_fails_the_open_instance() {
         .unwrap();
     let node = plan
         .fixture
-        .source_clause
+        .facts
         .operators()
         .iter()
         .find(|operator| operator.interval.is_some())

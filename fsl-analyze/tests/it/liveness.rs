@@ -708,7 +708,7 @@ fn evaluated(
         }
     }
     let mut letters = Positions { values, atom };
-    let evaluator_clause = fixture.clauses[0].evaluator_view();
+    let evaluator_clause = &fixture.clauses[0];
     evaluate(
         &evaluator_clause,
         trace,

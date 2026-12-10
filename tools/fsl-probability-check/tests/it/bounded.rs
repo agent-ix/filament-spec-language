@@ -22,6 +22,21 @@ use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+/// The claim named `name` with the facts the graph keeps beside it.
+pub(crate) fn claim_named<'g>(
+    graph: &'g fsl_semantics::CheckedGraph,
+    name: &str,
+) -> fsl_replay::ClaimRef<'g> {
+    graph
+        .probabilistic_model()
+        .claims()
+        .iter()
+        .zip(graph.probabilistic_facts().claims())
+        .find(|(claim, _)| claim.name() == name)
+        .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
+        .expect("the named claim")
+}
+
 pub(crate) mod mutation;
 
 pub(super) const DOMAIN: &[u8] = include_bytes!("../fixtures/link.semantic-ir.json");
@@ -324,11 +339,7 @@ fn requests_for(
         compile_source_with(source, domain)
     };
     let package = checked.package();
-    let claim = package
-        .graph()
-        .probabilistic_model()
-        .claim("Likely")
-        .unwrap();
+    let claim = claim_named(package.graph(), "Likely");
     // One universe per snapshot population, over the keys it holds.
     let shape: Value = serde_json::from_slice(snapshot).unwrap();
     let universe_package = shape["model"]["identity"].as_str().unwrap().to_owned();
@@ -380,16 +391,16 @@ fn requests_for(
     let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone()).unwrap();
     let subject = checker(package, &simulation);
     let binding = claim_binding(&system, claim).unwrap();
-    if let Some(over) = claim.over.as_ref() {
+    if let Some(over) = claim.over() {
         if matches!(
-            claim.form,
-            fsl_semantics::check::ProbForm::Probability { .. }
+            claim.form(),
+            filament_checked::model::probabilistic::ProbForm::Probability { .. }
         ) {
             let binding = binding
                 .as_ref()
                 .expect("a probability claim names its over instance");
             let context = monitor_context(claim, Some(&binding.reference)).unwrap();
-            assert_eq!(context.binding[0].parameter, *over.node().unwrap());
+            assert_eq!(context.binding[0].parameter, *over.2.unwrap());
             assert!(
                 matches!(&context.binding[0].value, fsl_eval::automaton::ContextBindingValue::Instance(key) if key == &binding.instance.key)
             );
@@ -452,7 +463,12 @@ fn requests_for(
             panic!("native refutation evidence must reproduce");
         };
         assert_eq!(replayed.mass(), token.mass());
-        if counterexample && matches!(claim.form, fsl_semantics::check::ProbForm::MeanTime { .. }) {
+        if counterexample
+            && matches!(
+                claim.form(),
+                filament_checked::model::probabilistic::ProbForm::MeanTime { .. }
+            )
+        {
             let wire = token
                 .wire
                 .as_ref()
@@ -840,15 +856,7 @@ pub(super) fn check_request_document_with_accounting(
     };
     let subject = checker(checked.package(), &simulation);
     let claims = checked.package().graph().probabilistic_model().claims();
-    let item = claim_identity(
-        checked
-            .package()
-            .graph()
-            .probabilistic_model()
-            .claim("Likely")
-            .unwrap(),
-    )
-    .unwrap();
+    let item = claim_identity(claim_named(checked.package().graph(), "Likely")).unwrap();
     subject.check_document(
         claims,
         &item,
@@ -924,19 +932,15 @@ fn bounded_claim_over_is_a_real_s3_parameter_with_its_actual_model_type() {
     use fsl_semantics::check::{BodyTerm, LeafTerm, MemberTerm, NodeTag, Owner};
     let (checked, _) = compile_source(&cyclic_source(2, "0.75"));
     let package = checked.package();
-    let claim = package
-        .graph()
-        .probabilistic_model()
-        .claim("Likely")
-        .unwrap();
-    let parameter = claim.over.as_ref().unwrap().node().unwrap();
+    let claim = claim_named(package.graph(), "Likely");
+    let parameter = claim.over().unwrap().2.unwrap();
     let graph = package.graph().semantic_graph();
     let node = graph
         .node(parameter.clone())
         .expect("S3 retains the real parameter node");
     assert_eq!(node.node_tag(), NodeTag::Value);
     assert_eq!(node.semantic_form(), "parameter");
-    assert_ne!(parameter, claim.occurrence().unwrap().node());
+    assert_ne!(parameter, claim.facts().occurrence().unwrap().node());
     let reference_type = graph.node(node.semantic_type().unwrap()).unwrap();
     assert_eq!(reference_type.semantic_form(), "reference");
     let BodyTerm::Aggregate(body) = reference_type.body() else {
@@ -952,7 +956,7 @@ fn bounded_claim_over_is_a_real_s3_parameter_with_its_actual_model_type() {
     assert_eq!(owner.identity(), "test/link");
     assert_eq!(owner.node(), "ix://test/link/Msg");
     let root = graph
-        .node(claim.occurrence().unwrap().node().clone())
+        .node(claim.facts().occurrence().unwrap().node().clone())
         .unwrap();
     assert!(matches!(root.body(), BodyTerm::Aggregate(body) if body.members.is_empty()));
 }
@@ -1053,40 +1057,41 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
         // The stronger bound is a different checked claim. Keep its actual
         // identity and monitor context while testing the same exact values.
         let (checked, _) = compile_source(&source);
-        let claim = checked
-            .package()
-            .graph()
-            .probabilistic_model()
-            .claim("Likely")
-            .unwrap();
+        let claim = claim_named(checked.package().graph(), "Likely");
         let item = claim_identity(claim).unwrap();
         let identity = json!({"node_id":fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
         stronger["item"] = identity.clone();
         let context = fsl_eval::automaton::StateContext {
-            root: fsl_eval::automaton::ContextRoot::Clause(claim.occurrence().unwrap().clone()),
+            root: fsl_eval::automaton::ContextRoot::Clause(
+                claim.facts().occurrence().unwrap().clone(),
+            ),
             profile: filament_checked::model::temporal::TemporalProfile::ALL
                 .into_iter()
-                .find(|profile| profile.identity() == claim.profile.identity())
+                .find(|profile| {
+                    profile.identity()
+                        == claim
+                            .facts()
+                            .profile()
+                            .expect("an authored profile")
+                            .identity()
+                })
                 .unwrap(),
             activation: fsl_eval::automaton::ContextActivation::Origin,
             binding: vec![fsl_eval::automaton::ContextBinding::instance(
-                claim.over.as_ref().unwrap().node().unwrap().clone(),
+                claim.over().unwrap().2.unwrap().clone(),
                 stronger["universes"][0]["keys"][0].as_str().unwrap(),
             )],
         };
-        let fsl_semantics::check::ProbForm::Probability {
-            event: fsl_semantics::check::Event::Formula { formula, .. },
+        let filament_checked::model::probabilistic::ProbForm::Probability {
+            event: filament_checked::model::probabilistic::Event::Formula { formula, .. },
             ..
-        } = &claim.form
+        } = &claim.form()
         else {
             panic!("a bounded formula claim")
         };
-        let monitor = fsl_eval::automaton::QualifiedBoundedMonitor::new(
-            &formula.formula().evaluator_view(),
-            &context,
-            100,
-        )
-        .unwrap();
+        let monitor =
+            fsl_eval::automaton::QualifiedBoundedMonitor::new(&formula.formula(), &context, 100)
+                .unwrap();
         let actual: Value =
             serde_json::from_slice(monitor.decision_key(true).unwrap().as_bytes()).unwrap();
         let limits = fsl_replay::ProbabilityDocumentLimits {
@@ -1696,12 +1701,7 @@ fn replace_source_and_rebind_with_mode(
     let previous_source = request["source"]["content"].as_str().unwrap().to_owned();
     let domain: Vec<u8> = serde_json::from_value(request["documents"][0].clone()).unwrap();
     let (checked, packages) = compile_with_mode(source, &domain, check_mode);
-    let claim = checked
-        .package()
-        .graph()
-        .probabilistic_model()
-        .claim("Likely")
-        .unwrap();
+    let claim = claim_named(checked.package().graph(), "Likely");
     let item = claim_identity(claim).unwrap();
     let identity = json!({"node_id": fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
     let mut certified: Value =
@@ -1743,26 +1743,21 @@ fn replace_source_and_rebind_with_mode(
     .unwrap();
     let document = proof.document_mut();
     document.identity = item.clone();
-    if let fsl_semantics::check::ProbForm::Probability {
-        event: fsl_semantics::check::Event::Formula { formula, .. },
+    if let filament_checked::model::probabilistic::ProbForm::Probability {
+        event: filament_checked::model::probabilistic::Event::Formula { formula, .. },
         ..
-    } = &claim.form
+    } = &claim.form()
     {
         let (previous, _) = compile_with_mode(&previous_source, &domain, check_mode);
-        let previous_claim = previous
-            .package()
-            .graph()
-            .probabilistic_model()
-            .claim("Likely")
-            .unwrap();
-        let fsl_semantics::check::ProbForm::Probability {
+        let previous_claim = claim_named(previous.package().graph(), "Likely");
+        let filament_checked::model::probabilistic::ProbForm::Probability {
             event:
-                fsl_semantics::check::Event::Formula {
+                filament_checked::model::probabilistic::Event::Formula {
                     formula: previous_formula,
                     ..
                 },
             ..
-        } = &previous_claim.form
+        } = &previous_claim.form()
         else {
             panic!("the offered evidence names a bounded formula");
         };
@@ -1812,13 +1807,13 @@ fn replace_source_and_rebind_with_mode(
         let previous_context = monitor_context(previous_claim, Some(&binding.reference)).unwrap();
         let context = monitor_context(claim, Some(&binding.reference)).unwrap();
         let mut previous_monitor = fsl_eval::automaton::QualifiedBoundedMonitor::new(
-            &previous_formula.formula().evaluator_view(),
+            &previous_formula.formula(),
             &previous_context,
             u64::try_from(limits.states).unwrap(),
         )
         .unwrap();
         let mut monitor = fsl_eval::automaton::QualifiedBoundedMonitor::new(
-            &formula.formula().evaluator_view(),
+            &formula.formula(),
             &context,
             u64::try_from(limits.states).unwrap(),
         )

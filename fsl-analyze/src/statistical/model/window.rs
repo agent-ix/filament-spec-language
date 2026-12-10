@@ -3,7 +3,12 @@
 //! run, and each formula and measure is read from its positions by the
 //! reference evaluator (ADR-038 RL-1).
 
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
+use filament_checked::model::probabilistic::Weighting;
+use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Integer, Meter, ObjectReference, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{
@@ -23,10 +28,8 @@ use fsl_eval::temporal::{
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_replay::statistical::{IdleTailReason, IdleTailUndecided, MeasureValue};
 use fsl_replay::{ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite};
-use fsl_semantics::check::{
-    CheckedInterval, CheckedPredicate, CheckedTemporalFormula, FormulaNode, FormulaNodeId,
-    UnaryTemporal, Weighting,
-};
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedTemporalFormula;
 use ix_trace_rs::implements;
 
 use super::idle_clock::{activated_reading, monotone, settled_over, Monotone};
@@ -201,7 +204,7 @@ impl<'c> Shared<'_, '_, 'c> {
                 })
             }
             Reading::Fraction { fraction, .. } => {
-                fraction.timed_window.as_ref().map(|within| TimedWindow {
+                fraction.timed_window().map(|within| TimedWindow {
                     within: within.clone(),
                     starts: None,
                 })
@@ -720,7 +723,7 @@ impl Shared<'_, '_, '_> {
         let locked = matches!(run.end, SampleEnd::TimeLock { .. });
         let reads = [(
             UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
-            &fraction.predicate,
+            fraction.predicate(),
         )];
         let mut holds = Vec::with_capacity(run.run.positions().len());
         for position in 0..run.run.positions().len() {
@@ -747,8 +750,8 @@ impl Shared<'_, '_, '_> {
                 reason: IdleTailReason::ClockPredicate,
             }))
         };
-        let clocked = fraction.predicate.reads_clock() && run.end == SampleEnd::DenseIdleTail;
-        let reading = match &fraction.weight {
+        let clocked = fraction.predicate().reads_clock() && run.end == SampleEnd::DenseIdleTail;
+        let reading = match &fraction.weight() {
             // A locked run counts 0 in numerator and denominator under every
             // weighting (FR-420-AC-19).
             _ if locked => Ok(MeasureReading::Value(zero())),
@@ -844,12 +847,12 @@ impl Shared<'_, '_, '_> {
         let Reading::Fraction { fraction, .. } = &self.reading else {
             return Err(broken());
         };
-        if !fraction.predicate.reads_clock() {
+        if !fraction.predicate().reads_clock() {
             return holds.last().copied().map(Some).ok_or_else(broken);
         }
         let last = run.run.last();
         let window = horizon.sub(last.stamp());
-        let readings = self.readings_at(last.state(), binding, &[&fraction.predicate])?;
+        let readings = self.readings_at(last.state(), binding, &[&fraction.predicate()])?;
         Ok(readings
             .first()
             .ok_or_else(broken)?
@@ -1085,7 +1088,7 @@ impl Shared<'_, '_, '_> {
                 }
             }
         });
-        let evaluator_formula = formula.formula().evaluator_view();
+        let evaluator_formula = formula.formula();
         let outcome = evaluate_timed_formula_at(
             &evaluator_formula,
             &timed,
@@ -1452,8 +1455,8 @@ mod idle_tail_tests {
         };
         let node = match choice {
             0 => FormulaNode::Constant(rng.below(2) == 0),
-            1 | 2 => FormulaNode::Holds { span: SPAN },
-            3 => FormulaNode::Aggregate { span: SPAN },
+            1 | 2 => FormulaNode::Holds,
+            3 => FormulaNode::Aggregate,
             4 => FormulaNode::Not(id(child(rng, nodes))),
             5 => FormulaNode::Implies(id(child(rng, nodes)), id(child(rng, nodes))),
             6 | 7 => FormulaNode::And(id(child(rng, nodes)), id(child(rng, nodes))),
@@ -1607,7 +1610,7 @@ mod idle_tail_tests {
                 // Node 0 reads `true`; each level wraps the previous one so
                 // the value stays `true`: `not not`, `and true`, `or`,
                 // `implies`.
-                let mut nodes = vec![FormulaNode::Holds { span: SPAN }];
+                let mut nodes = vec![FormulaNode::Holds];
                 for level in 0..DEPTH {
                     let previous = nodes.len() - 1;
                     match level % 4 {

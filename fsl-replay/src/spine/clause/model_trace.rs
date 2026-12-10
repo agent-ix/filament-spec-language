@@ -12,6 +12,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
 use filament_exact::ValueType;
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_eval::simulation::model::{
@@ -20,7 +22,6 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_eval::temporal::{DecisiveStop, TemporalOutcome, TemporalRefusal};
-use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
 use fsl_semantics::model::observation::{admit_trace_snapshot, AdmissionUsage};
 use ix_trace_rs::implements;
 use serde::Deserialize;
@@ -160,7 +161,7 @@ pub(super) fn behaviour_payload(
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(super) fn run_model(
     run: &CompiledRun<'_>,
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     trace: &TraceInput,
     over: Option<&OverObject>,
 ) -> ModelRun {
@@ -281,7 +282,7 @@ pub(super) fn run_model(
         Err(_) => return faulted_run("model-clause-has-letters"),
     };
     let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let evaluated = match evaluate_model_trace(
         &system,
         &payload,
@@ -464,7 +465,7 @@ pub(super) fn run_behaviours(
         Ok(letters) => letters,
         Err(_) => return faulted_run("model-clause-has-letters").disposition,
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     match crate::model_check::trace_engine::behaviour_valuations(
         &system,
         &evaluator_clause,
@@ -486,7 +487,7 @@ pub struct PackageBehaviours<'a> {
     /// The package route's model-check input.
     pub input: crate::PackageModelCheckInput<'a>,
     /// The package form of the temporal clause.
-    pub clause: &'a fsl_semantics::check::CheckedTemporalClause,
+    pub clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
     /// The clause node's key.
     pub key: &'a filament_exact::NodeKey,
     /// The domain packages the package selects.
@@ -569,7 +570,7 @@ pub fn run_package_behaviours(
             faulted_run("model-clause-has-letters").disposition,
         ));
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     crate::model_check::trace_engine::behaviour_valuations(
         &system,
         &evaluator_clause,
@@ -618,7 +619,7 @@ pub(super) fn expansion_stop(
 /// failure.
 #[implements("FR-330-AC-19", "FR-330-AC-21")]
 pub(super) fn model_counterexample(
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     disposition: ClauseDisposition,
     mut behaviour: TemporalCounterexample,
     over: Option<filament_exact::ObjectReference>,

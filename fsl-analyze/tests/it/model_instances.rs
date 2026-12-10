@@ -12,6 +12,8 @@
 //! FR-125-AC-9 is covered only for the written binding: its reads and the
 //! key-alone instance identity are not asserted here.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -39,7 +41,7 @@ use fsl_replay::{check_closure, ClosureCertificate, ClosureRefusal};
 use fsl_replay::{settle_existential, ProductClosureRequest, ResultLabel, StateGraphMethod};
 use fsl_replay::{CounterexampleKind, ModelCheckItem, ModelCheckLimits};
 use fsl_replay::{ModelCheckOutcome, UndecidedCause};
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNode};
+
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
@@ -758,7 +760,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
     );
     let clauses = package.graph().hyper_clauses();
     assert_eq!(clauses.len(), 2);
-    let thing_clause = clauses[0].evaluator_view();
+    let thing_clause = &clauses[0];
     let thing_index = thing_clause
         .formula()
         .nodes()
@@ -781,7 +783,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
             .expect("the held Switch reference is read"),
         AtomReading::True,
     );
-    let lamp_clause = clauses[1].evaluator_view();
+    let lamp_clause = &clauses[1];
     let lamp_index = lamp_clause
         .formula()
         .nodes()
@@ -820,7 +822,9 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
     let [unrelated] = graph.hyper_clauses() else {
         panic!("one hyper clause");
     };
-    assert!(unrelated.parameters()[0].populations.is_empty());
+    assert!(graph.hyper_clause_facts()[0]
+        .parameter_populations(0)
+        .is_empty());
 }
 
 /// FR-125-AC-8: a population that admits `T` and has no universe is
@@ -1658,7 +1662,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
         let bytes_system = ModelSystem::new(bytes.simulation.clone()).expect("package admits");
         let node = &package.graph().temporal_clauses()[0];
         let key = node.identity();
-        let (package_source_clause, package_evaluator_clause) = input
+        let (package_source_clause, _) = input
             .temporal_clause_with_source(
                 &OccurrenceKey::new(key.clone(), node.claim().clone()),
                 CheckingLimits::default().nodes(),
@@ -1703,13 +1707,13 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                 })
                 .collect::<Vec<_>>()
             };
-        let source_clause = node.clause().evaluator_view();
+        let source_clause = node.clause();
         let from_source = read("source", &source_letters, &source_system, &source_clause);
         let from_bytes = read(
             "package",
             &bytes_letters,
             &bytes_system,
-            &package_evaluator_clause,
+            &package_source_clause,
         );
         assert_eq!(
             from_bytes, from_source,
@@ -1932,8 +1936,27 @@ fn the_populations_a_guard_names_join_the_clauses() {
             })
             .sum::<usize>()
     };
-    let populations =
-        |package: &CheckedPackage| package.graph().temporal_clauses()[0].named_populations();
+    let populations = |package: &CheckedPackage| {
+        use fsl_semantics::source::NodeWalk;
+        let node = &package.graph().temporal_clauses()[0];
+        let mut named: Vec<String> = node
+            .conditions()
+            .values()
+            .map(|(body, _)| body)
+            .chain(node.guard().map(|(body, _)| body))
+            .chain(node.captures().iter().map(|(body, _)| body))
+            .flat_map(|body| body.root().descendants())
+            .filter_map(|node| match node.kind() {
+                filament_checked::node::NodeKind::NamedPopulation { population, .. } => {
+                    Some(population.node.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        named.sort();
+        named.dedup();
+        named
+    };
 
     let plain = world.clause_text(
         "M::Dog",
@@ -2152,7 +2175,7 @@ impl World {
 }
 
 /// The `holds(true)` atom of `node`'s formula.
-fn holds_atom(node: &fsl_semantics::check::TemporalClauseNode) -> FormulaNodeId {
+fn holds_atom(node: &filament_checked::model::temporal::CheckedTemporalClauseNode) -> FormulaNodeId {
     let formula = node.clause().formula();
     let index = (0..formula.nodes().len())
         .find(|index| matches!(formula.nodes()[*index], FormulaNode::Holds { .. }))
@@ -2497,7 +2520,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
     let limits = ModelCheckLimits::default();
     let system =
         ModelSystem::new(world.subject(&package, both()).simulation).expect("the subject admits");
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let letters = CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system])
         .expect("the letters build");
     let run = check_single_existential(
@@ -2536,7 +2559,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
                 })
                 .collect(),
             claim: (clause)
-                .assembled_occurrence()
+                .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
             position_limit: u64::MAX,

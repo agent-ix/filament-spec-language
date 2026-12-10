@@ -99,7 +99,7 @@ impl BarePackage<'_> {
         };
         let declarations = self.clock_declarations().map_err(|_| unsupported())?;
         let models =
-            crate::CheckedTimedModel::from_admitted(self.package()).map_err(|_| unsupported())?;
+            crate::TimedModelNodes::from_admitted(self.package()).map_err(|_| unsupported())?;
         declarations.table(&models).map_err(|failure| {
             let (catalog, first, second) = match failure {
                 crate::ClockDeclarationTableError::Resolution(

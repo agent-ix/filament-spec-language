@@ -9,8 +9,10 @@
 //! subject are built inside its work, where they live as long as the run, its
 //! settlement and its replay.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use ix_trace_rs::implements;
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
@@ -29,7 +31,7 @@ use fsl_replay::{
 };
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, TemporalClauseNode};
+
 
 use super::clause_item::{
     clause_name, replay_wire, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
@@ -246,13 +248,13 @@ pub(super) fn protocol_clause_item<'a>(
     ) {
         return None;
     }
-    let node: Option<&'a TemporalClauseNode> = if model_subject_route.is_some() {
+    let node: Option<&'a CheckedTemporalClauseNode> = if model_subject_route.is_some() {
         None
     } else {
         match form.item_kind {
             ItemKind::Formula => {
                 Some(package.graph().temporal_clauses().iter().find(|node| {
-                    node.identity() == *claim.node() && node.claim() == claim.origin()
+                    node.identity() == claim.node() && node.claim() == claim.origin()
                 })?)
             }
             _ => return None,
@@ -266,15 +268,15 @@ pub(super) fn protocol_clause_item<'a>(
             let repeat = package
                 .graph()
                 .protocol_node_keys(&protocol.protocol)?
-                .nodes
+                .nodes()
                 .iter()
                 .find_map(|(repeat, node)| (node == claim.node()).then_some(*repeat))?;
             let checked = package.graph().protocol(&protocol.protocol)?;
             checked
-                .slots
-                .repeats
+                .slots()
+                .repeats()
                 .iter()
-                .any(|candidate| candidate.node == repeat && candidate.loop_proof.is_some())
+                .any(|candidate| candidate.node() == repeat && candidate.loop_proof().is_some())
                 .then_some(repeat)
         }
         _ => None,
@@ -477,10 +479,10 @@ pub(super) fn protocol_clause_item<'a>(
     )
 }
 
-fn claim_for(node: Option<&TemporalClauseNode>, claim: &OccurrenceKey) -> OccurrenceKey {
+fn claim_for(node: Option<&CheckedTemporalClauseNode>, claim: &OccurrenceKey) -> OccurrenceKey {
     node.map_or_else(
         || claim.clone(),
-        |node| OccurrenceKey::new(node.identity(), node.claim().clone()),
+        |node| OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
     )
 }
 
@@ -497,7 +499,7 @@ fn replay_protocol(
     inputs: &ReplayInputs<'_, '_>,
     trace: &ProtocolTraceSubject,
     protocol_name: &str,
-    node: Option<&TemporalClauseNode>,
+    node: Option<&CheckedTemporalClauseNode>,
     claim: &OccurrenceKey,
     model_subject_occurrence: Option<&OccurrenceKey>,
     payload: &TemporalCounterexample<ProtocolTransition>,
@@ -510,10 +512,10 @@ fn replay_protocol(
                 .package
                 .graph()
                 .protocol_node_keys(protocol_name)
-                .and_then(|keys| keys.clause.clone())
+                .and_then(|keys| keys.clause().clone())
                 .ok_or_else(|| fault("loop-proof-protocol-identity"))?;
             OccurrenceKey::new(
-                protocol_node,
+                protocol_node.clone(),
                 filament_exact::Origin::new(
                     filament_exact::Role::new("repeat"),
                     u64::try_from(proof.repeat).map_err(|_| fault("loop-proof-repeat-ordinal"))?,
@@ -609,8 +611,8 @@ fn replay_protocol(
         let shape = ReplayShape {
             target: RequestTargetWire::state_clause(name.clone()),
             members: ReplayTargetMembers::state_clause(name),
-            node: node.identity(),
-            occurrence: OccurrenceKey::new(node.identity(), node.claim().clone()),
+            node: node.identity().clone(),
+            occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
             transcript: CLAUSE_TRANSCRIPT,
         };
         let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner)?;

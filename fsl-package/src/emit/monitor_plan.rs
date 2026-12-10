@@ -40,7 +40,7 @@ pub struct MonitorPlanWire<'a> {
     /// by position, so a package with several clauses binds the right one.
     pub clause: &'a filament_exact::NodeKey,
     /// The clause's formula arena.
-    pub formula: &'a fsl_semantics::check::CheckedFormula,
+    pub formula: &'a filament_checked::model::temporal::CheckedFormula,
     /// The counter's name.
     pub counter: &'a str,
     /// `counter_width_bits`.
@@ -289,7 +289,7 @@ pub fn declaration_less_function_id(
 fn formula_nodes(
     nodes: &[CheckedSemanticNodeV2],
     clause: &CheckedSemanticNodeV2,
-    formula: &fsl_semantics::check::CheckedFormula,
+    formula: &filament_checked::model::temporal::CheckedFormula,
 ) -> Result<Vec<Option<CheckedNodeId>>, EmitRefusal> {
     let CheckedTerm::Application { arguments, .. } = &clause.body else {
         return Err(invariant("the clause body is an application"));

@@ -13,17 +13,17 @@ use fsl_replay::ZoneCertificateRequest;
 use fsl_route::deadlock::ItemObligation;
 use fsl_route::deadlock::ObligationKind;
 use fsl_route::reductions::ObligationReductions;
-use fsl_semantics::check::CheckedRefinement;
 
 /// The subject every refinement obligation of these tests names.
 pub(crate) const SUBJECT: &str = "timed-refinement";
 
 /// `world`'s one refinement.
-pub(crate) fn the_refinement(world: &Refining) -> &CheckedRefinement {
-    let [refinement] = world.package.graph().refinements() else {
+pub(crate) fn the_refinement(world: &Refining) -> fsl_replay::SourceRefinement<'_> {
+    let graph = world.package.graph();
+    let [refinement] = graph.refinements() else {
         panic!("one refinement");
     };
-    refinement
+    fsl_replay::SourceRefinement::new(refinement, &graph.refinement_facts()[0])
 }
 
 /// The obligation of `world`'s one refinement item (FR-144). A refinement
@@ -40,6 +40,7 @@ pub(crate) fn obligation(world: &Refining) -> ItemObligation<&'static str> {
         subject: SUBJECT,
         kind: ObligationKind::Refinement {
             occurrence: the_refinement(world)
+                .facts()
                 .requirement_occurrence()
                 .cloned()
                 .unwrap_or_else(unrecorded),

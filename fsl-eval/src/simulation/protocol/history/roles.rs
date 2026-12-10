@@ -276,7 +276,7 @@ pub(super) fn actors(
     native: &Native<'_, '_, '_>,
     configuration: &Configuration,
     thread: ThreadIndex,
-    node: fsl_semantics::source::ProtocolNodeId,
+    node: filament_checked::model::protocol::ProtocolNodeId,
 ) -> Result<Option<(usize, Vec<RoleObjectIndex>)>, NativeStop> {
     driver::work(native.owner, native.program.acting.len().saturating_add(1))?;
     actors_for_role(

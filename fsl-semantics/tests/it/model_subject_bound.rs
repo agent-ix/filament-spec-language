@@ -4,12 +4,16 @@
 //! maximum keeps that population's domain, over TC-458's `ConfigVersion`
 //! fixture package (`crate::model_operations`).
 
+use filament_checked::model::capability::Capability;
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::{Identifier, NodeKey, PathSegment};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::bound::DomainKind;
-use fsl_semantics::check::{check_clauses, Capability, CheckedTemporalClause, TemporalTraceFamily};
+use fsl_semantics::check::{
+    check_clauses, claim_requirements, fsl_population, ClauseCheck, TemporalTraceFamily,
+};
 use fsl_semantics::family::{ClaimExtent, FamilyContract};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
@@ -31,7 +35,7 @@ const INFINITE: &str = "filament.temporal.infinite-trace/v1";
 
 /// ADR-018 §6's `ReachesTwo` under `fair weak each`, with `declarations`
 /// (e.g. a `bound`) written before it.
-fn reaches_two(declarations: &str) -> (Vec<u8>, CheckedTemporalClause) {
+fn reaches_two(declarations: &str) -> (Vec<u8>, ClauseCheck) {
     let document = config_version_document(
         attempt_update_modifies_version_number(),
         Vec::new(),
@@ -50,7 +54,7 @@ fn reaches_two(declarations: &str) -> (Vec<u8>, CheckedTemporalClause) {
     .unwrap_or_else(|refusal| panic!("the unit assembles: {refusal:?}"));
     let mut checked = check_clauses(&package);
     match checked.pop() {
-        Some(Ok(checked)) if checked.name() == "ReachesTwo" => (document, checked),
+        Some(Ok(checked)) if checked.0.name() == "ReachesTwo" => (document, checked),
         other => panic!("one checked ReachesTwo, not {other:?}"),
     }
 }
@@ -93,19 +97,20 @@ fn an_unbounded_population_stays_in_the_requirement_record() {
         panic!("config_history has no maximum: {:?}", claim.populations());
     };
     assert_eq!(
-        graph.population_key(domain.clone()).as_ref(),
+        graph.population_key(fsl_population(domain)).as_ref(),
         Ok(&population)
     );
 
     let (clause_node, over) = (fixture_node("clause"), fixture_node("over"));
-    let record = claim
-        .requirements(
-            clause_node.clone(),
-            std::slice::from_ref(&over),
-            std::slice::from_ref(&population),
-            &[],
-        )
-        .expect("keyed");
+    let record = claim_requirements(
+        &claim,
+        None,
+        clause_node.clone(),
+        std::slice::from_ref(&over),
+        std::slice::from_ref(&population),
+        &[],
+    )
+    .expect("keyed");
     assert_eq!(record.kind(), Capability::TemporalSatisfaction);
     let ClaimExtent::Unbounded(domains) = record.extent() else {
         panic!("unbounded: {:?}", record.extent());
@@ -119,7 +124,7 @@ fn an_unbounded_population_stays_in_the_requirement_record() {
         Some(DomainKind::InfiniteTrace)
     );
     // A population domain is keyed by the caller; none is invented.
-    assert!(claim.requirements(clause_node, &[over], &[], &[]).is_err());
+    assert!(claim_requirements(&claim, None, clause_node, &[over], &[], &[]).is_err());
 }
 
 /// FR-380: an authored `bound` makes the population finite, so the record
@@ -132,9 +137,15 @@ fn a_bounded_population_joins_no_domain() {
         .try_into()
         .expect("one claim");
     assert!(claim.populations().is_empty());
-    let record = claim
-        .requirements(fixture_node("clause"), &[fixture_node("over")], &[], &[])
-        .expect("keyed");
+    let record = claim_requirements(
+        &claim,
+        None,
+        fixture_node("clause"),
+        &[fixture_node("over")],
+        &[],
+        &[],
+    )
+    .expect("keyed");
     let ClaimExtent::Unbounded(domains) = record.extent() else {
         panic!("the formula is infinite-trace: {:?}", record.extent());
     };
@@ -200,23 +211,30 @@ fn two_populations_of_the_over_type_are_both_domains_of_the_clause() {
         assert_eq!(produced.kind(key), Some(DomainKind::Population));
     }
     assert_ne!(keys[0], keys[1]);
-    let record = claim
-        .requirements(fixture_node("clause"), &[fixture_node("over")], &keys, &[])
-        .expect("keyed");
+    let record = claim_requirements(
+        &claim,
+        None,
+        fixture_node("clause"),
+        &[fixture_node("over")],
+        &keys,
+        &[],
+    )
+    .expect("keyed");
     let ClaimExtent::Unbounded(domains) = record.extent() else {
         panic!("unbounded: {:?}", record.extent());
     };
     for key in &keys {
         assert_eq!(domains.kind(key), Some(DomainKind::Population));
     }
-    assert!(claim
-        .requirements(
-            fixture_node("clause"),
-            &[fixture_node("over")],
-            &keys[..1],
-            &[],
-        )
-        .is_err());
+    assert!(claim_requirements(
+        &claim,
+        None,
+        fixture_node("clause"),
+        &[fixture_node("over")],
+        &keys[..1],
+        &[],
+    )
+    .is_err());
 }
 
 /// FR-336-AC-7: a subtype population overlaps the `over` type for temporal
@@ -305,7 +323,7 @@ fn subtype_populations_overlap_temporal_domains_but_unrelated_ones_do_not() {
         .iter()
         .map(|domain| {
             graph
-                .population_key(domain.clone())
+                .population_key(fsl_population(domain))
                 .expect("population key")
         })
         .collect();

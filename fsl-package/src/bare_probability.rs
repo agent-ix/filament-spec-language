@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact probability claims and predicates read from admitted package nodes.
 
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     BoundDirection, CheckedNodeId, CheckedOccurrenceRole, CheckedSelectionRole,
     ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticEvent,
@@ -13,10 +16,12 @@ use filament_semantic_value::fairness::{
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
+use filament_checked::model::probabilistic::{
+    Bound, CheckedTemporalFormula, ModelSubjectRef, ProbScheduler,
+};
 use fsl_semantics::check::{
-    Bound, CheckedInterval, CheckedPredicate, CheckedTemporalFormula, Confidence,
-    PackageFormulaNode, PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler,
-    TemporalProfile, UnaryTemporal,
+    package_probabilistic_predicate, package_temporal_formula, PackageFormulaNode,
+    PackageProbabilityClaimBody, PackageProbabilityClaimForm,
 };
 use std::collections::BTreeMap;
 
@@ -25,7 +30,7 @@ use crate::bare_term::{fault, walk_failure, BareClauseRefusal};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
 use crate::reader_protocol_projection::{BareWalker, UnsupportedView};
-use crate::{BarePackage, BareStatePredicate, CheckedTimedModel};
+use crate::{BarePackage, BareStatePredicate, TimedModelNodes};
 use ix_trace_rs::{implements, string_edge};
 
 mod projection;
@@ -85,7 +90,7 @@ impl BarePackage<'_> {
                 {
                     conditions.insert(
                         index,
-                        CheckedPredicate::of_package(
+                        package_probabilistic_predicate(
                             claim.clone(),
                             predicate.clone(),
                             projected.projection().frame_slots(),
@@ -126,7 +131,7 @@ impl BarePackage<'_> {
             };
             nodes.push(node);
         }
-        CheckedTemporalFormula::of_package_form(claim, &nodes, conditions)
+        package_temporal_formula(claim, &nodes, conditions)
             .map_err(|_| pending("probabilistic-bounded-formula"))
     }
 
@@ -291,7 +296,8 @@ impl BarePackage<'_> {
         let profile = if bounded_formula.is_some() {
             self.bounded_probability_profile(&node.node_id)?
         } else {
-            let definition = TemporalProfile::InfiniteTrace.definition();
+            let definition =
+                fsl_semantics::check::temporal_profile_definition(TemporalProfile::InfiniteTrace);
             DefinitionRef::new(definition.authority, definition.identity)
                 .map_err(|_| malformed())?
         };
@@ -503,11 +509,11 @@ impl BarePackage<'_> {
                     )
                     .map_err(|_| malformed())
                 };
-                Ok::<_, BareSelectionFailure>(Confidence {
-                    alpha: rational(&stated.alpha)?,
-                    beta: rational(&stated.beta)?,
-                    indifference: rational(&stated.indifference)?,
-                })
+                Ok::<_, BareSelectionFailure>(fsl_semantics::check::admit_confidence(
+                    rational(&stated.alpha)?,
+                    rational(&stated.beta)?,
+                    rational(&stated.indifference)?,
+                ))
             })
             .transpose()?;
         Ok(PackageProbabilityClaimForm {
@@ -517,7 +523,7 @@ impl BarePackage<'_> {
                 start: usize::try_from(row.declaration_region.start).map_err(|_| malformed())?,
                 end: usize::try_from(row.declaration_region.end).map_err(|_| malformed())?,
             },
-            subject: fsl_semantics::check::ModelSubjectRef {
+            subject: ModelSubjectRef {
                 alias: subject.identity.clone(),
                 package: subject,
             },
@@ -572,7 +578,7 @@ impl BarePackage<'_> {
         let ProbabilisticExact::Quantity { unit, magnitude } = &bound.value else {
             return None;
         };
-        let roots = CheckedTimedModel::from_admitted(self.package()).ok()?;
+        let roots = TimedModelNodes::from_admitted(self.package()).ok()?;
         let mut matching_roots = roots
             .iter()
             .filter(|root| root.model.package == subject.package);

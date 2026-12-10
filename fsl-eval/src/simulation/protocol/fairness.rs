@@ -28,13 +28,15 @@
 //! threads' steps it covers, as a thread target does, and its `each` classes
 //! are one per thread.
 
+use filament_checked::model::protocol::{CheckedProtocol, CheckedScheduling, ControlStep};
 use std::collections::BTreeMap;
 
 use filament_canonical::{Encode, Error, Sink, Writer};
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::source::{CheckedProtocol, CheckedScheduling, ControlStep, ProtocolNodeId};
+
 
 use super::identity::{ProtocolTransition, StepKind, ThreadPath};
 use super::memory::MemoryBranch;
@@ -409,33 +411,33 @@ pub enum ProtocolFairnessError {
 /// `parallel`, one per compensation template, and one over the root; none
 /// under `scheduling adversarial`.
 pub(super) fn scheduler_constraints(protocol: &CheckedProtocol) -> Vec<ProtocolFairness> {
-    if protocol.slots.scheduling == CheckedScheduling::Adversarial {
+    if protocol.scheduling() == CheckedScheduling::Adversarial {
         return Vec::new();
     }
-    let tree = &protocol.controls;
+    let tree = &protocol.controls();
     let mut members = vec![ProtocolFairness::scheduler(ProtocolTarget::Root)];
-    for control in &tree.controls {
+    for control in tree.controls() {
         if control.step() != ControlStep::Parallel {
             continue;
         }
-        let parallel = control.path.join("/");
+        let parallel = control.path().join("/");
         for child in control
-            .children
+            .children()
             .iter()
             .filter_map(|node| tree.control(*node))
         {
             if child.step() == ControlStep::Branch {
                 members.push(ProtocolFairness::scheduler(ProtocolTarget::branch(
                     parallel.clone(),
-                    child.name.clone(),
+                    child.name().to_owned(),
                 )));
             }
         }
     }
-    for compensation in &protocol.obligations.compensations {
+    for compensation in protocol.obligations().compensations() {
         members.push(ProtocolFairness::scheduler(
             ProtocolTarget::CompensationTemplate {
-                template: format!("{}::{}", protocol.name, compensation.name),
+                template: format!("{}::{}", protocol.name(), compensation.name()),
             },
         ));
     }
@@ -448,18 +450,18 @@ pub(super) fn memory_branches(
     protocol: &CheckedProtocol,
     governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
 ) -> Vec<MemoryBranch> {
-    let tree = &protocol.controls;
+    let tree = &protocol.controls();
     let mut branches = Vec::new();
-    for control in &tree.controls {
+    for control in tree.controls() {
         if control.step() != ControlStep::Parallel {
             continue;
         }
-        let Some(model) = governing.get(&control.node) else {
+        let Some(model) = governing.get(&control.node()) else {
             continue;
         };
-        let parallel = control.path.join("/");
+        let parallel = control.path().join("/");
         for child in control
-            .children
+            .children()
             .iter()
             .filter_map(|node| tree.control(*node))
         {
@@ -467,7 +469,7 @@ pub(super) fn memory_branches(
                 branches.push(MemoryBranch {
                     model: *model,
                     parallel: parallel.clone(),
-                    branch: child.name.clone(),
+                    branch: child.name().to_owned(),
                 });
             }
         }
@@ -507,7 +509,7 @@ pub(super) fn fairness_set<'t>(
         ));
     }
     for constraint in authored_targets {
-        if constraint.protocol() != protocol.name {
+        if constraint.protocol() != protocol.name() {
             return Err(ProtocolFairnessError::UnknownProtocolTarget {
                 name: constraint.protocol().to_owned(),
             });
@@ -515,41 +517,42 @@ pub(super) fn fairness_set<'t>(
         let target = match constraint.target() {
             filament_checked::model::protocol::CheckedProtocolTarget::Root => ProtocolTarget::Root,
             filament_checked::model::protocol::CheckedProtocolTarget::AttemptNode { node } => {
-                let node = fsl_semantics::source::ProtocolNodeId(node.index());
-                let control = protocol.controls.control(node).ok_or_else(|| {
+                let node = filament_checked::model::protocol::ProtocolNodeId::new(node.index());
+                let control = protocol.controls().control(node).ok_or_else(|| {
                     ProtocolFairnessError::UnknownProtocolTarget {
                         name: constraint.protocol().to_owned(),
                     }
                 })?;
                 ProtocolTarget::AttemptNode {
-                    node: control.path.join("/"),
+                    node: control.path().join("/"),
                 }
             }
             filament_checked::model::protocol::CheckedProtocolTarget::Branch {
                 parallel,
                 branch,
             } => {
-                let parallel = fsl_semantics::source::ProtocolNodeId(parallel.index());
-                let control = protocol.controls.control(parallel).ok_or_else(|| {
+                let parallel =
+                    filament_checked::model::protocol::ProtocolNodeId::new(parallel.index());
+                let control = protocol.controls().control(parallel).ok_or_else(|| {
                     ProtocolFairnessError::UnknownProtocolTarget {
                         name: constraint.protocol().to_owned(),
                     }
                 })?;
-                ProtocolTarget::branch(control.path.join("/"), branch.clone())
+                ProtocolTarget::branch(control.path().join("/"), branch.clone())
             }
             filament_checked::model::protocol::CheckedProtocolTarget::CompensationTemplate {
                 index,
             } => {
                 let compensation =
                     protocol
-                        .obligations
-                        .compensations
+                        .obligations()
+                        .compensations()
                         .get(*index)
                         .ok_or_else(|| ProtocolFairnessError::UnknownProtocolTarget {
                             name: constraint.protocol().to_owned(),
                         })?;
                 ProtocolTarget::CompensationTemplate {
-                    template: format!("{}::{}", protocol.name, compensation.name),
+                    template: format!("{}::{}", protocol.name(), compensation.name()),
                 }
             }
         };

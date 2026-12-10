@@ -16,6 +16,7 @@
 //! `state-contract.md`: "The model/binding must supply any reference
 //! qualification before evaluation").
 
+use filament_checked::model::observation::Observations;
 use filament_checked::node::NodeKind;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
@@ -24,66 +25,46 @@ use std::marker::PhantomData;
 use std::ops::ControlFlow;
 
 use super::footprint::ReadNode;
-use super::ir::{CheckedNode, Slot};
-use crate::model::clause_observation::Observation;
+use filament_checked::model::observation::Observation;
+use filament_checked::node::Slot;
+use filament_checked::CheckedNode;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
-/// The observation of every model read of one state clause body, by the
-/// read's own location.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Observations {
-    reads: BTreeMap<Location, Observation>,
-}
-
-impl Observations {
-    /// The observations of `body`'s reads, in a clause whose own
-    /// observation is `clause` and whose slots below `roots` are its
-    /// `self`, `result` and operation parameter bindings.
-    ///
-    /// The walk keeps its pending nodes on a heap stack, so no depth of
-    /// checked expression is a limit (ADR-030 D-1).
-    pub(crate) fn of(body: CheckedNode<'_>, clause: Observation, roots: usize) -> Self {
-        let reads = observed_reads(body, clause, roots)
+/// The observations of `body`'s reads, in a clause whose own observation is
+/// `clause` and whose slots below `roots` are its `self`, `result` and
+/// operation parameter bindings.
+///
+/// The walk keeps its pending nodes on a heap stack, so no depth of checked
+/// expression is a limit (ADR-030 D-1).
+pub(crate) fn observations_of(
+    body: CheckedNode<'_>,
+    clause: Observation,
+    roots: usize,
+) -> Observations {
+    filament_checked::construct::observations(
+        observed_reads(body, clause, roots)
             .into_iter()
             .map(|(node, observation)| (node.location().clone(), observation))
-            .collect();
-        Self { reads }
-    }
+            .collect(),
+    )
+}
 
-    /// The observation of the read at `location`, if a model read is there.
-    pub(crate) fn of_read(&self, location: &Location) -> Option<Observation> {
-        self.reads.get(location).copied()
-    }
-
-    /// Borrow the original checked read table without copying source keys.
-    pub(crate) fn as_map(&self) -> &BTreeMap<Location, Observation> {
-        &self.reads
-    }
-
-    /// The same native location lookup under the caller's work admission.
-    /// Linear borrowed equality avoids ExpressionLocation::Ord's private
-    /// collision-path allocations; no location or observation is copied.
-    #[implements("FR-155-AC-5", "FR-226-AC-13")]
-    pub(crate) fn of_read_with_work<E>(
-        &self,
-        location: &Location,
-        work: &mut impl FnMut(u64) -> Result<(), E>,
-    ) -> Result<Option<Observation>, E> {
-        for (candidate, observation) in self.iter() {
-            work(1)?;
-            if location_equal_with_work(candidate, location, work)? {
-                return Ok(Some(observation));
-            }
+/// The observation of the read at `location` under the caller's work
+/// admission. Linear borrowed equality avoids ExpressionLocation::Ord's
+/// private collision-path allocations; no location or observation is copied.
+#[implements("FR-155-AC-5", "FR-226-AC-13")]
+pub(crate) fn observation_of_read_with_work<E>(
+    observations: &BTreeMap<Location, Observation>,
+    location: &Location,
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<Option<Observation>, E> {
+    for (candidate, observation) in observations {
+        work(1)?;
+        if location_equal_with_work(candidate, location, work)? {
+            return Ok(Some(*observation));
         }
-        Ok(None)
     }
-
-    /// Every model read's location and observation, in location order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&Location, Observation)> {
-        self.reads
-            .iter()
-            .map(|(location, observation)| (location, *observation))
-    }
+    Ok(None)
 }
 
 /// Admit the native Eq bound without constructing a path or invoking Ord.

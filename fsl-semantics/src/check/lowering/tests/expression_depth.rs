@@ -26,7 +26,7 @@ pub(super) fn check_on_small_stack(
     form: Form,
     levels: usize,
     limits: CheckingLimits,
-) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     std::thread::Builder::new()
         .stack_size(STACK)
         .spawn(move || {
@@ -43,7 +43,7 @@ pub(super) fn check_on_small_stack(
 
 /// What a check gives: checked, or the distinct causes it refused on.
 fn outcome(
-    checked: Result<FslCheckedGraph, Vec<SemanticCheckRefusal>>,
+    checked: Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>,
 ) -> Result<(), Vec<CheckCause>> {
     checked.map(|_| ()).map_err(|refusals| {
         let mut causes: Vec<CheckCause> = Vec::new();

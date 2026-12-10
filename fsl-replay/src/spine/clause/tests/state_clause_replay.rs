@@ -57,7 +57,7 @@ fn clause_identity(unit: &Unit, clause: &str) -> (NodeKey, OccurrenceKey) {
         .graph()
         .state_clause(clause)
         .expect("the clause is declared");
-    let node = wire(clause.identity());
+    let node = wire(clause.identity().clone());
     (
         node.clone(),
         OccurrenceKey::new(node, clause.claim().clone()),

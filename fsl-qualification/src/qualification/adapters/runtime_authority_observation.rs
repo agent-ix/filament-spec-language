@@ -2,6 +2,7 @@
 //! FR-1062 fixture observations; these are not native result/error envelopes.
 
 use crate::runtime_authority::PlanAuthorityQualificationError;
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_contract_model::{
     CheckedMonitorClockReadErrorCode, CheckedPackageLimit, CheckedPackagePendingOutcome,
     NativeJoinBudget, NativeJoinCharge, NativeJoinChargeKind, NativeJoinDeniedCharge,
@@ -16,7 +17,7 @@ use filament_observation::authority::{
 use fsl_analyze::monitor_root::{AdmittedPlanAuthority, PlanAuthorityRefusal};
 use fsl_command::unique_json::Deep;
 use fsl_foundation::node_wire;
-use fsl_semantics::check::{TimeNominalNode, TimeNominalOrigin, TimeSourceKind};
+use fsl_semantics::check::{TimeNominalNode, TimeNominalOrigin};
 use fsl_semantics::value::{nominal_payload::NominalPayload, NodeOwner};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};

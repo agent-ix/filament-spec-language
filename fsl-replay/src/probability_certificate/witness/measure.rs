@@ -17,7 +17,7 @@ fn measure_error(error: MeasureError) -> ProbabilityWitnessError {
 #[implements("FR-203-AC-32")]
 fn read(
     system: &ModelSystem<'_>,
-    predicates: &[&fsl_semantics::check::CheckedPredicate],
+    predicates: &[&filament_checked::model::probabilistic::CheckedPredicate],
     binding: Option<&ObjectReference>,
     state: &ModelSimState,
     cancel: &Cancel,
@@ -219,7 +219,7 @@ pub(super) fn replay(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    let kind = match &claim.form {
+    let kind = match &claim.form() {
         ProbForm::Probability { .. } => MeasurePayoffKind::Event,
         ProbForm::Quantile { .. } => MeasurePayoffKind::Satisfied,
         _ => return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into()),
@@ -435,7 +435,7 @@ pub(super) fn replay(
                 ..
             }
         );
-        let is_violating = match &claim.form {
+        let is_violating = match &claim.form() {
             ProbForm::Quantile {
                 threshold: Bound::AtMost(_),
                 ..
@@ -454,7 +454,7 @@ pub(super) fn replay(
             } => value == rational(1),
             _ => return Err(ProbabilityWitnessError::Refused),
         };
-        if !is_violating && !(unactivated && matches!(claim.form, ProbForm::Quantile { .. })) {
+        if !is_violating && !(unactivated && matches!(claim.form(), ProbForm::Quantile { .. })) {
             return Ok(ProbabilityWitnessReplay::Parity);
         }
         for previous in &cylinders {
@@ -474,7 +474,7 @@ pub(super) fn replay(
             limits,
         )?;
         cylinders.push(path);
-        if unactivated && matches!(claim.form, ProbForm::Quantile { .. }) {
+        if unactivated && matches!(claim.form(), ProbForm::Quantile { .. }) {
             never = bounded::arithmetic(
                 filament_exact::RationalArithmetic::Add(&never, &mass),
                 &mut meter,
@@ -498,7 +498,7 @@ pub(super) fn replay(
             cancel,
         )
     };
-    let holds = match &claim.form {
+    let holds = match &claim.form() {
         ProbForm::Quantile { q, threshold, .. } => {
             let remaining = one_minus(&never, &mut meter)?;
             let coefficient = match threshold {
@@ -636,7 +636,7 @@ pub(super) fn replay_undefined(
         )
         .with_cancel(cancel.clone());
     let mut storage = 0;
-    let kind = match &claim.form {
+    let kind = match &claim.form() {
         ProbForm::Quantile { .. } => MeasurePayoffKind::Satisfied,
         ProbForm::MeanOfFraction { .. } => MeasurePayoffKind::Fraction,
         _ => MeasurePayoffKind::Event,
@@ -952,7 +952,7 @@ pub(super) fn replay_subsystem(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    if !matches!(claim.form, ProbForm::MeanOfFraction { .. }) || !witness.paths.is_empty() {
+    if !matches!(claim.form(), ProbForm::MeanOfFraction { .. }) || !witness.paths.is_empty() {
         return Err(ProbabilityWitnessError::Refused);
     }
     // A time-window fraction over a timed subject is certified on the timed

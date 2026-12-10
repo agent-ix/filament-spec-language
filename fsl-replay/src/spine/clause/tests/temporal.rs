@@ -1596,11 +1596,12 @@ fn observed_replay_request(
     )
     .expect("the temporal fixture compiles with its explicit clock selection");
     let package = compiled.checked.package();
-    let clause_node = package
+    let (clause_node, clause_facts) = package
         .graph()
         .temporal_clauses()
         .iter()
-        .find(|node| node.clause().name() == name)
+        .zip(package.graph().temporal_clause_facts())
+        .find(|(node, _)| node.clause().name() == name)
         .expect("the fixture temporal clause exists");
     let node = clause_node.identity().clone();
     let occurrence = OccurrenceKey::new(node.clone(), clause_node.claim().clone());
@@ -1643,7 +1644,12 @@ fn observed_replay_request(
                 .formula()
                 .nodes()
                 .iter()
-                .position(|node| matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }))
+                .position(|node| {
+                    matches!(
+                        node,
+                        filament_checked::model::temporal::FormulaNode::Holds { .. }
+                    )
+                })
                 .and_then(|index| clause_node.clause().formula().node_id(index))
                 .map(|node| {
                     filament_checked::model::temporal::FormulaNodeId::from_arena_index(node.index())
@@ -1674,12 +1680,13 @@ fn observed_replay_request(
         loop_start,
         fairness: clause_node.clause().fairness().to_vec(),
         interval: match &kind {
-            crate::ObservedTemporalKind::Formula => clause_node
-                .clause()
+            crate::ObservedTemporalKind::Formula => clause_facts
                 .operators()
                 .iter()
                 .find_map(|operator| match operator.interval.as_ref() {
-                    Some(fsl_semantics::check::CheckedInterval::Steps(interval)) => Some(*interval),
+                    Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)) => {
+                        Some(*interval)
+                    }
                     _ => None,
                 }),
             crate::ObservedTemporalKind::UndefinedEvaluation { .. } => None,
@@ -1992,7 +1999,7 @@ fn a_clause_run_over_a_trace_settles_no_item() {
 /// (exit 21), and a broken invariant is an internal failure (exit 30).
 #[test]
 fn a_temporal_refusal_takes_its_category_from_its_catalog_code() {
-    use fsl_semantics::check::TemporalProfile;
+    use filament_checked::model::temporal::TemporalProfile;
     let category = |refusal| ClauseDisposition::TemporalRefusal(refusal).category();
     assert_eq!(category(TemporalTraceRefusal::EmptyLoop), Category::Refusal);
     assert_eq!(
@@ -2900,7 +2907,7 @@ fn snapshot_window_report(
                     .support
                     .iter()
                     .map(|pair| {
-                        let atom = super::super::temporal::source_formula_node_id(pair.atom);
+                        let atom = pair.atom;
                         crate::spine::FiniteWindowSupport {
                             position: pair.position.index(),
                             atom: report

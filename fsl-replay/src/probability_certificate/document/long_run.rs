@@ -847,23 +847,23 @@ fn subject(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cx.cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cx.cancel)?;
     let ProbForm::LongRunFraction {
         bound,
         predicate,
         weight,
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     if !matches!(
-        fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity()),
+        fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity()),
         Some(
-            fsl_semantics::check::TemporalProfile::InfiniteTrace
-                | fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+            filament_checked::model::temporal::TemporalProfile::InfiniteTrace
+                | filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         )
     ) || !matches!(
-        TimedSystem::for_subject(system, &claim.subject),
+        TimedSystem::for_subject(system, &claim.subject()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -872,8 +872,8 @@ fn subject(
     let reference = binding.as_ref().map(|b| &b.reference);
     // `None` is `under every scheduler`: the graph keeps every action as a choice.
     let workload = claim_workload(system, claim)?;
-    let optimization = LongRunOptimization::of(&claim.scheduler, bound);
-    let fairness = if claim.fairness.is_empty() {
+    let optimization = LongRunOptimization::of(&claim.scheduler(), bound);
+    let fairness = if claim.fairness().is_empty() {
         Vec::new()
     } else {
         super::fairness::records(
@@ -892,10 +892,10 @@ fn subject(
     let objective = match weight {
         // FR-186 delay weighting reads a timed subject, which the guard above
         // already refused: this certificate covers untimed workloads only.
-        Some(fsl_semantics::check::Weighting::Delay) => {
+        Some(filament_checked::model::probabilistic::Weighting::Delay) => {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        Some(fsl_semantics::check::Weighting::Reward(name)) => {
+        Some(filament_checked::model::probabilistic::Weighting::Reward(name)) => {
             #[cfg(feature = "test-support")]
             cx.phase(LongRunProbabilityPhase::Unit)?;
             cx.work(1)?;
@@ -910,7 +910,7 @@ fn subject(
         }
         None => None,
     };
-    if workload.is_none() && objective.is_some() && !claim.fairness.is_empty() {
+    if workload.is_none() && objective.is_some() && !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let mut weights = BTreeMap::new();
@@ -943,7 +943,7 @@ fn subject(
     let mut issue = None;
     let graph = enumerate_model_graph_with_distributions(
         system,
-        None::<&fsl_semantics::check::CheckedPredicate>,
+        None::<&filament_checked::model::probabilistic::CheckedPredicate>,
         reference,
         limits.states,
         limits.edges,
@@ -1197,7 +1197,7 @@ fn subject(
         graph,
         optimization,
         fairness,
-        constraints: claim.fairness.clone(),
+        constraints: claim.fairness().to_vec(),
         reference: reference.cloned(),
         bound: bound.clone(),
         weight: objective,

@@ -24,7 +24,7 @@ pub(super) fn derive(
     if !graph.pending_nodes.is_empty() || graph.roots.is_empty() {
         return Err(unavailable());
     }
-    if timed.source().source != fsl_semantics::check::TimeSourceKind::Dense
+    if timed.source().source != filament_checked::model::temporal::TimeSourceKind::Dense
         || timed.tick_period().is_some()
     {
         return Ok(BTreeSet::new());
@@ -201,9 +201,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Upper")
+            .find(|claim| claim.name() == "Upper")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
         let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
@@ -262,9 +262,9 @@ mod tests {
                 .probabilistic_model()
                 .claims()
                 .iter()
-                .find(|claim| claim.name == "Upper")
+                .find(|claim| claim.name() == "Upper")
                 .unwrap();
-            let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+            let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
             let cancel = filament_exact::Cancel::new();
             let limits =
                 crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(

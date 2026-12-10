@@ -11,7 +11,7 @@ use super::super::native::Stop;
 use super::super::producer::Producers;
 use super::PreparedDataRoots;
 
-fn with_body(run: impl FnOnce(&fsl_semantics::CheckedBody)) {
+fn with_body(run: impl FnOnce(&filament_checked::CheckedBody)) {
     let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../../examples/config-version/model.semantic-ir.json"
     )
@@ -29,7 +29,7 @@ function literal_root using v(): String pure { "héllo🌱" }
                 .graph()
                 .function_state(0)
                 .expect("actual checked native function");
-            run(function.body.body());
+            run(function.body().body());
         },
     );
 }
@@ -41,7 +41,7 @@ fn setup_registers_actual_evaluator_view_inputs_and_only_one_repeated_root() {
         let filament_checked::NodeKind::Literal(source) = body.root().kind() else {
             panic!("actual source literal")
         };
-        let native_node = body.root().evaluator_node();
+        let native_node = body.root();
         let filament_checked::NodeKind::Literal(native) = native_node.kind() else {
             panic!("actual native literal")
         };
@@ -50,10 +50,10 @@ fn setup_registers_actual_evaluator_view_inputs_and_only_one_repeated_root() {
             panic!("native String literal")
         };
         assert_eq!(source_text, native_text);
-        assert_ne!(
+        assert_eq!(
             source_text.as_ptr(),
             native_text.as_ptr(),
-            "original native view owns its real separate scalar buffer"
+            "FR-400: the source view and the evaluator view are one buffer, no second arena"
         );
         let owner = DiagnosticBudget::new(
             1_000_000,
@@ -69,7 +69,7 @@ fn setup_registers_actual_evaluator_view_inputs_and_only_one_repeated_root() {
         assert_eq!(roots.values.len(), 1);
         assert_eq!(roots.types.len(), 1);
         assert!(std::ptr::eq(roots.values[0], &native.0));
-        assert!(!std::ptr::eq(roots.values[0], &source.0));
+        assert!(std::ptr::eq(roots.values[0], &source.0));
         let before = owner.usage();
         roots
             .source_body(body, &mut producers)
@@ -86,7 +86,7 @@ fn setup_registers_actual_evaluator_view_inputs_and_only_one_repeated_root() {
 }
 
 fn inspect(
-    body: &fsl_semantics::CheckedBody,
+    body: &filament_checked::CheckedBody,
     bytes: u64,
     work: u64,
     prefix: u64,

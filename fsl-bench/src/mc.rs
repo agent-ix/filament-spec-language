@@ -419,7 +419,9 @@ fn check_item_with_options(
     .map_err(|refusal| fail("check_model", refusal))
 }
 
-fn first_clause(world: &World) -> Result<&fsl_semantics::check::CheckedTemporalClause, AxisError> {
+fn first_clause(
+    world: &World,
+) -> Result<&filament_checked::model::temporal::CheckedTemporalClause, AxisError> {
     world
         .package
         .graph()
@@ -949,11 +951,14 @@ pub fn service(epsilon_ten_thousandths: u32, parser: &ParserContext) -> Result<W
 /// [`AxisError`] when the claim does not complete.
 #[implements("FR-191-AC-6")]
 pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
-    let claim = world
-        .package
-        .graph()
+    let graph = world.package.graph();
+    let claim = graph
         .probabilistic_model()
-        .claim("P95")
+        .claims()
+        .iter()
+        .zip(world.package.graph().probabilistic_facts().claims())
+        .find(|(claim, _)| claim.name() == "P95")
+        .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
         .ok_or_else(|| fail("claim", "P95 is not checked"))?;
     let sampler = DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
         .map_err(|e| fail("sampler", e))?;
@@ -1133,7 +1138,10 @@ mod tests {
         );
         let world = keys(1, 1, &parser).expect("key fixture builds");
         let system = ModelSystem::new(world.simulation()).expect("model admits");
-        let state = system.initial().remove(0);
+        let state = system
+            .try_initial()
+            .expect("model initial states build")
+            .remove(0);
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         let expected = filament_canonical::to_vec(
             &system.key(&state),

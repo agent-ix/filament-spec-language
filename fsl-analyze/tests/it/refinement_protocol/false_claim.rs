@@ -38,7 +38,7 @@ fn world(strengthened: bool) -> World {
 fn safety(world: &World) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),

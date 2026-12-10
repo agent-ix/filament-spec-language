@@ -546,7 +546,8 @@ mod import_view_debug_tests {
     /// Provenance: QSL-1358, QSL-381; component completeness regression.
     #[test]
     fn retained_timed_and_protocol_keys_share_one_complete_debug_table() {
-        use crate::check::{CheckedJoinPolicy, CheckedProtocolNodeKeys, ConstraintTargetNodes};
+        use crate::check::ConstraintTargetNodes;
+        use filament_checked::model::protocol::{CheckedJoinPolicy, CheckedProtocolNodeKeys};
         use filament_semantic_value::node_table::scoped;
         use std::fmt;
         struct Records(
@@ -580,12 +581,16 @@ mod import_view_debug_tests {
                     CheckedJoinPolicy::Predicate {
                         function: key.clone(),
                     },
-                    CheckedProtocolNodeKeys {
-                        clause: Some(key.clone()),
-                        compensations: BTreeMap::from([(0, key.clone())]),
-                        terminal: Some(key),
-                        ..Default::default()
-                    },
+                    filament_checked::construct::checked_protocol_node_keys(
+                        Some(key.clone()),
+                        BTreeMap::new(),
+                        BTreeMap::new(),
+                        BTreeMap::new(),
+                        BTreeMap::from([(0, key.clone())]),
+                        Some(key),
+                        Vec::new(),
+                        Vec::new(),
+                    ),
                 );
                 let text = format!("{records:?}");
                 assert_eq!(

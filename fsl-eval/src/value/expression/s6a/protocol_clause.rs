@@ -8,15 +8,15 @@
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
+use filament_checked::model::observation::Observation;
+use filament_checked::model::state_clause::CheckedStateClause;
 use filament_eval::{EvalOutcome, FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, NodeKey, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_semantics::check::ProtocolClauseFamily;
-use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedInvocation, FrameVerdict, FrameWitness};
-use fsl_semantics::source::CheckedStateClause;
 use fsl_semantics::CheckedGraph;
 
 use super::super::causes::ProtocolClauseFrameRefusal;
@@ -188,13 +188,13 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
                         InternalFault::new("S6a", "checked-identity-not-resolved-by-package")
                     })?;
                 let (outcome, witness) =
-                    frame_outcome(invocation, frame.operation().declaration.effect())?;
+                    frame_outcome(invocation, frame.operation().declaration().effect())?;
                 env.witness = witness;
                 return Ok(outcome);
             }
         };
         let clause = declaration
-            .filter(|clause| clause.identity() == *checked)
+            .filter(|clause| *clause.identity() == *checked)
             .ok_or_else(|| InternalFault::new("S6a", "checked-identity-not-resolved-by-package"))?;
         let Some(bindings) = bindings else {
             return Err(InternalFault::new(
@@ -225,7 +225,7 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
             None => machine,
         };
         let (evaluation, trail) =
-            machine.run_traced(clause.body().evaluator_node(), clause.slots(), bindings)?;
+            machine.run_traced(clause.body().root(), clause.slots(), bindings)?;
         env.trail = Some(trail);
         env.location = evaluation.location;
         env.losses = evaluation.losses;
@@ -251,7 +251,7 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
 /// frame node binds. Charges nothing.
 pub(crate) fn frame_outcome(
     invocation: &AdmittedInvocation<'_>,
-    effect: &fsl_semantics::model::domain_package::OperationEffect,
+    effect: &filament_checked::model::domain_package::OperationEffect,
 ) -> Result<(EvalOutcome<Value>, Option<Box<FrameWitness>>), InternalFault> {
     Ok(match invocation.check_frame(effect)? {
         FrameVerdict::Holds => (

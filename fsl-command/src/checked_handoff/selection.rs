@@ -5,11 +5,12 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedPackageReadLimits, CheckedPackageV2, CheckedTerm,
     ClaimForm, ClockConfiguration, ExecutionPoint, ProtocolForm, TemporalForm,
 };
-use fsl_semantics::check::{Activation, TemporalProfile};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
@@ -405,20 +406,20 @@ impl CheckedHandoffSelection {
             let mut requirements = Vec::new();
             for protocol in graph.protocols() {
                 let named = protocol
-                    .requirements
+                    .requirements()
                     .iter()
-                    .any(|requirement| requirement.temporal == position);
+                    .any(|requirement| requirement.temporal() == position);
                 if !named {
                     continue;
                 }
                 let key = graph
-                    .protocol_node_keys(&protocol.name)
-                    .and_then(|keys| keys.clause.as_ref())
+                    .protocol_node_keys(&protocol.name())
+                    .and_then(|keys| keys.clause())
                     .ok_or_else(|| Error::Unnameable {
-                        what: format!("protocol clause node of {}", protocol.name),
+                        what: format!("protocol clause node of {}", protocol.name()),
                     })?;
                 requirements.push(RequirementRow {
-                    protocol: protocol.name.clone(),
+                    protocol: protocol.name().to_owned(),
                     node: id(key, "protocol clause id")?,
                 });
             }
@@ -473,29 +474,29 @@ impl CheckedHandoffSelection {
                 })
         };
         for protocol in graph.protocols() {
-            let keys = graph.protocol_node_keys(&protocol.name);
-            for (index, template) in protocol.obligations.compensations.iter().enumerate() {
+            let keys = graph.protocol_node_keys(&protocol.name());
+            for (index, template) in protocol.obligations().compensations().iter().enumerate() {
                 let key = keys
-                    .and_then(|keys| keys.compensations.get(&index))
+                    .and_then(|keys| keys.compensations().get(&index))
                     .ok_or_else(|| Error::Unnameable {
-                        what: format!("compensation node of {}", template.name),
+                        what: format!("compensation node of {}", template.name()),
                     })?;
-                let binding = protocol_binding(&template.name, &template.clock);
+                let binding = protocol_binding(template.name(), template.clock());
                 compensation_rows.push(CompensationRow {
                     node: id(key, "compensation id")?,
-                    name: text(&template.name),
+                    name: text(template.name()),
                     binding,
                 });
             }
         }
         let mut await_rows = Vec::new();
         for protocol in graph.protocols() {
-            for awaited in &protocol.awaits {
+            for awaited in protocol.awaits() {
                 let key = graph
-                    .protocol_node_keys(&protocol.name)
-                    .and_then(|keys| keys.nodes.get(&awaited.node))
+                    .protocol_node_keys(&protocol.name())
+                    .and_then(|keys| keys.nodes().get(&awaited.node()))
                     .ok_or_else(|| Error::Unnameable {
-                        what: format!("Await node of {}::{}", protocol.name, awaited.name),
+                        what: format!("Await node of {}::{}", protocol.name(), awaited.name()),
                     })?;
                 let mut occurrences = graph.occurrences().filter_map(|(node, origin, _)| {
                     (node == *key && origin.role().as_str() == "declaration")
@@ -504,19 +505,21 @@ impl CheckedHandoffSelection {
                 let occurrence = occurrences.next().ok_or_else(|| Error::Unnameable {
                     what: format!(
                         "Await declaration occurrence of {}::{}",
-                        protocol.name, awaited.name
+                        protocol.name(),
+                        awaited.name()
                     ),
                 })?;
                 if occurrences.next().is_some() {
                     return Err(Error::Unnameable {
                         what: format!(
                             "ambiguous Await declaration occurrence of {}::{}",
-                            protocol.name, awaited.name
+                            protocol.name(),
+                            awaited.name()
                         ),
                     });
                 }
-                let name = format!("await {}::{}", protocol.name, awaited.name);
-                let binding = protocol_binding(&name, &awaited.clock);
+                let name = format!("await {}::{}", protocol.name(), awaited.name());
+                let binding = protocol_binding(&name, awaited.clock());
                 await_rows.push(AwaitRow {
                     node: id(key, "Await node id")?,
                     name,
@@ -533,12 +536,10 @@ impl CheckedHandoffSelection {
                 })?;
         let mut hyper_nodes = std::collections::BTreeSet::new();
         let mut hyper_wrappers = std::collections::BTreeSet::new();
-        for hyper in graph.hyper_clauses() {
-            let occurrence = hyper
-                .assembled_occurrence()
-                .ok_or_else(|| Error::Unnameable {
-                    what: format!("hyperproperty node of {}", hyper.name()),
-                })?;
+        for (hyper, hyper_facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
+            let occurrence = hyper.occurrence().ok_or_else(|| Error::Unnameable {
+                what: format!("hyperproperty node of {}", hyper.name()),
+            })?;
             hyper_nodes.insert(occurrence.node().clone());
             hyper_wrappers.insert(
                 fsl_package::hyper_wrapper(graph, occurrence.node()).map_err(|_| {
@@ -581,8 +582,8 @@ impl CheckedHandoffSelection {
                     None if clocked => derived
                         .iter()
                         .find(|held| {
-                            held.declaration_span == hyper.span()
-                                && held.trace.as_deref() == Some(quantifier.variable.as_str())
+                            held.declaration_span == hyper_facts.span()
+                                && held.trace.as_deref() == Some(quantifier.variable())
                         })
                         .map(|held| {
                             clock_name().map(|clock_name| BindingRow {
@@ -594,7 +595,7 @@ impl CheckedHandoffSelection {
                     None => None,
                 };
                 traces.push(TraceRow {
-                    trace: text(&quantifier.variable),
+                    trace: text(quantifier.variable()),
                     binding,
                 });
             }
@@ -612,7 +613,7 @@ impl CheckedHandoffSelection {
         // (FR-517 "node counts").
         let clause_nodes: std::collections::BTreeSet<filament_exact::NodeKey> = clauses
             .iter()
-            .map(|clause| clause.identity())
+            .map(|clause| clause.identity().clone())
             .chain(
                 graph
                     .hybrid_claim_sites()
@@ -628,16 +629,16 @@ impl CheckedHandoffSelection {
             .iter()
             .filter(|protocol| {
                 graph
-                    .protocol_node_keys(&protocol.name)
-                    .is_some_and(|keys| keys.clause.is_some())
+                    .protocol_node_keys(&protocol.name())
+                    .is_some_and(|keys| keys.clause().is_some())
             })
             .count();
         node_counts.insert(text("protocol/protocol_clause"), protocol_clauses as u64);
         let compensations: usize = graph
             .protocols()
             .iter()
-            .filter_map(|protocol| graph.protocol_node_keys(&protocol.name))
-            .map(|keys| keys.compensations.len())
+            .filter_map(|protocol| graph.protocol_node_keys(&protocol.name()))
+            .map(|keys| keys.compensations().len())
             .sum();
         node_counts.insert(text("protocol/compensation"), compensations as u64);
         let mut models = Vec::with_capacity(compiled.models.len());

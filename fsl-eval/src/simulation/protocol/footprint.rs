@@ -77,16 +77,18 @@
 //! read-modify-write that applies as a load keeps the read-modify-write's
 //! larger footprint.
 
+use filament_checked::model::protocol::{CheckedJoinPolicy, CheckedOutstanding, ControlStep};
 use std::collections::BTreeSet;
 
 use filament_checked::model::protocol::AccessClass;
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::protocol::ChannelOverflow;
-use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId};
+
 use ix_trace_rs::implements;
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use fsl_semantics::source::footprint::FootprintRefusal;
-use fsl_semantics::source::TemporalClauseNode;
 
 use super::access::{InstanceAccess, StateWeakAccesses, ThreadAttempt};
 use super::identity::{PositionAnchor, ProtocolTransition, RegistrationKey, StepKind, ThreadPath};
@@ -505,7 +507,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// FSpec FR-383 gives no footprint rule.
     pub fn claim_reads(
         &self,
-        clause: &TemporalClauseNode,
+        clause: &CheckedTemporalClauseNode,
         atoms: &[FormulaNodeId],
         over: &ModelInstance,
         state: &ProtocolState<M>,
@@ -513,8 +515,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let observed = self.memory.atom_values(&state.memory, &state.model);
         let mut locations = BTreeSet::new();
         for atom in atoms {
-            let Some((condition, _)) =
-                fsl_semantics::source::temporal_condition(clause, atom.index())
+            let Some((condition, _)) = clause
+                .conditions()
+                .get(&atom.index())
+                .map(|(body, slots)| (body.root(), *slots))
             else {
                 continue;
             };
@@ -1269,10 +1273,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .flatten()
             .map(|slot| {
                 protocol
-                    .slots
-                    .binders
+                    .slots().scopes().binders()
                     .get(*slot)
-                    .map(|binder| (binder.name.clone(), binder.value_type.clone()))
+                    .map(|binder| (binder.name().to_owned(), binder.value_type().clone()))
                     .ok_or_else(|| ProtocolRefusal::fault("a-root-binder-has-a-slot"))
             })
             .collect()

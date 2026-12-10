@@ -677,101 +677,11 @@ fn cause_member(
         PlanStopCause::InvariantUndetermined { invariant, .. } => {
             json!({"type": "invariant-undetermined", "invariant": invariant})
         }
-        PlanStopCause::FamilySemanticIncomplete(mut cause) => {
-            let mut value = json!({
-                "type": "family-semantic-incomplete",
-                "code": cause.code,
-                "cause": cause.cause,
-            });
-            let owner = output_owner
-                .as_deref_mut()
-                .ok_or(fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending)?;
-            let projection =
-                cause.project_fields(&mut |request| owner.admit_value_funding(request));
-            if let Err(failure) = projection {
-                match failure {
-                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Unavailable => {}
-                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Pending => {
-                        return Err(
-                            fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending,
-                        );
-                    }
-                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
-                        filament_exact::ValueFundingError::Policy(error),
-                    ) => {
-                        return Err(fsl_analyze::plan_search::PlanSearchError::Output(
-                            fsl_replay::CauseCodecError::IncompleteProjectionAdmission(error),
-                        ));
-                    }
-                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
-                        filament_exact::ValueFundingError::Allocation { requested },
-                    ) => {
-                        return Err(fsl_analyze::plan_search::PlanSearchError::Output(
-                            fsl_replay::CauseCodecError::IncompleteProjectionNative(
-                                fsl_replay::IncompleteProjectionNativeFailure::Allocation {
-                                    requested,
-                                },
-                            ),
-                        ));
-                    }
-                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
-                        filament_exact::ValueFundingError::Capacity { requested },
-                    ) => {
-                        return Err(fsl_analyze::plan_search::PlanSearchError::Output(
-                            fsl_replay::CauseCodecError::IncompleteProjectionNative(
-                                fsl_replay::IncompleteProjectionNativeFailure::Capacity {
-                                    requested,
-                                },
-                            ),
-                        ));
-                    }
-                }
-            }
-            let fields = match cause.projected_fields() {
-                Ok(fields) => fields
-                    .map(|fields| fsl_replay::projected_fields_json(fields, owner))
-                    .transpose()?,
-                Err(
-                    fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
-                ) => None,
-                Err(fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending) => {
-                    return Err(
-                        fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending,
-                    )
-                }
-            };
-            if let Some(fields) = fields {
-                value["fields"] = fields;
-            }
-            if let Some(index) = cause.occurrence_index {
-                value["occurrence_index"] = json!(index);
-            }
-            if let Some(path) = cause.source_value_path() {
-                value["value_path"] =
-                    fsl_replay::runtime_value_path_json(path, output_owner.as_deref_mut())?;
-            }
-            value
+        PlanStopCause::FamilySemanticIncomplete(cause) => {
+            family_incomplete_member(&cause, output_owner.as_deref_mut())?
         }
         PlanStopCause::RetainedFamilySemanticIncomplete(cause) => {
-            let cause = cause.cause();
-            let owner = output_owner
-                .as_deref_mut()
-                .ok_or(fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending)?;
-            let mut value = json!({
-                "type": "family-semantic-incomplete",
-                "code": cause.code,
-                "cause": cause.cause,
-            });
-            if let Some(fields) = fsl_replay::incomplete_fields_json(cause, owner)? {
-                value["fields"] = fields;
-            }
-            if let Some(index) = cause.occurrence_index {
-                value["occurrence_index"] = json!(index);
-            }
-            if let Some(path) = cause.source_value_path() {
-                value["value_path"] = fsl_replay::runtime_value_path_json(path, Some(owner))?;
-            }
-            value
+            family_incomplete_member(cause.cause(), output_owner.as_deref_mut())?
         }
         PlanStopCause::MeterIncomplete(incomplete) => json!({
             "type": "limit-reached",
@@ -781,6 +691,31 @@ fn cause_member(
         }),
         PlanStopCause::Inconclusive(cause) => json!({"type": cause.as_str()}),
     })
+}
+
+/// The `family-semantic-incomplete` cause of an owned or retained stop.
+#[implements("FSpec-FR-331-AC-87", "FR-090-AC-27")]
+fn family_incomplete_member(
+    cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
+    owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
+    let owner =
+        owner.ok_or(fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending)?;
+    let mut value = json!({
+        "type": "family-semantic-incomplete",
+        "code": cause.code,
+        "cause": cause.cause,
+    });
+    if let Some(fields) = fsl_replay::incomplete_fields_json(cause, owner)? {
+        value["fields"] = fields;
+    }
+    if let Some(index) = cause.occurrence_index {
+        value["occurrence_index"] = json!(index);
+    }
+    if let Some(path) = cause.source_value_path() {
+        value["value_path"] = fsl_replay::runtime_value_path_json(path, Some(owner))?;
+    }
+    Ok(value)
 }
 
 #[cfg(test)]
@@ -1032,6 +967,41 @@ mod tests {
                 "setting": "accounting.projection_bytes",
             })
         );
+    }
+
+    /// FR-090-AC-27: a family with no projection of its fields is refused, not
+    /// written as a cause that has none.
+    #[test]
+    #[trace("FR-090-AC-27", "FSpec-FR-331-AC-87")]
+    fn a_plan_stop_refuses_unavailable_family_fields() {
+        use fsl_foundation::semantic_incomplete::{
+            IncompleteFields, IncompleteProjectionState, SemanticIncomplete,
+        };
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 256,
+                output_bytes: 4096,
+            },
+        );
+        let cause = SemanticIncomplete {
+            code: "unavailable_observation".to_owned(),
+            cause: "missing-required-valuation".to_owned(),
+            fields: IncompleteFields::Unavailable,
+            occurrence_index: None,
+            value_path: None,
+            source: None,
+        };
+        assert!(matches!(
+            cause_member(
+                fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(cause),
+                Some(&mut owner),
+            ),
+            Err(fsl_analyze::plan_search::PlanSearchError::Output(
+                fsl_replay::CauseCodecError::IncompleteProjection(
+                    IncompleteProjectionState::Unavailable
+                )
+            ))
+        ));
     }
 
     /// FSpec FR-801-AC-7: an override replaces only its member.

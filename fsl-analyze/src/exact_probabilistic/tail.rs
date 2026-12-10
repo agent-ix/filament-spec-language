@@ -8,7 +8,7 @@
 //! checker computes the same table itself and shares no code with this
 //! function (FR-921).
 
-use fsl_semantics::check::Bound;
+use filament_checked::model::probabilistic::Bound;
 use ix_trace_rs::implements;
 
 use super::{DeadlineKind, DeadlinePhase};

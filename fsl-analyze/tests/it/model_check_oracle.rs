@@ -448,7 +448,7 @@ mod catalogue_verdicts {
             &world,
             &selections,
             *lasso.clone(),
-            liveness_node,
+            liveness_node.clone(),
             liveness_occurrence,
         );
         assert!(matches!(

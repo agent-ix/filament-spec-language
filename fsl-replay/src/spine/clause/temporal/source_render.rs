@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-283: caller text at an original checked atom's exact source span.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::FormulaNodeId;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{Source, Span};
-use fsl_semantics::check::{FormulaNode, FormulaNodeId, TemporalClauseNode};
 use ix_trace_rs::implements;
 
 use super::RunRefusal;
@@ -15,7 +17,7 @@ use crate::spine::call::temporal_run as fault;
 pub(super) fn atom_name(
     package: &fsl_package::CheckedPackage,
     sources: &[Source],
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     atom: FormulaNodeId,
 ) -> Result<super::RenderedClauseAtom, Box<RunRefusal>> {
     if !matches!(
@@ -24,13 +26,14 @@ pub(super) fn atom_name(
     ) {
         return Err(fault("named-atom-is-a-holds-or-aggregate-node"));
     }
-    let span = node
-        .clause()
-        .formula_span(atom)
+    let span = package
+        .graph()
+        .temporal_clause_facts_of(node)
+        .and_then(|facts| facts.formula_span(atom))
         .ok_or_else(|| fault("source-atom-has-its-original-formula-span"))?;
     let graph = package.graph();
     let declaration = graph
-        .occurrence(node.identity(), node.claim())
+        .occurrence(node.identity().clone(), node.claim())
         .and_then(|location| graph.region(location))
         .ok_or_else(|| fault("clause-declaration-has-a-region"))?;
     let region = SourceRegion::new(

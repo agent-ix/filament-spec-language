@@ -6,10 +6,10 @@
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::Span;
 
-use crate::check::profile::TemporalProfile;
 use crate::check::refusal::type_fault_class;
 use crate::check::refusal::TimeUnitCause;
 use crate::check::type_form::TypeFormFault;
+use filament_checked::model::temporal::TemporalProfile;
 
 /// What made a hybrid declaration malformed (`invalid_model_binding` /
 /// `malformed-declaration`).
