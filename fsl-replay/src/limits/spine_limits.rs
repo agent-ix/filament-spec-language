@@ -350,6 +350,17 @@ pub fn default_accounting(work_units: u64) -> ScalarLimits {
     }
 }
 
+/// The S1 limit a request names that is above this executor's reader
+/// limit (ADR-013 O-26: "a limit above the reader limit").
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LimitAboveReader {
+    /// The request's `s1.input_bytes` entry.
+    pub requested: u64,
+    /// The reader limit: `replay.input_bytes`, the most bytes any admitted
+    /// request can carry.
+    pub reader: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use fsl_foundation::{Setting, SettingLimits};
@@ -389,15 +400,4 @@ mod tests {
         assert_eq!(limits.imports.read_storage_bytes, 0);
         assert_eq!(limits.imports.storage, 16_777_216);
     }
-}
-
-/// The S1 limit a request names that is above this executor's reader
-/// limit (ADR-013 O-26: "a limit above the reader limit").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LimitAboveReader {
-    /// The request's `s1.input_bytes` entry.
-    pub requested: u64,
-    /// The reader limit: `replay.input_bytes`, the most bytes any admitted
-    /// request can carry.
-    pub reader: u64,
 }
