@@ -1222,7 +1222,11 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn bound(place: usize, op: ClockOp, value: u64) -> PlaceConstraint {
-        PlaceConstraint::new(place, op, Rational::from_integer(Integer::from(value)))
+        PlaceConstraint::new(
+            place,
+            crate::simulation::model::evaluator_clock_op(op),
+            Rational::from_integer(Integer::from(value)),
+        )
     }
 
     /// FR-204 "Time-locks": the tightest upper bound decides whether time

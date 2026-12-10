@@ -16,7 +16,9 @@
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::simulation::model::{GuardedStep, ModelSystem, PlaceConstraint, TimedSystem};
+use fsl_eval::simulation::model::{
+    evaluator_clock_op, GuardedStep, ModelSystem, PlaceConstraint, TimedSystem,
+};
 use fsl_semantics::model::state::ModelState;
 
 use crate::refinement::clock_rows::{row_clock_step, RowClockStep};
@@ -125,7 +127,7 @@ fn enabling_parts(
             .map_or(bound.place(), |(_, source)| *source);
         pulled_back.push(PlaceConstraint::new(
             place,
-            bound.op(),
+            evaluator_clock_op(bound.op()),
             bound.bound().clone(),
         ));
     }
@@ -450,7 +452,11 @@ mod tests {
     }
 
     fn part(place: usize, op: ClockOp, bound: i64) -> Vec<PlaceConstraint> {
-        vec![PlaceConstraint::new(place, op, whole(bound))]
+        vec![PlaceConstraint::new(
+            place,
+            evaluator_clock_op(op),
+            whole(bound),
+        )]
     }
 
     /// "Timed subjects": a clock the loop never resets is past every

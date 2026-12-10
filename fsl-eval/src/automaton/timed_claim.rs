@@ -97,7 +97,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::{
     Activation, BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause,
     FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
@@ -105,6 +104,7 @@ use filament_checked::model::temporal::{
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use filament_semantic_value::bound::TimedInterval;
 use filament_walk::drop_children;
+use fsl_eval_kernel::{ClockOp, PlaceConstraint};
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids};
 use ix_trace_rs::implements;
 
@@ -112,7 +112,6 @@ use crate::automaton::error::AutomatonError;
 use crate::automaton::letter::{Atom, Letter};
 use crate::automaton::state::StateId;
 use crate::automaton::translate::{translate_position_negation, PropertyAutomaton};
-use crate::simulation::model::PlaceConstraint;
 
 /// A formula node of the negation in negation normal form.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]

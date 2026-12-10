@@ -86,9 +86,10 @@
 
 use std::collections::BTreeMap;
 
-use filament_checked::model::task::{Arrival, ClockOp, SchedulingPolicy, Task, Wcet};
+use filament_checked::model::task::{Arrival, SchedulingPolicy, Task, Wcet};
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval_kernel::ClockOp;
 
 use super::task_product::{fixed_work, source_clock_maxima};
 use super::{

@@ -236,10 +236,10 @@ impl TimedReading {
         match self {
             Self::Discrete(reading) => reading.clone(),
             Self::Clocked(parts) => {
-                if parts
-                    .iter()
-                    .any(|part| part.iter().all(|constraint| constraint.holds(clocks)))
-                {
+                if parts.iter().any(|part| {
+                    part.iter()
+                        .all(|constraint| constraint.holds_at(clocks.get(constraint.place())))
+                }) {
                     PredicateReading::True
                 } else {
                     PredicateReading::False
@@ -409,7 +409,13 @@ mod tests {
                 .iter()
                 .map(|part| {
                     part.iter()
-                        .map(|(op, bound)| PlaceConstraint::new(0, *op, bound.clone()))
+                        .map(|(op, bound)| {
+                            PlaceConstraint::new(
+                                0,
+                                crate::simulation::model::evaluator_clock_op(*op),
+                                bound.clone(),
+                            )
+                        })
                         .collect()
                 })
                 .collect(),
