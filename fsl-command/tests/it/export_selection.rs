@@ -3,12 +3,12 @@
 
 use std::path::Path;
 
-use fsl_command::command::{run, ExportSelection, RequestOverrides, CommandRunLimits};
+use fsl_command::command::{run, ExportSelection, RequestOverrides, RunLimits};
 use fsl_replay::Operation;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-fn exported(path: &Path, selection: ExportSelection, limits: CommandRunLimits) -> Value {
+fn exported(path: &Path, selection: ExportSelection, limits: RunLimits) -> Value {
     let (exit, document) = match run(&fsl_command::command::RunRequest {
         export: Some(selection),
         limits,
@@ -62,7 +62,7 @@ fn wrong_or_missing_required_selection_refuses_before_source_io() {
             .unwrap()
             .extend(body.as_object().unwrap().clone());
         std::fs::write(&path, input.to_string()).unwrap();
-        let output = exported(&path, selection, CommandRunLimits::default());
+        let output = exported(&path, selection, RunLimits::default());
         assert_eq!(output["exit"], 20, "{output}");
         assert!(output["document"]["result"].is_null(), "{output}");
         assert!(output.to_string().contains(required), "{output}");
@@ -87,7 +87,7 @@ fn raw_admission_refuses_before_required_selection() {
     ] {
         let path = directory.path().join("request.json");
         std::fs::write(&path, bytes).unwrap();
-        let output = exported(&path, ExportSelection::Ordinary, CommandRunLimits::default());
+        let output = exported(&path, ExportSelection::Ordinary, RunLimits::default());
         assert_eq!(output["exit"], 20, "{output}");
         assert!(output["document"]["result"].is_null());
         assert!(output.to_string().contains(expected), "{output}");
@@ -103,7 +103,7 @@ fn a_regular_export_reaches_its_typed_obligation_record() {
     std::fs::write(&source, "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Ready using v(): Boolean pure { true }\n").unwrap();
     let path = directory.path().join("request.json");
     std::fs::write(&path, request(&source).to_string()).unwrap();
-    let output = exported(&path, ExportSelection::Ordinary, CommandRunLimits::default());
+    let output = exported(&path, ExportSelection::Ordinary, RunLimits::default());
     assert_eq!(output["exit"], 21, "{output}");
     assert_eq!(output["document"]["result"]["kind"], "exported", "{output}");
     assert!(output.to_string().contains("not-an-obligation"), "{output}");
@@ -122,7 +122,7 @@ fn deeply_nested_export_inputs_refuse_without_aborting() {
         let result = exported(
             Path::new(&input),
             ExportSelection::Ordinary,
-            CommandRunLimits::default(),
+            RunLimits::default(),
         );
         std::fs::write(std::env::var_os(OUTPUT).unwrap(), result.to_string()).unwrap();
         return;
@@ -158,7 +158,7 @@ fn deeply_nested_export_inputs_refuse_without_aborting() {
     ];
     for (index, (members, expected)) in cases.into_iter().enumerate() {
         let bytes = format!(r#"{{"format":"native-run/1","request":{{"models":[],{members}}}}}"#);
-        assert!(bytes.len() < CommandRunLimits::default().request_bytes);
+        assert!(bytes.len() < RunLimits::default().request_bytes);
         let input = directory.path().join(format!("deep-{index}.json"));
         let output = directory.path().join(format!("result-{index}.json"));
         std::fs::write(&input, bytes).unwrap();
@@ -219,9 +219,9 @@ fn deeply_nested_requests_refuse_at_every_entry_on_a_small_stack() {
             .stack_size(2 * 1024 * 1024)
             .spawn(move || {
                 let path = Path::new(&input);
-                let export = exported(path, ExportSelection::Ordinary, CommandRunLimits::default());
+                let export = exported(path, ExportSelection::Ordinary, RunLimits::default());
                 let error = run(&fsl_command::command::RunRequest {
-                    limits: CommandRunLimits::default(),
+                    limits: RunLimits::default(),
                     ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
                 })
                 .expect_err("run refuses");
@@ -240,7 +240,7 @@ fn deeply_nested_requests_refuse_at_every_entry_on_a_small_stack() {
     for depth in [1_000, 16_000, 100_000] {
         let deep = format!("{}0{}", "[".repeat(depth), "]".repeat(depth));
         let bytes = format!(r#"{{"format":"native-run/1","request":{{"models":[],"z":{deep}}}}}"#);
-        assert!(bytes.len() < CommandRunLimits::default().request_bytes);
+        assert!(bytes.len() < RunLimits::default().request_bytes);
         let input = directory.path().join(format!("request-{depth}.json"));
         let output = directory.path().join(format!("result-{depth}.json"));
         std::fs::write(&input, bytes).unwrap();
@@ -289,9 +289,9 @@ fn an_explicit_stdin_export_is_read_once_with_regular_file_parity() {
         let result = exported(
             Path::new("/dev/stdin"),
             ExportSelection::Ordinary,
-            CommandRunLimits {
+            RunLimits {
                 request_bytes: maximum,
-                ..CommandRunLimits::default()
+                ..RunLimits::default()
             },
         );
         std::fs::write(output, result.to_string()).unwrap();
@@ -318,9 +318,9 @@ fn an_explicit_stdin_export_is_read_once_with_regular_file_parity() {
         let regular = exported(
             &regular_path,
             ExportSelection::Ordinary,
-            CommandRunLimits {
+            RunLimits {
                 request_bytes: maximum,
-                ..CommandRunLimits::default()
+                ..RunLimits::default()
             },
         );
         let mut child = Command::new(std::env::current_exe().unwrap())

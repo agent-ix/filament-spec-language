@@ -5,10 +5,12 @@
 //! obligation's record and the package, in that order. No tool is probed and
 //! no artifact is read here.
 
-use super::super::request::{self, Floor};
-use super::super::{assemble_for_evidence, Assembled, Disposition, Rederived};
+use super::super::request;
+use super::super::{assemble_for_evidence, Rederived};
 use super::refuse;
-use crate::command::{CommandRunLimits, RequestOverrides, Result, RunCause, RunResult};
+use crate::command::{RunLimits, RequestOverrides, Result, RunCause, RunResult};
+use fsl_export::evidence::Assembled;
+use fsl_export::{Floor, Target};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -26,9 +28,9 @@ pub(super) enum Binding {
 /// propositions in `lean4`, every other tool checks the TLA+ text.
 pub(super) fn profile_of(tool: &str) -> &'static str {
     if tool == "lean" {
-        request::Target::Lean.profile()
+        Target::Lean.profile()
     } else {
-        request::Target::Tla.profile()
+        Target::Tla.profile()
     }
 }
 
@@ -87,7 +89,7 @@ pub(super) fn bind(
     directory: &Path,
     bytes: &[u8],
     body: &Map<String, Value>,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<Binding> {
     let obligation = member(body, "obligation");
@@ -133,38 +135,7 @@ pub(super) fn bind(
         Rederived::Outcome(result) => return Ok(Binding::Unchanged(result)),
         Rederived::Assembled(assembled) => *assembled,
     };
-    let record = assembled
-        .records
-        .iter()
-        .find(|record| record.obligation == obligation);
-    match record.map(|record| record.disposition) {
-        Some(Disposition::Preserved | Disposition::Conditional) => {}
-        Some(other) => {
-            return Err(refuse(
-                "/obligation",
-                "invalid-value",
-                format!(
-                    "the export records `{obligation}` as {}, which no target result can support",
-                    other.name()
-                ),
-            ));
-        }
-        None => {
-            return Err(refuse(
-                "/obligation",
-                "invalid-value",
-                format!("the export holds no record of `{obligation}`"),
-            ));
-        }
-    }
-    let canonical = |value: &Value| fsl_foundation::canonical_json::encode(value).ok();
-    let derived = canonical(&assembled.export["package"]);
-    if derived.is_none() || derived != body.get("package").and_then(canonical) {
-        return Err(refuse(
-            "/package",
-            "invalid-value",
-            "the package is not the package this request's export assembles; export again and pass its package member",
-        ));
-    }
+    fsl_export::evidence::validate_binding(&assembled, obligation, body.get("package"))
+        .map_err(super::settlement_error)?;
     Ok(Binding::Bound(Box::new(assembled)))
 }

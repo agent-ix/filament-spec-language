@@ -133,12 +133,15 @@ pub(crate) mod test_claims;
 pub mod model_check;
 /// Read package refinement mappings through the producer-owned admission.
 pub use model_check::refinement_kernel::read_package_refinement;
+pub mod hybrid_plan_adapter;
+pub mod hybrid_plan_rendering;
 pub mod monitor;
 pub mod monitor_entries;
 pub mod monitor_plan;
 pub mod monitor_root;
 pub mod monitor_session;
 pub mod plan;
+pub mod plan_adapter;
 pub mod plan_search;
 pub mod plan_source;
 pub mod protocol_analysis;
@@ -148,6 +151,9 @@ pub mod statistical;
 pub mod step_simulation;
 pub mod task_admission;
 pub mod tie_rule;
+pub mod tl_adapter;
+pub mod tl_lowering_result;
+pub mod transfer_adapter;
 pub mod value_check;
 pub mod zone_check;
 

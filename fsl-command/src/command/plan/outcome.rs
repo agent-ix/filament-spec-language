@@ -221,7 +221,7 @@ impl PlanRunOutcome {
             "failed_steps": self.failed_steps(),
         });
         document["document"] = self.document.as_ref().map_or(Value::Null, |value| {
-            crate::unique_json::Deep::copy(value).into_inner()
+            fsl_foundation::unique_json::Deep::copy(value).into_inner()
         });
         document["dispositions"] = dispositions.map_or(Value::Null, Value::Object);
         document
@@ -238,7 +238,7 @@ fn step_value(step: &StepDisposition) -> Value {
         "result": null,
     });
     value["result"] = step.result.as_ref().map_or(Value::Null, |result| {
-        crate::unique_json::Deep::copy(result).into_inner()
+        fsl_foundation::unique_json::Deep::copy(result).into_inner()
     });
     value
 }
@@ -407,7 +407,7 @@ mod tests {
                     result,
                 )]));
                 run.document = Some(document);
-                let copied = crate::unique_json::Deep::new(run.document());
+                let copied = fsl_foundation::unique_json::Deep::new(run.document());
                 let value: &Value = &copied;
                 assert_eq!(value["status"], "passed");
                 for (mut value, leaf) in [

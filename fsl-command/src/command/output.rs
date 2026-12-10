@@ -210,7 +210,7 @@ impl NativeResult {
 
     /// The FR-931 `native-tl-lowering-result/1` document.
     pub(super) fn lowering_document(
-        document: &super::wire::TlLoweringDocument,
+        document: &fsl_analyze::tl_lowering_result::TlLoweringDocument,
     ) -> Result<Self, serde_json::Error> {
         serde_json::to_value(document).map(|value| Self::ordinary(value))
     }

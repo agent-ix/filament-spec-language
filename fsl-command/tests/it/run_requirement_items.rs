@@ -1272,7 +1272,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
     let dependent_bytes = std::fs::metadata(directory.path().join("unit.native"))
         .unwrap()
         .len() as usize;
-    let limits = command::CommandRunLimits {
+    let limits = command::RunLimits {
         request_bytes,
         dependent_bytes,
     };
@@ -1302,7 +1302,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
     );
     assert_eq!(seen.lock().unwrap().settle_calls, 1);
 
-    let below_request_size = command::CommandRunLimits {
+    let below_request_size = command::RunLimits {
         request_bytes: request_bytes - 1,
         dependent_bytes,
     };
@@ -1325,7 +1325,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
         "refusal sends no request"
     );
 
-    let below_dependent_size = command::CommandRunLimits {
+    let below_dependent_size = command::RunLimits {
         request_bytes,
         dependent_bytes: dependent_bytes - 1,
     };
@@ -1405,7 +1405,7 @@ fn provider_run_applies_s1_node_limit_before_requirement_settlement() {
         limits: Some(&stage_limits),
         ..command::RequestOverrides::default()
     };
-    let limits = command::CommandRunLimits::default();
+    let limits = command::RunLimits::default();
 
     let plain_error = command::run(&fsl_command::command::RunRequest {
         limits,

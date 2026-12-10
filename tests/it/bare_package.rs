@@ -408,7 +408,7 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
     )
     .unwrap();
     let asked = fsl_command::checked_handoff::CheckedHandoffRequest {
-        emit: fsl_command::emit_checked_v2::Request {
+        emit: fsl_command::package_inputs::Request {
             source,
             package_name: "record-handoff".into(),
             models: vec![model],
@@ -2039,7 +2039,7 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
     let mut same_request = request("event_position", Corpus::None);
     same_request.emit.package_name = package_name.clone();
     assert_eq!(
-        fsl_command::emit_checked_v2::emit(&same_request.emit)
+        fsl_command::package_inputs::emit(&same_request.emit)
             .expect("actual public writer emission"),
         built.emission.package().bytes(),
         "the budget oracle and writer must use exactly the same producer package",
@@ -2358,7 +2358,7 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
     )
     .unwrap();
     let asked = fsl_command::checked_handoff::CheckedHandoffRequest {
-        emit: fsl_command::emit_checked_v2::Request {
+        emit: fsl_command::package_inputs::Request {
             source,
             package_name: "guard-handoff".into(),
             models: Vec::new(),

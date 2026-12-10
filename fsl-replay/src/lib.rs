@@ -536,7 +536,7 @@ pub use model_check::replay::{
     replay_protocol_model_subject_with_temporal_selections,
     replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
-    replay_protocol_wire, replay_task_product_counterexample, BehaviourValuationEnd,
+    replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix, BehaviourValuationEnd,
     BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar, HandoffSupply, ModelTraceEnd,
     ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun, ModelTraceSettlement,
     ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,

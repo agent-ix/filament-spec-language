@@ -178,7 +178,7 @@ pub trait NativeAnalysis {
     fn analyze(
         &self,
         path: &Path,
-        limits: fsl_command::command::CommandRunLimits,
+        limits: fsl_command::command::RunLimits,
         caller: &fsl_command::command::CommandLimits,
         cancel: &fsl_replay::Cancel,
     ) -> std::result::Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>>;
@@ -192,7 +192,7 @@ pub trait NativeAnalysis {
     fn settle_composition(
         &self,
         _path: &Path,
-        _limits: fsl_command::command::CommandRunLimits,
+        _limits: fsl_command::command::RunLimits,
         _caller: &fsl_command::command::CommandLimits,
         _cancel: &fsl_replay::Cancel,
         _request_index: u64,
@@ -218,7 +218,7 @@ pub trait NativeAnalysis {
     fn run_specialized(
         &self,
         path: &Path,
-        limits: fsl_command::command::CommandRunLimits,
+        limits: fsl_command::command::RunLimits,
         overrides: &fsl_command::command::RequestOverrides<'_>,
         cancel: &fsl_replay::Cancel,
     ) -> std::result::Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>>;

@@ -272,6 +272,7 @@ fn version(arguments: &[&str]) -> (u8, Value) {
 /// with one of the five inventory lists, each alone and together; an
 /// unknown option, a repeated option, an option without its value, a
 /// format other than `json` and an unknown list each refuse, exit 20.
+#[trace("TC-1742", "FR-661-AC-1", "FR-661-AC-2", "FR-661-AC-3")]
 #[test]
 fn version_accepts_exactly_its_documented_options() {
     let lists = ["editions", "profiles", "families", "features", "consumers"];

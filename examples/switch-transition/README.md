@@ -17,7 +17,7 @@ AGPL-3.0-only; a reader copies nothing, it passes these paths.
 Emit the `filament.checked-package/v2` bytes from the repository root:
 
 ```sh
-cargo run --locked --example emit_checked_v2 -- \
+cargo run --locked --example package_inputs -- \
   --package-name switch \
   --model examples/switch-transition/switch.semantic-ir.json \
   examples/switch-transition/switch.native

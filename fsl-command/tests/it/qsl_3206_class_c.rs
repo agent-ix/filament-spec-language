@@ -2,7 +2,7 @@
 //! QSL-3206: the native-run/provider path emits the complete coll-cart source
 //! with the source selection and identity used by the example request.
 
-use fsl_command::command::{self, RequestOverrides, CommandRunLimits};
+use fsl_command::command::{self, RequestOverrides, RunLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -53,7 +53,7 @@ fn driver_provider_run_emits_the_complete_coll_cart_example_unit() {
     let engines = vec![fsl_analyze::analyze::Engine::hybrid_reference()
         .expect("the driver reference-hybrid provider registers")];
     let result = command::run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         overrides: RequestOverrides::default(),
         providers: engines,
         options: fsl_analyze::provider::ProviderOptions::default(),

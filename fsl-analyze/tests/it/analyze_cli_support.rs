@@ -595,7 +595,7 @@ pub(crate) fn order_protocol(receive: bool) -> String {
 }
 
 /// [`analyze`] under the run's `replay.input_bytes` (FR-255), the
-/// `CommandRunLimits` value FR-940-AC-22 names.
+/// `RunLimits` value FR-940-AC-22 names.
 pub(crate) fn analyze_under_replay_bytes(request: &Path, replay_input_bytes: u64) -> Run {
     analyze_under(
         request,
@@ -618,7 +618,7 @@ pub(crate) fn analyze_under(request: &Path, settings: &[(fsl_foundation::Setting
     }
     match fsl_command::command::analyze_with_limits(
         request,
-        fsl_command::command::CommandRunLimits::default(),
+        fsl_command::command::RunLimits::default(),
         &caller,
         &Fr290,
         &filament_exact::Cancel::new(),

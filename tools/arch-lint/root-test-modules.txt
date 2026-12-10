@@ -96,17 +96,17 @@ it_handoff::temporal_result_evidence	feature-gated: needs the root crate's `chec
 it_request::call_replay_context_items	cross-crate: drives fsl-cst, fsl-route, fsl-replay, fsl-eval, fsl-semantics, fsl-forms; no single owning crate and others
 it_request::call_requirements_items	cross-crate: drives fsl-cst, fsl-package, fsl-route, fsl-replay, fsl-eval, fsl-semantics; no single owning crate and others
 it_request::composition_planner	cross-crate: drives fsl-cst, fsl-package, fsl-route, fsl-replay, fsl-eval, fsl-semantics; no single owning crate and others
-it_request::export_deep_nesting	dev-cycle: shares the plan_export_surface fixtures, which call fsl-bench, which depends on fsl-command
+it_request::export_deep_nesting	dev-cycle: exercises fsl-export through the fsl-command route using plan_export_surface fixtures and fsl-bench
 it_request::export_rulings	root-surface: tests the root crate (`filament_spec_language`) itself
-it_request::export_state_lowering	dev-cycle: shares the plan_export_surface fixtures, which call fsl-bench, which depends on fsl-command
-it_request::export_surface	dev-cycle: shares the plan_export_surface fixtures, which call fsl-bench, which depends on fsl-command
-it_request::export_temporal_lowering	dev-cycle: shares the plan_export_surface fixtures, which call fsl-bench, which depends on fsl-command
+it_request::export_state_lowering	dev-cycle: exercises fsl-export through the fsl-command route using plan_export_surface fixtures and fsl-bench
+it_request::export_surface	dev-cycle: exercises fsl-export through the fsl-command route using plan_export_surface fixtures and fsl-bench
+it_request::export_temporal_lowering	dev-cycle: exercises fsl-export through the fsl-command route using plan_export_surface fixtures and fsl-bench
 it_request::fairness_item_path	cross-crate: drives fsl-cst, fsl-route, fsl-eval, fsl-semantics, fsl-forms, fsl-foundation; no single owning crate and others
 it_request::float_member_literals	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
 it_request::guarantee_planner	cross-crate: drives fsl-package, fsl-route, fsl-replay, fsl-semantics, fsl-foundation; no single owning crate
 it_request::hybrid_request_items	cross-crate: drives fsl-cst, fsl-route, fsl-replay, fsl-eval, fsl-semantics, fsl-forms; no single owning crate and others
 it_request::mbt_result_record	dev-cycle: uses the request_surface_s1_16 fixtures, which need xtask, which depends on fsl-command
-it_request::plan_export_surface	dev-cycle: needs fsl-bench, which depends on the owning crate
+it_request::plan_export_surface	dev-cycle: supplies shared fixtures that exercise fsl-export through the fsl-command route using fsl-bench
 it_request::planner_result_v1	cross-crate: drives fsl-replay, fsl-eval, fsl-foundation; no single owning crate
 it_request::request_builder	cross-crate: drives fsl-cst, fsl-package, fsl-route, fsl-replay, fsl-eval, fsl-semantics; no single owning crate and others
 it_request::request_surface_s1	cross-crate: drives fsl-command, fsl-cst, fsl-route, fsl-replay, fsl-semantics, fsl-foundation; no single owning crate

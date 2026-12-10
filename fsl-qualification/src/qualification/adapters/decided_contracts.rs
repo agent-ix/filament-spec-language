@@ -347,7 +347,7 @@ fn parse_input<'a, T: for<'de> Deserialize<'de>>(
     inputs: &'a Inputs<'a>,
 ) -> Result<(&'a str, T), Failure> {
     let (file, bytes) = inputs.one(InputKind::Input)?;
-    let _ = fsl_command::unique_json::read(bytes)
+    let _ = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode(&file.path, message))?;
     let request = serde_json::from_slice(bytes)
         .map_err(|error| Failure::decode(&file.path, error.to_string()))?;
@@ -357,7 +357,7 @@ fn parse_input<'a, T: for<'de> Deserialize<'de>>(
 pub(super) fn attach_evidence(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
     let (_, request) = parse_input::<Attachment>(inputs)?;
     Ok(Execution {
-        actual: fsl_command::unique_json::Deep::new(attach(request)),
+        actual: fsl_foundation::unique_json::Deep::new(attach(request)),
         bytes: None,
         partition: Partition::Result,
     })
@@ -366,7 +366,7 @@ pub(super) fn attach_evidence(inputs: &Inputs<'_>) -> Result<Execution, Failure>
 pub(super) fn counterexample_lineage(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
     let (_, request) = parse_input::<Lineage>(inputs)?;
     Ok(Execution {
-        actual: fsl_command::unique_json::Deep::new(lineage(request)),
+        actual: fsl_foundation::unique_json::Deep::new(lineage(request)),
         bytes: None,
         partition: Partition::Result,
     })
@@ -395,7 +395,7 @@ struct ViewRequest {
 
 fn view_refusal(cause: &'static str, member: &'static str, value: Value) -> Execution {
     Execution {
-        actual: fsl_command::unique_json::Deep::new(json!({
+        actual: fsl_foundation::unique_json::Deep::new(json!({
             "code":"invalid_view_request",
             "cause":cause,
             "member":member,
@@ -436,7 +436,7 @@ fn render_refusal(cause: fsl_inspect::RenderCause) -> Execution {
     let fields =
         filament_semantic_value::catalog::CatalogCoded::catalog_fields(&cause).unwrap_or_default();
     Execution {
-        actual: fsl_command::unique_json::Deep::new(json!({
+        actual: fsl_foundation::unique_json::Deep::new(json!({
             "code":code.code(),
             "cause":code.cause(),
             "details":fields,
@@ -452,7 +452,7 @@ fn inspect_refusal(cause: fsl_inspect::InspectCause) -> Execution {
     let fields =
         filament_semantic_value::catalog::CatalogCoded::catalog_fields(&cause).unwrap_or_default();
     Execution {
-        actual: fsl_command::unique_json::Deep::new(json!({
+        actual: fsl_foundation::unique_json::Deep::new(json!({
             "code":code.code(),
             "cause":code.cause(),
             "details":fields,
@@ -605,7 +605,7 @@ fn view_subject_refusal(subject: Value) -> Execution {
 #[implements("FSpec-FR-304-AC-4", "FSpec-FR-304-AC-5", "FSpec-FR-304-AC-6")]
 pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
     let (request_file, request_bytes) = inputs.one(InputKind::Input)?;
-    let _ = fsl_command::unique_json::read(request_bytes)
+    let _ = fsl_foundation::unique_json::read(request_bytes)
         .map_err(|message| Failure::decode(&request_file.path, message))?;
     let request: ViewRequest = serde_json::from_slice(request_bytes)
         .map_err(|error| Failure::decode(&request_file.path, error.to_string()))?;
@@ -829,7 +829,7 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
     .into_value();
     let bytes = rendered.bytes().to_vec();
     Ok(Execution {
-        actual: fsl_command::unique_json::Deep::new(json!({
+        actual: fsl_foundation::unique_json::Deep::new(json!({
             "format":"view-result/1",
             "complete":complete,
             "rendered":rendered.as_str(),
