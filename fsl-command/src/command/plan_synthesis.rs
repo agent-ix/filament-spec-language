@@ -336,57 +336,15 @@ pub(super) fn run(
             )
         })?,
     };
-    let model_alias = checked
-        .grammar_model()
-        .ok_or_else(|| method_failure("the checked plan grammar has no model alias"))?;
-    let model_identity = package
-        .graph()
-        .model_package_identity(model_alias)
-        .ok_or_else(|| method_failure("the checked plan grammar has no admitted model"))?;
-    let emit_limits = fsl_package::EmitLimits::new(emit_output_bytes).with_use_location_limits(
-        effective.spine.package.use_location_work_units,
-        effective.spine.package.use_location_storage,
-    );
-    let checker_binding = fsl_replay::PlanCertificateBinding {
-        packages: binding.packages,
-        normalization: effective.spine.model,
-        snapshots: binding.snapshots,
-        initial: binding.initial.clone(),
-        universes: binding.universes.clone(),
-        expansion: ExpansionLimits { max_candidates: 0 },
-        observation: effective.observation,
-        emit: emit_limits.clone(),
-    };
-    let system = ModelSystem::over_model(
-        ModelSimulationRequest {
-            input: ModelCheckInput::source(package),
-            packages: binding.packages,
-            normalization: effective.spine.model,
-            snapshots: binding.snapshots,
-            initial: binding.initial.clone(),
-            universes: binding.universes.clone(),
-            observation: effective.observation,
-            // Source search, replay and certificate re-derivation use the
-            // accounted native cursor exclusively. A legacy eager expansion
-            // is denied rather than borrowing a planner work counter.
-            expansion: ExpansionLimits { max_candidates: 0 },
-            meter: limits,
-            emit: emit_limits,
-        },
-        model_identity,
-    )
-    .map_err(|failure| match failure {
-        fsl_semantics::model::observation::AdmissionFailure::Refused(record)
-        | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
-            RunCause::SynthesisSnapshot {
-                file: initial.to_owned(),
-                record,
-            }
-        }
-        fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
-            method_failure("initial snapshot admission violated its invariant")
-        }
-    })?;
+    let (system, checker_binding) = plan_model_and_checker_binding(
+        package,
+        checked,
+        &binding,
+        effective,
+        limits,
+        emit_output_bytes,
+        initial,
+    )?;
     // Source bounds are part of snapshot admission even when no expression
     // happens to call allInstances and observe the population's cardinality.
     use fsl_eval::simulation::TransitionSystem;
@@ -572,6 +530,70 @@ pub(super) fn run(
     )
     .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
+}
+
+#[implements("FR-755-AC-2", "FR-755-AC-4", "FR-262-AC-14", "FR-1037-AC-4")]
+fn plan_model_and_checker_binding(
+    package: &CheckedPackage,
+    checked: &CheckedSynthesis,
+    binding: &fsl_replay::SubjectBinding<'_>,
+    effective: fsl_replay::CallerLimits,
+    limits: fsl_replay::ScalarLimits,
+    emit_output_bytes: u64,
+    initial: &str,
+) -> super::Result<(ModelSystem, fsl_replay::PlanCertificateBinding<'_>)> {
+    let model_alias = checked
+        .grammar_model()
+        .ok_or_else(|| method_failure("the checked plan grammar has no model alias"))?;
+    let model_identity = package
+        .graph()
+        .model_package_identity(model_alias)
+        .ok_or_else(|| method_failure("the checked plan grammar has no admitted model"))?;
+    let emit_limits = fsl_package::EmitLimits::new(emit_output_bytes).with_use_location_limits(
+        effective.spine.package.use_location_work_units,
+        effective.spine.package.use_location_storage,
+    );
+    let checker_binding = fsl_replay::PlanCertificateBinding {
+        packages: binding.packages,
+        normalization: effective.spine.model,
+        snapshots: binding.snapshots,
+        initial: binding.initial.clone(),
+        universes: binding.universes.clone(),
+        expansion: ExpansionLimits { max_candidates: 0 },
+        observation: effective.observation,
+        emit: emit_limits.clone(),
+    };
+    let system = ModelSystem::over_model(
+        ModelSimulationRequest {
+            input: ModelCheckInput::source(package),
+            packages: binding.packages,
+            normalization: effective.spine.model,
+            snapshots: binding.snapshots,
+            initial: binding.initial.clone(),
+            universes: binding.universes.clone(),
+            observation: effective.observation,
+            // Source search, replay and certificate re-derivation use the
+            // accounted native cursor exclusively. A legacy eager expansion
+            // is denied rather than borrowing a planner work counter.
+            expansion: ExpansionLimits { max_candidates: 0 },
+            meter: limits,
+            emit: emit_limits,
+        },
+        model_identity,
+    )
+    .map_err(|failure| match failure {
+        fsl_semantics::model::observation::AdmissionFailure::Refused(record)
+        | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
+            RunCause::SynthesisSnapshot {
+                file: initial.to_owned(),
+                record,
+            }
+        }
+        fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
+            method_failure("initial snapshot admission violated its invariant")
+        }
+    })?;
+    Ok((system, checker_binding))
 }
 
 #[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
