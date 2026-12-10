@@ -117,7 +117,7 @@ impl Deep {
     }
 
     /// Take the tree out. The caller then releases it without recursing, with
-    /// [`fsl_foundation::node_wire::discard_node_json`].
+    /// [`crate::node_wire::discard_node_json`].
     #[must_use]
     pub fn into_inner(mut self) -> Value {
         std::mem::take(&mut self.0)
@@ -187,7 +187,7 @@ impl<'de> Deserialize<'de> for Deep {
 
 impl Drop for Deep {
     fn drop(&mut self) {
-        fsl_foundation::node_wire::discard_node_json(std::mem::take(&mut self.0));
+        crate::node_wire::discard_node_json(std::mem::take(&mut self.0));
     }
 }
 

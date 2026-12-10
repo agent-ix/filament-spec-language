@@ -146,7 +146,7 @@ pub(super) fn request<'a>(
         if file.kind != InputKind::Input {
             continue;
         }
-        let document = fsl_command::unique_json::read(bytes)
+        let document = fsl_foundation::unique_json::read(bytes)
             .map_err(|message| Failure::decode(&file.path, message))?;
         native |= document
             .get("format")

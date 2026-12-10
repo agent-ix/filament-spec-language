@@ -7,7 +7,7 @@ use fsl_analyze::protocol_analysis::conformance::{
     replay_counterexample, ConformanceCounterexample, ConformanceReplay,
 };
 use fsl_analyze::provider::ProviderOptions;
-use fsl_command::command::{self, AnalyzeReadLimits, CommandLimits, CommandRunLimits};
+use fsl_command::command::{self, AnalyzeReadLimits, CommandLimits, RunLimits};
 
 fn caller_limits() -> CommandLimits {
     let mut limits = CommandLimits::analyze();
@@ -114,7 +114,7 @@ fn closed_source_and_package_publish_the_actual_finish_absence_witness_and_repla
                 "closed-request.json",
                 &serde_json::to_vec(&request).unwrap(),
             );
-            command::with_analyze_execution(&path, CommandRunLimits::default(), &caller_limits(), &crate::analyze_cli_support::Fr290,
+            command::with_analyze_execution(&path, RunLimits::default(), &caller_limits(), &crate::analyze_cli_support::Fr290,
                 Vec::new(), &ProviderOptions::default(), &Cancel::new(), |operation| {
                 let (reader, compute) = operation.into_parts();
                 let result = compute.execute().expect("one actual closed recording computation");
@@ -298,7 +298,7 @@ finish Done as (done: Boolean) { done };
                     "complete-request.json",
                     &serde_json::to_vec(&request).unwrap(),
                 );
-                command::with_analyze_execution(&path,CommandRunLimits::default(),&caller_limits(),&crate::analyze_cli_support::Fr290,
+                command::with_analyze_execution(&path,RunLimits::default(),&caller_limits(),&crate::analyze_cli_support::Fr290,
                 Vec::new(),&ProviderOptions::default(),&Cancel::new(),|operation| {
                 let (reader,compute)=operation.into_parts();
                 let result=compute.execute().expect("one genuine closed Work/Finish computation");

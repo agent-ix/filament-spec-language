@@ -1108,7 +1108,7 @@ fn a_compiled_handoff_publishes_its_source_provision() {
         analyze, AnalyzeLimits, AnalyzeRefusal, AnalyzeRequest, Engines, SourceProvision,
     };
     use fsl_command::checked_handoff::{compile, write, CheckedHandoffRequest, Corpus};
-    use fsl_command::emit_checked_v2::Request;
+    use fsl_command::package_inputs::Request;
     use fsl_foundation::source::provenance::RawSourceRef;
 
     let workspace = Workspace::new("gc-source-provision");

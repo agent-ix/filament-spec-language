@@ -19,13 +19,14 @@ mod command_harness;
 pub(crate) mod negotiation;
 #[path = "../support/mod.rs"]
 pub(crate) mod support;
+#[path = "../../../tests/support/package_inputs_helpers.rs"]
+mod package_inputs_helpers;
 
 #[path = "check_imports_root.rs"]
 mod check_imports;
 mod compile_package_output;
 mod compound_quantity_types;
 mod control_node_lowered_type;
-mod emit_checked_v2;
 mod mapping_support_occurrences;
 mod quantity_negation_v2;
 mod quantity_power_v2;

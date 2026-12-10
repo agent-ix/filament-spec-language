@@ -6,7 +6,7 @@
 //! its `import`s name, and returns the bytes
 //! the spine's parse, select, check and package operations emit for them. It
 //! adds no emit logic of its own, so the bytes follow the producer as it
-//! changes; nothing here freezes a shape or a digest. The `emit_checked_v2` example is a thin
+//! changes; nothing here freezes a shape or a digest. The `package_inputs` example is a thin
 //! caller of [`run`].
 //!
 //! Every failure (usage, unreadable file, write failure, refusal) exits with
@@ -40,7 +40,7 @@ use fsl_replay::{
 use fsl_semantics::library::LibraryName;
 
 /// The usage line, shown on a malformed command line.
-pub const USAGE: &str = "usage: emit_checked_v2 [--model <domain-package-file>]... \
+const USAGE: &str = "usage: package_inputs [--model <domain-package-file>]... \
 [--library <identity>=<source-file>]... [--execution-points <json-file>] \
 [--clock-selections <json-file>] --package-name <name> [--out <path>] <source-file>";
 
@@ -372,7 +372,7 @@ fn read_clock_selections(path: &Path) -> Result<Vec<ClockSelection>, Error> {
 /// What one compile read and produced: the exact bytes of every input, the
 /// in-process checked unit and its emitted package.
 #[derive(Debug)]
-pub(crate) struct EmittedCheckedV2 {
+pub(crate) struct EmittedPackageInputs {
     /// The unit's source bytes.
     pub(crate) source: Vec<u8>,
     /// The domain package documents, in request order.
@@ -526,7 +526,7 @@ fn read_inputs(request: &Request) -> Result<Inputs, Error> {
 pub(crate) fn compile(
     parser: &fsl_cst::ParserContext,
     request: &Request,
-) -> Result<EmittedCheckedV2, Error> {
+) -> Result<EmittedPackageInputs, Error> {
     compile_inputs(parser, read_inputs(request)?)
 }
 
@@ -542,7 +542,7 @@ pub(crate) fn compile(
 pub(crate) fn compile_inputs(
     parser: &fsl_cst::ParserContext,
     inputs: Inputs,
-) -> Result<EmittedCheckedV2, Error> {
+) -> Result<EmittedPackageInputs, Error> {
     let Inputs {
         source_path,
         source_identity,
@@ -605,7 +605,7 @@ pub(crate) fn compile_inputs(
         spine::package_with_temporal_selections(&checked, &selections, limits.package, &cancel)
             .map_err(refusal)?
             .into_value();
-    Ok(EmittedCheckedV2 {
+    Ok(EmittedPackageInputs {
         source,
         models,
         libraries,
@@ -802,7 +802,7 @@ fn per_trace_clocks(checked: &CheckedUnit, clause: &str, span: fsl_foundation::S
 
 /// Emit the `filament.checked-package/v2` bytes of `request`'s source through
 /// the spine's parse, select, check and package operations.
-pub fn emit(request: &Request) -> Result<Vec<u8>, Error> {
+fn emit_inner(request: &Request) -> Result<Vec<u8>, Error> {
     let parser = fsl_cst::ParserContext::new();
     Ok(compile(&parser, request)?
         .emitted
@@ -811,8 +811,20 @@ pub fn emit(request: &Request) -> Result<Vec<u8>, Error> {
         .to_vec())
 }
 
+#[cfg(feature = "test-support")]
+/// Emit the checked-package bytes for the parsed request.
+pub fn emit(request: &Request) -> Result<Vec<u8>, Error> {
+    emit_inner(request)
+}
+
+#[cfg(not(feature = "test-support"))]
+/// Emit the checked-package bytes for the parsed request.
+pub(crate) fn emit(request: &Request) -> Result<Vec<u8>, Error> {
+    emit_inner(request)
+}
+
 /// Parse `arguments`, emit, and write the bytes to `--out` or `stdout`.
-pub fn run(arguments: &[OsString], stdout: &mut impl std::io::Write) -> Result<(), Error> {
+fn run_inner(arguments: &[OsString], stdout: &mut impl std::io::Write) -> Result<(), Error> {
     let request = Request::parse(arguments)?;
     let bytes = emit(&request)?;
     match &request.out {
@@ -825,4 +837,16 @@ pub fn run(arguments: &[OsString], stdout: &mut impl std::io::Write) -> Result<(
             source,
         }),
     }
+}
+
+#[cfg(feature = "test-support")]
+/// Parse arguments, emit the package and write it to the selected destination.
+pub fn run(arguments: &[OsString], stdout: &mut impl std::io::Write) -> Result<(), Error> {
+    run_inner(arguments, stdout)
+}
+
+#[cfg(not(feature = "test-support"))]
+/// Parse arguments, emit the package and write it to the selected destination.
+pub(crate) fn run(arguments: &[OsString], stdout: &mut impl std::io::Write) -> Result<(), Error> {
+    run_inner(arguments, stdout)
 }

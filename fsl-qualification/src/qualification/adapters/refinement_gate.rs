@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use fsl_command::unique_json::Deep;
+use fsl_foundation::unique_json::Deep;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
@@ -27,7 +27,7 @@ pub(super) fn request<'a>(inputs: &'a Inputs<'_>) -> Result<(&'a InputFile, &'a 
         if file.kind != InputKind::Input {
             continue;
         }
-        let Ok(document) = fsl_command::unique_json::read(bytes) else {
+        let Ok(document) = fsl_foundation::unique_json::read(bytes) else {
             continue;
         };
         if document.get("format").and_then(Value::as_str) != Some(FORMAT) {
@@ -60,7 +60,7 @@ pub(super) fn execute(
     file: &InputFile,
     bytes: &[u8],
 ) -> Result<Execution, Failure> {
-    let document = fsl_command::unique_json::read(bytes)
+    let document = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode(&file.path, message))?;
     let gate = document
         .get("gate")

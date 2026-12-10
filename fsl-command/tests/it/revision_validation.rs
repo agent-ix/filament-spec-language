@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Request identity refusals name the wire member that failed validation.
 
-use fsl_command::command::{self, PreparedRun, CommandRunLimits};
+use fsl_command::command::{self, PreparedRun, RunLimits};
 use ix_trace_rs::trace;
 use serde_json::json;
 use std::path::Path;
@@ -37,7 +37,7 @@ fn zero_formal_revision_names_the_request_member_and_revision_one_is_admitted() 
     let directory = tempfile::tempdir().unwrap();
     let path = write_request(directory.path(), 0);
     let error = command::prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .err()
@@ -65,7 +65,7 @@ fn zero_formal_revision_names_the_request_member_and_revision_one_is_admitted() 
     let positive = write_request(directory.path(), 1);
     assert!(matches!(
         command::prepare_run(&fsl_command::command::RunRequest {
-            limits: CommandRunLimits::default(),
+            limits: RunLimits::default(),
             ..fsl_command::command::RunRequest::new(&positive, &crate::negotiation::Fr290)
         })
         .unwrap(),

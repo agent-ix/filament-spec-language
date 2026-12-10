@@ -5,7 +5,7 @@
 
 use std::path::{Component, Path};
 
-use fsl_command::unique_json::{self, Deep};
+use fsl_foundation::unique_json::{self, Deep};
 use fsl_foundation::{SettingLimits, SettingName};
 use fsl_replay::{OutcomeDiagnostic, OutcomeLocus, ReplayRefusal};
 use ix_trace_rs::implements;

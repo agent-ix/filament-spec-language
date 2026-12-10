@@ -173,13 +173,13 @@ impl Walk for Rename<'_> {
 }
 
 /// One piece of a text: literal text, or a node whose text goes here.
-pub(in crate::command::export) enum Piece<N> {
+pub(crate) enum Piece<N> {
     Text(Cow<'static, str>),
     Node(N),
 }
 
 impl<N> Piece<N> {
-    pub(in crate::command::export) fn text(text: impl Into<Cow<'static, str>>) -> Self {
+    pub(crate) fn text(text: impl Into<Cow<'static, str>>) -> Self {
         Self::Text(text.into())
     }
 }
@@ -187,7 +187,7 @@ impl<N> Piece<N> {
 /// The text of `root`. `expand` appends the pieces of one node in written
 /// order, and nodes are expanded in the order their text appears.
 #[implements("FR-356-AC-10")]
-pub(in crate::command::export) fn render<N>(
+pub(crate) fn render<N>(
     root: N,
     expand: impl FnMut(N, &mut Vec<Piece<N>>) -> Lower<()>,
 ) -> Lower<String> {

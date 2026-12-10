@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Semantic corpus projection of native protocol refinement and actual replay.
 
-use fsl_command::unique_json::Deep;
+use fsl_foundation::unique_json::Deep;
 use fsl_replay::outcome::RefinementReplayOutput;
 use ix_trace_rs::implements;
 use serde::Serialize;
@@ -50,7 +50,7 @@ pub(super) fn execute(
         fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
     )?
     .ok_or_else(|| Failure::decode("/input/files", "requires one native-analyze/1 request"))?;
-    let request = fsl_command::unique_json::read(bytes)
+    let request = fsl_foundation::unique_json::read(bytes)
         .map_err(|error| Failure::decode("/request", error))?;
     let items = super::array(&request["request"]["items"], "/request/items")?;
     let [item] = items else {

@@ -19,7 +19,7 @@ pub(super) use self::tree::{render, Piece};
 use self::tree::{ExprId, Exprs, E};
 use super::map::PopulationBound;
 use super::map::{mangle, Graph};
-use super::request::Target;
+use crate::Target;
 use filament_walk::{walk, Children, Walk};
 use fsl_replay::protocol_analysis::node_text;
 use ix_trace_rs::implements;
@@ -2180,7 +2180,14 @@ fn tla(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<Extra> {
 
 #[implements("FSpec-FR-812-AC-6")]
 fn lean(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
-    let target = Target::Lean;
+    lean_float64(input, out)?;
+    lean_enum_types(input, out)?;
+    lean_state_types(input, out)?;
+    lean_behaviour(input, out)
+}
+
+#[implements("FSpec-FR-812-AC-6")]
+fn lean_float64(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
     let objects = input.objects;
     let has_float64 = objects.iter().any(|object| {
         object
@@ -2262,6 +2269,13 @@ fn lean(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
             None,
         ));
     }
+
+    Ok(())
+}
+
+#[implements("FSpec-FR-812-AC-6")]
+fn lean_enum_types(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
+    let objects = input.objects;
     let mut enums = BTreeMap::new();
     for kind in objects
         .iter()
@@ -2302,6 +2316,14 @@ fn lean(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
             .to_owned(),
         None,
     ));
+
+    Ok(())
+}
+
+#[implements("FSpec-FR-812-AC-6")]
+fn lean_state_types(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
+    let target = Target::Lean;
+    let objects = input.objects;
     for object in objects {
         let record = object.record();
         let fields: Vec<String> = object
@@ -2515,6 +2537,13 @@ fn lean(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
         }
     };
     out.push(define(input.first, None, init, None));
+    Ok(())
+}
+
+#[implements("FSpec-FR-812-AC-6")]
+fn lean_behaviour(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
+    let target = Target::Lean;
+    let objects = input.objects;
     let (clock_types, clock_args) = if let Some(model) = input.dense {
         model.lean_clock_types(input, out);
         (" (c c' : Clocks)", " c c'")

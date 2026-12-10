@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use filament_exact::Cancel;
 use fsl_analyze::provider::ProviderOptions;
-use fsl_command::command::{self, CommandRunLimits};
+use fsl_command::command::{self, RunLimits};
 use fsl_foundation::{Setting, SettingName};
 use serde_json::{json, Value};
 
@@ -213,9 +213,9 @@ pub(super) fn analyze_with_request_bound(
 ) -> Result<command::RunResult, Box<command::RunError>> {
     command::analyze_with_providers_and_limits(
         path,
-        CommandRunLimits {
+        RunLimits {
             request_bytes,
-            ..CommandRunLimits::default()
+            ..RunLimits::default()
         },
         &analyze_size_limits(),
         &FslNegotiate,

@@ -7,6 +7,7 @@ use crate::exact_probabilistic::reset_long_run::{
     self as kernel, BuildError, EndpointSide, Expanded, Source, Stage,
 };
 use crate::exact_probabilistic::{decide_delay_long_run_mdp, LongRunResult, ProductAction};
+use filament_checked::model::probabilistic::ClaimActivation;
 use filament_exact::{Integer, ValueType};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{PredicateReading, RegionCause};
@@ -16,7 +17,6 @@ use fsl_replay::{
     ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
     ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide, Schedule,
 };
-use filament_checked::model::probabilistic::ClaimActivation;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
@@ -250,7 +250,7 @@ pub(super) fn run(
     }
     let mut document = match document(
         item.clone(),
-        bound,
+        &bound,
         &source,
         &parts,
         &system,
@@ -267,7 +267,7 @@ pub(super) fn run(
             .iter()
             .find_map(
                 |(initial, _, state)| match data.solution.values.get(state.index()) {
-                    Some(ExtRational::Finite(value)) if !bound_holds(bound, value) => {
+                    Some(ExtRational::Finite(value)) if !bound_holds(&bound, value) => {
                         Some((part, *initial, *state))
                     }
                     _ => None,
@@ -424,7 +424,10 @@ pub(super) fn outside_stage(
             claim
                 .subject()
                 .owns(&source.model, source.model_node.package())
-                && matches!(source.source, filament_checked::model::temporal::TimeSourceKind::Dense)
+                && matches!(
+                    source.source,
+                    filament_checked::model::temporal::TimeSourceKind::Dense
+                )
         });
     if native_origin {
         return super::long_run::run_delay_general_in_scope(
