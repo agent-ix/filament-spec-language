@@ -72,13 +72,13 @@ fn check_with_baseline_indexed(
     let baseline = parse_baseline(baseline)?;
     check_fingerprints(&baseline.text, origin_fingerprint, active_fingerprint)?;
     // A `pub use` that keeps an old path to a moved item is a second spelling
-    // of it, not a second item: the item is counted by its own use or by its
-    // replacement row.
+    // of it, not a second item: the item is counted by its replacement row.
     observed.retain(|key, _| {
         baseline.active.contains(key)
-            || !current.aliases.get(key).is_some_and(|target| {
-                current.used.contains(target) || baseline.replacements.contains_key(target)
-            })
+            || !current
+                .aliases
+                .get(key)
+                .is_some_and(|target| baseline.replacements.contains_key(target))
     });
     let mut report = format!("public-surface: {} unused public items\n", observed.len());
     let mut passed = true;
@@ -288,8 +288,6 @@ struct PublicSurface {
     items: BTreeSet<ApiKey>,
     /// Each resolved re-export and the item it names.
     aliases: BTreeMap<ApiKey, ApiKey>,
-    /// Items another product crate refers to.
-    used: BTreeSet<ApiKey>,
 }
 
 #[implements("FR-060-AC-11")]
@@ -407,7 +405,6 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
         unused,
         items: items.into_keys().collect(),
         aliases: aliases.into_iter().collect(),
-        used: production_uses,
     })
 }
 
