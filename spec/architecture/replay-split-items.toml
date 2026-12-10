@@ -132,12 +132,6 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "certificate::zone_certificate::CertificateCheckLimits"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
 item = "certificate::zone_certificate::CertNode"
 class = "move-down"
 held_by = []
@@ -492,28 +486,10 @@ held_by = ["#4555"]
 note = "engine -> settle"
 
 [[item]]
-item = "model_check::smt_query::SmtEncodingLimits"
-class = "move-down"
-held_by = []
-note = "envelopes -> engine; function or constant, body not checked"
-
-[[item]]
 item = "outcome::accounting::AccountingCount"
 class = "move-down"
 held_by = ["#4555", "#5054"]
 note = "engine -> settle"
-
-[[item]]
-item = "outcome::engine::ValueOutcome"
-class = "move-down"
-held_by = ["QSL-4411 third PR"]
-note = "temporary engine -> settle outcome edge; QSL-4411 third PR makes the outcome frame generic over engine payloads so the frame can move to base"
-
-[[item]]
-item = "outcome::engine::ContractOutcome"
-class = "move-down"
-held_by = ["QSL-4411 third PR"]
-note = "temporary engine -> settle outcome edge; QSL-4411 third PR makes the outcome frame generic over engine payloads so the frame can move to base"
 
 [[item]]
 item = "outcome::accounting::AccountingError"
@@ -591,12 +567,6 @@ note = "envelopes -> certificate"
 item = "probability_certificate::ProbabilityBoundSide"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilityDocumentIoLimits"
-class = "move-down"
-held_by = ["#4555"]
 note = "envelopes -> certificate"
 
 [[item]]
@@ -1068,18 +1038,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "spine::call::default_accounting"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
-item = "spine::call::DEFAULT_WORK_UNITS"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
 item = "spine::call::kernel_undefined_reason"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -1150,12 +1108,6 @@ item = "spine::clause::clause_state::CLAUSE_STATE_FORMAT"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::clause_state::ClauseLimits"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::clause_state::CarriedClauseLimits"
@@ -2292,12 +2244,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "spine::SpineLimits"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> spine"
-
-[[item]]
 item = "spine::SpineStage"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -2347,12 +2293,6 @@ note = "envelopes -> engine"
 
 [[item]]
 item = "statistical::SampledWitness"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "statistical::settle::SubjectLimits"
 class = "move-down"
 held_by = ["#4555"]
 note = "envelopes -> engine"

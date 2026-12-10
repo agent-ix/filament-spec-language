@@ -355,9 +355,11 @@ pub use certificate::task_product::{
     TaskTransitionTemplate,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
+pub use limits::CertificateCheckLimits;
+pub use model_check::limits::ProbabilityDocumentIoLimits;
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
-    check_zone_certificate_accounted, AcceptanceSet, CertEdge, CertNode, CertificateCheckLimits,
+    check_zone_certificate_accounted, AcceptanceSet, CertEdge, CertNode,
     CertifiedItem, CheckerFault, ComponentReason, Components, DivergenceWitness, DivergentTarget,
     EdgeEffect, FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
     QuotientInitial, QuotientStop, QuotientVertex, RefinementIdentity, RefinementPart, SilentMove,
@@ -682,7 +684,7 @@ pub use probability_certificate::{
     ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityBoundSide,
     ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
     ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityConditional,
-    ProbabilityDocumentError, ProbabilityDocumentIoLimits, ProbabilityDocumentLimit,
+    ProbabilityDocumentError, ProbabilityDocumentLimit,
     ProbabilityDocumentLimits, ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus,
     ProbabilityKeyAdmission, ProbabilityLimitReading, ProbabilityObjective,
     ProbabilityPackageRequest, ProbabilityProductKey, ProbabilityProofDocument,

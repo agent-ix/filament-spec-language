@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-201's closed probability document profiles and strict JCS codec.
 
+pub(crate) use crate::model_check::limits::ProbabilityDocumentIoLimits;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use ix_trace_rs::implements;
@@ -174,25 +175,6 @@ const BOUNDED_FAIR_PROFILE: &str = "filament.probability-objective/bounded-fair-
 const FAIR_MDP_PROFILE: &str = "filament.probability-objective/cyclic-mdp-fair-eventual/v1";
 const TIMED_PROFILE: &str = "filament.probability-objective/timed-product/v1";
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
-
-/// Caller-owned byte and working-storage ceilings for certificate transport.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ProbabilityDocumentIoLimits {
-    /// Maximum canonical certificate document bytes.
-    pub bytes: u64,
-    /// Maximum working bytes admitted by the canonical writer or reader.
-    pub storage_bytes: u64,
-}
-
-impl Default for ProbabilityDocumentIoLimits {
-    fn default() -> Self {
-        let bytes = crate::CertificateCheckLimits::default().max_certificate_bytes;
-        Self {
-            bytes,
-            storage_bytes: bytes,
-        }
-    }
-}
 
 /// A distinct exhausted ceiling in the closed certificate profile.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

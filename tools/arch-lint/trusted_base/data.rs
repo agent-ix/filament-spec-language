@@ -118,6 +118,7 @@ const CLASSES: Classes = Classes {
         "instance_records.rs",
         "lib.rs",
         "limits.rs",
+        "limits/spine_limits.rs",
         "limits/statistical_limits.rs",
         "model_check/counterexample.rs",
         "model_check/digital_state_graph.rs",

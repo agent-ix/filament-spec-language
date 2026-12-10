@@ -83,6 +83,7 @@
 
 mod divergence;
 mod wire;
+pub(crate) use crate::limits::CertificateCheckLimits;
 pub use wire::{ZoneCertificateReferenceError, ZoneCertificateWireError};
 mod product;
 mod state_graph;
@@ -558,34 +559,6 @@ pub enum DivergentTarget {
     /// A cycle of edges from and back to the path's last node, each
     /// repetition of which lets time advance.
     Cycle(Vec<usize>),
-}
-
-/// FR-245's budgets.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CertificateCheckLimits {
-    /// The most certificate edges a check reads.
-    pub max_certificate_edges: u64,
-    /// The most certificate bytes a check reads.
-    pub max_certificate_bytes: u64,
-    /// The most states of the claim automaton the checker rebuilds itself
-    /// (ADR-018 LA-5): reaching it stops the check as EN-6's own
-    /// `max_automaton_states` stops the search (SR-1647001 FND-002).
-    pub max_automaton_states: u64,
-    /// FSpec FR-418's `zone_check.max_check_work`: the work units of a
-    /// task-product check (default 100000).
-    pub max_check_work: u64,
-}
-
-impl Default for CertificateCheckLimits {
-    #[implements("FR-239-AC-7", "FR-255-AC-27")]
-    fn default() -> Self {
-        Self {
-            max_certificate_edges: 1 << 24,
-            max_certificate_bytes: 1 << 30,
-            max_automaton_states: crate::model_check::limits::DEFAULT_MAX_AUTOMATON_STATES,
-            max_check_work: fsl_foundation::setting::DEFAULT_ZONE_CHECK_MAX_CHECK_WORK,
-        }
-    }
 }
 
 /// What the check needs beside the certificate: the subject, re-admitted

@@ -87,6 +87,7 @@
 //! }
 //! ```
 
+pub(crate) use crate::limits::spine_limits::PackageEmissionLimits;
 use filament_semantic_value::checking::CheckMode;
 use fsl_semantics::check::capability_wire;
 use std::collections::{BTreeMap, BTreeSet};
@@ -2381,63 +2382,6 @@ pub(crate) fn check_controlled(
         };
         Ok(checked)
     })
-}
-
-/// The limits value [`package`] takes (FR-275, FR-277): E4's ceiling on the
-/// canonical bytes one emission writes, `emit.output_bytes` (FR-264
-/// Behavior 5). This outer configuration states the published default.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub struct PackageEmissionLimits {
-    /// Inclusive canonical bytes of one emitted package, set by
-    /// `emit.output_bytes`. Defaults to 16777216.
-    pub output_bytes: u64,
-    /// Cumulative work of one consuming-use metadata producer.
-    pub use_location_work_units: u64,
-    /// Cumulative logical ownership of its rows and scratch state.
-    pub use_location_storage: u64,
-}
-
-impl Default for PackageEmissionLimits {
-    fn default() -> Self {
-        Self {
-            output_bytes: super::EMIT_OUTPUT_BYTES_DEFAULT,
-            use_location_work_units: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
-            use_location_storage: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE,
-        }
-    }
-}
-
-impl PackageEmissionLimits {
-    /// These limits with `emit.output_bytes` set to `bound`, including zero.
-    #[must_use]
-    pub const fn with_output_bytes(mut self, bound: u64) -> Self {
-        self.output_bytes = bound;
-        self
-    }
-
-    /// The emit entries' ceiling for these limits.
-    #[must_use]
-    pub const fn emit(self) -> fsl_package::EmitLimits {
-        fsl_package::EmitLimits::new(self.output_bytes)
-            .with_use_location_limits(self.use_location_work_units, self.use_location_storage)
-    }
-}
-
-/// FR-255: the `emit.output_bytes` setting, mapped through the emit limits.
-impl fsl_foundation::SettingLimits for PackageEmissionLimits {
-    fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
-        self.emit().bounds()
-    }
-
-    fn set_bound(&mut self, setting: fsl_foundation::Setting, bound: u64) -> bool {
-        let mut emit = self.emit();
-        let changed = emit.set_bound(setting, bound);
-        self.output_bytes = emit.output_bytes;
-        self.use_location_work_units = emit.use_location_work_units;
-        self.use_location_storage = emit.use_location_storage;
-        changed
-    }
 }
 
 /// E4: emit `checked` as `filament.checked-package/v2` bytes with its source
