@@ -35,8 +35,8 @@
 
 use std::collections::BTreeMap;
 
-use filament_checked::model::task::ClockOp;
 use filament_exact::{Integer, Rational};
+use fsl_eval::simulation::model::ClockOp;
 use fsl_eval::simulation::model::PlaceConstraint;
 use fsl_replay::{CounterexampleKind, TemporalCounterexample};
 

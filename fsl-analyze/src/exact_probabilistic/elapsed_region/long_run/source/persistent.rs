@@ -2,7 +2,7 @@
 //! A preserved original clock with a finite bound excludes divergent time.
 
 use super::*;
-use filament_checked::model::task::ClockOp;
+use fsl_eval::simulation::model::ClockOp;
 
 impl Source {
     /// From each original position, a live clock bounded and preserved across

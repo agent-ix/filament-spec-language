@@ -53,9 +53,10 @@ use std::collections::{BTreeMap, VecDeque};
 use crate::model_check::refinement_kernel::{
     check_initial, check_step, open_systems, physical_clock_block_count, RefinementSystems,
 };
-use filament_checked::model::task::ClockOp;
+use filament_checked::model::refinement::CheckedRefinement;
 use filament_exact::{Cancel, Rational};
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::simulation::model::ClockOp;
 use fsl_eval::simulation::model::{
     check_model_bounds, GuardedStep, ModelSimState, ModelSimulationRequest, ModelSystem,
     PlaceConstraint, TimedSubjectRefusal, TimedSystem,
@@ -68,7 +69,6 @@ use fsl_replay::{
     Taken, TemporalCounterexample, UndefinedEvaluation, Undetermined, ZoneCertificate,
 };
 use fsl_route::deadlock::ItemObligation;
-use filament_checked::model::refinement::CheckedRefinement;
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 
@@ -76,7 +76,7 @@ use super::certificate::Proof;
 use super::concretise::{concretise, Stage, Target};
 use super::divergence::{Escape, EscapeWitness};
 use super::search::{
-    not_simulated, widen, ZoneArrival, Halt, Inserted, Judged, Run, Searched, ZoneCheckLimit,
+    not_simulated, widen, Halt, Inserted, Judged, Run, Searched, ZoneArrival, ZoneCheckLimit,
     ZoneCheckLimits, ZoneCheckRefusal, ZoneStats, ZoneStop, ZoneUndecided,
 };
 
@@ -296,7 +296,11 @@ fn check_refinement_with_time_source<'a, S>(
                 }
             },
         };
-        let liveness = if refinement.facts().abstract_operation_fairness().next().is_some()
+        let liveness = if refinement
+            .facts()
+            .abstract_operation_fairness()
+            .next()
+            .is_some()
             && matches!(safety, TimedSafetyOutcome::Holds { .. })
         {
             Some(TimedLivenessHalf::Checked(liveness(

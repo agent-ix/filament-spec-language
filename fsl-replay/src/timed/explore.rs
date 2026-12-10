@@ -17,8 +17,8 @@
 
 use std::collections::BTreeMap;
 
-use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use fsl_eval::simulation::model::ClockOp;
 use fsl_eval::simulation::model::{
     ModelSimState, PlaceConstraint, TimedState, TimedStop, TimedSystem,
 };

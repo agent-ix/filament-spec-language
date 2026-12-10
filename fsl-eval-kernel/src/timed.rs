@@ -76,6 +76,7 @@ impl PlaceConstraint {
 
     /// Whether the value at this constraint's place satisfies the comparison.
     /// A missing place has no value and does not satisfy the constraint.
+    #[implements("FR-242-AC-1")]
     pub fn holds<V: ClockValues + ?Sized>(&self, values: &V) -> bool {
         values
             .clock_value(self.place)

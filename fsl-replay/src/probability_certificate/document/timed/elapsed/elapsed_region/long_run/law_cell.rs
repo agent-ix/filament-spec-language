@@ -7,9 +7,10 @@ mod causal_assignment;
 
 use std::collections::BTreeSet;
 
-use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, Integer, Meter, Rational};
-use fsl_eval::simulation::model::{ClockValuation, GuardedStep, PlaceConstraint, TimedSystem};
+use fsl_eval::simulation::model::{
+    ClockOp, ClockValuation, GuardedStep, PlaceConstraint, TimedSystem,
+};
 use ix_trace_rs::implements;
 
 use crate::certificate::zone::{Zone, ZoneError};
@@ -2059,7 +2060,9 @@ mod tests {
         cell.minimum(&[0], &mut budget).unwrap();
         let atom = PlaceConstraint::new(
             0,
-            fsl_eval::simulation::model::evaluator_clock_op(ClockOp::Equal),
+            fsl_eval::simulation::model::evaluator_clock_op(
+                filament_checked::model::task::ClockOp::Equal,
+            ),
             fraction(1, 1),
         );
         let borrowed = cell.split_atom(None, &ages, &atom, 1, &mut budget).unwrap();
@@ -2130,7 +2133,9 @@ mod tests {
         let bytes = u64::try_from(3 * std::mem::size_of::<(bool, LawCell)>()).unwrap();
         let atom = PlaceConstraint::new(
             0,
-            fsl_eval::simulation::model::evaluator_clock_op(ClockOp::Equal),
+            fsl_eval::simulation::model::evaluator_clock_op(
+                filament_checked::model::task::ClockOp::Equal,
+            ),
             fraction(1, 1),
         );
         assert!(
@@ -3247,7 +3252,9 @@ mod tests {
         ));
         let atom = PlaceConstraint::new(
             0,
-            fsl_eval::simulation::model::evaluator_clock_op(ClockOp::Equal),
+            fsl_eval::simulation::model::evaluator_clock_op(
+                filament_checked::model::task::ClockOp::Equal,
+            ),
             fraction(1, 1),
         );
         assert!(matches!(
@@ -3281,7 +3288,9 @@ mod tests {
         cell.minimum(&[1], &mut budget).unwrap();
         let atom = PlaceConstraint::new(
             0,
-            fsl_eval::simulation::model::evaluator_clock_op(ClockOp::Equal),
+            fsl_eval::simulation::model::evaluator_clock_op(
+                filament_checked::model::task::ClockOp::Equal,
+            ),
             Rational::from_integer(Integer::from(1_u64)),
         );
         let branches = cell.split_atom(None, &ages, &atom, 2, &mut budget).unwrap();
