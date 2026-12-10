@@ -174,6 +174,7 @@ pub mod node_path;
 pub(crate) mod observation;
 mod operation_body;
 mod operation_clause;
+mod package_terms;
 mod probabilistic;
 mod profile;
 mod reward_evaluator;
@@ -810,6 +811,11 @@ pub use temporal_clause::{
 pub use temporal_clause::{
     PackageClauseForm, PackageClauseRefusal, PackageFairnessMember, PackageFormulaNode,
     PackagePropertyRefusal,
+};
+pub use package_terms::{
+    package_aggregate, package_atom_slot, package_clause_operation, package_clock_collection_shape,
+    package_copy_generator, package_copy_group, package_duration_window, package_fraction_measure,
+    package_predicate_node, package_probabilistic_predicate, package_protocol_fairness,
 };
 pub use timed_model::{
     guard_covered, invariant_site, package_alternative, package_constraint, package_guard,

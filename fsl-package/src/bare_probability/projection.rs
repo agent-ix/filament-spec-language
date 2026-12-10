@@ -5,7 +5,6 @@ use super::ProjectedProbabilityForm;
 use crate::bare_term::BareClauseRefusal;
 use crate::protocol_view::{group_member, text};
 use crate::BarePackage;
-use filament_checked::construct;
 use filament_checked::model::probabilistic::{
     Bound, BoundedMeasure, CheckedPredicate, Event, ProbForm, ReachTarget,
     Weighting,
@@ -19,7 +18,9 @@ use filament_contract_model::{
 use filament_exact::{Identifier, NodeKey, Rational, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
-use fsl_semantics::check::PackageProbabilityClaimBody;
+use fsl_semantics::check::{
+    package_fraction_measure, package_probabilistic_predicate, PackageProbabilityClaimBody,
+};
 use ix_trace_rs::implements;
 
 struct Reader<'a, 'p> {
@@ -211,9 +212,9 @@ impl Reader<'_, '_> {
             &node,
             self.declaration_index,
         )?;
-        Ok(construct::checked_probabilistic_predicate(
-            None,
-            Some((self.claim.clone(), node)),
+        Ok(package_probabilistic_predicate(
+            self.claim.clone(),
+            node,
             projected.projection().frame_slots(),
         ))
     }
@@ -474,7 +475,7 @@ impl Reader<'_, '_> {
                 weighting,
             } => {
                 let (window, timed_window) = self.horizon(window, time_unit)?;
-                Ok(BoundedMeasure::Fraction(construct::fraction_measure(
+                Ok(BoundedMeasure::Fraction(package_fraction_measure(
                     self.predicate(predicate)?,
                     window,
                     timed_window,
