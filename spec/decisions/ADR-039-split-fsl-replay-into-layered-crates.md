@@ -174,7 +174,7 @@ spine function, which `from_check` also calls.
 | `TerminalRecord::from_hybrid_plugin_proof`, `SolverMethod::is_sound_for`, `SolverCoverage::covers` | hybrid decisions | Certificate crate; only the data moves down |
 | `TerminalValue::from_call_site_refusal` | `CallSiteRefusal` | Free function or `From` in the spine crate |
 | `InconclusiveCause::from_replay_refusal`, `TerminalValue::from_replay_refusal` | `ReplayRefusal` | `From<&ReplayRefusal>` or free function in the certificate crate |
-| `InconclusiveCause::RetainedRefinementReplayParity` | `RetainedRefinementReplayParity` (invert) | Base-owned payload |
+| `InconclusiveCause::RetainedRefinementReplayParity` | `RetainedRefinementReplayParity` (move-down: its field types stay at or below base) | Moves down with its field types |
 | `hyper_counterexample` variant `Refused` | `ReplayRefusal` | Base-owned refusal record (code, cause, pointer, message) |
 
 `CompileRefusal` and `CallRefusal` move down as classified, so the
@@ -184,6 +184,9 @@ functions in the higher crate.
 
 ### Known tool limits
 
+- A widened method or field counts as called when any method call or field
+  access of the same bare name is in the named crate, whatever its receiver,
+  so a stale widening of a common name (`as_str`, `code`) is not reported.
 - A reference is counted at the path it names, not at the definition, so lower
   code is repointed after each move.
 - Functions and constants are classed by name only. The tool does not read

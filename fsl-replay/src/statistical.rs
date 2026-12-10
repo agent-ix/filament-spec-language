@@ -8,7 +8,7 @@
 //! (layer A). They live here, in layer 6, because ADR-024 ST-1 places every
 //! verdict type the settlement map and CG read in `fsl-replay`.
 
-pub use claim::{
+pub use self::claim::{
     Coverage, IdleTailReason, IdleTailUndecided, MeasureHorizon, MeasureValue, StatisticalMethod,
 };
 use filament_exact::{CancelCause, Integer, Rational};
@@ -19,7 +19,7 @@ use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
 use fsl_eval::simulation::{Draw, ExpansionStop, RequiresBound, SampleEnd, SampledStep};
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
-pub use verdict::{
+pub use self::verdict::{
     ConfidenceRefusal, SampledWitness, StatisticalBasis, StatisticalConfidence,
     StatisticalProvenance, StatisticalVerdict, TestProvenance, TestResult, TraceRange,
     WitnessValue,

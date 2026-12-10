@@ -82,25 +82,6 @@ impl SolverMethod {
         }
     }
 
-    /// Whether the method, outcome and coverage form a sound proof triple.
-    pub fn is_sound_for(self, outcome: &SolverOutcome, coverage: &SolverCoverage) -> bool {
-        matches!(
-            (self, outcome, coverage),
-            (
-                Self::DeltaComplete,
-                SolverOutcome::Unsat,
-                SolverCoverage::Bounded { .. }
-            ) | (
-                Self::FlowpipeOutwardRounded,
-                SolverOutcome::EnclosureDisjoint,
-                SolverCoverage::Bounded { .. }
-            ) | (
-                Self::InductiveEnclosure,
-                SolverOutcome::EnclosureDisjoint,
-                SolverCoverage::Inductive
-            )
-        )
-    }
 }
 
 impl Serialize for SolverMethod {
@@ -195,37 +176,4 @@ pub enum SolverCoverage {
     },
     /// Every time and every jump count.
     Inductive,
-}
-
-impl SolverCoverage {
-    /// Whether this coverage includes every state a claim can read.
-    pub fn covers(&self, claim: &ClaimHorizon) -> bool {
-        match (self, claim) {
-            (Self::Inductive, _) => true,
-            (
-                Self::Bounded {
-                    horizon,
-                    exhaustive,
-                    ..
-                },
-                ClaimHorizon::ModelTime(Some(required)),
-            ) => {
-                horizon.seconds() >= required.seconds()
-                    && exhaustive.contains(&BoundDimension::Time)
-            }
-            (
-                Self::Bounded {
-                    jumps, exhaustive, ..
-                },
-                ClaimHorizon::ModelSteps(Some(required)),
-            ) => {
-                *jumps >= *required
-                    && (*required == 0 || exhaustive.contains(&BoundDimension::Jumps))
-            }
-            (
-                Self::Bounded { .. },
-                ClaimHorizon::ModelTime(None) | ClaimHorizon::ModelSteps(None),
-            ) => false,
-        }
-    }
 }

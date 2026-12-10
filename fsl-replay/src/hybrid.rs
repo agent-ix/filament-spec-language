@@ -50,6 +50,56 @@ pub use provider::{
     HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal, UnsupportedConstruct,
 };
 
+/// FSpec FR-193's table: whether the method, outcome and coverage form a sound
+/// proof triple. The decision stays with the checker (ADR-039).
+pub(crate) fn is_sound_for(
+    method: SolverMethod,
+    outcome: &SolverOutcome,
+    coverage: &SolverCoverage,
+) -> bool {
+    matches!(
+        (method, outcome, coverage),
+        (
+            SolverMethod::DeltaComplete,
+            SolverOutcome::Unsat,
+            SolverCoverage::Bounded { .. }
+        ) | (
+            SolverMethod::FlowpipeOutwardRounded,
+            SolverOutcome::EnclosureDisjoint,
+            SolverCoverage::Bounded { .. }
+        ) | (
+            SolverMethod::InductiveEnclosure,
+            SolverOutcome::EnclosureDisjoint,
+            SolverCoverage::Inductive
+        )
+    )
+}
+
+/// Whether `coverage` includes every state a claim can read (FR-250-AC-7).
+pub(crate) fn covers(coverage: &SolverCoverage, claim: &ClaimHorizon) -> bool {
+    match (coverage, claim) {
+        (SolverCoverage::Inductive, _) => true,
+        (
+            SolverCoverage::Bounded {
+                horizon,
+                exhaustive,
+                ..
+            },
+            ClaimHorizon::ModelTime(Some(required)),
+        ) => horizon.seconds() >= required.seconds() && exhaustive.contains(&BoundDimension::Time),
+        (
+            SolverCoverage::Bounded {
+                jumps, exhaustive, ..
+            },
+            ClaimHorizon::ModelSteps(Some(required)),
+        ) => *jumps >= *required && (*required == 0 || exhaustive.contains(&BoundDimension::Jumps)),
+        (
+            SolverCoverage::Bounded { .. },
+            ClaimHorizon::ModelTime(None) | ClaimHorizon::ModelSteps(None),
+        ) => false,
+    }
+}
+
 /// A provider's result (FR-250 Inputs).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SolverResult {
@@ -83,12 +133,12 @@ impl SolverResult {
             SolverOutcome::NoInitialState => {
                 TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
             }
-            outcome if self.method.is_sound_for(outcome, &self.coverage) => match &self.coverage {
+            outcome if is_sound_for(self.method, outcome, &self.coverage) => match &self.coverage {
                 SolverCoverage::Bounded {
                     horizon,
                     jumps,
                     exhaustive,
-                } if !self.coverage.covers(claim) => {
+                } if !covers(&self.coverage, claim) => {
                     TerminalValue::Inconclusive(InconclusiveCause::InsufficientHorizon {
                         horizon: horizon.clone(),
                         jumps: *jumps,
@@ -336,8 +386,8 @@ impl SolverResult {
         match &self.outcome {
             SolverOutcome::Stopped(_) => SettlementBasis::Unavailable,
             outcome
-                if self.method.is_sound_for(outcome, &self.coverage)
-                    && self.coverage.covers(claim) =>
+                if is_sound_for(self.method, outcome, &self.coverage)
+                    && covers(&self.coverage, claim) =>
             {
                 SettlementBasis::ClosedScope
             }
@@ -968,30 +1018,36 @@ mod tests {
             jumps: 1,
             exhaustive: BTreeSet::from([BoundDimension::Time]),
         };
-        assert!(time.covers(&ClaimHorizon::ModelTime(Some(horizon(10)))));
-        assert!(!time.covers(&ClaimHorizon::ModelTime(Some(horizon(11)))));
-        assert!(!time.covers(&ClaimHorizon::ModelSteps(Some(1))));
-        assert!(!time.covers(&ClaimHorizon::ModelTime(None)));
+        assert!(covers(&time, &ClaimHorizon::ModelTime(Some(horizon(10)))));
+        assert!(!covers(&time, &ClaimHorizon::ModelTime(Some(horizon(11)))));
+        assert!(!covers(&time, &ClaimHorizon::ModelSteps(Some(1))));
+        assert!(!covers(&time, &ClaimHorizon::ModelTime(None)));
 
         let jumps = SolverCoverage::Bounded {
             horizon: horizon(20),
             jumps: 1,
             exhaustive: BTreeSet::from([BoundDimension::Jumps]),
         };
-        assert!(jumps.covers(&ClaimHorizon::ModelSteps(Some(1))));
-        assert!(!jumps.covers(&ClaimHorizon::ModelSteps(Some(2))));
-        assert!(!jumps.covers(&ClaimHorizon::ModelTime(Some(horizon(1)))));
+        assert!(covers(&jumps, &ClaimHorizon::ModelSteps(Some(1))));
+        assert!(!covers(&jumps, &ClaimHorizon::ModelSteps(Some(2))));
+        assert!(!covers(&jumps, &ClaimHorizon::ModelTime(Some(horizon(1)))));
 
         let zero = SolverCoverage::Bounded {
             horizon: horizon(1),
             jumps: 0,
             exhaustive: BTreeSet::new(),
         };
-        assert!(zero.covers(&ClaimHorizon::ModelSteps(Some(0))));
-        assert!(!zero.covers(&ClaimHorizon::ModelSteps(Some(1))));
-        assert!(!zero.covers(&ClaimHorizon::ModelSteps(None)));
-        assert!(SolverCoverage::Inductive.covers(&ClaimHorizon::ModelTime(None)));
-        assert!(SolverCoverage::Inductive.covers(&ClaimHorizon::ModelSteps(None)));
+        assert!(covers(&zero, &ClaimHorizon::ModelSteps(Some(0))));
+        assert!(!covers(&zero, &ClaimHorizon::ModelSteps(Some(1))));
+        assert!(!covers(&zero, &ClaimHorizon::ModelSteps(None)));
+        assert!(covers(
+            &SolverCoverage::Inductive,
+            &ClaimHorizon::ModelTime(None)
+        ));
+        assert!(covers(
+            &SolverCoverage::Inductive,
+            &ClaimHorizon::ModelSteps(None)
+        ));
     }
 
     #[trace("TC-705", "FR-250-AC-7", "FR-250-AC-6")]
@@ -1098,7 +1154,7 @@ mod tests {
                         )
                     );
                     assert_eq!(
-                        method.is_sound_for(&outcome, coverage),
+                        is_sound_for(method, &outcome, coverage),
                         expected,
                         "{method:?} {outcome:?} {coverage:?}"
                     );

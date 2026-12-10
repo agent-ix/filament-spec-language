@@ -1592,7 +1592,11 @@ fn widened_problems(root: &Path, policy: &Policy, table: &Table) -> Result<Vec<S
         .iter()
         .filter_map(|krate| Some((krate.package.clone()?, krate.rank)))
         .collect();
-    let Some(facade) = policy.consumer_crate.as_deref().filter(|_| !ranks.is_empty()) else {
+    let Some(facade) = policy
+        .consumer_crate
+        .as_deref()
+        .filter(|_| !ranks.is_empty())
+    else {
         return Ok(Vec::new());
     };
     let rows: Vec<WidenedRow> = table
@@ -1702,6 +1706,48 @@ paths = ["top"]
         write(dir.path(), CONSUMERS, "# inventory\nCargo.toml\n");
         write(dir.path(), ITEMS, "item = []\n");
         dir
+    }
+
+    /// `run` itself applies the widened guards to a plan that names packages,
+    /// and does not read a `widened` row as a crossing item.
+    #[test]
+    #[trace("FR-059-AC-24")]
+    fn a_plan_that_names_packages_runs_the_widened_guards() {
+        let dir = fixture(&[]);
+        let policy = POLICY.replace(
+            "name = \"low\"",
+            "name = \"low\"\npackage = \"fsl-replay-base\"",
+        );
+        write(dir.path(), DATA, &policy);
+        write(
+            dir.path(),
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"fsl-replay\", \"fsl-replay-base\"]\n",
+        );
+        for name in ["fsl-replay", "fsl-replay-base"] {
+            let manifest = format!("[package]\nname = \"{name}\"\n");
+            write(dir.path(), &format!("{name}/Cargo.toml"), &manifest);
+        }
+        write(
+            dir.path(),
+            "fsl-replay-base/src/lib.rs",
+            "#[doc(hidden)]\npub fn widened() {}\n",
+        );
+
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(!passed, "{report}");
+        assert!(report.contains("has no `widened` row"), "{report}");
+
+        write(
+            dir.path(),
+            ITEMS,
+            "[[item]]\nitem = \"fsl_replay_base::widened\"\nwidened = \"fsl-replay-engine\"\n",
+        );
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(!passed, "{report}");
+        assert!(report.contains("no caller in the higher crate"), "{report}");
+        assert!(!report.contains("unknown class"), "{report}");
+        assert!(report.contains("no longer cross: 0"), "{report}");
     }
 
     #[test]
