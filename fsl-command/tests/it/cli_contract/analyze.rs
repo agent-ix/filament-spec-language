@@ -936,7 +936,8 @@ mod persisted_analyze {
                         Some(AnalyzeReadError::ReplayLimit)
                     ));
                     let original: Value = serde_json::from_slice(&bytes).unwrap();
-                    let mutations: Vec<Box<dyn Fn(&mut Value)>> = vec![
+                    type Mutation = Box<dyn Fn(&mut Value)>;
+                    let mutations: Vec<Mutation> = vec![
                         Box::new(|value| value["surprise"] = true.into()),
                         Box::new(|value| value["outcome"]["items"][0]["surprise"] = true.into()),
                         Box::new(|value| { value["outcome"]["registry"][0].as_object_mut().unwrap().remove("tool"); }),
@@ -1151,7 +1152,7 @@ mod persisted_analyze {
                 },
             )
             .expect("mixed source/package admission");
-            assert_eq!(results(&mixed.value.as_value()), ["proved", "refuted"]);
+            assert_eq!(results(mixed.value.as_value()), ["proved", "refuted"]);
             assert_eq!(calls.load(Ordering::SeqCst), 1);
             input["request"]["items"] = json!([]);
             std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
@@ -1358,7 +1359,7 @@ mod persisted_analyze {
                 },
             )
             .expect("source/package admission");
-            assert_eq!(results(&result.value.as_value()), ["proved", "proved"]);
+            assert_eq!(results(result.value.as_value()), ["proved", "proved"]);
             assert_eq!(
                 result.value.as_value()["items"][0]["record"]["certification"],
                 "trusted"

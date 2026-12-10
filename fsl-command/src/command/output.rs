@@ -213,14 +213,14 @@ impl NativeResult {
     pub(super) fn lowering_document(
         document: &fsl_analyze::tl_lowering_result::TlLoweringDocument,
     ) -> Result<Self, serde_json::Error> {
-        serde_json::to_value(document).map(|value| Self::ordinary(value))
+        serde_json::to_value(document).map(Self::ordinary)
     }
 
     /// The FR-1030 `native-refinement-transfer-result/1` document.
     pub(super) fn transfer_document(
         document: &super::wire::RefinementTransferDocument,
     ) -> Result<Self, serde_json::Error> {
-        serde_json::to_value(document).map(|value| Self::ordinary(value))
+        serde_json::to_value(document).map(Self::ordinary)
     }
 
     /// FR-1037's bounded synthesis outcome.
@@ -233,7 +233,7 @@ impl NativeResult {
     pub(super) fn model_based_test_document(
         document: &super::wire::ModelBasedTestDocument,
     ) -> Result<Self, serde_json::Error> {
-        serde_json::to_value(document).map(|value| Self::ordinary(value))
+        serde_json::to_value(document).map(Self::ordinary)
     }
 
     /// The FR-862 replay result: FR-323's `results` disposition.
@@ -1605,9 +1605,7 @@ fn spine_run_document(
                 .map_err(|error| RunCause::clause_output(NativeRunResultError::Witness(error)))?;
             let value_path = cause
                 .source_value_path()
-                .map(|path| {
-                    fsl_replay::runtime_value_path_json(path, output_admission.as_deref_mut())
-                })
+                .map(|path| fsl_replay::runtime_value_path_json(path, output_admission))
                 .transpose()
                 .map_err(NativeRunResultError::Witness)
                 .map_err(super::RunCause::clause_output)?;

@@ -1135,10 +1135,12 @@ fn the_library_refuses_a_timed_item_limit_the_caller_also_set() {
         .set(fsl_foundation::Setting::ZoneCheckMaxSymbolicStates, 5));
     let refused = settle_over_base_with(BASE_POSSIBLE, item.clone(), limits, true)
         .expect_err("the item and the caller state one bound twice");
-    let AnalyzeDocumentError::Refused(AnalyzeRefusal::EngineConflict { position, setting }) =
-        refused
-    else {
-        panic!("an engine conflict, not {refused:?}");
+    let (position, setting) = match refused {
+        AnalyzeDocumentError::Refused(refusal) => match *refusal {
+            AnalyzeRefusal::EngineConflict { position, setting } => (position, setting),
+            other => panic!("an engine conflict, not {other:?}"),
+        },
+        other => panic!("an engine conflict, not {other:?}"),
     };
     assert_eq!(position, 0);
     assert_eq!(setting, fsl_foundation::Setting::ZoneCheckMaxSymbolicStates);

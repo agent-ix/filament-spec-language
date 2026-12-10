@@ -5155,14 +5155,14 @@ pub enum AnalyzeDocumentError {
     RecordingPreparation(#[from] RecordingPreparationFailure),
     /// Original native physical failure, retaining its available expression point.
     #[error("native construction failed: {0:?}")]
-    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
+    NativeConstruction(Box<fsl_eval::simulation::model::ClauseOutcome>),
     /// Original native physical failure retained by a shared simulation finding.
     #[error("native construction failed: {0:?}")]
     NativeConstructionShared(std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>),
     /// The shared subject or source provision was refused before any item
     /// ran (FR-624).
     #[error(transparent)]
-    Refused(#[from] super::AnalyzeRefusal),
+    Refused(Box<super::AnalyzeRefusal>),
     /// The actual runtime's reference catalog or output policy refused.
     #[error(transparent)]
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
@@ -5195,6 +5195,12 @@ pub enum AnalyzeDocumentError {
     TemporalSmtOutcome(#[from] TemporalSmtOutcomeRefusal),
 }
 
+impl From<super::AnalyzeRefusal> for AnalyzeDocumentError {
+    fn from(refusal: super::AnalyzeRefusal) -> Self {
+        Self::Refused(Box::new(refusal))
+    }
+}
+
 /// Retain the native error from the request-funded item projection boundary.
 #[implements("FR-286-AC-21")]
 #[implements("FR-621-AC-17")]
@@ -5207,7 +5213,7 @@ fn outcome_item_document_error(error: fsl_replay::OutcomeItemError) -> AnalyzeDo
             original => AnalyzeDocumentError::CauseCodec(original),
         },
         fsl_replay::OutcomeItemError::PathComparison(original) => {
-            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::ProtocolComparison(
+            AnalyzeDocumentError::from(super::AnalyzeRefusal::ProtocolComparison(
                 fsl_replay::ReplayRefusal::RuntimeValuePathComparison(original),
             ))
         }
@@ -5602,7 +5608,7 @@ fn with_settlement<'a, R>(
     limits
         .engines
         .admit_source_items(package, &binding, selections, &items)
-        .map_err(AnalyzeDocumentError::Refused)?;
+        .map_err(AnalyzeDocumentError::from)?;
     refuse_clock_claim_items(package, &items)?;
     let source_read = crate::provider::read_package_with_graph(
         package,
@@ -5613,12 +5619,12 @@ fn with_settlement<'a, R>(
     );
     let source_read = match source_read {
         (Err(crate::provider::NotAdmitted::Refused(refusal)), _) => {
-            return Err(AnalyzeDocumentError::Refused(
-                super::AnalyzeRefusal::Package(refusal),
-            ));
+            return Err(AnalyzeDocumentError::from(super::AnalyzeRefusal::Package(
+                refusal,
+            )));
         }
         (Err(crate::provider::NotAdmitted::HostAllocationFailed(failure)), _) => {
-            return Err(AnalyzeDocumentError::Refused(
+            return Err(AnalyzeDocumentError::from(
                 super::AnalyzeRefusal::HostAllocationFailed(failure),
             ));
         }
@@ -5639,9 +5645,7 @@ fn with_settlement<'a, R>(
     analysis
         .model
         .prepare_normalized_models(binding.packages, limits.normalization)
-        .map_err(|failure| {
-            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
-        })?;
+        .map_err(|failure| AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(failure)))?;
     let requires_function_invocation = items.iter().any(|item| match item {
         ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(
             &analysis.model,
@@ -5656,12 +5660,12 @@ fn with_settlement<'a, R>(
     if requires_function_invocation {
         match invocation.as_ref() {
             None => {
-                return Err(AnalyzeDocumentError::Refused(
+                return Err(AnalyzeDocumentError::from(
                     super::AnalyzeRefusal::InvocationRequired,
                 ));
             }
             Some(reference) if !reference.is_named() => {
-                return Err(AnalyzeDocumentError::Refused(
+                return Err(AnalyzeDocumentError::from(
                     super::AnalyzeRefusal::InvocationInvalid,
                 ));
             }
@@ -5669,12 +5673,12 @@ fn with_settlement<'a, R>(
         }
         match source_observation.as_ref() {
             None => {
-                return Err(AnalyzeDocumentError::Refused(
+                return Err(AnalyzeDocumentError::from(
                     super::AnalyzeRefusal::SourceObservationRequired,
                 ));
             }
             Some(reference) if reference.authority.is_empty() || reference.identity.is_empty() => {
-                return Err(AnalyzeDocumentError::Refused(
+                return Err(AnalyzeDocumentError::from(
                     super::AnalyzeRefusal::SourceObservationInvalid,
                 ));
             }
@@ -6106,7 +6110,7 @@ fn with_settlement<'a, R>(
                         Err(super::simulation_item::SimulationFault::NativeConstruction(
                             outcome,
                         )) => {
-                            return Err(AnalyzeDocumentError::NativeConstruction(outcome));
+                            return Err(AnalyzeDocumentError::NativeConstruction(Box::new(outcome)));
                         }
                         Err(super::simulation_item::SimulationFault::NativeConstructionShared(
                             outcome,
@@ -6114,7 +6118,7 @@ fn with_settlement<'a, R>(
                             return Err(AnalyzeDocumentError::NativeConstructionShared(outcome));
                         }
                         Err(super::simulation_item::SimulationFault::Binding(failure)) => {
-                            return Err(AnalyzeDocumentError::Refused(
+                            return Err(AnalyzeDocumentError::from(
                                 super::AnalyzeRefusal::Binding(failure),
                             ));
                         }
@@ -6191,7 +6195,7 @@ fn analysis_failure(
 ) -> AnalyzeDocumentError {
     match failure {
         fsl_foundation::diagnostic::StageFailure::Refused(refusal) => {
-            AnalyzeDocumentError::Refused(refusal)
+            AnalyzeDocumentError::from(refusal)
         }
         _ => AnalyzeDocumentError::Fault,
     }
@@ -6606,7 +6610,7 @@ fn negotiate_items(
         reads
             .engines
             .apply_to(&mut item)
-            .map_err(AnalyzeDocumentError::Refused)?;
+            .map_err(AnalyzeDocumentError::from)?;
         if let Err(refused) = admitted {
             let record = match refused {
                 super::reduction_item::ReductionIssue::UnknownConstraint(name) => {

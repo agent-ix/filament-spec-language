@@ -589,9 +589,15 @@ impl From<PlanModelError> for PlanExecutionError {
 #[derive(Debug)]
 pub enum PlanRenderFailure<E> {
     /// Model admission, policy selection, or plan search failed.
-    Analysis(PlanExecutionError),
+    Analysis(Box<PlanExecutionError>),
     /// The caller could not render the settled plan.
     Render(E),
+}
+
+impl<E> PlanRenderFailure<E> {
+    fn analysis(error: impl Into<PlanExecutionError>) -> Self {
+        Self::Analysis(Box::new(error.into()))
+    }
 }
 
 /// Admit the plan model, validate policies, run native search, and render while
@@ -624,12 +630,11 @@ pub fn execute_plan_with<T, E>(
         observation: model.observation,
         emit: model.emit.clone(),
     };
-    let system = admit_plan_model(package, synthesis, model)
-        .map_err(PlanExecutionError::from)
-        .map_err(PlanRenderFailure::Analysis)?;
+    let system =
+        admit_plan_model(package, synthesis, model).map_err(PlanRenderFailure::analysis)?;
     let policies = select_plan_policies(package, synthesis, lengths, policy_names).map_err(
         |(position, name, code, cause, reason)| {
-            PlanRenderFailure::Analysis(PlanExecutionError::Policy {
+            PlanRenderFailure::analysis(PlanExecutionError::Policy {
                 position,
                 name,
                 code,
@@ -640,7 +645,7 @@ pub fn execute_plan_with<T, E>(
     )?;
     check_plan_policy_populations(&system, &policies)
         .map_err(PlanExecutionError::PolicyPopulation)
-        .map_err(PlanRenderFailure::Analysis)?;
+        .map_err(PlanRenderFailure::analysis)?;
     let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(
         package,
         synthesis,
@@ -663,8 +668,7 @@ pub fn execute_plan_with<T, E>(
         ),
         &mut checker,
     )
-    .map_err(PlanExecutionError::from)
-    .map_err(PlanRenderFailure::Analysis)?;
+    .map_err(PlanRenderFailure::analysis)?;
     let rendered = render(&system, &rules, &result).map_err(PlanRenderFailure::Render)?;
     Ok((result, rendered))
 }
