@@ -489,7 +489,7 @@ pub struct Observation {
     pub environment: ObjectEnvironment,
     /// The populations this instant admitted, each with whether it was
     /// declared `complete`.
-    pub populations: BTreeMap<String, bool>,
+    pub populations: BTreeMap<PopulationKey, bool>,
     /// Every integer this instant holds outside its declared range, in
     /// walk order: empty unless this is a post instant admitted under
     /// [`PostStateRange::Witness`].
