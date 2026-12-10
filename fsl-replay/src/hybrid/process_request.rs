@@ -7,8 +7,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use filament_canonical::Limits;
 use filament_contract_model::{
-    read_checked_package, CheckedNodeKind, CheckedNodeTag, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, TemporalForm,
+    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedPackageV2, TemporalForm,
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{read_hybrids, HybridRead, ReadHybridClaim};
@@ -689,15 +689,7 @@ fn claim_position(
         .as_array()
         .and_then(|nodes| nodes.get(position))
         .ok_or(HybridProcessRequestRefusal::ClaimMismatch)?;
-    let kind = node["node_tag"]
-        .as_str()
-        .and_then(CheckedNodeTag::from_wire)
-        .and_then(|tag| {
-            node["semantic_form"]
-                .as_str()
-                .and_then(|form| CheckedNodeKind::decode(tag, form))
-        });
-    if kind != Some(CheckedNodeKind::Temporal(TemporalForm::TemporalClause))
+    if node["semantic_form"] != TemporalForm::TemporalClause.as_wire()
         || graph
             .wire_value(&key)
             .map_err(|_| HybridProcessRequestRefusal::MalformedRequest)?
