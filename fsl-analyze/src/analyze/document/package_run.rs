@@ -5048,11 +5048,11 @@ fn composition_facts(
 ) -> Result<super::composition_item::CompositionFacts, PackageRunError> {
     let refused = |refusal| PackageRunError::Composition {
         node: node.clone(),
-        refusal: Box::new(refusal),
+        refusal,
     };
     let view = package
         .composition_with_budget(node, budget)
-        .map_err(|refusal| refused(refusal.into()))?;
+        .map_err(|refusal| refused(Box::new(refusal.into())))?;
     super::composition_item::CompositionFacts::of_admitted(package, &view, budget).map_err(refused)
 }
 
