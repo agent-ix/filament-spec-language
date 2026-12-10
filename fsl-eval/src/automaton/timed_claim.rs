@@ -411,7 +411,7 @@ struct LowerNode {
 
 #[derive(Clone, Copy)]
 enum Polarity {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Positive,
     Negative,
 }
@@ -419,7 +419,7 @@ enum Polarity {
 #[derive(Clone, Copy)]
 enum OccurrenceCount {
     One,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Many,
 }
 
