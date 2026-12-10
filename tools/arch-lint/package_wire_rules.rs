@@ -258,7 +258,13 @@ fn scan_file(root: &Path, path: &Path) -> Result<SourceScan> {
 
 fn inspect(root: &Path) -> Result<Findings> {
     let mut files = Vec::new();
-    for crate_name in ["fsl-package", "fsl-replay", "fsl-eval", "fsl-command"] {
+    for crate_name in [
+        "fsl-package",
+        "fsl-replay",
+        "fsl-eval",
+        "fsl-command",
+        "fsl-analyze",
+    ] {
         let source = root.join(crate_name).join("src");
         if !source.is_dir() {
             return Err(Error::new(
