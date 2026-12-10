@@ -32,8 +32,9 @@ When EN-5 proves a probability, expected-reward, or timed expected-elapsed claim
 interval
 (`ValueBounds`, FR-203), it SHALL certify the interval with two documents in
 the closed profile `"filament.probability-objective/value-bounds/v1"`: a
-`lower` document whose initial value is the interval's lower end and an
-`upper` document whose initial value is its upper end. Each wraps, as its
+`lower` document whose claim value ("Pairing, side and results") is the
+interval's lower end and an `upper` document whose claim value is its upper
+end. Each wraps, as its
 `base`, the objective of the exact profile the claim would otherwise be
 written in, and the checker SHALL check each by FSpec FR-412's `lower` or
 `upper` conditions over the product that base defines. A value whose exact
@@ -241,9 +242,19 @@ that leads back to a positive state is ranked through its exit.
 
 - For a `finite-horizon-measure/v1` base, a `lower` or `upper` document is a
   bound on the exact values, not an exact-value document; its entries MAY be
-  outside the payoff's exact range only under the conditions above. The
-  document on the claim's side SHALL meet the threshold inclusively at
-  the initial key: `lower` for `AtLeast` (and for the `<= c` quantile's
+  outside the payoff's exact range only under the conditions above.
+- A document's claim value is read over every initial product key the
+  checker derives from the checked subject, as FR-203 aggregates initial
+  states: the least of the document's values at those keys under `AtLeast`
+  and the greatest under `AtMost`, for the claim-side document and for its
+  counterpart, whatever order the initial states are given in. An initial
+  key a partial-product `lower` does not name counts as the base's least
+  value. The checker SHALL keep each initial key's value with its acceptance,
+  and EN-5 SHALL write one `ValueBounds` entry per initial state and binding
+  with that pair's two values.
+- The document on the claim's side SHALL meet the threshold inclusively at
+  its claim value, so at every initial product key: `lower` for `AtLeast`
+  (and for the `<= c` quantile's
   shifted payoff, at least 0), `upper` for `AtMost` (and for the `>= c`
   quantile's shifted payoff, below 0, or 0 with FR-201's tight-action
   search finding no activated state). At exactly 0, a search that reaches an
@@ -266,7 +277,7 @@ that leads back to a positive state is ranked through its exit.
   `CertificateRejected{rule, at}` with that document's rule and locus.
 - Both accepted SHALL settle `proved`,
   `ValueBounds{lower, upper, method, reductions}`, certified, with `lower`
-  and `upper` the two documents' initial values. A `lower` proof found on a
+  and `upper` the two documents' claim values. A `lower` proof found on a
   partial product (FSpec FR-411) SHALL settle `ValueBounds` with
   `exploration: Partial`, which FSpec FR-331 writes as
   `"exploration": "partial"`, and with `upper` the base's least upper
@@ -326,6 +337,7 @@ that leads back to a positive state is ranked through its exit.
 | FR-1042-AC-33 | Over AC-25's acyclic chain without a workload, `probability >= rational(2,5) [eventually holds(m.delivered)]` under every scheduler uses the unbounded `reachability/v1` minimum base, and `probability <= rational(3,5) [eventually holds(m.delivered)]` uses its maximum base. The exact value is `1/2` for each. `fsl-probability-check` accepts the minimum claim-side `lower` and its `upper` counterpart, and accepts the maximum claim-side `upper` and its `lower` counterpart. | Test |
 | FR-1042-AC-34 | For an acyclic `state-predicate/v1` base with nontrivial value `1/4`, the `lower` and `upper` value-bounds documents are each accepted by an independent `fsl-probability-check` process; the `lower` retains its required ranking and the `upper` carries none. Changing one value in the `lower` document is rejected. For `bounded-fair-eventual/v1` with value `24/25`, both documents are independently accepted, the `lower` retains the base's remaining-horizon ranking, the `upper` carries no ranking or policy, and the checked fairness set remains part of the complete base objective. Changing one value in the `lower` document is rejected. | Test (TC-3212) |
 | FR-1042-AC-35 | Over FR-1041-AC-8's cyclic retry model `R` with `go`'s weights changed to reach `f`, `g` and `t` with `1/3` each and `t` returning to `s` with `1/3` (fair minimum `x = 1/3 + (1/3)(1/3)x = 3/8` at `s`) under `every scheduler fair strong go`, with `max_rational_bits` 1, `max_precision_bits` 16 and the product fully built (`max_states` 4 or 100), `probability >= rational(1,3)` and `probability >= rational(3,8)` `[eventually holds(g)]` settle `proved`, `ValueBounds` enclosing `3/8` with the lower end meeting the threshold: the fair-minimum `upper` is accepted because every state outside `U` whose value is below 1 has a successor of smaller rank under its action, `t` through `f` although `t` leads back to `s`. That `upper` with `s` alone lowered to value and rank 0 still meets `Q_wait(y) <= y` but is rejected `RankBroken` at `s`, because a zero value does not exempt a state outside `U` from progress; with `t`'s rank alone lowered to 0 it is rejected `RankBroken` at `t`. | Test (TC-3212) |
+| FR-1042-AC-36 | Under a workload over two initial states whose expected costs to the target are 40 and 10 (retry loops paying 20 at probability 1/2 and 1 at probability 1/10), with `max_rational_bits` 5 and in both orders of the two states: `>= rational(5,1)` settles `proved`, `ValueBounds` with `lower <= 10 <= upper` and one entry per initial state whose interval encloses that state's value; the accepted `lower` document restated for the false claim `>= rational(15,1)` is rejected `ThresholdMissed` at the key of the state of cost 10; `>= rational(15,1)` does not settle `proved`; and `<= rational(15,1)` does not settle `proved`. Over two initial states with different reachability values, in both orders, an interval or exact document restated for a threshold between the two values is rejected `ThresholdMissed` at the least favourable initial key. | Test |
 
 ## Dependencies
 
