@@ -108,16 +108,17 @@ impl LocationAdmission<'_> {
         self.charge_child(location)?;
         Ok(location.child(child))
     }
-    /// What [`Self::child`] charges for one child of `location`, for a caller
-    /// that shares an already built, equal child.
+    /// What [`Self::child`] charges for one child of `location`. A caller that
+    /// shares an already built, equal child calls this alone: the step is
+    /// charged as before although no new link is retained.
     #[implements("FR-226-AC-13")]
     fn charge_child(
         &mut self,
         location: &super::Location,
     ) -> Result<(), WireGraphPreparationError> {
         self.work(1)?;
-        // One genuinely new native Link payload, its output Arc reference,
-        // and (when present) the new link's actual parent-chain reference.
+        // One native Link payload, its output Arc reference and (when present)
+        // its parent-chain reference, per step, built or shared.
         self.storage(256)?;
         self.storage(8)?;
         if location.depth() != 0 {
@@ -267,7 +268,7 @@ mod location_tests {
 
     /// QSL-4361: consecutive body rows share one parent chain, so locating a
     /// body twice as deep allocates about twice as much, not four times.
-    #[trace("FR-356-AC-5")]
+    #[trace("FR-531-AC-41")]
     #[test]
     fn body_locations_of_a_deeper_chain_allocate_linearly() {
         let allocations = |depth: usize| {
@@ -314,13 +315,17 @@ mod location_tests {
                 result = Some(projection.locate_function_bodies(&admitted));
             });
             result.expect("measured").expect("the captured rows locate");
-            let deepest = projection
+            // A left-nested chain: the checker's paths are the root and each
+            // first operand below it.
+            let mut paths: Vec<_> = projection
                 .nodes
                 .iter()
-                .filter_map(|node| node.location.as_ref())
-                .map(|location| location.depth())
-                .max();
-            assert_eq!(deepest, Some(depth - 1));
+                .filter(|node| node.term.is_some())
+                .map(|node| node.location.as_ref().expect("located term").path())
+                .collect();
+            paths.sort();
+            let expected: Vec<_> = (0..depth).map(|steps| vec![0; steps]).collect();
+            assert_eq!(paths, expected);
             info.count_total
         };
         let (shallow, deep) = (allocations(100), allocations(200));

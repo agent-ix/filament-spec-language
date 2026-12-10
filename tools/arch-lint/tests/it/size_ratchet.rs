@@ -37,7 +37,7 @@ fn run(root: &Path, origin: &str, active: &str) -> (Option<i32>, String) {
     (output.status.code(), text)
 }
 
-#[trace("NFR-146-AC-1")]
+#[trace("NFR-146-AC-1", "NFR-146-AC-4")]
 #[test]
 fn another_root_is_held_to_its_own_pinned_baseline() {
     let dir = tempfile::tempdir().unwrap();
@@ -71,4 +71,36 @@ fn another_root_is_held_to_its_own_pinned_baseline() {
     let (code, text) = run(root, &origin, &active);
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("origin inventory changed"), "{text}");
+
+    // Only the active section differs from its pinned fingerprint.
+    let row = "sample/src/lib.rs\tmeasured#1\t";
+    write(
+        root,
+        "size.baseline",
+        &contents.replace(
+            &format!("baseline\tfunction\t{row}301"),
+            &format!("baseline\tfunction\t{row}302"),
+        ),
+    );
+    let (code, text) = run(root, &origin, &active);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("active baseline changed"), "{text}");
+
+    // A second over-limit function that no baseline row names.
+    write(root, "size.baseline", &contents);
+    write(
+        root,
+        "sample/src/lib.rs",
+        &format!(
+            "{}{}",
+            function_source(301),
+            function_source(301).replace("measured", "added")
+        ),
+    );
+    let (code, text) = run(root, &origin, &active);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(
+        text.contains("added#1: 301 lines exceeds 300; new size violation"),
+        "{text}"
+    );
 }
