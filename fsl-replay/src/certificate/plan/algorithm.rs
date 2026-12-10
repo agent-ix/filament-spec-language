@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-650's checker-side verification of the base plan-certificate transport.
 
-use filament_exact::{Cancel, CancelCause, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::budget::{Budget, BudgetStop};
