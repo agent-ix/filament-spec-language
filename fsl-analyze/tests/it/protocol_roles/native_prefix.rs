@@ -1596,20 +1596,54 @@ fn native_prefix_supplied_value_reference_resolves_authentic_members_and_rejects
     with_producer_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |prefix| {
         assert_eq!(
             prefix
-                .recording_reference("ix://test/fill/cells", "c", &declared)
+                .recording_reference(
+                    &fsl_semantics::model::key::PopulationKey::decode(
+                        "ix://test/fill/cells".to_owned(),
+                    ),
+                    "c",
+                    &declared,
+                )
                 .expect("original membership"),
             Some(expected)
         );
         for (population, key, object_type) in [
-            ("cells", "c", &declared),
-            ("ix://foreign/cells", "c", &declared),
-            ("ix://test/fill/cells", "foreign", &declared),
-            ("ix://test/fill/cells", "c", &unrelated),
-            ("ix://test/fill/idles", "c", &declared),
+            (
+                fsl_semantics::model::key::PopulationKey::decode("cells".to_owned()),
+                "c",
+                &declared,
+            ),
+            (
+                fsl_semantics::model::key::PopulationKey::decode(
+                    "ix://foreign/cells".to_owned(),
+                ),
+                "c",
+                &declared,
+            ),
+            (
+                fsl_semantics::model::key::PopulationKey::decode(
+                    "ix://test/fill/cells".to_owned(),
+                ),
+                "foreign",
+                &declared,
+            ),
+            (
+                fsl_semantics::model::key::PopulationKey::decode(
+                    "ix://test/fill/cells".to_owned(),
+                ),
+                "c",
+                &unrelated,
+            ),
+            (
+                fsl_semantics::model::key::PopulationKey::decode(
+                    "ix://test/fill/idles".to_owned(),
+                ),
+                "c",
+                &declared,
+            ),
         ] {
             assert_eq!(
                 prefix
-                    .recording_reference(population, key, object_type)
+                    .recording_reference(&population, key, object_type)
                     .expect("typed nonmembership"),
                 None
             );
@@ -1666,7 +1700,13 @@ fn native_prefix_supplied_value_bridge_keeps_original_work_storage_and_cancel() 
                     }
                     if reference {
                         assert!(prefix
-                            .recording_reference("ix://test/fill/cells", "c", &declared)
+                            .recording_reference(
+                                &fsl_semantics::model::key::PopulationKey::decode(
+                                    "ix://test/fill/cells".to_owned(),
+                                ),
+                                "c",
+                                &declared,
+                            )
                             .is_err());
                     } else {
                         // NodeKey supplies an original funded native Encode owner;

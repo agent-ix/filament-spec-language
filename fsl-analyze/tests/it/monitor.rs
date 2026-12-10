@@ -163,7 +163,9 @@ impl World {
                 .map(|name| MonitorClause {
                     name: (*name).to_owned(),
                     over: Some(OverObject {
-                        population: "ix://test/counter/counters".to_owned(),
+                        population: fsl_semantics::model::key::PopulationKey::decode(
+                            "ix://test/counter/counters".to_owned(),
+                        ),
                         key: key.to_owned(),
                     }),
                 })
@@ -660,7 +662,9 @@ fn replayed(world: &World, name: &str, formula: &str, trace: TraceInput) -> Clau
             name: name.to_owned(),
             trace,
             over: OverObject {
-                population: "ix://test/counter/counters".to_owned(),
+                population: fsl_semantics::model::key::PopulationKey::decode(
+                    "ix://test/counter/counters".to_owned(),
+                ),
                 key: "c1".to_owned(),
             },
             ledger: None,

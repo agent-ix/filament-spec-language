@@ -23,7 +23,7 @@ use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::protocol::ChannelDelivery;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_foundation::WorkflowInstanceKey;
-use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::model::{key::PopulationKey, object_environment::ObjectEnvironment};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
@@ -6013,8 +6013,7 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
                     .get("key")
                     .and_then(serde_json::Value::as_str)
                     .ok_or(None)?;
-                native
-                    .recording_reference(population, key, declared)
+                native.recording_reference(&PopulationKey::decode(population.into()), key, declared)
                     .map_err(Some)?
                     .map(Value::Reference)
             }
