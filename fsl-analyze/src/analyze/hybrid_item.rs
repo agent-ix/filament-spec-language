@@ -490,7 +490,7 @@ mod tests {
         let original = std::sync::Arc::new(proof(Certification::Uncertified));
         let returned = plugin_trust(TerminalValue::Shared(std::sync::Arc::clone(&original)))
             .expect_err("a proof shared before the owning trust phase retains its exact source");
-        let TerminalValue::Shared(source) = returned else {
+        let TerminalValue::Shared(source) = *returned else {
             panic!("the original source is preserved");
         };
         assert!(std::sync::Arc::ptr_eq(&source, &original));

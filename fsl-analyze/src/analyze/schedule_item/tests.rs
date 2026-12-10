@@ -96,7 +96,7 @@ fn retaining_denial_returns_original_native_cause() {
 #[trace("FSpec-FR-331-AC-87")]
 fn non_incomplete_retention_terminal_is_returned_as_typed_error() {
     assert!(matches!(
-        stopped_outcome(TerminalValue::Refuted),
+        stopped_outcome(TerminalValue::Refuted).map_err(|terminal| *terminal),
         Err(TerminalValue::Refuted)
     ));
 }
