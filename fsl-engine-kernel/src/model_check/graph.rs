@@ -656,11 +656,11 @@ impl RetainError {
 }
 
 pub struct RetainConfig {
-    pub(super) limits: ExplorationLimits,
-    pub(super) identity: IdentityLimits,
-    pub(super) max_depth: Option<usize>,
-    pub(super) fingerprint: Option<FingerprintOptions>,
-    pub(super) spill_memory_ceiling_bytes: Option<u64>,
+    pub limits: ExplorationLimits,
+    pub identity: IdentityLimits,
+    pub max_depth: Option<usize>,
+    pub fingerprint: Option<FingerprintOptions>,
+    pub spill_memory_ceiling_bytes: Option<u64>,
 }
 
 pub struct RetainHooks<S, Prefetch, Poll, Key, Admit>

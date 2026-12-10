@@ -18,8 +18,8 @@ use fsl_eval::fairness::{Constraint, Strength};
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct FairMark {
     pub taken: bool,
-    pub(crate) enabled_somewhere: bool,
-    pub(crate) enabled_everywhere: bool,
+    pub enabled_somewhere: bool,
+    pub enabled_everywhere: bool,
 }
 
 pub type FairLabel = Vec<FairMark>;
