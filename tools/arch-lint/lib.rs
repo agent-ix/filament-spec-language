@@ -51,5 +51,7 @@ pub mod test_binary_size;
 pub mod trace_ids;
 /// Shipped Rust source scanner used by workspace architecture guards.
 pub mod typestate_scan;
+/// ADR-039 guards on items widened for a crate split.
+pub mod widened_items;
 /// Workspace paths shared by source guards.
 pub mod workspace;

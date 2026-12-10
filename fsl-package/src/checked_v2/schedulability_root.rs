@@ -73,10 +73,7 @@ fn is_schedulability(node: &CheckedSemanticNodeV2) -> bool {
 fn triple(key: &filament_exact::NodeKey, ordinal: u64) -> OccurrenceKey {
     OccurrenceKey::new(
         key.clone(),
-        Origin::new(
-            Role::new(super::role_spelling(&CheckedOccurrenceRole::Claim)),
-            ordinal,
-        ),
+        Origin::new(Role::new(CheckedOccurrenceRole::Claim.as_wire()), ordinal),
     )
 }
 
@@ -122,7 +119,8 @@ pub fn resolve_schedulability_root<'a>(
     else {
         return Ok(Err(unresolved()));
     };
-    if super::occurrence_role(triple.origin().role().as_str()) != Some(CheckedOccurrenceRole::Claim)
+    if CheckedOccurrenceRole::from_wire(triple.origin().role().as_str())
+        != Some(CheckedOccurrenceRole::Claim)
     {
         return Ok(Err(unresolved()));
     }

@@ -2809,7 +2809,7 @@ impl<'a> Lowering<'a> {
 
     /// A fresh local handle that names no admitted node.
     fn fresh_handle(&mut self) -> PlaceholderId {
-        let handle = PlaceholderId(self.placeholder_count as usize);
+        let handle = PlaceholderId::new(self.placeholder_count as usize);
         self.placeholder_count += 1;
         handle
     }

@@ -35,7 +35,6 @@ use crate::reader_protocol_projection::{
     UnsupportedView, WalkFailure,
 };
 use crate::source_operation::SourceOperationClause;
-use crate::wire_form::{has_tag, WireTag};
 
 type Node = CheckedSemanticNodeV2;
 
@@ -1074,7 +1073,10 @@ impl<'p> BarePackage<'p> {
                 .into());
             }
         };
-        if !has_tag(node, WireTag::Protocol) {
+        if !matches!(
+            self.package().node_kind(&node.node_id),
+            Some(CheckedNodeKind::Protocol(_))
+        ) {
             return Err(admission.malformed(descriptor));
         }
         let op = control_operation(node).map_err(|_| admission.absent(descriptor))?;

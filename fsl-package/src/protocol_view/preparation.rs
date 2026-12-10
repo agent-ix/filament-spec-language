@@ -301,7 +301,9 @@ fn walk_control_site_paths_using(
     let mut clause = None;
     for node in &package.resolved_graph().nodes {
         paid.work(1)?;
-        if !has_form(node, WireTag::Protocol, WireForm::ProtocolClause) {
+        if package.node_kind(&node.node_id)
+            != Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolClause))
+        {
             continue;
         }
         let named = match node.declaration.as_ref() {

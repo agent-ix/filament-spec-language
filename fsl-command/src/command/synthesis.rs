@@ -1414,7 +1414,10 @@ fn select_claim<'p>(
         .nodes
         .iter()
         .filter(|node| {
-            node.node_tag.as_ref() == "claim" && node.semantic_form.as_ref() == "synthesis_request"
+            package.node_kind(&node.node_id)
+                == Some(filament_contract_model::CheckedNodeKind::Claim(
+                    filament_contract_model::ClaimForm::SynthesisRequest,
+                ))
         })
         .map(|node| &node.node_id)
         .collect();

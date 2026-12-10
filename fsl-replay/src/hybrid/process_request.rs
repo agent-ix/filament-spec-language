@@ -8,7 +8,7 @@ use base64::Engine as _;
 use filament_canonical::Limits;
 use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedPackageReadLimits, CheckedPackageV2, TemporalForm,
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{read_hybrids, HybridRead, ReadHybridClaim};
@@ -216,7 +216,13 @@ pub enum HybridProcessRequestRefusal {
     ResultCause(#[from] PluginResultRefusal),
     /// The typed plugin cause was refused, retaining its exact original native source.
     #[error("the plugin result cause was refused: {0}")]
-    ResultInconclusive(#[from] PluginInconclusiveRefused),
+    ResultInconclusive(Box<PluginInconclusiveRefused>),
+}
+
+impl From<PluginInconclusiveRefused> for HybridProcessRequestRefusal {
+    fn from(refusal: PluginInconclusiveRefused) -> Self {
+        Self::ResultInconclusive(Box::new(refusal))
+    }
 }
 
 /// The serialized FR-331 request body for a process hybrid provider.
@@ -548,7 +554,9 @@ impl AdmittedHybridProcessRequest {
             return Err(HybridProcessRequestRefusal::ResultMismatch);
         }
         TerminalRecord::from_plugin_inconclusive(item.request_index, backend, cause)
-            .map_err(HybridProcessRequestRefusal::ResultInconclusive)
+            .map_err(|refusal| {
+                HybridProcessRequestRefusal::ResultInconclusive(Box::new(refusal))
+            })
     }
 }
 
@@ -689,7 +697,7 @@ fn claim_position(
         .as_array()
         .and_then(|nodes| nodes.get(position))
         .ok_or(HybridProcessRequestRefusal::ClaimMismatch)?;
-    if node["semantic_form"] != "temporal_clause"
+    if node["semantic_form"] != TemporalForm::TemporalClause.as_wire()
         || graph
             .wire_value(&key)
             .map_err(|_| HybridProcessRequestRefusal::MalformedRequest)?

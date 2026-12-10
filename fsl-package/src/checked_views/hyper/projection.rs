@@ -145,7 +145,10 @@ impl BarePackage<'_> {
                 return Err(super::pending(&node.node_id, "hyper-formula-work"));
             }
             let found = nodes.get(id).ok_or_else(|| malformed(claim))?;
-            if found.semantic_form.as_ref() == "parameter"
+            if self.package().node_kind(&found.node_id)
+                == Some(filament_contract_model::CheckedNodeKind::Value(
+                    filament_contract_model::ValueForm::Parameter,
+                ))
                 && group_member(&found.body, "name")
                     .and_then(text)
                     .is_some_and(|name| name.starts_with("slot_"))

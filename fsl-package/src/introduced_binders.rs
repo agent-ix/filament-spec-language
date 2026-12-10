@@ -841,8 +841,11 @@ where
         let Some(node) = (self.lookup)(id, self.provision)? else {
             return Ok(());
         };
-        match (&*node.node_tag, &*node.semantic_form) {
-            ("value", "parameter") => {
+        let tag = filament_contract_model::CheckedNodeTag::from_wire(&node.node_tag);
+        let value_form = filament_contract_model::ValueForm::from_wire(&node.semantic_form);
+        use filament_contract_model::{CheckedNodeTag, ValueForm};
+        match (tag, value_form) {
+            (Some(CheckedNodeTag::Value), Some(ValueForm::Parameter)) => {
                 self.provision.work(1)?;
                 let hides_node = self.provision.contains_id(&shadow.nodes, &node.node_id)?;
                 let hides_name = if !hides_node {
@@ -861,7 +864,7 @@ where
                     (self.on_parameter)(node, self.provision)?;
                 }
             }
-            ("expression", _) | ("value", _) => {
+            (Some(CheckedNodeTag::Expression | CheckedNodeTag::Value), _) => {
                 let id = self.provision.id(id)?;
                 let context = self.provision.copy_shadow(shadow)?;
                 if !self.provision.insert_seen(&mut self.seen, id, context)? {

@@ -1332,7 +1332,10 @@ impl<'p> PackageModelInput<'p> {
         for row in package.package().claim_names().unwrap_or_default() {
             if !package.package().resolved_graph().nodes.iter().any(|node| {
                 node.node_id == row.declaration
-                    && node.semantic_form.as_ref() == "probabilistic_claim"
+                    && package.package().node_kind(&node.node_id)
+                        == Some(fsl_package::contract_model::CheckedNodeKind::Claim(
+                            fsl_package::contract_model::ClaimForm::ProbabilisticClaim,
+                        ))
             }) {
                 continue;
             }
