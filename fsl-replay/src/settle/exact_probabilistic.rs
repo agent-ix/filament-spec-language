@@ -8,47 +8,14 @@ use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
-use crate::exact_probabilistic::ExactProbBuildIssue;
+use crate::exact_probabilistic::{ExactProbBuildIssue, ExactProbBuildRecord};
 use crate::model_check::limits::{meter_bound, ModelCheckLimit};
 use crate::proof_result::{
     IncompleteCause, InconclusiveCause, TerminalRecord, TerminalValue, UnavailabilityCause,
 };
 use crate::statistical::SubjectLimits;
 
-/// One settled EN-5 build issue. It is always non-refuted: a counterexample
-/// can settle only after FR-202 replays its evidence.
-#[derive(Debug)]
-pub struct ExactProbBuildRecord {
-    value: TerminalValue,
-    diagnostic: Option<CatalogCode>,
-    region: Option<RegionCause>,
-    backend_transition: Option<crate::ReferenceOutput>,
-}
-
 impl ExactProbBuildRecord {
-    /// Retain the backend spelling prepared before the original runtime ended.
-    #[must_use]
-    pub fn with_backend_transition(mut self, transition: crate::ReferenceOutput) -> Self {
-        self.backend_transition = Some(transition);
-        self
-    }
-    /// Why the claim leaves digital clocks, when the run stopped because the
-    /// region process it needs is not built.
-    pub fn region_cause(&self) -> Option<RegionCause> {
-        self.region
-    }
-
-    /// The FR-331 result kind this stop settles.
-    #[implements("FSpec-FR-331-AC-74", "FR-203-AC-2")]
-    pub fn value(&self) -> &TerminalValue {
-        &self.value
-    }
-
-    /// Its one diagnostic, when this is a failed result.
-    pub fn diagnostic(&self) -> Option<CatalogCode> {
-        self.diagnostic
-    }
-
     /// Build this non-refuted EN-5 result's terminal record.
     #[implements("FSpec-FR-331-AC-74", "FR-203-AC-2")]
     pub fn into_terminal(self, request_index: RequestIndex, backend: BackendId) -> TerminalRecord {

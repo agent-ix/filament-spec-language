@@ -388,7 +388,8 @@ pub use composite::{
     VerifiedShadowResult,
 };
 pub use exact_probabilistic::ExactProbBuildIssue;
-pub use settle::exact_probabilistic::{settle_exact_prob_build_issue, ExactProbBuildRecord};
+pub use exact_probabilistic::ExactProbBuildRecord;
+pub use settle::exact_probabilistic::settle_exact_prob_build_issue;
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{
