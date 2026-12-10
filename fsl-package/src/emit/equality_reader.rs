@@ -8,6 +8,7 @@ use filament_contract_model::{
     SelectedEqualityFactRow,
 };
 use filament_semantic_value::declaration::AdmittedEqualityDecision;
+use ix_trace_rs::implements;
 
 use super::{Emission, EqualityFactWitness, EqualityOperandTypeRole, EqualityUnitRole};
 
@@ -61,7 +62,8 @@ pub(crate) fn admitted_equality_from(
 ///
 /// A compact [`NativeRowError`] on an unpaid materialization charge. No
 /// partial witness is returned and the original first denial is retained.
-pub(crate) fn equality_witness(
+#[implements("FR-531-AC-29")]
+pub fn equality_witness(
     emission: &Emission,
     package: &CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,

@@ -25,6 +25,10 @@ pub use filament_contract_model as contract_model;
 
 #[cfg(feature = "std")]
 mod source_enum_catalog;
+/// Derive the reader's equality witness from one checked package emission.
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub use emit::equality_reader::equality_witness;
 /// Derive the reader's identity rows from one checked package emission.
 #[cfg(feature = "std")]
 #[doc(hidden)]
@@ -756,7 +760,7 @@ mod package_admission_test_api {
     }
 }
 #[cfg(feature = "std")]
-pub(crate) use fsl_package_base::{DependencyJoinRefusal, NativeJoinFailure};
+pub use fsl_package_base::{DependencyJoinRefusal, NativeJoinFailure};
 #[cfg(all(feature = "std", any(test, feature = "test-support")))]
 pub use package_admission_test_api::{
     admit_checked_package, admit_checked_package_with_budget,

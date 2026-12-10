@@ -2582,9 +2582,7 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
     let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let rows = read
-        .emission()
-        .identity_rows(admitted, &mut rows_budget)
+    let rows = fsl_package::identity_rows(&read.emission(), admitted, &mut rows_budget)
         .expect("the identity rows join the package");
     let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let bare = fsl_package::BarePackage::new(admitted)
@@ -2685,14 +2683,11 @@ fn with_bare_witnesses<T>(
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
     let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let rows = read
-        .emission()
-        .identity_rows(admitted, &mut rows_budget)
+    let rows = fsl_package::identity_rows(&read.emission(), admitted, &mut rows_budget)
         .expect("the identity rows join the package");
     let equality = matches!(equality_supply, EqualitySupply::Emitted).then(|| {
         let mut equality_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        read.emission()
-            .equality_witness(admitted, &mut equality_budget)
+        fsl_package::equality_witness(&read.emission(), admitted, &mut equality_budget)
             .expect("the emitted equality witness joins the package")
     });
     let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
