@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedBodyLocation, CheckedBodyLocationOrigin,
-    CheckedBodySemanticLocation, CheckedNodeId, CheckedSemanticNodeV2, CheckedTerm,
+    CheckedBodySemanticLocation, CheckedNodeId, CheckedNodeKind, CheckedNodeTag,
+    CheckedSemanticNodeV2, CheckedTerm, ExpressionForm, ValueForm,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionOwner as Origin;
@@ -32,23 +33,40 @@ fn body(node: &CheckedSemanticNodeV2) -> Option<&CheckedTerm> {
     })
 }
 
+/// The kind a node this emitter wrote spells, decoded by Contract IR's
+/// vocabulary. An emitted node is not yet an admitted one, so the producer
+/// cannot ask a package for it.
+pub(super) fn written_kind(node: &CheckedSemanticNodeV2) -> Option<CheckedNodeKind> {
+    CheckedNodeKind::decode(
+        CheckedNodeTag::from_wire(&node.node_tag)?,
+        &node.semantic_form,
+    )
+}
+
 fn is_term(node: &CheckedSemanticNodeV2) -> bool {
-    node.node_tag.as_ref() == "expression"
-        && node.semantic_form.as_ref() != "reference"
+    matches!(written_kind(node), Some(CheckedNodeKind::Expression(form))
+        if form != ExpressionForm::Reference)
         && !matches!(&node.body, CheckedTerm::Application { operation, .. }
             if operation.identity().is_some_and(|identity| matches!(identity,
                 "filament.op.control.let" | "filament.op.control.if" | "filament.op.control.case")))
 }
 
-/// The local nodes followed by FSpec FR-322's function-body location walk.
-#[implements("FSpec-FR-322-AC-539", "FSpec-FR-322-AC-540")]
-pub(crate) fn is_walk_node(node: &CheckedSemanticNodeV2) -> bool {
-    node.node_tag.as_ref() == "expression"
-        || (node.node_tag.as_ref() == "value"
-            && matches!(
-                node.semantic_form.as_ref(),
-                "record_value" | "tuple_value" | "option_value" | "map_value"
-            ))
+/// The local nodes followed by FSpec FR-322's function-body location walk:
+/// the producer's own copy of the rule, which Contract IR's reader checks.
+#[implements("FSpec-FR-322-AC-539", "FSpec-FR-322-AC-540", "FSpec-FR-322-AC-659")]
+fn is_walk_node(node: &CheckedSemanticNodeV2) -> bool {
+    matches!(
+        written_kind(node),
+        Some(
+            CheckedNodeKind::Expression(_)
+                | CheckedNodeKind::Value(
+                    ValueForm::RecordValue
+                        | ValueForm::TupleValue
+                        | ValueForm::OptionValue
+                        | ValueForm::MapValue
+                )
+        )
+    )
 }
 
 /// References encountered in stored member / ascending tuple order. Atomic
@@ -404,8 +422,7 @@ mod tests {
                 .nodes
                 .iter()
                 .filter(|node| {
-                    node.node_tag.as_ref() == "value"
-                        && node.semantic_form.as_ref() == "record_value"
+                    written_kind(node) == Some(CheckedNodeKind::Value(ValueForm::RecordValue))
                 })
                 .count(),
             2,
@@ -417,8 +434,7 @@ mod tests {
                 .nodes
                 .iter()
                 .filter(|node| {
-                    node.node_tag.as_ref() == "value"
-                        && node.semantic_form.as_ref() == "tuple_value"
+                    written_kind(node) == Some(CheckedNodeKind::Value(ValueForm::TupleValue))
                 })
                 .count(),
             1
@@ -478,7 +494,7 @@ mod tests {
                 .find(|node| node.node_id == *target)
                 .expect("the body root is local");
             assert!(
-                root.node_tag.as_ref() == "value" && root.semantic_form.as_ref() == "option_value",
+                written_kind(root) == Some(CheckedNodeKind::Value(ValueForm::OptionValue)),
                 "{root:?}"
             );
         }

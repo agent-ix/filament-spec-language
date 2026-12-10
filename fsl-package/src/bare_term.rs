@@ -1089,7 +1089,14 @@ impl<'p> BarePackage<'p> {
             ActivationArgument::Each { trigger, guard } => (Some(trigger), guard.as_ref()),
         };
         let clause_index = if locate {
-            Some(declaration_index(package, clause_id, "temporal_clause").ok_or_else(malformed)?)
+            Some(
+                declaration_index(
+                    package,
+                    clause_id,
+                    filament_contract_model::TemporalForm::TemporalClause.as_wire(),
+                )
+                .ok_or_else(malformed)?,
+            )
         } else {
             None
         };
@@ -1805,8 +1812,16 @@ impl<'p> BarePackage<'p> {
             admission.push(&mut keys, key)?;
         }
         let index = match admission.0 {
-            Some(caller) => caller.declaration_index(package, &node.node_id, "state_clause")?,
-            None => declaration_index(package, &node.node_id, "state_clause"),
+            Some(caller) => caller.declaration_index(
+                package,
+                &node.node_id,
+                filament_contract_model::StateForm::StateClause.as_wire(),
+            )?,
+            None => declaration_index(
+                package,
+                &node.node_id,
+                filament_contract_model::StateForm::StateClause.as_wire(),
+            ),
         }
         .ok_or_else(malformed)?;
         let walker = admission
@@ -1937,8 +1952,12 @@ impl<'p> BarePackage<'p> {
                     .map_err(|_| fault("bare-package-has-structural-keys"))?,
             );
         }
-        let index =
-            declaration_index(package, &node.node_id, "state_clause").ok_or_else(malformed)?;
+        let index = declaration_index(
+            package,
+            &node.node_id,
+            filament_contract_model::StateForm::StateClause.as_wire(),
+        )
+        .ok_or_else(malformed)?;
         let walker = BareWalker::new(
             package,
             identities,

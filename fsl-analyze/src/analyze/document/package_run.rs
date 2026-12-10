@@ -1602,7 +1602,9 @@ fn is_state_graph(view: &dyn AnalysisView, node: &CheckedNodeId) -> bool {
         .iter()
         .find(|candidate| candidate.node_id == *node)
         .is_some_and(|candidate| {
-            &*candidate.node_tag == "claim" && candidate.semantic_form.as_ref() == "state_graph"
+            &*candidate.node_tag == filament_contract_model::CheckedNodeTag::Claim.as_wire()
+                && candidate.semantic_form.as_ref()
+                    == filament_contract_model::ClaimForm::StateGraph.as_wire()
         })
 }
 
@@ -1999,7 +2001,8 @@ fn resolve_names<'s>(
                 }
                 if view.package().resolved_graph().nodes.iter().any(|node| {
                     node.node_id == found.declaration
-                        && node.semantic_form.as_ref() == "probabilistic_claim"
+                        && node.semantic_form.as_ref()
+                            == filament_contract_model::ClaimForm::ProbabilisticClaim.as_wire()
                 }) {
                     if composition_kind {
                         return Ok(inapplicable(DeclarationFamily::Probabilistic));
@@ -2028,8 +2031,10 @@ fn resolve_names<'s>(
                 }
                 if view.package().resolved_graph().nodes.iter().any(|node| {
                     node.node_id == found.declaration
-                        && &*node.node_tag == "claim"
-                        && node.semantic_form.as_ref() == "hyperproperty"
+                        && &*node.node_tag
+                            == filament_contract_model::CheckedNodeTag::Claim.as_wire()
+                        && node.semantic_form.as_ref()
+                            == filament_contract_model::ClaimForm::Hyperproperty.as_wire()
                 }) {
                     if composition_kind {
                         return Ok(inapplicable(DeclarationFamily::TemporalTrace));
@@ -2334,7 +2339,10 @@ fn is_state_clause(view: &dyn AnalysisView, node: &CheckedNodeId) -> bool {
         .nodes
         .iter()
         .find(|candidate| candidate.node_id == *node)
-        .is_some_and(|candidate| candidate.semantic_form.as_ref() == "state_clause")
+        .is_some_and(|candidate| {
+            candidate.semantic_form.as_ref()
+                == filament_contract_model::StateForm::StateClause.as_wire()
+        })
 }
 
 /// FR-850: a derived item whose `claim` names no claim row and no model
@@ -5090,7 +5098,8 @@ fn is_component_composition(view: &dyn AnalysisView, node: &CheckedNodeId) -> bo
         .iter()
         .find(|candidate| candidate.node_id == *node)
         .is_some_and(|candidate| {
-            crate::claim_family::is_component_composition(&candidate.semantic_form)
+            candidate.semantic_form.as_ref()
+                == filament_contract_model::CorrespondenceForm::ComponentComposition.as_wire()
         })
 }
 
@@ -5421,7 +5430,9 @@ fn is_schedulability(view: &dyn AnalysisView, node: &CheckedNodeId) -> bool {
         .iter()
         .find(|candidate| candidate.node_id == *node)
         .is_some_and(|candidate| {
-            &*candidate.node_tag == "claim" && candidate.semantic_form.as_ref() == "schedulability"
+            &*candidate.node_tag == filament_contract_model::CheckedNodeTag::Claim.as_wire()
+                && candidate.semantic_form.as_ref()
+                    == filament_contract_model::ClaimForm::Schedulability.as_wire()
         })
 }
 

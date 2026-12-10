@@ -451,7 +451,7 @@ impl<'p> ProtocolView<'p> {
 
 struct Index<'p> {
     nodes: BTreeMap<&'p CheckedNodeId, &'p Node>,
-    kinds: BTreeMap<&'p CheckedNodeId, CheckedNodeKind>,
+    package: &'p CheckedPackageV2,
 }
 
 impl<'p> Index<'p> {
@@ -459,17 +459,15 @@ impl<'p> Index<'p> {
         Self::with_nodes(package, &package.resolved_graph().nodes)
     }
 
+    /// The admitted kind of `node`.
+    fn kind(&self, node: &Node) -> Option<CheckedNodeKind> {
+        self.package.node_kind(&node.node_id)
+    }
+
     fn with_nodes(package: &'p CheckedPackageV2, nodes: &'p [Node]) -> Self {
         Self {
             nodes: nodes.iter().map(|node| (&node.node_id, node)).collect(),
-            kinds: nodes
-                .iter()
-                .filter_map(|node| {
-                    package
-                        .node_kind(&node.node_id)
-                        .map(|kind| (&node.node_id, kind))
-                })
-                .collect(),
+            package,
         }
     }
 
@@ -478,16 +476,9 @@ impl<'p> Index<'p> {
             .nodes
             .get(id)
             .copied()
-            .filter(|node| {
-                matches!(
-                    self.kinds.get(&node.node_id),
-                    Some(CheckedNodeKind::Protocol(_))
-                )
-            })
+            .filter(|node| matches!(self.kind(node), Some(CheckedNodeKind::Protocol(_))))
             .ok_or_else(|| ViewRefusal::UnknownProtocol { node: id.clone() })?;
-        if self.kinds.get(&node.node_id)
-            == Some(&CheckedNodeKind::Protocol(ProtocolForm::ProtocolClause))
-        {
+        if self.kind(node) == Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolClause)) {
             Ok(node)
         } else {
             Err(ViewRefusal::NotAProtocolClause { node: id.clone() })
@@ -1050,8 +1041,7 @@ pub(crate) fn attempts_over(
         .get(compensation)
         .copied()
         .filter(|node| {
-            index.kinds.get(&node.node_id)
-                == Some(&CheckedNodeKind::Protocol(ProtocolForm::Compensation))
+            index.kind(node) == Some(CheckedNodeKind::Protocol(ProtocolForm::Compensation))
         })
         .ok_or_else(|| ViewRefusal::NotACompensation {
             node: compensation.clone(),
@@ -2109,12 +2099,7 @@ fn reads_from(
             continue;
         }
         let node = index.target(owner, member, id)?;
-        if forced
-            || matches!(
-                index.kinds.get(&node.node_id),
-                Some(CheckedNodeKind::Value(_))
-            )
-        {
+        if forced || matches!(index.kind(node), Some(CheckedNodeKind::Value(_))) {
             let mut found = Vec::new();
             collect_references(&node.body, &mut found);
             pending.extend(found.into_iter().map(|id| (id, false)));

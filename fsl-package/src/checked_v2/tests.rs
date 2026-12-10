@@ -953,13 +953,10 @@ fn every_occurrence_role_is_spelled_as_ir_serializes_it() {
         (R::Generated, "generated"),
     ] {
         assert_eq!(role.as_wire(), spelling);
-        assert_eq!(
-            CheckedOccurrenceRole::from_wire(spelling),
-            Some(role.clone())
-        );
+        assert_eq!(R::from_wire(spelling), Some(role.clone()));
         assert_eq!(serde_json::to_value(&role).unwrap(), json!(spelling));
     }
-    assert_eq!(CheckedOccurrenceRole::from_wire("reference"), None);
+    assert_eq!(R::from_wire("reference"), None);
 }
 
 /// The published FSpec checked-package-v2 fixture directory under

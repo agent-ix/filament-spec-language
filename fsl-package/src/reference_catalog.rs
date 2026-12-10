@@ -259,9 +259,15 @@ fn source_owner<'p>(
 ) -> Result<Option<(&'p str, &'p str)>, ReferenceCatalogError> {
     for node in &package.resolved_graph().nodes {
         work(budget, 1)?;
-        if !text_equal(&node.node_tag, "model", budget)?
-            || !text_equal(&node.semantic_form, "object_type", budget)?
-            || !object_node_equal(key, &node.node_id, budget)?
+        if !text_equal(
+            &node.node_tag,
+            filament_contract_model::CheckedNodeTag::Model.as_wire(),
+            budget,
+        )? || !text_equal(
+            &node.semantic_form,
+            filament_contract_model::ModelForm::ObjectType.as_wire(),
+            budget,
+        )? || !object_node_equal(key, &node.node_id, budget)?
         {
             continue;
         }
@@ -326,9 +332,15 @@ fn admitted_source_row(
             let mut declares_objects = false;
             for node in &package.resolved_graph().nodes {
                 work(owner, 1)?;
-                if !text_equal(&node.node_tag, "model", owner)?
-                    || !text_equal(&node.semantic_form, "object_type", owner)?
-                {
+                if !text_equal(
+                    &node.node_tag,
+                    filament_contract_model::CheckedNodeTag::Model.as_wire(),
+                    owner,
+                )? || !text_equal(
+                    &node.semantic_form,
+                    filament_contract_model::ModelForm::ObjectType.as_wire(),
+                    owner,
+                )? {
                     continue;
                 }
                 if let Some(CheckedNodeOwner::Source {
@@ -949,9 +961,15 @@ impl<'a> ReferenceCatalog<'a> {
             let mut admitted = false;
             for node in &package.resolved_graph().nodes {
                 work(budget, 1)?;
-                if text_equal(&node.node_tag, "model", budget)?
-                    && text_equal(&node.semantic_form, "object_type", budget)?
-                    && object_node_equal(&row.structural_node, &node.node_id, budget)?
+                if text_equal(
+                    &node.node_tag,
+                    filament_contract_model::CheckedNodeTag::Model.as_wire(),
+                    budget,
+                )? && text_equal(
+                    &node.semantic_form,
+                    filament_contract_model::ModelForm::ObjectType.as_wire(),
+                    budget,
+                )? && object_node_equal(&row.structural_node, &node.node_id, budget)?
                 {
                     admitted = true;
                     break;

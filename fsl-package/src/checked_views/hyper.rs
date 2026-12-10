@@ -630,7 +630,7 @@ impl BarePackage<'_> {
             nodes: &nodes,
             graph: &graph,
             root: &node.node_id,
-            package: Some(self.package()),
+            kind: &|id| self.package().node_kind(id),
         };
         let conjunct_normals = normal::conjunct_normals(&inputs, &conjunct_inputs, claim)?;
         for (conjunct, normal) in match_conjuncts.iter_mut().zip(conjunct_normals) {

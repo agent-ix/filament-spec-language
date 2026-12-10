@@ -27,8 +27,8 @@ use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{frames, EmitRefusal, Omitted};
-use crate::emit::occurrence_has_role;
 use crate::emit::location_paths::Paths;
+use crate::emit::occurrence_has_role;
 
 /// What the checker located a use in: the declaration index of the function
 /// whose body or measure holds it, or somewhere no walk reaches.

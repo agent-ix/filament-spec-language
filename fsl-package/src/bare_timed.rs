@@ -10,9 +10,7 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::timed::CheckedTimedModel as ProviderTimedModel;
 use filament_checked::model::timed::ClockId;
-use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, TimedModelForm, ValueForm,
-};
+use filament_contract_model::{CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, ValueForm};
 use filament_exact::{Integer, Rational, ValueType};
 use fsl_semantics::check::{
     package_clause_operation, package_predicate_node, ModelTimeSource, StateModelAssembly,
@@ -199,8 +197,10 @@ impl BarePackage<'_> {
             .nodes
             .iter()
             .filter(|node| {
-                self.package().node_kind(&node.node_id)
-                    == Some(CheckedNodeKind::TimedModel(TimedModelForm::Model))
+                matches!(
+                    self.package().node_kind(&node.node_id),
+                    Some(CheckedNodeKind::TimedModel(_))
+                )
             })
             .collect::<Vec<_>>();
         let Some(first) = timed.first() else {

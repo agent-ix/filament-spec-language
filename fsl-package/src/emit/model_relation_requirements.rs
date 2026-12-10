@@ -7,8 +7,7 @@ use super::{checked_occurrence, EmitRefusal};
 use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_contract_model::{
-    CapabilityKind, CheckedOccurrenceRole, DomainKey, DomainKind, RequirementExtent,
-    RequirementItemRow,
+    CapabilityKind, DomainKey, DomainKind, RequirementExtent, RequirementItemRow,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;

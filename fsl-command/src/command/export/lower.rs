@@ -865,7 +865,9 @@ impl Lowerer<'_> {
         let node = self.graph.node(target);
         let range = serde_json::to_value(&node.body)
             .map_err(|_| refusal("checked package", "a node body does not serialize"))?;
-        if &*node.semantic_form != "integer_range" {
+        if filament_contract_model::BoundedDomainForm::from_wire(&node.semantic_form)
+            != Some(filament_contract_model::BoundedDomainForm::IntegerRange)
+        {
             return refuse(
                 construct,
                 "a conversion to a type that is not an integer range",
@@ -1459,7 +1461,9 @@ pub(super) fn lower(
     let timed_models = fsl_package::TimedModelNodes::from_admitted(graph.package)
         .map_err(|message| refusal("checked package", message.invariant()))?;
     for (name, position) in wanted {
-        if &*graph.node(*position).node_tag == "temporal" {
+        if filament_contract_model::CheckedNodeTag::from_wire(&graph.node(*position).node_tag)
+            == Some(filament_contract_model::CheckedNodeTag::Temporal)
+        {
             let read = temporal::read(graph, name, *position, &timed_models, target).map_err(
                 |mut refusal| {
                     refusal.obligation = Some(name.clone());

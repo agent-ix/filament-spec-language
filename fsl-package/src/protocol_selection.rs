@@ -6,7 +6,7 @@ use filament_checked::model::protocol::{
     CaptureOwner, CheckedActivation, CheckedLifetime, CheckedOrdering, CheckedProtocol,
     CheckedRetry, CheckedSlots, CheckedTerminalMember, ProtocolNodeId,
 };
-use filament_contract_model::CheckedOccurrenceRole;
+use filament_contract_model::{CheckedOccurrenceRole, ExpressionForm};
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::check::{protocol_site, ProtocolSite, RelatedSide};
@@ -772,27 +772,25 @@ pub(crate) fn select<'a>(
 /// The structural node a slot expression's root was lowered to.
 pub(crate) fn root_node(package: &CheckedPackage, body: &CheckedBody) -> Option<NodeKey> {
     let root_location = body.root().location();
-    let required_tag = match body.root().kind() {
-        filament_checked::node::NodeKind::Attribute { .. } => {
-            Some(fsl_semantics::check::NodeTag::Expression)
-        }
+    let required_form = match body.root().kind() {
+        filament_checked::node::NodeKind::Attribute { .. } => Some(ExpressionForm::Query),
         _ => None,
     };
     package
         .graph()
         .occurrences()
         .find_map(|(key, origin, location)| {
-            let tag_matches = required_tag.is_none_or(|required| {
+            let form_matches = required_form.is_none_or(|required| {
                 package
                     .graph()
                     .semantic_graph()
                     .node(key.clone())
-                    .is_some_and(|node| node.node_tag() == required)
+                    .is_some_and(|node| node.semantic_form() == required.as_wire())
             });
             (CheckedOccurrenceRole::from_wire(origin.role().as_str())
                 == Some(CheckedOccurrenceRole::Expression)
                 && location == root_location
-                && tag_matches)
+                && form_matches)
                 .then(|| key.clone())
         })
 }

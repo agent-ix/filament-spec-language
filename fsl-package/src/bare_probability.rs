@@ -643,7 +643,10 @@ impl BarePackage<'_> {
                     node.node_id == entry.node_id
                         && matches!(
                             self.package().node_kind(&node.node_id),
-                            Some(CheckedNodeKind::Claim(ClaimForm::ProbabilisticClaim))
+                            Some(
+                                CheckedNodeKind::Probabilistic(_)
+                                    | CheckedNodeKind::Claim(ClaimForm::ProbabilisticClaim)
+                            )
                         )
                 }) && entry
                     .regions

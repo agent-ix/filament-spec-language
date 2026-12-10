@@ -4539,9 +4539,11 @@ fn equality_fact_witness_rows(
                     filament_semantic_value::quantity::QuantityUnit::Declared(unit) => {
                         unit.key() == *quantity_key
                     }
-                    filament_semantic_value::quantity::QuantityUnit::Compound(_) => graph_nodes
-                        .get(quantity_key)
-                        .is_some_and(|node| node.semantic_form() == "compound_unit"),
+                    filament_semantic_value::quantity::QuantityUnit::Compound(_) => {
+                        graph_nodes.get(quantity_key).is_some_and(|node| {
+                            node.semantic_form() == ScalarTypeForm::CompoundUnit.as_wire()
+                        })
+                    }
                 };
                 if !exact_unit_key {
                     return Err(EmitRefusal::MissingEqualityIdentityContext {
@@ -5948,7 +5950,7 @@ fn equality_enum_members(
         .map(|(_, declaration, member, case, ordinal, ordered)| {
             let member_id = if let Some(member_node) = graph_nodes.get(member) {
                 if member_node.semantic_type().as_ref() != Some(declaration)
-                    || member_node.semantic_form() != "enum_value"
+                    || member_node.semantic_form() != ValueForm::EnumValue.as_wire()
                     || !matches!(
                         member_node.body(),
                         fsl_semantics::check::BodyTerm::Leaf(
@@ -6038,7 +6040,7 @@ fn equality_units(
                 unit.key() == quantity_type
             }
             filament_semantic_value::quantity::QuantityUnit::Compound(_) => {
-                quantity_node.semantic_form() == "compound_unit"
+                quantity_node.semantic_form() == ScalarTypeForm::CompoundUnit.as_wire()
             }
         };
         if !exact_unit_type {

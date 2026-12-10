@@ -354,9 +354,7 @@ fn operation_identity(members: &[CheckedTerm; 3]) -> Option<(&CheckedNodeId, &st
 /// declaration order.
 #[implements("FR-940-AC-54")]
 fn package_simulation_claim(claim: OccurrenceKey) -> Result<ContractClaim, ContractSelection> {
-    if claim.origin().role().as_str()
-        != CheckedOccurrenceRole::Generated.as_wire()
-    {
+    if claim.origin().role().as_str() != CheckedOccurrenceRole::Generated.as_wire() {
         return Err(ContractSelection::NoForm);
     }
     let ordinal =
@@ -390,10 +388,7 @@ fn package_step_relation_claim(
     claim: OccurrenceKey,
     bound: bool,
 ) -> Result<ContractClaim, ContractSelection> {
-    if claim.origin().role().as_str()
-        != CheckedOccurrenceRole::Claim.as_wire()
-        || !bound
-    {
+    if claim.origin().role().as_str() != CheckedOccurrenceRole::Claim.as_wire() || !bound {
         return Err(ContractSelection::NoForm);
     }
     Ok(ContractClaim {
