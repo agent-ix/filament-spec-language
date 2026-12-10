@@ -2076,7 +2076,7 @@ pub fn protocol_observation_label(
     protocol: &AbstractProtocolSystem<'_>,
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,
 ) -> Result<super::failure::ObservationLabel, InternalFault> {
-    let step = super::protocol_transition_class(protocol, transition)
+    let step = protocol_class(protocol, transition)
         .ok_or_else(|| InternalFault::new("refinement-relation", "protocol-class-exists"))?;
     let binder = protocol
         .binder_record_json(transition)
@@ -2184,13 +2184,12 @@ pub fn check_protocol_state_relations(
         }
         let mut record_visible =
             |transition: &fsl_eval::simulation::protocol::ProtocolTransition| {
-                let class =
-                    super::protocol_transition_class(protocol, transition).ok_or_else(|| {
-                        ProtocolRelationError::Fault(InternalFault::new(
-                            "refinement-relation",
-                            "protocol-transition-has-class",
-                        ))
-                    })?;
+                let class = protocol_class(protocol, transition).ok_or_else(|| {
+                    ProtocolRelationError::Fault(InternalFault::new(
+                        "refinement-relation",
+                        "protocol-transition-has-class",
+                    ))
+                })?;
                 if internal.contains(class.as_str())
                     || transition.kind() == fsl_eval::simulation::protocol::StepKind::Finish
                 {
@@ -2266,7 +2265,7 @@ pub fn check_protocol_state_relations(
             if transition.kind() == fsl_eval::simulation::protocol::StepKind::Finish {
                 continue;
             }
-            let Some(class) = super::protocol_transition_class(protocol, transition) else {
+            let Some(class) = protocol_class(protocol, transition) else {
                 return Err(ProtocolRelationError::Fault(InternalFault::new(
                     "refinement-relation",
                     "protocol-transition-has-class",

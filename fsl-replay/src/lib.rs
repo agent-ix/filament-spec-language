@@ -543,7 +543,7 @@ pub use model_check::outcome::{
 pub use model_check::refinement_replay::{
     replay_free_delay_refinement_trace, replay_protocol_assumption_witness,
     replay_refinement_trace, replay_refinement_trace_accounted, replay_timed_refinement_trace,
-    ProtocolAssumptionReplaySettlement, RefinementTraceSettlement, RetainedRefinementReplayParity,
+    ProtocolAssumptionReplaySettlement, RetainedRefinementReplayParity,
 };
 pub use model_check::refinement_settle::{
     settle_refinement, settle_refinement_refusal, settle_refinement_safety,
@@ -623,8 +623,8 @@ pub use refinement_query::{
 };
 
 pub use proof_result::refinement_values::{
-    MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure, StepArgument,
-    StepRejection, TerminalSuccessDirection,
+    MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
+    RefinementTraceSettlement, StepArgument, StepRejection, TerminalSuccessDirection,
 };
 pub use refinement::{
     AbstractClass, AbstractInitial, AbstractProtocolBinding, AbstractProtocolSystem,

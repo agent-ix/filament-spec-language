@@ -430,7 +430,7 @@ baseline	file	fsl-semantics/src/check/mod.rs	-	6339
 baseline	file	fsl-semantics/src/check/probabilistic/claim.rs	-	3902
 baseline	file	fsl-semantics/src/check/refinement.rs	-	6008
 baseline	file	fsl-semantics/src/check/refusal.rs	-	5055
-baseline	file	fsl-semantics/src/check/retaining.rs	-	5804
+baseline	file	fsl-semantics/src/check/retaining.rs	-	5424
 baseline	file	fsl-semantics/src/check/timed_model.rs	-	8154
 baseline	file	fsl-semantics/src/model/intake.rs	-	12087
 baseline	file	fsl-semantics/src/model/normalize.rs	-	5627
@@ -616,7 +616,6 @@ baseline	function	fsl-semantics/src/check/refusal/native_operations/tests/oracle
 baseline	function	fsl-semantics/src/check/refusal/native_operations/tests/oracle.rs	from#3	612
 baseline	function	fsl-semantics/src/check/retaining.rs	stage_assemble_graph#1	565
 baseline	function	fsl-semantics/src/check/retaining.rs	stage_claim_records#1	581
-baseline	function	fsl-semantics/src/check/retaining.rs	stage_function_drafts#1	392
 baseline	function	fsl-semantics/src/check/retaining.rs	stage_hybrid_and_requirement_records#1	322
 baseline	function	fsl-semantics/src/check/retaining.rs	stage_lower_clauses_and_attempts#1	801
 baseline	function	fsl-semantics/src/check/retaining.rs	stage_lower_in_order#1	329

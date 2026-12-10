@@ -6849,7 +6849,7 @@ pub enum GenerateItemRecord {
     /// FSL or the driver settled the item with a typed diagnostic.
     Disposition {
         /// The typed diagnostic that settled this request item.
-        diagnostic: OutcomeDiagnostic,
+        diagnostic: Box<OutcomeDiagnostic>,
     },
 }
 
@@ -8948,7 +8948,7 @@ mod tests {
             true,
             GenerateItemResult::Unsupported,
             GenerateItemRecord::Disposition {
-                diagnostic: diagnostic.clone(),
+                diagnostic: Box::new(diagnostic.clone()),
             },
             vec![diagnostic.clone()],
             Vec::new(),

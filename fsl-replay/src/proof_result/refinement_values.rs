@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The refinement rows, objects and failure forms a counterexample or proof
-//! result names; the checker that finds them is `refinement`.
+//! result names, and the settlement of their replay; the checker that finds
+//! them is `refinement`.
 
+use crate::model_check::limits::ReachedLimit;
+use crate::result::DisagreementCause;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -235,4 +239,23 @@ impl RefinementFailure {
             }
         }
     }
+}
+
+/// FR-145's settlement of a refinement counterexample's replay.
+#[derive(Debug)]
+pub enum RefinementTraceSettlement {
+    /// `reproduced-with-evaluated-witness`: replay reached the recorded
+    /// failure.
+    Reproduced {
+        /// The failure it reproduced.
+        failure: RefinementFailure,
+        /// The abstract state each position maps to, from position 0 to the
+        /// failing position, the failing one included when it maps.
+        mapped: Vec<ModelState>,
+    },
+    /// `inconclusive`, `ReplayParity`: replay disagrees with the engine.
+    Inconclusive(DisagreementCause),
+    /// A run budget stopped the replay: V-7 with the limit and its value
+    /// (FR-145-AC-6), never `ReplayParity`.
+    Stopped(ReachedLimit),
 }
