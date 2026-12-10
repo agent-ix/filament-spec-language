@@ -254,6 +254,63 @@ pub enum ReferenceOutputKind {
     Cause,
 }
 
+/// A task-product carrier failure retaining its reference/resource cause.
+#[derive(Debug, thiserror::Error)]
+pub enum TaskProductReferenceError {
+    /// Closed certificate metadata was refused.
+    #[error(transparent)]
+    Shape(#[from] crate::TaskProductShapeRefusal),
+    /// The native certificate has no wire spelling.
+    #[error(transparent)]
+    Wire(#[from] crate::TaskProductWireError),
+    /// Canonical conversion stopped under the original caller's resources.
+    #[error(transparent)]
+    Reference(#[from] ReferenceCodecError),
+}
+
+/// Why a certificate has no wire, or a wire no certificate.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ZoneCertificateWireError {
+    /// The certificate carries a member the task-product wire does not.
+    #[error("the certificate carries a member outside the task-product form: {0}")]
+    Unsupported(&'static str),
+    /// A value has no wire spelling.
+    #[error("a value has no wire spelling")]
+    Unspelled,
+    /// A source/template arm requires the original reference context.
+    #[error(transparent)]
+    Transition(#[from] crate::TaskProductWireError),
+    /// The wire is not a task-product `ZoneCertificate`.
+    #[error("{}: {:?}", .0.pointer, .0.reason)]
+    Shape(crate::TaskProductShapeRefusal),
+}
+
+impl From<crate::TaskProductShapeRefusal> for ZoneCertificateWireError {
+    fn from(refusal: crate::TaskProductShapeRefusal) -> Self {
+        Self::Shape(refusal)
+    }
+}
+
+/// A certificate refusal retaining the canonical codec's original typed cause.
+#[derive(Debug, thiserror::Error)]
+pub enum ZoneCertificateReferenceError {
+    /// A nested task-product member was refused without erasing its cause.
+    #[error(transparent)]
+    TaskProduct(#[from] TaskProductReferenceError),
+    /// The certificate's shape or non-reference metadata was refused.
+    #[error(transparent)]
+    Wire(#[from] ZoneCertificateWireError),
+    /// Reference conversion stopped, including resource or cancellation denial.
+    #[error(transparent)]
+    Reference(#[from] ReferenceCodecError),
+}
+
+impl From<crate::TaskProductShapeRefusal> for ZoneCertificateReferenceError {
+    fn from(value: crate::TaskProductShapeRefusal) -> Self {
+        Self::Wire(value.into())
+    }
+}
+
 impl ReferenceScope<'_, '_, '_, '_> {
     /// Retain the existing typed certificate writer's complete output, using
     /// its original timed-source authority and this scope for every nested arm.

@@ -48,13 +48,15 @@ pub use protocol::{
     UnsupportedDiagnostic,
 };
 mod temporal;
+pub(crate) use crate::shared_wire::model_step::ModelStepRead;
+pub(crate) use crate::shared_wire::model_step::ModelTransitionRead;
+pub(crate) use crate::shared_wire::model_step::StepTag;
 pub(crate) use temporal::undefined_cause;
 pub(crate) use temporal::{fairness_wire, replay_locus_wire, replay_outcome_wire};
 pub use temporal::{
     ClosureRead, CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead,
     FairnessKindRead, FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead,
-    ModelBindingRead, ModelStepRead, ModelTransitionRead, ProgressValueRead, StepTag,
-    TemporalRecord, UndefinedLocusRead,
+    ModelBindingRead, ProgressValueRead, TemporalRecord, UndefinedLocusRead,
 };
 
 /// Why a clause-run report could not be written as a canonical document.

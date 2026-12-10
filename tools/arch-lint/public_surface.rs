@@ -16,7 +16,7 @@ const BASELINE: &str = include_str!("public-surface.baseline");
 // The origin inventory was re-frozen once, under QSL-4462. It is not re-frozen
 // again: from that inventory the baseline only shrinks.
 const ORIGIN_FINGERPRINT: u64 = 0x91aa513ae3d4eec5;
-const ACTIVE_FINGERPRINT: u64 = 0xfbd66a07f2cba317;
+const ACTIVE_FINGERPRINT: u64 = 0x8cd2c8bce120e461;
 
 /// Generated baseline contents and the fingerprints the caller must pin.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -68,9 +68,18 @@ fn check_with_baseline_indexed(
     active_fingerprint: u64,
 ) -> Result<(String, bool), String> {
     let current = scan_public_surface(workspace_root)?;
-    let observed = current.unused;
+    let mut observed = current.unused;
     let baseline = parse_baseline(baseline)?;
     check_fingerprints(&baseline.text, origin_fingerprint, active_fingerprint)?;
+    // A `pub use` that keeps an old path to a moved item is a second spelling
+    // of it, not a second item: the item is counted by its replacement row.
+    observed.retain(|key, _| {
+        baseline.active.contains(key)
+            || !current
+                .aliases
+                .get(key)
+                .is_some_and(|target| baseline.replacements.contains_key(target))
+    });
     let mut report = format!("public-surface: {} unused public items\n", observed.len());
     let mut passed = true;
     let mut replacements = BTreeSet::new();
@@ -277,6 +286,8 @@ type ItemIndex = BTreeMap<(String, String), Vec<ApiKey>>;
 struct PublicSurface {
     unused: Unused,
     items: BTreeSet<ApiKey>,
+    /// Each resolved re-export and the item it names.
+    aliases: BTreeMap<ApiKey, ApiKey>,
 }
 
 #[implements("FR-060-AC-11")]
@@ -393,6 +404,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     Ok(PublicSurface {
         unused,
         items: items.into_keys().collect(),
+        aliases: aliases.into_iter().collect(),
     })
 }
 
@@ -2196,6 +2208,46 @@ mod tests {
     use ix_trace_rs::trace;
     use std::fs;
     use std::io::Write;
+
+    /// A moved item kept at its old path: `old::Item` now re-exports
+    /// `new::Item`, whose row replaces the old one. The re-export adds no row,
+    /// and the same re-export without the replacement row is reported.
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn a_re_export_of_a_moved_item_is_not_a_second_item() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("fixture file");
+        };
+        write("Cargo.toml", "[workspace]\nmembers = [\"a\"]\n");
+        write("a/Cargo.toml", "[package]\nname = \"a\"\n");
+        write("a/src/lib.rs", "mod new;\nmod old;\n");
+        write("a/src/new.rs", "pub struct Item;\n");
+        write("a/src/old.rs", "pub use crate::new::Item;\n");
+        let check = |rows: &str| {
+            check_with_baseline(
+                root.path(),
+                rows,
+                fingerprint(rows, "origin"),
+                fingerprint(rows, "baseline"),
+            )
+            .expect("check runs")
+        };
+
+        let moved = "origin\ta\tstruct\told::Item\nbaseline\ta\tstruct\tnew::Item\treplaces\ta\tstruct\told::Item\n";
+        let (report, passed) = check(moved);
+        assert!(passed, "{report}");
+
+        let unrecorded = "origin\ta\tstruct\told::Item\n";
+        let (report, passed) = check(unrecorded);
+        assert!(!passed, "{report}");
+        assert!(
+            report.contains("a\treexport\told::Item: new unused public item"),
+            "{report}"
+        );
+    }
 
     fn fixture() -> tempfile::TempDir {
         let root = tempfile::tempdir().expect("fixture root");

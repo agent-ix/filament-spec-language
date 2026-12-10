@@ -35,6 +35,7 @@
 //! verdict writes its `where` and `cause` as kinds only; FR-127's full
 //! encoding of them is remaining work on QSL-549.
 
+use filament_checked::model::refinement::CheckedRefinement;
 use filament_exact::{Cancel, LimitKind};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::PackageModelInput;
@@ -45,7 +46,6 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{TransitionSystem, BOUND_POSITIONS};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_package::CheckedPackage;
-use filament_checked::model::refinement::CheckedRefinement;
 use ix_trace_rs::implements;
 use serde::{Serialize, Serializer};
 
@@ -509,7 +509,10 @@ pub enum SimulationRefusal {
 /// The refinement the checked package declares under `name`, and the world
 /// that holds its abstract model.
 pub(crate) enum Declared<'a> {
-    Source(&'a CheckedPackage, crate::refinement::SourceRefinement<'a>),
+    Source(
+        &'a CheckedPackage,
+        fsl_semantics::source::SourceRefinement<'a>,
+    ),
     Package(&'a PackageModelInput<'a>, PackageRefinement<'a>),
 }
 
@@ -529,7 +532,7 @@ pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Opt
                 .map(|(found, facts)| {
                     Declared::Source(
                         package,
-                        crate::refinement::SourceRefinement::new(found, facts),
+                        fsl_semantics::source::SourceRefinement::new(found, facts),
                     )
                 });
         }

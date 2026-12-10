@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 
 use super::*;
+pub(super) use crate::shared_wire::key_scope::encode_admitted;
 use filament_canonical::{Encode, Error, Reservation, ReservationDenied, Sink, Writer};
 use ix_trace_rs::implements;
 
@@ -703,55 +704,6 @@ pub(super) fn encode_reserved(
         }
         _ => ProbabilityDocumentError::Malformed,
     })
-}
-
-/// Reserve canonical staging and destination capacity against the same caller.
-#[implements("FR-201-AC-9", "FR-255-AC-1")]
-pub(super) fn encode_admitted(
-    value: &impl Encode,
-    bytes: u64,
-    reservation: &mut dyn Reservation,
-) -> Result<Vec<u8>, Error> {
-    let shared = RefCell::new(reservation);
-    struct Shared<'a, 'b>(&'a RefCell<&'b mut dyn Reservation>);
-    impl Reservation for Shared<'_, '_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            self.0.borrow_mut().reserve(bytes)
-        }
-    }
-    struct Output<'a, 'b, 'c> {
-        bytes: &'a mut Vec<u8>,
-        reservation: &'b RefCell<&'c mut dyn Reservation>,
-    }
-    impl Sink for Output<'_, '_, '_> {
-        fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
-            self.reservation
-                .borrow_mut()
-                .reserve(bytes.len())
-                .map_err(|_| Error::ReservationDenied {
-                    requested: bytes.len(),
-                })?;
-            self.bytes
-                .try_reserve_exact(bytes.len())
-                .map_err(|_| Error::Allocation {
-                    requested: bytes.len(),
-                })?;
-            self.bytes.extend_from_slice(bytes);
-            Ok(())
-        }
-    }
-    let mut output = Vec::new();
-    let mut sink = Output {
-        bytes: &mut output,
-        reservation: &shared,
-    };
-    filament_canonical::encode_in_order_with_reservation(
-        &mut sink,
-        value,
-        filament_canonical::Limits::new(bytes),
-        &mut Shared(&shared),
-    )?;
-    Ok(output)
 }
 
 #[implements("FR-201-AC-9")]

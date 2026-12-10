@@ -33,8 +33,11 @@ use ix_trace_rs::implements;
 
 mod model_read;
 mod native_owned;
+pub(crate) use crate::shared_wire::model_step::ModelStepRead;
+pub(crate) use crate::shared_wire::model_step::ModelTransitionRead;
+pub(crate) use crate::shared_wire::model_step::StepTag;
 use crate::shared_wire::StateLocus;
-pub use model_read::{ModelBindingRead, ModelStepRead, ModelTransitionRead, StepTag};
+pub use model_read::ModelBindingRead;
 pub(super) use native_owned::decode_native;
 
 /// The largest integer RFC 8785 serializes exactly (FSpec's `Count` bound).

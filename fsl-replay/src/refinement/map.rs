@@ -18,6 +18,7 @@
 //! outranks every row outcome; of the row outcomes the first undefined one
 //! outranks the first undetermined one (FSpec FR-377 "Failure precedence").
 
+pub(crate) use crate::proof_result::refinement_values::{MappingRowRef, ObjectKey, StepArgument};
 use std::collections::BTreeMap;
 
 use super::read::{FieldMapping, ObjectMapping, PopulationMapping, RefinementRead};
@@ -33,59 +34,6 @@ use fsl_semantics::model::state::{ModelState, StateField, StateObject};
 use ix_trace_rs::implements;
 
 use crate::refinement::history::HistoryValues;
-
-/// An object of a population, by the population and the object's key.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct ObjectKey {
-    /// The object's population.
-    pub population: DeclarationKey,
-    /// The object's key in that population.
-    pub key: String,
-}
-
-/// The mapping row a failure is about (FR-140 `MappingRowRef`).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum MappingRowRef {
-    /// A visible field row of an object row.
-    Field {
-        /// The abstract object type the row is of.
-        object_type: DeclarationKey,
-        /// The abstract field the row defines.
-        field: DeclarationKey,
-    },
-    /// The object map itself: the object row of a concrete object's
-    /// most-specific type, which names the abstract type it maps to.
-    Object {
-        /// The concrete most-specific type.
-        concrete_type: DeclarationKey,
-    },
-    /// An expression of a `step` row, evaluated over the concrete pre-state.
-    Argument {
-        /// The concrete operation the row is for.
-        operation: DeclarationKey,
-        /// The expression.
-        argument: StepArgument,
-    },
-    /// The update of a history field by one concrete operation (FR-138).
-    History {
-        /// The concrete object type the field is added to.
-        object_type: DeclarationKey,
-        /// The history field.
-        field: String,
-        /// The concrete operation whose update it is.
-        operation: DeclarationKey,
-    },
-}
-
-/// Which expression of an abstract-operation `step` row.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StepArgument {
-    /// The receiver.
-    Receiver,
-    /// The abstract parameter at this zero-based position; a `_` argument
-    /// has no expression.
-    Parameter(usize),
-}
 
 /// An abstract field a refinement leaves open, on one abstract object
 /// (ADR-020 AX-2).

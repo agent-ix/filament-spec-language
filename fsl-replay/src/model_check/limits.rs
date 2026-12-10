@@ -1136,3 +1136,22 @@ mod tests {
         }
     }
 }
+
+/// Caller-owned byte and working-storage ceilings for certificate transport.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProbabilityDocumentIoLimits {
+    /// Maximum canonical certificate document bytes.
+    pub bytes: u64,
+    /// Maximum working bytes admitted by the canonical writer or reader.
+    pub storage_bytes: u64,
+}
+
+impl Default for ProbabilityDocumentIoLimits {
+    fn default() -> Self {
+        let bytes = crate::CertificateCheckLimits::default().max_certificate_bytes;
+        Self {
+            bytes,
+            storage_bytes: bytes,
+        }
+    }
+}

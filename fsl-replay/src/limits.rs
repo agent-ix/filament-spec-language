@@ -23,14 +23,14 @@ use fsl_semantics::model::population::PopulationAdmissionLimits;
 use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
+pub(crate) mod spine_limits;
 pub(crate) mod statistical_limits;
 
 use crate::bounds::ReplayLimits;
-use crate::certificate::zone_certificate::CertificateCheckLimits;
 use crate::model_check::limits::{ExactProbLimits, ModelCheckLimits};
-use crate::spine::{default_accounting, SpineLimits, DEFAULT_WORK_UNITS};
 use crate::statistical::claim::TimedSampling;
-use crate::SmtEncodingLimits;
+use fsl_eval::smt::SmtEncodingLimits;
+use spine_limits::{default_accounting, SpineLimits, DEFAULT_WORK_UNITS};
 use statistical_limits::StatisticalLimits;
 
 /// The call's accounting limits (`filament.value.accounting/v1`): each of the
@@ -1358,7 +1358,7 @@ mod tests {
     #[trace("TC-921", "FR-255-AC-10")]
     #[test]
     fn a_stage_limits_counter_replaces_only_that_accounting_counter() {
-        let base = crate::spine::default_accounting(77);
+        let base = spine_limits::default_accounting(77);
         let effective = AccountingLimits::with_entries(base, [(AccountingSetting::WorkUnits, 5)]);
         assert_eq!(
             effective,
@@ -1367,5 +1367,33 @@ mod tests {
                 ..base
             }
         );
+    }
+}
+
+/// FR-245's budgets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CertificateCheckLimits {
+    /// The most certificate edges a check reads.
+    pub max_certificate_edges: u64,
+    /// The most certificate bytes a check reads.
+    pub max_certificate_bytes: u64,
+    /// The most states of the claim automaton the checker rebuilds itself
+    /// (ADR-018 LA-5): reaching it stops the check as EN-6's own
+    /// `max_automaton_states` stops the search (SR-1647001 FND-002).
+    pub max_automaton_states: u64,
+    /// FSpec FR-418's `zone_check.max_check_work`: the work units of a
+    /// task-product check (default 100000).
+    pub max_check_work: u64,
+}
+
+impl Default for CertificateCheckLimits {
+    #[implements("FR-239-AC-7", "FR-255-AC-27")]
+    fn default() -> Self {
+        Self {
+            max_certificate_edges: 1 << 24,
+            max_certificate_bytes: 1 << 30,
+            max_automaton_states: crate::model_check::limits::DEFAULT_MAX_AUTOMATON_STATES,
+            max_check_work: fsl_foundation::setting::DEFAULT_ZONE_CHECK_MAX_CHECK_WORK,
+        }
     }
 }
