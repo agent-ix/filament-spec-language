@@ -3461,10 +3461,7 @@ fn duplicate_deliveries(
 ) -> Vec<DuplicateDeliveryEvidence> {
     let mut received = BTreeMap::<
         (String, String),
-        (
-            serde_json::Value,
-            BTreeMap<String, (serde_json::Value, Vec<usize>)>,
-        ),
+        (serde_json::Value, BTreeMap<String, serde_json::Value>),
     >::new();
     for pair in &document.correlations {
         let send = &document.observations[pair.send];
@@ -3488,9 +3485,7 @@ fn duplicate_deliveries(
         deliveries
             .1
             .entry(delivery.to_string())
-            .or_insert_with(|| (delivery.clone(), Vec::new()))
-            .1
-            .push(pair.receive);
+            .or_insert_with(|| delivery.clone());
     }
 
     received
@@ -3506,10 +3501,7 @@ fn duplicate_deliveries(
             Some(DuplicateDeliveryEvidence {
                 channel: channel_name,
                 message,
-                delivery_keys: deliveries
-                    .values()
-                    .map(|(identity, _)| identity.clone())
-                    .collect(),
+                delivery_keys: deliveries.into_values().collect(),
             })
         })
         .collect()
