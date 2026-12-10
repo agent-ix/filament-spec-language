@@ -11,6 +11,10 @@ pub mod walk;
 pub mod canonical_types;
 /// Checked-input source guard for stage crate boundaries.
 pub mod checked_input;
+/// FR-060-AC-13: the checker names no wire type.
+pub mod checker_wire_imports;
+/// Per-package default-feature library compile guard.
+pub mod default_feature_lib;
 /// Per-crate ratchet for ignored `map_err` sources.
 pub mod discarded_error_ratchet;
 /// Duplicate production `*Limits` type name guard.
@@ -21,8 +25,6 @@ pub mod error;
 pub mod evaluator_imports;
 /// Workspace source size ratchets.
 pub mod function_size;
-/// Per-package default-feature library compile guard.
-pub mod default_feature_lib;
 /// Resolved FSL import graph source guard.
 pub mod import_graph;
 /// Authoritative repository crate policy and its checker.
@@ -31,14 +33,14 @@ pub mod layering;
 pub mod limit_literals;
 /// Shrink-only unused-public-item inventory.
 pub mod public_surface;
+/// Read-refusal shape and exhaustive-match source guard.
+pub mod read_errors;
 /// Registry ambient-state source guard.
 pub mod route_lint;
 mod size_baseline;
 pub mod size_ratchet;
 /// String comparison edge source guard.
 pub mod string_edge;
-/// Read-refusal shape and exhaustive-match source guard.
-pub mod read_errors;
 /// Typed production errors source guard.
 pub mod string_errors;
 /// Integration test binary size limit and root test module reasons.

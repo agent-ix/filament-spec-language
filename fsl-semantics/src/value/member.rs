@@ -54,6 +54,49 @@ impl AcceptedPoint {
     pub fn point(&self) -> &ExecutionPoint {
         &self.0
     }
+
+    /// The point's variant and anchor name.
+    pub(crate) fn view(&self) -> PointView<'_> {
+        match &self.0 {
+            ExecutionPoint::Initialization { name } => PointView::Initialization(name.as_str()),
+            ExecutionPoint::Handler { name } => PointView::Handler(name.as_str()),
+            ExecutionPoint::Pre { operation } => PointView::Pre(operation.as_str()),
+            ExecutionPoint::Post { operation } => PointView::Post(operation.as_str()),
+        }
+    }
+
+    /// The accepted point `view` names, for a test.
+    #[cfg(test)]
+    pub(crate) fn fixture(view: PointView<'_>) -> Self {
+        let name = |text: &str| {
+            filament_contract_model::ExecutionPointName::from(
+                filament_contract_model::AnchorName::new(text).expect("test anchor name is valid"),
+            )
+        };
+        Self(match view {
+            PointView::Initialization(text) => ExecutionPoint::Initialization { name: name(text) },
+            PointView::Handler(text) => ExecutionPoint::Handler { name: name(text) },
+            PointView::Pre(text) => ExecutionPoint::Pre {
+                operation: name(text),
+            },
+            PointView::Post(text) => ExecutionPoint::Post {
+                operation: name(text),
+            },
+        })
+    }
+}
+
+/// An [`AcceptedPoint`] as a reader of its variant and anchor name sees it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PointView<'a> {
+    /// An initialization's name.
+    Initialization(&'a str),
+    /// A handler's name.
+    Handler(&'a str),
+    /// The operation a precondition point names.
+    Pre(&'a str),
+    /// The operation a postcondition point names.
+    Post(&'a str),
 }
 
 impl std::hash::Hash for AcceptedPoint {
