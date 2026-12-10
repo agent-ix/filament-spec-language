@@ -595,7 +595,6 @@ fn check_universal_atoms_and_certificate<'a>(
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause,
-            facts,
             evaluator_clause: &evaluator_clause,
             subjects: subjects
                 .iter()

@@ -2935,13 +2935,13 @@ fn a_clause_reports_the_effect_node_its_capture_reads() {
         .find(|control| control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
         .expect("the Paid effect node checks")
         .node();
-    let reads = fsl_semantics::source::clause_step_reads(&reading.checked.graph().temporal_clauses()[0]);
+    let reads = fsl_eval::simulation::protocol::clause_step_reads(&reading.checked.graph().temporal_clauses()[0]);
     assert_eq!(reads.effect, std::collections::BTreeSet::from([paid]));
     assert!(reads.message.is_empty() && reads.delivery.is_empty());
     let silent = with(claim("always holds(k.v = 0)").replace("using tb over", "using t0 over"));
     assert_eq!(
-        fsl_semantics::source::clause_step_reads(&silent.checked.graph().temporal_clauses()[0]),
-        fsl_semantics::source::ClauseStepReads::default()
+        fsl_eval::simulation::protocol::clause_step_reads(&silent.checked.graph().temporal_clauses()[0]),
+        fsl_eval::simulation::protocol::ClauseStepReads::default()
     );
 }
 
@@ -3103,10 +3103,10 @@ fn each_expression_root_of_a_clause_reports_the_step_reads_it_holds() {
             })
             .expect("the Paid effect node checks")
             .node();
-        let reads = fsl_semantics::source::clause_step_reads(&case.checked.graph().temporal_clauses()[0]);
+        let reads = fsl_eval::simulation::protocol::clause_step_reads(&case.checked.graph().temporal_clauses()[0]);
         assert_eq!(
             reads,
-            fsl_semantics::source::ClauseStepReads {
+            fsl_eval::simulation::protocol::ClauseStepReads {
                 protocols: std::collections::BTreeSet::from([case
                     .checked
                     .graph()

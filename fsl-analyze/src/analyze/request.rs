@@ -2244,8 +2244,8 @@ mod tests {
         assert_eq!(supplied.meter.work_units, 11);
         let claim = analysis
             .package
-            .graph()
-            .probabilistic_facts()
+            .checked()
+            .probabilistic_model()
             .claims()
             .first()
             .expect("the checked Delivered claim");
@@ -2363,8 +2363,8 @@ mod tests {
         };
         let claim = analysis
             .package
-            .graph()
-            .probabilistic_facts()
+            .checked()
+            .probabilistic_model()
             .claims()
             .first()
             .and_then(|claim| claim.occurrence())

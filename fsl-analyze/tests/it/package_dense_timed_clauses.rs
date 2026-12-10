@@ -119,13 +119,13 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             .filter(|time| {
                 input
                     .refinement_model()
-                    .direct_dense_model_context(&time.model_node)
+                    .direct_dense_model_context(time.model_node())
                     .as_ref()
                     == Some(object)
             })
             .collect();
         assert_eq!(selected.len(), 1, "one authenticated declaring model");
-        assert_eq!(package_binding.model(), selected[0].model);
+        assert_eq!(package_binding.model(), selected[0].model());
         assert_eq!(
             package_facts.binding_unit(),
             source_facts.binding_unit(),

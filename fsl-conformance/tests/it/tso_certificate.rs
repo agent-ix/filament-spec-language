@@ -29,7 +29,8 @@ use fsl_replay::{
     ProtocolCertificateRequest, TemporalCertificateCheck,
 };
 use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::check::{PackageDeclarations, RewardEvaluationFailure, RewardEvaluator};
+use fsl_semantics::check::{PackageDeclarations};
+use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
@@ -72,7 +73,7 @@ struct ZeroReward;
 impl RewardEvaluator for ZeroReward {
     fn evaluate(
         &self,
-        _graph: &fsl_semantics::CheckedGraph,
+        _graph: &filament_checked::CheckedGraph,
         _reward: &filament_checked::model::probabilistic::CheckedReward,
         _arguments: Vec<Value>,
         _meter: &mut Meter,

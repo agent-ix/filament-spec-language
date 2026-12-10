@@ -1732,7 +1732,7 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
 #[test]
 fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
     use fsl_eval::simulation::model::ModelEvaluator;
-    use fsl_semantics::check::PredicateRole;
+    use filament_checked::model::state_graph::PredicateRole;
     let (_ws, handoff, mut budget) = handoff_of("package-forms-port-roles", STATE_GRAPH_CLAIMS);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
@@ -1822,7 +1822,7 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
 #[test]
 fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
     use fsl_eval::simulation::model::ModelEvaluator;
-    use fsl_semantics::check::PredicateRole;
+    use filament_checked::model::state_graph::PredicateRole;
     let (_ws, handoff, mut budget) = handoff_of(
         "package-forms-false-literal",
         "possible NeverHolds using v over (c: M::Counter) { false }\n\

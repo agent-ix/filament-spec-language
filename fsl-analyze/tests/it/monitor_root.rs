@@ -873,7 +873,7 @@ fn the_plan_root_retains_the_acquisitions_witness_rows() {
     .map_err(|_| "checks")
     .expect("the stage succeeds")
     .into_value();
-    let graph = acquisition.package().graph();
+    let graph = acquisition.package();
     assert!(!graph.selected_rows().declarations().is_empty());
     assert_eq!(
         emission.selected_exact_declaration_rows(),

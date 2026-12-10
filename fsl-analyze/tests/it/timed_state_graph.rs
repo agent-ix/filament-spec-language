@@ -586,7 +586,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
     .expect("decide the undefined predicate");
     assert!(
         matches!(&target_decision, fsl_analyze::zone_check::TimedStateGraphDecision::Undefined { reading, .. }
-            if reading.predicate == Some(fsl_semantics::check::PredicateRole::Target)
+            if reading.predicate == Some(filament_checked::model::state_graph::PredicateRole::Target)
                 && reading.transition.is_none()),
         "same-node claim predicate undefined takes precedence over the guard: {target_decision:?}"
     );

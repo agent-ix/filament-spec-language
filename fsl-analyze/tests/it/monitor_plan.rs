@@ -198,13 +198,13 @@ fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
             .id(),
         "producer and constructor agree on the no-read identity"
     );
-    let reads = fsl_semantics::source::ClauseStepReads {
+    let reads = fsl_eval::simulation::protocol::ClauseStepReads {
         message: std::collections::BTreeSet::from([
             filament_checked::model::protocol::ProtocolNodeId::new(1),
         ]),
         ..Default::default()
     };
-    let other_reads = fsl_semantics::source::ClauseStepReads {
+    let other_reads = fsl_eval::simulation::protocol::ClauseStepReads {
         message: std::collections::BTreeSet::from([
             filament_checked::model::protocol::ProtocolNodeId::new(2),
         ]),

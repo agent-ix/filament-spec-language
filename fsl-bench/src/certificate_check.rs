@@ -334,7 +334,7 @@ fn probability(mutation: u8, index: usize, byte: u8) {
         ProbabilityProductKey::for_model_state(None, &model_key).expect("complete unbound key");
     let claims = world.package.graph().probabilistic_model().claims();
     assert_eq!(claims.len(), 1);
-    let claim = world.package.graph().probabilistic_facts().claims()[0]
+    let claim = claims[0]
         .occurrence()
         .expect("assembled probability claim occurrence");
     let item = fsl_package::ObligationIdentity::from_claim_occurrence(claim)

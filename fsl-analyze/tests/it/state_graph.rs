@@ -37,7 +37,7 @@ use fsl_replay::{
 };
 
 static SPILL_TEST_LOCK: Mutex<()> = Mutex::new(());
-use fsl_semantics::check::{PredicateRole};
+use filament_checked::model::state_graph::PredicateRole;
 use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;

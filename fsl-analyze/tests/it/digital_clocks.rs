@@ -2035,7 +2035,7 @@ fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
             };
             chain.push(next);
         }
-        let expected_member = fsl_semantics::check::formula_member_path(selected_claim.facts(), &chain)
+        let expected_member = fsl_semantics::check::formula_member_path(selected_claim.claim(), selected_claim.facts(), &chain)
             .unwrap_or_else(|| panic!("{name} has keyed nodes along the expected formula path"));
         assert_eq!(
             member.formulas, expected_member.formulas,

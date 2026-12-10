@@ -162,7 +162,7 @@ fn request_proved_over(
                     steps: Vec::new(),
                 },
                 undefined: fsl_replay::GraphUndefined {
-                    predicate: Some(fsl_semantics::check::PredicateRole::Target),
+                    predicate: Some(filament_checked::model::state_graph::PredicateRole::Target),
                     transition: None,
                     state_key,
                     locus: None,

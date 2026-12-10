@@ -487,7 +487,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
             .ok()
             .map(|(_, key)| key)
     };
-    let scope = checked.graph().scope();
+    let scope = checked.checked().scope();
     let expected = fsl_replay::probabilistic_wire(
         witness,
         &bound,

@@ -793,7 +793,7 @@ fn two_models_read_their_terminals_in_selection_identity_order_on_both_routes() 
     }
 }
 
-fn world_keys(world: &Two) -> fsl_semantics::check::TerminalKeys {
+fn world_keys(world: &Two) -> filament_checked::model::terminal::TerminalKeys {
     fsl_eval::simulation::model::ModelCheckInput::source(&world.package).terminal_keys()
 }
 
@@ -938,7 +938,7 @@ fn two_aliases(
 fn bare_terminal_keys(
     package: &CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-) -> fsl_semantics::check::TerminalKeys {
+) -> filament_checked::model::terminal::TerminalKeys {
     let emission = fsl_package::emit(
         package,
         &fsl_package::EmitRequest::new(EmitLimits::fixture()),
@@ -967,7 +967,7 @@ fn bare_terminal_keys(
             &mut budget,
         )
         .expect("the package witnesses join");
-    fsl_semantics::check::TerminalKeys::of(
+    filament_checked::model::terminal::TerminalKeys::of(
         bare.terminal_declarations()
             .expect("the bare terminal rows read")
             .into_iter()
@@ -1083,7 +1083,7 @@ fn terminal_ordinals_are_stable_when_source_placements_swap() {
                     terminal.node,
                 )
             });
-        assert_eq!(source, fsl_semantics::check::TerminalKeys::of(resolved));
+        assert_eq!(source, filament_checked::model::terminal::TerminalKeys::of(resolved));
         assert_eq!(source, bare_terminal_keys(package, packages));
         source
     };

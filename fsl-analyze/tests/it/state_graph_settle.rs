@@ -1042,13 +1042,13 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
                 ));
                 assert_eq!(
                     replay.evaluated_predicates,
-                    [(fsl_semantics::check::PredicateRole::Target, true)]
+                    [(filament_checked::model::state_graph::PredicateRole::Target, true)]
                 );
                 replayed_paths.push(witness.path.clone());
             }
             Ok(GraphReplayResult {
                 settlement: GraphReplaySettlement::Reproduced,
-                evaluated_predicates: vec![(fsl_semantics::check::PredicateRole::Target, true)],
+                evaluated_predicates: vec![(filament_checked::model::state_graph::PredicateRole::Target, true)],
                 closure_nodes: None,
                 first_target: None,
                 unique_path: false,

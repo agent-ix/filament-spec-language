@@ -225,6 +225,7 @@ fn with_form<'w>(base: fsl_replay::ClaimRef<'w>, form: ProbForm) -> Rebuilt<'w> 
         base.confidence().cloned(),
         base.over()
             .map(|(binder, value_type, node)| (binder.to_owned(), value_type.clone(), node.cloned())),
+        base.claim().occurrence().cloned(),
     );
     Rebuilt {
         claim,

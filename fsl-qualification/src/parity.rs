@@ -2480,7 +2480,7 @@ mod generator_tests {
 
         fn evaluate_expression(
             &self,
-            expression: &fsl_semantics::ExpressionRecord,
+            expression: &filament_checked::model::expression::ExpressionRecord,
             arguments: &[Value],
             environment: &ObjectEnvironment,
             limits: &CallLimits,

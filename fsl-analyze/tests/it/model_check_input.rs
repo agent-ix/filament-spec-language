@@ -378,14 +378,28 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
         .expect("admissible");
     assert_eq!(source_delayed.clocks().values(), &[delay.clone(), delay]);
     assert_eq!(source_delayed.clocks(), bytes_delayed.clocks());
+    // Evaluation's table holds the source-free reference of the package
+    // reader's time source; spans and nominal nodes stay on the reader's.
+    let package_world = bare.world().expect("the package world");
+    let selections = fsl_package::AnalysisView::model_selections(&bare);
+    let state = fsl_semantics::model::state::StateModel::new(
+        fsl_semantics::model::observation::ModelSelections::new(&selections, &[]),
+        package_world.types(),
+        request.packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("the package state model");
+    let (_, read_sources) = bare
+        .direct_dense_tables(&state)
+        .expect("the admitted dense tables");
+    assert_eq!(input.input().time_sources[0], read_sources[0].checked_ref());
     assert_eq!(
-        input.input().time_sources[0].span,
-        world.package.graph().time_sources()[0].span
+        read_sources[0].span,
+        world.package.checker_record().time_sources()[0].span
     );
-    let table = input.input();
-    let original = &world.package.graph().time_sources()[0].nominal_nodes;
-    assert_eq!(table.time_sources[0].nominal_nodes.len(), 2);
-    for (read, original) in table.time_sources[0].nominal_nodes.iter().zip(original) {
+    let original = &world.package.checker_record().time_sources()[0].nominal_nodes;
+    assert_eq!(read_sources[0].nominal_nodes.len(), 2);
+    for (read, original) in read_sources[0].nominal_nodes.iter().zip(original) {
         assert_eq!(read.key, original.key);
         assert_eq!(read.form, original.form);
         assert_eq!(read.origin, original.origin);
@@ -761,8 +775,8 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         .time_sources
         .first()
         .expect("the package's time source")
-        .model
-        .clone();
+        .model()
+        .to_owned();
     let package_check = |claim: &filament_checked::model::state_graph::CheckedStateGraphClaim| {
         let subject = fsl_replay::checked_subject(&package_request, Vec::new())
             .expect("the package subject names its owner");

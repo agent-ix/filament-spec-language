@@ -355,7 +355,6 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause: &package_source_clause,
-            facts: &package_facts,
             evaluator_clause: &clause,
             subjects: subjects
                 .iter()

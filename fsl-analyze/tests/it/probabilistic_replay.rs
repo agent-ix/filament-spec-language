@@ -16,7 +16,7 @@ use fsl_replay::{
     ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue, UndefinedEvaluation,
     UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::EnumBinding;
+use filament_checked::model::scope::CheckedEnumBinding;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -1326,14 +1326,14 @@ fn source_enum_draws_and_arguments_are_spelled_in_probabilistic_counterexamples(
             threshold: ratio(1, 2),
             level: None,
         });
-    let scope = world.package.graph().scope();
+    let scope = world.package.checked().scope();
     let color = |member: &str| {
         json!({"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,
             "member": member})
     };
     let unspelled = Err(CounterexampleWireError::Unspelled("probabilistic value"));
 
-    let path_set = |enums: &[EnumBinding]| {
+    let path_set = |enums: &[CheckedEnumBinding]| {
         probabilistic_wire(
             &witness,
             &bound,
@@ -1372,7 +1372,7 @@ fn source_enum_draws_and_arguments_are_spelled_in_probabilistic_counterexamples(
         .claim()
         .occurrence()
         .expect("the claim has an occurrence");
-    let undefined_path = |enums: &[EnumBinding]| {
+    let undefined_path = |enums: &[CheckedEnumBinding]| {
         probabilistic_undefined_wire(
             &undefined,
             claim,

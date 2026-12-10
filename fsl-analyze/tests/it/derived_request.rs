@@ -36,7 +36,7 @@ use fsl_route::model_request::{ModelRequest, WrittenRequest};
 use fsl_route::reductions::Reductions;
 use fsl_route::request::items_from_requirements;
 use fsl_route::request::{DerivedLimits, ExtentClassification, ItemKind, RequestItem};
-use fsl_semantics::check::TerminalMismatch;
+use filament_checked::model::terminal::TerminalMismatch;
 use fsl_semantics::family::{ClaimExtent, Requirements};
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;

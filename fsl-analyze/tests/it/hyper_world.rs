@@ -923,12 +923,6 @@ impl World {
                 spill_memory_ceiling_bytes,
                 clause: &self.extra.clause,
                 evaluator_clause: &self.extra.evaluator_clause,
-                facts: self
-                    .package
-                    .graph()
-                    .hyper_clause_facts()
-                    .first()
-                    .expect("the clause has facts"),
                 subjects: (0..self.extra.clause.identity().aliases().len())
                     .map(|_| self.subject())
                     .collect(),
@@ -957,12 +951,6 @@ impl World {
                 spill_memory_ceiling_bytes: None,
                 clause: &self.extra.clause,
                 evaluator_clause: &self.extra.evaluator_clause,
-                facts: self
-                    .package
-                    .graph()
-                    .hyper_clause_facts()
-                    .first()
-                    .expect("the clause has facts"),
                 subjects: (0..self.extra.clause.identity().aliases().len())
                     .map(|_| self.subject())
                     .collect(),
@@ -1076,12 +1064,6 @@ impl World {
                 spill_memory_ceiling_bytes: None,
                 clause: &self.extra.clause,
                 evaluator_clause: &self.extra.evaluator_clause,
-                facts: self
-                    .package
-                    .graph()
-                    .hyper_clause_facts()
-                    .first()
-                    .expect("the clause has facts"),
                 subjects: vec![self.subject()],
                 letters: &seams,
                 matcher: &seams,
@@ -1110,12 +1092,6 @@ impl World {
                 spill_memory_ceiling_bytes: None,
                 clause: &self.extra.clause,
                 evaluator_clause: &self.extra.evaluator_clause,
-                facts: self
-                    .package
-                    .graph()
-                    .hyper_clause_facts()
-                    .first()
-                    .expect("the clause has facts"),
                 subjects: vec![self.subject()],
                 letters,
                 matcher,

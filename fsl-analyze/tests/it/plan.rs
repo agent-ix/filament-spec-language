@@ -1060,7 +1060,7 @@ fn probability_methods_keep_their_evidence_and_only_statistical_consumes_seed() 
         &[],
     );
     plan.package = world.package.graph().package_name().into();
-    let claim = world.package.graph().probabilistic_facts().claims()[0]
+    let claim = world.package.checked().probabilistic_model().claims()[0]
         .occurrence()
         .expect("claim occurrence");
     for (node, evidence) in plan.nodes.iter_mut().zip(["exact", "statistical"]) {

@@ -25,7 +25,8 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, Popul
 use fsl_eval::value::S6aRewardEvaluator;
 use fsl_package::CheckedPackage;
 use fsl_replay::ModelCheckLimits;
-use fsl_semantics::check::{PackageDeclarations, RewardEvaluationFailure, RewardEvaluator, SemanticCheckRefusal};
+use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::CheckedReward;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -334,7 +335,7 @@ pub(crate) struct ZeroRewardEvaluator;
 impl RewardEvaluator for ZeroRewardEvaluator {
     fn evaluate(
         &self,
-        _graph: &CheckedGraph,
+        _graph: &filament_checked::CheckedGraph,
         _reward: &CheckedReward,
         _arguments: Vec<Value>,
         _meter: &mut filament_exact::Meter,
@@ -883,7 +884,7 @@ impl World {
             .expect("the package route keeps its source claims")
             .claims();
         let package_facts = input
-            .probabilistic_facts()
+            .package_probabilistic_facts()
             .expect("the package route keeps the facts of its claims");
         check("package", &package, package_claims, package_facts);
     }

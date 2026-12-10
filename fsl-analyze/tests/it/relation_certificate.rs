@@ -58,11 +58,6 @@ impl Fixture {
         &self.package.graph().step_relations()[0]
     }
 
-    /// The source facts the graph keeps beside that relation.
-    fn relation_facts(&self) -> &fsl_semantics::source::RelationFacts {
-        &self.package.graph().step_relation_facts()[0]
-    }
-
     fn from_parts(package: CheckedPackage, document: Vec<u8>) -> Self {
         let (packages, snapshots, initial) = initial_world(&document);
         Self {
@@ -1062,7 +1057,6 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
         let relation = ModelRelationDescriptor::of_source(
             &fixture.package,
             fixture.relation(),
-            fixture.relation_facts(),
         )
             .expect("the package owns the checked relation");
         assert_eq!(relation.aliases(), fixture.relation().aliases());
