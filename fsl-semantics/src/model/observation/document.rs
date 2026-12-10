@@ -3715,7 +3715,7 @@ pub(super) struct PopulationValues<'t> {
     /// The package facts the extent store is built from.
     facts: super::relationships::ModelFacts,
     /// The check-7 closure rooted at every declared population.
-    population_reference_closures: BTreeMap<PopulationKey, Vec<String>>,
+    population_reference_closures: BTreeMap<PopulationKey, Vec<PopulationKey>>,
     /// Each reference that named no object of this snapshot, with the wire
     /// population it named ([`References`]).
     unresolved: Vec<(String, ObjectReference)>,
