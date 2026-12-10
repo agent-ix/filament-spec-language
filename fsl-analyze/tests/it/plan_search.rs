@@ -382,7 +382,7 @@ fn search_source_with<R: PlanRules>(
     world: &World,
     system: &ModelSystem<'_>,
     rules: &mut R,
-    policies: Vec<&fsl_semantics::check::TemporalClauseNode>,
+    policies: Vec<&filament_checked::model::temporal::CheckedTemporalClauseNode>,
     scalar_limits: ScalarLimits,
     request: PlanSearchRequest<'_>,
 ) -> Result<PlanResult, PlanSearchError> {
@@ -402,7 +402,7 @@ fn search_source_for_populations<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,
     populations: &[(&str, &[&str])],
-    policies: Vec<&fsl_semantics::check::TemporalClauseNode>,
+    policies: Vec<&filament_checked::model::temporal::CheckedTemporalClauseNode>,
     scalar_limits: ScalarLimits,
     request: PlanSearchRequest<'_>,
 ) -> Result<PlanResult, PlanSearchError> {
