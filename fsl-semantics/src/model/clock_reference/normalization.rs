@@ -1235,7 +1235,7 @@ mod tests {
             assert_eq!(owner.usage().retained_bytes, 0);
             assert!(caller.first.is_none());
         }
-        let declared = DeclaredClockPlaces::with_declaration_table(graph.timed_models(), table);
+        let declared = DeclaredClockPlaces::with_declaration_table(table);
         let owner = DiagnosticBudget::new(0, limits, &request);
         let mut caller = Owner {
             owner: &owner,

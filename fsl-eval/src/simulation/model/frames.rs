@@ -3860,13 +3860,10 @@ fn is_closed(
     let clocks = match system.input.clock_declarations {
         Some(table) => {
             fsl_semantics::model::clock_reference::DeclaredClockPlaces::with_declaration_table(
-                system.input.timed_models,
                 table,
             )
         }
-        None => fsl_semantics::model::clock_reference::DeclaredClockPlaces::new(
-            system.input.timed_models,
-        ),
+        None => fsl_semantics::model::clock_reference::DeclaredClockPlaces::new(),
     };
     Ok(named.into_iter().all(|reference| {
         present.contains(reference)

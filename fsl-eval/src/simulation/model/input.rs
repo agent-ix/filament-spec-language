@@ -481,8 +481,7 @@ impl<'a> ModelCheckInput<'a> {
     /// re-normalizes: [`Self::model_selections`] and [`Self::source_packages`].
     #[implements("FR-940-AC-61")]
     pub fn model_inputs(&self) -> ModelSelections<'a> {
-        let selections = ModelSelections::new(self.model_selections, self.source_packages)
-            .with_clock_places(self.timed_models);
+        let selections = ModelSelections::new(self.model_selections, self.source_packages);
         match self.clock_declarations {
             Some(table) => selections.with_clock_declaration_table(table),
             None => selections,

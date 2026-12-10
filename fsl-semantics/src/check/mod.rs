@@ -3490,7 +3490,6 @@ impl SourceCheckedGraph {
             &self.model_selections,
             &self.source_packages,
         )
-        .with_clock_places(&self.timed_models)
         .with_clock_declaration_table(&self.clock_declaration_table)
     }
 

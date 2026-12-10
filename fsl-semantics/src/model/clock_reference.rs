@@ -114,13 +114,12 @@ pub struct DeclaredClockPlaces {
 impl DeclaredClockPlaces {
     /// A context without original declaration provenance cannot validate a
     /// transported v2 identity. Callers with an admitted table attach it below.
-    pub fn new(_models: &[filament_checked::model::timed::CheckedTimedModel]) -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
     /// Retain the exact checked declaration table once for model observations.
     pub fn with_declaration_table(
-        _models: &[filament_checked::model::timed::CheckedTimedModel],
         table: &normalization::ClockDeclarationTable,
     ) -> Self {
         Self {
