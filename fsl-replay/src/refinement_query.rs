@@ -42,7 +42,9 @@ mod handoff;
 pub use handoff::RefinementHandoffRefusal;
 
 pub(crate) fn refinement_step_rows(package: &CheckedPackage, key: &NodeKey) -> Option<u64> {
-    crate::source_facts::refinement_emitting(package.graph(), key)
+    package
+        .graph()
+        .refinement_emitting(key)
         .map(|(refinement, _)| refinement.steps().len())
         .and_then(|rows| u64::try_from(rows).ok())
 }

@@ -71,7 +71,7 @@ pub fn select_contract(
         .ok_or(ContractSelection::NoForm)?;
     // A refinement node is minted beside the semantic graph (FR-375), so a
     // `generated` claim is matched by occurrence, not resolved.
-    let refinement = crate::source_facts::refinements_with_facts(graph).find(|(_, facts)| {
+    let refinement = graph.refinements_with_facts().find(|(_, facts)| {
         facts
             .v2_emission()
             .is_ok_and(|emission| emission.identity == *claim.node())
@@ -180,7 +180,7 @@ pub fn select_contract(
             Ok(selected(ContractForm::Frame, Target::Frame, bound))
         }
         (CheckedOccurrenceRole::Generated, _) => {
-            let entry = crate::source_facts::refinements_with_facts(graph)
+            let entry = graph.refinements_with_facts()
                 .enumerate()
                 .find_map(|(index, (_, facts))| {
                     facts
@@ -278,7 +278,7 @@ fn not_step_simulable(
     claim: &OccurrenceKey,
 ) -> Result<(), ContractSelection> {
     let ordinal = claim.origin().ordinal();
-    let names = crate::source_facts::refinements_with_facts(package.graph()).any(|(refinement, facts)| {
+    let names = package.graph().refinements_with_facts().any(|(refinement, facts)| {
         !facts.proof_eligible()
             && usize::try_from(ordinal).is_ok_and(|ordinal| ordinal <= refinement.steps().len())
             && facts

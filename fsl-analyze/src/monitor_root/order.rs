@@ -208,7 +208,8 @@ fn select_time_source<'a, Policy: Selection>(
         }
     }
     let clause = selected.ok_or_else(|| refuse(ModelStepOrderRefusalCode::MissingClause))?;
-    let binding = crate::source_facts::temporal_clause_facts(graph, clause)
+    let binding = graph
+        .temporal_clause_facts_of(clause)
         .and_then(|facts| facts.time_binding())
         .ok_or_else(|| refuse(ModelStepOrderRefusalCode::MissingModelTime))?;
     let mut model = None;

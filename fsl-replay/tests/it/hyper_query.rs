@@ -924,7 +924,15 @@ fn an_unknown_alias_is_the_same_fault_in_both_calls() {
     let altered = crate::altered_clause::with_parameter_alias(world.clause(), "Z");
     let (identity, query, _) = both(&altered, &[world.subject()], &instance("v"));
     let fault = identity.expect_err("a fault");
-    assert!(matches!(fault, SmtEncodingRefusal::Fault(_)), "{fault:?}");
+    assert!(
+        matches!(
+            &fault,
+            SmtEncodingRefusal::Fault(fault)
+                if fault.stage() == "smt-encoding"
+                    && fault.invariant() == "a parameter names an alias of the clause"
+        ),
+        "{fault:?}"
+    );
     assert_eq!(query.expect_err("a fault"), fault);
 }
 

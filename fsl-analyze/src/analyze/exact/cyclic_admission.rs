@@ -30,7 +30,9 @@ use fsl_replay::{
 };
 #[cfg(feature = "test-support")]
 use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+#[cfg(feature = "test-support")]
 use filament_checked::model::probabilistic::ProbForm;
+#[cfg(feature = "test-support")]
 use filament_checked::model::probabilistic::ReachTarget;
 
 use super::model_graph::Built;

@@ -2426,7 +2426,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         };
         let selection = fsl_package::TemporalClockSelection::new(
             package.graph().source().clone(),
-            crate::source_facts::protocol_facts(package.graph(), protocol)
+            package.graph().protocol_facts_of(protocol)
                 .expect("the protocol's facts")
                 .await_span(0)
                 .expect("the await's span"),

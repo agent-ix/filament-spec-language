@@ -187,7 +187,10 @@ impl<'a> Run<'_, 'a> {
     fn claim_span(&self) -> Option<fsl_foundation::Span> {
         match &self.source {
             Source::Checked { package, .. } => {
-                crate::source_facts::state_graph_claim_span(package.graph(), self.claim)
+                package
+                    .graph()
+                    .state_graph_claim_facts_of(self.claim)
+                    .map(|facts| facts.span())
             }
             Source::Bytes { .. } => None,
         }

@@ -131,11 +131,10 @@ fn with_target<R>(
                 return Err(ContractRefusal::Unsupported(claim.form, reason));
             }
             if matches!(claim.target, ContractSubject::Simulation { .. }) {
-                let (refinement, refinement_facts) = crate::source_facts::refinement_emitting(
-                    package.graph(),
-                    request.claim.node(),
-                )
-                .ok_or_else(|| fault("simulation-claim-refinement-is-declared"))?;
+                let (refinement, refinement_facts) = package
+                    .graph()
+                    .refinement_emitting(request.claim.node())
+                    .ok_or_else(|| fault("simulation-claim-refinement-is-declared"))?;
                 let operations = refinement
                     .steps()
                     .iter()

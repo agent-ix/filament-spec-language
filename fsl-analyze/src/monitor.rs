@@ -756,7 +756,7 @@ impl Runs<'_> {
             let Some(node) = self.node(&clause.name) else {
                 continue;
             };
-            let named = crate::source_facts::named_populations(node);
+            let named = fsl_semantics::source::named_populations(node);
             for (position, document) in input.documents().enumerate() {
                 self.cancelled()?;
                 if matches!(&node.clause().over().1, ValueType::Composite(_))

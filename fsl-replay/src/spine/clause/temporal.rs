@@ -2509,7 +2509,7 @@ fn run_temporal_meter(
     let mut admitted = AdmissionUsage::default();
     let mut environments: Vec<ObjectEnvironment> = Vec::new();
     let mut samples: Vec<Value> = Vec::new();
-    let named = crate::source_facts::named_populations(node);
+    let named = fsl_semantics::source::named_populations(node);
 
     // FR-641: a clause over a declared record trace subject reads record
     // samples, a clause over a model object reads snapshots.

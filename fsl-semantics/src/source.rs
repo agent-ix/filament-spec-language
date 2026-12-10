@@ -6,6 +6,7 @@
 //! FSL.
 
 pub use crate::check::footprint;
+pub use crate::check::{named_populations, ClaimRef, SourceRefinement};
 pub use crate::check::node_walk::{dispatch_callees, NodeWalk};
 pub use crate::check::operation_text;
 pub use crate::check::source_facts::SourceFactsCell;

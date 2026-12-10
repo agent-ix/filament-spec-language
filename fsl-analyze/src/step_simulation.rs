@@ -186,7 +186,7 @@ pub fn settle_step_simulations(
         certificate_limits,
         replay_initial,
     } = item;
-    let entries = crate::source_facts::refinements_with_facts(request.package.graph())
+    let entries = request.package.graph().refinements_with_facts()
         .find(|(_, facts)| {
             facts
                 .v2_emission()

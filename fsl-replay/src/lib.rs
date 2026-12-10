@@ -77,8 +77,6 @@ macro_rules! test_support_public {
 #[cfg(test)]
 #[path = "../../fsl-analyze/tests/support/world.rs"]
 mod shared_world;
-mod source_facts;
-pub use source_facts::ClaimRef;
 
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -197,6 +195,7 @@ mod proof_result;
 pub mod protocol_analysis;
 pub mod refinement;
 pub use refinement::data as refinement_data;
+pub use refinement::ClaimRef;
 mod refinement_query;
 mod request;
 mod result;

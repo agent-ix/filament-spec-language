@@ -315,6 +315,8 @@ pub use source_model::{
     SourceRowOperation, SourceRowParameter,
 };
 mod finite_domain;
+mod graph_facts;
+pub use graph_facts::{named_populations, ClaimRef, SourceRefinement};
 mod plan_value;
 pub(crate) mod state_clause;
 mod state_graph_claim;

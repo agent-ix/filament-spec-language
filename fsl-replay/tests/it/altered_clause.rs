@@ -7,15 +7,20 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
 use filament_exact::NodeKey;
 
-/// `clause` with its first object parameter's alias replaced by `alias`.
+/// `clause` with every object parameter's alias replaced by `alias`.
 pub fn with_parameter_alias(clause: &CheckedHyperClause, alias: &str) -> CheckedHyperClause {
-    let mut parameters = clause.parameters().to_vec();
-    let first = parameters.first_mut().expect("the clause has a parameter");
-    *first = construct::hyper_object_parameter(
-        first.name().to_owned(),
-        alias.to_owned(),
-        first.object().clone(),
-    );
+    assert!(!clause.parameters().is_empty(), "the clause has a parameter");
+    let parameters = clause
+        .parameters()
+        .iter()
+        .map(|parameter| {
+            construct::hyper_object_parameter(
+                parameter.name().to_owned(),
+                alias.to_owned(),
+                parameter.object().clone(),
+            )
+        })
+        .collect();
     let atoms = (0..clause.formula().nodes().len())
         .filter_map(|index| {
             clause

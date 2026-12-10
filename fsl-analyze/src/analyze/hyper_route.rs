@@ -66,7 +66,7 @@ pub(super) fn hyper_item<'a>(
         .hyper_clauses()
         .iter()
         .find(|clause| clause.occurrence() == Some(key))?;
-    let facts = crate::source_facts::hyper_clause_facts(analysis.package.graph(), clause)?;
+    let facts = analysis.package.graph().hyper_clause_facts_of(clause)?;
     let package = analysis.package;
     let input = analysis.model.clone();
     let binding = binding.clone();

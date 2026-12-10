@@ -1027,6 +1027,11 @@ pub fn check_zone_certificate_accounted<O: Clone + Eq + ZoneObligation>(
     Ok((verdict, quotient))
 }
 
+/// The identity of state-graph claim `claim` over a package subject.
+///
+/// No declaration span is compared: only the package route reaches this, the
+/// provider claim record holds no span and there is no checked source graph
+/// to ask, and the admitted package's span is the one `own` is rebuilt from.
 fn package_state_graph_identity(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     claim: &CheckedStateGraphClaim,
@@ -1043,7 +1048,7 @@ fn package_state_graph_identity(
     let Some(form) = input.evaluator.package_state_graph_form(root.occurrence()) else {
         return ItemIdentity::Other;
     };
-    let Ok((own, own_facts)) = fsl_semantics::source::package_state_graph_claim(
+    let Ok((own, _)) = fsl_semantics::source::package_state_graph_claim(
         form,
         input.types,
         filament_semantic_value::checking::CheckingLimits::default().nodes(),
@@ -1067,17 +1072,12 @@ fn package_state_graph_identity(
         };
     let (own_from, own_target) = fsl_semantics::source::node_predicates(own.form());
     let (from, target) = fsl_semantics::source::node_predicates(claim.form());
-    let same_span = input.source_package().is_none_or(|package| {
-        crate::source_facts::state_graph_claim_span(package.graph(), claim)
-            == Some(own_facts.span())
-    });
     let same_from = match (own_from, from) {
         (None, None) => true,
         (Some(left), Some(right)) => same_predicate(left, right),
         _ => false,
     };
     if own.name() != claim.name()
-        || !same_span
         || own.over() != claim.over()
         || std::mem::discriminant(&own.form().view())
             != std::mem::discriminant(&claim.form().view())

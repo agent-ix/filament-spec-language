@@ -1194,7 +1194,7 @@ fn replay_observed_temporal(
             &snapshots,
             document,
             caller.observation,
-            &crate::source_facts::named_populations(clause_node),
+            &fsl_semantics::source::named_populations(clause_node),
         )
         .map_err(ReplayRefusal::Admission)?;
         environments.push(environment);

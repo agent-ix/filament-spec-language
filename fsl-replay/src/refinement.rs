@@ -66,9 +66,10 @@ pub fn protocol_transition_class(
     step::protocol_class(system, transition)
 }
 pub use protocol_witness::{RefinementWitness, RefinementWitnessError};
+pub use fsl_semantics::source::{ClaimRef, SourceRefinement};
 pub use read::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
-    RefinementRead, RefinementWorld, SourceRefinement, StepMapping,
+    RefinementRead, RefinementWorld, StepMapping,
 };
 pub use replay_subject::RefinementReplayRequest;
 pub(crate) use replay_subject::{

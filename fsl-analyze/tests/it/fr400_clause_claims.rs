@@ -6,7 +6,9 @@
 
 use std::fmt::Write as _;
 
+use filament_exact::Cancel;
 use fsl_analyze::model_check::ModelCheckRequest;
+use fsl_replay::spine::{self, AuthenticationFailure, SpineLimits};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -50,7 +52,67 @@ fn each_clause_is_claimed_by_the_recorded_occurrence() {
         std::fs::create_dir_all(&path).expect("create the capture directory");
         std::fs::write(path.join("fr400_clause_claims.expected"), &claims)
             .expect("capture the claims");
-        return;
     }
     assert_eq!(claims, EXPECTED);
+}
+
+/// Two clauses that differ only in name share a node key and differ by
+/// `claim` origin. Each reads its own declaration's facts, so a refusal at the
+/// second one's span names the second one.
+#[test]
+#[trace("FR-400-AC-8")]
+fn twin_clauses_each_read_their_own_source_facts() {
+    let twin = || Clause {
+        activation: "on origin",
+        formula: "always[0,2] holds(c.value = 0)",
+    };
+    let world = World::new(
+        model_world::counter(),
+        "post Toggle using v on M::Counter::inc { self.value = 3 - pre(self.value) }\n",
+        BOUNDED,
+        &[twin(), twin()],
+        &[("a", json!({"value": {"integer": "0"}}))],
+    );
+    let graph = world.package.graph();
+    let [first, second] = graph.temporal_clauses() else {
+        panic!("two clauses");
+    };
+    assert_eq!(first.identity(), second.identity(), "the clauses are twins");
+    let [first_facts, second_facts] = graph.temporal_clause_facts() else {
+        panic!("two clauses' facts");
+    };
+    assert_ne!(first_facts.span(), second_facts.span());
+    for (node, own) in [(first, first_facts), (second, second_facts)] {
+        for held in [node, &node.clone()] {
+            let found = graph.temporal_clause_facts_of(held).expect("its facts");
+            assert_eq!(found.span(), own.span(), "{}", node.clause().name());
+        }
+    }
+
+    for (selected, missing) in [(first_facts, "C1"), (second_facts, "C0")] {
+        let selection = fsl_package::TemporalClockSelection::new(
+            graph.source().clone(),
+            selected.span(),
+            fsl_package::ClockConfiguration::EventPosition {
+                sequence_authority: "caller-events".into(),
+            },
+        );
+        let Err(failure) = spine::authenticate_emission(
+            &world.package,
+            &[selection],
+            &world.documents.packages,
+            &SpineLimits::default(),
+            &Cancel::new(),
+        ) else {
+            panic!("one clause has no selection");
+        };
+        assert!(
+            matches!(
+                &failure,
+                AuthenticationFailure::MissingSelection { clause: Some(name) }
+                    if name == missing
+            ),
+            "expected {missing}: {failure:?}"
+        );
+    }
 }

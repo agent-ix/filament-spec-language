@@ -339,7 +339,7 @@ pub fn select_contract(
         .ok_or(ContractSelection::NoForm)?;
     // A refinement node is minted beside the semantic graph (FR-375), so a
     // `generated` claim is matched by occurrence, not resolved.
-    let refinement = crate::source_facts::refinement_emitting(graph, claim.node());
+    let refinement = graph.refinement_emitting(claim.node());
     let node = if role == CheckedOccurrenceRole::Generated
         || (role == CheckedOccurrenceRole::Declaration && refinement.is_some())
     {

@@ -120,7 +120,9 @@ pub fn authenticate_emission(
                 .temporal_clauses()
                 .iter()
                 .find(|node| {
-                    crate::source_facts::temporal_clause_facts(package.graph(), node)
+                    package
+                        .graph()
+                        .temporal_clause_facts_of(node)
                         .is_some_and(|facts| facts.span() == span)
                         && super::temporal::clause_source_ref(package, node).as_ref()
                             == Some(&source_ref)

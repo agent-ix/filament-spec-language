@@ -192,7 +192,7 @@ impl ClauseIdentity {
                 name: clause.name().to_owned(),
             })?;
         let facts =
-            crate::source_facts::temporal_clause_facts(package.graph(), node).ok_or_else(|| {
+            package.graph().temporal_clause_facts_of(node).ok_or_else(|| {
                 ClauseRootRefusal::Undeclared {
                     name: clause.name().to_owned(),
                 }

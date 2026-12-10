@@ -414,7 +414,7 @@ fn source_simulation<'a>(
     }
     let package = package?;
     let abstract_subject = request.abstract_subject.as_ref()?;
-    let (refinement, facts) = crate::source_facts::refinements_with_facts(package.graph())
+    let (refinement, facts) = package.graph().refinements_with_facts()
         .find(|(_, facts)| {
             facts
                 .v2_emission()

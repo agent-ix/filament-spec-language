@@ -42,7 +42,7 @@ pub(crate) fn over_for_run(
         });
     };
     let facts =
-        crate::source_facts::temporal_clause_facts(package.graph(), node).ok_or_else(|| {
+        package.graph().temporal_clause_facts_of(node).ok_or_else(|| {
             ClauseRootRefusal::Undeclared {
                 name: clause.clause().name().to_owned(),
             }

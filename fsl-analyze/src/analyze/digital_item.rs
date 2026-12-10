@@ -58,8 +58,7 @@ pub(super) fn digital_clause_item<'a>(
         .iter()
         .find(|node| node.identity() == key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
-    let facts = crate::source_facts::temporal_clause_facts(package.graph(), node)?;
-    let model_facts = crate::source_facts::timed_model_facts(package.graph(), &model)?;
+    let facts = package.graph().temporal_clause_facts_of(node)?;
     clause_name(node).ok()?;
     let (binding, form, input, invocation, source_observation) = (
         binding.clone(),
@@ -92,6 +91,9 @@ pub(super) fn digital_clause_item<'a>(
                 let timed = match TimedSystem::with_max_clocks(&system, &model, max_clocks) {
                     Ok(timed) => timed,
                     Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
+                };
+                let Some(model_facts) = package.graph().timed_model_facts_of(timed.model()) else {
+                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let Ok(letters) = system.clause_letters(node) else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));

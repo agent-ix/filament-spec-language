@@ -2209,7 +2209,7 @@ fn hyper_clause_extent(
         return Ok(None);
     };
     let facts =
-        crate::source_facts::hyper_clause_facts(package.graph(), clause).ok_or(())?;
+        package.graph().hyper_clause_facts_of(clause).ok_or(())?;
     let metadata = fsl_semantics::source::hyper_clause_metadata(clause, facts, claim.node());
     metadata
         .requirements()
@@ -2854,7 +2854,7 @@ fn resolve_one_at_occurrence(
         .as_ref()
         .or((kind == Capability::ProbabilisticSatisfaction).then_some(&empty_member));
     let probabilistic = if let Some(value) = probabilistic_member {
-        let checked = crate::source_facts::claim_at(package.graph(), &claim);
+        let checked = package.graph().probabilistic_claim_at(&claim);
         let default_evidence = match checked {
             Some(checked) if fsl_semantics::check::claim_exact_only(checked.claim()) => EvidenceKind::Exact,
             _ => EvidenceKind::Statistical,
@@ -2926,7 +2926,7 @@ fn resolve_one_at_occurrence(
             finite_bound_available: false,
         },
         None if kind == Capability::ProbabilisticSatisfaction => {
-            crate::source_facts::claim_at(package.graph(), &claim)
+            package.graph().probabilistic_claim_at(&claim)
             .map(|checked| {
                 ExtentClassification::of(
                     fsl_semantics::check::probabilistic_claim_requirements(
@@ -4647,7 +4647,7 @@ fn protocol_derived_items(
     let Some(checked) = graph.protocol(&binding.protocol) else {
         return Vec::new();
     };
-    let Some(facts) = crate::source_facts::protocol_facts(graph, checked) else {
+    let Some(facts) = graph.protocol_facts_of(checked) else {
         return Vec::new();
     };
     let non_atomic =

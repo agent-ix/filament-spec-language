@@ -151,7 +151,7 @@ impl<'s, 'a> SubjectContext<'s, 'a> {
             .ok_or_else(missing)?
             .graph();
         let facts =
-            crate::source_facts::refinement_facts(package, refinement).ok_or_else(missing)?;
+            package.refinement_facts_of(refinement).ok_or_else(missing)?;
         let record = facts
             .requirement_occurrence()
             .and_then(|occurrence| package.requirements().get(occurrence))

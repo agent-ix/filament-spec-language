@@ -215,8 +215,11 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         (claim, subject.timed.as_ref(), timed.as_ref())
     {
         if reading.digital {
-            let span = crate::source_facts::state_graph_claim_span(package.graph(), claim)
-                .ok_or_else(|| fault("state-graph-claim-facts"))?;
+            let span = package
+                .graph()
+                .state_graph_claim_facts_of(claim)
+                .ok_or_else(|| fault("state-graph-claim-facts"))?
+                .span();
             admit_digital_state_graph(timed, claim, span)?;
         }
     }

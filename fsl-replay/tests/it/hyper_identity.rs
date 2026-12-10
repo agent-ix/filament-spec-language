@@ -339,7 +339,12 @@ fn a_parameter_with_an_unknown_alias_is_a_fault() {
         encoding: SmtEncodingLimits::default(),
     });
     assert!(
-        matches!(result, Err(SmtEncodingRefusal::Fault(_))),
+        matches!(
+            &result,
+            Err(SmtEncodingRefusal::Fault(fault))
+                if fault.stage() == "smt-encoding"
+                    && fault.invariant() == "a parameter names an alias of the clause"
+        ),
         "{result:?}"
     );
 }

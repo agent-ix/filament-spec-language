@@ -247,7 +247,10 @@ pub fn check_model_relation(
     request: ModelRelationCheckRequest<'_>,
     cancel: &Cancel,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
-    let facts = crate::source_facts::relation_facts(request.package.graph(), request.relation)
+    let facts = request
+        .package
+        .graph()
+        .step_relation_facts_of(request.relation)
         .ok_or_else(|| {
             ModelRelationRefusal::Fault(InternalFault::new(
                 "S6a",
