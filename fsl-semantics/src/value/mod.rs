@@ -126,6 +126,7 @@ pub mod enumeration;
 pub mod environment_stage;
 pub mod identity;
 pub mod layer;
+pub(crate) mod limits;
 pub(crate) mod member;
 pub mod model_query;
 pub mod node_path;

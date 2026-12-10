@@ -34,7 +34,7 @@ use crate::check::node_key::{
     NodeRef, NodeTag, Owner,
 };
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
-use crate::check::VariantTypeDeclaration;
+use crate::model::variant_declaration::VariantTypeDeclaration;
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, PopulationRecord, ValueTypeRef,
 };

@@ -79,6 +79,7 @@ use super::source_facts::{BodyBuilder, NodeDraft};
 use crate::model::state::{CompositeBounds, MemberBound};
 use crate::value::definition::{admit_ieee_profile, AdmittedIeeeProfile, DefinitionRole};
 use crate::value::enumeration::{mint_variant_id, AdmittedEnumDeclaration};
+pub use crate::model::variant_declaration::{VariantCaseDeclaration, VariantTypeDeclaration};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchOperation;
 use filament_checked::model::dispatch::DispatchTable;
@@ -96,7 +97,7 @@ use filament_exact::Rational;
 use filament_exact::{ArithmeticOperator, OrderingOperator};
 use filament_exact::{CardinalityBound, CollectionKind, CollectionType, Integer};
 use filament_exact::{Decimal, DecimalType};
-use filament_exact::{NodeKey, VariantId};
+use filament_exact::NodeKey;
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -104,7 +105,7 @@ use filament_semantic_value::declaration::{
     admits_equality_conversion, CompositeShape, EqualityOperand, EqualityOperator,
     FieldDeclaration, StorageRequest, StorageUnit, TypeEnvironment,
 };
-use filament_semantic_value::enumeration::{EnumDeclaration, EnumMemberIndex, EnumValue};
+use filament_semantic_value::enumeration::{EnumMemberIndex, EnumValue};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -175,196 +176,6 @@ impl ResolvedSignatures {
             .range(function_count..)
             .next()
             .map(|(index, _)| *index)
-    }
-}
-
-/// The runtime members of a model variant type whose checked node is
-/// `declaration`, for `cases` in ascending UTF-8 byte order of their names
-/// (FSpec FR-144's key order for an unordered enumeration). Each member is
-/// keyed by [`mint_variant_id`] over the declaration and its case, and a case
-/// name is any non-empty string, kept exactly. `None` when `cases` is empty,
-/// repeats a name or has an empty name, which the model's intake refuses
-/// before a variant type is declared.
-fn variant_type_members(declaration: NodeKey, cases: &[String]) -> Option<Vec<EnumValue>> {
-    let runtime = EnumDeclaration::model_owned(declaration.clone(), cases.to_vec()).ok()?;
-    cases
-        .iter()
-        .map(|case| {
-            let member = declared_member_key(&declaration, case).ok()?;
-            runtime.member(case, member).ok()
-        })
-        .collect()
-}
-
-/// The member's key (FR-322, a derived node): `["value", "enum_value",
-/// <declaration node>, <case>]` under the declaration's package, which is
-/// `EnumMemberPreimage::key`.
-fn declared_member_key(
-    declaration: &NodeKey,
-    case: &str,
-) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    crate::value::enumeration::enum_value_key(declaration, case)
-}
-
-/// A model variant type in the type environment (FR-056 "Variant types",
-/// FR-081, FR-360 item 11): the effective type the normalized view gives a
-/// `filament.meaning.model.variant-type/v1` declaration, named `M::<artifact
-/// id>`, with its cases. One declaration holds both keys of the type and of
-/// each case: the FR-081 effective identity and the checked node key, so
-/// neither is derived from the other and neither depends on the alias a unit
-/// gives the model.
-#[derive(Clone, Eq, PartialEq)]
-pub struct VariantTypeDeclaration {
-    key: EffectiveId,
-    name: String,
-    declaration: DeclarationKey,
-    node: NodeKey,
-    cases: Vec<VariantCaseDeclaration>,
-    members: Vec<EnumValue>,
-}
-
-impl DebugWith for VariantTypeDeclaration {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        let Self {
-            key,
-            name,
-            declaration,
-            node,
-            cases,
-            members,
-        } = self;
-        f.debug_struct("VariantTypeDeclaration")
-            .field("key", &key)
-            .field("name", &name)
-            .field("declaration", &declaration)
-            .field("node", &NodeKeyDebug(node, table))
-            .field("cases", &cases)
-            .field("members", &members)
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for VariantTypeDeclaration {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        standalone(f, self)
-    }
-}
-
-impl VariantTypeDeclaration {
-    /// The variant type `name` with effective identity `key`, declared by
-    /// the model record `declaration` and checked node key `node`; `cases`
-    /// are kept in ascending UTF-8 byte order of their names. Each case's
-    /// checked key is the FR-141 member identity over `node` and the case
-    /// name. `None` when `cases` is not a valid case set of a model-owned
-    /// enumeration (see [`variant_type_members`]).
-    pub(crate) fn new(
-        key: EffectiveId,
-        name: String,
-        declaration: DeclarationKey,
-        node: NodeKey,
-        mut cases: Vec<(EffectiveId, String)>,
-    ) -> Option<Self> {
-        cases.sort_by(|left, right| left.1.cmp(&right.1));
-        let names: Vec<String> = cases.iter().map(|(_, case)| case.clone()).collect();
-        let members = variant_type_members(node.clone(), &names)?;
-        let cases = cases
-            .into_iter()
-            .map(|(key, case)| {
-                let variant = mint_variant_id(node.clone(), &case).ok()?;
-                Some(VariantCaseDeclaration {
-                    key,
-                    name: case,
-                    variant,
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some(Self {
-            key,
-            name,
-            declaration,
-            node,
-            cases,
-            members,
-        })
-    }
-
-    /// The variant type's effective identity.
-    pub fn key(&self) -> EffectiveId {
-        self.key.clone()
-    }
-
-    /// The qualified name `M::<artifact id>`.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The model record that declares the variant type.
-    pub(crate) fn declaration(&self) -> &DeclarationKey {
-        &self.declaration
-    }
-
-    /// The variant type's checked node key (FSpec FR-322 "Model-owned
-    /// members" step 2), a function of the selected document's identity and
-    /// the type node alone.
-    pub fn node(&self) -> NodeKey {
-        self.node.clone()
-    }
-
-    /// Borrow the same validated checked node key as [`Self::node`].
-    pub fn node_ref(&self) -> &NodeKey {
-        &self.node
-    }
-
-    /// The cases, ascending by the UTF-8 bytes of their names.
-    pub fn cases(&self) -> &[VariantCaseDeclaration] {
-        &self.cases
-    }
-
-    /// The kernel enum shape of the type: its cases' checked keys in
-    /// ascending UTF-8 byte order of the case names, which is FSpec FR-144's
-    /// key order for an unordered enumeration.
-    pub fn shape(&self) -> EnumShape {
-        EnumShape::new(
-            false,
-            self.cases.iter().map(VariantCaseDeclaration::variant),
-        )
-    }
-
-    /// The runtime members, in the order of [`Self::cases`].
-    pub(crate) fn members(&self) -> &[EnumValue] {
-        &self.members
-    }
-}
-
-/// One case of a [`VariantTypeDeclaration`]: an effective member of the
-/// variant type, keyed by its own effective identity and by its checked key.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VariantCaseDeclaration {
-    key: EffectiveId,
-    name: String,
-    variant: VariantId,
-}
-
-impl VariantCaseDeclaration {
-    /// The case's effective identity.
-    pub fn key(&self) -> EffectiveId {
-        self.key.clone()
-    }
-
-    /// The case name, compared as exact UTF-8 bytes.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The case's checked key: the FR-141 member identity over the variant
-    /// type's checked node and the case name.
-    pub fn variant(&self) -> VariantId {
-        self.variant.clone()
-    }
-
-    /// Borrow the same validated checked member key as [`Self::variant`].
-    pub fn variant_ref(&self) -> &VariantId {
-        &self.variant
     }
 }
 

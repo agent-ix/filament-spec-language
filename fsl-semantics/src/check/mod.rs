@@ -132,7 +132,7 @@ mod facts;
 mod family;
 // The scalar limits of a caller that bounds nothing itself, for the model
 // layer's kernel admissions (a Text snapshot value's retention).
-pub(crate) use family::SCALAR_LIMITS_UNLIMITED as UNBOUNDED_SCALAR_LIMITS;
+pub(crate) use crate::value::limits::SCALAR_LIMITS_UNLIMITED as UNBOUNDED_SCALAR_LIMITS;
 mod field_refinement;
 mod identity;
 mod model_conformance;
@@ -162,7 +162,6 @@ pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
 pub use temporal_source::{SourcePreparedCheckRefusal, SourceUseIdentity};
 mod layer;
 pub(crate) mod lowering;
-pub(crate) use assemble::variant_type_declarations;
 pub use lowering::type_invariant_site;
 pub use lowering::{protocol_site, write_protocol_site, ProtocolSite, RelatedSide};
 mod diagnostic_join;

@@ -95,6 +95,7 @@ use crate::model::domain_package::{
     MapTypeRecord, Multiplicity, NativeValueType, OperationMemberRecord, OptionTypeRecord,
     RelationshipEnd, ScalarValueDomain, SequenceTypeRecord, ValueTypeRef,
 };
+use crate::model::variant_declaration::{variant_type_declarations, VariantTypeFault};
 use crate::model::intake::{
     member_identity_name, type_identity_segment, SelectedModel, SelectedModels, SelectedModelsParts,
 };
@@ -1392,87 +1393,6 @@ impl TypeNames for UnitNames<'_> {
     fn unit_packages(&self, name: &str) -> Vec<String> {
         self.spellings.declaring_packages(self.unit, name)
     }
-}
-
-/// Why a variant type of a selected model could not be declared.
-pub(crate) enum VariantTypeFault {
-    /// A key the admitted view does not resolve: a broken invariant of I1,
-    /// carrying the node.
-    Broken(String),
-    /// The type's checked node key has no preimage.
-    Handle(InvalidNodeKey),
-}
-
-/// Each payload-free variant type of `view`'s package, declared by its
-/// effective identity and checked node key together, with the effective
-/// identity of every case (FR-056 "Effective identity of a variant type",
-/// FR-360 item 11), each with the declaration key it was read from. Payload
-/// variants are instead assembled as union composites. The one builder of
-/// the type environment and replay admission, so both agree on every key and
-/// rank. `alias` names the type `alias::<artifact id>`.
-pub(crate) fn variant_type_declarations(
-    view: &crate::model::normalize::EffectiveView,
-    alias: &str,
-) -> Result<Vec<(DeclarationKey, VariantTypeDeclaration)>, VariantTypeFault> {
-    let package = view.domain_package();
-    let identities = view.type_identities();
-    let by_key: BTreeMap<&DeclarationKey, &DomainPackageRecord> = package
-        .records
-        .iter()
-        .map(|record| (record.key(), record))
-        .collect();
-    let mut declared = Vec::new();
-    for record in &package.records {
-        let DomainPackageRecord::Enum(variant_type) = record else {
-            continue;
-        };
-        if package.records.iter().any(|record| {
-            matches!(record, DomainPackageRecord::Variant(case)
-                if case.owner == variant_type.key && case.payload_type.is_some())
-        }) {
-            // A payload-bearing model variant is a union composite, not an
-            // enum. Its type is added to `composites` below.
-            continue;
-        }
-        let broken = |node: &str| VariantTypeFault::Broken(node.to_owned());
-        let identity = identities
-            .get(&variant_type.key)
-            .ok_or_else(|| broken(&variant_type.key.node))?;
-        let node = model_declaration_key(
-            &variant_type.key.package,
-            "model",
-            "variant_type",
-            &variant_type.key.node,
-        )
-        .map_err(VariantTypeFault::Handle)?;
-        let mut cases = Vec::with_capacity(variant_type.members.len());
-        for entry in view
-            .declarations()
-            .members_of(identity)
-            .filter(|entry| entry.visible())
-        {
-            match by_key.get(entry.original()).copied() {
-                Some(DomainPackageRecord::Variant(case)) => {
-                    cases.push((entry.effective_id(), case.case.clone()))
-                }
-                Some(_) | None => return Err(broken(&entry.original().node)),
-            }
-        }
-        if cases.len() != variant_type.members.len() {
-            return Err(broken(&variant_type.key.node));
-        }
-        let Some(type_declaration) = VariantTypeDeclaration::new(
-            identity.clone(),
-            super::source_model::qualified(alias, &variant_type.name),
-            variant_type.key.clone(),
-            node,
-            cases,
-        ) else {
-            return Err(broken(&variant_type.key.node));
-        };
-        declared.push((variant_type.key.clone(), type_declaration));
-    }
-    Ok(declared)
 }
 
 /// What a selected model declares in the type environment: its object types,

@@ -1280,7 +1280,9 @@ pub(super) struct References<'a> {
     record_keys: Option<BTreeMap<String, filament_exact::NodeKey>>,
     /// Each selected variant type by its IR node identity, built on first
     /// use from the same declarations the type environment holds.
-    variant_keys: Option<BTreeMap<String, crate::check::VariantTypeDeclaration>>,
+    variant_keys: Option<
+        BTreeMap<String, crate::model::variant_declaration::VariantTypeDeclaration>,
+    >,
 }
 
 impl<'a> References<'a> {
@@ -1377,13 +1379,20 @@ impl<'a> References<'a> {
     /// (another meaning or no declaration at all). It is the declaration the
     /// type environment holds, so a value admitted here equals the same case
     /// a unit's literal builds (FR-360 item 11).
-    fn variant_type(&mut self, identity: &str) -> Option<&crate::check::VariantTypeDeclaration> {
+    fn variant_type(
+        &mut self,
+        identity: &str,
+    ) -> Option<&crate::model::variant_declaration::VariantTypeDeclaration> {
         let views = self.views;
         self.variant_keys
             .get_or_insert_with(|| {
                 let mut found = BTreeMap::new();
                 for view in views {
-                    let Ok(declared) = crate::check::variant_type_declarations(&view.view, "")
+                    let Ok(declared) =
+                        crate::model::variant_declaration::variant_type_declarations(
+                            &view.view,
+                            "",
+                        )
                     else {
                         continue;
                     };
@@ -2282,7 +2291,7 @@ fn admit_text(
             )
             .with("actual", measured.to_string()));
     }
-    let mut meter = filament_exact::Meter::new(crate::check::UNBOUNDED_SCALAR_LIMITS);
+    let mut meter = filament_exact::Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
     filament_exact::admit_text(
         &filament_exact::TextPayload::from_utf8(payload.as_bytes())
             .map_err(|_| admission_record(Code::InvalidRuntimeInput, "invalid-value"))?,
@@ -3395,7 +3404,7 @@ fn form_collection_value(
             Ok(filament_exact::from_admitted(collection.clone(), elements))
         }
         CollectionKind::Set | CollectionKind::Bag => {
-            let mut meter = filament_exact::Meter::new(crate::check::UNBOUNDED_SCALAR_LIMITS);
+            let mut meter = filament_exact::Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
             filament_exact::form_grouped(collection, elements, &mut meter)
                 .completed()
                 .ok_or_else(|| refuse("invalid-value"))
@@ -3429,7 +3438,7 @@ fn duplicate_member_indices(elements: &[Value]) -> Result<Option<(usize, usize)>
         return Ok(None);
     }
 
-    let mut meter = filament_exact::Meter::new(crate::check::UNBOUNDED_SCALAR_LIMITS);
+    let mut meter = filament_exact::Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
     for later in 0..elements.len() {
         for earlier in 0..later {
             match filament_exact::member_equal(&elements[later], &elements[earlier], &mut meter) {

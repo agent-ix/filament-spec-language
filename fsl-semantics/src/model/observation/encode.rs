@@ -53,7 +53,10 @@ impl ValueEncoder {
                     }
                 }
             }
-            let declared = crate::check::variant_type_declarations(&view.view, "")
+            let declared = crate::model::variant_declaration::variant_type_declarations(
+                &view.view,
+                "",
+            )
                 .map_err(|_| fault("variant-type-declaration"))?;
             for (key, declaration) in declared {
                 for case in declaration.cases() {

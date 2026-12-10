@@ -46,6 +46,7 @@ mod state_machine;
 pub mod systems;
 mod tuple_value_type;
 pub mod type_invariant;
+pub(crate) mod variant_declaration;
 mod variant_type;
 pub mod view_declarations;
 mod view_rows;
