@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The semantic adapter for native refinement transfer (ADR-043).
 
+use filament_checked::model::refinement::{
+    CheckedRefinement, CheckedStepClass as StepClass, CheckedStepTarget as StepTarget,
+};
+use filament_checked::model::temporal::{
+    CheckedTemporalClauseNode, TemporalProfile, TimeSourceKind,
+};
 use filament_exact::Cancel;
 use filament_exact::ValueType;
 use filament_semantic_value::fairness::FairnessConstraint;
@@ -12,9 +18,7 @@ use fsl_replay::planner::{
 use fsl_replay::planner::{strength_implies, PlannerValue, StepArm, StepForStep, StepRow};
 use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{Certification, CertificationPolicy, ItemLabel};
-use fsl_semantics::check::{
-    AbstractSide, CheckedRefinement, StepClass, StepTarget, TemporalClauseNode, TemporalProfile,
-};
+use fsl_semantics::check::AbstractSide;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
@@ -32,8 +36,10 @@ use fsl_semantics::model::observation::{
 pub(crate) struct SelectedTransfer<'g> {
     /// The selected checked refinement.
     pub(crate) refinement: &'g CheckedRefinement,
+    /// FSL-owned source facts for the selected refinement.
+    pub(crate) source: fsl_semantics::check::SourceRefinement<'g>,
     /// Selected temporal clauses, in request order.
-    pub(crate) clauses: Vec<&'g TemporalClauseNode>,
+    pub(crate) clauses: Vec<&'g CheckedTemporalClauseNode>,
 }
 
 /// A refused checked refinement-transfer selection.
@@ -126,6 +132,14 @@ pub(crate) fn select_transfer<'g>(
                 format!("no declaration named {refinement_name}"),
             )
         })?;
+    let facts = graph.refinement_facts_of(refinement).ok_or_else(|| {
+        selection_refusal(
+            "/refinement_transfer/refinement",
+            "missing-facts",
+            Code::InvalidRuntimeInput,
+            "refinement source facts are unavailable",
+        )
+    })?;
     let named = clause_names
         .iter()
         .enumerate()
@@ -147,7 +161,7 @@ pub(crate) fn select_transfer<'g>(
             }
         })
         .collect::<Result<Vec<_>, TransferSelectionRefusal>>()?;
-    let declared_abstract = match refinement.abstract_side() {
+    let declared_abstract = match facts.abstract_side() {
         AbstractSide::Model => refinement.abstract_model().to_owned(),
         AbstractSide::Protocol { clause, .. } => {
             format!("{}::{clause}", refinement.abstract_model())
@@ -198,7 +212,7 @@ pub(crate) fn select_transfer<'g>(
         }
         clauses.push(node);
     }
-    let abstract_package = &refinement.abstract_model_selection().identity;
+    let abstract_package = facts.abstract_model_selection().identity.as_str();
     for (index, node) in clauses.iter().enumerate() {
         let over_abstract = matches!(
             &node.clause().over().1,
@@ -218,6 +232,7 @@ pub(crate) fn select_transfer<'g>(
     }
     Ok(SelectedTransfer {
         refinement,
+        source: fsl_semantics::check::SourceRefinement::new(refinement, facts),
         clauses,
     })
 }
@@ -838,7 +853,8 @@ pub fn execute_transfer(
         documents,
         abstract_subject,
         concrete_subject,
-        refinement,
+        &selected.source.facts().abstract_model_selection().identity,
+        &selected.source.facts().concrete_model_selection().identity,
         limits,
     )?;
 
@@ -877,7 +893,7 @@ pub fn execute_transfer(
             "item_kind": "refinement",
             "subject": transfer_subject_wire(concrete_subject),
             "abstract_subject": {
-                "identity": refinement.abstract_model_selection().identity,
+                "identity": selected.source.facts().abstract_model_selection().identity,
                 "initial_states": abstract_subject.initial_states.iter().map(transfer_selection_wire).collect::<Vec<_>>(),
             },
         },
@@ -991,19 +1007,22 @@ pub fn execute_transfer(
     };
     let mut analyzed = analyzed.iter();
 
-    let dense = graph.time_sources().iter().any(|time| {
-        time.model == concrete_model
-            && matches!(time.source, fsl_semantics::check::TimeSourceKind::Dense)
-    });
-    let step_for_step = step_for_step_fact(refinement, dense);
+    let dense = graph
+        .time_sources()
+        .iter()
+        .any(|time| time.model == concrete_model && matches!(time.source, TimeSourceKind::Dense));
+    let step_for_step = step_for_step_fact(selected.source, dense);
     let concrete_subject_wire = json!({
         "model": concrete_model,
         "initial": concrete_initial,
     });
-    let refinement_node = refinement
+    let refinement_node = selected
+        .source
+        .facts()
         .v2_emission()
         .map_err(|_| TransferExecutionFailure::Fault)?
-        .identity;
+        .identity
+        .clone();
     let budget = fsl_replay::planner::Budget {
         max_work: max_work.unwrap_or(fsl_replay::planner::DEFAULT_MAX_WORK),
     };
@@ -1025,11 +1044,22 @@ pub fn execute_transfer(
                 )
             }
         };
+        let temporal_facts = graph
+            .temporal_clause_facts_of(node)
+            .ok_or(TransferExecutionFailure::Fault)?;
+        let fragment_operator = fsl_semantics::check::position_counting_operator(temporal_facts);
+        let unimplied = node
+            .clause()
+            .fairness()
+            .iter()
+            .find(|needed| !fairness_implies(selected.source, needed))
+            .cloned();
         let result = settle_clause(
             package_name,
             &refinement_node,
-            refinement,
             node,
+            fragment_operator,
+            unimplied,
             concrete_subject_wire.clone(),
             refinement_premise.identity.clone(),
             premise.identity,
@@ -1095,20 +1125,13 @@ fn admit_transfer_snapshots(
     documents: &DocumentProvision,
     abstract_subject: &SubjectSelection,
     concrete_subject: &SubjectSelection,
-    refinement: &CheckedRefinement,
+    abstract_model_identity: &str,
+    concrete_model_identity: &str,
     limits: AnalyzeLimits,
 ) -> Result<(), TransferExecutionFailure> {
     for (side, subject, model) in [
-        (
-            "abstract",
-            abstract_subject,
-            &refinement.abstract_model_selection().identity,
-        ),
-        (
-            "concrete",
-            concrete_subject,
-            &refinement.concrete_model_selection().identity,
-        ),
+        ("abstract", abstract_subject, abstract_model_identity),
+        ("concrete", concrete_subject, concrete_model_identity),
     ] {
         let binding = subject
             .binding_with_source_packages(packages, documents, package.graph().source_packages())
@@ -1208,8 +1231,9 @@ pub(crate) fn analyze_transfer_items(
 pub(crate) fn settle_clause(
     package: &str,
     refinement_node: &filament_exact::NodeKey,
-    refinement: &CheckedRefinement,
-    clause: &TemporalClauseNode,
+    clause: &CheckedTemporalClauseNode,
+    fragment_operator: Option<String>,
+    unimplied: Option<FairnessConstraint>,
     subject: Value,
     refinement_identity: Value,
     claim_identity: Value,
@@ -1220,21 +1244,15 @@ pub(crate) fn settle_clause(
     budget: fsl_replay::planner::Budget,
     certification: CertificationPolicy,
 ) -> Result<fsl_replay::planner::SettledTransfer, fsl_replay::planner::KeyWireError> {
-    let unimplied = clause
-        .clause()
-        .fairness()
-        .iter()
-        .find(|needed| !fairness_implies(refinement, needed))
-        .cloned();
     let facts = TransferFacts {
         package: package.to_owned(),
         refinement: refinement_node.clone(),
-        clause: clause.identity(),
+        clause: clause.identity().clone(),
         subject,
         refinement_identity,
         abstract_claim_identity: claim_identity,
         step_for_step,
-        fragment_operator: clause.clause().position_counting_operator(),
+        fragment_operator,
         fairness_implied: unimplied.is_none(),
         unimplied_constraint: unimplied,
         liveness: matches!(
@@ -1390,21 +1408,34 @@ pub(crate) fn admit_supplied_premise(
 /// FSpec FR-1030-AC-2: explain the first checked-refinement row that prevents
 /// step-for-step correspondence, after accounting for dense time.
 #[implements("FR-1030-AC-2")]
-pub(crate) fn step_for_step_fact(refinement: &CheckedRefinement, dense: bool) -> StepForStep {
-    step_for_step_value(refinement.is_step_for_step(dense), dense, || {
-        let row = refinement.steps().iter().find(|row| {
-            !matches!(&row.class, StepClass::Operation(_))
-                || !matches!(&row.target, StepTarget::Abstract { .. })
-        })?;
-        let operation = row.concrete_operation().map(|(ty, name)| {
-            let node = ty.original().node();
-            format!(
-                "{}::{}::{name}",
-                refinement.concrete_model(),
-                node.rsplit('/').next().unwrap_or(node)
-            )
+pub(crate) fn step_for_step_fact(
+    source: fsl_semantics::check::SourceRefinement<'_>,
+    dense: bool,
+) -> StepForStep {
+    let refinement = source.refinement();
+    let facts = source.facts();
+    let holds = !dense
+        && refinement.steps().iter().all(|row| {
+            matches!(row.class(), StepClass::Operation(_))
+                && matches!(row.target(), StepTarget::Abstract { .. })
         });
-        let arm = match &row.target {
+    step_for_step_value(holds, dense, || {
+        let (index, row) = refinement.steps().iter().enumerate().find(|(_, row)| {
+            !matches!(row.class(), StepClass::Operation(_))
+                || !matches!(row.target(), StepTarget::Abstract { .. })
+        })?;
+        let operation = facts
+            .step(index)
+            .and_then(|step| step.concrete_operation())
+            .map(|(ty, name)| {
+                let node = ty.original().node();
+                format!(
+                    "{}::{}::{name}",
+                    refinement.concrete_model(),
+                    node.rsplit('/').next().unwrap_or(node)
+                )
+            });
+        let arm = match row.target() {
             StepTarget::Stutter => StepArm::Stutter,
             StepTarget::Any => StepArm::Any,
             StepTarget::Node { .. } => StepArm::Node,
@@ -1433,16 +1464,19 @@ fn step_for_step_value(
 
 /// Whether the refinement's abstract operation fairness implies `needed`.
 pub(crate) fn fairness_implies(
-    refinement: &CheckedRefinement,
+    source: fsl_semantics::check::SourceRefinement<'_>,
     needed: &FairnessConstraint,
 ) -> bool {
-    refinement.abstract_operation_fairness().any(|supplied| {
-        supplied.operation() == needed.operation()
-            && strength_implies(
-                (supplied.kind(), supplied.granularity()),
-                (needed.kind(), needed.granularity()),
-            )
-    })
+    source
+        .facts()
+        .abstract_operation_fairness()
+        .any(|supplied| {
+            supplied.operation() == needed.operation()
+                && strength_implies(
+                    (supplied.kind(), supplied.granularity()),
+                    (needed.kind(), needed.granularity()),
+                )
+        })
 }
 
 /// FR-1030-AC-1: a transfer succeeds only when every clause is proved.

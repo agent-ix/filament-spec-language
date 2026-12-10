@@ -2,12 +2,13 @@
 //! FSpec FR-805 and FR-800 to FR-804: adapt admitted command inputs to the
 //! native plan search and return its typed result.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::{IeeeWidth, Integer, Rational, ScalarLimits, ValueType};
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedSynthesis, TemporalClauseNode};
+use fsl_semantics::check::CheckedSynthesis;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
@@ -196,16 +197,16 @@ pub fn admit_plan_model<'a>(
         .graph()
         .population_bounds()
         .iter()
-        .filter(|bound| bound.model == model_alias)
+        .filter(|bound| bound.model() == model_alias)
     {
         let shape = synthesis
             .plan()
             .ok_or(PlanModelError::InvalidCheckedPlan("plan shape missing"))?
             .shape();
         let population = shape
-            .populations
+            .populations()
             .iter()
-            .find(|population| population.field == bound.population.as_str())
+            .find(|population| population.field() == bound.population().as_str())
             .ok_or(PlanModelError::InvalidCheckedPlan(
                 "the checked population bound has no admitted plan population",
             ))?;
@@ -216,13 +217,13 @@ pub fn admit_plan_model<'a>(
             let count = state
                 .state()
                 .populations
-                .get(&population.key)
+                .get(population.key())
                 .map_or(0, |objects| objects.len());
-            if u64::try_from(count).unwrap_or(u64::MAX) > bound.maximum {
+            if u64::try_from(count).unwrap_or(u64::MAX) > bound.maximum() {
                 return Err(PlanModelError::PopulationOutOfBound {
-                    population: population.field.clone(),
+                    population: population.field().to_owned(),
                     count,
-                    maximum: bound.maximum,
+                    maximum: bound.maximum(),
                 });
             }
         }
@@ -237,8 +238,10 @@ pub fn select_plan_policies<'a>(
     synthesis: &CheckedSynthesis,
     lengths: PlanLengths,
     names: &[String],
-) -> Result<Vec<&'a TemporalClauseNode>, (usize, String, fsl_foundation::Code, &'static str, String)>
-{
+) -> Result<
+    Vec<&'a CheckedTemporalClauseNode>,
+    (usize, String, fsl_foundation::Code, &'static str, String),
+> {
     let mut policies = Vec::with_capacity(names.len());
     for (position, name) in names.iter().enumerate() {
         let refuse = |code, cause, reason| (position, name.clone(), code, cause, reason);
@@ -287,7 +290,7 @@ pub fn select_plan_policies<'a>(
 #[implements("FR-1012-AC-12")]
 pub fn check_plan_policy_populations(
     system: &ModelSystem<'_>,
-    policies: &[&TemporalClauseNode],
+    policies: &[&CheckedTemporalClauseNode],
 ) -> Result<(), String> {
     for policy in policies {
         if let Some(population) = system.unlisted_population_overlapping(&policy.clause().over().1)
@@ -365,12 +368,12 @@ pub fn objective(
             quantity_value_form(package, package_name, quantity.unit())?
         }
         None if checked
-            .plan()
-            .is_some_and(|plan| plan.shape().time_source.is_some()) =>
+            .plan_facts()
+            .is_some_and(|facts| facts.time_source().is_some()) =>
         {
             let source = checked
-                .plan()
-                .and_then(|plan| plan.shape().time_source.as_ref())
+                .plan_facts()
+                .and_then(|facts| facts.time_source())
                 .ok_or(PlanObjectiveError::MissingTimeSource)?;
             ValueForm::Quantity {
                 unit: source.unit.clone(),
@@ -423,7 +426,7 @@ pub struct PlanAdapterInput<'a> {
     /// The admitted initial model and snapshots.
     system: &'a ModelSystem<'a>,
     /// Temporal policies selected by the request.
-    policies: Vec<&'a TemporalClauseNode>,
+    policies: Vec<&'a CheckedTemporalClauseNode>,
     /// The plan length range.
     lengths: PlanLengths,
     /// Evaluation meter limits for source expressions.
@@ -442,7 +445,7 @@ impl<'a> PlanAdapterInput<'a> {
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
         system: &'a ModelSystem<'a>,
-        policies: Vec<&'a TemporalClauseNode>,
+        policies: Vec<&'a CheckedTemporalClauseNode>,
         lengths: PlanLengths,
         scalar_limits: ScalarLimits,
         search_limits: PlanSearchLimits,
