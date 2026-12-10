@@ -125,6 +125,11 @@ fn nested_option_record_tuple_walk_emits_one_row_per_application_visit() {
     let excluded_value_forms = producer_vector["excluded_value_forms"]
         .as_array()
         .expect("excluded producer value forms are listed");
+    let option_values = nodes
+        .iter()
+        .filter(|node| node["semantic_form"] == "option_value")
+        .count();
+    assert_eq!(option_values, 3, "outer and field options are emitted");
     let excluded_ids: Vec<_> = nodes
         .iter()
         .filter(|node| excluded_value_forms.contains(&node["semantic_form"]))
