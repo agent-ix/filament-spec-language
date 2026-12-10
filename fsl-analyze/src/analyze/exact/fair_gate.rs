@@ -56,7 +56,7 @@ pub(super) fn admit(
         Err(BuildError::OutsideStage) => return Err(premise()),
         Err(error) => return Err(Box::new(build_error(error, subject))),
     };
-    if source.initial.len() != 1 || !source.full_resets {
+    if single_initial(&source.initial).is_none() || !source.full_resets {
         return Err(premise());
     }
     let bindings =

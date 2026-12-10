@@ -1993,7 +1993,7 @@ pub(super) fn on_each_window_document(
     let ProbBuild::Built(product) = built else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    let [(_, _, initial)] = product.initial.as_slice() else {
+    let Some((_, _, initial)) = single_initial(&product.initial) else {
         return Err(ProbabilityDocumentError::Malformed);
     };
     let window_initial = product.states[initial.index()]
@@ -7513,6 +7513,15 @@ fn replay_model_state_matches(key: &crate::exact_probabilistic::ProbKey, actual:
 #[implements("FR-1043-AC-2")]
 fn untimed_model_state_matches(key: &crate::exact_probabilistic::ProbKey, actual: &[u8]) -> bool {
     key.model == actual
+}
+
+/// The initial state when there is exactly one, for a producer route that
+/// does not support several; each caller reports its own refusal.
+fn single_initial<T>(initials: &[T]) -> Option<&T> {
+    match initials {
+        [only] => Some(only),
+        _ => None,
+    }
 }
 
 /// The checker's own subject over the package `simulation` is over
