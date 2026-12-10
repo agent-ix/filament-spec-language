@@ -28,6 +28,37 @@ pub(in crate::check) struct Functions {
     pub(in crate::check) claims: Vec<claims::ValueClaim>,
 }
 
+/// The [`Functions`] the graph publishes, without the value claims the Records
+/// stage consumes or what only the earlier stages read.
+pub(in crate::check) struct PublishedFunctions {
+    pub(in crate::check) drafts: Vec<(
+        Signature,
+        family::CheckedDeclarationBody,
+        fsl_forms::DeclarationKind,
+    )>,
+    pub(in crate::check) function_check_modes: BTreeMap<usize, CheckMode>,
+    pub(in crate::check) type_nodes: Vec<(NodeKey, CheckedTypeNode)>,
+}
+
+impl Functions {
+    pub(in crate::check) fn split_claims(self) -> (Vec<claims::ValueClaim>, PublishedFunctions) {
+        let Functions {
+            drafts,
+            function_kinds: _,
+            function_check_modes,
+            hybrid_bodies: _,
+            type_nodes,
+            claims,
+        } = self;
+        let published = PublishedFunctions {
+            drafts,
+            function_check_modes,
+            type_nodes,
+        };
+        (claims, published)
+    }
+}
+
 /// Type every function of `inputs` against `environment`, sealing the unions
 /// of its scope first, and open the [`Budget`] on the admission meter.
 ///
