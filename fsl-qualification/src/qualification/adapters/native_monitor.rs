@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use filament_semantic_value::catalog::Category;
-use fsl_command::command::{CommandRunLimits, RequestOverrides};
+use fsl_command::command::{RunLimits, RequestOverrides};
 use fsl_foundation::SettingName;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -216,7 +216,7 @@ pub(super) fn execute(
         host.ok_or_else(|| Failure::decode("", "native monitor host was not preflighted"))?;
     let result = host.run_specialized(
         &directory.path().join(&file.path),
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &overrides,
         &cancel,
     );
@@ -366,7 +366,7 @@ mod tests {
         fn analyze(
             &self,
             _path: &std::path::Path,
-            _limits: CommandRunLimits,
+            _limits: RunLimits,
             _caller: &fsl_command::command::CommandLimits,
             _cancel: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
@@ -376,7 +376,7 @@ mod tests {
         fn run_specialized(
             &self,
             path: &std::path::Path,
-            limits: CommandRunLimits,
+            limits: RunLimits,
             overrides: &RequestOverrides<'_>,
             cancel: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {

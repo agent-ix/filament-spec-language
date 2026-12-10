@@ -9,6 +9,7 @@
 mod no_initial_plan;
 
 use crate::support::config_version_spine::{spine, Case};
+use filament_checked::model::temporal::FormulaNodeId;
 use fsl_foundation::{AccountingSetting, Setting};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -62,7 +63,7 @@ pub(crate) fn run(unit: &str, with_model: bool, member: (&str, Value)) -> (u8, V
 
 /// [`run`] over the model document `model` in place of the spine model when
 /// one is given.
-fn run_with(
+pub(crate) fn run_with(
     unit: &str,
     with_model: bool,
     member: (&str, Value),
@@ -2853,7 +2854,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     ))
     .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::CommandRunLimits::default(),
+        limits: fsl_command::command::RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
@@ -2871,7 +2872,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     let failing_path = directory.path().join("failing-lowering.json");
     std::fs::write(&failing_path, serde_json::to_vec(&failing_request).unwrap()).unwrap();
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::CommandRunLimits::default(),
+        limits: fsl_command::command::RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&failing_path, &crate::negotiation::Fr290)
     })
     .unwrap_or_else(|error| panic!("the failing clause still prepares: {error}"));
@@ -2890,9 +2891,9 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     assert!(paths.contains(&"spine-model.semantic-ir.json"), "{paths:?}");
 
     let limited = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::CommandRunLimits {
+        limits: fsl_command::command::RunLimits {
             dependent_bytes: 1,
-            ..fsl_command::command::CommandRunLimits::default()
+            ..fsl_command::command::RunLimits::default()
         },
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
@@ -2904,7 +2905,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
 
     let limits = std::collections::BTreeMap::from([(Setting::S1Nodes, 1)]);
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::CommandRunLimits::default(),
+        limits: fsl_command::command::RunLimits::default(),
         overrides: fsl_command::command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
@@ -2944,7 +2945,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
 
     let limits = std::collections::BTreeMap::from([(Setting::EmitOutputBytes, 1)]);
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::CommandRunLimits::default(),
+        limits: fsl_command::command::RunLimits::default(),
         overrides: fsl_command::command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
@@ -3574,7 +3575,7 @@ fn case_binders_print_under_their_declared_names_without_a_model_read() {
 
 /// The `Low` unit with `declarations` before its clause and `leaf` under
 /// `always`.
-fn declaring_low(declarations: &str, leaf: &str) -> String {
+pub(crate) fn declaring_low(declarations: &str, leaf: &str) -> String {
     shape_low(leaf).replacen("union Shape", &format!("{declarations}\nunion Shape"), 1)
 }
 
@@ -3622,14 +3623,14 @@ fn a_seq_source_inside_a_clause_emits_a_package_the_strict_read_admits() {
 }
 
 /// The units the model's alias `D` needs.
-const MS_UNITS: &str =
+pub(crate) const MS_UNITS: &str =
     "dimension Time;\nunit s : Time = rational(1, 1);\nunit ms : Time = rational(1, 1000) * s;\n";
 
 /// The spine model with `ConfigVersion` also holding `xs: Sequence<Digit>[0, 4]`
 /// (FR-931-AC-16's fixture, `Digit` being `Int[0, 9]`) and `ds: Sequence<D>[0, 2]`
 /// with `D` an alias of the unit `ms`, and the scalars `Quad` (`Int[0, 4]`) and
 /// `Total` (`Int[0, 36]`).
-fn model_with_xs() -> Vec<u8> {
+pub(crate) fn model_with_xs() -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("examples/config-version/model.semantic-ir.json");
     let mut model: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -4539,7 +4540,7 @@ fn package_remainder_caller_sources_admit_and_leave_tl_atoms_canonical() {
 #[test]
 #[trace("TC-3019", "FR-026-AC-8", "NFR-009-M-4")]
 fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
-    use fsl_command::command::{prepare_run, CommandRunLimits};
+    use fsl_command::command::{prepare_run, RunLimits};
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     let unit = low(EVENT_POSITION, "always[0,3] holds(c.versionNumber <= 2)");
@@ -4570,7 +4571,7 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     })
     .sum::<usize>()
         + 61 * unit.len();
-    let limits = CommandRunLimits {
+    let limits = RunLimits {
         request_bytes: bytes.len(),
         dependent_bytes,
     };
@@ -4581,14 +4582,14 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     .expect("64 selected files exactly at both byte bounds admit");
     for (limits, setting) in [
         (
-            CommandRunLimits {
+            RunLimits {
                 request_bytes: bytes.len() - 1,
                 ..limits
             },
             "request_bytes",
         ),
         (
-            CommandRunLimits {
+            RunLimits {
                 dependent_bytes: dependent_bytes - 1,
                 ..limits
             },
@@ -4612,7 +4613,7 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
         .push(selected);
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     let refusal = prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .err()
@@ -4625,7 +4626,7 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     request["request"]["sources"] = json!([]);
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .expect("the next invocation has fresh budgets");
@@ -4844,7 +4845,7 @@ fn assert_window_support(window: &fsl_replay::spine::FiniteWindowReportView, lab
             assert_eq!(support.len(), labels.len());
             for ((position, atom_index), label) in support.zip(labels) {
                 assert_eq!(position, 1);
-                let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(atom_index);
+                let atom = FormulaNodeId::from_arena_index(atom_index);
                 assert_eq!(
                     report.atom_names.get(&atom).map(String::as_str),
                     Some(*label)
@@ -5004,7 +5005,8 @@ fn package_window_adapter_controls(
         scope: replay::ProgressClosure::Closed,
         execution: replay::ProgressClosure::Closed,
     };
-    let parameters = if clause.profile().identity() == EVENT_POSITION {
+    let profile = view.profile().definition.identity.as_ref();
+    let parameters = if profile == EVENT_POSITION {
         fsl_package::ClockConfiguration::EventPosition {
             sequence_authority: "pulse-sequence".into(),
         }
@@ -5014,11 +5016,11 @@ fn package_window_adapter_controls(
         }
     };
     let binding = replay::TraceBinding {
-        profile: clause.profile().identity().to_owned(),
+        profile: profile.to_owned(),
         clock_name: "sensor".to_owned(),
         parameters,
     };
-    let trace = if clause.profile().identity() == EVENT_POSITION {
+    let trace = if profile == EVENT_POSITION {
         replay::TraceInput::Progressed {
             trace: positions.to_vec(),
             progress,

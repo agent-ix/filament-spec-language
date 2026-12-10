@@ -2,7 +2,7 @@
 //! The `language/export` subject: one listed `native-run/1` request carrying
 //! an `export` member, executed through the public explicit-export route.
 
-use fsl_command::command::{self, CommandRunLimits, ExportSelection, RequestOverrides};
+use fsl_command::command::{self, RunLimits, ExportSelection, RequestOverrides};
 use fsl_foundation::SettingName;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
@@ -50,7 +50,7 @@ pub(super) fn execute(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execut
     };
     let outcome = match command::run(&fsl_command::command::RunRequest {
         export: Some(ExportSelection::Ordinary),
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         overrides,
         ..fsl_command::command::RunRequest::new(
             &directory.path().join(&file.path),

@@ -4,7 +4,7 @@
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
-use fsl_command::command::{self, CommandRunLimits, RequestOverrides, RunCause};
+use fsl_command::command::{self, RunLimits, RequestOverrides, RunCause};
 use fsl_foundation::unique_json::Deep;
 use fsl_foundation::wire_format::WireFormat;
 use fsl_semantics::check::{CheckCause, ProtocolAnchorCause};
@@ -98,7 +98,7 @@ fn execute_inner(
         ..RequestOverrides::default()
     };
     let outcome = match command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(CommandRunLimits::default()),
+        limits: Some(RunLimits::default()),
         overrides,
         ..fsl_command::command::CompileRequest::new(&directory.path().join(&file.path))
     }) {

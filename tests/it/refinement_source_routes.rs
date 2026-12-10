@@ -212,7 +212,7 @@ fn refinement_package_matches_source_without_source(item_kind: &str) {
     request["request"]["items"][0]["temporal"]["item_kind"] = json!(item_kind);
     let source_request = directory.path().join("source.json");
     std::fs::write(&source_request, serde_json::to_vec(&request).unwrap()).unwrap();
-    let prepared = command::prepare_analyze(&source_request, command::CommandRunLimits::default())
+    let prepared = command::prepare_analyze(&source_request, command::RunLimits::default())
         .expect("the actual source request prepares")
         .into_input();
     let package_name = prepared

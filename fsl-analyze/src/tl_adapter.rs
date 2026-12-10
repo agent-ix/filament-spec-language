@@ -1355,9 +1355,7 @@ mod tests {
             .stack_size(512 * 1024)
             .spawn(|| {
                 use filament_checked::model::temporal::{FormulaNode, FormulaNodeId};
-                let mut nodes = vec![FormulaNode::Holds {
-                    span: fsl_foundation::Span { start: 0, end: 0 },
-                }];
+                let mut nodes = vec![FormulaNode::Holds];
                 nodes.extend(
                     (0..DEEP).map(|index| FormulaNode::Not(FormulaNodeId::from_arena_index(index))),
                 );

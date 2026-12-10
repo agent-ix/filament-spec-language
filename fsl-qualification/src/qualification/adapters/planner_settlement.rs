@@ -2,7 +2,7 @@
 //! Full planner requests settled by the host's original admitted operation.
 
 use fsl_analyze::analyze::document::CompositionSettlementRefusal;
-use fsl_command::command::{CommandRunLimits, RunCause};
+use fsl_command::command::{RunLimits, RunCause};
 use fsl_foundation::unique_json::Deep;
 use fsl_replay::planner::{Budget, DischargeSource, PlannerResult, ReadLimits};
 use ix_trace_rs::implements;
@@ -109,7 +109,7 @@ pub(super) fn execute(
     // The operation revalidates that index as its own effective composition.
     let result = host.settle_composition(
         &directory.path().join(&file.path),
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &caller,
         &cancel,
         0,

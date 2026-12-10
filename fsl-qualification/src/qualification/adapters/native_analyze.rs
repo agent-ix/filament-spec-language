@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Listed native analysis inputs and their complete typed outcome.
 
-use fsl_command::command::{CommandLimits, CommandRunLimits};
+use fsl_command::command::{CommandLimits, RunLimits};
 use ix_trace_rs::implements;
 
 use super::{Execution, Failure, InputFile, Inputs};
@@ -73,7 +73,7 @@ fn execute_selected(
         analysis.ok_or_else(|| Failure::decode("", "analysis host was not preflighted"))?;
     let result = analysis.analyze(
         &directory.path().join(&file.path),
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &limits,
         &cancel,
     );
@@ -161,7 +161,7 @@ mod tests {
         fn analyze(
             &self,
             path: &Path,
-            limits: CommandRunLimits,
+            limits: RunLimits,
             caller: &CommandLimits,
             cancel: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
@@ -184,7 +184,7 @@ mod tests {
         fn run_specialized(
             &self,
             _path: &Path,
-            _limits: CommandRunLimits,
+            _limits: RunLimits,
             _overrides: &fsl_command::command::RequestOverrides<'_>,
             _cancel: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {

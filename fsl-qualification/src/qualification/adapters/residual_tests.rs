@@ -6,7 +6,7 @@ use std::path::Path;
 
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::provider::ProviderOptions;
-use fsl_command::command::{self, CommandLimits, CommandRunLimits};
+use fsl_command::command::{self, CommandLimits, RunLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -62,7 +62,7 @@ impl NativeAnalysis for Host {
     fn analyze(
         &self,
         path: &Path,
-        limits: CommandRunLimits,
+        limits: RunLimits,
         caller: &CommandLimits,
         cancel: &fsl_replay::Cancel,
     ) -> Result<command::RunResult, Box<command::RunError>> {
@@ -81,7 +81,7 @@ impl NativeAnalysis for Host {
     fn settle_composition(
         &self,
         path: &Path,
-        limits: CommandRunLimits,
+        limits: RunLimits,
         caller: &CommandLimits,
         cancel: &fsl_replay::Cancel,
         index: u64,
@@ -105,7 +105,7 @@ impl NativeAnalysis for Host {
     fn run_specialized(
         &self,
         path: &Path,
-        limits: CommandRunLimits,
+        limits: RunLimits,
         overrides: &command::RequestOverrides<'_>,
         cancel: &fsl_replay::Cancel,
     ) -> Result<command::RunResult, Box<command::RunError>> {
@@ -289,7 +289,7 @@ fn protocol_refinement_source_and_real_package_match_independent_oracles() {
         let package = host
             .analyze(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &fsl_replay::Cancel::new(),
             )

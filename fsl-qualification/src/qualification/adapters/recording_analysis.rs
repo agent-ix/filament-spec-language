@@ -371,7 +371,7 @@ mod tests {
         fn analyze(
             &self,
             _: &Path,
-            _: fsl_command::command::CommandRunLimits,
+            _: fsl_command::command::RunLimits,
             _: &fsl_command::command::CommandLimits,
             _: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
@@ -380,7 +380,7 @@ mod tests {
         fn run_specialized(
             &self,
             _: &Path,
-            _: fsl_command::command::CommandRunLimits,
+            _: fsl_command::command::RunLimits,
             _: &fsl_command::command::RequestOverrides<'_>,
             _: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
