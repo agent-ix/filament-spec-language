@@ -37,18 +37,9 @@ const fn allow(item: &'static str, owner: &'static str) -> Allowance {
 }
 
 /// The checker items shipped `fsl-eval` reaches today, by the ticket that
-/// removes each: QSL-4438 moves them below the checker, QSL-4446 moves the
-/// data to `filament-checked`, and QSL-4417 gives the package-admission
-/// functions their own module.
-const ALLOWED: [Allowance; 44] = [
-    allow("check::footprint", "QSL-4438"),
-    allow(
-        "check::observation::admit_location_match_with_work",
-        "QSL-4438",
-    ),
-    allow("check::check::VariantTypeDeclaration", "QSL-4438"),
-    allow("check::clock_reference_target", "QSL-4438"),
-    allow("check::node_key::NodeTag", "QSL-4438"),
+/// removes each: QSL-4446 moves the data to `filament-checked`, and QSL-4417
+/// gives the package-admission functions their own module.
+const ALLOWED: [Allowance; 39] = [
     allow("check::SourceCheckedGraph", "QSL-4446"),
     allow("check::ExpressionRecord", "QSL-4446"),
     allow("check::ClauseStepReads", "QSL-4446"),
