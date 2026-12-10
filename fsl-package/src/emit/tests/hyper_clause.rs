@@ -1126,6 +1126,10 @@ fn a_universal_package_hyper_form_rebuilds_equal_from_emitted_facts() {
         let (source, source_facts) = &built.clauses[0];
         assert_eq!(rebuilt.name(), source.name());
         assert_eq!(rebuilt_facts.span(), source_facts.span());
+        let holds_spans: Vec<_> = (0..rebuilt.formula().nodes().len())
+            .filter_map(|index| rebuilt_facts.atom_span(index))
+            .collect();
+        assert_eq!(holds_spans, [rebuilt_facts.span()]);
         let aliases_of = |clause: &filament_checked::model::hyper::CheckedHyperClause| {
             (
                 clause
