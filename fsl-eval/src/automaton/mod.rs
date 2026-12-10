@@ -83,12 +83,12 @@ pub use error::AutomatonError;
 pub use fsl_eval_kernel::automaton::capture_vector::{
     capture_lanes_supported, CaptureBound, CaptureVector, CapturedLane,
 };
+pub(crate) use fsl_eval_kernel::automaton::key::{canonical_key_value, canonical_state_key_value};
 pub use fsl_eval_kernel::automaton::key::{
-    canonical_key_value, canonical_state_key_value, invariant_atom, is_safety_translated,
-    is_safety_translated_from_source, AutomatonStateKey, ContextActivation, ContextBinding,
-    ContextBindingValue, ContextRoot, KeyRefusal, NotTranslated, SafetyItem, SafetyState,
-    SafetyStates, SafetyTranslation, StateContext, SubjectKind, TranslationRefusal,
-    AUTOMATON_STATE_KEY_V1,
+    invariant_atom, is_safety_translated, is_safety_translated_from_source, AutomatonStateKey,
+    ContextActivation, ContextBinding, ContextBindingValue, ContextRoot, KeyRefusal, NotTranslated,
+    SafetyItem, SafetyState, SafetyStates, SafetyTranslation, StateContext, SubjectKind,
+    TranslationRefusal, AUTOMATON_STATE_KEY_V1,
 };
 pub use fsl_eval_kernel::automaton::key_state::{
     Configuration, DistanceBucket, HistoryOperand, Obligation, Occurrence, PastMemory,
