@@ -14,8 +14,8 @@ use std::sync::Arc;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
-    CheckedLiteralValue, CheckedNodeId, CheckedOccurrenceRole, CheckedOperationInterval,
-    CheckedSemanticNodeV2, CheckedTerm,
+    CheckedLiteralValue, CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole,
+    CheckedOperationInterval, CheckedSemanticNodeV2, CheckedTerm, ValueForm,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
@@ -471,7 +471,9 @@ impl BarePackage<'_> {
                 return Err(pending(&node.node_id, "hyper-formula-work"));
             }
             let found = nodes.get(id).ok_or_else(|| malformed(claim))?;
-            if found.semantic_form.as_ref() == "parameter" {
+            if self.package().node_kind(&found.node_id)
+                == Some(CheckedNodeKind::Value(ValueForm::Parameter))
+            {
                 let name = group_member(&found.body, "name")
                     .and_then(text)
                     .ok_or_else(|| malformed(claim))?;
@@ -628,6 +630,7 @@ impl BarePackage<'_> {
             nodes: &nodes,
             graph: &graph,
             root: &node.node_id,
+            package: Some(self.package()),
         };
         let conjunct_normals = normal::conjunct_normals(&inputs, &conjunct_inputs, claim)?;
         for (conjunct, normal) in match_conjuncts.iter_mut().zip(conjunct_normals) {
@@ -736,7 +739,9 @@ impl BarePackage<'_> {
                 return Err(pending(root, "hyper-formula-work"));
             }
             let node = nodes.get(id).ok_or_else(|| malformed(claim))?;
-            if node.semantic_form.as_ref() == "parameter" {
+            if self.package().node_kind(&node.node_id)
+                == Some(CheckedNodeKind::Value(ValueForm::Parameter))
+            {
                 let name = group_member(&node.body, "name")
                     .and_then(text)
                     .ok_or_else(|| malformed(claim))?;

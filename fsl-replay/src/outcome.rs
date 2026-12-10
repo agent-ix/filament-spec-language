@@ -429,7 +429,7 @@ struct WireOccurrence {
 #[implements("FSpec-FR-331-AC-80")]
 fn read_occurrence_role<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {
     let role = String::deserialize(decoder)?;
-    if fsl_package::occurrence_role(&role).is_none() {
+    if filament_contract_model::CheckedOccurrenceRole::from_wire(&role).is_none() {
         return Err(serde::de::Error::custom("unknown FR-322 occurrence role"));
     }
     Ok(role)
@@ -451,11 +451,13 @@ impl WireLocus {
     #[ix_trace_rs::string_edge]
     #[implements("FR-267-AC-40")]
     pub(crate) fn claim_key(&self) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
-        (self.occurrence.role == "claim").then(|| {
+        let role =
+            filament_contract_model::CheckedOccurrenceRole::from_wire(&self.occurrence.role)?;
+        (role == filament_contract_model::CheckedOccurrenceRole::Claim).then(|| {
             filament_semantic_value::provenance::OccurrenceKey::new(
                 self.node.0.clone(),
                 filament_exact::Origin::new(
-                    filament_exact::Role::new("claim"),
+                    filament_exact::Role::new(role.as_wire()),
                     self.occurrence.ordinal,
                 ),
             )

@@ -875,19 +875,6 @@ impl GeneratePackageItemError {
 }
 
 #[implements("FR-280-AC-12")]
-fn checked_occurrence_role(role: &filament_contract_model::CheckedOccurrenceRole) -> &'static str {
-    use filament_contract_model::CheckedOccurrenceRole;
-    match role {
-        CheckedOccurrenceRole::Declaration => "declaration",
-        CheckedOccurrenceRole::Type => "type",
-        CheckedOccurrenceRole::Expression => "expression",
-        CheckedOccurrenceRole::Anchor => "anchor",
-        CheckedOccurrenceRole::Claim => "claim",
-        CheckedOccurrenceRole::Generated => "generated",
-    }
-}
-
-#[implements("FR-280-AC-12")]
 fn capability_from_row(
     kind: filament_contract_model::CapabilityKind,
 ) -> filament_checked::model::capability::Capability {
@@ -1131,7 +1118,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             semantic_value::provenance::OccurrenceKey::new(
                 node,
                 filament_exact::Origin::new(
-                    filament_exact::Role::new(checked_occurrence_role(&claim.occurrence.role)),
+                    filament_exact::Role::new(claim.occurrence.role.as_wire()),
                     claim.occurrence.ordinal,
                 ),
             ),
@@ -1459,7 +1446,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         let occurrence = semantic_value::provenance::OccurrenceKey::new(
             claim.clone(),
             filament_exact::Origin::new(
-                filament_exact::Role::new(checked_occurrence_role(&row.occurrence.role)),
+                filament_exact::Role::new(row.occurrence.role.as_wire()),
                 row.occurrence.ordinal,
             ),
         );
@@ -1997,7 +1984,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             semantic_value::provenance::OccurrenceKey::new(
                 node,
                 filament_exact::Origin::new(
-                    filament_exact::Role::new(checked_occurrence_role(&row.occurrence.role)),
+                    filament_exact::Role::new(row.occurrence.role.as_wire()),
                     row.occurrence.ordinal,
                 ),
             ),
@@ -2172,7 +2159,7 @@ impl<'a> GenerateValueValidityRecord<'a> {
         Some(semantic_value::provenance::OccurrenceKey::new(
             node,
             filament_exact::Origin::new(
-                filament_exact::Role::new(checked_occurrence_role(&self.row.occurrence.role)),
+                filament_exact::Role::new(self.row.occurrence.role.as_wire()),
                 self.row.occurrence.ordinal,
             ),
         ))

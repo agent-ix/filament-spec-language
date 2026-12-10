@@ -9,12 +9,14 @@
 //! ambient input or writes to the process.
 //! `arch-lint trusted-base` is FR-1051: no certificate checker shares a
 //! function with its producer outside its trusted base.
+//! `arch-lint package-wire-rules` enforces ADR-044's reader vocabulary boundary.
 #![forbid(unsafe_code)]
 
 mod api_surface;
 mod fault_helpers;
 use arch_lint::error;
 mod metadata;
+mod package_wire_rules;
 use arch_lint::layering;
 mod crate_split;
 mod panic_ratchet;
@@ -67,7 +69,8 @@ fn usage() -> Error {
          arch-lint checked-input --fsl <path>\n\
          arch-lint canonical-types --fsl <path>\n\
          arch-lint guards --fsl <path> [--ir <path> --rt <path> --cg <path>] [--base <revision>]\n\
-         arch-lint guards-slow --fsl <path> [--ir <path> --rt <path> --cg <path>] [--base <revision>]",
+         arch-lint guards-slow --fsl <path> [--ir <path> --rt <path> --cg <path>] [--base <revision>]\n\
+         arch-lint package-wire-rules --fsl <path>",
     )
 }
 
@@ -511,6 +514,14 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             }
             recursion_scan::run(&root).map(|report| (report, true))
         }
+        "package-wire-rules" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            package_wire_rules::run(&root)
+        }
         "size-ratchet" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
@@ -724,6 +735,10 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
         .into_iter()
         .map(str::to_owned)
         .collect(),
+        vec!["package-wire-rules", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         vec!["size-ratchet", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)

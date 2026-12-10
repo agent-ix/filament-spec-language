@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The single FR-390 protocol-slot selector owned by the admitted package view.
-use crate::wire_form::{is_expression_role, WireForm};
 use crate::CheckedPackage;
 use alloc::{borrow::ToOwned, string::String, vec, vec::Vec};
 use filament_checked::model::protocol::{
     CaptureOwner, CheckedActivation, CheckedLifetime, CheckedOrdering, CheckedProtocol,
     CheckedRetry, CheckedSlots, CheckedTerminalMember, ProtocolNodeId,
 };
+use filament_contract_model::CheckedOccurrenceRole;
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::check::{protocol_site, ProtocolSite, RelatedSide};
@@ -772,24 +772,27 @@ pub(crate) fn select<'a>(
 /// The structural node a slot expression's root was lowered to.
 pub(crate) fn root_node(package: &CheckedPackage, body: &CheckedBody) -> Option<NodeKey> {
     let root_location = body.root().location();
-    let required_form = match body.root().kind() {
-        filament_checked::node::NodeKind::Attribute { .. } => Some(WireForm::Query),
+    let required_tag = match body.root().kind() {
+        filament_checked::node::NodeKind::Attribute { .. } => {
+            Some(fsl_semantics::check::NodeTag::Expression)
+        }
         _ => None,
     };
     package
         .graph()
         .occurrences()
         .find_map(|(key, origin, location)| {
-            let form_matches = required_form.is_none_or(|required| {
+            let tag_matches = required_tag.is_none_or(|required| {
                 package
                     .graph()
                     .semantic_graph()
                     .node(key.clone())
-                    .is_some_and(|node| WireForm::from_wire(node.semantic_form()) == Some(required))
+                    .is_some_and(|node| node.node_tag() == required)
             });
-            (is_expression_role(origin.role().as_str())
+            (CheckedOccurrenceRole::from_wire(origin.role().as_str())
+                == Some(CheckedOccurrenceRole::Expression)
                 && location == root_location
-                && form_matches)
+                && tag_matches)
                 .then(|| key.clone())
         })
 }

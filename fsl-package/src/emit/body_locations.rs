@@ -17,7 +17,6 @@ use ix_trace_rs::implements;
 use super::location_paths::Paths;
 use super::protocol_locations::{applications_at, ordered, term_rows, PendingRow};
 use super::EmitRefusal;
-use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 #[cfg(test)]
 use filament_contract_model::CheckedKeyOrdinal;
 
@@ -34,8 +33,8 @@ fn body(node: &CheckedSemanticNodeV2) -> Option<&CheckedTerm> {
 }
 
 fn is_term(node: &CheckedSemanticNodeV2) -> bool {
-    has_tag(node, WireTag::Expression)
-        && !has_form(node, WireTag::Expression, WireForm::Reference)
+    node.node_tag.as_ref() == "expression"
+        && node.semantic_form.as_ref() != "reference"
         && !matches!(&node.body, CheckedTerm::Application { operation, .. }
             if operation.identity().is_some_and(|identity| matches!(identity,
                 "filament.op.control.let" | "filament.op.control.if" | "filament.op.control.case")))
@@ -44,10 +43,12 @@ fn is_term(node: &CheckedSemanticNodeV2) -> bool {
 /// The local nodes followed by FSpec FR-322's function-body location walk.
 #[implements("FSpec-FR-322-AC-539", "FSpec-FR-322-AC-540")]
 pub(crate) fn is_walk_node(node: &CheckedSemanticNodeV2) -> bool {
-    has_tag(node, WireTag::Expression)
-        || has_form(node, WireTag::Value, WireForm::RecordValue)
-        || has_form(node, WireTag::Value, WireForm::TupleValue)
-        || has_form(node, WireTag::Value, WireForm::OptionValue)
+    node.node_tag.as_ref() == "expression"
+        || (node.node_tag.as_ref() == "value"
+            && matches!(
+                node.semantic_form.as_ref(),
+                "record_value" | "tuple_value" | "option_value" | "map_value"
+            ))
 }
 
 /// References encountered in stored member / ascending tuple order. Atomic
@@ -402,7 +403,10 @@ mod tests {
                 .resolved_graph()
                 .nodes
                 .iter()
-                .filter(|node| has_form(node, WireTag::Value, WireForm::RecordValue))
+                .filter(|node| {
+                    node.node_tag.as_ref() == "value"
+                        && node.semantic_form.as_ref() == "record_value"
+                })
                 .count(),
             2,
             "different tags keep two genuine record-value parents"
@@ -412,7 +416,10 @@ mod tests {
                 .resolved_graph()
                 .nodes
                 .iter()
-                .filter(|node| has_form(node, WireTag::Value, WireForm::TupleValue))
+                .filter(|node| {
+                    node.node_tag.as_ref() == "value"
+                        && node.semantic_form.as_ref() == "tuple_value"
+                })
                 .count(),
             1
         );
@@ -471,7 +478,7 @@ mod tests {
                 .find(|node| node.node_id == *target)
                 .expect("the body root is local");
             assert!(
-                has_form(root, WireTag::Value, WireForm::OptionValue),
+                root.node_tag.as_ref() == "value" && root.semantic_form.as_ref() == "option_value",
                 "{root:?}"
             );
         }

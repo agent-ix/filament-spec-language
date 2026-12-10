@@ -745,19 +745,18 @@ fn read_nodes(package: &CheckedPackageV2) -> Result<Vec<Raw>, OccurrenceRefusal>
     let graph = wire_graph(package).map_err(OccurrenceRefusal::Identity)?;
     let mut nodes = Vec::new();
     for node in &package.resolved_graph().nodes {
-        if CheckedNodeTag::from_wire(&node.node_tag) != Some(CheckedNodeTag::Protocol) {
-            continue;
-        }
         let key = graph
             .key(&node.node_id)
             .map_err(OccurrenceRefusal::Identity)?;
-        let Some(CheckedNodeKind::Protocol(form)) =
-            CheckedNodeKind::decode(CheckedNodeTag::Protocol, &node.semantic_form)
-        else {
-            return Err(OccurrenceRefusal::Unrecognised {
-                node: key,
-                member: "semantic_form",
-            });
+        let form = match package.node_kind(&node.node_id) {
+            Some(CheckedNodeKind::Protocol(form)) => form,
+            Some(_) => continue,
+            None => {
+                return Err(OccurrenceRefusal::Unrecognised {
+                    node: key,
+                    member: "semantic_form",
+                });
+            }
         };
         let CheckedTerm::Application {
             operation,

@@ -597,7 +597,11 @@ impl Lowering<'_, '_> {
         let body = serde_json::to_value(&node.body)
             .map_err(|_| refusal("checked package", "a node body does not serialize"))?;
         let construct = format!("{}/{}", node.node_tag, node.semantic_form);
-        if &*node.node_tag == "value" && &*node.semantic_form == "parameter" {
+        if self.lowerer.graph.package.node_kind(&node.node_id)
+            == Some(filament_contract_model::CheckedNodeKind::Value(
+                filament_contract_model::ValueForm::Parameter,
+            ))
+        {
             let name = items(&body, "members")
                 .iter()
                 .find(|member| str_of(member, "name") == Some("name"))
@@ -1282,7 +1286,11 @@ fn state_clauses(graph: &Graph<'_>) -> Lower<Vec<StateClause>> {
     let mut clauses = Vec::new();
     for position in 0..nodes.len() {
         let node = graph.node(position);
-        if &*node.node_tag != "state" || &*node.semantic_form != "state_clause" {
+        if graph.package.node_kind(&node.node_id)
+            != Some(filament_contract_model::CheckedNodeKind::State(
+                filament_contract_model::StateForm::StateClause,
+            ))
+        {
             continue;
         }
         let body = serde_json::to_value(&node.body)
@@ -2844,7 +2852,11 @@ fn operation_anchor(graph: &Graph<'_>, object: &Object, operation: &Operation) -
         .iter()
         .enumerate()
         .find_map(|(position, node)| {
-            if &*node.node_tag != "state" || &*node.semantic_form != "operation_anchor" {
+            if graph.package.node_kind(&node.node_id)
+                != Some(filament_contract_model::CheckedNodeKind::State(
+                    filament_contract_model::StateForm::OperationAnchor,
+                ))
+            {
                 return None;
             }
             let body = serde_json::to_value(&node.body).ok()?;
@@ -2877,8 +2889,10 @@ fn operation_parameter_node(
         .flat_map(|clause| graph.closure(clause.position))
         .find(|&position| {
             let node = graph.node(position);
-            &*node.node_tag == "value"
-                && &*node.semantic_form == "parameter"
+            graph.package.node_kind(&node.node_id)
+                == Some(filament_contract_model::CheckedNodeKind::Value(
+                    filament_contract_model::ValueForm::Parameter,
+                ))
                 && parameter_name(graph, position).as_deref() == Some(parameter)
         })
 }

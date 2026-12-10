@@ -186,8 +186,9 @@ fn with_package<R>(
     read: impl FnOnce(&ContractTarget<'_, '_>) -> Result<R, super::ContractCheckError>,
 ) -> Result<R, ContractRefusal> {
     let package = owner.package();
-    if fsl_package::occurrence_role(request.claim.origin().role().as_str())
-        != Some(CheckedOccurrenceRole::Generated)
+    if filament_contract_model::CheckedOccurrenceRole::from_wire(
+        request.claim.origin().role().as_str(),
+    ) != Some(CheckedOccurrenceRole::Generated)
     {
         return Err(fault("package-simulation-claim-is-generated"));
     }

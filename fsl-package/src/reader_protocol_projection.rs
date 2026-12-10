@@ -28,7 +28,9 @@ use filament_checked::node::{
 #[cfg(test)]
 use filament_contract_model::CheckedBodyLocationOrigin;
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, OperationModeKind,
+    BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedSemanticNodeV2,
+    CheckedTerm, CompositeTypeForm, FunctionForm, ModelForm, OperationModeKind, ScalarTypeForm,
+    ValueForm,
 };
 use filament_exact::{
     admit_text, ArithmeticOperator, Meter, NodeKey, OrderingOperator, ScalarLimits, TextPayload,
@@ -46,7 +48,6 @@ use ix_trace_rs::implements;
 
 use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
 use crate::introduced_binders::is_sum_identity;
-use crate::wire_form::{has_form, has_tag, split_tag_form, OperationSuffix, WireForm, WireTag};
 
 mod storage;
 pub use storage::ReaderStorageSink;
@@ -550,8 +551,7 @@ impl ReaderProtocolProjection {
                 .iter()
                 .find(|candidate| {
                     candidate.ordinal == occurrence.origin().ordinal()
-                        && crate::checked_v2::role_spelling(&candidate.role)
-                            == occurrence.origin().role().as_str()
+                        && candidate.role.as_wire() == occurrence.origin().role().as_str()
                 })
                 .ok_or(crate::occurrence_source::OccurrenceSourceRefusal::UnknownOccurrence)?;
             let region = crate::occurrence_source::occurrence_source(
@@ -656,7 +656,7 @@ impl ReaderProtocolProjection {
                 node.occurrence = Some(filament_semantic_value::provenance::OccurrenceKey::new(
                     key.clone(),
                     filament_exact::Origin::new(
-                        filament_exact::Role::new(crate::checked_v2::role_spelling(&only.role)),
+                        filament_exact::Role::new(only.role.as_wire()),
                         only.ordinal,
                     ),
                 ));
@@ -1616,10 +1616,14 @@ impl<'wire> WireIndex<'wire> {
         self.nodes.get(id).copied()
     }
 
+    fn node_kind(&self, node: &CheckedSemanticNodeV2) -> Option<CheckedNodeKind> {
+        self.admitted.node_kind(&node.node_id)
+    }
+
     /// The members of the union whose declaration node is `declared`.
     fn union_members(&self, declared: &CheckedNodeId) -> Option<UnionMembers<'_>> {
         let node = self.node(declared)?;
-        if has_form(node, WireTag::CompositeType, WireForm::Union) {
+        if self.node_kind(node) == Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Union)) {
             let CheckedTerm::Aggregate { members, .. } = &node.body else {
                 return None;
             };
@@ -1698,14 +1702,17 @@ impl<'wire> WireIndex<'wire> {
             self.node(&node.semantic_type)?
         };
         let key = self.key(&declaration.node_id).ok()?;
-        if has_tag(declaration, WireTag::CompositeType)
-            && (has_form(declaration, WireTag::CompositeType, WireForm::Record)
-                || has_form(declaration, WireTag::CompositeType, WireForm::Union)
-                || has_form(declaration, WireTag::CompositeType, WireForm::Tuple))
-        {
+        if matches!(
+            self.node_kind(declaration),
+            Some(CheckedNodeKind::CompositeType(
+                CompositeTypeForm::Record | CompositeTypeForm::Union | CompositeTypeForm::Tuple
+            ))
+        ) {
             return Some(ValueType::Composite(key));
         }
-        let object = if has_form(declaration, WireTag::CompositeType, WireForm::Reference) {
+        let object = if self.node_kind(declaration)
+            == Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Reference))
+        {
             let CheckedTerm::Aggregate { members, .. } = &declaration.body else {
                 return None;
             };
@@ -1723,8 +1730,10 @@ impl<'wire> WireIndex<'wire> {
 
     /// Whether `node` is itself a type declaration node.
     fn is_declared_type(&self, node: &CheckedSemanticNodeV2) -> bool {
-        has_tag(node, WireTag::CompositeType)
-            || self.admitted.model_object_fields(&node.node_id).is_ok()
+        matches!(
+            self.node_kind(node),
+            Some(CheckedNodeKind::CompositeType(_))
+        ) || self.admitted.model_object_fields(&node.node_id).is_ok()
     }
 
     #[implements("FR-226-AC-13")]
@@ -2308,7 +2317,8 @@ impl<'wire> BareWalker<'wire> {
     fn selected_function(&self, function: FunctionSelector<'_>) -> Option<&CheckedSemanticNodeV2> {
         match function {
             FunctionSelector::Name(name) => self.index.nodes.values().copied().find(|node| {
-                has_form(node, WireTag::Function, WireForm::PureFunction)
+                self.index.node_kind(node)
+                    == Some(CheckedNodeKind::Function(FunctionForm::PureFunction))
                     && node.declaration.as_ref().is_some_and(|declaration| {
                         declaration.qualified_name.len() == 1
                             && declaration.qualified_name[0].as_ref() == name
@@ -2319,7 +2329,10 @@ impl<'wire> BareWalker<'wire> {
                 .ids
                 .get(key)
                 .and_then(|id| self.index.node(id))
-                .filter(|node| has_form(node, WireTag::Function, WireForm::PureFunction)),
+                .filter(|node| {
+                    self.index.node_kind(node)
+                        == Some(CheckedNodeKind::Function(FunctionForm::PureFunction))
+                }),
         }
     }
 
@@ -2407,9 +2420,7 @@ impl<'wire> BareWalker<'wire> {
                 filament_semantic_value::provenance::OccurrenceKey::new(
                     node.clone(),
                     filament_exact::Origin::new(
-                        filament_exact::Role::new(crate::checked_v2::role_spelling(
-                            &occurrence.role,
-                        )),
+                        filament_exact::Role::new(occurrence.role.as_wire()),
                         occurrence.ordinal,
                     ),
                 )
@@ -3147,7 +3158,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         let Some(node) = self.lookup_node(declared)? else {
             return Ok(None);
         };
-        if has_form(node, WireTag::CompositeType, WireForm::Union) {
+        if self.index.node_kind(node)
+            == Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Union))
+        {
             return Ok(match &node.body {
                 CheckedTerm::Aggregate { members, .. } => Some(UnionMembers::Source(members)),
                 _ => None,
@@ -3457,7 +3470,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             return Ok(None);
         };
         let key = self.key(id)?;
-        let role = self.copy_text(crate::checked_v2::role_spelling(&only.role))?;
+        let role = self.copy_text(only.role.as_wire())?;
         Ok(Some(
             filament_semantic_value::provenance::OccurrenceKey::new(
                 key,
@@ -3829,13 +3842,15 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 (kind, Vec::new(), None)
             }
             CheckedTerm::Aggregate { members, .. }
-                if has_form(node, WireTag::Value, WireForm::UnionValue) =>
+                if self.index.node_kind(node)
+                    == Some(CheckedNodeKind::Value(ValueForm::UnionValue)) =>
             {
                 let (kind, children) = self.union_value(node, members, context, locals)?;
                 (kind, children, None)
             }
             CheckedTerm::Aggregate { members, .. }
-                if has_form(node, WireTag::Value, WireForm::TupleValue) =>
+                if self.index.node_kind(node)
+                    == Some(CheckedNodeKind::Value(ValueForm::TupleValue)) =>
             {
                 let value_type = self.value_type(id)?;
                 let ValueType::Composite(declaration) = &value_type else {
@@ -3854,7 +3869,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 )
             }
             CheckedTerm::Aggregate { members, .. }
-                if has_form(node, WireTag::Value, WireForm::OptionValue) =>
+                if self.index.node_kind(node)
+                    == Some(CheckedNodeKind::Value(ValueForm::OptionValue)) =>
             {
                 let [member] = members.as_slice() else {
                     return Err(fault("reader-option-value-has-one-member").into());
@@ -3867,7 +3883,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 )
             }
             CheckedTerm::Aggregate { members, .. }
-                if has_form(node, WireTag::Value, WireForm::CollectionValue) =>
+                if self.index.node_kind(node)
+                    == Some(CheckedNodeKind::Value(ValueForm::CollectionValue)) =>
             {
                 let value_type = self.value_type(id)?;
                 let ValueType::Collection(collection_type) = &value_type else {
@@ -3884,7 +3901,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 )
             }
             CheckedTerm::Aggregate { members, .. }
-                if has_form(node, WireTag::Value, WireForm::MapValue) =>
+                if self.index.node_kind(node)
+                    == Some(CheckedNodeKind::Value(ValueForm::MapValue)) =>
             {
                 let value_type = self.value_type(id)?;
                 let ValueType::Map(map_type) = &value_type else {
@@ -4013,7 +4031,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             occurrence,
             captured_body: false,
             selected_region: None,
-            body_walk_node: crate::emit::body_locations::is_walk_node(node),
+            body_walk_node: reader_body_walk_node(self.index.admitted.node_kind(id)),
             key: Some(key),
             owner: self.owner,
         })
@@ -4882,7 +4900,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 self.step_identity_projection(id, operation, arguments, context, locals)
             }
             Some(name) if is_equality_identity(name) => {
-                self.equality(id, identity, arguments, context, locals)
+                self.equality(id, arguments, context, locals)
             }
             _ => Err(self.unsupported_operation(id, identity.unwrap_or("unidentified operation"))),
         }
@@ -4924,18 +4942,18 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     fn equality(
         &mut self,
         id: &CheckedNodeId,
-        identity: Option<&str>,
         arguments: &[CheckedTerm],
         context: Context,
         locals: &NodeMap<usize>,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
+        let decision = self
+            .index
+            .equality_decision_ref_using(id, self.preparation)?;
         // The admitted equality decision applies the authored conversion
         // plan to its operand, so a quantity equality reads the conversion's
         // own operand and the conversion is not applied twice.
-        let quantity = matches!(
-            identity,
-            Some("filament.op.quantity.eq" | "filament.op.quantity.ne")
-        );
+        let quantity =
+            decision.schedule() == filament_semantic_value::declaration::EqualitySchedule::Quantity;
         let mut children = Vec::new();
         for argument in arguments {
             self.work(1)?;
@@ -4960,8 +4978,6 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             self.room(&mut children)?;
             children.push(child);
         }
-        let index = self.index;
-        let decision = index.equality_decision_ref_using(id, self.preparation)?;
         if let Some(caller) = self.preparation {
             caller.storage(256).map_err(|_| BuildError::Preparation)?;
             for operand in [decision.left(), decision.right()] {
@@ -4992,12 +5008,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         // actual native enum graph is registered through the same original
         // owner before its new shallow reference; this does not qualify
         // allocator recovery of the remaining original owned Clone paths.
+        let operator = decision.operator();
         let equality = CheckedEquality::from_admitted_decision(decision);
-        let operator = if identity.and_then(OperationSuffix::of) == Some(OperationSuffix::Ne) {
-            EqualityOperator::NotEqual
-        } else {
-            EqualityOperator::Equal
-        };
         let [left, right] = children.as_slice() else {
             return Err(fault("reader-equality-has-two-operands").into());
         };
@@ -5631,8 +5643,11 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             let declaration = self
                 .lookup_node(field_declaration)?
                 .ok_or_else(|| fault("reader-record-field-node-is-admitted"))?;
-            let record_form = (has_form(declaration, WireTag::Model, WireForm::RecordValueType))
-                || (has_form(declaration, WireTag::CompositeType, WireForm::Record));
+            let record_form = matches!(
+                self.admitted().node_kind(&declaration.node_id),
+                Some(CheckedNodeKind::Model(ModelForm::RecordValueType))
+                    | Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Record))
+            );
             if !record_form || !self.same_key(&declaration_key, &record_key)? {
                 return Err(fault("reader-record-field-exact-type-matches-operand").into());
             }
@@ -5744,7 +5759,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         let declaration = self
             .lookup_node(id)?
             .ok_or_else(|| fault("reader-record-declaration-is-admitted"))?;
-        if !has_form(declaration, WireTag::CompositeType, WireForm::Record) {
+        if self.admitted().node_kind(&declaration.node_id)
+            != Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Record))
+        {
             return Ok(None);
         }
         let CheckedTerm::Aggregate { members, .. } = &declaration.body else {
@@ -5776,7 +5793,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         }
         .ok_or_else(|| fault("reader-record-field-member-is-admitted"))?;
         Ok(Some(
-            if has_form(member_type, WireTag::CompositeType, WireForm::Option) {
+            if self.admitted().node_kind(&member_type.node_id)
+                == Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Option))
+            {
                 filament_exact::Presence::Optional
             } else {
                 filament_exact::Presence::Required
@@ -5866,10 +5885,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 denominator,
             } = &literal.value
             {
-                if self
-                    .lookup_node(literal.type_id)?
-                    .is_some_and(|node| has_form(node, WireTag::ScalarType, WireForm::Rational))
-                {
+                if self.lookup_node(literal.type_id)?.is_some_and(|node| {
+                    self.admitted().node_kind(&node.node_id)
+                        == Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Rational))
+                }) {
                     let value =
                         filament_exact::Rational::new(numerator.clone(), denominator.clone())
                             .map_err(|_| unsupported())?;
@@ -5901,21 +5920,21 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         };
         let value_type = match projection.as_ref() {
             Ok(projection) => self.copy_type(projection.value_type())?,
-            Err(error)
-                if error.form.as_deref().and_then(split_tag_form)
-                    == Some((WireTag::ScalarType, WireForm::Text)) =>
+            Err(_)
+                if self.admitted().node_kind(&literal.type_id)
+                    == Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Text)) =>
             {
                 ValueType::String
             }
-            Err(error)
-                if error.form.as_deref().and_then(split_tag_form)
-                    == Some((WireTag::ScalarType, WireForm::Bytes)) =>
+            Err(_)
+                if self.admitted().node_kind(&literal.type_id)
+                    == Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Bytes)) =>
             {
                 ValueType::Bytes
             }
-            Err(error)
-                if error.form.as_deref().and_then(split_tag_form)
-                    == Some((WireTag::ScalarType, WireForm::JsonObject)) =>
+            Err(_)
+                if self.admitted().node_kind(&literal.type_id)
+                    == Some(CheckedNodeKind::ScalarType(ScalarTypeForm::JsonObject)) =>
             {
                 ValueType::JsonObject
             }
@@ -6267,7 +6286,6 @@ fn arithmetic_operator(identity: &str) -> Option<ArithmeticOperator> {
 /// The selected exact type of admitted node `id`, joining declared and
 /// structural identities where IR's projection leaves the join to FSL.
 #[implements("FR-940-AC-30", "FSpec-FR-828-AC-1")]
-#[ix_trace_rs::string_edge]
 #[implements("FR-226-AC-13")]
 pub(crate) fn node_value_type(
     index: &TypeReader<'_>,
@@ -6291,7 +6309,10 @@ pub(crate) fn node_value_type(
     if matches!(
         error.code,
         Code::UnsupportedExactType | Code::UnavailableIdentityWitness
-    ) && error.form.as_deref().is_some_and(is_collection_bounds)
+    ) && error.at.as_deref().and_then(|at| index.kind(at))
+        == Some(filament_contract_model::CheckedNodeKind::BoundedDomain(
+            filament_contract_model::BoundedDomainForm::CollectionBounds,
+        ))
     {
         return collection_node_type(index, id);
     }
@@ -6365,32 +6386,45 @@ pub(crate) fn node_value_type(
     }
     if unresolved {
         if let Some(declaration) = own.and_then(|declaration| index.node(declaration)) {
-            if declaration.node_tag.as_ref() == "bounded_domain"
-                && declaration.semantic_form.as_ref() == "model_population"
+            if index.kind(&declaration.node_id)
+                == Some(filament_contract_model::CheckedNodeKind::BoundedDomain(
+                    filament_contract_model::BoundedDomainForm::ModelPopulation,
+                ))
             {
                 return population_node_type(index, &declaration.node_id);
             }
-            if has_form(declaration, WireTag::CompositeType, WireForm::Reference) {
+            if index.kind(&declaration.node_id)
+                == Some(filament_contract_model::CheckedNodeKind::CompositeType(
+                    CompositeTypeForm::Reference,
+                ))
+            {
                 return reference_node_type(index, &declaration.node_id);
             }
             // Keep an option's wrappers and its already represented leaf,
             // including the selected object identity of an optional lookup.
-            if has_form(declaration, WireTag::CompositeType, WireForm::Option) {
+            if index.kind(&declaration.node_id)
+                == Some(filament_contract_model::CheckedNodeKind::CompositeType(
+                    CompositeTypeForm::Option,
+                ))
+            {
                 return declared_value_type(index, &declaration.node_id);
             }
         }
     }
     let selected = |declaration: &CheckedNodeId| index.selected(declaration);
-    // A checked declaration node of `form` is itself the exact structural
-    // identity when no selected identity row exists; equal shape never is.
-    let structural = |declaration: &CheckedNodeId, tag: WireTag, form: WireForm| {
+    let structural = |declaration: &CheckedNodeId,
+                      expected: filament_contract_model::CheckedNodeKind| {
         index
             .node(declaration)
-            .filter(|node| has_form(node, tag, form))
+            .filter(|node| index.kind(&node.node_id) == Some(expected))
             .and_then(|_| index.key(declaration))
     };
+    let failed_kind = scalar_at.and_then(|declaration| index.kind(declaration));
     if error.code == Code::UnsupportedExactType
-        && error.form.as_deref() == Some("bounded_domain/rational_range")
+        && failed_kind
+            == Some(filament_contract_model::CheckedNodeKind::BoundedDomain(
+                filament_contract_model::BoundedDomainForm::RationalRange,
+            ))
     {
         let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
         return rational_range_type_with_reader(
@@ -6399,7 +6433,10 @@ pub(crate) fn node_value_type(
         );
     }
     if error.code == Code::UnsupportedExactType
-        && error.form.as_deref() == Some("bounded_domain/decimal_range")
+        && failed_kind
+            == Some(filament_contract_model::CheckedNodeKind::BoundedDomain(
+                filament_contract_model::BoundedDomainForm::DecimalRange,
+            ))
     {
         let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
         return crate::checked_v2::decimal_range_type_using(
@@ -6408,10 +6445,12 @@ pub(crate) fn node_value_type(
             index.preparation,
         );
     }
-    if unresolved && error.form.as_deref() == Some("bounded_domain/float_rounding") {
-        // Only the requested node's own float type is typed here; a float
-        // nested in an option, collection, tuple, record or map is refused
-        // like the sibling scalar forms.
+    if unresolved
+        && failed_kind
+            == Some(filament_contract_model::CheckedNodeKind::BoundedDomain(
+                filament_contract_model::BoundedDomainForm::FloatRounding,
+            ))
+    {
         let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
         return crate::checked_v2::float_rounding_type_using(
             index.admitted,
@@ -6419,79 +6458,85 @@ pub(crate) fn node_value_type(
             index.preparation,
         );
     }
-    match error.form.as_deref().and_then(split_tag_form) {
-        Some((WireTag::ScalarType, WireForm::Text)) if unresolved => {
-            index
-                .node(scalar_at.ok_or(TypeError::Unsupported)?)
-                .filter(|node| has_form(node, WireTag::ScalarType, WireForm::Text))
-                .ok_or_else(|| fault("reader-string-type-has-checked-form"))?;
-            Ok(ValueType::String)
-        }
-        Some((WireTag::ScalarType, form @ (WireForm::Bytes | WireForm::JsonObject)))
-            if unresolved =>
-        {
-            index
-                .node(scalar_at.ok_or(TypeError::Unsupported)?)
-                .filter(|node| has_form(node, WireTag::ScalarType, form))
-                .ok_or_else(|| fault("reader-native-scalar-type-has-checked-form"))?;
-            Ok(if form == WireForm::Bytes {
-                ValueType::Bytes
-            } else {
-                ValueType::JsonObject
-            })
-        }
-        Some((WireTag::CompositeType, WireForm::Record)) if unresolved => {
-            let declaration = at.ok_or_else(|| fault("reader-record-type-error-has-node"))?;
-            let key = match selected(declaration) {
-                Some(Identity::Record(key)) => index.node_copy(key),
-                _ => structural(declaration, WireTag::CompositeType, WireForm::Record),
+    if unresolved {
+        match failed_kind {
+            Some(filament_contract_model::CheckedNodeKind::ScalarType(ScalarTypeForm::Text)) => {
+                return Ok(ValueType::String);
             }
-            .ok_or_else(|| fault("reader-record-type-has-exact-identity"))?;
-            Ok(ValueType::Composite(key))
-        }
-        Some((WireTag::ScalarType, WireForm::Unit)) if unresolved => {
-            let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
-            let unit = declared_unit(index, declaration)
-                .ok_or_else(|| fault("reader-unit-has-exact-identity"))?;
-            Ok(ValueType::Quantity(unit))
-        }
-        Some((WireTag::ScalarType, WireForm::CompoundUnit)) if unresolved => {
-            let unit_node = scalar_at.ok_or(TypeError::Unsupported)?;
-            let unit = crate::checked_v2::compound_unit_using(
-                index.admitted,
-                unit_node,
-                index.graph,
-                index.preparation,
-            )?
-            .ok_or_else(|| fault("reader-compound-unit-has-exact-identity"))?;
-            Ok(ValueType::Quantity(unit))
-        }
-        _ => {
-            // A package-local record or unit is typed by its checked
-            // semantic-type declaration, the node's exact structural identity.
-            let semantic_type = &index
-                .node(id)
-                .ok_or_else(|| fault("reader-expression-child-is-admitted"))?
-                .semantic_type;
-            if error.code == Code::UnresolvedSelectedDeclaration {
-                let record = match selected(semantic_type) {
+            Some(filament_contract_model::CheckedNodeKind::ScalarType(ScalarTypeForm::Bytes)) => {
+                return Ok(ValueType::Bytes);
+            }
+            Some(filament_contract_model::CheckedNodeKind::ScalarType(
+                ScalarTypeForm::JsonObject,
+            )) => return Ok(ValueType::JsonObject),
+            Some(filament_contract_model::CheckedNodeKind::CompositeType(
+                CompositeTypeForm::Record,
+            )) => {
+                let declaration =
+                    scalar_at.ok_or_else(|| fault("reader-record-type-error-has-node"))?;
+                let key = match selected(declaration) {
                     Some(Identity::Record(key)) => index.node_copy(key),
-                    _ => structural(semantic_type, WireTag::Model, WireForm::RecordValueType),
-                };
-                if let Some(key) = record {
-                    return Ok(ValueType::Composite(key));
+                    _ => structural(
+                        declaration,
+                        filament_contract_model::CheckedNodeKind::CompositeType(
+                            CompositeTypeForm::Record,
+                        ),
+                    ),
                 }
+                .ok_or_else(|| fault("reader-record-type-has-exact-identity"))?;
+                return Ok(ValueType::Composite(key));
             }
-            if unresolved
-                && error.form.as_deref().and_then(split_tag_form)
-                    == Some((WireTag::ScalarType, WireForm::Dimension))
-            {
-                if let Some(unit) = declared_unit(index, semantic_type) {
+            Some(filament_contract_model::CheckedNodeKind::ScalarType(ScalarTypeForm::Unit)) => {
+                let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
+                let unit = declared_unit(index, declaration)
+                    .ok_or_else(|| fault("reader-unit-has-exact-identity"))?;
+                return Ok(ValueType::Quantity(unit));
+            }
+            Some(filament_contract_model::CheckedNodeKind::ScalarType(
+                ScalarTypeForm::CompoundUnit,
+            )) => {
+                let unit_node = scalar_at.ok_or(TypeError::Unsupported)?;
+                let unit = crate::checked_v2::compound_unit_using(
+                    index.admitted,
+                    unit_node,
+                    index.graph,
+                    index.preparation,
+                )?
+                .ok_or_else(|| fault("reader-compound-unit-has-exact-identity"))?;
+                return Ok(ValueType::Quantity(unit));
+            }
+            Some(filament_contract_model::CheckedNodeKind::ScalarType(
+                ScalarTypeForm::Dimension,
+            )) => {
+                if let Some(unit) =
+                    scalar_at.and_then(|declaration| declared_unit(index, declaration))
+                {
                     return Ok(ValueType::Quantity(unit));
                 }
             }
-            Err(TypeError::Unsupported)
+            _ => {}
         }
+    }
+    {
+        // A package-local record or unit is typed by its checked
+        // semantic-type declaration, the node's exact structural identity.
+        let semantic_type = &index
+            .node(id)
+            .ok_or_else(|| fault("reader-expression-child-is-admitted"))?
+            .semantic_type;
+        if error.code == Code::UnresolvedSelectedDeclaration {
+            let record = match selected(semantic_type) {
+                Some(Identity::Record(key)) => index.node_copy(key),
+                _ => structural(
+                    semantic_type,
+                    filament_contract_model::CheckedNodeKind::Model(ModelForm::RecordValueType),
+                ),
+            };
+            if let Some(key) = record {
+                return Ok(ValueType::Composite(key));
+            }
+        }
+        Err(TypeError::Unsupported)
     }
 }
 
@@ -6506,7 +6551,12 @@ fn declared_unit(
         return declared_unit_of(index.identities, declaration, || {
             index
                 .node(declaration)
-                .filter(|node| has_form(node, WireTag::ScalarType, WireForm::Unit))
+                .filter(|node| {
+                    index.kind(&node.node_id)
+                        == Some(filament_contract_model::CheckedNodeKind::ScalarType(
+                            ScalarTypeForm::Unit,
+                        ))
+                })
                 .and_then(|_| index.graph.key(declaration).ok())
         });
     }
@@ -6516,7 +6566,12 @@ fn declared_unit(
         || {
             index
                 .node(declaration)
-                .filter(|node| has_form(node, WireTag::ScalarType, WireForm::Unit))
+                .filter(|node| {
+                    index.kind(&node.node_id)
+                        == Some(filament_contract_model::CheckedNodeKind::ScalarType(
+                            ScalarTypeForm::Unit,
+                        ))
+                })
                 .and_then(|_| index.key(declaration))
         },
     )
@@ -6795,7 +6850,11 @@ fn reference_node_type(
     declaration: &CheckedNodeId,
 ) -> Result<ValueType, TypeError> {
     let reference = index.node(declaration).ok_or(TypeError::Unsupported)?;
-    if !has_form(reference, WireTag::CompositeType, WireForm::Reference) {
+    if index.kind(&reference.node_id)
+        != Some(filament_contract_model::CheckedNodeKind::CompositeType(
+            CompositeTypeForm::Reference,
+        ))
+    {
         return Err(TypeError::Unsupported);
     }
     let CheckedTerm::Aggregate { members, .. } = &reference.body else {
@@ -6829,8 +6888,10 @@ fn population_node_type(
     declaration: &CheckedNodeId,
 ) -> Result<ValueType, TypeError> {
     let population = index.node(declaration).ok_or(TypeError::Unsupported)?;
-    if population.node_tag.as_ref() != "bounded_domain"
-        || population.semantic_form.as_ref() != "model_population"
+    if index.kind(&population.node_id)
+        != Some(CheckedNodeKind::BoundedDomain(
+            BoundedDomainForm::ModelPopulation,
+        ))
     {
         return Err(TypeError::Unsupported);
     }
@@ -7003,9 +7064,10 @@ fn collection_node_type(
         .node(id)
         .and_then(|node| index.node(&node.semantic_type))
         .ok_or_else(|| fault("reader-collection-type-node-is-admitted"))?;
-    let (collection, bound) = if semantic_type.node_tag.as_ref() == "bounded_domain"
-        && semantic_type.semantic_form.as_ref() == "collection_bounds"
-    {
+    let (collection, bound) = if index.kind(&semantic_type.node_id)
+        == Some(filament_contract_model::CheckedNodeKind::BoundedDomain(
+            filament_contract_model::BoundedDomainForm::CollectionBounds,
+        )) {
         let (Some(minimum), Some(maximum)) = (
             index.bound_member(&semantic_type.body, "min")?,
             index.bound_member(&semantic_type.body, "max")?,
@@ -7016,17 +7078,30 @@ fn collection_node_type(
             .map_err(|_| fault("reader-collection-bounds-are-ordered"))?;
         let collection = index
             .node(&semantic_type.semantic_type)
-            .filter(|node| node.node_tag.as_ref() == "composite_type")
+            .filter(|node| {
+                matches!(
+                    index.kind(&node.node_id),
+                    Some(filament_contract_model::CheckedNodeKind::CompositeType(_))
+                )
+            })
             .ok_or_else(|| fault("reader-collection-type-node-is-admitted"))?;
         (collection, Some(bound))
     } else {
         (semantic_type, None)
     };
-    let kind = match collection.semantic_form.as_ref() {
-        "sequence" => filament_exact::CollectionKind::Sequence,
-        "set" => filament_exact::CollectionKind::Set,
-        "bag" => filament_exact::CollectionKind::Bag,
-        "ordered_set" => filament_exact::CollectionKind::OrderedSet,
+    let kind = match index.kind(&collection.node_id) {
+        Some(filament_contract_model::CheckedNodeKind::CompositeType(
+            CompositeTypeForm::Sequence,
+        )) => filament_exact::CollectionKind::Sequence,
+        Some(filament_contract_model::CheckedNodeKind::CompositeType(CompositeTypeForm::Set)) => {
+            filament_exact::CollectionKind::Set
+        }
+        Some(filament_contract_model::CheckedNodeKind::CompositeType(CompositeTypeForm::Bag)) => {
+            filament_exact::CollectionKind::Bag
+        }
+        Some(filament_contract_model::CheckedNodeKind::CompositeType(
+            CompositeTypeForm::OrderedSet,
+        )) => filament_exact::CollectionKind::OrderedSet,
         _ => return Err(TypeError::Unsupported),
     };
     let element = match &collection.body {
@@ -7036,10 +7111,12 @@ fn collection_node_type(
         },
         _ => return Err(fault("reader-collection-type-has-one-element").into()),
     };
-    let element = if index
-        .node(element)
-        .is_some_and(|node| has_form(node, WireTag::CompositeType, WireForm::Reference))
-    {
+    let element = if index.node(element).is_some_and(|node| {
+        index.kind(&node.node_id)
+            == Some(filament_contract_model::CheckedNodeKind::CompositeType(
+                CompositeTypeForm::Reference,
+            ))
+    }) {
         reference_node_type(index, element)?
     } else {
         let mut witness = None;
@@ -7254,9 +7331,9 @@ fn body_location_allowance(admitted: &CheckedPackageV2, function: &CheckedNodeId
                         continue;
                     }
                     if let Some(child) = nodes.get(target) {
-                        if has_tag(child, WireTag::Expression)
-                            || has_form(child, WireTag::Value, WireForm::RecordValue)
-                            || has_form(child, WireTag::Value, WireForm::TupleValue)
+                        if admitted
+                            .node_kind(&child.node_id)
+                            .is_some_and(CheckedNodeKind::is_body_walk_node)
                         {
                             children.push(target);
                         }
@@ -7469,8 +7546,9 @@ fn literal_value_using(
         Literal::Text(value) => {
             let mut types = index.types();
             types.preparation = preparation;
-            let checked_type = types.node(type_id)?;
-            if has_form(checked_type, WireTag::ScalarType, WireForm::Text) {
+            if types.admitted.node_kind(type_id)
+                == Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Text))
+            {
                 return Some(Ok(Value::String(match preparation {
                     Some(caller) => caller.text(value).ok()?,
                     None => value.into(),
@@ -7616,31 +7694,27 @@ fn literal_text_outcome(
 /// `rational_range`. The exact-type projection of that declaration fails at its
 /// semantic type, the bare `scalar_type/rational`; the bounds are read from
 /// the declaration itself, never from that scalar.
-#[ix_trace_rs::string_edge]
 #[implements("FR-226-AC-13")]
 fn bounded_rational_literal_type(
     error: &filament_contract_model::ExactTypeProjectionError,
     type_id: &CheckedNodeId,
     index: &TypeReader<'_>,
 ) -> Option<ValueType> {
-    if error.code != filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType
-        || error.form.as_deref() != Some("scalar_type/rational")
-    {
+    if error.code != filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType {
         return None;
     }
     let range = index.node(type_id)?;
-    if range.node_tag.as_ref() != "bounded_domain"
-        || range.semantic_form.as_ref() != "rational_range"
+    if index.kind(&range.node_id)
+        != Some(CheckedNodeKind::BoundedDomain(
+            BoundedDomainForm::RationalRange,
+        ))
         || !error
             .at
             .as_deref()
             .and_then(|at| index.same_id(at, &range.semantic_type))
             .unwrap_or(false)
-        || !has_form(
-            index.node(&range.semantic_type)?,
-            WireTag::ScalarType,
-            WireForm::Rational,
-        )
+        || index.kind(&range.semantic_type)
+            != Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Rational))
     {
         return None;
     }
@@ -7665,13 +7739,14 @@ fn project_literal_type_using(
                 filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType |
                 filament_contract_model::ExactTypeProjectionErrorCode::UnresolvedSelectedDeclaration
             ) || !matches!(
-                error.form.as_deref().and_then(split_tag_form),
-                Some((WireTag::ScalarType, WireForm::Unit | WireForm::Dimension))
+                index.kind(type_id),
+                Some(CheckedNodeKind::ScalarType(
+                    ScalarTypeForm::Unit | ScalarTypeForm::Dimension
+                ))
             ) {
                 return None;
             }
-            let unit_node = index.node(type_id)?;
-            if !has_form(unit_node, WireTag::ScalarType, WireForm::Unit) {
+            if index.kind(type_id) != Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Unit)) {
                 return None;
             }
             declared_unit(index, type_id).map(ValueType::Quantity)
@@ -7841,6 +7916,11 @@ fn print_effective_id(key: &NodeKey) -> filament_exact::EffectiveId {
     )
 }
 
+#[implements("FSpec-FR-322-AC-659")]
+fn reader_body_walk_node(kind: Option<CheckedNodeKind>) -> bool {
+    kind.is_some_and(CheckedNodeKind::is_body_walk_node)
+}
+
 #[cfg(test)]
 mod order_tests {
     use super::*;
@@ -7850,6 +7930,14 @@ mod order_tests {
 
     fn key(name: &str) -> NodeKey {
         NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
+    }
+
+    #[trace("FSpec-FR-322-AC-659")]
+    #[test]
+    fn map_values_are_reader_body_walk_nodes() {
+        let kind = CheckedNodeKind::Value(ValueForm::MapValue);
+        assert!(reader_body_walk_node(Some(kind)));
+        assert!(!reader_body_walk_node(None));
     }
 
     #[trace("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67", "FR-531-AC-69")]

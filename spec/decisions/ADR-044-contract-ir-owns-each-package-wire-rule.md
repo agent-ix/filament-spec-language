@@ -104,10 +104,10 @@ keep a third copy.
 Switching FSL's readers to Contract IR's walk test changes reader output: a
 `map_value` node becomes a walk node (`body_walk_node` is true for it in
 `reader_protocol_projection`), as FR-322-AC-659 requires. The pull request
-that switches the readers adds a test tagged `FSpec-FR-322-AC-659` that reads
-a package with a `map_value` in a function body and asserts the walk, and
-names the change as following FR-322-AC-659. The emitter's output does not
-change, because it writes no `map_value`.
+that switches the readers adds a reader-side test tagged
+`FSpec-FR-322-AC-659` that supplies the admitted `map_value` node kind and
+asserts it is walked. The emitter's output does not change, because it writes
+no `map_value`.
 
 ### Order of pull requests
 
@@ -149,7 +149,7 @@ their ratchet only reaches 0 once the reader calls Contract IR's accessor, and
 
 | Rule | Guard |
 | --- | --- |
-| FSL writes no wire spelling | arch-lint rule over FSL production code: no string literal compared with or assigned to `node_tag`, `semantic_form`, an operation identity or a role, and no `from_wire` outside Contract IR. Ratchet from the measured count to 0 |
+| FSL readers write no wire spelling | `arch-lint package-wire-rules --fsl <path>` scans FSL production code: no string literal compared with or assigned to checked-package `node_tag`, `semantic_form`, operation identity or role fields. It checks direct expressions, `.as_str()`/`.to_string()` chains, and common comparison macros. `CheckedOccurrenceRole::from_wire` is permitted only at the ten named reader call sites in a fixed-count data table; every other `CheckedOccurrenceRole::from_wire` call in FSL production code fails. Producer code does not call `from_wire` and retains its independent mapping. The guard ignores source-semantic-graph form checks, which do not read checked-package wire. Ratchet the reader spelling count from its measured value to 0 |
 | FSL's readers re-derive no row | `arch-lint crate-split spec/architecture/package-split.toml` (QSL-4435) over the ADR-043 split map: `fsl-package-read` may not name `emit::body_locations` or any producer module; Cargo enforces it after extraction |
 | The producer follows the standard | FSL test target that runs the emitter over every FSpec `checked-package-v2` vector with a producer side and compares its rows; it carries the vectors' trace tags |
 | The checker follows the standard | Contract IR's existing vector tests; an accessor added for FSL readers carries the criterion it implements |

@@ -2,7 +2,9 @@
 //! FR-1039: value synthesis terms read from an admitted package and its
 //! `claim_names` rows, without source recompilation.
 
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
+use filament_contract_model::{
+    BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedTerm, ClaimForm,
+};
 use filament_exact::{Integer, IntegerInterval, NodeKey};
 use filament_semantic_value::location::ExpressionOwner;
 use ix_trace_rs::implements;
@@ -102,8 +104,8 @@ impl BarePackage<'_> {
             .get(declaration)
             .copied()
             .filter(|node| {
-                node.node_tag.as_ref() == "claim"
-                    && node.semantic_form.as_ref() == "synthesis_request"
+                package.node_kind(&node.node_id)
+                    == Some(CheckedNodeKind::Claim(ClaimForm::SynthesisRequest))
             })
             .ok_or_else(|| malformed(package, declaration))?;
         let domain_id = reference(
@@ -125,8 +127,10 @@ impl BarePackage<'_> {
             .get(domain_id)
             .copied()
             .filter(|node| {
-                node.node_tag.as_ref() == "bounded_domain"
-                    && node.semantic_form.as_ref() == "integer_range"
+                package.node_kind(&node.node_id)
+                    == Some(CheckedNodeKind::BoundedDomain(
+                        BoundedDomainForm::IntegerRange,
+                    ))
             })
             .ok_or_else(|| malformed(package, declaration))?;
         let lower =

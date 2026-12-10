@@ -26,9 +26,9 @@ use fsl_package::checked_views::{
     TemporalSubjectView, ViewRefusal,
 };
 use fsl_package::{
-    AdmittedPackageRead, BarePackage, CheckedNodeId, CheckedOccurrence, CheckedPackageV2,
-    CheckedSelection, Emission, ExactTypeProjection, ExactTypeProjectionError, NativeJoinBudget,
-    SelectedExactIdentities, TemporalBinding, TemporalClauseRef,
+    AdmittedPackageRead, BarePackage, CheckedNodeId, CheckedNodeKind, CheckedOccurrence,
+    CheckedPackageV2, CheckedSelection, Emission, ExactTypeProjection, ExactTypeProjectionError,
+    NativeJoinBudget, SelectedExactIdentities, TemporalBinding, TemporalClauseRef,
 };
 
 use super::call::{
@@ -172,8 +172,10 @@ pub(super) fn clock_time_unit(clock: &fsl_package::ClockConfiguration) -> Option
 #[ix_trace_rs::string_edge]
 fn package_declares_unit(package: &CheckedPackageV2, unit: &str) -> bool {
     package.resolved_graph().nodes.iter().any(|node| {
-        node.node_tag.as_ref() == "scalar_type"
-            && node.semantic_form.as_ref() == "unit"
+        package.node_kind(&node.node_id)
+            == Some(CheckedNodeKind::ScalarType(
+                fsl_package::contract_model::ScalarTypeForm::Unit,
+            ))
             && node.declaration.as_ref().is_some_and(|declaration| {
                 declaration
                     .qualified_name

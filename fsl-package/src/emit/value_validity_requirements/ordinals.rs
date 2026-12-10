@@ -27,6 +27,7 @@ use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{frames, EmitRefusal, Omitted};
+use crate::emit::occurrence_has_role;
 use crate::emit::location_paths::Paths;
 
 /// What the checker located a use in: the declaration index of the function
@@ -148,7 +149,10 @@ fn multiply_used(graph: &CheckedGraph) -> HashSet<NodeKey> {
     let mut first = HashMap::<NodeKey, Use>::new();
     let mut multiple = HashSet::new();
     for (key, origin, location) in graph.occurrences() {
-        if !crate::wire_form::is_expression_role(origin.role().as_str()) {
+        if !occurrence_has_role(
+            &origin,
+            filament_contract_model::CheckedOccurrenceRole::Expression,
+        ) {
             continue;
         }
         let used = use_of(&location.origin);
@@ -243,7 +247,10 @@ pub(in crate::emit) fn renumber(
     let mut paths = Paths::default();
     let mut located = HashMap::<&NodeKey, HashMap<Use, Vec<(usize, u64)>>>::new();
     for (key, origin, location) in graph.occurrences() {
-        if !crate::wire_form::is_expression_role(origin.role().as_str()) {
+        if !occurrence_has_role(
+            &origin,
+            filament_contract_model::CheckedOccurrenceRole::Expression,
+        ) {
             continue;
         }
         let Some(&key) = by_key.get(&key) else {

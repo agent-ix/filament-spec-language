@@ -20,7 +20,10 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use filament_checked::model::domain_package::DomainPackageRef;
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2, ClaimNameRow, TemporalClauseName};
+use filament_contract_model::{
+    CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ClaimNameRow, FunctionForm, ProtocolForm,
+    StateForm, TemporalClauseName,
+};
 use fsl_semantics::library::LibraryName;
 
 use crate::checked_views::{self, TemporalSubjectView, ViewRefusal};
@@ -250,7 +253,10 @@ pub trait AnalysisView: sealed::Sealed {
             .resolved_graph()
             .nodes
             .iter()
-            .filter(|node| node.semantic_form.as_ref() == "protocol_clause")
+            .filter(|node| {
+                self.package().node_kind(&node.node_id)
+                    == Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolClause))
+            })
             .filter(|node| {
                 node.declaration.as_ref().is_some_and(|declaration| {
                     let parts: Vec<&str> = declaration
@@ -352,8 +358,8 @@ pub trait AnalysisView: sealed::Sealed {
     fn value_function(&self, name: &str) -> Option<ValueFunction> {
         use filament_contract_model::CheckedOccurrenceRole;
         let mut found = self.package().resolved_graph().nodes.iter().filter(|node| {
-            node.node_tag.as_ref() == "function"
-                && node.semantic_form.as_ref() == "pure_function"
+            self.package().node_kind(&node.node_id)
+                == Some(CheckedNodeKind::Function(FunctionForm::PureFunction))
                 && !is_clause_function(node)
                 && node.declaration.as_ref().is_some_and(|declared| {
                     let qualified: Vec<&str> =
@@ -409,9 +415,7 @@ pub trait AnalysisView: sealed::Sealed {
                 filament_semantic_value::provenance::OccurrenceKey::new(
                     key.clone(),
                     filament_exact::Origin::new(
-                        filament_exact::Role::new(crate::checked_v2::role_spelling(
-                            &occurrence.role,
-                        )),
+                        filament_exact::Role::new(occurrence.role.as_wire()),
                         occurrence.ordinal,
                     ),
                 )
@@ -451,7 +455,8 @@ pub trait AnalysisView: sealed::Sealed {
                     && !named.contains(&&node.node_id)
             })
             .filter(|node| {
-                let contract = node.semantic_form.as_ref() == "state_clause"
+                let contract = self.package().node_kind(&node.node_id)
+                    == Some(CheckedNodeKind::State(StateForm::StateClause))
                     && !matches!(
                         node.node_id.path.get(2),
                         Some(CheckedNodePathSegment::Name(kind)) if kind.as_ref() == "invariant"

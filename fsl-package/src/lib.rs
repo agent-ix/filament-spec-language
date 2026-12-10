@@ -177,7 +177,6 @@ pub mod protocol_view;
 mod reader_protocol_projection;
 #[cfg(feature = "std")]
 pub mod verification_plan;
-mod wire_form;
 
 #[cfg(feature = "std")]
 pub use bare::{
@@ -209,7 +208,7 @@ pub use checked::{CheckedPackage, ResolvedDependency};
 pub use checked::{EmitLimits, EmittedPackage, Import, LinkRefusal};
 #[cfg(feature = "std")]
 pub use checked_v2::{
-    checked_package_refusal_code, clause_roots, hyper_roots, occurrence_role,
+    checked_package_refusal_code, clause_roots, hyper_roots,
     read_evaluation_emission, read_evaluation_package, read_hybrids, read_import_view,
     read_terminal, read_terminals, resolve_clause_root, resolve_hyper_root,
     resolve_schedulability_root, resolve_state_graph_root, resolve_terminals, schedulability_roots,

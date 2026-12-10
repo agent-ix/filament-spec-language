@@ -432,7 +432,11 @@ impl<'a> Graph<'a> {
         let mut flows = BTreeSet::new();
         for &position in closure {
             let node = self.node(position);
-            if &*node.node_tag != "hybrid" || &*node.semantic_form != "hybrid_mode" {
+            if self.package.node_kind(&node.node_id)
+                != Some(filament_contract_model::CheckedNodeKind::Hybrid(
+                    filament_contract_model::HybridForm::Mode,
+                ))
+            {
                 continue;
             }
             let body = serde_json::to_value(&node.body)
@@ -735,7 +739,10 @@ fn hybrid_mode_skeleton(
         .copied()
         .filter(|&position| {
             let node = graph.node(position);
-            &*node.node_tag == "hybrid" && &*node.semantic_form == "hybrid_model"
+            graph.package.node_kind(&node.node_id)
+                == Some(filament_contract_model::CheckedNodeKind::Hybrid(
+                    filament_contract_model::HybridForm::Model,
+                ))
         })
         .collect();
     if model_positions.len() != 1 {

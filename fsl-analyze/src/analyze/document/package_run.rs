@@ -1255,10 +1255,9 @@ fn with_package_settlement<R>(
                     })
                 };
                 let Some(owner) = owner else { return Ok(None) };
-                let role = fsl_package::occurrence_role(item.claim.origin().role().as_str());
                 let row = owner.package().requirement_items().iter().find(|row| {
                     owner.node_key(&row.claim).as_ref() == Some(item.claim.node())
-                        && Some(&row.occurrence.role) == role.as_ref()
+                        && row.occurrence.role.as_wire() == item.claim.origin().role().as_str()
                         && row.occurrence.ordinal == item.claim.origin().ordinal()
                         && serde_json::to_value(row.kind).ok().as_ref()
                             == Some(&json!(capability_wire(item.kind)))
@@ -2398,7 +2397,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         {
             return Err(fault());
         }
-        let role = fsl_package::occurrence_role(occurrence.origin().role().as_str());
+        let role = [
+            filament_contract_model::CheckedOccurrenceRole::Declaration,
+            filament_contract_model::CheckedOccurrenceRole::Generated,
+        ]
+        .into_iter()
+        .find(|role| role.as_wire() == occurrence.origin().role().as_str());
         let input = match role {
             Some(filament_contract_model::CheckedOccurrenceRole::Declaration)
                 if occurrence.origin().ordinal() == 0 =>
