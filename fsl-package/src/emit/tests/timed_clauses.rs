@@ -1596,7 +1596,7 @@ fn point_bound_emission(
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine-model"),
         "program.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     let raw = parsed.source().reference().clone();

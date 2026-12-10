@@ -84,7 +84,7 @@ fn package_from_source(source: &str) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -123,7 +123,7 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -675,7 +675,7 @@ fn compensation_package() -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("protocol-slots", "unit.native"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the compensation fixture");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

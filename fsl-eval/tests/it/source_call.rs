@@ -50,7 +50,7 @@ fn a_function_compiled_from_source_is_called_by_name() {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         UNIT.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -259,7 +259,7 @@ fn package_with_truncating_division(declarations: &str) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the division unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -303,7 +303,7 @@ fn package_of_with_mode(declarations: &str, mode: CheckMode) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -418,7 +418,7 @@ fn operator_declarations(body: &str, parameters: &str, result: &str) -> PackageD
         fsl_foundation::SourceIdentity::new("a", "division"),
         "division.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the operator");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -747,7 +747,7 @@ fn state_only_and_complete_clause_slash_keep_the_rational_context_explicit() {
                 fsl_foundation::SourceIdentity::new("a", "state-division"),
                 "state-division.native",
                 text.as_bytes(),
-                fsl_cst::Limits::default(),
+                fsl_cst::SyntaxLimits::default(),
             )
             .expect("S1 reads state clauses");
             assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

@@ -30,9 +30,10 @@ use fsl_semantics::library::LibraryName;
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::CheckedGraph;
 
-use crate::compile::{recompile_request, CompileRequest, CompiledPackage};
+use crate::compile::{recompile_request, CompileRequest};
 use crate::execute::{LimitAboveReader, ReplayRefusal};
 use crate::spine::CompileRefusal;
+use crate::spine::EmittedUnit;
 
 /// One case of an admitted enum: its identifier and the key the checker
 /// minted for its member node.
@@ -406,7 +407,7 @@ fn unknown_what(declaration: &NodeKey, case: &Option<Identifier>) -> String {
 #[derive(Clone, Debug)]
 pub struct AdmittedContext {
     package: LibraryName,
-    package_bytes: Box<[u8]>,
+    package_bytes: fsl_package::EmittedPackage,
     enums: BTreeMap<NodeKey, AdmittedEnum>,
     foreign: BTreeMap<NodeKey, LibraryName>,
     composites: BTreeMap<NodeKey, AdmittedComposite>,
@@ -439,11 +440,9 @@ impl AdmittedContext {
         &self.graph
     }
 
-    /// The exact emitted checked-package bytes admitted by this context,
-    /// including its source lock and checked body. A consumer can compare
-    /// these with the original package before using any admitted lookup.
+    /// The exact checked-package bytes admitted by this context.
     pub fn package_bytes(&self) -> &[u8] {
-        &self.package_bytes
+        self.package_bytes.bytes()
     }
 
     /// Every enum declaration this package admitted, ascending by key.
@@ -602,30 +601,6 @@ impl AdmittedContext {
     }
 }
 
-/// A unit compiled and emitted, with the context its check admitted.
-#[derive(Clone, Debug)]
-pub struct AdmittedCompilation {
-    package: CompiledPackage,
-    context: AdmittedContext,
-}
-
-impl AdmittedCompilation {
-    /// The emitted package.
-    pub fn package(&self) -> &CompiledPackage {
-        &self.package
-    }
-
-    /// The context the unit's check admitted.
-    pub fn context(&self) -> &AdmittedContext {
-        &self.context
-    }
-
-    /// The emitted package and the admitted context.
-    pub fn into_parts(self) -> (CompiledPackage, AdmittedContext) {
-        (self.package, self.context)
-    }
-}
-
 /// A bound that stopped [`compile_admitted`].
 #[derive(Debug, thiserror::Error)]
 pub enum AdmittedResource {
@@ -728,7 +703,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             | ReplayRefusal::RefinementSubject(_)
             | ReplayRefusal::MissingFairnessPremise { .. }
             | ReplayRefusal::ObservedTemporalMismatch { .. }
-            | ReplayRefusal::ObservedTemporalInput { .. }
+            | ReplayRefusal::ObservedTemporalInput(_)
             | ReplayRefusal::ObservedTemporalRefusal(_)
             | ReplayRefusal::ClauseIdentity(_)
             | ReplayRefusal::WrongObservation { .. }
@@ -772,24 +747,21 @@ fn classify(refusal: CompileRefusal) -> AdmittedRefusal {
 /// a broken FSL invariant.
 pub fn compile_admitted(
     request: CompileRequest<'_>,
-) -> Result<AdmittedCompilation, AdmittedRefusal> {
+) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
     let compiled = recompile_request(request)?;
     let context = context_of(
         compiled.checked.package(),
         &compiled.package,
-        compiled.emitted.package().bytes(),
+        compiled.emitted.package(),
     )
     .map_err(AdmittedRefusal::Fault)?;
-    Ok(AdmittedCompilation {
-        package: CompiledPackage::new(compiled.emitted),
-        context,
-    })
+    Ok(compiled.emitted.with_context(context))
 }
 
 pub(crate) fn context_of(
     package: &CheckedPackage,
     name: &LibraryName,
-    package_bytes: &[u8],
+    package_bytes: &fsl_package::EmittedPackage,
 ) -> Result<AdmittedContext, FaultEnvelope> {
     let enums = enum_table(package.graph())?;
     let composites = composite_table(package.graph())?;
@@ -840,12 +812,12 @@ pub(crate) fn context_of(
         }
         pending.extend(dependency.dependencies().iter());
     }
-    let graph = WireGraph::read_package_bytes(package_bytes)
+    let graph = WireGraph::read_package_bytes(package_bytes.bytes())
         .map_err(|_| InternalFault::new("replay", "emitted-node-ids-rebuild-structural-keys"))?;
     Ok(AdmittedContext {
         package: name.clone(),
+        package_bytes: package_bytes.clone(),
         graph,
-        package_bytes: package_bytes.into(),
         enums,
         foreign,
         composites,

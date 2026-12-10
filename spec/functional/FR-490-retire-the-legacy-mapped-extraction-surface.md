@@ -46,7 +46,7 @@ define.
 | --- | --- | --- |
 | FR-490-AC-1 | A downstream Rust crate cannot import the root package's `mapped` module or `command::extraction` module or its output types. The implementation removes `src/mapped.rs`, `src/command/extraction.rs`, `src/command/output/extraction.rs`, and `tests/it/mapped.rs`. | Test |
 | FR-490-AC-2 | Root `Cargo.toml` declares neither a `filament-extraction` feature nor a direct optional `fsl-source` dependency; it has no compatibility feature, alias, or fallback for either. The `fsl-source` workspace crate and `fsl-replay/filament-extraction` feature remain declared. | Test |
-| FR-490-AC-3 | After the root surfaces are removed, FR-030-AC-1, FR-030-AC-2 and FR-031-AC-2 each remain backed by a passing test owned by `fsl-replay` or `fsl-source`, with that acceptance-criterion ID on the test's trace tags. The tests now at `tests/it/config_version_spine.rs` and `tests/it/spine_run.rs` move to that owning crate as needed; the existing `fsl-source` tests tagged for FR-030-AC-3/4/5 remain. The replay feature and the root integration cases build and pass with the owning feature enabled. | Test (TC-484) |
+| FR-490-AC-3 | After the root surfaces are removed, FR-030-AC-1, FR-030-AC-2 and FR-031-AC-2 each remain backed by a passing test owned by `fsl-replay` or `fsl-source`, with that acceptance-criterion ID on the test's trace tags. The tests now at `tests/it/config_version_spine.rs` and `fsl-command/tests/it/spine_run.rs` move to that owning crate as needed; the existing `fsl-source` tests tagged for FR-030-AC-3/4/5 remain. The replay feature and the root integration cases build and pass with the owning feature enabled. | Test (TC-484) |
 
 ## Dependencies
 

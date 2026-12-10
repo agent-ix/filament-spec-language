@@ -44,7 +44,7 @@ fn with_routes<R>(
         SourceIdentity::new("a", "aggregate-route"),
         "aggregate-route.native",
         env.fixture.text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the aggregate clause");
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the clause");

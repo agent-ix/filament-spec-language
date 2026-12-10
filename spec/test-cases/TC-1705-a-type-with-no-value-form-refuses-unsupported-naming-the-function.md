@@ -18,7 +18,7 @@ Scope: FR-650-AC-6.
 
 Compile units whose function declares a collection over a population as its result, and one as a parameter; run the fixture package `tests/fixtures/population-collection.checked-package.json`, which declares those types for `gives` and `takes`, through a `package` selection; run functions over `Quantity<s>`, `Map<String, Int[0, 9]>[0, 2]`, a Reference and a top-level population.
 
-Tag the tests `#[trace("TC-1705", "FR-650-AC-6")]`; they live in `tests/it/run_values.rs`.
+Tag the tests `#[trace("TC-1705", "FR-650-AC-6")]`; they live in `fsl-command/tests/it/run_values.rs`.
 
 ## Expected Results
 

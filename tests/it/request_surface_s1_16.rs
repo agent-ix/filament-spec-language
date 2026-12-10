@@ -2849,7 +2849,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     ))
     .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::RunLimits::default(),
+        limits: fsl_command::command::CommandRunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
@@ -2867,7 +2867,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     let failing_path = directory.path().join("failing-lowering.json");
     std::fs::write(&failing_path, serde_json::to_vec(&failing_request).unwrap()).unwrap();
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::RunLimits::default(),
+        limits: fsl_command::command::CommandRunLimits::default(),
         ..fsl_command::command::RunRequest::new(&failing_path, &crate::negotiation::Fr290)
     })
     .unwrap_or_else(|error| panic!("the failing clause still prepares: {error}"));
@@ -2886,9 +2886,9 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     assert!(paths.contains(&"spine-model.semantic-ir.json"), "{paths:?}");
 
     let limited = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::RunLimits {
+        limits: fsl_command::command::CommandRunLimits {
             dependent_bytes: 1,
-            ..fsl_command::command::RunLimits::default()
+            ..fsl_command::command::CommandRunLimits::default()
         },
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
@@ -2900,7 +2900,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
 
     let limits = std::collections::BTreeMap::from([(Setting::S1Nodes, 1)]);
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::RunLimits::default(),
+        limits: fsl_command::command::CommandRunLimits::default(),
         overrides: fsl_command::command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
@@ -2940,7 +2940,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
 
     let limits = std::collections::BTreeMap::from([(Setting::EmitOutputBytes, 1)]);
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::RunLimits::default(),
+        limits: fsl_command::command::CommandRunLimits::default(),
         overrides: fsl_command::command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
@@ -4534,7 +4534,7 @@ fn package_remainder_caller_sources_admit_and_leave_tl_atoms_canonical() {
 #[test]
 #[trace("TC-3019", "FR-026-AC-8", "NFR-009-M-4")]
 fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
-    use fsl_command::command::{prepare_run, RunLimits};
+    use fsl_command::command::{prepare_run, CommandRunLimits};
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     let unit = low(EVENT_POSITION, "always[0,3] holds(c.versionNumber <= 2)");
@@ -4565,7 +4565,7 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     })
     .sum::<usize>()
         + 61 * unit.len();
-    let limits = RunLimits {
+    let limits = CommandRunLimits {
         request_bytes: bytes.len(),
         dependent_bytes,
     };
@@ -4576,14 +4576,14 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     .expect("64 selected files exactly at both byte bounds admit");
     for (limits, setting) in [
         (
-            RunLimits {
+            CommandRunLimits {
                 request_bytes: bytes.len() - 1,
                 ..limits
             },
             "request_bytes",
         ),
         (
-            RunLimits {
+            CommandRunLimits {
                 dependent_bytes: dependent_bytes - 1,
                 ..limits
             },
@@ -4607,7 +4607,7 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
         .push(selected);
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     let refusal = prepare_run(&fsl_command::command::RunRequest {
-        limits: RunLimits::default(),
+        limits: CommandRunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .err()
@@ -4620,7 +4620,7 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     request["request"]["sources"] = json!([]);
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     prepare_run(&fsl_command::command::RunRequest {
-        limits: RunLimits::default(),
+        limits: CommandRunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .expect("the next invocation has fresh budgets");
@@ -5139,7 +5139,7 @@ fn package_window_adapter_controls(
             trace: &trace,
             over: &over,
             ledger: None,
-            emit: replay::PackageLimits::default().emit(),
+            emit: replay::PackageEmissionLimits::default().emit(),
         })
         .expect("the snapshot route reports");
         let bound = report.binding.as_deref().expect("the snapshot run binds");

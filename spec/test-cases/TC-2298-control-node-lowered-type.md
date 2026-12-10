@@ -26,5 +26,5 @@ Scope: FR-495-AC-23.
 - Step 1: `ifi`'s `if` has `result_type` equal to the `mod` application's (`Integer`); `ifb`'s `if` has the `Int[0, 11]` node and one narrow over the application; `letif` has exactly one narrow, over the read of `x`, and the `mod` record has no direct narrow and bound `Int[0, 11]`.
 - Step 2: `undefined_expression`/`unproved-range` at the read of `x`.
 
-Test: `tests/it/control_node_lowered_type.rs`
+Test: `fsl-command/tests/it/control_node_lowered_type.rs`
 `a_control_node_takes_the_hull_of_its_leaves_lowered_types`.

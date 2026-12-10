@@ -534,6 +534,47 @@ fn parameters(form: &TemporalClauseForm) -> Vec<&ParameterForm> {
     parameters
 }
 
+/// The aggregate kind `kind` names, refusing a quantile level outside `(0, 1)`
+/// (FR-194).
+fn aggregate_kind(
+    kind: &fsl_forms::AggregateKindForm,
+    declarations: &TemporalDeclarations<'_>,
+    refusals: &mut Vec<TemporalCause>,
+) -> Result<Option<AggregateKind>, StageFailure<SemanticCheckRefusal>> {
+    Ok(match kind {
+        fsl_forms::AggregateKindForm::Count => Some(AggregateKind::Count),
+        fsl_forms::AggregateKindForm::Sum => Some(AggregateKind::Sum),
+        fsl_forms::AggregateKindForm::Min => Some(AggregateKind::Min),
+        fsl_forms::AggregateKindForm::Max => Some(AggregateKind::Max),
+        fsl_forms::AggregateKindForm::Fraction(_) => Some(AggregateKind::Fraction),
+        fsl_forms::AggregateKindForm::Quantile(level) => {
+            match super::probabilistic::exact_value(level, declarations.timed.rational_bits) {
+                Ok(value)
+                    if value > Rational::from_integer(Integer::zero())
+                        && value < Rational::from_integer(Integer::one()) =>
+                {
+                    Some(AggregateKind::Quantile(value))
+                }
+                Ok(_) | Err(super::probabilistic::ExactFault::ZeroDenominator) => {
+                    refusals.push(TemporalCause::InvalidAggregateValue { span: level.span });
+                    None
+                }
+                Err(super::probabilistic::ExactFault::AboveCeiling { bits }) => {
+                    return Err(located(
+                        LimitExceeded::new(
+                            Setting::S3RationalBits,
+                            declarations.timed.rational_bits,
+                            u128::from(bits),
+                        ),
+                        declarations,
+                        level.span,
+                    ));
+                }
+            }
+        }
+    })
+}
+
 /// A timestamped-event aggregate bound converted exactly into `target`, the
 /// selected clock unit (or, with no clock selected, the lower bound's time
 /// unit), with `s3.rational_bits` charged on the written magnitude and again
@@ -926,38 +967,7 @@ fn check_clause(
                 span: atom.term.span,
             });
         }
-        let kind = match &atom.term.kind {
-            fsl_forms::AggregateKindForm::Count => Some(AggregateKind::Count),
-            fsl_forms::AggregateKindForm::Sum => Some(AggregateKind::Sum),
-            fsl_forms::AggregateKindForm::Min => Some(AggregateKind::Min),
-            fsl_forms::AggregateKindForm::Max => Some(AggregateKind::Max),
-            fsl_forms::AggregateKindForm::Fraction(_) => Some(AggregateKind::Fraction),
-            fsl_forms::AggregateKindForm::Quantile(level) => {
-                match super::probabilistic::exact_value(level, declarations.timed.rational_bits) {
-                    Ok(value)
-                        if value > Rational::from_integer(Integer::zero())
-                            && value < Rational::from_integer(Integer::one()) =>
-                    {
-                        Some(AggregateKind::Quantile(value))
-                    }
-                    Ok(_) | Err(super::probabilistic::ExactFault::ZeroDenominator) => {
-                        refusals.push(TemporalCause::InvalidAggregateValue { span: level.span });
-                        None
-                    }
-                    Err(super::probabilistic::ExactFault::AboveCeiling { bits }) => {
-                        return Err(located(
-                            LimitExceeded::new(
-                                Setting::S3RationalBits,
-                                declarations.timed.rational_bits,
-                                u128::from(bits),
-                            ),
-                            declarations,
-                            level.span,
-                        ));
-                    }
-                }
-            }
-        };
+        let kind = aggregate_kind(&atom.term.kind, declarations, &mut refusals)?;
         // FR-194: an omitted `min_count` is the term written `min_count 1`.
         if let (Some(kind), Some(window)) = (kind, window) {
             if let Some(nodes) = nominal_nodes {
@@ -1914,7 +1924,7 @@ pub fn check_clauses(
             let mut scopes = crate::family::ScopeStack::default();
             let mut cx = CheckContext::new(
                 &declarations,
-                crate::family::StageLimits {
+                crate::family::FamilyContractStageLimits {
                     input_bytes: u64::MAX,
                     node_count: u64::MAX,
                 },

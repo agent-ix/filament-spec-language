@@ -48,6 +48,19 @@ enum Lowering {
     Refused(TaskSetRefusal),
 }
 
+#[derive(Debug)]
+pub(super) enum ClosedFormRetentionError {
+    /// The request owner's output limit rejected source retention.
+    OutputAdmission {
+        /// The original stopped outcome.
+        original: fsl_replay::ClosedFormOutcome,
+        /// The owner's typed refusal.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+    /// Retention returned a terminal value outside the incomplete forms.
+    UnexpectedTerminal(fsl_replay::TerminalValue),
+}
+
 /// The EN-7 item of the checked claim at `claim`, or `None` when the package
 /// holds no schedulability claim there.
 pub(super) fn schedule_item<'a>(
@@ -114,21 +127,28 @@ pub(super) fn subject_item<'a>(
             let outcome =
                 schedulability::analyze(&subject, &ScheduleLimits { max_demand_points }, cancel);
             let miss = miss_wire(&name, &unit, &subject, &outcome);
-            let (value, outcome) =
-                match fsl_replay::settle_retaining(&subject, outcome, output_owner, cancel) {
-                    Ok(pair) => pair,
-                    Err((original, failure)) => {
-                        return Err(super::AnalyzeRefusal::ClosedFormRetention {
-                            subject,
-                            original: Box::new(original),
-                            miss,
-                            accounting: Box::new(accounting),
-                            failure,
-                        })
-                    }
-                };
+            let (value, outcome) = match settle_analyzed(&subject, outcome, output_owner, cancel) {
+                Ok(pair) => pair,
+                Err(ClosedFormRetentionError::OutputAdmission { original, failure }) => {
+                    return Err(super::AnalyzeRefusal::ClosedFormRetention {
+                        subject,
+                        original: Box::new(original),
+                        miss,
+                        accounting: Box::new(accounting),
+                        failure,
+                    })
+                }
+                Err(ClosedFormRetentionError::UnexpectedTerminal(terminal)) => {
+                    return Err(super::AnalyzeRefusal::ClosedFormRetentionInvariant {
+                        subject,
+                        terminal,
+                        miss,
+                        accounting: Box::new(accounting),
+                    })
+                }
+            };
             super::accounting::update(&mut accounting, |record| {
-                super::accounting::value_stop(record, &value)
+                super::settlement::accounting::value_stop(record, &value)
             });
             Ok(EngineReport::ClosedForm(Box::new(ClosedFormReport {
                 value,
@@ -139,6 +159,117 @@ pub(super) fn subject_item<'a>(
         },
     )
 }
+
+/// FR-248's verdict map over EN-7's outcome: an owned stop is retained under
+/// the output owner (FSpec-FR-331-AC-87), and every claimed verdict settles
+/// only after the checker's independent recomputation agrees.
+#[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3", "FSpec-FR-331-AC-87")]
+pub(super) fn settle_analyzed(
+    subject: &ScheduleSubject,
+    outcome: fsl_replay::ClosedFormOutcome,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+    cancel: &filament_exact::Cancel,
+) -> Result<(TerminalValue, fsl_replay::ClosedFormOutcome), ClosedFormRetentionError> {
+    use filament_semantic_value::catalog::Category;
+    use fsl_replay::{Certification, InconclusiveCause, ProofBasis};
+
+    match outcome {
+        fsl_replay::ClosedFormOutcome::Stopped(cause) => {
+            match TerminalValue::Incomplete(cause).try_split_for_retention(owner) {
+                Ok((terminal, original)) => match stopped_outcome(original) {
+                    Ok(outcome) => Ok((terminal, outcome)),
+                    Err(terminal) => Err(ClosedFormRetentionError::UnexpectedTerminal(terminal)),
+                },
+                Err((original, failure)) => match stopped_outcome(original) {
+                    Ok(original) => {
+                        Err(ClosedFormRetentionError::OutputAdmission { original, failure })
+                    }
+                    Err(terminal) => Err(ClosedFormRetentionError::UnexpectedTerminal(terminal)),
+                },
+            }
+        }
+        fsl_replay::ClosedFormOutcome::StoppedShared(cause) => Ok((
+            TerminalValue::IncompleteShared(std::sync::Arc::clone(&cause)),
+            fsl_replay::ClosedFormOutcome::StoppedShared(cause),
+        )),
+        outcome @ fsl_replay::ClosedFormOutcome::Schedulable(_) => Ok((
+            checked_claim(
+                subject,
+                &outcome,
+                Category::Success,
+                TerminalValue::Proved {
+                    basis: ProofBasis::ClosedForm {
+                        analysis: subject.analysis(),
+                    },
+                    certification: Certification::Certified,
+                },
+                cancel,
+            ),
+            outcome,
+        )),
+        outcome @ fsl_replay::ClosedFormOutcome::Miss(_) => Ok((
+            checked_claim(
+                subject,
+                &outcome,
+                Category::Violation,
+                TerminalValue::Refuted,
+                cancel,
+            ),
+            outcome,
+        )),
+        outcome @ fsl_replay::ClosedFormOutcome::SufficientTestFailed(_) => Ok((
+            checked_claim(
+                subject,
+                &outcome,
+                Category::Inconclusive,
+                TerminalValue::Inconclusive(InconclusiveCause::SufficientTestFailed),
+                cancel,
+            ),
+            outcome,
+        )),
+    }
+}
+
+/// The stop outcome of an incomplete terminal the retention split returned.
+#[implements("FSpec-FR-331-AC-87")]
+fn stopped_outcome(value: TerminalValue) -> Result<fsl_replay::ClosedFormOutcome, TerminalValue> {
+    match value {
+        TerminalValue::Incomplete(cause) => Ok(fsl_replay::ClosedFormOutcome::Stopped(cause)),
+        TerminalValue::IncompleteShared(cause) => {
+            Ok(fsl_replay::ClosedFormOutcome::StoppedShared(cause))
+        }
+        terminal => Err(terminal),
+    }
+}
+
+/// The claimed verdict, kept only when the checker's recomputation agrees.
+#[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3")]
+fn checked_claim(
+    subject: &ScheduleSubject,
+    outcome: &fsl_replay::ClosedFormOutcome,
+    claimed: filament_semantic_value::catalog::Category,
+    agreed: TerminalValue,
+    cancel: &filament_exact::Cancel,
+) -> TerminalValue {
+    use filament_semantic_value::catalog::Category;
+    use fsl_replay::{ClosedFormCheck, DisagreementCause, IncompleteCause, InconclusiveCause};
+
+    match fsl_replay::recompute(subject, outcome, cancel) {
+        ClosedFormCheck::Agrees => agreed,
+        ClosedFormCheck::Cancelled(source) => {
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source })
+        }
+        ClosedFormCheck::Disagrees(_) => TerminalValue::Inconclusive(
+            InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
+                proved: fsl_replay::ReplayResultVerdict::from_category(claimed),
+                replayed: fsl_replay::ReplayResultVerdict::from_category(Category::Inconclusive),
+            }),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests;
 
 fn item<'a>(
     request_index: RequestIndex,

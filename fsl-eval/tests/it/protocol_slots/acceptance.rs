@@ -86,7 +86,7 @@ fn fixture_named(
         fsl_foundation::SourceIdentity::new("protocol", "acceptance"),
         "acceptance.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .unwrap();
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

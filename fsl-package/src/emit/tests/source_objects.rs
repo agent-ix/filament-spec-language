@@ -174,7 +174,7 @@ fn fixture_s_m_emits_the_selected_and_source_object_routes() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:s-m"),
         "program.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     assert_eq!(parsed.diagnostics(), []);
@@ -1539,7 +1539,7 @@ fn fixture_d_emission_has_no_source_object_operations() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:d"),
         "program.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     assert_eq!(parsed.diagnostics(), []);
@@ -1645,7 +1645,7 @@ fn source_object_node_identity_differs_from_selected_model_node_identity() {
             fsl_foundation::SourceIdentity::new("agent-ix", "test:s-m-identity"),
             "program.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 admits the unit");
         assert_eq!(parsed.diagnostics(), []);

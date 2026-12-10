@@ -1955,7 +1955,7 @@ fn import_protocol_dependency(
         fsl_foundation::SourceIdentity::new("agent-ix", "test:protocol-dependency"),
         "dependency.native",
         dependency_unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("dependency unit parses");
     let dependency_unit = fsl_forms::build_unit(&parsed).expect("dependency unit form");
@@ -2002,7 +2002,7 @@ fn import_protocol_dependency(
         fsl_foundation::SourceIdentity::new("agent-ix", "test:root"),
         "program.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("unit parses");
     assert_eq!(parsed.diagnostics(), []);
@@ -2433,7 +2433,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:wrong-owner"),
         "wrong-owner.native",
         wrong_owner.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("wrong-owner unit parses");
     let unit_form = fsl_forms::build_unit(&parsed).expect("wrong-owner unit form");
@@ -2481,7 +2481,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
             fsl_foundation::SourceIdentity::new("agent-ix", format!("test:missing-{absent}")),
             "missing.native",
             missing_clause.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("missing-clause unit parses");
         let unit_form = fsl_forms::build_unit(&parsed).expect("missing-clause unit form");
@@ -2561,7 +2561,7 @@ fn assert_dependency_node_rows_check_the_receiver() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:dep-protocol"),
         "dependency.native",
         dependency_unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("dependency unit parses");
     let form = fsl_forms::build_unit(&parsed).expect("dependency unit form");
@@ -2618,7 +2618,7 @@ fn assert_dependency_node_rows_check_the_receiver() {
             fsl_foundation::SourceIdentity::new("agent-ix", "test:root"),
             "root.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("root unit parses");
         let form = fsl_forms::build_unit(&parsed).expect("root unit form");

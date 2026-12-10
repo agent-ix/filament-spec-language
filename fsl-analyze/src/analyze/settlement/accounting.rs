@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Read terminal outcomes for accounting in the analyzer adapter.
+
+use fsl_foundation::budget::OutputAdmission;
+use fsl_replay::outcome::accounting::{
+    AccountingError, AccountingMethod, AccountingSettlement, ItemAccounting,
+};
+use fsl_replay::{ProofBasis, TerminalValue};
+use ix_trace_rs::implements;
+
+use super::super::{AnalysisSettlement, AnalyzeRecord, Engine};
+
+/// Complete accounting after the analyzer route has settled.
+#[implements("FR-621-AC-37")]
+pub(crate) fn finish(
+    record: &mut AnalyzeRecord,
+    engine: &Engine,
+    output_owner: &mut OutputAdmission,
+) {
+    let previous = std::mem::replace(&mut *record.accounting, Err(AccountingError::Identity));
+    *record.accounting = capture(record, engine, previous, output_owner);
+}
+
+#[implements("FR-621-AC-37")]
+fn capture(
+    record: &AnalyzeRecord,
+    engine: &Engine,
+    previous: Result<ItemAccounting, AccountingError>,
+    output_owner: &mut OutputAdmission,
+) -> Result<ItemAccounting, AccountingError> {
+    let terminal = match &record.settlement {
+        AnalysisSettlement::Disposed(_) => None,
+        AnalysisSettlement::Terminal(terminal) => Some(terminal.as_ref()),
+    };
+    if terminal.is_none_or(fsl_replay::TerminalRecord::settled_by_disposition) {
+        return ItemAccounting::new(record.request_index, AccountingSettlement::Disposition);
+    }
+    let mut accounting = previous?;
+    accounting.validate_identity(record.request_index, AccountingSettlement::Result)?;
+    if let Some(model) = record.model_check.as_deref() {
+        model_parameters(&mut accounting, model, output_owner)?;
+    }
+    if let Some(protocol) = record.protocol_check.as_deref() {
+        model_parameters(&mut accounting, protocol, output_owner)?;
+    }
+    if let Some(zone) = record.zone_check.as_deref() {
+        super::super::accounting::reached(&mut accounting, zone.limit_reached)?;
+    }
+    if let Some(terminal) = terminal {
+        record_fingerprint_collision(&mut accounting, terminal)?;
+        let warning_bytes = terminal.warning_copy_bytes();
+        if warning_bytes != 0 {
+            let work = u64::try_from(warning_bytes)
+                .map_err(|_| AccountingError::WarningStorageOverflow)?;
+            let bytes = usize::try_from(warning_bytes)
+                .map_err(|_| AccountingError::WarningStorageOverflow)?;
+            output_owner
+                .admit_work(work)
+                .map_err(AccountingError::OutputAdmission)?;
+            output_owner
+                .admit_output_materialization(bytes)
+                .map_err(AccountingError::OutputAdmission)?;
+        }
+        for warning in terminal.warnings() {
+            accounting.push_warning_once(warning, output_owner)?;
+        }
+    }
+    if engine.provider.is_none() && accounting.tool().is_none() {
+        accounting.set_tool(engine.tool.clone())?;
+    }
+    accounting.validate_native()?;
+    Ok(accounting)
+}
+
+/// Account for the native stop recorded by a terminal value.
+#[implements("FR-621-AC-37")]
+pub(crate) fn value_stop(
+    accounting: &mut ItemAccounting,
+    value: &TerminalValue,
+) -> Result<(), AccountingError> {
+    if let Some(cause) = value.incomplete_cause() {
+        super::super::accounting::incomplete_stop(accounting, cause)?;
+    }
+    Ok(())
+}
+
+/// Select the accounting method from the terminal proof's actual basis.
+#[implements("FR-621-AC-37")]
+pub(crate) fn exploration_method(value: &TerminalValue) -> AccountingMethod {
+    match value.proof_view() {
+        Some((ProofBasis::Reduced { reductions }, _)) if !reductions.is_empty() => {
+            AccountingMethod::ReducedExploration
+        }
+        _ => AccountingMethod::Exploration,
+    }
+}
+
+/// Record the fingerprint-collision accounting carried by a terminal value.
+#[implements("FR-621-AC-37")]
+pub(crate) fn record_fingerprint_collision(
+    accounting: &mut ItemAccounting,
+    terminal: &fsl_replay::TerminalRecord,
+) -> Result<(), AccountingError> {
+    if let TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::FingerprintCollisionBound {
+        fingerprint_bits,
+        fingerprint_seed,
+        fingerprint_key_inputs,
+    }) = terminal.value()
+    {
+        if accounting.fingerprint().is_none() {
+            accounting.set_fingerprint(
+                *fingerprint_bits,
+                fingerprint_seed,
+                *fingerprint_key_inputs,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Replace fingerprint accounting with the hyper-result's retained value.
+#[implements("FR-621-AC-37")]
+pub(crate) fn set_fingerprint_collision(
+    accounting: &mut ItemAccounting,
+    hyper: &fsl_replay::HyperRecord,
+) -> Result<(), AccountingError> {
+    if let TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::FingerprintCollisionBound {
+        fingerprint_bits,
+        fingerprint_seed,
+        fingerprint_key_inputs,
+    }) = hyper.value.native_value()
+    {
+        accounting.set_fingerprint(*fingerprint_bits, fingerprint_seed, *fingerprint_key_inputs)?;
+    }
+    Ok(())
+}
+
+/// Account for a hyper-result after reading its terminal proof metadata.
+#[implements("FR-621-AC-37")]
+pub(crate) fn hyper_parameters(
+    accounting: &mut ItemAccounting,
+    hyper: &fsl_replay::HyperRecord,
+    form: Option<&filament_checked::model::hyper::HyperForm>,
+    used_reductions: bool,
+) -> Result<(), AccountingError> {
+    let method = if hyper.method == fsl_replay::K_INDUCTION {
+        AccountingMethod::Induction
+    } else if used_reductions {
+        AccountingMethod::ReducedExploration
+    } else {
+        exploration_method(&hyper.value)
+    };
+    accounting.set_method(method, hyper.depth)?;
+    set_fingerprint_collision(accounting, hyper)?;
+    for used in &hyper.limits {
+        match used.limit {
+            fsl_replay::ModelCheckLimit::MaxWitnessSet
+                if !matches!(
+                    form,
+                    Some(filament_checked::model::hyper::HyperForm::ForallExistsSafety)
+                ) =>
+            {
+                continue;
+            }
+            fsl_replay::ModelCheckLimit::MaxRelationTuples => continue,
+            _ => {}
+        }
+        accounting.set_limit(used.limit.as_str(), used.value)?;
+    }
+    super::super::accounting::reached(accounting, hyper.limit_reached)
+}
+
+/// Apply model-result metadata after the engine returns its terminal value.
+#[implements("FR-621-AC-37")]
+pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition, D>(
+    accounting: &mut ItemAccounting,
+    model: &fsl_replay::ModelCheckRecord<T, D>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<(), AccountingError> {
+    for (limit, value) in &model.limits {
+        accounting.set_limit(limit.as_str(), *value)?;
+    }
+    let method = if model.method == fsl_replay::K_INDUCTION {
+        AccountingMethod::Induction
+    } else {
+        exploration_method(&model.value)
+    };
+    super::super::accounting::model_metadata(accounting, model, method, output_owner)
+}
+
+/// Account for a graph result with its adapter-side terminal-value reading.
+#[implements("FR-621-AC-37")]
+pub(crate) fn graph_parameters(
+    accounting: &mut ItemAccounting,
+    graph: &fsl_replay::StateGraphRecord,
+) -> Result<(), AccountingError> {
+    accounting.set_method(exploration_method(&graph.value), graph.max_depth)?;
+    for (limit, value) in &graph.limits {
+        accounting.set_limit(limit.as_str(), *value)?;
+    }
+    super::super::accounting::reached(accounting, graph.limit_reached)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use fsl_replay::outcome::accounting::AccountingMethod;
+    use fsl_replay::{AppliedReduction, Certification, ProofBasis, Proviso, TerminalValue};
+    use ix_trace_rs::trace;
+
+    use super::exploration_method;
+
+    #[test]
+    #[trace("FR-621-AC-37")]
+    fn reduced_method_preserves_native_basis_through_shared_certification_views() {
+        for nonempty in [false, true] {
+            let reductions = || {
+                if nonempty {
+                    vec![AppliedReduction::PartialOrder {
+                        proviso: Proviso::BreadthFirstRevisit,
+                    }]
+                } else {
+                    Vec::new()
+                }
+            };
+            let expected = if nonempty {
+                AccountingMethod::ReducedExploration
+            } else {
+                AccountingMethod::Exploration
+            };
+            let native = TerminalValue::Proved {
+                basis: ProofBasis::Reduced {
+                    reductions: reductions(),
+                },
+                certification: Certification::Uncertified,
+            };
+            assert_eq!(exploration_method(&native), expected);
+            assert_eq!(native.certification(), Some(Certification::Uncertified));
+
+            let original = Arc::new(TerminalValue::Proved {
+                basis: ProofBasis::Reduced {
+                    reductions: reductions(),
+                },
+                certification: Certification::Certified,
+            });
+            assert_eq!(exploration_method(original.as_ref()), expected);
+            let original_basis = original.proof_view().expect("authored proof source").0;
+            let ProofBasis::Reduced { reductions } = original_basis else {
+                panic!("the fixture retains its original reduction metadata");
+            };
+            let original_storage = reductions.as_ptr();
+            let shared = TerminalValue::Shared(Arc::clone(&original));
+            assert_eq!(exploration_method(&shared), expected);
+            let capped = shared.cap_certification_from_bytes();
+            assert_eq!(exploration_method(&capped), expected);
+            let (basis, certification) = capped.proof_view().expect("capped original proof");
+            assert!(std::ptr::eq(basis, original_basis));
+            assert_eq!(certification, Certification::Uncertified);
+            assert_eq!(original.certification(), Some(Certification::Certified));
+            let ProofBasis::Reduced { reductions } = basis else {
+                panic!("the accounting observer must preserve the native basis");
+            };
+            assert_eq!(reductions.as_ptr(), original_storage);
+            assert_eq!(reductions.len(), usize::from(nonempty));
+            if nonempty {
+                assert!(matches!(
+                    reductions.as_slice(),
+                    [AppliedReduction::PartialOrder {
+                        proviso: Proviso::BreadthFirstRevisit,
+                    }]
+                ));
+            }
+        }
+        assert_eq!(
+            exploration_method(&TerminalValue::Failed),
+            AccountingMethod::Exploration
+        );
+    }
+}

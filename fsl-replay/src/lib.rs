@@ -207,6 +207,7 @@ pub use shared_wire::{
     DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticCause,
     RecordedDiagnosticStream,
 };
+pub mod settle;
 pub mod source_inventory;
 pub mod spine;
 mod spine_eval_api;
@@ -272,10 +273,9 @@ pub(crate) fn test_invocation_ref() -> InvocationDocumentRef {
 }
 
 pub use admitted::{
-    compile_admitted, AdmittedCompilation, AdmittedComposite, AdmittedCompositeForm,
-    AdmittedContext, AdmittedDimension, AdmittedDimensionEquivalence, AdmittedEnum,
-    AdmittedEnumCase, AdmittedLookupRefusal, AdmittedRefusal, AdmittedResource,
-    AdmittedUnionMember, AdmittedUnit,
+    compile_admitted, AdmittedComposite, AdmittedCompositeForm, AdmittedContext, AdmittedDimension,
+    AdmittedDimensionEquivalence, AdmittedEnum, AdmittedEnumCase, AdmittedLookupRefusal,
+    AdmittedRefusal, AdmittedResource, AdmittedUnionMember, AdmittedUnit,
 };
 pub use application::{
     acquire_checked_closure, acquire_checked_closure_with_integer_division,
@@ -310,7 +310,7 @@ pub use certificate::closed_form::outcome::{
     HighModeMiss, JobIterates, MissEvidence, TaskFixpoint,
 };
 pub use certificate::closed_form::recompute::{recompute, ClosedFormCheck, ClosedFormDisagreement};
-pub use certificate::closed_form::settle::{settle, settle_retaining};
+pub use certificate::closed_form::settle::settle;
 pub use certificate::closed_form::task_set::{
     ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject, TaskSet, TaskSetRefusal, TimeMember,
 };
@@ -380,7 +380,7 @@ pub use filament_checked::integer_division::AdmittedIntegerDivision;
 /// The semantic owner's division-definition admission and closed definition references.
 pub use fsl_semantics::value::{admit_integer_division, DefinitionReference, DefinitionRole};
 
-pub use compile::{compile_package, CompileRequest, CompileUnit, CompiledPackage};
+pub use compile::{compile_package, CompileRequest, CompileUnit};
 pub use composite::{
     CompositeEvidence, CompositeIdentity, CompositeParityClaim, CompositeParityReport,
     CompositeParityResult, EqualityOutcome, FalsifiedParity, IncompleteStage, NativeCause,
@@ -479,6 +479,7 @@ pub use model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult, SmtMet
 pub use model_check::hyper_smt_query::{
     encode_hyper_query, HyperProductIdentity, HyperQuery, HyperQueryRequest,
 };
+pub use spine::EmittedUnit;
 /// The SMT replay API for HP-2 products, kept together as the replay module's
 /// narrow downstream surface (FR-315).
 pub mod replay {
@@ -529,12 +530,12 @@ pub use model_check::replay::{
     replay_protocol_model_subject_with_temporal_selections,
     replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
-    replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
-    BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
-    HandoffSupply, ModelTraceEnd, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
-    ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember,
-    NativeProtocolPrefixRefusal, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
-    ProtocolTraceSubject, StrongFairnessHint, TimedReplay,
+    replay_protocol_wire, replay_task_product_counterexample, BehaviourValuationEnd,
+    BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar, HandoffSupply, ModelTraceEnd,
+    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun, ModelTraceSettlement,
+    ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
+    NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
+    StrongFairnessHint, TimedReplay,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,

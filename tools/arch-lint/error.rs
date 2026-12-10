@@ -31,6 +31,10 @@ pub enum Code {
     CanonicalTypes,
     /// The string-error scan could not be completed.
     StringErrors,
+    /// The read-error scan could not be completed.
+    ReadErrors,
+    /// Production source repeats a `*Limits` type name.
+    DuplicateLimits,
 }
 
 impl Code {
@@ -49,6 +53,8 @@ impl Code {
             Self::CheckedInput => "checked-input",
             Self::CanonicalTypes => "canonical-types",
             Self::StringErrors => "string-errors",
+            Self::ReadErrors => "read-errors",
+            Self::DuplicateLimits => "duplicate-limits",
         }
     }
 }
@@ -96,8 +102,9 @@ impl Error {
             | Code::SizeRatchet
             | Code::PanicRatchet
             | Code::CheckedInput
-            | Code::CanonicalTypes => 1,
-            Code::Usage | Code::LayeringPolicy | Code::StringErrors => 2,
+            | Code::CanonicalTypes
+            | Code::DuplicateLimits => 1,
+            Code::Usage | Code::LayeringPolicy | Code::StringErrors | Code::ReadErrors => 2,
             Code::Io | Code::CargoMetadata | Code::InvalidMetadata | Code::SourceParse => 3,
         }
     }

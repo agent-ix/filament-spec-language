@@ -122,7 +122,7 @@ pub(super) fn with_source(
         fsl_foundation::SourceIdentity::new("test", "history-source-frame"),
         "history-source-frame.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("parse");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

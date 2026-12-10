@@ -53,6 +53,7 @@ use super::{
     AnalyzeItem, AnalyzeLimits, AnalyzeRefusal, EngineReport, GraphReport, Refusal,
     SourceProvision, SubjectBinding, TemporalItem,
 };
+use crate::analyze::settlement::{self, zone_check::undecided_cause};
 use crate::model_check::digitisable::{digitisation_decline, DigitalItem};
 use crate::model_check::manifest as en1;
 use crate::model_check::{
@@ -60,8 +61,8 @@ use crate::model_check::{
     StateGraphRequest,
 };
 use crate::zone_check::{
-    explore_timed_state_graph, undecided_cause, TimedStateGraphDecision, ZoneCheckLimit,
-    ZoneCheckRefusal, ZoneStop, ZoneUndecided,
+    explore_timed_state_graph, TimedStateGraphDecision, ZoneCheckLimit, ZoneCheckRefusal, ZoneStop,
+    ZoneUndecided,
 };
 
 /// The property form of a checked claim.
@@ -338,7 +339,7 @@ fn run_with_accounting(
     };
     accounting::update(accounting, |core| {
         core.set_method(
-            accounting::exploration_method(&record.value),
+            settlement::accounting::exploration_method(&record.value),
             record.max_depth,
         )?;
         accounting::reached(core, record.limit_reached)

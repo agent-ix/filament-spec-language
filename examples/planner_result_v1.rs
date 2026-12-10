@@ -65,7 +65,7 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
         fsl_foundation::SourceIdentity::new("agent-ix", identity),
         "dependency.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the component source parses");
     assert!(
@@ -131,7 +131,7 @@ fn composition(producer: &Dependency, consumer: &Dependency, members: &str) -> C
         fsl_foundation::SourceIdentity::new("agent-ix", "example:composition"),
         "composition.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the composition source parses");
     assert!(

@@ -133,7 +133,7 @@ pub(crate) fn parse_unit(
         fsl_foundation::SourceIdentity::new(source.authority, source.identity),
         source.path,
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .map_err(|refusal| UnitFailure::Read(format!("{refusal:?}")))?;
     if !parsed.is_admissible() {
@@ -169,7 +169,7 @@ pub(crate) fn declarations(
     let models = match clauses {
         OperationClauses::Parsed => models
             .with_parsed_operation_clauses(|text| {
-                fsl_forms::parse_clause_text(&context, text, fsl_cst::Limits::default())
+                fsl_forms::parse_clause_text(&context, text, fsl_cst::SyntaxLimits::default())
             })
             .map_err(|refusal| UnitFailure::OperationClauses(format!("{refusal:?}")))?,
         OperationClauses::Unparsed => models,

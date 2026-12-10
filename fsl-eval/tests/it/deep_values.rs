@@ -61,7 +61,7 @@ fn package_of(declarations: &str) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("test", "deep-values"),
         "deep-values.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

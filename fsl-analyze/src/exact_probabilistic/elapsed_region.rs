@@ -9,6 +9,7 @@ use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use filament_exact::{Cancel, IntegerDecimalBudget, Rational, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
+use fsl_foundation::budget::Budget;
 use fsl_replay::ProbabilityKeyAdmission;
 use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
@@ -768,6 +769,7 @@ impl SourceGraph {
             limits.max_clocks,
             limits.model.limits.max_states,
             limits.model.limits.max_transitions,
+            Budget::from_settings(limits, system.meter_limits(), cancel),
             cancel,
             false,
             None,
@@ -872,6 +874,7 @@ impl SourceGraph {
             builder.max_clocks,
             builder.max_states,
             builder.max_transitions,
+            builder.budget.clone(),
             builder.cancel,
             builder.lattice_elapsed,
             builder.working_bytes.clone(),
@@ -897,6 +900,7 @@ impl SourceGraph {
         max_clocks: u64,
         max_states: usize,
         max_transitions: usize,
+        budget: Budget,
         cancel: &'r Cancel,
         lattice_elapsed: bool,
         working_bytes: Option<Rc<Cell<u64>>>,
@@ -985,6 +989,7 @@ impl SourceGraph {
             maximise: false,
             max_states,
             max_transitions,
+            budget,
             cancel,
             locals: SourceMap::new(caller_admission.is_some()),
             nodes: Vec::new(),

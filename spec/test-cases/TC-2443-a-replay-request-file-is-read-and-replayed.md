@@ -29,5 +29,5 @@ request to FR-072's result. Scope: FR-862-AC-1 to FR-862-AC-4.
 - Step 3: `internal-failure`, exit 30, `last_stage` `null`, one `output-failure` diagnostic naming position 0, and no `results` document.
 - Step 4: `invalid-request`, exit 20, naming the position, or listing all fourteen members as missing; no stack overflow.
 
-Test: `tests/it/replay_request_file.rs`; step 4,
+Test: `fsl-command/tests/it/replay_request_file.rs`; step 4,
 `fsl-command/tests/it/replay_depth.rs`.

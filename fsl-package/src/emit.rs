@@ -82,11 +82,11 @@ use crate::checked_v2::{
 use crate::source_operation::{
     declared_source_operations, source_identity_segment, source_node_for_declaration,
 };
+#[cfg(feature = "test-support")]
+use crate::test_support::{DocumentNodeDiagnostics, WriteIndexDiagnostics};
 #[cfg(any(test, feature = "test-support"))]
 use crate::test_support::{EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts};
 use crate::wire_form::{OperationSuffix, WireForm};
-#[cfg(feature = "test-support")]
-use crate::test_support::{DocumentNodeDiagnostics, WriteIndexDiagnostics};
 
 /// Whether a member binding is named `body`, the binding that carries a
 /// function's body term.
@@ -14462,8 +14462,6 @@ mod monitor_plan;
 pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
 mod request;
-#[cfg(feature = "test-support")]
-pub use request::NodeFault;
 pub use request::{
     emit, Analysis, Dependency, EmitPurpose, EmitRequest, Linked, Package, ProtocolResults,
     RegionResolver,

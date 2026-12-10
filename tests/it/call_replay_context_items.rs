@@ -81,7 +81,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         SourceIdentity::new("a", "u"),
         "unit.native",
         SOURCE.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let raw = parsed.source().reference().clone();

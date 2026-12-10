@@ -26,7 +26,7 @@ pub(crate) fn compile(model: &str) -> Vec<u8> {
         fsl_foundation::SourceIdentity::new("test", "planning-model"),
         "planning-model.native",
         model.as_bytes(),
-        fsl_cst::Limits::default().source_bytes,
+        fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .expect("the authored planning model source is admitted");
     let packages =

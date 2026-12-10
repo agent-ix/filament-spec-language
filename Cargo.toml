@@ -114,9 +114,6 @@ filament-observation = { workspace = true }
 # FR-660: acceptance reads the pinned standard only through its published
 # file API; production code has no need for this dependency.
 filament-specification = { workspace = true }
-# FR-1037-AC-3: the synthesis refusal acceptance test consumes the shared
-# independently authored V1-RUN-019 packet without copying its files.
-fsl-qualification = { path = "fsl-qualification", features = ["test-support"] }
 # Non-core request-file intake exercised by the root acceptance tests. The
 # plan certificate and replay cases inject faults through test-only support.
 fsl-command = { path = "fsl-command", features = ["test-support"] }
@@ -189,6 +186,18 @@ test = false
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+
+# QSL-4402: the root tests are three binaries, each under 60,000 lines.
+[[test]]
+name = "it_request"
+path = "tests/it/request_binary.rs"
+
+# Only the checked-handoff writer's acceptance modules; `--all-features` and
+# `--features checked-handoff` build it.
+[[test]]
+name = "it_handoff"
+path = "tests/it/handoff_binary.rs"
+required-features = ["checked-handoff"]
 
 [lints.rust]
 unsafe_code = "forbid"

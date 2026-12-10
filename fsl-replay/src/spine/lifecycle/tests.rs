@@ -18,7 +18,7 @@ use filament_exact::{Cancel, CancelCause, Integer, Outcome, Value};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
-use fsl_cst::Limits as SourceLimits;
+use fsl_cst::SyntaxLimits as SourceLimits;
 use fsl_foundation::diagnostic::{
     LimitExceeded, LimitKind as FoundationKind, StageFailure, Staged,
 };
@@ -34,7 +34,7 @@ use super::{
     admit_parsed_unit_list, check, check_units, check_units_controlled, failure_of, package,
     package_with_temporal_selections, parse, preflight_unit_list, refusal_or_fault, select,
     select_units, temporal_selections_for_source, AdmittedModels, CheckedUnit, EmittedUnit,
-    FrontEndFailure, PackageLimits, ParseRequest, ParsedUnitSource, UnitCheckOptions,
+    FrontEndFailure, PackageEmissionLimits, ParseRequest, ParsedUnitSource, UnitCheckOptions,
 };
 use crate::bounds::ReplayLimits;
 use crate::limits::CallerLimits;
@@ -1067,7 +1067,7 @@ fn checked_protocol_source(bytes: &[u8]) -> CheckedUnit {
 #[test]
 fn profile_aware_spine_check_retains_closure_and_distinct_wrong_kind() {
     use fsl_semantics::library::bundle::{
-        Definition, DefinitionCatalog, DefinitionRole, PackageLimits, ReaderAuthority,
+        Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority, ResolvedPackageLimits,
     };
 
     let root_identity = "filament.value.complete/v1";
@@ -1107,7 +1107,7 @@ fn profile_aware_spine_check_retains_closure_and_distinct_wrong_kind() {
         &parsed,
         super::ProfileCatalogInput {
             catalog: &catalog,
-            limits: PackageLimits::default(),
+            limits: ResolvedPackageLimits::default(),
         },
         crate::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
@@ -1164,7 +1164,7 @@ fn profile_aware_spine_check_retains_closure_and_distinct_wrong_kind() {
 #[test]
 fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
     use fsl_semantics::library::bundle::{
-        Definition, DefinitionCatalog, DefinitionRole, PackageLimits, ReaderAuthority,
+        Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority, ResolvedPackageLimits,
     };
 
     let selected_identity = "filament.protocol.finite-global/v1";
@@ -1202,7 +1202,7 @@ fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
         &parsed,
         super::ProfileCatalogInput {
             catalog: &catalog,
-            limits: PackageLimits::default(),
+            limits: ResolvedPackageLimits::default(),
         },
         crate::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
@@ -1238,7 +1238,8 @@ fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
 fn profile_aware_spine_check_refuses_an_omitted_protocol_definition() {
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
-        Definition, DefinitionCatalog, DefinitionRole, PackageError, PackageLimits, ReaderAuthority,
+        Definition, DefinitionCatalog, DefinitionRole, PackageError, ReaderAuthority,
+        ResolvedPackageLimits,
     };
 
     let protocol = DefinitionRef::new("agent-ix", "filament.protocol.finite-global/v1").unwrap();
@@ -1276,7 +1277,7 @@ fn profile_aware_spine_check_refuses_an_omitted_protocol_definition() {
         &parsed,
         super::ProfileCatalogInput {
             catalog: &catalog,
-            limits: PackageLimits::default(),
+            limits: ResolvedPackageLimits::default(),
         },
         crate::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
@@ -2259,7 +2260,7 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
     let emitted = package_with_temporal_selections(
         &checked[0],
         &[first_selection, selection],
-        PackageLimits::default(),
+        PackageEmissionLimits::default(),
         &Cancel::new(),
     )
     .expect("a selection for a later root source is not surplus")
@@ -2280,7 +2281,7 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
     let refusal = package_with_temporal_selections(
         &checked[0],
         &[uncompiled],
-        PackageLimits::default(),
+        PackageEmissionLimits::default(),
         &Cancel::new(),
     )
     .expect_err("a selection for a source outside the checked package is refused");
@@ -2832,7 +2833,7 @@ fn each_operation_takes_exactly_its_predecessors_output() {
     )
     .expect("the parsed source checks again")
     .into_value();
-    let reemitted = package(&rechecked, PackageLimits::default(), &cancel)
+    let reemitted = package(&rechecked, PackageEmissionLimits::default(), &cancel)
         .expect("the checked package emits again")
         .into_value();
     assert_eq!(reemitted.package(), chain.emitted.package());
@@ -3081,7 +3082,7 @@ fn a_handle_cancelled_before_the_call_stops_every_operation() {
     ));
     assert_requested(package(
         &chain.checked,
-        PackageLimits::default(),
+        PackageEmissionLimits::default(),
         &cancelled,
     ));
     assert_eq!(
@@ -3365,7 +3366,7 @@ fn select_names_the_intake_limit_for_an_oversize_document() {
 #[test]
 fn a_cancel_inside_package_stops_within_one_charge() {
     let chain = fixture_chain();
-    let run = |cancel: &Cancel| package(&chain.checked, PackageLimits::default(), cancel);
+    let run = |cancel: &Cancel| package(&chain.checked, PackageEmissionLimits::default(), cancel);
     let total = charges_of(run);
     assert!(total > 2, "package made only {total} charges");
     let at = total / 2;
@@ -3486,7 +3487,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
         )?
         .into_value();
         let checked = check_fixture(&parsed, &models, limits, cancel)?.into_value();
-        package(&checked, PackageLimits::default(), cancel).map(|_| ())
+        package(&checked, PackageEmissionLimits::default(), cancel).map(|_| ())
     });
     let total = charges_of(run_under);
     assert!(
@@ -3812,7 +3813,8 @@ fn each_operation_reports_the_work_of_its_own_stages() {
     assert_eq!(check_work.e4, 0);
     let checked = checked.into_value();
 
-    let emitted = package(&checked, PackageLimits::default(), &cancel).expect("the package emits");
+    let emitted =
+        package(&checked, PackageEmissionLimits::default(), &cancel).expect("the package emits");
     let emit_work = emitted.work();
     assert_eq!(
         (emit_work.s1, emit_work.s2, emit_work.s3, emit_work.s4),

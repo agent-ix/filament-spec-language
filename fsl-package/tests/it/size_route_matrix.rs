@@ -91,7 +91,7 @@ fn checked_package(source_text: &str) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-3570-package"),
         "unit.native",
         source_text.as_bytes(),
-        fsl_cst::Limits {
+        fsl_cst::SyntaxLimits {
             source_bytes: 1 << 28,
             tokens: 2_000_000,
             nodes: 2_000_000,

@@ -6,6 +6,7 @@ mod planner
 mod protocol_analysis
 mod refinement
 mod replay
+mod settle
 mod shared_wire
 mod source_inventory
 mod spine
@@ -23,7 +24,6 @@ use ActivationPhase
 use ActivationToken
 use AdmissionFailure
 use AdmissionRecord
-use AdmittedCompilation
 use AdmittedComposite
 use AdmittedCompositeForm
 use AdmittedContext
@@ -179,7 +179,6 @@ use CommandErrorRecord
 use CompileRefusal
 use CompileRequest
 use CompileUnit
-use CompiledPackage
 use Component
 use ComponentCertificate
 use ComponentReason
@@ -268,6 +267,7 @@ use DomainKind
 use DomainPackageRef
 use EXPLICIT_STATE
 use EdgeEffect
+use EmittedUnit
 use EmptyFiniteBound
 use EmptyInterval
 use EngineLimits
@@ -1301,7 +1301,6 @@ use settle_refinement_refusal
 use settle_refinement_safety
 use settle_refinement_safety_with_assumption_replay
 use settle_refinement_with_assumption_replay
-use settle_retaining
 use settle_smt_proof
 use settle_smt_proof_with_evidence
 use settle_state_graph
@@ -1330,7 +1329,6 @@ use undefined_finding
 use undefined_reason
 use value_parity_obligation
 use with_model_output_context
-use with_native_protocol_prefix
 use witness_entry_name
 use write_clause_run_result
 use write_elapsed_quantile_subsystem

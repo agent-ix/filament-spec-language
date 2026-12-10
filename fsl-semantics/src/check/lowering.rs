@@ -5294,10 +5294,7 @@ impl<'a> Lowering<'a> {
                 )));
             }
             NodeKind::Coerce(operand, interval) => {
-                if !super::ir::coerce_builds_narrow(
-                    &self.scope.facts.lowered_value_type(node.at(*operand)),
-                    interval,
-                ) {
+                if !super::ir::coerce_narrows(self.scope, node.at(*operand), interval) {
                     return Ok(LowerStep::Descend(node.at(*operand)));
                 }
                 let member =

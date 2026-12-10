@@ -64,14 +64,25 @@ fn refused(error: &NativeRunReadError) -> Value {
             Some(member.rsplit('.').next().unwrap_or(member).to_owned())
         }
         NativeRunReadError::Allocation { member, .. } => Some((*member).to_owned()),
-        NativeRunReadError::Invalid { member, .. } => {
-            Some(member.rsplit('.').next().unwrap_or(member).to_owned())
-        }
+        NativeRunReadError::Invalid(located) => Some(
+            located
+                .at
+                .rsplit('.')
+                .next()
+                .unwrap_or(&located.at)
+                .to_owned(),
+        ),
         NativeRunReadError::Witness(CauseCodecError::Shape(member)) => Some((*member).to_owned()),
         NativeRunReadError::AnalysisKey(KeyReadError::Missing(missing)) => {
             Some(missing.member.clone())
         }
-        _ => None,
+        NativeRunReadError::Malformed(_)
+        | NativeRunReadError::Read(_)
+        | NativeRunReadError::WorkingBytes { .. }
+        | NativeRunReadError::Witness(_)
+        | NativeRunReadError::AnalysisKey(
+            KeyReadError::Malformed(_) | KeyReadError::UnknownKind(_),
+        ) => None,
     };
     let (code, cause) = if matches!(error, NativeRunReadError::UnsupportedFormat(_)) {
         ("unknown_wire", "unsupported-version")

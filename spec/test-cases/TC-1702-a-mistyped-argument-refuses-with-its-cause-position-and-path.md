@@ -24,7 +24,7 @@ Run the same function through the command over the source and from the compiled
 package, and composite arguments in canonical form (FR-650-AC-25). Check each
 function body FR-056-AC-74 lists.
 
-Tag the tests `#[trace("TC-1702", "FR-650-AC-3")]`; they live in `tests/it/run_values.rs`.
+Tag the tests `#[trace("TC-1702", "FR-650-AC-3")]`; they live in `fsl-command/tests/it/run_values.rs`.
 The FR-650-AC-24 tests live in `fsl-replay/src/spine/call/tests.rs`; the FR-650-AC-25
 tests live there and in `fsl-command/tests/it/package_run.rs`. The FR-056-AC-74
 test lives in `fsl-replay/src/spine/call/tests.rs`.

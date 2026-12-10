@@ -299,7 +299,7 @@ pub(crate) fn check_declarations(
         fsl_foundation::SourceIdentity::new("test", "tc-1031"),
         "unit.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     let declarations = PackageDeclarations::assemble(

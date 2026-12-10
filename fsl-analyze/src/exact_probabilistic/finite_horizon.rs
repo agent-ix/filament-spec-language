@@ -440,6 +440,7 @@ fn collapse_zero_time_components(
                 max_iterations: max_policy_iterations,
                 max_rational_bits,
                 dense,
+                shared: None,
             },
         )
         .map_err(policy_failure)?;
@@ -845,6 +846,7 @@ fn solve_collapsed(
             max_iterations: max_policy_iterations,
             max_rational_bits,
             dense,
+            shared: None,
         },
     )
     .map_err(policy_failure)?;

@@ -3,6 +3,7 @@
 
 use fsl_command::unique_json::Deep;
 use fsl_foundation::wire_format::WireFormat;
+use fsl_replay::shared_wire::LocatedReason;
 use fsl_replay::{OutcomeDocumentRead, OutcomeReadError, RecordingResultCause};
 use ix_trace_rs::implements;
 use serde::Serialize;
@@ -136,7 +137,7 @@ fn read_failure(error: OutcomeReadError) -> Failure {
             pointer,
             locus,
         } => (cause, format!("{locus}{pointer}")),
-        OutcomeReadError::Schema { pointer, .. }
+        OutcomeReadError::Schema(LocatedReason { at: pointer, .. })
         | OutcomeReadError::Member { path: pointer, .. } => {
             (RecordingResultCause::InvalidValue, pointer)
         }
@@ -370,7 +371,7 @@ mod tests {
         fn analyze(
             &self,
             _: &Path,
-            _: fsl_command::command::RunLimits,
+            _: fsl_command::command::CommandRunLimits,
             _: &fsl_command::command::CommandLimits,
             _: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
@@ -379,7 +380,7 @@ mod tests {
         fn run_specialized(
             &self,
             _: &Path,
-            _: fsl_command::command::RunLimits,
+            _: fsl_command::command::CommandRunLimits,
             _: &fsl_command::command::RequestOverrides<'_>,
             _: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {

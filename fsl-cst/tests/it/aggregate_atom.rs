@@ -3,7 +3,7 @@
 //! the operand a comparison takes, so a following `and`, `or` or `implies`
 //! joins the atom to the next temporal operand and never becomes part of the
 //! threshold.
-use fsl_cst::{CompleteCause, CompleteCode, Limits, ParsedSource, Production};
+use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, ParsedSource, Production};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -24,7 +24,7 @@ fn parse(text: &str) -> ParsedSource {
         },
         "aggregate.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("S1 reads the unit")
 }

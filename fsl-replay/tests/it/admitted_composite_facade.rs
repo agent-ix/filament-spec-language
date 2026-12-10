@@ -8,8 +8,9 @@
 use fsl_foundation::Setting;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
-    compile_admitted, AdmittedCompilation, AdmittedCompositeForm, AdmittedLookupRefusal,
-    DependencyInput, NodeKey, ReplayLimits, SourceIdentity, StageLimits, SuppliedLibrary,
+    compile_admitted, AdmittedCompositeForm, AdmittedContext, AdmittedLookupRefusal,
+    DependencyInput, EmittedUnit, NodeKey, ReplayLimits, SourceIdentity, StageLimits,
+    SuppliedLibrary,
 };
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
@@ -60,7 +61,7 @@ fn wire(key: NodeKey) -> NodeKey {
     key.clone()
 }
 
-fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
+fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedContext> {
     compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: unit_identity(),

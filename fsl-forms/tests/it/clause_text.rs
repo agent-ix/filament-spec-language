@@ -16,7 +16,7 @@ fn unit_clause_body(body: &str) -> Expression {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let (_, forms) = build_unit(&parsed)
@@ -34,7 +34,7 @@ fn unit_clause_body(body: &str) -> Expression {
 fn clause_text_parses_as_a_unit_clause_body() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     for text in ["not self.placed", "self.placed and not pre(self.placed)"] {
-        let parsed = parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
+        let parsed = parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
             .expect("parses");
         assert_eq!(parsed, unit_clause_body(text), "{text}");
     }
@@ -50,7 +50,7 @@ fn clause_text_that_is_not_one_expression_refuses() {
         parse_clause_text(
             &qsl3309_parser_context,
             "self.placed and",
-            fsl_cst::Limits::default()
+            fsl_cst::SyntaxLimits::default()
         ),
         Err(ClauseTextRefusal::Source(_) | ClauseTextRefusal::Forms(_))
     ));
@@ -58,7 +58,7 @@ fn clause_text_that_is_not_one_expression_refuses() {
         parse_clause_text(
             &qsl3309_parser_context,
             "true } pre Other using p on M::T::op { false",
-            fsl_cst::Limits::default()
+            fsl_cst::SyntaxLimits::default()
         ),
         Err(ClauseTextRefusal::NotOneExpression)
     ));

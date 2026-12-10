@@ -122,7 +122,7 @@ fn try_build(
         "c: Counter",
         activation,
         body,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )?;
     Ok(rows_for(fixture, profile_identity, clock))
 }

@@ -3351,7 +3351,7 @@ mod tests {
             fsl_foundation::SourceIdentity::new("test", "generated-origins"),
             "generated-origins.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("parse");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -4078,7 +4078,7 @@ mod tests {
             fsl_foundation::SourceIdentity::new("test", "bare-call-operation"),
             "bare-call-operation.native",
             source_text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("the source unit parses");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

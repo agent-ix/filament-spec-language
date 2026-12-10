@@ -66,7 +66,7 @@ fn holds(op: ClockOp, value: &Value, after: &Rational, bound: &Rational) -> bool
 /// Why the abstract clocks of a loop cannot be read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{}", self.label())]
-pub enum ClockReadError {
+pub(crate) enum ClockReadError {
     /// Timed-abstract-loop-shape.
     LoopShape,
     /// Timed-abstract-midpoint.
@@ -84,7 +84,7 @@ pub enum ClockReadError {
 impl ClockReadError {
     /// The fault label.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::LoopShape => "timed-abstract-loop-shape",
             Self::Midpoint => "timed-abstract-midpoint",

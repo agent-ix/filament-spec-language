@@ -472,7 +472,7 @@ fn malformed_target_objects_refuse_before_driver_handoff() {
                 providers: Vec::new(),
                 options: &options,
             },
-            fsl_command::command::RunLimits::default(),
+            fsl_command::command::CommandRunLimits::default(),
             fsl_command::command::MonitorPreparation::new(&caller, &mut preparer),
             &Cancel::new(),
         )
@@ -534,7 +534,7 @@ fn accepted_target_and_activation_bound_reach_driver_preparer() {
             providers: Vec::new(),
             options: &options,
         },
-        fsl_command::command::RunLimits::default(),
+        fsl_command::command::CommandRunLimits::default(),
         fsl_command::command::MonitorPreparation::new(&caller, &mut preparer),
         &Cancel::new(),
     )
@@ -600,7 +600,7 @@ fn timed_target_reaches_driver_preparer_before_clause_trace_kind_refusal() {
             providers: Vec::new(),
             options: &options,
         },
-        fsl_command::command::RunLimits::default(),
+        fsl_command::command::CommandRunLimits::default(),
         fsl_command::command::MonitorPreparation::new(&caller, &mut preparer),
         &Cancel::new(),
     )
@@ -666,7 +666,7 @@ fn batch(file: &[u8]) -> (Vec<Value>, Value) {
     let (case, path) = case_with(SOURCE.as_bytes(), &document);
     case.write("records.jsonl", file);
     let result = fsl_command::command::run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::RunLimits::default(),
+        limits: fsl_command::command::CommandRunLimits::default(),
         overrides: fsl_command::command::RequestOverrides::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
@@ -778,7 +778,7 @@ fn qsl_2750_stream_missing_window_matches_the_real_batch_run() {
     let batch_path = case.json("batch-run.json", &batch);
     let batch = super::run(
         &batch_path,
-        fsl_command::command::RunLimits::default(),
+        fsl_command::command::CommandRunLimits::default(),
         &fsl_command::command::RequestOverrides::default(),
     );
     let batch = batch.expect("monitor", "indeterminate", 11);
@@ -944,7 +944,7 @@ temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin { eve
         }});
         let path = case.json("monitor-batch.json", &request);
         let result = fsl_command::command::run(&fsl_command::command::RunRequest {
-            limits: fsl_command::command::RunLimits::default(),
+            limits: fsl_command::command::CommandRunLimits::default(),
             overrides: fsl_command::command::RequestOverrides::default(),
             ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
         })

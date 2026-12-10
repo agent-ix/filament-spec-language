@@ -28,7 +28,7 @@ items = "spec/architecture/replay-split-items.toml"
 upward = 116
 sideways = 10
 scc_modules = 34
-items_upward = 428
+items_upward = 427
 items_sideways = 13
 
 [[crates]]
@@ -93,7 +93,7 @@ paths = [
     "model_check::step_safety", "model_check::step_settle",
     "outcome::accounting", "proof_result::cross_check", "proof_result::plugin",
     "proof_result::plugin_read", "proof_result::plugin_replay", "witness::derivation",
-    "result::wire",
+    "result::wire", "outcome::engine", "settle",
 ]
 
 [[crates]]

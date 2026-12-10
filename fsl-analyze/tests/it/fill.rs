@@ -782,9 +782,7 @@ pub(crate) fn v(state: &ModelSimState, object: &str) -> i64 {
 }
 
 /// FR-098's compile of the unit with `body`.
-pub(crate) fn compiled(
-    body: &str,
-) -> Result<fsl_replay::CompiledPackage, fsl_replay::ReplayRefusal> {
+pub(crate) fn compiled(body: &str) -> Result<fsl_replay::EmittedUnit, fsl_replay::ReplayRefusal> {
     compiled_with("", body)
 }
 
@@ -792,7 +790,7 @@ pub(crate) fn compiled(
 pub(crate) fn compiled_with(
     profiles: &str,
     body: &str,
-) -> Result<fsl_replay::CompiledPackage, fsl_replay::ReplayRefusal> {
+) -> Result<fsl_replay::EmittedUnit, fsl_replay::ReplayRefusal> {
     let document = document();
     fsl_replay::compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {

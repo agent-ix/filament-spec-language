@@ -1121,7 +1121,7 @@ mod tests {
         node_count: u64,
     ) -> crate::family::CheckOutcome<CheckedClaim, InternalFault> {
         use crate::family::{
-            CheckContext, DiagnosticSink, FamilyContract, ScopeStack, StageLimits,
+            CheckContext, DiagnosticSink, FamilyContract, FamilyContractStageLimits, ScopeStack,
         };
         let types = types();
         let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits {
@@ -1141,7 +1141,7 @@ mod tests {
         let mut scopes = ScopeStack::default();
         let mut cx = CheckContext::new(
             &types,
-            StageLimits {
+            FamilyContractStageLimits {
                 input_bytes: u64::MAX,
                 node_count,
             },

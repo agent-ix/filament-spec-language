@@ -9,6 +9,9 @@ use fsl_eval::simulation::model::{
     TaskProductMoveRefusal, TaskProductState, TaskProductStateKeyRefusal, TaskProductSystem,
     TaskProductTrace, TaskProductTraceStep,
 };
+use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::{Setting, SettingLimits};
+use ix_trace_rs::implements;
 
 /// The effective work budget for one task-product search.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -16,6 +19,22 @@ pub struct TaskProductSearchLimits {
     /// Product nodes expanded, including source and scheduler successor
     /// enumeration.
     pub max_work: u64,
+}
+
+impl SettingLimits for TaskProductSearchLimits {
+    #[implements("FR-255-AC-3")]
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        vec![(Setting::TaskProductMaxWork, self.max_work)]
+    }
+
+    #[implements("FR-255-AC-3")]
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        if setting != Setting::TaskProductMaxWork {
+            return false;
+        }
+        self.max_work = bound;
+        true
+    }
 }
 
 /// Why the dedicated task-product search returned no settled result.
@@ -134,24 +153,12 @@ pub fn check_task_product_with_cancel(
         return Ok(cancelled(cancel));
     }
     let configured_work = limits.max_work;
-    let (preferred_refutation, preferred_work) = if product.plan().has_fixed_work_demand()
-        && product
-            .plan()
-            .task_set
-            .tasks()
-            .iter()
-            .all(|task| task.jitter().is_zero())
-    {
-        canonical_refutation(product, configured_work.min(512), cancel)?
-    } else {
-        (None, 0)
-    };
+    let budget = Budget::from_settings(&limits, product.source().system().meter_limits(), cancel);
+    let (preferred_refutation, preferred_work) =
+        preferred_refutation(product, configured_work, &budget, cancel)?;
     if let Some(refutation) = preferred_refutation {
         return Ok(TaskProductSearchOutcome::Refuted(refutation));
     }
-    let limits = TaskProductSearchLimits {
-        max_work: configured_work.saturating_sub(preferred_work),
-    };
     // Process concrete events by absolute time so the first refutation is the
     // earliest deadline miss; within a timestamp, continue one path before
     // branching across every same-time transition ordering.
@@ -246,16 +253,19 @@ pub fn check_task_product_with_cancel(
                 stop: TaskProductSearchStop::QueueOverflow,
             });
         }
-        if expanded >= limits.max_work {
+        if let Err(stop) = budget.charge(Setting::TaskProductMaxWork, 1) {
             let frontier = std::iter::once(TaskProductSearchFrontier {
                 state_key: key,
                 depth: pending.depth,
                 trace: pending.trace,
                 final_delay: pending.delay_since_step,
-                stop: TaskProductSearchStop::WorkLimit(limits.max_work),
+                stop: TaskProductSearchStop::WorkLimit(configured_work),
             })
             .chain(unresolved)
             .collect();
+            if matches!(stop, BudgetStop::Cancelled(_)) {
+                return Ok(cancelled(cancel));
+            }
             return Ok(TaskProductSearchOutcome::Stopped {
                 cause: TaskProductSearchStop::WorkLimit(configured_work),
                 frontier,
@@ -263,7 +273,7 @@ pub fn check_task_product_with_cancel(
                 transitions,
             });
         }
-        expanded += 1;
+        expanded = expanded.saturating_add(1);
         match product.source_steps(&pending.state) {
             Ok(steps) => {
                 let source_key = product.source().state_key(pending.state.source()).ok();
@@ -461,9 +471,32 @@ fn cancelled(cancel: &Cancel) -> TaskProductSearchOutcome {
     }
 }
 
+/// The canonical refutation tried first when every task has a fixed work
+/// demand and no jitter; otherwise nothing is tried and no work is spent.
+fn preferred_refutation(
+    product: &TaskProductSystem<'_, '_>,
+    configured_work: u64,
+    budget: &Budget,
+    cancel: &Cancel,
+) -> Result<(Option<TaskProductSearchRefutation>, u64), TaskProductSearchRefusal> {
+    if product.plan().has_fixed_work_demand()
+        && product
+            .plan()
+            .task_set
+            .tasks()
+            .iter()
+            .all(|task| task.jitter().is_zero())
+    {
+        canonical_refutation(product, configured_work.min(512), budget, cancel)
+    } else {
+        Ok((None, 0))
+    }
+}
+
 fn canonical_refutation(
     product: &TaskProductSystem<'_, '_>,
     budget: u64,
+    shared_budget: &Budget,
     cancel: &Cancel,
 ) -> Result<(Option<TaskProductSearchRefutation>, u64), TaskProductSearchRefusal> {
     let mut work = 0_u64;
@@ -483,6 +516,12 @@ fn canonical_refutation(
         let mut lasso_history = Vec::<LassoVisit>::new();
         while work < budget {
             if cancel.poll() {
+                return Ok((None, work));
+            }
+            if shared_budget
+                .charge(Setting::TaskProductMaxWork, 1)
+                .is_err()
+            {
                 return Ok((None, work));
             }
             work = work.saturating_add(1);

@@ -13,7 +13,7 @@ fn neutral_package_input(
         fsl_foundation::SourceIdentity::new("agent-ix", "model-unit-test"),
         "model-unit.fsl",
         source_bytes,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("model-unit source parses");
     let compiled = fsl_model_intake::compile_model_unit_with_causes(
@@ -42,6 +42,7 @@ mod model_unit_clock_reference;
 mod model_unit_identity;
 mod model_unit_inheritance;
 mod model_unit_input;
+mod semantic_ir_schema;
 mod synthesis_plan_value;
 
 #[allow(dead_code, reason = "shared pure semantics fixture builders")]

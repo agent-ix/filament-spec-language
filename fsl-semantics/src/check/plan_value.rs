@@ -83,6 +83,21 @@ fn unbounded_parameter(
 /// FR-800 "Steps and arguments": `arguments` has one field per parameter. A
 /// field every operation takes, with the plan choosing its value, is present
 /// in every step, so it reads at its own type; any other is optional.
+/// One `Receiver<n>` union case for each distinct declaring type, in
+/// operation declaration order.
+fn receiver_cases(operations: &[PlanOperation]) -> Vec<(EffectiveId, String)> {
+    let mut cases: Vec<(EffectiveId, String)> = Vec::new();
+    for operation in operations {
+        if !cases.iter().any(|(ty, _)| ty == operation.declaring()) {
+            cases.push((
+                operation.declaring().clone(),
+                format!("Receiver{}", cases.len()),
+            ));
+        }
+    }
+    cases
+}
+
 #[implements("FSpec-FR-800-AC-1")]
 fn argument_presence(operations: &[PlanOperation], randoms: &[Vec<usize>], name: &str) -> Presence {
     let always = operations.iter().zip(randoms).all(|(operation, random)| {
@@ -390,18 +405,7 @@ pub(crate) fn declare(
     let operation_enum = operation_enum(&enum_name, synthesis, cases, source, package_name)
         .ok_or_else(|| unsupported(location))?;
 
-    let mut receiver_cases = Vec::new();
-    for operation in &operations {
-        if !receiver_cases
-            .iter()
-            .any(|(ty, _)| ty == operation.declaring())
-        {
-            receiver_cases.push((
-                operation.declaring().clone(),
-                format!("Receiver{}", receiver_cases.len()),
-            ));
-        }
-    }
+    let receiver_cases = receiver_cases(&operations);
     let receiver_union = (!receiver_cases.is_empty())
         .then(|| key(&[synthesis, "receiver"]).ok_or_else(|| unsupported(location)))
         .transpose()?;

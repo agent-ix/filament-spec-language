@@ -260,7 +260,7 @@ pub(super) fn hyper_item<'a>(
                     Ok(match settled {
                         Ok(record) => {
                             super::accounting::update(&mut accounting, |core| {
-                                super::accounting::hyper_parameters(
+                                super::settlement::accounting::hyper_parameters(
                                     core,
                                     &record,
                                     clause.form().as_ref(),
@@ -431,7 +431,7 @@ fn single(
                 }
             };
         super::accounting::update(accounting, |core| {
-            super::accounting::graph_parameters(core, &settled.record)
+            super::settlement::accounting::graph_parameters(core, &settled.record)
         });
         let mut wire = None;
         if let Some(evidence) = settled.evidence.as_ref() {

@@ -6,7 +6,7 @@ use filament_exact::{
     Value as Quire,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
-use fsl_cst::Limits as SourceLimits;
+use fsl_cst::SyntaxLimits as SourceLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_model_intake::package_input;

@@ -5,7 +5,7 @@
 //! attempt's `ordering` and the `fence` control (FR-220), and a refinement
 //! declaration's `step` rows (FR-136, FR-214). Each test reads the CST nodes
 //! the parser produced; the checks those forms feed belong to later slices.
-use fsl_cst::{CompleteCode, CstElement, CstNode, Limits, LosslessCst, ParsedSource, Production};
+use fsl_cst::{CompleteCode, CstElement, CstNode, SyntaxLimits, LosslessCst, ParsedSource, Production};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -25,7 +25,7 @@ fn parse(text: &str) -> ParsedSource {
         },
         "protocol.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("S1 reads the unit")
 }

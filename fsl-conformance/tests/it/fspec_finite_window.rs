@@ -288,7 +288,7 @@ fn compile(scenario: &Scenario) -> Result<Compiled, String> {
         identity,
         "finite-window.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .map_err(|error| format!("{id}: CST: {error:?}"))?;
     let forms = fsl_forms::build_unit(&cst).map_err(|error| format!("{id}: forms: {error:?}"))?;

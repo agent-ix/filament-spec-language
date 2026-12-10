@@ -114,7 +114,7 @@ pub(crate) const SCALAR_LIMITS_UNLIMITED: filament_exact::ScalarLimits =
         projection_bytes: u64::MAX,
     };
 
-/// The size meter over one parsed declaration: the `StageLimits`
+/// The size meter over one parsed declaration: the `FamilyContractStageLimits`
 /// figure [`ValueFunctionFamily::check`] compares before it types the
 /// declaration (`input_bytes`) and the work it charges (`work_budget`). It hashes nothing and mints no identity: a checked
 /// node's identity is its FR-092/FR-093 key (`check::lowering`),
@@ -931,12 +931,12 @@ pub(crate) fn measure_declaration(
     })
 }
 
-/// [`StageLimits`](crate::family::StageLimits)'s real producer values,
+/// [`FamilyContractStageLimits`](crate::family::FamilyContractStageLimits)'s real producer values,
 /// read back from one `measure_declaration` pass.
-/// `input_bytes` is a `StageLimits` field, compared by
+/// `input_bytes` is a `FamilyContractStageLimits` field, compared by
 /// `crate::family::CheckContext::check_input_bytes`;
 /// `work_budget` is charged against the shared kernel meter instead (PR
-/// #302 review finding 3) -- see `StageLimits`'s own doc.
+/// #302 review finding 3) -- see `FamilyContractStageLimits`'s own doc.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct DeclarationMetrics {
     /// The measured encoding's logical byte length.
@@ -2116,7 +2116,7 @@ fn role_occurrences<'m, S>(
 /// the package-wide, read-only state one declaration's `check` call needs to
 /// run `check_declaration_body` for real -- `Scope`, every
 /// declared `Signature` and the checked package's dispatch tables, none of
-/// which the shared `CheckContext`/`StageLimits` carry, since those are
+/// which the shared `CheckContext`/`FamilyContractStageLimits` carry, since those are
 /// generic across every family -- plus the two per-declaration locations
 /// (`location`, `measure_location`) `check::mod`'s per-declaration loop
 /// already computes fresh each iteration, plus `nodes_used` (PR #303
@@ -2287,7 +2287,7 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
                 return Err(StageFailure::Refused(refusal));
             }
         };
-        // The measured byte length is checked against `cx`'s `StageLimits`
+        // The measured byte length is checked against `cx`'s `FamilyContractStageLimits`
         // before this declaration is admitted: past it, `check` refuses with
         // a `Limit` outcome naming it. The node count has no such stage-entry
         // check: the package-wide `nodes` budget is charged per node, at the
@@ -2304,12 +2304,12 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
         // PR #302 review finding 3: `WorkBudget` is a `Limit` outcome
         // produced by a denied charge against `cx.meter` -- the *shared
         // kernel* budget every family's `check` already receives -- not by
-        // comparing the preimage's own write count against a `StageLimits`
+        // comparing the preimage's own write count against a `FamilyContractStageLimits`
         // field (that field's meaning was "how many times the encoder
         // wrote," never a caller-configured budget). One
         // `ChargePoint::DeclarationCheck` per checked declaration, sized by
         // the same preimage pass's field-write count, charged cumulatively
-        // against `cx.meter`'s own `work_units` bound (`StageLimits`'s own
+        // against `cx.meter`'s own `work_units` bound (`FamilyContractStageLimits`'s own
         // doc: this is the checking stage's total spend, not one
         // declaration's own shape). This bounds `work_budget` alone --
         // `nodes` has its own separate, package-wide accounting, restored in
@@ -2423,67 +2423,7 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]
-mod tests {
-    use super::fixtures::{empty_scope, root_location};
-    use super::*;
-    use fsl_forms::{BuiltinType, TypeForm};
-
-    const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
-
-    /// FR-306-AC-5: a rebind undoes the records it added under a claim node,
-    /// the latest of each role, and no other occurrence of that node.
-    #[ix_trace_rs::trace("TC-804", "FR-306-AC-5")]
-    #[test]
-    fn retracting_the_latest_occurrence_of_a_role_keeps_the_others() {
-        let node = filament_exact::NodeKey::new(
-            "pkg",
-            vec![filament_exact::PathSegment::Text("claim".to_owned())],
-            0,
-        )
-        .expect("a structural key");
-        let mut map = DeclarationOccurrences::default();
-        map.record(node.clone(), OccurrenceRole::Anchor, "anchor");
-        map.record(node.clone(), OccurrenceRole::Declaration, "earlier");
-        map.record(node.clone(), OccurrenceRole::Declaration, "added");
-        map.record(node.clone(), OccurrenceRole::Claim, "added");
-
-        map.retract_last(&node, OccurrenceRole::Declaration);
-        map.retract_last(&node, OccurrenceRole::Claim);
-
-        let left: Vec<_> = map.iter().map(|(_, _, span)| *span).collect();
-        assert_eq!(left, ["anchor", "earlier"]);
-    }
-
-    /// A `Convert` target that does not resolve is refused while measuring,
-    /// with the checker's own missing-name refusal, not measured as spelling.
-    #[test]
-    fn an_unresolved_target_is_refused_while_measuring() {
-        let scope = empty_scope();
-        let location = root_location();
-        let declaration = FunctionDeclaration::new(
-            "g",
-            Vec::new(),
-            TypeForm::builtin(BuiltinType::Integer, SPAN),
-            None,
-            Expression::convert(TypeForm::name("Nowhere", SPAN), Expression::integer(1_i64)),
-        );
-        let signature = Signature {
-            name: "g".to_owned(),
-            parameters: Vec::new(),
-            result: ValueType::Integer,
-            callable_by_name: true,
-        };
-        let refusal = measure_declaration(
-            &declaration,
-            &signature,
-            &TargetTypes::new(&scope, &location),
-        )
-        .unwrap_err();
-        assert!(
-            matches!(refusal.cause.as_ref(), CheckCause::MissingName(name) if name == "Nowhere")
-        );
-    }
-}
+mod tests;
 
 /// Test fixtures shared by `check`'s own tests and by the layer-5
 /// evaluator's tests (`value::expression::family`), which reach them across
@@ -2546,7 +2486,7 @@ pub(super) mod fixtures {
         cases
     }
     use super::*;
-    use crate::family::{CheckContext, DiagnosticSink, ScopeStack, StageLimits};
+    use crate::family::{CheckContext, DiagnosticSink, ScopeStack, FamilyContractStageLimits};
     use filament_exact::Meter;
     use filament_semantic_value::location::ExpressionOwner as CheckOrigin;
 
@@ -2605,7 +2545,7 @@ pub(super) mod fixtures {
     /// A family check context, through `CheckContext::new` (`pub(crate)`).
     pub(in crate::check) fn check_context<'a, D>(
         declarations: &'a D,
-        limits: StageLimits,
+        limits: FamilyContractStageLimits,
         meter: &'a mut Meter,
         diagnostics: &'a mut DiagnosticSink,
         scopes: &'a mut ScopeStack,
@@ -2718,8 +2658,8 @@ pub(super) mod fixtures {
     }
     /// The contract-level stage limits these tests check under: nothing
     /// is bounded except where a test tightens one field.
-    pub(in crate::check) fn limits() -> StageLimits {
-        StageLimits {
+    pub(in crate::check) fn limits() -> FamilyContractStageLimits {
+        FamilyContractStageLimits {
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         }
@@ -2749,7 +2689,7 @@ pub(crate) mod checking_tests {
         empty_scope, fill_key, limits, measure_resolved, root_location,
     };
     use super::*;
-    use crate::family::{CheckContext, DiagnosticSink, FamilyContract, ScopeStack, StageLimits};
+    use crate::family::{CheckContext, DiagnosticSink, FamilyContract, ScopeStack, FamilyContractStageLimits};
     use filament_exact::Meter;
     use ix_trace_rs::trace;
 
@@ -3761,7 +3701,7 @@ pub(crate) mod checking_tests {
         scan.0
     }
 
-    /// `StageLimits`' `input_bytes` has a real producer
+    /// `FamilyContractStageLimits`' `input_bytes` has a real producer
     /// (`measure_declaration`'s own pass) and a real consumer
     /// (`CheckContext::check_input_bytes`, called from
     /// `ValueFunctionFamily::check`) that changes behaviour: a limit
@@ -3770,7 +3710,7 @@ pub(crate) mod checking_tests {
     /// the limit varies by exactly one, so the limit (not the fixture) is
     /// shown to be the proximate cause. `work_budget` is a real producer and
     /// consumer too, but through the shared kernel meter's own `work_units`
-    /// charge (PR #302 review finding 3), not a `StageLimits` field -- see
+    /// charge (PR #302 review finding 3), not a `FamilyContractStageLimits` field -- see
     /// `work_budget_kind_refuses_from_a_denied_meter_charge`. The node count
     /// has no stage-entry check: `Typer` charges it at the node
     /// (`real_checker_node_limit_is_the_proximate_cause`).
@@ -3794,11 +3734,11 @@ pub(crate) mod checking_tests {
         let metrics = measure_resolved(&empty_scope(), &form);
         assert!(metrics.input_bytes > 0);
 
-        let base = StageLimits {
+        let base = FamilyContractStageLimits {
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         };
-        let check_kind = |limits: StageLimits, expected: LimitExceeded| {
+        let check_kind = |limits: FamilyContractStageLimits, expected: LimitExceeded| {
             let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
             let mut diagnostics = DiagnosticSink::default();
             let mut scopes = ScopeStack::default();
@@ -3816,7 +3756,7 @@ pub(crate) mod checking_tests {
                 other => panic!("expected {expected:?}, got {other:?}"),
             }
         };
-        let admits = |limits: StageLimits| {
+        let admits = |limits: FamilyContractStageLimits| {
             let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
             let mut diagnostics = DiagnosticSink::default();
             let mut scopes = ScopeStack::default();
@@ -3831,7 +3771,7 @@ pub(crate) mod checking_tests {
         };
 
         check_kind(
-            StageLimits {
+            FamilyContractStageLimits {
                 input_bytes: metrics.input_bytes - 1,
                 ..base
             },
@@ -3841,7 +3781,7 @@ pub(crate) mod checking_tests {
                 u128::from(metrics.input_bytes),
             ),
         );
-        admits(StageLimits {
+        admits(FamilyContractStageLimits {
             input_bytes: metrics.input_bytes,
             ..base
         });
@@ -3864,7 +3804,7 @@ pub(crate) mod checking_tests {
         let mut scopes = ScopeStack::default();
         let mut cx = CheckContext::new(
             &declarations,
-            StageLimits {
+            FamilyContractStageLimits {
                 input_bytes: 0,
                 ..base
             },
@@ -3905,7 +3845,7 @@ pub(crate) mod checking_tests {
         let form = declaration("f", Expression::boolean(true));
         let charge = measure_resolved(&empty_scope(), &form).work_budget;
         assert!(charge > 0);
-        let limits = StageLimits {
+        let limits = FamilyContractStageLimits {
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         };
@@ -4008,11 +3948,11 @@ pub(crate) mod checking_tests {
             CheckingLimits::default(),
             &location,
         );
-        let roomy = StageLimits {
+        let roomy = FamilyContractStageLimits {
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         };
-        let seen = |form: &FunctionDeclaration, stage: StageLimits, work_units: u64| {
+        let seen = |form: &FunctionDeclaration, stage: FamilyContractStageLimits, work_units: u64| {
             let mut meter = Meter::new(filament_exact::ScalarLimits {
                 work_units,
                 ..SCALAR_LIMITS_UNLIMITED
@@ -4036,7 +3976,7 @@ pub(crate) mod checking_tests {
         assert_eq!(
             seen(
                 &good,
-                StageLimits {
+                FamilyContractStageLimits {
                     input_bytes: 0,
                     ..roomy
                 },
@@ -4311,7 +4251,7 @@ mod locus_tests {
     use super::*;
     use crate::check::refusal::{CheckingLimitKind, StageLimitCause};
     use crate::check::PackageDeclarations;
-    use crate::family::{CheckContext, DiagnosticSink, FamilyContract, ScopeStack, StageLimits};
+    use crate::family::{CheckContext, DiagnosticSink, FamilyContract, ScopeStack, FamilyContractStageLimits};
     use filament_exact::{Meter, ScalarLimits};
     use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
     use filament_semantic_value::location::ExpressionOwner as CheckOrigin;
@@ -4337,7 +4277,7 @@ mod locus_tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -4375,7 +4315,7 @@ mod locus_tests {
     fn check_unit(
         unit: &PackageDeclarations,
         checking: CheckingLimits,
-        stage: StageLimits,
+        stage: FamilyContractStageLimits,
         meter: &mut Meter,
     ) -> crate::family::CheckOutcome<CheckedDeclaration, SemanticCheckRefusal> {
         let scope = empty_scope();
@@ -4474,7 +4414,7 @@ mod locus_tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -4579,7 +4519,7 @@ mod locus_tests {
         let unit = unit();
         let measured = measure_resolved(&empty_scope(), &unit.functions[0]).input_bytes;
         let bound = measured - 1;
-        let stage = StageLimits {
+        let stage = FamilyContractStageLimits {
             input_bytes: bound,
             ..limits()
         };
@@ -4610,7 +4550,7 @@ mod locus_tests {
             &location,
         );
         let form = declaration("f", Expression::boolean(true));
-        let stage = StageLimits {
+        let stage = FamilyContractStageLimits {
             input_bytes: 0,
             ..limits()
         };

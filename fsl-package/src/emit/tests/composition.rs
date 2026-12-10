@@ -73,7 +73,7 @@ fn dependency_source(identity: &str, unit: &str, dependencies: &[&Dependency]) -
         fsl_foundation::SourceIdentity::new("agent-ix", identity),
         "dependency.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the dependency");
     assert!(parsed.is_admissible(), "{unit}: {:?}", parsed.diagnostics());
@@ -152,7 +152,7 @@ fn compile_with(source: &str, dependencies: &[&Dependency]) -> Result<CheckedPac
         fsl_foundation::SourceIdentity::new("agent-ix", "test:composition"),
         "program.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     if !parsed.is_admissible() {

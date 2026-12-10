@@ -541,10 +541,13 @@ mod tests {
         )
         .expect("ConfigVersion source checks")
         .into_value();
-        let emitted =
-            crate::spine::package(&checked, crate::spine::PackageLimits::default(), &cancel)
-                .expect("ConfigVersion package emits")
-                .into_value();
+        let emitted = crate::spine::package(
+            &checked,
+            crate::spine::PackageEmissionLimits::default(),
+            &cancel,
+        )
+        .expect("ConfigVersion package emits")
+        .into_value();
         let bytes = emitted.package().bytes();
         let evidence = fsl_package::checked_package_evidence(&models, &BTreeMap::new())
             .expect("the seed model is admissible evidence");

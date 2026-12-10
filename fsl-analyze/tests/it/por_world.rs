@@ -313,7 +313,7 @@ impl Fixture {
             SourceIdentity::new("agent-ix", "por"),
             "por.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 parses the unit");
         assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
@@ -325,7 +325,7 @@ impl Fixture {
         )
         .expect("the model selection admits")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
+            fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
         })
         .expect("the operation clauses parse");
         let graph = PackageDeclarations::assemble(

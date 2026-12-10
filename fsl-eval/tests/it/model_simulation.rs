@@ -271,7 +271,7 @@ fn build_world_document_checked(
         fsl_foundation::SourceIdentity::new("test", "fr-120"),
         "fr-120.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
@@ -286,7 +286,7 @@ fn build_world_document_checked(
         fsl_forms::parse_clause_text(
             &fsl_cst::ParserContext::new(),
             text,
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
     })
     .expect("the kept operation clauses parse");

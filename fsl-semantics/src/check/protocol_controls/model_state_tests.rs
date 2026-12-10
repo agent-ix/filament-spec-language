@@ -50,7 +50,7 @@ fn check_with_limits(
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         assert!(parsed.is_admissible(), "{text}: {:?}", parsed.diagnostics());
@@ -498,7 +498,7 @@ fn a_guard_reads_no_model_state_and_partitions_its_facts() {
     };
     // `attempted.n > 0` and `attempted.n > 1` are two independent atoms.
     assert_eq!(
-        failed.as_slice(),
+        failed.iter().copied().collect::<Vec<_>>(),
         &[
             crate::check::ArmFault::MissingArm,
             crate::check::ArmFault::DuplicateArm

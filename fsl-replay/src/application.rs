@@ -28,9 +28,10 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use crate::admitted::{context_of, AdmittedContext, AdmittedRefusal};
 use crate::bounds::ReplayLimits;
-use crate::compile::{recompile_request, CompileRequest, CompileUnit, CompiledPackage};
+use crate::compile::{recompile_request, CompileRequest, CompileUnit};
 use crate::request::StageLimits;
 use crate::spine::DependencyInput;
+use crate::spine::EmittedUnit;
 
 /// The checked form of a nominal declaration available through the closure facade.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -168,16 +169,17 @@ pub enum ClosureOwnerRefusal {
 
 type Adapter = PackageClosure<Arc<CheckedPackage>, Arc<ExpressionRecord>>;
 
-/// An emitted package, its admitted tables, and its retained checked closure.
+/// The emitted package for one checked closure acquisition, its admitted
+/// tables, and its retained checked closure.
 pub struct CheckedClosureCompilation {
-    package: CompiledPackage,
+    package: EmittedUnit,
     context: AdmittedContext,
     handle: CheckedClosureHandle,
 }
 
 impl CheckedClosureCompilation {
-    /// The same emitted package that `compile_admitted` returns.
-    pub fn package(&self) -> &CompiledPackage {
+    /// The emitted package produced by this checked-closure acquisition.
+    pub fn package(&self) -> &EmittedUnit {
         &self.package
     }
 
@@ -198,7 +200,7 @@ impl CheckedClosureCompilation {
     }
 
     /// Separate the three independently owned results.
-    pub fn into_parts(self) -> (CompiledPackage, AdmittedContext, CheckedClosureHandle) {
+    pub fn into_parts(self) -> (EmittedUnit, AdmittedContext, CheckedClosureHandle) {
         (self.package, self.context, self.handle)
     }
 }
@@ -842,11 +844,11 @@ fn retain_compiled_closure(
     let context = context_of(
         compiled.checked.package(),
         &package_name,
-        compiled.emitted.package().bytes(),
+        compiled.emitted.package(),
     )
     .map_err(AdmittedRefusal::Fault)?;
     Ok(CheckedClosureCompilation {
-        package: CompiledPackage::new(compiled.emitted),
+        package: compiled.emitted,
         context,
         handle: CheckedClosureHandle {
             package: Arc::clone(compiled.checked.shared_package()),
@@ -1147,7 +1149,10 @@ mod tests {
         let spine_runs = crate::execute::spine_run_count();
         let acquired = acquire(&text, &input);
         assert_eq!(crate::execute::spine_run_count(), spine_runs + 1);
-        assert_eq!(acquired.package().bytes(), expected.package().bytes());
+        assert_eq!(
+            acquired.package().package().bytes(),
+            expected.package().bytes()
+        );
         assert_eq!(
             acquired.context().package_name(),
             expected.context().package_name()

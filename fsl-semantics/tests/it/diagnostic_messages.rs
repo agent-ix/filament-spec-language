@@ -21,7 +21,7 @@ fn arithmetic_type_mismatch_retains_operator_and_operand_types() {
         SourceIdentity::new("test", "diagnostic-messages"),
         "diagnostic-messages.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -62,7 +62,7 @@ fn assembler_duplicate_case_refusal_names_its_enum() {
         SourceIdentity::new("test", "diagnostic-messages"),
         "diagnostic-messages.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

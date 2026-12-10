@@ -16,6 +16,9 @@ use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
 mod alias_identity;
+mod parameters;
+
+use parameters::{clause_context, first_parameter};
 
 use super::{
     admit_types_with, model_field, model_operation, model_value_type, AssemblyCause, AssemblyError,
@@ -36,8 +39,8 @@ use crate::model::intake::SelectedModel;
 use crate::model::normalize::{normalize, NormalizeOutcome};
 use crate::value::layer::{HeaderLayer, LayerForm};
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::domain_package::DomainPackageRef;
-use filament_checked::model::domain_package::OperationEffect;
+use filament_checked::model::domain_package::{DomainPackageRef, OperationEffect};
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
@@ -67,7 +70,7 @@ fn assemble_as(
         SourceIdentity::new(authority, identity),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -90,7 +93,7 @@ fn assemble(declarations: &str) -> (String, Result<PackageDeclarations, Assembly
 fn errors(declarations: &str) -> (String, Vec<AssemblyError>) {
     let (text, assembled) = assemble(declarations);
     match assembled {
-        Err(refusal) => (text, refusal.into_errors().into_vec()),
+        Err(refusal) => (text, refusal.into_errors().into_iter().collect()),
         Ok(_) => panic!("{declarations}: the assembler refuses"),
     }
 }
@@ -666,10 +669,7 @@ fn the_assembler_keeps_temporal_clauses_and_refuses_an_undeclared_alias() {
             .collect::<Vec<_>>(),
         [
             ("v", None),
-            (
-                "t",
-                Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
-            )
+            ("t", Some(TemporalProfile::InfiniteTrace))
         ]
     );
 
@@ -1406,16 +1406,16 @@ fn the_assembler_tests_reach_fsl_cst_only_to_run_s1() {
 #[test]
 fn the_s1_scan_refuses_a_parser_context_that_feeds_no_s1_call() {
     let admitted = "fn s1(t: &[u8]) { let _ = fsl_cst::parse(&fsl_cst::ParserContext::new(), \
-                    id(), \"u\", t, fsl_cst::Limits::default()); \
+                    id(), \"u\", t, fsl_cst::SyntaxLimits::default()); \
                     let _ = fsl_cst::parse_source(&fsl_cst::ParserContext::new(), \
-                    s(), fsl_cst::Limits::default()); }";
+                    s(), fsl_cst::SyntaxLimits::default()); }";
     let (refused, seen) = s1_reach(admitted);
     assert!(refused.is_empty(), "{refused:?}");
     assert_eq!(seen, 6, "each parse, context and limits edge is seen");
     for refusal in [
         "fn f() { let c = fsl_cst::ParserContext::new(); }",
         "fn f(t: &[u8]) { let c = fsl_cst::ParserContext::new(); \
-         let _ = fsl_cst::parse(&c, id(), \"u\", t, fsl_cst::Limits::default()); }",
+         let _ = fsl_cst::parse(&c, id(), \"u\", t, fsl_cst::SyntaxLimits::default()); }",
         "fn f() { g(&fsl_cst::ParserContext::new()); }",
         "fn f() { fsl_cst::parse_with_cancel(&fsl_cst::ParserContext::new(), a, b, c, d, e); }",
         "fn f() { let _ = fsl_cst::parse(&fsl_cst::ParserContext::default(), a, b, c, d); }",
@@ -2871,7 +2871,7 @@ fn the_decimal_scale_bound_refuses_with_a_work_budget_limit() {
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         let unit = build_unit(&parsed).expect("S2 builds the unit");
@@ -4263,7 +4263,7 @@ fn a_declaration_named_quantity_is_invalid_syntax() {
         SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .is_ok_and(|parsed| parsed.is_admissible());
     assert!(!admissible, "`Quantity` is reserved");
@@ -4679,7 +4679,7 @@ fn a_union_is_bounded_only_by_the_configured_ceilings() {
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         let unit = build_unit(&parsed).expect("S2 builds the unit");
@@ -4848,7 +4848,7 @@ fn parsed_unit_as(
         SourceIdentity::new(authority, identity),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -5300,29 +5300,6 @@ fn two_units_name_one_package_through_their_own_aliases() {
     assert_eq!(checked.model_roots().count(), 1);
 }
 
-/// The object type `function`'s first parameter names, in `checked`.
-fn first_parameter(checked: &crate::check::CheckedGraph, function: &str) -> ValueType {
-    checked
-        .callable(function)
-        .unwrap_or_else(|| panic!("{function} is checked"))
-        .parameters()[0]
-        .1
-        .clone()
-}
-
-/// The object type the invariant `clause` is over, in `checked`.
-fn clause_context(checked: &crate::check::CheckedGraph, clause: &str) -> ValueType {
-    ValueType::Reference(
-        checked
-            .state_clauses()
-            .iter()
-            .find(|checked| checked.name() == clause)
-            .unwrap_or_else(|| panic!("{clause} is checked"))
-            .context()
-            .clone(),
-    )
-}
-
 /// FR-480-AC-18 (QSL-1613): two units that each select one package under
 /// the same alias `M` both name its types through `M`. Whichever unit is
 /// canonically later, and in either request order, its `M::ConfigVersion`
@@ -5701,10 +5678,8 @@ fn aggregate_units_resolve_types_and_retain_the_declaring_source() {
     let second = assemble(vec![(source_a.clone(), unit_a), (source_b.clone(), unit_b)]);
 
     let callable = first.callable("px").expect("px is checked");
-    assert!(matches!(
-        &callable.parameters()[0].1,
-        ValueType::Composite(_)
-    ));
+    let parameters = callable.parameters();
+    assert!(matches!(&parameters[0].1, ValueType::Composite(_)));
     let region = first
         .region(&Location::root(Origin::TypeDeclaration {
             name: "Point".to_owned(),

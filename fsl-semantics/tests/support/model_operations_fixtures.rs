@@ -955,7 +955,7 @@ pub(crate) fn admit_and_assemble_with_profiles(
     )
     .unwrap_or_else(|refusal| panic!("I1 refused: {refusal:?}"))
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
     })
     .unwrap_or_else(|failure| panic!("a kept operation clause does not parse: {failure:?}"));
     let raw = fsl_cst::parse(
@@ -963,7 +963,7 @@ pub(crate) fn admit_and_assemble_with_profiles(
         fsl_foundation::SourceIdentity::new("test", "tc-459"),
         "unit.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit")
     .source()
@@ -1005,7 +1005,7 @@ pub(crate) fn try_assemble_units(
                 fsl_foundation::SourceIdentity::new("test", *identity),
                 "unit.native",
                 source.as_bytes(),
-                fsl_cst::Limits::default(),
+                fsl_cst::SyntaxLimits::default(),
             )
             .expect("S1 reads the source unit");
             assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1424,7 +1424,7 @@ pub(crate) fn parse_and_build(unit: &str) -> fsl_forms::ParsedUnit {
         fsl_foundation::SourceIdentity::new("test", "tc-458"),
         "unit.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     assert_eq!(parsed.diagnostics(), [], "the unit is admissible");
@@ -1467,7 +1467,7 @@ pub(crate) fn admit_and_assemble(document: &[u8]) -> Result<PackageDeclarations,
         fsl_foundation::SourceIdentity::new("test", "tc-458"),
         "unit.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit")
     .source()

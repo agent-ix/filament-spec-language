@@ -1509,7 +1509,7 @@ impl NativeProtocolPrefixScope<'_> {
 
 // Built-in codecs write through the same original prefix admission. The
 // shared wire owner subsequently applies its original identity respelling.
-struct NativeProtocolPrefixOutput<'s, 'a> {
+pub(crate) struct NativeProtocolPrefixOutput<'s, 'a> {
     scope: &'s NativeProtocolPrefixScope<'a>,
     bytes: Vec<u8>,
 }
@@ -1595,195 +1595,6 @@ impl filament_canonical::Reservation for NativeProtocolPrefixReservation<'_, '_>
     }
 }
 
-/// Establish a supplied raw prefix over its original borrowed native system.
-///
-/// The numeric selector is resolved lazily by the actual initial owner. Each
-/// transition, optional send record and full concrete post-state is matched
-/// against actual successors. No formula, counterexample, fairness shell,
-/// imported state, fresh allowance or cancellation handle is constructed.
-///
-/// The view cannot outlive the callback; the original ledger's guards are
-/// dropped before initial/expansion/writer/callback calls. Engine-internal
-/// allocation/evaluation retains its existing model/scalar/candidate bounds.
-///
-/// # Errors
-/// Returns the exact original ownership, representation, resource or typed
-/// cancellation refusal before exposing any checkpoint view.
-#[implements("FR-895-AC-54", "FR-895-AC-56", "FR-895-AC-57")]
-pub fn with_native_protocol_prefix<M: MemoryModel + 'static, R>(
-    system: &ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    initial_state: usize,
-    steps: &[crate::ProtocolWireStep],
-    cancel: &filament_exact::Cancel,
-    visit: impl for<'p> FnOnce(NativeProtocolPrefixView<'p, M>) -> R,
-) -> Result<R, NativeProtocolPrefixRefusal> {
-    let actual_cancel = verify_native_protocol_owner(system, original, cancel)?;
-    let scope = NativeProtocolPrefixScope {
-        original,
-        cancel: &actual_cancel,
-        position: std::cell::Cell::new(0),
-        form: std::cell::Cell::new("protocol-native-prefix-initial"),
-        source: filament_contract_model::NativeJoinLocusSource::Package,
-        refused: std::cell::RefCell::new(None),
-    };
-    scope.work(1)?;
-    // Only the actual selected Sc owner has the supported shallow component.
-    // Refuse before invoking another owner's initial, codec or evaluator.
-    if (system.memory() as &dyn std::any::Any)
-        .downcast_ref::<Sc>()
-        .is_none()
-    {
-        return Err(NativeProtocolPrefixRefusal::Key(
-            fsl_eval::simulation::model::ModelKeyError::Unsupported(
-                "native prefix memory ownership",
-            ),
-        ));
-    }
-    let mut positions = Vec::new();
-    let mut transitions = Vec::new();
-    scope.reserve(&mut positions, 1)?;
-    let initial = scope
-        .expansion(system.initial_at_for_prefix_with_budget(
-            initial_state,
-            &mut NativeProtocolPrefixModelBudget(&scope),
-            &actual_cancel,
-        ))?
-        .ok_or(NativeProtocolPrefixRefusal::Initial {
-            index: initial_state,
-        })?;
-    let key = scope.key(system.concrete_key_with_budget(
-        &initial,
-        original.1,
-        &mut NativeProtocolPrefixModelBudget(&scope),
-        &actual_cancel,
-    ))?;
-    admit_native_prefix_transfer(system, &initial, None, &scope)?;
-    scope.push(
-        &mut positions,
-        Position {
-            state: initial,
-            state_key: key,
-        },
-    )?;
-    for (index, step) in steps.iter().enumerate() {
-        scope.position.set(index);
-        scope.form.set("protocol-native-prefix-expansion");
-        scope.work(1)?;
-        scope.reserve(&mut positions, 1)?;
-        scope.reserve(&mut transitions, 1)?;
-        let current = positions.last().ok_or(NativeProtocolPrefixRefusal::Fault(
-            "native prefix retains its initial checkpoint",
-        ))?;
-        let (expansion, cut) =
-            scope.expansion(system.concrete_successors_for_prefix_with_budget(
-                &current.state,
-                original.1,
-                &mut NativeProtocolPrefixModelBudget(&scope),
-                &actual_cancel,
-            ))?;
-        let matched = matching_protocol_successor(
-            step,
-            expansion.successors,
-            || scope.work(1),
-            |transition| {
-                scope.form.set("protocol-native-prefix-transition");
-                scope
-                    .key(crate::shared_wire::protocol_transition_wire_with_budget(
-                        transition,
-                        original.1,
-                        &mut NativeProtocolPrefixModelBudget(&scope),
-                        &actual_cancel,
-                    ))
-                    .map(Some)
-            },
-            |transition| {
-                scope.form.set("protocol-native-prefix-send");
-                transition
-                    .send_record()
-                    .map(|record| {
-                        scope.key(crate::shared_wire::protocol_send_record_wire_with_budget(
-                            record,
-                            original.1,
-                            &mut NativeProtocolPrefixModelBudget(&scope),
-                            &actual_cancel,
-                        ))
-                    })
-                    .transpose()
-            },
-            |state| {
-                scope.form.set("protocol-native-prefix-key");
-                scope.key(system.concrete_key_with_budget(
-                    state,
-                    original.1,
-                    &mut NativeProtocolPrefixModelBudget(&scope),
-                    &actual_cancel,
-                ))
-            },
-            |native: &Vec<u8>, supplied| scope.same_wire(native, supplied),
-            |native, supplied| scope.same_key(native, supplied),
-        )?;
-        let (transition, next, key) = match matched {
-            Ok(matched) => matched,
-            Err(_) if cut.memory || cut.messages || cut.instances => {
-                return Err(NativeProtocolPrefixRefusal::Limited {
-                    step: index,
-                    memory: cut.memory,
-                    messages: cut.messages,
-                    instances: cut.instances,
-                });
-            }
-            Err(member) => {
-                return Err(NativeProtocolPrefixRefusal::Mismatch {
-                    step: index,
-                    member: match member {
-                        ProtocolStepMismatch::Transition => NativeProtocolPrefixMember::Transition,
-                        ProtocolStepMismatch::SendRecord => NativeProtocolPrefixMember::SendRecord,
-                        ProtocolStepMismatch::PostState => NativeProtocolPrefixMember::PostState,
-                    },
-                });
-            }
-        };
-        scope.form.set("protocol-native-prefix-retention");
-        admit_native_prefix_transfer(system, &next, Some(&transition), &scope)?;
-        scope.work(1)?;
-        scope.reserve(&mut transitions, 1)?;
-        transitions.push(transition);
-        scope.push(
-            &mut positions,
-            Position {
-                state: next,
-                state_key: key,
-            },
-        )?;
-    }
-    scope.form.set("protocol-native-prefix-callback");
-    scope.poll()?;
-    let result = visit(NativeProtocolPrefixView {
-        system,
-        positions: &positions,
-        transitions: &transitions,
-        scope: &scope,
-    });
-    scope.poll()?;
-    Ok(result)
-}
-
-#[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-59")]
-fn admit_native_prefix_transfer<M: MemoryModel + 'static>(
-    system: &ProtocolSystem<'_, M>,
-    state: &ProtocolState<M>,
-    transition: Option<&ProtocolTransition>,
-    scope: &NativeProtocolPrefixScope<'_>,
-) -> Result<(), NativeProtocolPrefixRefusal> {
-    scope.key(system.admit_prefix_ownership(
-        state,
-        transition,
-        &mut NativeProtocolPrefixModelBudget(scope),
-        scope.cancel,
-    ))
-}
-
 fn verify_native_protocol_owner<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -1810,22 +1621,6 @@ fn verify_native_protocol_owner<M: MemoryModel>(
         return Err(NativeProtocolPrefixRefusal::ForeignCancellation);
     }
     Ok(actual_cancel)
-}
-
-/// Admit a pre-prefix native read/retention charge on the genuine original
-/// operation. This does not select an initial state or establish provenance.
-/// The real caller locus is retained unchanged on the first unpaid charge.
-#[implements("FR-895-AC-56", "FR-895-AC-57")]
-pub(crate) fn admit_native_protocol_charge<M: MemoryModel>(
-    system: &ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    kind: filament_contract_model::NativeJoinChargeKind,
-    amount: u128,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<(), NativeProtocolPrefixRefusal> {
-    let actual_cancel = verify_native_protocol_owner(system, original, cancel)?;
-    admit_recording_read_charge(original, &actual_cancel, kind, amount, locus)
 }
 
 /// Project a plain, derived fixed-shape output representation under the original
@@ -1981,56 +1776,6 @@ pub fn read_native_protocol_step_owned<M: MemoryModel>(
     })
 }
 
-/// Admit an authentic directly owned JSON field before pre-prefix retention.
-/// The original model/identity/token ownership is verified, with no initial
-/// selector, JSON clone, alternate ledger or native-codec certification.
-#[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
-pub(crate) fn admit_native_protocol_json_ownership<M: MemoryModel>(
-    system: &ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    value: &Json,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<(), NativeProtocolPrefixRefusal> {
-    let actual_cancel = verify_native_protocol_owner(system, original, cancel)?;
-    let scope = NativeProtocolPrefixScope {
-        original,
-        cancel: &actual_cancel,
-        position: std::cell::Cell::new(0),
-        form: std::cell::Cell::new(locus.form),
-        source: locus.source,
-        refused: std::cell::RefCell::new(None),
-    };
-    scope.key(fsl_eval::simulation::model::admit_json_payload_ownership(
-        value,
-        &mut NativeProtocolPrefixModelBudget(&scope),
-        &actual_cancel,
-    ))
-}
-
-/// Charge resource-only recording input work/storage on controls already held
-/// by the private original read session/completion owner. The caller retains
-/// that association proof; this function grants no native or codec authority.
-/// No system, initial state, alternate allowance or context is constructed.
-#[implements("FR-895-AC-56", "FR-895-AC-57")]
-pub(crate) fn admit_recording_read_charge(
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    kind: filament_contract_model::NativeJoinChargeKind,
-    amount: u128,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<(), NativeProtocolPrefixRefusal> {
-    let scope = NativeProtocolPrefixScope {
-        original,
-        cancel,
-        position: std::cell::Cell::new(0),
-        form: std::cell::Cell::new(locus.form),
-        source: locus.source,
-        refused: std::cell::RefCell::new(None),
-    };
-    scope.charge_at(kind, amount, locus)
-}
-
 /// Clone an immutable original recording result under its private read owner's
 /// existing controls. The caller retains session/completion association proof;
 /// this function grants no native, codec or recording-origin authority.
@@ -2049,11 +1794,20 @@ pub fn clone_recording_read_json(
         source: locus.source,
         refused: std::cell::RefCell::new(None),
     };
-    scope.key(crate::reference_codec::clone_recording_json_with_budget(
+    scope.key(clone_recording_json(
         value,
         &mut NativeProtocolPrefixModelBudget(&scope),
         cancel,
     ))
+}
+
+#[implements("FR-895-AC-57", "FR-895-AC-58")]
+fn clone_recording_json(
+    value: &Json,
+    budget: &mut dyn filament_exact::IntegerDecimalBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<Json, fsl_eval::simulation::model::ModelKeyError> {
+    crate::reference_codec::clone_recording_json_with_budget(value, budget, cancel)
 }
 
 /// Materialize candidate recording bytes under the private read owner's
@@ -2232,12 +1986,21 @@ pub(crate) fn project_native_protocol_effective_text<M: MemoryModel>(
 /// This only owns wire data; recording coverage and closed absence remain with
 /// the actual native assessment and original-session validator.
 #[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
-pub(crate) fn project_native_protocol_recording_witness<M: MemoryModel>(
+pub(crate) fn project_native_protocol_recording_witness<M: MemoryModel, W>(
     system: &ProtocolSystem<'_, M>,
     original: &ReferenceBudget,
     cancel: &filament_exact::Cancel,
     record: &crate::SeparatingWitnessRecord,
     locus: filament_contract_model::NativeJoinLocus,
+    build: impl FnOnce(
+        String,
+        fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire,
+        Option<String>,
+    ) -> W,
+    encode: impl for<'a, 'b, 'c> FnOnce(
+        &W,
+        &mut filament_canonical::Writer<'a, NativeProtocolPrefixOutput<'b, 'c>>,
+    ) -> Result<(), filament_canonical::Error>,
 ) -> Result<Json, NativeProtocolPrefixRefusal> {
     let actual_cancel = verify_native_protocol_owner(system, original, cancel)?;
     let scope = NativeProtocolPrefixScope {
@@ -2248,10 +2011,8 @@ pub(crate) fn project_native_protocol_recording_witness<M: MemoryModel>(
         source: locus.source,
         refused: std::cell::RefCell::new(None),
     };
-    let wire = crate::result::ProtocolWitnessWire::recording_funded(
-        record, system, original, cancel, locus,
-    )?;
-    let bytes = scope.encoded(|writer| wire.encode_recording_into(writer))?;
+    let wire = recording_protocol_witness_wire(record, system, &scope, build)?;
+    let bytes = scope.encoded(|writer| encode(&wire, writer))?;
     scope.key(crate::reference_codec::written_native_json_with_budget(
         &bytes,
         &mut NativeProtocolPrefixModelBudget(&scope),
@@ -2259,30 +2020,124 @@ pub(crate) fn project_native_protocol_recording_witness<M: MemoryModel>(
     ))
 }
 
-/// Resolve the caller's actual object-reference triple against this original
-/// model. The result is membership only, not occurrence or lifecycle authority.
-#[implements("FR-896-AC-12", "FR-895-AC-57")]
-pub(crate) fn native_protocol_recording_root_matches<M: MemoryModel>(
+#[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
+fn recording_protocol_witness_wire<M: MemoryModel, W>(
+    record: &crate::SeparatingWitnessRecord,
     system: &ProtocolSystem<'_, M>,
-    original: &ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    reference: &filament_exact::ObjectReference,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<bool, NativeProtocolPrefixRefusal> {
-    let actual_cancel = verify_native_protocol_owner(system, original, cancel)?;
-    let scope = NativeProtocolPrefixScope {
-        original,
-        cancel: &actual_cancel,
-        position: std::cell::Cell::new(0),
-        form: std::cell::Cell::new(locus.form),
-        source: locus.source,
-        refused: std::cell::RefCell::new(None),
+    scope: &NativeProtocolPrefixScope<'_>,
+    build: impl FnOnce(
+        String,
+        fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire,
+        Option<String>,
+    ) -> W,
+) -> Result<W, NativeProtocolPrefixRefusal> {
+    use crate::NativeProtocolPrefixRefusal as P;
+
+    scope.work(1)?;
+    if record.quantifier.is_some()
+        || record.index.is_some()
+        || record.deciding_comparison.is_some()
+        || record.operands.is_some()
+        || record.decision_path.is_some()
+        || !record.value_path.steps.is_empty()
+    {
+        return Err(P::Fault("recording witness has a foreign family member"));
+    }
+    let crate::DecidingElement::Protocol(node) = &record.deciding_element else {
+        return Err(P::Fault(
+            "recording witness lost its original checked deciding node",
+        ));
     };
-    scope.work(0)?;
-    scope.key(system.model().recording_root_reference_with_budget(
-        reference,
-        original.1,
-        &mut NativeProtocolPrefixModelBudget(&scope),
-        &actual_cancel,
-    ))
+    if !matches!(
+        record.value_path.subject,
+        filament_semantic_value::value_path::ValuePathSubject::Object(_)
+    ) {
+        return Err(P::Fault("recording witness lost its caller object root"));
+    }
+    crate::read_native_protocol_node_key(
+        system,
+        scope.original,
+        scope.cancel,
+        node,
+        filament_contract_model::NativeJoinLocus {
+            source: scope.source,
+            form: scope.form.get(),
+        },
+    )?;
+    if let Some(position) = &record.trace_position {
+        scope.work(position.as_str().len())?;
+        if !position
+            .as_str()
+            .parse::<u64>()
+            .is_ok_and(|value| value.to_string() == position.as_str())
+        {
+            return Err(P::Fault(
+                "recording witness has a noncanonical trace position",
+            ));
+        }
+    }
+    let copy = |value: &str| {
+        scope.work(value.len())?;
+        scope.admit(value.len())?;
+        let mut text = String::new();
+        text.try_reserve_exact(value.len()).map_err(|_| {
+            P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation {
+                    requested: value.len(),
+                },
+            ))
+        })?;
+        text.push_str(value);
+        Ok::<_, P>(text)
+    };
+    let deciding_element = copy(node)?;
+    let mut path_funding = |request: filament_exact::ValueFundingRequest| match request {
+        filament_exact::ValueFundingRequest::Work { units } => scope.charge(
+            filament_contract_model::NativeJoinChargeKind::Work,
+            u128::from(units),
+        ),
+        filament_exact::ValueFundingRequest::Reserve { bytes }
+        | filament_exact::ValueFundingRequest::InitializePayload {
+            initialized_bytes: bytes,
+        } => scope.admit(bytes),
+        filament_exact::ValueFundingRequest::InitializeInteger {
+            initialized_limbs32,
+            ..
+        } => {
+            let bytes = initialized_limbs32
+                .checked_mul(4)
+                .ok_or(P::Fault("recording witness path storage bound overflowed"))?;
+            scope.admit(bytes)
+        }
+    };
+    let value_path =
+        fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::project_object_root(
+            &record.value_path,
+            &mut path_funding,
+        )
+        .map_err(|error| match error {
+            fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
+                filament_exact::ValueFundingError::Policy(error),
+            ) => error,
+            fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
+                filament_exact::ValueFundingError::Allocation { requested },
+            ) => P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+            )),
+            fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
+                filament_exact::ValueFundingError::Capacity { requested: _ },
+            ) => P::Fault("recording witness path exceeds representable capacity"),
+            fsl_foundation::runtime_value_path_wire::PathProjectionError::Wire(_) => {
+                P::Fault("recording witness path has no wire spelling")
+            }
+        })?;
+    if !value_path.is_object_root_without_steps() {
+        return Err(P::Fault("recording witness path is not an object root"));
+    }
+    let trace_position = record
+        .trace_position
+        .as_ref()
+        .map(|position| copy(position.as_str()))
+        .transpose()?;
+    Ok(build(deciding_element, value_path, trace_position))
 }

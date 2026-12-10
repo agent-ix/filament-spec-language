@@ -987,17 +987,17 @@ impl FrameWitnessRecord {
     #[ix_trace_rs::string_edge]
     pub(super) fn typed(&self) -> Result<FrameWitness, NativeRunReadError> {
         if self.code != "frame_violation" || self.cause != "unauthorized-change" {
-            return Err(NativeRunReadError::Invalid {
-                member: "disposition.refusal.frame_witness",
-                reason: "frame witness code or cause disagrees with catalog",
-            });
+            return Err(NativeRunReadError::invalid(
+                "disposition.refusal.frame_witness",
+                "frame witness code or cause disagrees with catalog",
+            ));
         }
         if let FrameChangeWire::Link { source, .. } = &self.change {
             if source.population != self.population {
-                return Err(NativeRunReadError::Invalid {
-                    member: "disposition.refusal.frame_witness.population",
-                    reason: "link witness population is not its source end's population",
-                });
+                return Err(NativeRunReadError::invalid(
+                    "disposition.refusal.frame_witness.population",
+                    "link witness population is not its source end's population",
+                ));
             }
         }
         Ok(FrameWitness {

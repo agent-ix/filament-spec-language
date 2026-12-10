@@ -89,7 +89,7 @@ fn check_under(
         fsl_foundation::SourceIdentity::new("agent-ix", "test:shop-model"),
         "shop.fsl",
         model_text.as_bytes(),
-        fsl_cst::Limits::default().source_bytes,
+        fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .expect("the model source is admitted");
     let packages =
@@ -108,7 +108,7 @@ fn check_under(
         fsl_foundation::SourceIdentity::new("test", "plan-value"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

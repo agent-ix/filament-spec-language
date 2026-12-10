@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Replay calls that supply the model packages a request names, shared by
+//! every integration binary that replays a request.
+
+pub(crate) fn replay_model_packages(
+    wire: &fsl_replay::ReplayRequestWire,
+) -> fsl_semantics::model::intake::ModelPackageInput {
+    fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
+        .expect("fixture domain-package documents admit")
+}
+
+pub(crate) fn replay_with_model_input(
+    wire: fsl_replay::ReplayRequestWire,
+    limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
+    let packages = replay_model_packages(&wire);
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: wire.accounting_limits.work_units,
+            output_bytes: u64::MAX,
+        },
+    );
+    fsl_replay::replay(fsl_replay::ReplayJob::new(
+        wire,
+        &packages,
+        limits,
+        &mut output_owner,
+    ))
+}
+
+pub(crate) fn replay_model_trace(
+    wire: fsl_replay::ReplayRequestWire,
+    subject: &fsl_replay::ModelTraceSubject,
+    envelope: &fsl_replay::WitnessEnvelope<fsl_replay::TemporalCounterexample>,
+    _letters: &dyn fsl_eval::model_subject::ModelLetters,
+    limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+    let packages = replay_model_packages(&wire);
+    fsl_replay::replay_model_trace(
+        wire,
+        &packages,
+        subject,
+        envelope,
+        None,
+        limits,
+        &filament_exact::Cancel::new(),
+    )
+}
+
+pub(crate) fn replay_model_trace_with_temporal_selections(
+    wire: fsl_replay::ReplayRequestWire,
+    subject: &fsl_replay::ModelTraceSubject,
+    envelope: &fsl_replay::WitnessEnvelope<fsl_replay::TemporalCounterexample>,
+    _letters: &dyn fsl_eval::model_subject::ModelLetters,
+    selections: &[fsl_package::TemporalClockSelection],
+    limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+    let packages = replay_model_packages(&wire);
+    fsl_replay::replay_model_trace_with_temporal_selections(
+        wire,
+        &packages,
+        subject,
+        envelope,
+        None,
+        selections,
+        limits,
+        &filament_exact::Cancel::new(),
+    )
+}
+
+pub(crate) fn replay_model_graph(
+    wire: fsl_replay::ReplayRequestWire,
+    subject: &fsl_replay::ModelTraceSubject,
+    limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
+    let packages = replay_model_packages(&wire);
+    fsl_replay::replay_model_graph(wire, &packages, subject, limits)
+}
+
+pub(crate) fn replay_model_graph_from_package(
+    wire: fsl_replay::ReplayRequestWire,
+    supply: fsl_replay::HandoffSupply<'_>,
+    subject: &fsl_replay::ModelTraceSubject,
+    limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
+    let packages = replay_model_packages(&wire);
+    fsl_replay::replay_model_graph_from_package(wire, &packages, supply, subject, limits)
+}

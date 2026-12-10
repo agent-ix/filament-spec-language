@@ -471,7 +471,7 @@ fn package_request_over(source: &str, domain: &str) -> Value {
     let (checked, _) = super::bounded::compile_source_with(source, domain.as_bytes());
     let emitted = fsl_replay::spine::package(
         &checked,
-        fsl_replay::spine::PackageLimits::default(),
+        fsl_replay::spine::PackageEmissionLimits::default(),
         &filament_exact::Cancel::new(),
     )
     .unwrap_or_else(|failure| panic!("S4 emits the probabilistic unit: {failure:?}"))

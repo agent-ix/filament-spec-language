@@ -32,7 +32,7 @@ fn check(declarations: &str) -> Checked {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1002,7 +1002,7 @@ fn family_check(
     use crate::check::family::fixtures::{check_context, declarations_for, empty_scope, limits};
     use crate::check::family::SCALAR_LIMITS_UNLIMITED;
     use crate::check::{Signature, Signatures, ValueFunctionFamily};
-    use crate::family::{DiagnosticSink, FamilyContract, ScopeStack, StageLimits};
+    use crate::family::{DiagnosticSink, FamilyContract, ScopeStack, FamilyContractStageLimits};
 
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
@@ -1010,7 +1010,7 @@ fn family_check(
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let unit = build_unit(&parsed).expect("S2 builds the unit");
@@ -1050,7 +1050,7 @@ fn family_check(
     let mut scopes = ScopeStack::default();
     let mut cx = check_context(
         &declarations,
-        StageLimits {
+        FamilyContractStageLimits {
             node_count,
             ..limits()
         },

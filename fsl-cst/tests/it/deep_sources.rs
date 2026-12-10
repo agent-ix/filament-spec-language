@@ -2,7 +2,7 @@
 //! TC-722: 100,000-deep sources parse through the complete-V1 parser on a
 //! 512 KiB thread under S1 limits raised to fit them (FR-256-AC-1). A
 //! native recursion that grows with depth would overflow that stack.
-use fsl_cst::{Limits, ParsedSource};
+use fsl_cst::{SyntaxLimits, ParsedSource};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
@@ -19,9 +19,9 @@ fn function(body: &str) -> String {
     )
 }
 
-/// Limits raised past what any of these inputs needs.
-fn raised() -> Limits {
-    Limits::default()
+/// SyntaxLimits raised past what any of these inputs needs.
+fn raised() -> SyntaxLimits {
+    SyntaxLimits::default()
         .with_source_bytes(usize::MAX)
         .with_tokens(usize::MAX)
         .with_nodes(usize::MAX)

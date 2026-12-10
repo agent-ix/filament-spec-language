@@ -393,7 +393,7 @@ pub(super) fn prepare(
             super::relationships::snapshot_document(bytes, call.relationships.as_ref())?;
         let observation =
             fsl_replay::spine::SuppliedObservation::from_document("snapshot", snapshot_bytes)
-                .map_err(|error| invalid(&error.member, error.reason))?;
+                .map_err(|error| invalid(&error.at, error.reason))?;
         spine_call.snapshot = Some(fsl_replay::spine::CallSnapshot {
             observation,
             limits,
@@ -418,7 +418,7 @@ pub(super) fn prepare(
         packages: admitted.packages,
         model_limits: admitted.model_limits,
         emit_output_bytes: super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes),
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: Work::Call(Box::new(spine_call), requirements),
         certification,
         item_limits: super::overrides::item_limits(overrides),
@@ -469,7 +469,7 @@ fn prepare_clause(
     let parts = clause
         .selection
         .into_parts()
-        .map_err(|error| invalid(&error.member, error.reason))?;
+        .map_err(|error| invalid(&error.at, error.reason))?;
     let frame = match &parts {
         ClauseSelectionPartsKind::Frame { operation, .. } => Some(operation.clone()),
         _ => None,
@@ -505,7 +505,7 @@ fn prepare_clause(
         Some(limits) => limits,
         None => {
             fsl_replay::spine::ObservationLimitsWire::resolve(clause.observation_limits.as_ref())
-                .map_err(|error| invalid(&error.member, error.reason))?
+                .map_err(|error| invalid(&error.at, error.reason))?
         }
     };
     let stage = overrides.spine_limits();
@@ -555,7 +555,7 @@ fn prepare_clause(
             .get(index)
             .ok_or_else(|| invalid("clause.observations", "an observation file was not read"))?;
         let mut observation = SuppliedObservation::from_document(key, bytes.clone())
-            .map_err(|error| invalid(&error.member, error.reason))?;
+            .map_err(|error| invalid(&error.at, error.reason))?;
         observation.path = Some(file.clone());
         observations.insert(key.clone(), observation);
     }
@@ -565,13 +565,13 @@ fn prepare_clause(
             .get(observed)
             .map(|bytes| {
                 fsl_replay::spine::read_ledger(bytes)
-                    .map_err(|error| invalid(&error.member, error.reason))
+                    .map_err(|error| invalid(&error.at, error.reason))
             })
             .transpose()?,
         None => None,
     };
     let selection = read_clause_selection(parts, &observations, ledger)
-        .map_err(|error| invalid(&error.member, error.reason))?;
+        .map_err(|error| invalid(&error.at, error.reason))?;
     if let Some((name, arguments, key)) = function {
         return prepare_claim(
             ClaimParts {
@@ -634,8 +634,9 @@ fn prepare_clause(
             definition_catalog: admitted.definition_catalog,
             packages: admitted.packages,
             model_limits: admitted.model_limits,
-            emit_output_bytes: super::overrides::stated_emit(overrides)
-                .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes),
+            emit_output_bytes: super::overrides::stated_emit(overrides).unwrap_or_else(|| {
+                fsl_replay::spine::PackageEmissionLimits::default().output_bytes
+            }),
             work: Work::State(Box::new(work)),
             // A clause run settles no proof.
             certification: CertificationPolicy::AdmitAny,
@@ -690,7 +691,7 @@ fn prepare_clause(
         packages: admitted.packages,
         model_limits: admitted.model_limits,
         emit_output_bytes: super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes),
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: Work::Clause(Box::new(work)),
         // A clause or lowering run settles no proof.
         certification: CertificationPolicy::AdmitAny,
@@ -773,7 +774,7 @@ fn execute_clause(
                 trace: &work.trace,
                 over,
                 ledger: work.ledger.as_ref(),
-                emit: fsl_replay::spine::PackageLimits::default().emit(),
+                emit: fsl_replay::spine::PackageEmissionLimits::default().emit(),
             })
             .map_err(selection_not_read)?
         }
@@ -856,7 +857,7 @@ fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm)
 fn selection_not_read(refusal: fsl_replay::spine::PackageSelectionNotRead) -> RunCause {
     use fsl_replay::spine::PackageSelectionNotRead;
     match refusal {
-        PackageSelectionNotRead::Selection { member, reason } => invalid(member, reason),
+        PackageSelectionNotRead::Selection(located) => invalid(&located.at, located.reason),
         PackageSelectionNotRead::UnsupportedOperation { operation, reason } => {
             RunCause::AnalyzePackage {
                 code: fsl_foundation::Code::UnknownRequiredFeature,
@@ -929,7 +930,7 @@ fn prepare_lowering(
         packages: admitted.packages,
         model_limits: admitted.model_limits,
         emit_output_bytes: super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes),
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: Work::Lowering(Box::new(LoweringWork {
             lowering,
             snapshot: admitted.snapshot,
@@ -1707,7 +1708,7 @@ fn execute_inner(
             }
             let relationship_selection =
                 fsl_replay::spine::RelationshipSelection::read(selection_value)
-                    .map_err(|error| invalid(&error.path, error.reason))?;
+                    .map_err(|error| invalid(&error.at, error.reason))?;
             if let Some(member) = fsl_replay::spine::invalid_snapshot_relationship_identity(
                 snapshot.relationship_extents.as_ref(),
                 &relationship_selection,
@@ -1971,7 +1972,7 @@ pub(super) fn prepare_value_invariants(
         }
         Some(limits) => limits,
         None => fsl_replay::spine::ObservationLimitsWire::resolve(requested.as_ref())
-            .map_err(|error| invalid(&error.member, error.reason))?,
+            .map_err(|error| invalid(&error.at, error.reason))?,
     };
     let mut files: Vec<&str> = Vec::new();
     for file in observation_files.values() {
@@ -1997,7 +1998,7 @@ pub(super) fn prepare_value_invariants(
             .ok_or_else(|| invalid("items.observations", "an observation file was not read"))?;
         let mut observation =
             fsl_replay::spine::SuppliedObservation::from_document(key, bytes.clone())
-                .map_err(|error| invalid(&error.member, error.reason))?;
+                .map_err(|error| invalid(&error.at, error.reason))?;
         observation.path = Some(file.clone());
         observations.insert(key.clone(), observation);
     }
@@ -2290,7 +2291,7 @@ fn prepare_claim(
         population_admission,
     } = parts;
     let wire_arguments = fsl_replay::spine::canonical_function_arguments(&arguments)
-        .map_err(|error| invalid(&error.member, error.reason))?;
+        .map_err(|error| invalid(&error.at, error.reason))?;
     let cancel = filament_exact::Cancel::new();
     let selection = fsl_replay::spine::ClauseRunSelection::CanonicalFunction {
         name: name.clone(),
@@ -2321,7 +2322,7 @@ fn prepare_claim(
         packages: admitted.packages,
         model_limits: admitted.model_limits,
         emit_output_bytes: super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes),
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: Work::Claim(Box::new(ClaimWork { call, selection })),
         // A clause run settles no proof.
         certification: CertificationPolicy::AdmitAny,

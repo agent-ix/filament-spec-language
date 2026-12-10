@@ -188,7 +188,7 @@ fn write_probability_proof_document_in_scope(
     Ok(bytes)
 }
 
-test_support_public!(pub(super),
+test_support_public!(pub(crate),
 /// Actual stages of the cyclic MDP checker, for default-off test observation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CyclicMdpProbabilityPhase {

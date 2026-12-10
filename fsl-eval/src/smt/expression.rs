@@ -1092,7 +1092,7 @@ mod tests {
             fsl_foundation::SourceIdentity::new("test", "smt-expression"),
             "smt-expression.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");

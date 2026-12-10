@@ -105,6 +105,7 @@ use crate::value::environment_stage::stage_limit;
 use crate::value::layer::{HeaderLayer, LayerForm};
 use crate::value::member::TypeArgumentAlias;
 use crate::value::semantic_node::{identity_limit, NominalRefusal, OwnerSelection};
+use filament_checked::construct;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
 use filament_contract_model::{
@@ -2102,7 +2103,7 @@ fn model_object_types(
             }
         }
         if let Some(declared) = operations.remove(key) {
-            filament_checked::construct::declare_operations(table, identity.clone(), declared);
+            construct::declare_operations(table, identity.clone(), declared);
         }
         for (name, kind, locus, parameters) in untyped.remove(key).unwrap_or_default() {
             untyped_members.push(UntypedMember {
@@ -3250,14 +3251,9 @@ fn model_operation(
         Err(error) => return Err(error),
     };
     Ok((
-        filament_checked::construct::operation_declaration_with_clocks(
-            filament_checked::construct::operation_declaration_with_optional_parameters(
-                filament_checked::construct::operation_declaration(
-                    name,
-                    parameters,
-                    result,
-                    operation.effect.clone(),
-                ),
+        construct::operation_declaration_with_clocks(
+            construct::operation_declaration_with_optional_parameters(
+                construct::operation_declaration(name, parameters, result, operation.effect.clone()),
                 &optional_parameters,
             ),
             clock_parameters,
@@ -3309,10 +3305,7 @@ fn operation_clause_declarations(
             Ok(OperationClauseDeclaration {
                 clause: clause.clone(),
                 context: owner.clone(),
-                operation: filament_checked::construct::clause_operation(
-                    owner,
-                    declaration.clone(),
-                ),
+                operation: construct::clause_operation(owner, declaration.clone()),
             })
         })
         .collect()
@@ -3879,8 +3872,8 @@ fn resolve_source_object_members(
                 .map(|existing| existing.effect().clone())
                 .unwrap_or_default();
             resolved_operations.push(
-                filament_checked::construct::operation_declaration_with_clocks(
-                    filament_checked::construct::operation_declaration(
+                construct::operation_declaration_with_clocks(
+                    construct::operation_declaration(
                         operation.name.name.clone(),
                         parameters,
                         result,
@@ -3892,7 +3885,7 @@ fn resolve_source_object_members(
             );
         }
         if !resolved_operations.is_empty() {
-            filament_checked::construct::declare_operations(operations, key, resolved_operations);
+            construct::declare_operations(operations, key, resolved_operations);
         }
     }
     if !normalized_fields.is_empty() || !normalized_operations.is_empty() {
@@ -7429,10 +7422,7 @@ fn state_clauses(
                         ));
                         continue;
                     }
-                    Some(filament_checked::construct::clause_operation(
-                        declaring,
-                        declaration.clone(),
-                    ))
+                    Some(construct::clause_operation(declaring, declaration.clone()))
                 }
                 OperationLookup::Missing => {
                     errors.push(error(
@@ -8234,10 +8224,7 @@ fn operation_bodies(
             label: form.label,
             selection,
             context,
-            operation: filament_checked::construct::clause_operation(
-                declaring,
-                declaration.clone(),
-            ),
+            operation: construct::clause_operation(declaring, declaration.clone()),
             parameters: form.parameters,
             body: form.body,
             spans: form.spans,
@@ -8308,9 +8295,7 @@ fn protocol_attempts(
                     OperationLookup::Declared {
                         declaring,
                         operation,
-                    } => {
-                        filament_checked::construct::clause_operation(declaring, operation.clone())
-                    }
+                    } => construct::clause_operation(declaring, operation.clone()),
                     OperationLookup::Missing => {
                         errors.push(error(
                             AssemblyCause::UnresolvedOperation {

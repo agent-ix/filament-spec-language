@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg_attr(not(test), deny(unreachable_pub))]
+#![expect(
+    clippy::result_large_err,
+    reason = "typed ModelRefusal preserves declaration-key context without allocating on each refusal"
+)]
 //! Outer adapter from FCD package documents to FSL's FCD-free model input.
 
 use std::collections::BTreeMap;
@@ -88,6 +92,34 @@ pub fn parse_document(
     limits: IntakeLimits,
 ) -> Result<ModelPackageDocument, ModelRefusal> {
     read_document(bytes, limits).map_err(|(summary, _)| summary)
+}
+
+/// Reads duplicate-free JSON into the existing neutral package value without
+/// applying FCD schema or model-unit rules. The checker applies its own FSL
+/// package reader to the returned value.
+#[implements("FR-056-AC-13", "FR-056-AC-14")]
+pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, ModelRefusal> {
+    let text = std::str::from_utf8(bytes).map_err(|error| refusal(error.to_string()))?;
+    let parsed = agent_ix_semantic_ir::json::parse_rejecting_duplicates_with(
+        text,
+        agent_ix_semantic_ir::json::ReadLimits {
+            max_bytes: bytes.len(),
+            max_depth: None,
+        },
+    )
+    .map_err(|error| {
+        refusal(format!(
+            "package document is malformed JSON at byte {}: {}",
+            error.offset, error.message
+        ))
+    })?;
+    if let Some((pointer, inexact, lexeme)) = first_inexact_number(&parsed) {
+        return Err(noncanonical_number(pointer, inexact, lexeme));
+    }
+    let canonical = agent_ix_semantic_ir::json::try_to_canonical_string(&parsed)
+        .map_err(|error| refusal(error.to_string()))?;
+    let value = serde_json::from_str(&canonical).map_err(|error| refusal(error.to_string()))?;
+    Ok(ModelPackageDocument::from_value(value))
 }
 
 /// Parses a package while retaining every typed reader refusal in source order.
@@ -553,7 +585,7 @@ fn reader_refusal(error: filament_canonical::ReadError, actual: usize) -> ModelR
             cause: ModelRefusalCause::IntakeLimitExceeded {
                 limit: fsl_semantics::model::normalize::IntakeLimit::InputBytes,
                 bound: u64::try_from(actual).unwrap_or(u64::MAX),
-                actual: u64::try_from(limit.required).unwrap_or(u64::MAX),
+                actual: limit.required,
             },
             detail: "package document read exceeded its input byte bound".to_owned(),
         },

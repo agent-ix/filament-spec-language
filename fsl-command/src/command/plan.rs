@@ -25,7 +25,7 @@ use serde_json::Value;
 use super::settle::Settle;
 use super::{
     check_sources, intake_with_bytes, request_integer_division, require_native_header, wire,
-    FileCounts, NativeResult, RequestOverrides, Result, RunCause, RunLimits, RunResult,
+    CommandRunLimits, FileCounts, NativeResult, RequestOverrides, Result, RunCause, RunResult,
 };
 
 /// Read the `verification_plan` member of the `native-run/1` request in
@@ -90,7 +90,7 @@ fn refuse(code: Code, pointer: &str, cause: &'static str, reason: impl Into<Stri
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
-    limits: RunLimits,
+    limits: CommandRunLimits,
     overrides: &RequestOverrides<'_>,
     settle: &Settle<'_>,
 ) -> Result<Option<RunResult>> {
@@ -224,7 +224,10 @@ pub(super) fn run_bytes(
             // (FSpec FR-824 "no member sets a step's limits"), so the limits are
             // the analyze route's own over its empty `limits` member.
             let analyze_limits = super::overrides::analyze_limits(
-                super::analyze::analyze_limits(&wire::AnalyzeLimits::default(), None),
+                super::analyze::analyze_limits(
+                    &wire::AnalyzeRequestLimitOverrides::default(),
+                    None,
+                ),
                 overrides,
             );
             if plan_request.universe_snapshot.is_some()

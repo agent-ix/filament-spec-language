@@ -16,7 +16,7 @@ Scope: FR-640-AC-7.
 
 ## Test Procedure
 
-Compile, with the ConfigVersion model and no `clocks`, a unit holding one fixed-sample and one timestamped-event clause over `Config::ConfigVersion` on clock `model-steps`. Test: `tests/it/clock_derivation.rs` `model_subject_clauses_derive_their_clock_configuration`.
+Compile, with the ConfigVersion model and no `clocks`, a unit holding one fixed-sample and one timestamped-event clause over `Config::ConfigVersion` on clock `model-steps`. Test: `fsl-command/tests/it/clock_derivation.rs` `model_subject_clauses_derive_their_clock_configuration`.
 
 Tag the tests `#[trace("TC-2181", "FR-640-AC-7")]`.
 

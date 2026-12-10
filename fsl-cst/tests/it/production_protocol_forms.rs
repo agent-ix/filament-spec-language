@@ -2,7 +2,7 @@
 //! Protocol productions preserve policy children, scoped binders and source locations.
 
 use fsl_cst::{
-    CompleteCause, CompleteCode, CstElement, CstNode, Limits, ParsedSource, Production, TokenKind,
+    CompleteCause, CompleteCode, CstElement, CstNode, SyntaxLimits, ParsedSource, Production, TokenKind,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
@@ -28,7 +28,7 @@ fn parsed(source: &str) -> ParsedSource {
         SourceIdentity::new("test", "test:production-protocol-forms"),
         "production-protocol-forms.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("the authored UTF-8 source is readable")
 }

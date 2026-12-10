@@ -51,10 +51,26 @@ fn public_consumer_reads_complete_ordered_nominal_members_from_one_selection() {
         ReplayLimits::default(),
     )
     .expect("checked closure");
-    let function = node_id(acquisition.package().bytes(), "function", "consume");
-    let holder_id = node_id(acquisition.package().bytes(), "composite_type", "Holder");
-    let pair_id = node_id(acquisition.package().bytes(), "composite_type", "Pair");
-    let shape_id = node_id(acquisition.package().bytes(), "composite_type", "Shape");
+    let function = node_id(
+        acquisition.package().package().bytes(),
+        "function",
+        "consume",
+    );
+    let holder_id = node_id(
+        acquisition.package().package().bytes(),
+        "composite_type",
+        "Holder",
+    );
+    let pair_id = node_id(
+        acquisition.package().package().bytes(),
+        "composite_type",
+        "Pair",
+    );
+    let shape_id = node_id(
+        acquisition.package().package().bytes(),
+        "composite_type",
+        "Shape",
+    );
     let handle = acquisition.handle();
     let selection = handle
         .lookup_callable(handle.package_name(), &function)

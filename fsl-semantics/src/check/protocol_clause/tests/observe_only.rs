@@ -122,7 +122,7 @@ fn an_observe_only_step_checks() {
         fsl_foundation::SourceIdentity::new("observe-only", "unit.native"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source reads");
     assert!(!parsed.is_admissible(), "a duplicated prefix is rejected");

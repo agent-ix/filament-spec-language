@@ -405,16 +405,28 @@ fn native_synthesis_selection_refusal_retains_completed_package_stage() {
 #[trace("FR-1037-AC-3")]
 fn v1_run_019_refusal_packet_matches_the_native_outcome() {
     let directory = tempfile::tempdir().expect("request directory");
-    for name in ["run-019.native", "run-019-refusal-run.json"] {
-        let bytes = fsl_qualification::specialized_test_assets::file(name)
-            .unwrap_or_else(|| panic!("the shared V1-RUN-019 packet contains {name}"));
+    for (name, bytes) in [
+        (
+            "run-019.native",
+            include_bytes!(
+                "../../fsl-conformance/tests/fixtures/specialized_runtime/run-019.native"
+            )
+            .as_slice(),
+        ),
+        (
+            "run-019-refusal-run.json",
+            include_bytes!(
+                "../../fsl-conformance/tests/fixtures/specialized_runtime/run-019-refusal-run.json"
+            )
+            .as_slice(),
+        ),
+    ] {
         std::fs::write(directory.path().join(name), bytes)
             .unwrap_or_else(|error| panic!("write packet file {name}: {error}"));
     }
-    let expected_packet: Value = serde_json::from_slice(
-        fsl_qualification::specialized_test_assets::file("run-019-expected.json")
-            .expect("the shared V1-RUN-019 packet contains its expected document"),
-    )
+    let expected_packet: Value = serde_json::from_slice(include_bytes!(
+        "../../fsl-conformance/tests/fixtures/specialized_runtime/run-019-expected.json"
+    ))
     .expect("the packet expected document is JSON");
     let request = directory.path().join("run-019-refusal-run.json");
     let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(

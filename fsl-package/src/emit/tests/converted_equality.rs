@@ -25,7 +25,7 @@ pub(super) fn checked_graph(declarations: &str) -> fsl_semantics::CheckedGraph {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:conv-eq"),
         "program.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     assert_eq!(parsed.diagnostics(), []);
@@ -1650,7 +1650,7 @@ fn a_guard_over_an_integer_conversion_bounds_only_what_it_states() {
             fsl_foundation::SourceIdentity::new("agent-ix", "test:guard"),
             "program.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 admits the unit");
         let raw = parsed.source().reference().clone();

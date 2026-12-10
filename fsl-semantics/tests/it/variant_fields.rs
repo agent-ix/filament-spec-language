@@ -57,7 +57,7 @@ fn declarations_of(
         SourceIdentity::new("test", "variant-fields"),
         "variant-fields.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -261,7 +261,7 @@ fn intake_refusals(document: &Value) -> Vec<fsl_semantics::model::normalize::Mod
         SourceIdentity::new("test", "variant-fields"),
         "variant-fields.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source unit");
     let unit = build_unit(&parsed).expect("S2 builds the source unit");
@@ -452,7 +452,7 @@ fn a_second_alias_names_the_same_variant_record_and_object_types() {
         SourceIdentity::new("test", "two-aliases"),
         "two-aliases.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -539,7 +539,7 @@ fn assemble_fixture_units(
             SourceIdentity::new("test", identity),
             "unit.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the source unit");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1258,7 +1258,7 @@ fn an_unknown_variant_type_name_in_a_type_position_refuses_at_the_assembler() {
             SourceIdentity::new("test", "variant-fields"),
             "variant-fields.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .unwrap();
         let unit = build_unit(&parsed).unwrap();
@@ -2004,7 +2004,7 @@ fn parsed_with_body(body: &str) -> (String, fsl_cst::ParsedSource) {
         SourceIdentity::new("test", "variant-fields"),
         "variant-fields.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source");
     (source, parsed)

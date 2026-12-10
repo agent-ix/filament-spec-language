@@ -493,7 +493,7 @@ pub(super) fn check_models_with_profiles(
         fsl_foundation::SourceIdentity::new("test", "tc-544"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     assert_eq!(parsed.diagnostics(), [], "the unit is admissible: {text}");

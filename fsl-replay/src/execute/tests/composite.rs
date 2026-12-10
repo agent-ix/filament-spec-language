@@ -39,19 +39,19 @@ fn fixture(body: &str) -> Fixture {
 fn fixture_with_raised_limits(body: &str) -> Fixture {
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}{body}");
     let raised = SpineLimits {
-        source: fsl_cst::Limits {
+        source: fsl_cst::SyntaxLimits {
             source_bytes: 1 << 28,
             tokens: 1 << 28,
             nodes: 1 << 28,
             work_units: 1 << 20,
-            ..fsl_cst::Limits::default()
+            ..fsl_cst::SyntaxLimits::default()
         },
         checking: SpineLimits::default()
             .checking
             .with_nodes(1 << 40)
             .with_input_bytes(1 << 40)
             .with_work_budget(1 << 40),
-        package: crate::spine::PackageLimits::default().with_output_bytes(1 << 40),
+        package: crate::spine::PackageEmissionLimits::default().with_output_bytes(1 << 40),
         ..SpineLimits::default()
     };
     let compiled = compose(

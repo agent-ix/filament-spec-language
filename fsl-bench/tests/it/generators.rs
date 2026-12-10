@@ -246,7 +246,7 @@ fn package_generator_emits_checked_units() {
             )
             .map_err(|error| TestCaseError::fail(format!("{error:?}\n{source}")))?
             .into_value();
-            spine::package(&checked, spine::PackageLimits::default(), &cancel)
+            spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
                 .map_err(|error| TestCaseError::fail(format!("{error:?}\n{source}")))?;
             Ok(())
         },

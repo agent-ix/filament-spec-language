@@ -150,7 +150,7 @@ fn settle_generated_claim(
             ..ItemSelection::default()
         }]),
         limits: super::analyze::analyze_limits(
-            &super::wire::AnalyzeLimits::default(),
+            &super::wire::AnalyzeRequestLimitOverrides::default(),
             remaining_ms,
         ),
         deadline_ms: remaining_ms,

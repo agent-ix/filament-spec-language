@@ -8,7 +8,7 @@ mod replay;
 mod result;
 mod tlc;
 
-use super::super::{RequestOverrides, Result, RunCause, RunLimits, RunResult};
+use super::super::{CommandRunLimits, RequestOverrides, Result, RunCause, RunResult};
 use crate::command::export::Assembled;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -132,7 +132,7 @@ pub(super) fn run(
     directory: &Path,
     bytes: &[u8],
     member: &Value,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<RunResult> {
     let host = super::tools::HostTools::from_env();
@@ -150,7 +150,7 @@ fn run_with_host(
     directory: &Path,
     bytes: &[u8],
     member: &Value,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     overrides: &RequestOverrides<'_>,
     host: &super::tools::HostTools,
 ) -> Result<RunResult> {
@@ -1058,7 +1058,7 @@ mod tests {
                 self.directory.path(),
                 bytes,
                 selection,
-                RunLimits::default(),
+                CommandRunLimits::default(),
                 overrides,
             )
         }
@@ -1100,7 +1100,7 @@ mod tests {
                 self.directory.path(),
                 &bytes,
                 member,
-                RunLimits::default(),
+                CommandRunLimits::default(),
                 &RequestOverrides::default(),
                 host,
             )
@@ -1133,7 +1133,7 @@ mod tests {
             case.directory.path(),
             &bytes,
             body,
-            RunLimits::default(),
+            CommandRunLimits::default(),
             &RequestOverrides::default(),
         )
         .unwrap()
@@ -1199,7 +1199,7 @@ mod tests {
             Path::new("."),
             &bytes,
             member,
-            RunLimits::default(),
+            CommandRunLimits::default(),
             &RequestOverrides::default(),
         )
     }
@@ -1485,7 +1485,7 @@ mod tests {
             case.directory.path(),
             &bytes,
             &request,
-            RunLimits::default(),
+            CommandRunLimits::default(),
             &RequestOverrides::default(),
         )
         .unwrap()

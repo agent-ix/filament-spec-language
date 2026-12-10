@@ -582,7 +582,7 @@ impl ProtocolAnalysisRecord {
 }
 
 fn invalid(member: &'static str, reason: &'static str) -> NativeRunReadError {
-    NativeRunReadError::Invalid { member, reason }
+    NativeRunReadError::invalid(member, reason)
 }
 
 fn max_depth(key: &ProtocolAnalysisKey) -> u64 {

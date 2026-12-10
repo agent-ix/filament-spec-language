@@ -20,7 +20,7 @@ use logos::Logos;
 ///
 /// filament:canonical
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Limits {
+pub struct SyntaxLimits {
     /// Inclusive input-content ceiling. Defaults to 1 MiB.
     pub source_bytes: usize,
     /// Maximum tokens the lexer's recognizer admits, and the retained CST
@@ -44,7 +44,7 @@ pub struct Limits {
     pub diagnostics: usize,
 }
 
-impl Default for Limits {
+impl Default for SyntaxLimits {
     fn default() -> Self {
         Self {
             source_bytes: fsl_foundation::source::MAX_SOURCE_BYTES,
@@ -56,7 +56,7 @@ impl Default for Limits {
     }
 }
 
-impl Limits {
+impl SyntaxLimits {
     /// These limits with the input-content ceiling set to `source_bytes`.
     #[must_use]
     pub fn with_source_bytes(mut self, source_bytes: usize) -> Self {
@@ -95,7 +95,7 @@ impl Limits {
 }
 
 /// FR-255: S1's five limits and the settings that raise them.
-impl fsl_foundation::SettingLimits for Limits {
+impl fsl_foundation::SettingLimits for SyntaxLimits {
     fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
         use fsl_foundation::Setting;
         let widen = |bound: usize| u64::try_from(bound).unwrap_or(u64::MAX);
@@ -206,7 +206,7 @@ pub fn declared_edition(text: &str) -> Option<DeclaredEdition> {
 
 /// Recognize `source` and reclassify each token under the historical
 /// `0-draft` grammar's reservation set.
-pub fn lex(source: &Source, limits: Limits) -> Result<Vec<Token>, Box<Diagnostic>> {
+pub fn lex(source: &Source, limits: SyntaxLimits) -> Result<Vec<Token>, Box<Diagnostic>> {
     let mut tokens = recognize(source, limits)?;
     for token in &mut tokens {
         token.kind = token
@@ -219,7 +219,7 @@ pub fn lex(source: &Source, limits: Limits) -> Result<Vec<Token>, Box<Diagnostic
 
 /// Recognize `source` into tokens under `limits`' recognizer bounds, without
 /// the historical edition's reclassification.
-pub fn recognize(source: &Source, limits: Limits) -> Result<Vec<Token>, Box<Diagnostic>> {
+pub fn recognize(source: &Source, limits: SyntaxLimits) -> Result<Vec<Token>, Box<Diagnostic>> {
     let mut tokens = Vec::new();
     let mut delimiters = Vec::new();
     for (result, range) in Kind::lexer(source.text()).spanned() {
@@ -338,7 +338,7 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
-    use super::{declared_edition, DeclaredEdition, Limits, DELIMITER_PEAK};
+    use super::{declared_edition, DeclaredEdition, SyntaxLimits, DELIMITER_PEAK};
     use fsl_foundation::{Source, SourceIdentity};
 
     /// The delimiter stack holds at most one entry per token already
@@ -357,7 +357,7 @@ mod tests {
         )
         .expect("the source reads");
         DELIMITER_PEAK.with(|peak| peak.set(0));
-        let tokens = super::recognize(&source, Limits::default().with_tokens(usize::MAX))
+        let tokens = super::recognize(&source, SyntaxLimits::default().with_tokens(usize::MAX))
             .expect("balanced brackets recognize");
         let peak = DELIMITER_PEAK.with(std::cell::Cell::get);
         assert_eq!(peak, DEPTH);

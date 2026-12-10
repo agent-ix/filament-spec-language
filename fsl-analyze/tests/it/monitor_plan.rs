@@ -89,7 +89,7 @@ pub(crate) fn checked_clause_on(
         source.clone(),
         "monitor.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
@@ -104,7 +104,7 @@ pub(crate) fn checked_clause_on(
         fsl_forms::parse_clause_text(
             &fsl_cst::ParserContext::new(),
             text,
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
     })
     .expect("operation clauses parse");
@@ -986,7 +986,7 @@ fn position_counted(profile: &str, formula: &str) -> CheckedPackage {
         source,
         "monitor.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses");
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds");
@@ -1000,7 +1000,7 @@ fn position_counted(profile: &str, formula: &str) -> CheckedPackage {
         fsl_forms::parse_clause_text(
             &fsl_cst::ParserContext::new(),
             text,
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
     })
     .expect("operation clauses parse");

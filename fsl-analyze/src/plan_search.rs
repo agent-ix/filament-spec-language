@@ -9,9 +9,10 @@
 //! canonical state key, the policy monitor states and the step count, and
 //! hands the caller-evaluated goal, objective and policy rules to the
 //! [`PlanRules`] it is given. Every reported plan is replayed natively
-//! ([`replay`]) and every certificate is checked by `certificate::check`,
-//! a function separate from the search, before a result claims `optimal`
-//! or `infeasible`.
+//! ([`replay`]). The current producer-local `certificate::check` also uses
+//! that [`PlanRules`] value and is not an independent checker. ADR-040 D-9
+//! tracks its replacement in `fsl-replay` under QSL-4411; until then it is a
+//! named exception and must not be described as a core checker.
 
 pub mod certificate;
 mod distribution;
@@ -21,6 +22,8 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, CancelCause, LimitKind, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::setting::{Setting, SettingLimits};
 use fsl_eval::simulation::model::{
     Action, Draw, ModelFinding, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
@@ -160,6 +163,38 @@ impl PlanSearchLimits {
             PlanLimit::MaxCheckWork => &mut self.max_check_work,
             PlanLimit::MaxStateKeyBytes => &mut self.max_state_key_bytes,
         }
+    }
+}
+
+impl SettingLimits for PlanSearchLimits {
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        PlanLimit::ALL
+            .into_iter()
+            .map(|limit| (setting_for(limit), self.get(limit)))
+            .collect()
+    }
+
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        let limit = match setting {
+            Setting::PlanSearchMaxStates => PlanLimit::MaxStates,
+            Setting::PlanSearchMaxWork => PlanLimit::MaxWork,
+            Setting::PlanSearchMaxCertificateEntries => PlanLimit::MaxCertificateEntries,
+            Setting::PlanSearchMaxCheckWork => PlanLimit::MaxCheckWork,
+            Setting::PlanSearchMaxStateKeyBytes => PlanLimit::MaxStateKeyBytes,
+            _ => return false,
+        };
+        *self.slot(limit) = bound;
+        true
+    }
+}
+
+fn setting_for(limit: PlanLimit) -> Setting {
+    match limit {
+        PlanLimit::MaxStates => Setting::PlanSearchMaxStates,
+        PlanLimit::MaxWork => Setting::PlanSearchMaxWork,
+        PlanLimit::MaxCertificateEntries => Setting::PlanSearchMaxCertificateEntries,
+        PlanLimit::MaxCheckWork => Setting::PlanSearchMaxCheckWork,
+        PlanLimit::MaxStateKeyBytes => Setting::PlanSearchMaxStateKeyBytes,
     }
 }
 
@@ -1216,6 +1251,7 @@ pub(crate) struct Search<'s, 'a, R: PlanRules> {
     pub(crate) nodes: Vec<Node<R::StepKey>>,
     pub(crate) index: BTreeMap<ModelNodeKey, Vec<usize>>,
     pub(crate) explored: PlanExplored,
+    pub(crate) budget: Budget,
     pub(crate) negative_step: Option<usize>,
     /// The first state pruned for an undetermined invariant: its canonical
     /// key and the invariant's name.
@@ -1381,6 +1417,7 @@ pub fn search<R: PlanRules>(
             system,
             rules: &mut *rules,
             request,
+            budget: Budget::from_settings(&request.limits, system.meter_limits(), request.cancel),
             kind,
             dominance,
             nodes: Vec::new(),
@@ -1409,9 +1446,6 @@ pub fn search<R: PlanRules>(
 impl<R: PlanRules> Search<'_, '_, R> {
     /// FSpec FR-801 "Charge order" step 5: grant one `limit` unit or deny.
     fn charge(&mut self, limit: PlanLimit) -> Result<(), Stop> {
-        if let Some(cause) = self.request.cancel.cause() {
-            return Err(Stop::Cause(PlanStopCause::Cancelled(cause)));
-        }
         let bound = self.request.limits.get(limit);
         let count = match limit {
             PlanLimit::MaxStates => &mut self.explored.states,
@@ -1422,8 +1456,15 @@ impl<R: PlanRules> Search<'_, '_, R> {
                 return Ok(());
             }
         };
-        if *count >= bound {
-            return Err(Stop::Cause(limit_reached(limit, bound)));
+        if let Err(stop) = self.budget.charge(setting_for(limit), 1) {
+            return Err(match stop {
+                BudgetStop::Cancelled(cause) => {
+                    Stop::Cause(PlanStopCause::Cancelled(cause))
+                }
+                BudgetStop::Limit(_) | BudgetStop::Accounting(_) => {
+                    Stop::Cause(limit_reached(limit, bound))
+                }
+            });
         }
         *count += 1;
         Ok(())
@@ -1438,11 +1479,20 @@ impl<R: PlanRules> Search<'_, '_, R> {
             )
             .map_err(|_| Stop::Error(PlanSearchError::StateKey))?;
         let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
-        if u64::try_from(key.len()).map_or(true, |length| length > bound) {
-            return Err(Stop::Cause(limit_reached(
-                PlanLimit::MaxStateKeyBytes,
-                bound,
-            )));
+        let key_bytes = u64::try_from(key.len()).unwrap_or(u64::MAX);
+        if let Err(stop) = self
+            .budget
+            .admit_size(Setting::PlanSearchMaxStateKeyBytes, key_bytes)
+        {
+            return Err(match stop {
+                BudgetStop::Cancelled(cause) => {
+                    Stop::Cause(PlanStopCause::Cancelled(cause))
+                }
+                BudgetStop::Limit(_) | BudgetStop::Accounting(_) => Stop::Cause(limit_reached(
+                    PlanLimit::MaxStateKeyBytes,
+                    bound,
+                )),
+            });
         }
         Ok(key)
     }
@@ -2487,6 +2537,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
             &written,
             self.request.lengths,
             self.request.limits,
+            self.budget.clone(),
             self.request.cancel,
             goal_value.as_ref(),
         ) {

@@ -436,6 +436,14 @@ impl TimedModelDraft {
             .filter_map(|(index, predicate)| predicate.as_ref().map(|predicate| (index, predicate)))
     }
 
+    /// The facts of the alternatives of the `urgency` declaration at `index`.
+    pub fn urgency_alternative_facts(&self, index: usize) -> &[crate::check::source_facts::PredicateFacts] {
+        self.facts
+            .urgency
+            .get(index)
+            .map_or(&[][..], |facts| facts.alternatives())
+    }
+
     /// Record the lowered nodes of the model's clauses.
     pub fn set_clause_nodes(&mut self, nodes: TimedClauseNodes) {
         self.facts.clause_nodes = Some(nodes);

@@ -1743,37 +1743,8 @@ fn check_behaviours<'a>(
 
     let align_skip = checked_align_skip(form, &quantifiers, &aliases, declarations, &mut found);
     earliest(std::mem::take(&mut found))?;
-    let predicates = |drafts: Vec<ConjunctDraft>,
-                      lowered: Vec<lowering::ConjunctCondition>|
-     -> Result<Conjuncts, StageFailure<SemanticCheckRefusal>> {
-        if drafts.len() != lowered.len() {
-            return Err(fault("conjuncts-lowered"));
-        }
-        let mut conjuncts = Conjuncts::default();
-        for (draft, condition) in drafts.into_iter().zip(lowered) {
-            conjuncts.facts.push(MatchConjunctFacts {
-                root: draft.root,
-                span: draft.span,
-            });
-            conjuncts.data.push(ConjunctData {
-                slot_names: condition.slot_names,
-                formed_units: condition.formed_units,
-                written: draft.slot_written,
-            });
-            conjuncts
-                .predicates
-                .push(filament_checked::construct::checked_step_predicate(
-                    draft.variables,
-                    draft.reads,
-                    draft.slots,
-                    condition.body,
-                    condition.slots,
-                ));
-        }
-        Ok(conjuncts)
-    };
-    let universal = predicates(universal_drafts, lowered_universal)?;
-    let existential = predicates(existential_drafts, lowered_existential)?;
+    let universal = conjuncts_of(universal_drafts, lowered_universal)?;
+    let existential = conjuncts_of(existential_drafts, lowered_existential)?;
 
     let intervals: BTreeMap<_, _> = operators
         .iter()
@@ -1832,26 +1803,7 @@ fn check_behaviours<'a>(
         &align_skip,
     );
     let atom_slots = slots.slots().to_vec();
-    let mut provider_atoms = BTreeMap::new();
-    let mut atom_data = BTreeMap::new();
-    for (index, atom) in atoms {
-        provider_atoms.insert(
-            index,
-            filament_checked::construct::checked_atom_condition(
-                atom.body,
-                atom.slots,
-                atom.components,
-            ),
-        );
-        atom_data.insert(
-            index,
-            AtomData {
-                slot_names: atom.slot_names,
-                formed_units: atom.formed_units,
-                read_spans: atom.read_spans,
-            },
-        );
-    }
+    let (provider_atoms, atom_data) = split_atoms(atoms);
     Ok(HyperClauseDraft {
         name: form.name.name.clone(),
         profile,
@@ -1886,6 +1838,69 @@ fn check_behaviours<'a>(
         universal_data: universal.data,
         existential_data: existential.data,
     })
+}
+
+/// Check that each draft lowered, and keep the provider predicate, source
+/// facts and lowering data of each.
+fn conjuncts_of(
+    drafts: Vec<ConjunctDraft>,
+    lowered: Vec<lowering::ConjunctCondition>,
+) -> Result<Conjuncts, StageFailure<SemanticCheckRefusal>> {
+    if drafts.len() != lowered.len() {
+        return Err(fault("conjuncts-lowered"));
+    }
+    let mut conjuncts = Conjuncts::default();
+    for (draft, condition) in drafts.into_iter().zip(lowered) {
+        conjuncts.facts.push(MatchConjunctFacts {
+            root: draft.root,
+            span: draft.span,
+        });
+        conjuncts.data.push(ConjunctData {
+            slot_names: condition.slot_names,
+            formed_units: condition.formed_units,
+            written: draft.slot_written,
+        });
+        conjuncts
+            .predicates
+            .push(filament_checked::construct::checked_step_predicate(
+                draft.variables,
+                draft.reads,
+                draft.slots,
+                condition.body,
+                condition.slots,
+            ));
+    }
+    Ok(conjuncts)
+}
+
+/// Split each lowered atom into its provider condition and its lowering data.
+fn split_atoms(
+    atoms: BTreeMap<usize, lowering::AtomCondition>,
+) -> (
+    BTreeMap<usize, CheckedAtomCondition>,
+    BTreeMap<usize, AtomData>,
+) {
+    let mut provider_atoms = BTreeMap::new();
+    let mut atom_data = BTreeMap::new();
+    for (index, atom) in atoms {
+        provider_atoms.insert(
+            index,
+            filament_checked::construct::checked_atom_condition(
+                atom.body,
+                atom.slots,
+                atom.components,
+            ),
+        );
+        atom_data.insert(
+            index,
+            AtomData {
+                slot_names: atom.slot_names,
+                formed_units: atom.formed_units,
+                read_spans: atom.read_spans,
+            },
+        );
+    }
+    (provider_atoms, atom_data)
 }
 
 /// One part of a clause's `match` conjuncts as checked: the provider
@@ -4095,7 +4110,7 @@ pub fn check_hyper_clauses(
             let mut scopes = crate::family::ScopeStack::default();
             let mut cx = CheckContext::new(
                 &declarations,
-                crate::family::StageLimits {
+                crate::family::FamilyContractStageLimits {
                     input_bytes: u64::MAX,
                     node_count: u64::MAX,
                 },

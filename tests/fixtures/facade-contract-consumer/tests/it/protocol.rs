@@ -16,7 +16,7 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
         source,
         "protocol.native",
         UNIT.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("protocol parses");
     let raw_source = parsed.source().reference().clone();

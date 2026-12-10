@@ -1099,7 +1099,7 @@ fn a_formula_nested_one_hundred_thousand_deep_evaluates_on_a_small_stack() {
     let built = std::thread::Builder::new()
         .stack_size(64 * 1024 * 1024)
         .spawn(move || {
-            let limits = fsl_cst::Limits::default()
+            let limits = fsl_cst::SyntaxLimits::default()
                 .with_tokens(DEPTH * 4)
                 .with_nodes(DEPTH * 4)
                 .with_work_units(usize::MAX);
@@ -1161,7 +1161,7 @@ fn deep_branching_quantification_evaluates_on_a_small_stack() {
         std::thread::Builder::new()
             .stack_size(64 * 1024 * 1024)
             .spawn(move || {
-                let limits = fsl_cst::Limits::default()
+                let limits = fsl_cst::SyntaxLimits::default()
                     .with_tokens(DEPTH * 4 + 64)
                     .with_nodes(DEPTH * 4 + 64)
                     .with_work_units(usize::MAX);
