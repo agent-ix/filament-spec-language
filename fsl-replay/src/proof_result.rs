@@ -4094,9 +4094,9 @@ impl TerminalRecord {
     pub fn with_recording_document_diagnostics(
         mut self,
         diagnostics: crate::outcome::RecordingDocumentDiagnostics,
-    ) -> Result<Self, Self> {
+    ) -> Result<Self, Box<Self>> {
         if self.diagnostic != Some(diagnostics.catalog()) {
-            return Err(self);
+            return Err(Box::new(self));
         }
         self.recording_document_diagnostics = Some(diagnostics);
         Ok(self)
@@ -4112,12 +4112,12 @@ impl TerminalRecord {
     pub fn with_recording_diagnostic(
         mut self,
         diagnostic: crate::outcome::RecordingDiagnostic,
-    ) -> Result<Self, Self> {
+    ) -> Result<Self, Box<Self>> {
         if self
             .diagnostic
             .is_some_and(|original| original != diagnostic.catalog())
         {
-            return Err(self);
+            return Err(Box::new(self));
         }
         self.diagnostic = Some(diagnostic.catalog());
         self.recording_diagnostic = Some(diagnostic);
