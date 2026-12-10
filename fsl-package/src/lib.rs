@@ -268,9 +268,9 @@ pub use obligation_identity::{
 #[cfg(feature = "std")]
 pub use protocol_occurrence::{
     protocol_occurrence_schemas_from_read, CompensationEntry, ControlEntry, ControlOperator,
-    ControlOwner, OccurrenceRefusal, ProtocolOccurrence, ProtocolOccurrenceSchema,
-    RepeatDimension, RoleLifetime, RoleModelMember, RoleReplication, RoleSlot,
-    RuntimeBindingRequirement, SubjectKind,
+    ControlOwner, OccurrenceRefusal, ProtocolOccurrence, ProtocolOccurrenceSchema, RepeatDimension,
+    RoleLifetime, RoleModelMember, RoleReplication, RoleSlot, RuntimeBindingRequirement,
+    SubjectKind,
 };
 #[cfg(feature = "std")]
 pub use protocol_occurrence_key::{

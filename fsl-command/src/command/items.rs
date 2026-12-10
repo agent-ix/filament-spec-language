@@ -2,8 +2,8 @@
 //! FR-651: read several independent selections through the public run command.
 
 use super::{
-    output::NativeResult, prepare_run_bytes, RunLimits, RequestOverrides, Result, RunCause,
-    RunError, RunResult,
+    output::NativeResult, prepare_run_bytes, RequestOverrides, Result, RunCause, RunError,
+    RunLimits, RunResult,
 };
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};

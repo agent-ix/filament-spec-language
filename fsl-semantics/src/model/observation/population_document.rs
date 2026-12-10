@@ -11,9 +11,9 @@ use super::{
     admission_record, allocation_failed, fault, refuse, AdmissionFailure, AdmissionRecordExt,
 };
 use crate::model::domain_package::DomainPackageRecord;
+use crate::model::key::PopulationKey;
 use crate::model::normalize::EffectiveView;
 use crate::model::object_environment::ObjectEnvironment;
-use crate::model::key::PopulationKey;
 use crate::model::population::{MemberFieldValues, PopulationDocument, PopulationMember};
 
 /// Read an already admitted snapshot's population into the existing binding

@@ -6,8 +6,8 @@
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{ObjectReference, Outcome, Value};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_semantics::model::observation::{AdmissionUsage, AdmittedObservations, SelfKind};
 use fsl_semantics::model::key::PopulationKey;
+use fsl_semantics::model::observation::{AdmissionUsage, AdmittedObservations, SelfKind};
 
 use ix_trace_rs::implements;
 

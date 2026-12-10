@@ -32,8 +32,8 @@ use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Outcome, Valu
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::model::object_environment::StepPosition;
 use fsl_semantics::model::key::PopulationKey;
+use fsl_semantics::model::object_environment::StepPosition;
 use fsl_semantics::model::observation::Observation;
 use ix_trace_rs::implements;
 

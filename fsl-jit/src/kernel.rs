@@ -21,8 +21,8 @@ use crate::translate::{divide, NativeCharge, Op, OpKind, Repr};
 use filament_checked::node::{Arithmetic, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
 use fsl_eval::value::composite::{construct_record, construct_tuple, CompositeFault};
-use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::key::PopulationKey;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 

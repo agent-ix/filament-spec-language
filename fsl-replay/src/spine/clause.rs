@@ -2137,9 +2137,7 @@ impl From<ClauseRunRequest> for ClauseRun<'_> {
 /// declarations take their configurations from `request.clocks` by clock
 /// name (FR-640).
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
-pub fn run_clause<'a>(
-    run: impl Into<ClauseRun<'a>>,
-) -> Result<ClauseRunReport, ClauseRunRefusal> {
+pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, ClauseRunRefusal> {
     let ClauseRun {
         request,
         temporal_selections,
