@@ -675,19 +675,19 @@ mod tests {
         }
     }
 
-    fn one_step(
+    fn one_steps(
         system: &ModelSystem<'_>,
         initial: &ModelSimState,
-    ) -> (
+    ) -> Vec<(
         crate::plan_certificate_transport::CertificateStep,
         ModelSimState,
-    ) {
+    )> {
         use fsl_eval::simulation::model::{
             NativeCandidateControl as Control, NativeCandidateEvent as Event,
         };
 
         let operations = make_rules(system, ObjectiveKind::General).operations;
-        let mut found = None;
+        let mut found = Vec::new();
         system
             .visit_plan_candidates(initial, &operations, None, &mut |event| {
                 if let Event::Completed {
@@ -698,7 +698,7 @@ mod tests {
                     outcome,
                 } = event
                 {
-                    found = Some((
+                    found.push((
                         crate::plan_certificate_transport::CertificateStep {
                             invocation: transition.clone(),
                             outcome_ordinal: outcome,
@@ -709,24 +709,30 @@ mod tests {
                         },
                         state.clone(),
                     ));
-                    Control::Stop
+                    Control::Continue
                 } else {
                     Control::Continue
                 }
             })
             .expect("the counter transition expands");
-        found.expect("inc has one enabled transition")
+        assert!(!found.is_empty(), "inc has an enabled transition");
+        found
     }
 
     fn two_entry_transport(
         system: &ModelSystem<'_>,
         initial: ModelSimState,
     ) -> PlanCertificateTransport {
-        let (step, successor) = one_step(system, &initial);
+        let steps = one_steps(system, &initial);
         let mut root = entry(system, initial, 0, None);
-        root.successors.push((step.clone(), 1));
-        let child = entry(system, successor, 1, Some((0, step)));
-        transport(vec![root, child])
+        let mut entries = vec![root.clone()];
+        for (step, successor) in steps {
+            let target = entries.len();
+            root.successors.push((step.clone(), target));
+            entries.push(entry(system, successor, 1, Some((0, step))));
+        }
+        entries[0] = root;
+        transport(entries)
     }
 
     #[test]
@@ -835,7 +841,7 @@ mod tests {
                     .expect("cycle is a verdict"),
                 PlanCertificateOutcome::Rejected {
                     rule: PlanCertificateRule::Closure,
-                    entry: 1,
+                    entry: 0,
                 }
             );
 
