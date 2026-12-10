@@ -33,7 +33,7 @@ fn renamed(id: &CheckedNodeId) -> CheckedNodeId {
 /// the kinds those fixtures do not produce.
 /// Also returns the ids of every node of the graphs merged into it.
 fn composite() -> (Emission, Vec<CheckedNodeId>) {
-    let mut base = emitted_quantities(
+    let base = emitted_quantities(
         "dimension Time; unit s : Time = rational(1, 1); unit ms : Time = rational(1, 1000) * s;\n\
          function same using v(a: Quantity<ms>, b: Quantity<ms>): Boolean pure { a = b and convert<Quantity<ms>>(a) = b }",
     );
@@ -137,8 +137,8 @@ fn composite() -> (Emission, Vec<CheckedNodeId>) {
             cause: OmissionCause::NamesOmittedNode(id("omitted")),
         },
     ];
-    base.temporal_binding_rows = crate::emit::TemporalBindingRows {
-        rows: vec![(
+    base.temporal_binding_rows = fsl_package_base::internal::temporal_binding_rows(
+        vec![(
             base.equality_producer_identity_rows[0]
                 .application()
                 .clone(),
@@ -153,16 +153,16 @@ fn composite() -> (Emission, Vec<CheckedNodeId>) {
                 trace: None,
             },
         )],
-        declarations: Vec::new(),
-    };
-    base.temporal_rows = crate::emit::TemporalRows {
-        clauses: vec![crate::emit::TemporalClauseRef {
+        Vec::new(),
+    );
+    base.temporal_rows = fsl_package_base::internal::temporal_rows(
+        vec![crate::emit::TemporalClauseRef {
             declaration: id("clause"),
             occurrence: 0,
             clause: 0,
         }],
-        profile_selections: Vec::new(),
-        bindings: vec![TemporalBinding {
+        Vec::new(),
+        vec![TemporalBinding {
             declaration: id("clause"),
             occurrence: 0,
             clock_name: "model-time".into(),
@@ -172,7 +172,7 @@ fn composite() -> (Emission, Vec<CheckedNodeId>) {
             source_unit: None,
             trace: None,
         }],
-    };
+    );
     (fsl_package_base::internal::emission(base), node_ids)
 }
 

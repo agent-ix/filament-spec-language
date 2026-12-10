@@ -233,6 +233,14 @@ pub fn temporal_rows(
     }
 }
 
+/// Construct retained temporal binding rows for the package writer.
+pub fn temporal_binding_rows(
+    rows: Vec<(NodeKey, filament_contract_model::TemporalBinding)>,
+    declarations: Vec<(NodeKey, u64, filament_contract_model::CheckedNodeId)>,
+) -> crate::TemporalBindingRows {
+    crate::TemporalBindingRows { rows, declarations }
+}
+
 /// Mutable node and source-map fields for rekeying an equality producer row.
 pub fn equality_producer_rekey_parts_mut(
     row: &mut crate::EqualityProducerEmissionRow,
