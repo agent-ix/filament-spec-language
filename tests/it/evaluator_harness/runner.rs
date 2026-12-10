@@ -223,7 +223,7 @@ pub(crate) enum Entry {
 
 /// The checked expression `f(p0..pn)` of an admitted case, its parameters typed
 /// as `f`'s declared parameters.
-fn application(admitted: &Admitted) -> Result<fsl_semantics::ExpressionRecord, NoRecord> {
+fn application(admitted: &Admitted) -> Result<filament_checked::model::expression::ExpressionRecord, NoRecord> {
     let graph = admitted.package().graph();
     let callable = graph
         .evaluator_functions()
