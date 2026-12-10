@@ -7,7 +7,6 @@
 //! which depends on these types and not the reverse.
 
 pub(crate) mod check;
-pub(crate) mod outcome;
 pub(crate) mod recompute;
 pub(crate) mod settle;
 pub(crate) mod task_set;
