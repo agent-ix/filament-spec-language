@@ -55,8 +55,9 @@ pub fn advance(value: u64, ticks: u64, cap: u64) -> u64 {
 }
 
 /// Build the unit rational represented by a positive common scale.
-pub fn unit(scale: BigInt) -> Result<Rational, ()> {
-    Rational::new(Integer::one(), Integer::from_big(scale)).map_err(|_| ())
+#[implements("FR-204-AC-1", "FR-243-AC-4")]
+pub fn unit(scale: BigInt) -> Option<Rational> {
+    Rational::new(Integer::one(), Integer::from_big(scale)).ok()
 }
 
 #[cfg(test)]

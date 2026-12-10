@@ -88,7 +88,7 @@ fn carried(
                 key: key.to_string(),
             };
             for row in super::read::refinement_history(refinement) {
-                if !system.type_conforms(&object.type_identity, &row.object_type()) {
+                if !system.type_conforms(&object.type_identity, row.object_type()) {
                     continue;
                 }
                 let value = kept
@@ -114,7 +114,7 @@ fn update_of<'r>(
     filament_semantic_value::catalog::CatalogCode,
 > {
     for update in row.updates() {
-        let text = operation_identity_text(&update.operation()).map_err(|stop| stop.cause)?;
+        let text = operation_identity_text(update.operation()).map_err(|stop| stop.cause)?;
         if text == transition.operation() {
             return Ok(Some(update));
         }
@@ -196,7 +196,7 @@ pub(super) fn advance(
     // together.
     let mut written = Vec::new();
     for row in super::read::refinement_history(refinement) {
-        if !system.type_conforms(&receiver_type, &row.object_type()) {
+        if !system.type_conforms(&receiver_type, row.object_type()) {
             continue;
         }
         let Some(update) = update_of(row, transition).map_err(MappingFailure::Fault)? else {
@@ -210,7 +210,7 @@ pub(super) fn advance(
         let evaluator_expression = update.expression();
         let reading = system
             .read_history_update(
-                &evaluator_expression,
+                evaluator_expression,
                 (&observed_pre, &observed_post),
                 bindings.clone(),
             )
@@ -255,45 +255,4 @@ pub(super) fn advance(
         values.entries.remove(entry);
     }
     Ok((values, outcomes))
-}
-
-/// FR-138: the history at `post`, after the concrete step `transition` took
-/// the state `pre`, whose history is `history`, to it.
-///
-/// # Errors
-///
-/// [`MappingFailure::Undefined`] naming the first update that evaluates
-/// undefined, its object, and the evaluator's cause; otherwise
-/// [`MappingFailure::Undetermined`] for the first that is refused,
-/// incomplete or leaves its declared type; [`MappingFailure::Fault`] at once
-/// for an internal fault, and for a step the concrete system cannot resolve.
-/// The step stays a step of the behaviour either way.
-#[allow(
-    clippy::result_large_err,
-    reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
-)]
-#[implements("FR-138-AC-3")]
-pub(super) fn step_history(
-    refinement: &dyn RefinementRead,
-    concrete_system: &ModelSystem<'_>,
-    history: &HistoryValues,
-    pre: &ModelState,
-    transition: &ModelTransition,
-    post: &ModelSimState,
-) -> Result<HistoryValues, MappingFailure> {
-    let resolved = concrete_system
-        .resolve_step(pre, transition, post)
-        .map_err(|stop| MappingFailure::Fault(stop.cause))?
-        .ok_or(MappingFailure::Fault(BROKEN_INVARIANT))?;
-    let advanced = advance(
-        refinement,
-        concrete_system,
-        history,
-        (pre, post),
-        Some((transition, &resolved)),
-    )?;
-    match advanced.1.first() {
-        Some(failure) => Err(failure),
-        None => Ok(advanced.0),
-    }
 }

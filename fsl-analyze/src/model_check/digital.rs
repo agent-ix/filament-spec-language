@@ -493,7 +493,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             |_, _| Ok::<(), ()>(()),
         )
         .expect("an unbudgeted clock grid cannot be refused");
-        let unit = digital_grid::unit(scale).map_err(|_| DigitalRefusal::Fault("digital-scale"))?;
+        let unit = digital_grid::unit(scale).ok_or(DigitalRefusal::Fault("digital-scale"))?;
         let most = |values: &[Rational]| values.iter().cloned().max().unwrap_or_else(zero);
         let cap = digital_grid::rational_cap(&most(&model_constants), &unit);
         let automaton_cap = digital_grid::rational_cap(&most(&claim_constants), &unit);

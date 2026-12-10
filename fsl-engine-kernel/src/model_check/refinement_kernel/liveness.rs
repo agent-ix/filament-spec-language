@@ -23,65 +23,6 @@ use fsl_replay::Taken;
 
 pub(super) use fsl_replay::{CandidateFairState, CandidateFairStep, CandidateLivenessError};
 
-/// Resolve a candidate row's destination ordinal from its occurrence among
-/// ordered relation rows with the same post-state. Duplicate keys retain
-/// destination order even when distinct source keys converge to them.
-pub(super) fn candidate_edge_target_ordinal(
-    source: &[CandidateFairState],
-    target: &[CandidateFairState],
-    pre_candidate: usize,
-    post_state: &[u8],
-    post_occurrence: usize,
-) -> Result<usize, CandidateLivenessError> {
-    source
-        .iter()
-        .find(|candidate| candidate.ordinal == pre_candidate)
-        .ok_or(CandidateLivenessError::InvalidGraph)?;
-    let matches: Vec<usize> = target
-        .iter()
-        .filter(|candidate| candidate.key == post_state)
-        .map(|candidate| candidate.ordinal)
-        .collect();
-    if matches.len() == 1 {
-        return Ok(matches[0]);
-    }
-    matches
-        .get(post_occurrence)
-        .copied()
-        .ok_or(CandidateLivenessError::InvalidGraph)
-}
-
-/// Resolve the destination block of a stutter row. Stuttering preserves a
-/// candidate's key, so its occurrence is counted among prior source rows
-/// with that same key that also survive at the target.
-pub(super) fn candidate_stutter_target_ordinal(
-    source: &[CandidateFairState],
-    target: &[CandidateFairState],
-    pre_candidate: usize,
-    surviving_candidates: &[usize],
-) -> Result<usize, CandidateLivenessError> {
-    let source_index = source
-        .iter()
-        .position(|candidate| candidate.ordinal == pre_candidate)
-        .ok_or(CandidateLivenessError::InvalidGraph)?;
-    let source_candidate = &source[source_index];
-    let post_occurrence = source[..=source_index]
-        .iter()
-        .filter(|candidate| {
-            candidate.key == source_candidate.key
-                && surviving_candidates.contains(&candidate.ordinal)
-        })
-        .count()
-        .saturating_sub(1);
-    candidate_edge_target_ordinal(
-        source,
-        target,
-        pre_candidate,
-        &source_candidate.key,
-        post_occurrence,
-    )
-}
-
 /// Check whether a concrete lasso has a coherent fair hidden-candidate run.
 ///
 /// `positions` contains the candidate states and per-candidate enabled sets

@@ -35,6 +35,10 @@ pub type RefinementSystems<'a> = fsl_replay::refinement_data::RefinementSystemsD
 /// Select the source route's abstract protocol dependency from the source
 /// refinement and visit that world without using the certificate reader's
 /// package-derived selection.
+#[allow(
+    clippy::result_large_err,
+    reason = "ProtocolSystemsRefusal preserves the full protocol admission cause"
+)]
 #[implements("FR-630-AC-13")]
 pub fn with_source_abstract_world<R>(
     refinement: &dyn RefinementRead,
@@ -145,6 +149,10 @@ pub fn open_protocol_systems<'a>(
 /// # Errors
 ///
 /// As [`open_protocol_systems`], plus an initial state limit or encoding refusal.
+#[allow(
+    clippy::result_large_err,
+    reason = "ProtocolSystemsRefusal preserves the full protocol admission cause"
+)]
 pub(super) fn open_protocol_systems_with_initial_limit<'a>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'a>,
@@ -237,6 +245,14 @@ pub(super) fn open_protocol_systems_with_initial_limit<'a>(
 }
 
 /// Keep the admitted protocol subject alive throughout checking, replay or output.
+#[allow(
+    clippy::result_large_err,
+    reason = "ProtocolSystemsRefusal preserves the full protocol admission cause"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the visitor needs each admitted system, binding, state bound, and result callback"
+)]
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
 pub fn with_protocol_systems_with_initial_limit<R>(
     refinement: &dyn RefinementRead,

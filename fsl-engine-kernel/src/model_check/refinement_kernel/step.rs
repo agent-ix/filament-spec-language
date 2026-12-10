@@ -357,36 +357,6 @@ fn check_step_inner(
     }
 }
 
-/// FR-148 PR-3: map a concrete initial state to the abstract protocol's
-/// initial roots, then close those roots over its admitted internal classes.
-///
-/// # Errors
-///
-/// The original refusal when an abstract protocol initial state fails to settle.
-pub(crate) fn check_protocol_initial(
-    refinement: &dyn RefinementRead,
-    concrete_system: &ModelSystem<'_>,
-    abstract_system: &ModelSystem<'_>,
-    protocol: &AbstractProtocolSystem<'_>,
-    index: usize,
-    concrete_initial: &ModelState,
-) -> Result<StepResult, ProtocolRefusal> {
-    let (max, consumed) = protocol.replay_transitions();
-    let result = check_protocol_initial_with_transition_limit(
-        refinement,
-        concrete_system,
-        abstract_system,
-        protocol,
-        index,
-        concrete_initial,
-        max,
-        consumed,
-        Some(&protocol.replay_retained()),
-    )?;
-    protocol.charge_replay_transitions(result.abstract_successors);
-    Ok(result)
-}
-
 /// FR-148: check an initial state while charging protocol closure to the
 /// caller's total transition limit.
 #[allow(
@@ -487,33 +457,6 @@ pub fn check_protocol_initial_with_transition_limit(
         verdict: passes(*post, *taken),
         abstract_successors,
     })
-}
-
-/// FR-148: decide a concrete model edge against abstract protocol states.
-/// Model operation matching reuses FR-141's argument evaluation and contract
-/// decisions; the protocol expansion then retains matching protocol steps.
-pub(crate) fn check_protocol_step(
-    refinement: &dyn RefinementRead,
-    concrete_system: &ModelSystem<'_>,
-    abstract_system: &ModelSystem<'_>,
-    protocol: &AbstractProtocolSystem<'_>,
-    pre: &RefinementPosition,
-    step: &ConcreteStep<'_>,
-) -> StepResult {
-    let (max, consumed) = protocol.replay_transitions();
-    let result = check_protocol_step_with_transition_limit(
-        refinement,
-        concrete_system,
-        abstract_system,
-        protocol,
-        pre,
-        step,
-        max,
-        consumed,
-        Some(&protocol.replay_retained()),
-    );
-    protocol.charge_replay_transitions(result.abstract_successors);
-    result
 }
 
 /// FR-148: decide a protocol step while charging closure to the caller's

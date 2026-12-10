@@ -120,7 +120,7 @@ pub fn select_contract(
             if graph
                 .step_relations()
                 .iter()
-                .any(|relation| relation.identity() == Some(&node)) =>
+                .any(|relation| relation.identity() == Some(node)) =>
         {
             step_relation(package, claim, node.clone())
         }

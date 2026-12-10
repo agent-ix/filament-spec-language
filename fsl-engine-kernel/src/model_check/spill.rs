@@ -269,6 +269,12 @@ impl SeenSet {
     }
 }
 
+impl Default for SeenSet {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Frontier {
     /// Resident handles; spilled handles are held in the segment instead.
     pub fn resident_bytes(&self) -> u64 {

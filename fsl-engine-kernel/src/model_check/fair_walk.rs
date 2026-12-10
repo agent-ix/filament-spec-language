@@ -29,6 +29,10 @@ pub type LoopEdge = (ProductStateId, usize);
 /// transition identities the graph holds, numbered by `identity`: a `whole`
 /// constraint covers every transition of its operation, an `each` constraint
 /// is one constraint per such transition (ADR-018 FA-1).
+#[allow(
+    clippy::result_large_err,
+    reason = "ModelCheckRefusal preserves the complete caller-visible failure"
+)]
 pub fn fairness_constraints(
     system: &ModelSystem<'_>,
     fairness: &[FairnessConstraint],
@@ -181,6 +185,10 @@ impl<G: GraphView> FairModel<G> {
     /// its position among the source's edges (the graph's edges are added in
     /// the retained graph's canonical successor order). A parallel edge with
     /// the same label and target is the first such.
+    #[allow(
+        clippy::result_large_err,
+        reason = "ModelCheckRefusal preserves the complete caller-visible failure"
+    )]
     pub fn loop_edges(&self, walk: &[(Vertex, Edge)]) -> Result<Vec<LoopEdge>, ModelCheckRefusal> {
         walk.iter()
             .map(|(source, edge)| {
@@ -198,6 +206,10 @@ impl<G: GraphView> FairModel<G> {
     /// edge whose identity is in `removed`, the edges the filter's
     /// visibility refinements left out of the passing component (ADR-025
     /// MF-2).
+    #[allow(
+        clippy::result_large_err,
+        reason = "ModelCheckRefusal preserves the complete caller-visible failure"
+    )]
     pub fn greedy_loop(
         &self,
         component: &BTreeSet<Vertex>,

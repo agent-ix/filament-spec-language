@@ -13,14 +13,12 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::{
     Cut, EncodingRefusal, Expansion, ExpansionStop, SubjectSystem, TransitionSystem,
 };
-use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::budget::Budget;
 use fsl_foundation::{Setting, SettingLimits};
 use ix_trace_rs::implements;
 
-use fsl_replay::{ModelCheckLimit, ReachedLimit};
-
 use fsl_replay::refinement_data::{
-    AbstractProtocolSystemData, ProtocolSystemKind, ReplayStop, ReplayTransitions,
+    AbstractProtocolSystemData, ProtocolSystemKind, ReplayTransitions,
 };
 pub(super) use fsl_replay::{
     ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness,
@@ -182,86 +180,6 @@ impl<'a> AbstractProtocolSystem<'a> {
         }))
     }
 
-    /// Bound the protocol closures one replay runs over this system to
-    /// `max_transitions` in total, counting from none consumed (FR-255-AC-30).
-    pub(crate) fn bound_replay_transitions(&self, max_transitions: u64) {
-        self.0.replay_transitions.max.set(max_transitions);
-        self.0.replay_transitions.consumed.set(0);
-        *self.0.replay_transitions.retained.borrow_mut() = fresh_retained(None);
-    }
-
-    /// Charge the retained bytes of this replay's closures to the caller's
-    /// item allowance `retained` instead of a fresh one: a clone shares its
-    /// counters, so the check and the replay spend one allowance
-    /// (FR-255-AC-28). Call after [`Self::bound_replay_transitions`].
-    #[implements("FR-255-AC-47")]
-    pub(crate) fn share_replay_retained(&self, retained: &Budget) {
-        *self.0.replay_transitions.retained.borrow_mut() = retained.clone();
-    }
-
-    /// Bound the bytes the closure paths of one replay retain to `bytes`
-    /// (`analysis.retained_bytes`), counting from none used. Call after
-    /// [`Self::bound_replay_transitions`], which restores the default.
-    #[implements("FR-255-AC-47")]
-    pub(crate) fn bound_replay_retained(&self, bytes: u64) {
-        *self.0.replay_transitions.retained.borrow_mut() = fresh_retained(Some(bytes));
-    }
-
-    /// The `analysis.retained_bytes` allowance the closure paths of this
-    /// replay are charged to. Clones share its total.
-    #[must_use]
-    pub(crate) fn replay_retained(&self) -> Budget {
-        self.0.replay_transitions.retained.borrow().clone()
-    }
-
-    /// Charge `expanded` transitions and `bytes` of retained closure state
-    /// to the replay's allowance before they are stored.
-    ///
-    /// # Errors
-    ///
-    /// The limit reached: `max_transitions` or `analysis.retained_bytes`.
-    #[implements("FR-255-AC-47")]
-    pub(crate) fn charge_replay(&self, expanded: u64, bytes: u64) -> Result<(), ReplayStop> {
-        let (max, consumed) = self.replay_transitions();
-        let total = consumed.saturating_add(expanded);
-        if total > max {
-            return Err(ReplayStop::Limit(ReachedLimit {
-                limit: ModelCheckLimit::MaxTransitions,
-                value: max,
-            }));
-        }
-        match self
-            .replay_retained()
-            .charge(Setting::AnalysisRetainedBytes, bytes)
-        {
-            Ok(()) => {
-                self.0.replay_transitions.consumed.set(total);
-                Ok(())
-            }
-            Err(BudgetStop::Limit(limit)) => Err(ReplayStop::Limit(ReachedLimit {
-                limit: ModelCheckLimit::AnalysisRetainedBytes,
-                value: limit.configured_bound(),
-            })),
-            Err(BudgetStop::Cancelled(_)) => Err(ReplayStop::Cancelled),
-            Err(BudgetStop::Accounting(_)) => Err(ReplayStop::Fault),
-        }
-    }
-
-    /// The total transition allowance of the replay and what it has used.
-    #[must_use]
-    pub(crate) fn replay_transitions(&self) -> (u64, u64) {
-        (
-            self.0.replay_transitions.max.get(),
-            self.0.replay_transitions.consumed.get(),
-        )
-    }
-
-    /// Record `expanded` more transitions as used by the replay.
-    pub(super) fn charge_replay_transitions(&self, expanded: u64) {
-        let used = &self.0.replay_transitions.consumed;
-        used.set(used.get().saturating_add(expanded));
-    }
-
     /// The abstract model shared with the ordinary refinement mapper.
     pub(crate) fn model(&self) -> &ModelSystem<'a> {
         match &self.0.inner {
@@ -385,22 +303,6 @@ impl<'a> AbstractProtocolSystem<'a> {
             });
         }
         Ok(members)
-    }
-
-    /// The checked operation-fairness rows from directly required temporal
-    /// clauses, with each row's exact clause identity.
-    pub(crate) fn required_temporal_fairness(&self) -> &[RequiredTemporalFairness] {
-        &self.0.required_temporal_fairness
-    }
-
-    /// FR-148/FR-379: classify one admitted protocol candidate with its
-    /// checked terminal declaration.
-    pub(crate) fn terminal_class(
-        &self,
-        state: &ProtocolCandidate,
-    ) -> Result<Option<fsl_eval::simulation::model::TerminalClass>, ExpansionStop> {
-        self.successors_and_terminal(state)
-            .map(|result| result.map(|(_, terminal)| terminal))
     }
 
     /// One bounded expansion and its terminal classification for an

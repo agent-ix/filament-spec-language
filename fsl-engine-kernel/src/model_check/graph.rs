@@ -878,6 +878,7 @@ where
     "FR-126-AC-34",
     "FR-126-AC-35"
 )]
+#[cfg(test)]
 pub(super) fn retain_reduced_with_key<S, Prefetch, Poll, Key, Admit>(
     system: &S,
     group: &SymmetryGroup,
