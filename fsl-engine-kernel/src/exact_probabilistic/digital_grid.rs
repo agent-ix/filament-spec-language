@@ -73,6 +73,7 @@ mod tests {
         let scale =
             common_scale([BigInt::from(3), BigInt::from(4)], |_, _| Ok::<(), ()>(())).unwrap();
         assert_eq!(scale, BigInt::from(12));
+        assert_eq!(unit(BigInt::from(0)), None);
         let unit = unit(scale).unwrap();
         assert_eq!(
             unit,
