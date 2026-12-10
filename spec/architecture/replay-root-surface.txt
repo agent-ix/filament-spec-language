@@ -641,6 +641,7 @@ use ParityReason
 use ParseCounts
 use PathSegment
 use PhaseProbe
+use PlanCertificateBinding
 use PlanCertificateCheckFailure
 use PlanCertificateCheckStop
 use PlanCertificateOutcome
