@@ -1811,7 +1811,7 @@ fn scheduler_indices(choice: &SchedulerChoice) -> Vec<usize> {
 
 pub(crate) fn bottom_components(adjacency: &[Vec<usize>]) -> Vec<Vec<usize>> {
     // The one shared SCC kernel; a bottom component keeps every edge inside.
-    crate::model_check::component_groups(adjacency.len(), |node, next| {
+    fsl_engine_kernel::model_check::scc::component_groups(adjacency.len(), |node, next| {
         adjacency[node].get(next).copied()
     })
     .into_iter()

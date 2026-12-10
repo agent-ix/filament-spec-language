@@ -2918,7 +2918,7 @@ fn graph_components(graph: &Graph<'_>) -> Vec<Vec<usize>> {
             adjacency[from].push(edge.to.index());
         }
     }
-    crate::model_check::component_groups(adjacency.len(), |node, next| {
+    fsl_engine_kernel::model_check::scc::component_groups(adjacency.len(), |node, next| {
         adjacency[node].get(next).copied()
     })
 }
@@ -4061,7 +4061,7 @@ fn restricted_scc_with_work(
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
-    let groups = crate::model_check::try_component_groups(
+    let groups = fsl_engine_kernel::model_check::scc::try_component_groups(
         global.len(),
         |node, next| inner[node].get(next).copied(),
         work,

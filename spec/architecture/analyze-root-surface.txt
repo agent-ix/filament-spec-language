@@ -1,5 +1,4 @@
 mod analyze
-mod claim_family
 mod contract_check
 mod exact_probabilistic
 mod hybrid_plan_adapter
@@ -26,4 +25,5 @@ mod tl_lowering_result
 mod transfer_adapter
 mod value_check
 mod zone_check
+use claim_family
 use read_package_refinement

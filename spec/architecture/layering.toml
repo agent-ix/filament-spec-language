@@ -52,7 +52,6 @@ name = "filament-spec-language"
 layer = "root"
 core = false
 normal = [
-    "filament-canonical",
     "filament-checked",
     "filament-contract-model",
     "filament-exact",

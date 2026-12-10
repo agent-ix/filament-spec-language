@@ -14,7 +14,7 @@ use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
-use crate::model_check::{walk_components, Walk};
+use fsl_engine_kernel::model_check::scc::{walk_components, Walk};
 
 use super::{
     configured, fault, lattice_undefined, one, zero, Builder, DState, ExactProbLimits, Form, Halt,
