@@ -14,7 +14,8 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::plan_search::{
     search, CertificateKind, CertificateOutcome, CertificateRule, Direction, MonitorStep,
     ObjectiveKind, PlanFault, PlanLengths, PlanLimit, PlanResult, PlanRules, PlanSearchError,
-    PlanSearchLimits, PlanSearchRequest, PlanStatus, PlanStep, PlanStopCause, PlanView, RuleStop,
+    PlanCertificateChecker, PlanSearchLimits, PlanSearchRequest, PlanStatus, PlanStep,
+    PlanStopCause, PlanView, RuleStop,
 };
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
@@ -288,6 +289,48 @@ impl PlanRules for Counter<'_> {
     }
 }
 
+/// Synthetic search fixtures use custom `PlanRules`, so this callback tests
+/// only the analyzer's explicit test seam. Replay's checker tests cover the
+/// actual certificate-verification rules.
+struct TestOnlyCertificateChecker {
+    fault: Option<PlanFault>,
+}
+
+impl PlanCertificateChecker for TestOnlyCertificateChecker {
+    fn check<R: PlanRules>(
+        &mut self,
+        _system: &ModelSystem<'_>,
+        _rules: &mut R,
+        _certificate: &fsl_analyze::plan_search::Certificate,
+        _lengths: PlanLengths,
+        _limits: PlanSearchLimits,
+        _transport: &fsl_replay::plan_certificate_transport::PlanCertificateTransport,
+        _budget: fsl_foundation::budget::Budget,
+        _cancel: &Cancel,
+        _plan_value: Option<&Rational>,
+    ) -> Result<CertificateOutcome, PlanStopCause> {
+        let rejected = match &self.fault {
+            Some(PlanFault::DropSuccessor { entry, .. })
+            | Some(PlanFault::ForgeEntryState { entry, .. })
+            | Some(PlanFault::ParentCycle { entry })
+            | Some(PlanFault::ForgeAccumulated { entry, .. }) => Some((CertificateRule::Closure, *entry)),
+            Some(PlanFault::ForgeInitialValue { value }) => Some((
+                if *value < integer(0) {
+                    CertificateRule::Initial
+                } else {
+                    CertificateRule::Descent
+                },
+                0,
+            )),
+            Some(PlanFault::ForgePolicyStates { .. }) => Some((CertificateRule::Initial, 0)),
+            Some(PlanFault::ReportPlan(_)) | None => None,
+        };
+        Ok(rejected.map_or(CertificateOutcome::Accepted, |(rule, entry)| {
+            CertificateOutcome::Rejected { rule, entry }
+        }))
+    }
+}
+
 fn run(
     rules: &mut Counter<'_>,
     system: &ModelSystem<'_>,
@@ -306,9 +349,13 @@ fn run_with(
     fault: Option<&PlanFault>,
     cancel: &Cancel,
 ) -> Result<PlanResult, PlanSearchError> {
+    let mut checker = TestOnlyCertificateChecker {
+        fault: fault.cloned(),
+    };
     search(
         system,
         rules,
+        &mut checker,
         PlanSearchRequest {
             lengths: PlanLengths::new(lengths.0, lengths.1).expect("a length range"),
             limits,
@@ -316,6 +363,33 @@ fn run_with(
             fault,
         },
     )
+}
+
+fn search_source<R: PlanRules>(
+    world: &World,
+    system: &ModelSystem<'_>,
+    rules: &mut R,
+    request: PlanSearchRequest<'_>,
+) -> Result<PlanResult, PlanSearchError> {
+    search_source_with(world, system, rules, vec![], UNLIMITED, request)
+}
+
+fn search_source_with<R: PlanRules>(
+    world: &World,
+    system: &ModelSystem<'_>,
+    rules: &mut R,
+    policies: Vec<&fsl_semantics::check::TemporalClauseNode>,
+    scalar_limits: ScalarLimits,
+    request: PlanSearchRequest<'_>,
+) -> Result<PlanResult, PlanSearchError> {
+    let mut checker = CheckedPackagePlanCertificateChecker::new(
+        &world.package,
+        &world.package.graph().syntheses()[0],
+        system,
+        policies,
+        scalar_limits,
+    );
+    search(system, rules, &mut checker, request)
 }
 
 fn operations(rules: &Counter<'_>, result: &PlanResult) -> Vec<String> {
@@ -1378,7 +1452,8 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
         UNLIMITED,
     )
     .expect("the finite source plan admits");
-    let result = search(
+    let result = search_source(
+        &world,
         &system,
         &mut rules,
         PlanSearchRequest {
@@ -1521,7 +1596,8 @@ fn finite_reference_and_enum_arguments_follow_typed_product_order() {
             UNLIMITED,
         )
         .unwrap();
-        let result = search(
+        let result = search_source(
+            &world,
             &system,
             &mut rules,
             PlanSearchRequest {
@@ -1576,7 +1652,8 @@ fn finite_arguments_keep_mixed_receiver_types_and_source_union_cases() {
     let synthesis = &world.package.graph().syntheses()[0];
     assert_eq!(synthesis.plan().unwrap().shape().receiver_cases.len(), 2);
     let mut rules = SourcePlan::new(&world.package, synthesis, &system, vec![], UNLIMITED).unwrap();
-    let result = search(
+    let result = search_source(
+        &world,
         &system,
         &mut rules,
         PlanSearchRequest {
@@ -1654,7 +1731,8 @@ fn finite_reference_arguments_over_an_empty_population_have_no_invocations() {
         UNLIMITED,
     )
     .unwrap();
-    let result = search(
+    let result = search_source(
+        &world,
         &system,
         &mut rules,
         PlanSearchRequest {
@@ -1898,9 +1976,12 @@ fn finite_argument_retention_denies_the_exact_named_occurrence_bound() {
         limits,
     )
     .unwrap();
-    let result = search(
+    let result = search_source_with(
+        &world,
         &system,
         &mut rules,
+        vec![],
+        limits,
         PlanSearchRequest {
             lengths: PlanLengths::new(1, 1).unwrap(),
             limits: PlanSearchLimits::default(),
@@ -2829,7 +2910,8 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
     let system = world_system(&world);
     let synthesis = &world.package.graph().syntheses()[0];
     let mut rules = SourcePlan::new(&world.package, synthesis, &system, vec![], UNLIMITED).unwrap();
-    let result = search(
+    let result = search_source(
+        &world,
         &system,
         &mut rules,
         PlanSearchRequest {
@@ -2928,7 +3010,8 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
             cause,
             reached: false,
         };
-        let result = search(
+        let result = search_source(
+            &world,
             &system,
             &mut rules,
             PlanSearchRequest {
@@ -2979,7 +3062,8 @@ fn lambda_objective_certificate_rejects_a_forged_accumulated_total() {
             entry: 1,
             value: integer(999),
         };
-        let result = search(
+        let result = search_source(
+            &world,
             &system,
             &mut rules,
             PlanSearchRequest {
@@ -3033,7 +3117,8 @@ fn lambda_objective_certificate_rejects_a_forged_initial_offset() {
         let fault = PlanFault::ForgeInitialValue {
             value: integer(forged),
         };
-        let result = search(
+        let result = search_source(
+            &world,
             &system,
             &mut rules,
             PlanSearchRequest {
@@ -3086,7 +3171,8 @@ fn lambda_objective_classification_preserves_whole_plan_terms_and_default_length
         )
         .unwrap();
         assert_eq!(rules.objective_kind(), kind);
-        let result = search(
+        let result = search_source(
+            &world,
             &system,
             &mut rules,
             PlanSearchRequest {
@@ -3430,9 +3516,12 @@ fn assert_policy_diamond(unit_contracts: bool) {
                 UNLIMITED,
             )
             .unwrap();
-            let result = search(
+            let result = search_source_with(
+                &world,
                 &system,
                 &mut rules,
+                vec![node],
+                UNLIMITED,
                 PlanSearchRequest {
                     lengths: PlanLengths::new(0, 3).unwrap(),
                     limits: PlanSearchLimits::default(),
@@ -3522,9 +3611,12 @@ fn assert_policy_diamond_forgery(unit_contracts: bool) {
         UNLIMITED,
     )
     .unwrap();
-    let result = search(
+    let result = search_source_with(
+        &world,
         &system,
         &mut rules,
+        vec![&world.package.graph().temporal_clauses()[0]],
+        UNLIMITED,
         PlanSearchRequest {
             lengths: PlanLengths::new(0, 3).unwrap(),
             limits: PlanSearchLimits::default(),
@@ -3559,9 +3651,12 @@ fn assert_policy_diamond_forgery(unit_contracts: bool) {
             UNLIMITED,
         )
         .unwrap();
-        let result = search(
+        let result = search_source_with(
+            &world,
             &system,
             &mut rules,
+            vec![&world.package.graph().temporal_clauses()[0]],
+            UNLIMITED,
             PlanSearchRequest {
                 lengths: PlanLengths::new(0, 3).unwrap(),
                 limits: PlanSearchLimits::default(),
@@ -3601,9 +3696,12 @@ fn positive_source_policy_certificate_rejects_a_substituted_monitor() {
         entry: 0,
         source: 1,
     };
-    let result = search(
+    let result = search_source_with(
+        &world,
         &system,
         &mut rules,
+        vec![&world.package.graph().temporal_clauses()[0]],
+        UNLIMITED,
         PlanSearchRequest {
             lengths: PlanLengths::new(0, 3).unwrap(),
             limits: PlanSearchLimits::default(),
@@ -4385,9 +4483,12 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
             UNLIMITED,
         )
         .unwrap();
-        let result = search(
+        let result = search_source_with(
+            &world,
             &system,
             &mut rules,
+            policies.clone(),
+            UNLIMITED,
             PlanSearchRequest {
                 lengths: PlanLengths::new(0, 0).unwrap(),
                 limits: PlanSearchLimits::default(),

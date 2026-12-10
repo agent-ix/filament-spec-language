@@ -320,6 +320,25 @@ impl Ord for PlanStep {
     }
 }
 impl PlanStep {
+    /// Reconstitute checker-local transition data from the base transport.
+    pub(crate) fn from_certificate_step(
+        step: &crate::plan_certificate_transport::CertificateStep,
+    ) -> Self {
+        Self {
+            invocation: step.invocation.clone(),
+            outcome_ordinal: step.outcome_ordinal,
+            delay: step.delay.clone(),
+            objective_bound: step.objective_bound.clone(),
+            native: step.native.as_ref().map(|(receiver, arguments)| {
+                std::sync::Arc::new(NativeInvocation {
+                    receiver: receiver.clone(),
+                    arguments: arguments.clone(),
+                })
+            }),
+            scheduled: step.scheduled.clone().map(std::sync::Arc::new),
+        }
+    }
+
     /// Bind an invocation to an ordinal, present only for multiple outcomes.
     pub(crate) fn new(invocation: ModelTransition, outcome_ordinal: Option<u64>) -> Self {
         Self {
@@ -565,6 +584,11 @@ impl RetainedPlanSemanticIncomplete {
     #[implements("FR-090-AC-27")]
     pub(crate) fn source(&self) -> &SharedClauseOutcome {
         &self.source
+    }
+
+    /// Consume the retained wrapper and return its original native outcome.
+    pub(crate) fn into_source(self) -> SharedClauseOutcome {
+        self.source
     }
 }
 

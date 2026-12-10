@@ -209,6 +209,11 @@ impl PlanLengths {
     pub const fn max(&self) -> u64 {
         self.max
     }
+
+    /// `min D`, the shortest plan admitted by the domain.
+    pub const fn min(&self) -> u64 {
+        self.min
+    }
 }
 
 /// The objective's direction (FSpec FR-802 "Comparison").

@@ -96,6 +96,19 @@ pub struct PlanCertificateEntry {
     pub successors: Vec<(CertificateStep, usize)>,
 }
 
+/// Request facts the checker needs without depending on planner-owned limits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PlanCertificateCheckConfig {
+    /// Smallest admissible plan length.
+    pub min_length: u64,
+    /// Largest admissible plan length.
+    pub max_length: u64,
+    /// Maximum canonical state-key size.
+    pub max_state_key_bytes: u64,
+    /// Maximum checker work units.
+    pub max_check_work: u64,
+}
+
 /// The complete data-only certificate handed to the independent checker.
 #[derive(Clone, Debug)]
 pub struct PlanCertificateTransport {
@@ -105,6 +118,8 @@ pub struct PlanCertificateTransport {
     pub objective: CertificateObjective,
     /// Whether equivalent search prefixes may merge.
     pub merges: bool,
+    /// The request domain and checker limits.
+    pub config: PlanCertificateCheckConfig,
     /// Entries in canonical exploration order.
     pub entries: Vec<PlanCertificateEntry>,
 }

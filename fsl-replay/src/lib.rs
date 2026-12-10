@@ -188,6 +188,10 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 ];
 pub mod plan_certificate;
 pub mod plan_certificate_transport;
+pub use certificate::plan::{
+    check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckStop,
+    PlanCertificateOutcome, PlanCertificateRule,
+};
 pub mod planner;
 mod probability_certificate;
 mod probability_certificate_wire;

@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-650's independent plan-certificate checker and checked-package reader.
 
-mod types;
+mod algorithm;
+mod checker;
+mod distribution;
 pub(crate) mod reader;
+mod types;
 
 pub(crate) use reader::{CheckedPlanReader, PlanReaderError};
+pub use checker::{
+    check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckStop,
+    PlanCertificateOutcome, PlanCertificateRule,
+};

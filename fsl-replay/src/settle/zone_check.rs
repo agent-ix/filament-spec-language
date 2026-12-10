@@ -32,7 +32,7 @@ use crate::outcome::zone::{
 pub(crate) const ZONE_CERTIFIED: &str = "zone-certified";
 
 test_support_public!(
-    pub(crate),
+    pub,
     /// What FR-235 settles for one item over a timed subject: the request
     /// writer's disposition of an item it routed to no engine, or EN-6's
     /// outcome.
@@ -47,7 +47,7 @@ test_support_public!(
 );
 
 test_support_public!(
-    pub(crate),
+    pub,
     /// One EN-6 item's terminal record (FR-235 Outputs).
     #[derive(Debug)]
     #[non_exhaustive]
@@ -148,7 +148,7 @@ impl ZoneCheckRecord {
 }
 
 test_support_public!(
-    pub(crate),
+    pub,
     /// FR-235: settle `item` as one terminal record. The map is exhaustive with
 /// no `_` arm:
 ///
@@ -432,7 +432,7 @@ fn certified<O>(
 }
 
 test_support_public!(
-    pub(crate),
+    pub,
     /// FR-144 and FSpec FR-430: settle EN-6's timed refinement item as one
 /// terminal record. Its safety half settles by FR-144's rows over EN-6's
 /// causes:

@@ -647,7 +647,12 @@ use ParityReason
 use ParseCounts
 use PathSegment
 use PhaseProbe
+use PlanCertificateCheckConfig
+use PlanCertificateCheckFailure
+use PlanCertificateCheckStop
 use PlanCertificateEntry
+use PlanCertificateOutcome
+use PlanCertificateRule
 use PlanCertificateTransport
 use PlanId
 use PlanRootPremises
@@ -1113,6 +1118,8 @@ use ZoneCertificateRefusal
 use ZoneCertificateRequest
 use ZoneCertificateVerdict
 use ZoneCertificateWireError
+use ZoneCheckRecord
+use ZoneItem
 use ZoneError
 use ZoneObligation
 use acquire_checked_closure
@@ -1141,6 +1148,7 @@ use check_hybrid_certificate
 use check_match_witness
 use check_model_relation_closure
 use check_package_hyper_closure
+use check_plan_certificate
 use check_probability_certificate
 use check_probability_certificate_package
 use check_probability_certificate_source
@@ -1320,6 +1328,8 @@ use settle_smt_proof_with_evidence
 use settle_state_graph
 use settle_step_records
 use settle_step_simulation
+use settle_timed_refinement
+use settle_zone_check
 use settle_verified_shadow
 use smt_query_digest
 use state_key_wire

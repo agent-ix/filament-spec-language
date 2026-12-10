@@ -15,8 +15,8 @@ use std::time::Duration;
 use filament_exact::{Cancel, Integer, ValueType};
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
 use fsl_analyze::plan_search::{
-    search, Direction, PlanExplored, PlanLengths, PlanResult, PlanSearchError, PlanSearchRequest,
-    PlanStatus, ReportedPlan,
+    search, CheckedPackagePlanCertificateChecker, Direction, PlanExplored, PlanLengths, PlanResult,
+    PlanSearchError, PlanSearchRequest, PlanStatus, ReportedPlan,
 };
 use fsl_analyze::plan_source::{PlanSourceError, SourcePlan};
 use fsl_eval::simulation::model::{
@@ -499,6 +499,13 @@ pub(super) fn run(
             });
         }
     }
+    let mut checker = CheckedPackagePlanCertificateChecker::new(
+        package,
+        checked,
+        &system,
+        policies.clone(),
+        limits,
+    );
     let mut rules = SourcePlan::new(package, checked, &system, policies, limits)
         .map_err(|error| source_failure(error, initial, package, intake))?;
     let cancel = Cancel::new();
@@ -510,6 +517,7 @@ pub(super) fn run(
         search(
             &system,
             &mut rules,
+            &mut checker,
             PlanSearchRequest {
                 lengths,
                 limits: request.limits,
