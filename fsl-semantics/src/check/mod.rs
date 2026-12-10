@@ -163,9 +163,13 @@ pub use temporal_source::{SourcePreparedCheckRefusal, SourceUseIdentity};
 mod layer;
 pub(crate) mod lowering;
 mod state_assembly;
+mod source_declarations;
 pub use lowering::type_invariant_site;
 pub use lowering::{protocol_site, write_protocol_site, ProtocolSite, RelatedSide};
 pub use state_assembly::{StateModelAssembly, StateObjectTypesFailure};
+pub use source_declarations::{
+    source_declarations_from_graph, source_declarations_from_graph_with_composites,
+};
 mod diagnostic_join;
 mod diagnostic_points;
 mod extension;
@@ -3499,7 +3503,7 @@ impl SourceCheckedGraph {
 
     fn check_clock_declaration_table(&mut self) -> Result<(), Vec<SemanticCheckRefusal>> {
         use crate::model::clock_reference::normalization::{
-            ClockDeclarationResolutionError, ClockDeclarationTable, SourceDeclarations,
+            ClockDeclarationResolutionError, ClockDeclarationTable,
         };
 
         if self.timed_models.is_empty() {
@@ -3513,7 +3517,7 @@ impl SourceCheckedGraph {
                 )))),
             }]
         };
-        let declarations = SourceDeclarations::from_graph(self).map_err(internal)?;
+        let declarations = source_declarations_from_graph(self).map_err(internal)?;
         let mut entries = Vec::new();
         let mut run_places = Vec::new();
         let mut locations = BTreeMap::new();

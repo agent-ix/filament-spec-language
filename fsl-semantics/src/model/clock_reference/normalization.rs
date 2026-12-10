@@ -15,7 +15,6 @@ use ix_trace_rs::implements;
 use crate::value::identity::{ModelOwner, Owner, SourceOwner};
 use crate::model::clock_reference::identity::DeclarationScope;
 use crate::model::clock_reference::identity::PlaceTemplate;
-use crate::CheckedGraph as SourceCheckedGraph;
 
 mod admission;
 
@@ -217,79 +216,6 @@ pub struct SourceDeclarations {
 }
 
 impl SourceDeclarations {
-    /// Read only the SourceOwner and original declaration facts retained by
-    /// checking. No short-name search or caller-created numeric id is authority.
-    pub fn from_graph(graph: &SourceCheckedGraph) -> Result<Self, InternalFault> {
-        Self::from_graph_with_composites(graph, graph.scope().types().composites())
-    }
-
-    /// Include composite declarations retained in isolated checked scopes,
-    /// using their actual semantic declaration nodes for the same provenance join.
-    pub fn from_graph_with_composites<'a>(
-        graph: &SourceCheckedGraph,
-        composites: impl IntoIterator<
-            Item = &'a filament_semantic_value::declaration::CompositeDeclaration,
-        >,
-    ) -> Result<Self, InternalFault> {
-        let composites: Vec<_> = composites.into_iter().collect();
-        let mut facts = Vec::new();
-        for node in graph.semantic_graph().nodes() {
-            let Some(Owner::Source(owner)) = node.owner() else {
-                continue;
-            };
-            let Some(name) = node.declaration() else {
-                continue;
-            };
-            facts.push(SourceDeclarationFact {
-                owner: owner.clone(),
-                node: node.key(),
-                name: name.to_vec(),
-                original: graph.resolve_declaration(node.key()).cloned(),
-            });
-        }
-        for declaration in &composites {
-            let Some(key) = graph.semantic_graph().composite_node(&declaration.key()) else {
-                continue;
-            };
-            let Some(node) = graph.semantic_graph().node(key.clone()) else {
-                return Err(fault("checked-composite-has-a-declaration-node"));
-            };
-            let (Some(Owner::Source(owner)), Some(name)) =
-                (node.owner(), node.declaration())
-            else {
-                continue;
-            };
-            facts.push(SourceDeclarationFact {
-                owner: owner.clone(),
-                node: key.clone(),
-                name: name.to_vec(),
-                original: None,
-            });
-        }
-        let mut result = Self::from_facts(facts)?;
-        result =
-            result.with_model_declarations(graph.semantic_graph().nodes().filter_map(|node| {
-                let Some(Owner::Model(owner)) = node.owner() else {
-                    return None;
-                };
-                Some((
-                    node.key(),
-                    DeclarationKey {
-                        package: owner.identity().to_owned(),
-                        node: owner.node().to_owned(),
-                    },
-                ))
-            }));
-        for declaration in &composites {
-            if let Some(node) = graph.semantic_graph().composite_node(&declaration.key()) {
-                if result.node_scope(node).is_some() {
-                    result.retain_node_alias(node, declaration.key())?;
-                }
-            }
-        }
-        Ok(result)
-    }
-
     /// Retain original model declarations from their actual checked nodes.
     /// A retained SourceOwner remains authoritative for a source-owned node.
     pub fn with_model_declarations(
@@ -856,10 +782,11 @@ mod tests {
     use super::*;
     use crate::check::{test_support::ZeroRewardEvaluator, PackageDeclarations};
     use crate::model::intake::SelectedModels;
+    use crate::CheckedGraph;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use ix_trace_rs::trace;
 
-    fn source_graph() -> SourceCheckedGraph {
+    fn source_graph() -> CheckedGraph {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let text = "language \"ix:native\" edition \"1-draft\";
             profile t = \"filament.temporal.complete/v1\";
@@ -872,7 +799,7 @@ mod tests {
             fsl_foundation::SourceIdentity::new("test", "clock-table"),
             "clocks.native",
             text.as_bytes(),
-            fsl_cst::SyntaxLimits::default(),
+            fsl_cst::Limits::default(),
         )
         .expect("source clock fixture parses");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

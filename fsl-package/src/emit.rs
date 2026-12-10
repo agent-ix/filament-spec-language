@@ -5128,7 +5128,10 @@ fn emission_composites(
 fn source_declaration_key_rewrites(
     graph: &CheckedGraph,
 ) -> Result<SourceDeclarationKeys, EmitRefusal> {
-    SourceDeclarationKeys::from_graph_with_composites(graph, emission_composites(graph))
+    fsl_semantics::check::source_declarations_from_graph_with_composites(
+        graph,
+        emission_composites(graph),
+    )
         .map_err(|_| EmitRefusal::SourceMapInvariant)
 }
 
