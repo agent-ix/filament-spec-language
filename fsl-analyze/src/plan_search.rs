@@ -173,14 +173,6 @@ impl PlanStopCause {
     }
 }
 
-/// Map the shared clause outcome into this route's family-incomplete stop.
-#[implements("FR-090-AC-27")]
-pub(crate) fn family_incomplete_stop(
-    outcome: fsl_eval::simulation::model::ClauseOutcome,
-) -> Option<PlanStopCause> {
-    outcome.into_family_incomplete(PlanStopCause::from_family_incomplete)
-}
-
 /// Retain the producer's original semantic-incomplete outcome unchanged.
 #[implements("FR-090-AC-27")]
 pub(crate) fn retained_family_incomplete_stop(
