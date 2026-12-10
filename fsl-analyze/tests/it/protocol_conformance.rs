@@ -190,6 +190,44 @@ fn matching_implementations_conform_globally() {
     assert_eq!(item["record"]["obligations"], item["obligations"]);
 }
 
+/// FR-990-AC-1: the shared full-document reader admits the item an
+/// exploration settles, which carries no `recording` member.
+#[trace("TC-2800", "FR-990-AC-1")]
+#[test]
+fn exploration_conformance_document_reads_back() {
+    let ws = Workspace::new("gc-read-back");
+    let request = litmus_request(
+        &ws,
+        &order_protocol(true),
+        json!({"items": [{"claim": "Flow", "kind": "global-conformance"}]}),
+    );
+    let run = analyze(&request);
+    let item = run.item(0);
+    assert_eq!(item["closure"]["producer"], "engine", "{item}");
+    assert!(item.get("recording").is_none(), "{item}");
+    let read = fsl_replay::read_outcome_document(&run.stdout)
+        .unwrap_or_else(|error| panic!("the written document reads: {error}"));
+    assert_eq!(read.items()[0], item);
+
+    // A recording-only member, or a recording closure, still needs the
+    // recording contract.
+    let document: Value = serde_json::from_slice(&run.stdout).expect("the document is JSON");
+    let mut recording_closure = document.clone();
+    recording_closure["items"][0]["closure"]["producer"] = json!("recording");
+    let mut summaries = document.clone();
+    summaries["items"][0]["instance_recovery"] = json!([]);
+    let mut prefixes = document;
+    prefixes["items"][0]["prefixes"] = json!([]);
+    for changed in [recording_closure, summaries, prefixes] {
+        let bytes = serde_json::to_vec(&changed).expect("the changed document encodes");
+        assert!(
+            fsl_replay::read_outcome_document(&bytes).is_err(),
+            "{}",
+            changed["items"][0]
+        );
+    }
+}
+
 /// FR-125-AC-13 and FR-990: global conformance over a bounded subject with no
 /// admitted key is inconclusive with `no-instance`; an admitted-key source
 /// control still runs the engine to completion.
