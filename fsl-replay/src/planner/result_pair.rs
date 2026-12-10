@@ -2,6 +2,7 @@
 //! The QSL-owned `quire.planner-result/v1` envelope: the exact complete
 //! settlement request paired with its unchanged FSpec planner result.
 
+use fsl_foundation::wire_format::WireFormat;
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -165,10 +166,7 @@ impl PlannerResultPair {
     /// Compare complete request values by RFC 8785 canonical JSON bytes.
     #[implements("FR-530-AC-15")]
     #[implements("FSpec-FR-492-AC-20", "FSpec-FR-492-AC-22")]
-    pub fn same_request(
-        &self,
-        current_request: &Value,
-    ) -> Result<bool, PlannerResultPairError> {
+    pub fn same_request(&self, current_request: &Value) -> Result<bool, PlannerResultPairError> {
         Ok(encode_value(&self.request)? == encode_value(current_request)?)
     }
 
@@ -208,7 +206,8 @@ impl PlannerResultPair {
         if request.get("format").and_then(Value::as_str) != Some("filament.planner-settlement/v1") {
             return Err(PlannerResultPairError::Invalid("/request/format"));
         }
-        if result.get("format").and_then(Value::as_str) != Some("filament.planner-result/v1") {
+        if result.get("format").and_then(Value::as_str) != Some(WireFormat::PlannerResult.as_str())
+        {
             return Err(PlannerResultPairError::Invalid("/result/format"));
         }
         validate_result_shape(&request, &result)?;

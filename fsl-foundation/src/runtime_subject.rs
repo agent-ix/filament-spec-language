@@ -174,13 +174,13 @@ fn error(code: WorkflowKeyCode, pointer: &str) -> WorkflowKeyReadError {
 }
 
 #[derive(Clone, Copy)]
-enum Member {
+enum KeyMember {
     Authority,
     Kind,
     Identity,
 }
 
-impl Member {
+impl KeyMember {
     fn read(name: &str) -> Result<Self, WorkflowKeyReadError> {
         match name {
             "authority" => Ok(Self::Authority),
@@ -210,7 +210,7 @@ impl Member {
     }
 }
 
-fn required(value: Option<&Value>, member: Member) -> Result<&Value, WorkflowKeyReadError> {
+fn required(value: Option<&Value>, member: KeyMember) -> Result<&Value, WorkflowKeyReadError> {
     value.ok_or_else(|| error(WorkflowKeyCode::MissingMember, member.pointer()))
 }
 
@@ -231,12 +231,12 @@ fn read_fields(
     kind: Option<&Value>,
     identity: Option<&Value>,
 ) -> Result<WorkflowInstanceKey, WorkflowKeyReadError> {
-    let authority = required(authority, Member::Authority)?
+    let authority = required(authority, KeyMember::Authority)?
         .as_str()
         .ok_or_else(|| error(WorkflowKeyCode::WrongValueKind, "/authority"))?;
     let authority = admit_authority(String::from(authority))?;
-    let kind = WorkflowInstanceKind::read(required(kind, Member::Kind)?)?;
-    let identity = required(identity, Member::Identity)?
+    let kind = WorkflowInstanceKind::read(required(kind, KeyMember::Kind)?)?;
+    let identity = required(identity, KeyMember::Identity)?
         .as_array()
         .ok_or_else(|| error(WorkflowKeyCode::WrongValueKind, "/identity"))?;
     let mut bytes = Vec::with_capacity(identity.len());
@@ -291,12 +291,12 @@ impl WorkflowInstanceKey {
             .as_object()
             .ok_or_else(|| error(WorkflowKeyCode::ExpectedObject, ""))?;
         for name in object.keys() {
-            Member::read(name)?;
+            KeyMember::read(name)?;
         }
         read_fields(
-            object.get(Member::Authority.name()),
-            object.get(Member::Kind.name()),
-            object.get(Member::Identity.name()),
+            object.get(KeyMember::Authority.name()),
+            object.get(KeyMember::Kind.name()),
+            object.get(KeyMember::Identity.name()),
         )
     }
 
@@ -333,11 +333,11 @@ impl<'de> Deserialize<'de> for WorkflowInstanceKey {
                 let mut kind = None;
                 let mut identity = None;
                 while let Some(name) = map.next_key::<String>()? {
-                    let member = Member::read(&name).map_err(de::Error::custom)?;
+                    let member = KeyMember::read(&name).map_err(de::Error::custom)?;
                     let slot = match member {
-                        Member::Authority => &mut authority,
-                        Member::Kind => &mut kind,
-                        Member::Identity => &mut identity,
+                        KeyMember::Authority => &mut authority,
+                        KeyMember::Kind => &mut kind,
+                        KeyMember::Identity => &mut identity,
                     };
                     if slot.is_some() {
                         return Err(de::Error::custom(error(

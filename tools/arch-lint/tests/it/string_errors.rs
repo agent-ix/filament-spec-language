@@ -4,7 +4,7 @@
 use std::{fs, path::Path, process::Command};
 
 use arch_lint::layering::Policy;
-use arch_lint::string_errors::{scan, Member, Scan};
+use arch_lint::string_errors::{scan, Scan, WorkspacePackage};
 use ix_trace_rs::trace;
 
 fn policy(layer: &str) -> Policy {
@@ -25,7 +25,7 @@ fn write(root: &Path, path: &str, contents: &str) {
 fn scan_as(name: &str, layer: &str, library: &str) -> arch_lint::error::Result<Scan> {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "src/lib.rs", library);
-    let member = Member {
+    let member = WorkspacePackage {
         name: name.to_owned(),
         roots: vec![dir.path().join("src/lib.rs")],
     };
@@ -83,7 +83,7 @@ fn string_errors_in_nested_modules_are_reported_where_they_are() {
     write(dir.path(), "src/child.rs", BAD);
     write(dir.path(), "src/elsewhere/moved.rs", BAD);
     write(dir.path(), "src/inline/deeper.rs", BAD);
-    let member = Member {
+    let member = WorkspacePackage {
         name: "subject".to_owned(),
         roots: vec![dir.path().join("src/lib.rs")],
     };
@@ -152,7 +152,7 @@ fn packages_outside_production_are_not_read() {
              dev = []\nbuild = []\n"
         ))
         .unwrap();
-        let member = |name: &str, root: &str| Member {
+        let member = |name: &str, root: &str| WorkspacePackage {
             name: name.to_owned(),
             roots: vec![dir.path().join(root)],
         };
@@ -180,7 +180,7 @@ fn an_incomplete_scan_fails() {
         );
     }
     let dir = tempfile::tempdir().unwrap();
-    let unreadable = Member {
+    let unreadable = WorkspacePackage {
         name: "subject".to_owned(),
         roots: vec![dir.path().join("src/lib.rs")],
     };
