@@ -249,9 +249,14 @@ fn genuine_source_and_package_acquisition_failure_retains_original_rows_in_both_
                     "{route}"
                 );
                 assert_eq!(retained["category"], native["category"], "{route}");
+                // FR-621: a disposition record carries its FR-272 diagnostic.
                 assert_eq!(
                     retained["record"],
-                    json!({"settled_by":"disposition"}),
+                    json!({"settled_by":"disposition", "diagnostic": {
+                        "code": "stage_limit_exceeded",
+                        "cause": "input-bytes-exceeded",
+                        "detail": {"resource":"input bytes", "bound":"1", "actual":bytes.len().to_string(), "locus":""},
+                    }}),
                     "{route}"
                 );
                 assert_eq!(
@@ -299,6 +304,16 @@ fn genuine_source_and_package_acquisition_failure_retains_original_rows_in_both_
                 fsl_replay::read_outcome_document(&native_bytes).unwrap_or_else(|error| {
                     panic!("{route}: actual carrying failure is readable: {error:?}")
                 });
+                let mut changed_record = native.clone();
+                changed_record["items"][0]["record"]["diagnostic"]["code"] =
+                    json!("resource_exhausted");
+                assert!(
+                    fsl_replay::read_outcome_document(
+                        &serde_json::to_vec(&changed_record).unwrap()
+                    )
+                    .is_err(),
+                    "{route}: record and item carry one diagnostic"
+                );
                 assert_eq!(
                     serde_json::to_value(settlement.accounting().as_ref().unwrap()).unwrap(),
                     original_accounting,

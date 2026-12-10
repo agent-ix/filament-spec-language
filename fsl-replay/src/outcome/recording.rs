@@ -343,6 +343,18 @@ fn read_payload(
                 == Some("closed"),
         )?;
     }
+    // A disposition's record repeats the entry's diagnostic (FR-621); the two
+    // are one diagnostic.
+    if let (Some(own), Some(recorded)) = (
+        entry.get("diagnostic"),
+        entry
+            .get("record")
+            .and_then(|record| record.get("diagnostic")),
+    ) {
+        if own != recorded {
+            return Err(invalid(&child(&child(pointer, "record"), "diagnostic")));
+        }
+    }
     let partial = classify_payload(entry, pointer, prefix, carrying, failure_document)?;
     // An incremental aggregate is represented by its ordered prefix list.
     // It has no whole-record global/recovery summary until a complete
@@ -409,9 +421,13 @@ fn terminal<'a>(
             .get("record")
             .and_then(Value::as_object)
             .filter(|record| {
-                ["result", "cause", "diagnostic"]
-                    .iter()
-                    .any(|member| record.contains_key(*member))
+                // A record holding only the entry's repeated diagnostic is not
+                // the terminal: the entry's own members are.
+                let members = ["result", "cause", "diagnostic"];
+                record.contains_key("result")
+                    || record.contains_key("cause")
+                    || (record.contains_key("diagnostic")
+                        && !members.iter().any(|member| entry.contains_key(*member)))
             })
         {
             return (record, child(pointer, "record"));
@@ -768,7 +784,14 @@ fn acquisition_display(
     let Some(record) = carrying.get("record").and_then(Value::as_object) else {
         return Ok(false);
     };
-    if record.len() != 1 || record.get("settled_by").and_then(Value::as_str) != Some("disposition")
+    // FR-621: a disposition record carries its diagnostic.
+    if record
+        .iter()
+        .any(|(member, _)| !matches!(member.as_str(), "settled_by" | "diagnostic"))
+        || record.get("settled_by").and_then(Value::as_str) != Some("disposition")
+        || record
+            .get("diagnostic")
+            .is_some_and(|recorded| carrying.get("diagnostic") != Some(recorded))
     {
         return Ok(false);
     }
