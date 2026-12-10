@@ -777,7 +777,7 @@ mod tests {
             fsl_foundation::SourceIdentity::new("test", "clock-table"),
             "clocks.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("source clock fixture parses");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
