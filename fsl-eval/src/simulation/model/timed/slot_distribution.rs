@@ -1,5 +1,5 @@
 use super::*;
-fn slot_vectors(maxima: &[usize]) -> Vec<Vec<usize>> {
+pub(super) fn slot_vectors(maxima: &[usize]) -> Vec<Vec<usize>> {
     maxima.iter().fold(vec![Vec::new()], |vectors, max| {
         vectors
             .iter()
@@ -26,7 +26,7 @@ fn distributions(total: u64, parts: usize) -> Vec<Vec<u64>> {
 }
 
 #[implements("FR-204-AC-45", "FR-356-AC-11")]
-fn distributions_in_scope(
+pub(super) fn distributions_in_scope(
     total: u64,
     parts: usize,
     policy: Option<&dyn super::super::key_budget::KeyPolicy>,
