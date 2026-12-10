@@ -64,8 +64,10 @@ mod timed_claim;
 mod timed_window;
 
 #[cfg(feature = "test-support")]
+/// Differential test support for checked timed-claim formulas.
 pub use timed_claim::test_support as timed_claim_test_support;
 #[cfg(feature = "test-support")]
+/// Differential test support for checked timed-window formulas.
 pub use timed_window::test_support as timed_window_test_support;
 mod translate;
 

@@ -444,7 +444,6 @@ impl Drop for Enc {
     }
 }
 
-/// Move the children of `value` onto `pending`, leaving it shallow.
 /// Move an encoding tree's directly owned children to `pending` iteratively.
 pub fn take_children(value: &mut Enc, pending: &mut Vec<Enc>) {
     match value {
