@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::{AnalysisView, AnalyzeDocumentError, BarePackage, PackageRunError};
+use ix_trace_rs::implements;
 
-#[ix_trace_rs::implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 pub(super) fn recording_activation(
     view: &BarePackage<'_>,
     name: &str,
