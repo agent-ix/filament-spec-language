@@ -633,6 +633,42 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
     .expect("IR admits the composition against its component packages");
 }
 
+#[trace("FR-640-AC-17", "FR-264-AC-7")]
+#[test]
+fn an_admitted_dependency_is_not_emitted_again_for_a_later_closure_read() {
+    let world = World::new();
+    let package = world.checked("assume-guarantee", CASE_ONE_MEMBERS);
+    let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
+    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let mut admitted = crate::read::AdmittedPackages::default();
+
+    for dependency in [&world.producer, &world.consumer] {
+        let emission = emit_checked(&dependency.package).expect("the dependency emits");
+        crate::read_import_view(
+            &dependency.package,
+            &emission,
+            dependency.identity.clone(),
+            &models,
+            &mut admitted,
+            crate::V2ReadLimits::fixture(),
+            crate::EmitLimits::fixture(),
+        )
+        .expect("the dependency is admitted into the shared cache");
+    }
+
+    let emission = emit_checked(&package).expect("the composition emits");
+    crate::read_import_view(
+        &package,
+        &emission,
+        library(),
+        &models,
+        &mut admitted,
+        crate::V2ReadLimits::fixture(),
+        crate::EmitLimits::new(0),
+    )
+    .expect("cached dependencies need no second emission");
+}
+
 #[trace("FR-530-AC-11", "FSpec-TC-985", "FSpec-FR-322-AC-660")]
 #[test]
 fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
@@ -1087,12 +1123,7 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
     let Read::Verified {
         admitted: reordered,
         ..
-    } = crate::read::read_v2(
-        &bytes,
-        library(),
-        crate::V2ReadLimits::fixture(),
-        &evidence,
-    )
+    } = crate::read::read_v2(&bytes, library(), crate::V2ReadLimits::fixture(), &evidence)
     else {
         panic!("source-map entry order does not change composition admission");
     };
@@ -1226,14 +1257,9 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
                 changed["source_map"][position]["regions"][0]["start"].clone();
         }
         let bytes = serde_json::to_vec(&changed).expect("mutated artifact");
-        let result = crate::read::read_v2(
-            &bytes,
-            library(),
-            crate::V2ReadLimits::fixture(),
-            &evidence,
-        );
-        let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) = result
-        else {
+        let result =
+            crate::read::read_v2(&bytes, library(), crate::V2ReadLimits::fixture(), &evidence);
+        let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) = result else {
             panic!("the malformed coordinate refuses: {result:?}");
         };
         assert_eq!(refusal.code, expected_code, "empty={empty}");
