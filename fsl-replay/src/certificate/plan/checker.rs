@@ -864,11 +864,15 @@ mod tests {
             let cancel = Cancel::new();
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system);
+            let Err(PlanCertificateCheckStop::NativeFailure(failure)) =
+                check_with_rules(system, &mut rules, input, budget, &cancel, None)
+            else {
+                panic!("zero transport limit must be refused as invalid checker input");
+            };
             assert!(matches!(
-                check_with_rules(system, &mut rules, input, budget, &cancel, None),
-                Err(PlanCertificateCheckStop::NativeFailure(
-                    PlanCertificateCheckFailure::CheckerInput(message)
-                )) if message.contains("positive")
+                *failure,
+                PlanCertificateCheckFailure::CheckerInput(message)
+                    if message.contains("positive")
             ));
         });
     }
