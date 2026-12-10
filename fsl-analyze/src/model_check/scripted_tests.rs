@@ -9,8 +9,8 @@ use filament_exact::{Cancel, Meter, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
-use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem};
-use fsl_eval::simulation::{ExpansionLimit, TransitionSystem};
+use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding, ModelSimState, ModelSystem};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay::{
     CounterexampleKind, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,

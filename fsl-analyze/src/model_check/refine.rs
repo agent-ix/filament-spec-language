@@ -73,9 +73,6 @@ use fsl_replay::{
 };
 use ix_trace_rs::implements;
 
-#[cfg(test)]
-use super::refinement_kernel::{check_protocol_initial, check_protocol_step};
-
 use super::check::{not_simulated, widen, BOUND_POSITIONS};
 use super::fair_summary::{
     candidate_steps_relation, candidate_stutter_relation, compose_candidate_relations,
@@ -4129,16 +4126,20 @@ mod tests {
             .initial_states()
             .expect("the fixture native initial domain constructs")[0]
             .clone();
-        let StepVerdict::Passes { post: position, .. } = check_protocol_initial(
-            &world.refinement(),
-            &systems.concrete,
-            &systems.abstract_system,
-            protocol,
-            0,
-            state.state(),
-        )
-        .expect("initial states settle")
-        .verdict
+        let StepVerdict::Passes { post: position, .. } =
+            check_protocol_initial_with_transition_limit(
+                &world.refinement(),
+                &systems.concrete,
+                &systems.abstract_system,
+                protocol,
+                0,
+                state.state(),
+                u64::MAX,
+                0,
+                None,
+            )
+            .expect("initial states settle")
+            .verdict
         else {
             panic!("the root maps");
         };
@@ -4150,7 +4151,7 @@ mod tests {
             .into_iter()
             .next()
             .expect("bump is enabled");
-        let StepVerdict::Passes { taken, .. } = check_protocol_step(
+        let StepVerdict::Passes { taken, .. } = check_protocol_step_with_transition_limit(
             &world.refinement(),
             &systems.concrete,
             &systems.abstract_system,
@@ -4161,6 +4162,9 @@ mod tests {
                 transition: Some(&transition),
                 post: &post,
             },
+            u64::MAX,
+            0,
+            None,
         )
         .verdict
         else {
