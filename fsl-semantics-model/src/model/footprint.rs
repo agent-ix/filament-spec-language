@@ -27,7 +27,7 @@ mod read_node;
 
 pub use observation::admit_location_match_with_work;
 pub(crate) use observation::{
-    location_equal_with_work, observation_of_read_with_work, observations_of, observed_reads,
+    location_equal_with_work, observation_of_read_with_work, observed_reads,
     observed_reads_with_budget,
 };
 

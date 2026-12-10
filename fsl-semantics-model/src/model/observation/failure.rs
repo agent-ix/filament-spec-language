@@ -24,5 +24,8 @@ impl AdmissionFailure {
 
 /// Builds the observation-admission fault.
 pub(crate) fn observation_admission(invariant: &'static str) -> AdmissionFailure {
-    AdmissionFailure::Fault(crate::model::fault::internal("observation-admission", invariant))
+    AdmissionFailure::Fault(fsl_semantics_value::fault::internal(
+        "observation-admission",
+        invariant,
+    ))
 }
