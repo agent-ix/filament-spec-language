@@ -721,7 +721,7 @@ fn unescape(step: &str) -> String {
 
 /// Apply the RFC 6902 `add`, `remove` and `replace` operations of
 /// `patch` to `document`.
-pub(crate) fn apply_json_patch(document: &mut Value, patch: &Value) {
+pub(super) fn apply_json_patch(document: &mut Value, patch: &Value) {
     for operation in patch.as_array().expect("a patch") {
         let path = operation["path"].as_str().expect("a path");
         let (parent, last) = path.rsplit_once('/').expect("a nonroot path");
@@ -751,7 +751,7 @@ pub(crate) fn apply_json_patch(document: &mut Value, patch: &Value) {
 /// Keep the graph nodes `keep` admits, renumbering every index segment the
 /// envelope holds to its node's new graph index (FR-322 "Operand index
 /// segments"). A retained id that names a removed node is a fixture defect.
-fn retain_nodes(envelope: &mut Value, keep: impl Fn(&Value) -> bool) {
+pub(super) fn retain_nodes(envelope: &mut Value, keep: impl Fn(&Value) -> bool) {
     let nodes = envelope["semantic_graph"]["nodes"].as_array_mut().unwrap();
     let mut renumbered = Vec::with_capacity(nodes.len());
     let mut next = 0_u64;
@@ -881,7 +881,7 @@ fn sort_dependencies(envelope: &mut Value, position: usize) {
 /// FR-250's five temporal profiles are the only identities a temporal
 /// application's `temporal_profile` law may name. Changing the law in the
 /// checked package is refused as `unknown_profile` at that definition.
-fn unknown_temporal_profile_is_unknown_profile(base: &Value) {
+pub(super) fn unknown_temporal_profile_is_unknown_profile(base: &Value) {
     let clause = base["semantic_graph"]["nodes"]
         .as_array()
         .expect("nodes")
@@ -1890,7 +1890,7 @@ fn a_dependency_closure_of_any_length_is_held_on_a_small_stack() {
             .stack_size(128 * 1024)
             .spawn_scoped(scope, || {
                 let mut held = BTreeMap::new();
-                super::hold_closure(&chain, &mut held);
+                crate::read::hold_closure(&chain, &mut held);
                 held.len()
             })
             .expect("spawn a 128 KiB thread")

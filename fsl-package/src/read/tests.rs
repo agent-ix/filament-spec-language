@@ -2210,3 +2210,6 @@ fn changed_timed_inputs_rekey_and_read_back_the_mutated_model() {
 mod readback;
 pub(crate) use readback::fspec_directory;
 use readback::locus_pointer;
+pub(super) use readback::{
+    apply_json_patch, retain_nodes, unknown_temporal_profile_is_unknown_profile,
+};
