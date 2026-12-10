@@ -13925,6 +13925,7 @@ mod use_budget;
 fn provide_closure_emissions(
     root: &CheckedPackage,
     limits: EmitLimits,
+    already_admitted: Option<&AdmittedPackages>,
 ) -> Result<BTreeMap<LibraryName, Emission>, ImportViewRefusal> {
     let mut held = BTreeMap::new();
     let mut packages = vec![root];
@@ -13949,7 +13950,9 @@ fn provide_closure_emissions(
         .map(|(identity, _)| (identity.clone(), false))
         .collect();
     while let Some((identity, expanded)) = pending.pop() {
-        if emissions.contains_key(&identity) {
+        if emissions.contains_key(&identity)
+            || already_admitted.is_some_and(|admitted| admitted.package(&identity).is_some())
+        {
             continue;
         }
         let (package, linked) =
@@ -13961,7 +13964,10 @@ fn provide_closure_emissions(
         if !expanded {
             pending.push((identity, true));
             for (dependency, _) in package.direct_dependency_selections().rev() {
-                if !emissions.contains_key(dependency) {
+                if !emissions.contains_key(dependency)
+                    && !already_admitted
+                        .is_some_and(|admitted| admitted.package(dependency).is_some())
+                {
                     pending.push((dependency.clone(), false));
                 }
             }
@@ -13993,7 +13999,7 @@ pub fn read_import_view(
     limits: V2ReadLimits,
     emit: EmitLimits,
 ) -> Result<ImportView, ImportViewRefusal> {
-    let emissions = provide_closure_emissions(package, emit)?;
+    let emissions = provide_closure_emissions(package, emit, Some(admitted))?;
     crate::read::read_import_view_from_closure(
         package,
         emission,
@@ -14015,7 +14021,7 @@ pub fn supply_closure(
     emit: EmitLimits,
     evidence: &mut CheckedPackageEvidence,
 ) -> Result<(), ImportViewRefusal> {
-    let emissions = provide_closure_emissions(package, emit)?;
+    let emissions = provide_closure_emissions(package, emit, None)?;
     crate::read::supply_closure(package, domain_packages, limits, &emissions, evidence)
 }
 
@@ -14031,7 +14037,7 @@ pub fn read_evaluation_emission<'package>(
     emit: EmitLimits,
     witnesses: impl EvaluationWitnessSupplier + 'package,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
-    let emissions = provide_closure_emissions(package, emit)?;
+    let emissions = provide_closure_emissions(package, emit, None)?;
     crate::read::read_evaluation_emission(
         package,
         emission,
