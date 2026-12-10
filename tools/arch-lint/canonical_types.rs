@@ -38,7 +38,10 @@
 //!   in the same order (field names, positions of tuple fields, variant names,
 //!   trait method names). Documentation, attributes, visibility and member
 //!   types are ignored.
+//! - `checked-type` (FR-272-AC-10): a second FSL definition or export of a
+//!   `filament-checked` type, with no tag needed (the `checked` module).
 
+mod checked;
 mod wire;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -360,6 +363,10 @@ pub enum Rule {
     /// FR-272-AC-8: a strict struct whose member set is a canonical wire
     /// type's.
     WireMirror,
+    /// FR-272-AC-10: a second FSL definition or export of a checked type.
+    CheckedType,
+    /// A `checked-type` allowance that has expired or matches nothing.
+    CheckedAllowance,
 }
 
 impl fmt::Display for Rule {
@@ -373,6 +380,7 @@ impl fmt::Display for Rule {
             Self::WireTransition => "wire-transition",
             Self::WireState => "wire-state",
             Self::WireMirror => "wire-mirror",
+            Self::CheckedType | Self::CheckedAllowance => "checked-type",
         })
     }
 }
@@ -393,7 +401,19 @@ pub struct Finding {
 
 impl fmt::Display for Finding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.rule == Rule::CheckedAllowance {
+            return write!(
+                f,
+                "{}: {}: the allowance for `{}` has expired or matches nothing; remove it",
+                self.other.file, self.rule, self.ident
+            );
+        }
         match &self.canonical {
+            None if self.rule == Rule::CheckedType => write!(
+                f,
+                "{}: {}: `{}` is a retired checked-type name or a glob export of filament_checked",
+                self.other, self.rule, self.ident
+            ),
             Some(canonical) => write!(
                 f,
                 "{}: {}: `{}` defined at {canonical}, again at {}",
@@ -977,6 +997,8 @@ pub fn scan_with(
             });
         }
     }
+
+    checked::check(workspace_root, &packages, &files, &mut findings);
 
     if let Some(owners) = wire {
         wire_findings(&packages, &files, &canonical, owners, &mut findings)?;
