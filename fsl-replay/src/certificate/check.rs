@@ -96,7 +96,7 @@ fn bounded(
 /// A finished check: a rejection or a stop, or a refusal.
 pub(super) enum Halt {
     /// A rejection or a stop.
-    Check(TemporalCertificateCheck),
+    Check(Box<TemporalCertificateCheck>),
     /// The request, not the certificate, is at fault.
     Refusal(Box<ClosureRefusal>),
 }
@@ -120,20 +120,20 @@ pub(super) type Step<T> = Result<T, Halt>;
 pub(super) fn finish(run: Step<()>) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     match run {
         Ok(()) => Ok(TemporalCertificateCheck::Accepted),
-        Err(Halt::Check(result)) => Ok(result),
+        Err(Halt::Check(result)) => Ok(*result),
         Err(Halt::Refusal(refusal)) => Err(*refusal),
     }
 }
 
 /// The stop at `limit`, set to `value`.
 pub(super) fn stopped(limit: ModelCheckLimit, value: u64) -> Halt {
-    Halt::Check(TemporalCertificateCheck::Stopped(
+    Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
         IncompleteCause::LimitReached {
             limit,
             value,
             required: None,
         },
-    ))
+    )))
 }
 
 /// Preserve a semantic incomplete result as a product result, not a budget
@@ -142,16 +142,16 @@ pub(super) fn stopped(limit: ModelCheckLimit, value: u64) -> Halt {
 pub(super) fn family_incomplete(
     cause: fsl_foundation::semantic_incomplete::SemanticIncomplete,
 ) -> Halt {
-    Halt::Check(TemporalCertificateCheck::FamilyIncomplete(cause))
+    Halt::Check(Box::new(TemporalCertificateCheck::FamilyIncomplete(cause)))
 }
 
 /// Stop `Cancelled` when `cancel` is cancelled.
 pub(super) fn poll(cancel: &Cancel) -> Step<()> {
     if cancel.poll() {
         if let Some(source) = cancel.cause() {
-            return Err(Halt::Check(TemporalCertificateCheck::Stopped(
+            return Err(Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
                 IncompleteCause::Cancelled { source },
-            )));
+            ))));
         }
     }
     Ok(())
@@ -177,9 +177,9 @@ pub(super) fn expansion_halt(stop: &ExpansionStop, budgets: Budgets, checker: Ch
         None if stop.is_internal_failure() => {
             Halt::Refusal(Box::new(checker.fault("model-expansion-invariant")))
         }
-        None => Halt::Check(TemporalCertificateCheck::Stopped(
+        None => Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
             IncompleteCause::ResourceExhausted,
-        )),
+        ))),
     }
 }
 
