@@ -19,7 +19,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-#[path = "../../../fsl-analyze/tests/it/timed_world.rs"]
+#[path = "../../../fsl-analyze/tests/support/timed_world.rs"]
 mod timed_world;
 
 const CLAIM: &str = "probabilistic EmptyInitial using inf on M under every scheduler on origin { probability >= 0.5 [ eventually holds(true) ] }\n";

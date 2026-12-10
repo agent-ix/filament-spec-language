@@ -30,6 +30,7 @@ mod config_lasso_fairness;
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
 )]
+#[path = "../support/counter.rs"]
 mod counter;
 mod counterexample_instance;
 mod deadlock_item;
@@ -46,6 +47,7 @@ mod hyper_world;
 mod invariant_item;
 mod lasso_replay;
 mod lasso_support;
+#[path = "../support/letters.rs"]
 mod letters;
 mod litmus;
 mod liveness;
@@ -107,8 +109,10 @@ mod simulation_findings;
 mod step_simulation;
 mod strong_fairness;
 mod strong_hint;
+#[path = "../support/timed_world.rs"]
 mod timed_world;
 mod tso_fairness;
+#[path = "../support/units.rs"]
 mod units;
 mod universe_obligation;
 mod weak_memory_support;

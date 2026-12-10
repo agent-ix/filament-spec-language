@@ -12,12 +12,12 @@ use crate::analyze::exact::candidate::{ranks, sort, CandidateBudget};
 use crate::exact_probabilistic::{
     policy_action, ExactProbLimits, ProbEdge, ProbKey, ProbStateId, UnboundedError,
 };
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_exact::IntegerDecimalBudget;
 use fsl_eval::simulation::model::ModelKeyError;
 use fsl_replay::{
     GeneralLongRunDocument, LongRunPolicyChoice, LongRunPolicyRow, ProbabilityConditional,
 };
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 
 #[derive(Debug)]
 pub(super) enum Failure {
@@ -461,7 +461,7 @@ fn prepare(
     let filament_exact::ValueType::Reference(object) = value_type else {
         return Err(Failure::Unavailable);
     };
-    let identity = claim_subject::claim_identity(claim)
+    let identity = crate::engine_kernel::claim_identity::claim_identity(claim)
         .map_err(|_| ProbabilityDocumentError::IdentityMismatch)?;
     let bindings = reset_long_run::bindings(system, claim)?;
     let instances = system
@@ -1078,7 +1078,7 @@ pub(super) fn run_in_scope(
     let failing = parts.iter().enumerate().find_map(|(part, data)| {
         data.roots
             .iter()
-            .find(|(_, value)| !holds(bound, value))
+            .find(|(_, value)| !holds(&bound, value))
             .map(|(state, _)| (part, *state))
     });
     let checker = match check_subject(&simulation, cancel) {

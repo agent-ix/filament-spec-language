@@ -15,7 +15,7 @@ use filament_exact::{Charge, IeeeFlag};
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use fsl_eval::execution::{
     CallLimits, ExecuteLimits, ExecuteRequest, ExecuteSelection, ExecutionBackend, Interpreter,
-    PrepareLimits, PreparedEntries, SuppliedBackends,
+    PrepareLimits, PreparedCall, PreparedEntries, SuppliedBackends,
 };
 use fsl_forms::BinaryOperator;
 use std::sync::OnceLock;
@@ -804,18 +804,21 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
         .prepare(&package, &entries, &PrepareLimits::default(), &cancel)
         .expect("prepares");
     assert!(prepared.unsupported().is_empty());
+    let limits = CallLimits {
+        session: SessionLimits::default(),
+    };
+    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let mut supplied_run = run();
     let called = prepared
-        .call(
-            &name,
-            &[],
-            &objects,
-            &CallLimits {
-                session: SessionLimits::default(),
-            },
-            &mut Meter::new(UNLIMITED).with_cancel(cancel.clone()),
-            &mut run(),
-            &cancel,
-        )
+        .call(PreparedCall {
+            entry: &name,
+            arguments: &[],
+            environment: &objects,
+            limits: &limits,
+            meter: &mut meter,
+            run: &mut supplied_run,
+            cancel: &cancel,
+        })
         .expect("the prepared entry runs");
     assert_eq!(format!("{called:?}"), format!("{reference:?}"));
     assert_eq!(called.losses, reference.losses);

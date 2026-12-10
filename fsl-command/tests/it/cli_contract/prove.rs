@@ -4,7 +4,7 @@
 
 use filament_exact::Cancel;
 use fsl_analyze::provider::ProviderOptions;
-use fsl_command::command::{self, CommandLimits, CommandRunLimits};
+use fsl_command::command::{self, CommandLimits, RunLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -103,7 +103,7 @@ fn prove_source_route_writes_the_shared_request_and_terminal_document() {
     let (_case, path) = prepare_source_case();
     let result = command::prove_with_providers_and_limits_and_certification(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &CommandLimits::prove(),
         &crate::negotiation::Fr290,
         Vec::new(),
@@ -147,7 +147,7 @@ fn prove_outcome_reread_uses_the_caller_replay_input_bound() {
             .expect("Prove accepts its replay input bound");
         command::prove_with_limits(
             &path,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &limits,
             negotiate,
             &Cancel::new(),
@@ -172,7 +172,7 @@ fn caller_certification_does_not_hide_an_invalid_request_member() {
 
     let error = command::prove_with_providers_and_limits_and_certification(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &CommandLimits::prove(),
         &crate::negotiation::Fr290,
         Vec::new(),
@@ -216,7 +216,7 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
     let prove_path = case.json("prove-package.json", &prove_request(true));
     let result = command::prove_with_providers_and_limits_and_certification(
         &prove_path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &CommandLimits::prove(),
         &crate::negotiation::Fr290,
         Vec::new(),
@@ -237,7 +237,7 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
     let explicit_path = case.json("prove-package-require-certified.json", &explicit);
     let explicit = command::prove_with_providers_and_limits(
         &explicit_path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &CommandLimits::prove(),
         &crate::negotiation::Fr290,
         Vec::new(),

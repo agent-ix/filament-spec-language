@@ -11,7 +11,7 @@ use fsl_eval::simulation::{ExpansionStop, Permutation};
 use fsl_replay::{HyperOutcome, ModelCheckLimit};
 
 use super::super::{fault, reduce, widen, Run, Totals};
-use crate::model_check::ModelCheckRefusal;
+use crate::model_check::refusal::ModelCheckRefusal;
 
 type Position = (Vec<u8>, Option<(Vec<u8>, bool)>);
 

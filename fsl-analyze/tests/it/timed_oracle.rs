@@ -15,6 +15,7 @@ mod chain;
 mod clock_predicate;
 mod clock_readers;
 mod falsifier;
+#[path = "../support/timed_hand_models.rs"]
 pub(crate) mod models;
 mod probability;
 mod routes;

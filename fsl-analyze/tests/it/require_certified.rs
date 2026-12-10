@@ -203,7 +203,7 @@ fn assurance_profile_monitor(
             providers: Vec::new(),
             options: &options,
         },
-        fsl_command::command::CommandRunLimits::default(),
+        fsl_command::command::RunLimits::default(),
         &fsl_command::command::CommandLimits::monitor(
             fsl_command::command::MonitorPreparationLimits {
                 work: u64::MAX,

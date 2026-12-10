@@ -14,7 +14,7 @@ use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::{
     BackendCoverage, CallLimits, CoverageOperation, CoverageOperator, CoverageValueType,
     EntrySelection, ExecutionBackend, Interpreter, InterpreterPrepared, PrepareFailure,
-    PrepareLimits, PreparedEntries,
+    PrepareLimits, PreparedCall, PreparedEntries,
 };
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
@@ -192,19 +192,8 @@ impl PreparedEntries for WrongValuePrepared<'_> {
         self.0.unsupported()
     }
 
-    fn call(
-        &self,
-        entry: &QualifiedName,
-        arguments: &[Value],
-        environment: &ObjectEnvironment,
-        limits: &CallLimits,
-        meter: &mut filament_exact::Meter,
-        run: &mut SuppliedRun,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        let mut evaluation =
-            self.0
-                .call(entry, arguments, environment, limits, meter, run, cancel)?;
+    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+        let mut evaluation = self.0.call(request)?;
         if matches!(
             &evaluation.outcome,
             filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(_)))
@@ -257,19 +246,8 @@ impl PreparedEntries for AlternatingPrepared<'_> {
         self.inner.unsupported()
     }
 
-    fn call(
-        &self,
-        entry: &QualifiedName,
-        arguments: &[Value],
-        environment: &ObjectEnvironment,
-        limits: &CallLimits,
-        meter: &mut filament_exact::Meter,
-        run: &mut SuppliedRun,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        let mut result =
-            self.inner
-                .call(entry, arguments, environment, limits, meter, run, cancel)?;
+    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+        let mut result = self.inner.call(request)?;
         if matches!(
             &result.outcome,
             filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(_)))
@@ -399,18 +377,8 @@ impl PreparedEntries for LetUnsupportedPrepared<'_> {
         &self.unsupported
     }
 
-    fn call(
-        &self,
-        entry: &QualifiedName,
-        arguments: &[Value],
-        environment: &ObjectEnvironment,
-        limits: &CallLimits,
-        meter: &mut filament_exact::Meter,
-        run: &mut SuppliedRun,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        self.inner
-            .call(entry, arguments, environment, limits, meter, run, cancel)
+    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+        self.inner.call(request)
     }
 
     fn evaluate(
@@ -465,16 +433,16 @@ impl PreparedEntries for MutationPrepared<'_> {
         self.inner.unsupported()
     }
 
-    fn call(
-        &self,
-        entry: &QualifiedName,
-        arguments: &[Value],
-        environment: &ObjectEnvironment,
-        limits: &CallLimits,
-        meter: &mut filament_exact::Meter,
-        run: &mut SuppliedRun,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+        let PreparedCall {
+            entry,
+            arguments,
+            environment,
+            limits,
+            meter,
+            run,
+            cancel,
+        } = request;
         use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
         if matches!(self.mutation, Mutation::Fault)
             || matches!(self.mutation, Mutation::FaultOnNine)
@@ -496,21 +464,25 @@ impl PreparedEntries for MutationPrepared<'_> {
             adjusted_meter = Some(Meter::new(accounting).with_cancel(cancel.clone()));
         }
         let meter = adjusted_meter.as_mut().unwrap_or(meter);
-        let mut evaluation =
-            match self
-                .inner
-                .call(entry, arguments, environment, limits, meter, run, cancel)
-            {
-                Err(_) if matches!(self.mutation, Mutation::CallFailurePayload) => {
-                    return Err(CallFailure::Fault(
-                        filament_semantic_value::catalog::InternalFault::new(
-                            "parity-test",
-                            "different call failure payload",
-                        ),
-                    ));
-                }
-                result => result?,
-            };
+        let mut evaluation = match self.inner.call(PreparedCall {
+            entry,
+            arguments,
+            environment,
+            limits,
+            meter,
+            run,
+            cancel,
+        }) {
+            Err(_) if matches!(self.mutation, Mutation::CallFailurePayload) => {
+                return Err(CallFailure::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "parity-test",
+                        "different call failure payload",
+                    ),
+                ));
+            }
+            result => result?,
+        };
         match self.mutation {
             Mutation::Fault
             | Mutation::FaultOnNine
@@ -589,18 +561,8 @@ impl PreparedEntries for UnsupportedPrepared<'_> {
         &self.unsupported
     }
 
-    fn call(
-        &self,
-        entry: &QualifiedName,
-        arguments: &[Value],
-        environment: &ObjectEnvironment,
-        limits: &CallLimits,
-        meter: &mut filament_exact::Meter,
-        run: &mut SuppliedRun,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        self.inner
-            .call(entry, arguments, environment, limits, meter, run, cancel)
+    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+        self.inner.call(request)
     }
 
     fn evaluate(
@@ -687,28 +649,28 @@ impl PreparedEntries for UnmeteredCallPrepared<'_> {
         self.0.unsupported()
     }
 
-    fn call(
-        &self,
-        entry: &QualifiedName,
-        arguments: &[Value],
-        environment: &ObjectEnvironment,
-        limits: &CallLimits,
-        meter: &mut filament_exact::Meter,
-        run: &mut SuppliedRun,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        let mut accounting = *meter.limits();
-        accounting.work_units = u64::MAX;
-        let mut unmetered = Meter::new(accounting).with_cancel(cancel.clone());
-        self.0.call(
+    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+        let PreparedCall {
             entry,
             arguments,
             environment,
             limits,
-            &mut unmetered,
+            meter,
             run,
             cancel,
-        )
+        } = request;
+        let mut accounting = *meter.limits();
+        accounting.work_units = u64::MAX;
+        let mut unmetered = Meter::new(accounting).with_cancel(cancel.clone());
+        self.0.call(PreparedCall {
+            entry,
+            arguments,
+            environment,
+            limits,
+            meter: &mut unmetered,
+            run,
+            cancel,
+        })
     }
 
     fn evaluate(
@@ -1966,19 +1928,26 @@ impl PreparedEntries for CompletingPrepared<'_> {
         self.0.unsupported()
     }
 
-    fn call(
-        &self,
-        entry: &QualifiedName,
-        _arguments: &[Value],
-        environment: &ObjectEnvironment,
-        limits: &CallLimits,
-        meter: &mut filament_exact::Meter,
-        run: &mut SuppliedRun,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+        let PreparedCall {
+            entry,
+            environment,
+            limits,
+            meter,
+            run,
+            cancel,
+            ..
+        } = request;
         let arguments = [1_i64, 2].map(|value| Value::Integer(Integer::from(value)));
-        self.0
-            .call(entry, &arguments, environment, limits, meter, run, cancel)
+        self.0.call(PreparedCall {
+            entry,
+            arguments: &arguments,
+            environment,
+            limits,
+            meter,
+            run,
+            cancel,
+        })
     }
 
     fn evaluate(

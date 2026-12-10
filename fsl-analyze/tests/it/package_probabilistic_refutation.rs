@@ -2,7 +2,7 @@
 //! Exact refutations retain their negative witness, replay and charges from bytes.
 
 use filament_exact::{Meter, Value};
-use fsl_eval::simulation::model::ModelEvaluator;
+use fsl_eval::simulation::model::{ModelEvaluator, ProbabilityPredicateInput};
 use fsl_forms::cst;
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 use filament_checked::model::probabilistic::ProbForm;
@@ -673,15 +673,15 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
         )
         .expect("the source probability predicate evaluates");
     let actual = bare
-        .evaluate_probability_predicate(
-            &package_form.occurrence,
-            package_predicate,
-            bare.world().expect("the package world").types(),
-            &objects,
-            Some(over),
-            Vec::new(),
-            &mut package_meter,
-        )
+        .evaluate_probability_predicate(ProbabilityPredicateInput {
+            claim: &package_form.occurrence,
+            predicate: package_predicate,
+            types: bare.world().expect("the package world").types(),
+            objects: &objects,
+            over: Some(over),
+            further: Vec::new(),
+            meter: &mut package_meter,
+        })
         .expect("the package probability predicate evaluates");
     assert!(matches!(
         &expected.outcome,

@@ -926,6 +926,7 @@ impl ModelSystem<'_> {
 ///
 /// The values are visited in pre-order from an explicit heap stack, so a
 /// value of any nesting depth uses a fixed native stack.
+#[cfg(test)]
 fn collect_clock_references(
     value: &Value,
     references: &mut Vec<ClockPlaceReference>,

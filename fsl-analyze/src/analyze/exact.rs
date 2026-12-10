@@ -8,6 +8,8 @@
 //! settle `refuted` only when FR-202 replay independently reproduces the
 //! native path set or subsystem certificate; a solved value alone never does.
 
+mod timed_route;
+use timed_route::{fairness_free_route, region_product, timed_route, TimedRoute};
 mod accounting;
 mod bound_members;
 mod candidate;
@@ -30,7 +32,6 @@ mod measure_document;
 mod model_graph;
 #[cfg(feature = "test-support")]
 mod on_each;
-mod on_each_instancing;
 mod partial_document;
 mod proof_document;
 mod proof_mdp;
@@ -45,10 +46,16 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::BTreeSet;
 
+use crate::exact_probabilistic::{decide_reachability, decide_until};
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::temporal::CheckedInterval;
-use crate::exact_probabilistic::{decide_reachability, decide_until};
 use filament_exact::{Cancel, ObjectReference, Rational, WorkScope};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
@@ -74,12 +81,6 @@ use fsl_replay::{
     ProbabilityWitnessReplay, ProbabilityWitnessStep, ReproducedProbabilityWitness,
 };
 use fsl_route::Mode;
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
-use filament_checked::model::probabilistic::ReachTarget;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -87,9 +88,9 @@ use num_bigint::BigInt;
 #[cfg(feature = "test-support")]
 pub use bound_members::proof_members;
 #[cfg(not(feature = "test-support"))]
-pub(crate) use claim_subject::{claim_binding, claim_identity};
+pub(crate) use claim_subject::claim_binding;
 #[cfg(feature = "test-support")]
-pub use claim_subject::{claim_binding, claim_identity, monitor_context};
+pub use claim_subject::{claim_binding, monitor_context};
 #[cfg(feature = "test-support")]
 pub use cyclic_admission::{
     admit_cyclic_eventual_subject, admit_cyclic_eventual_subject_with_identity,
@@ -106,7 +107,6 @@ pub use measure_document::{
 };
 #[cfg(feature = "test-support")]
 pub use on_each::{on_each_outcome, OnEach};
-pub(crate) use on_each_instancing::{on_each_has_instance, OnEachInstances};
 #[cfg(feature = "test-support")]
 pub use partial_document::partial_lower_proof_document;
 #[cfg(feature = "test-support")]
@@ -129,9 +129,9 @@ use crate::exact_probabilistic::{
     decide_always_with_budget, decide_bounded_event, decide_expected_reward,
     decide_expected_reward_with_budget, decide_reachability_with_budget, decide_until_with_budget,
     manifest as en5, ExtRational, FhError, FhResult, ProbBuild, ProbProduct, ProductRefusal,
-    ProductRequest, ProductStop, TimedRoute, UnboundedError, UnboundedObjective,
+    ProductRequest, ProductStop, UnboundedError, UnboundedObjective,
 };
-use crate::model_check::parameter_instances;
+use crate::engine_kernel::instance_tuples::parameter_instances;
 
 /// The certificate EN-5 produced and the core's checker accepted for a
 /// `proved` item (FR-281-AC-1: the record carries the certificate).
@@ -660,7 +660,9 @@ fn require_witness<T>(witness: Option<T>) -> Result<T, Box<EngineReport>> {
     witness.ok_or_else(|| Box::new(witness_absent()))
 }
 
-fn is_unbounded_eventually_formula(formula: &filament_checked::model::probabilistic::CheckedTemporalFormula) -> bool {
+fn is_unbounded_eventually_formula(
+    formula: &filament_checked::model::probabilistic::CheckedTemporalFormula,
+) -> bool {
     let formula = formula.formula();
     let Some(FormulaNode::Unary {
         operator: UnaryTemporal::Eventually,
@@ -676,11 +678,8 @@ fn is_unbounded_eventually_formula(formula: &filament_checked::model::probabilis
     )
 }
 
-fn is_origin_bounded_always_formula(
-    claim: fsl_replay::ClaimRef<'_>,
-) -> bool {
-    if claim.activation().is_each() || !claim.fairness().is_empty()
-    {
+fn is_origin_bounded_always_formula(claim: fsl_replay::ClaimRef<'_>) -> bool {
+    if claim.activation().is_each() || !claim.fairness().is_empty() {
         return false;
     }
     let filament_checked::model::probabilistic::ProbForm::Probability {
@@ -1032,7 +1031,9 @@ fn broken() -> EngineReport {
     EngineReport::Refused(Refusal::Failed(BROKEN))
 }
 
-fn is_nested_timed_profile(formula: &filament_checked::model::probabilistic::CheckedTemporalFormula) -> bool {
+fn is_nested_timed_profile(
+    formula: &filament_checked::model::probabilistic::CheckedTemporalFormula,
+) -> bool {
     let nodes = formula.formula().nodes();
     let Some(FormulaNode::Unary {
         operator: UnaryTemporal::Eventually,
@@ -1365,7 +1366,7 @@ fn run_timed(
                     timed_horizon,
                     ..
                 },
-        } if timed_horizon.is_some() || is_nested_timed_profile(formula) => bound,
+        } if timed_horizon.is_some() || is_nested_timed_profile(&formula) => bound,
         ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } if window => {
             bound
         }
@@ -1401,11 +1402,11 @@ fn run_timed(
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
         None => return broken(),
     };
-    let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject())
-    {
-        Ok(timed) => timed,
-        Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
-    };
+    let timed =
+        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()) {
+            Ok(timed) => timed,
+            Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
+        };
     let region = match region_of(decided, &system, &timed, claim, &limits, cancel, accounting) {
         Ok(region) => region,
         Err(stop) => return settled(stop_issue(stop), subject),
@@ -1414,19 +1415,20 @@ fn run_timed(
     // product is decided here, and under a workload only with every delay
     // given. A fairness set and mixed delays are never digital (FR-204
     // "Route").
-    let timed_steps_each = claim.activation().is_each() && matches!(
-        &claim.form(),
-        ProbForm::Probability {
-            event: Event::Compare {
-                measure: filament_checked::model::probabilistic::BoundedMeasure::Steps {
-                    timed_within: Some(_),
+    let timed_steps_each = claim.activation().is_each()
+        && matches!(
+            &claim.form(),
+            ProbForm::Probability {
+                event: Event::Compare {
+                    measure: filament_checked::model::probabilistic::BoundedMeasure::Steps {
+                        timed_within: Some(_),
+                        ..
+                    },
                     ..
                 },
                 ..
-            },
-            ..
-        }
-    );
+            }
+        );
     // QSL-3683 F2: a workload over free delays only is decided (the scheduler
     // picks the delay, FR-204-AC-54); mixed given and free delays stay pending.
     let free_under_workload = matches!(claim.scheduler(), ProbScheduler::Workload(_))
@@ -1532,14 +1534,14 @@ fn run_timed(
         crate::exact_probabilistic::decide_terminal_values(
             &product,
             &terminal,
-            bound,
+            &bound,
             accounting::bounded_solver(accounting, &limits),
             cancel,
         )
     } else {
         decide_bounded_event(
             &product,
-            bound,
+            &bound,
             accounting::bounded_solver(accounting, &limits),
             cancel,
         )
@@ -1598,8 +1600,8 @@ fn run_timed(
                 .lower
                 .get(start.index())
                 .is_some_and(|end| end.rational() >= *threshold),
-            (_, Bound::AtLeast(threshold)) => value >= threshold,
-            (None, Bound::AtMost(threshold)) => value <= threshold,
+            (_, Bound::AtLeast(threshold)) => *value >= *threshold,
+            (None, Bound::AtMost(threshold)) => *value <= *threshold,
         })
     };
     let adverse_start = match bound {
@@ -1635,7 +1637,7 @@ fn run_timed(
         .into_iter()
         .map(ExtRational::Finite)
         .collect::<Vec<_>>();
-    let identity = match claim_subject::claim_identity(claim) {
+    let identity = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(identity) => identity,
         Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
@@ -1678,7 +1680,7 @@ fn run_timed(
                 identity: &identity,
                 product: &product,
                 start,
-                bound,
+                bound: &bound,
                 targets,
                 binding: binding.as_ref().map(|binding| &binding.reference),
                 values: &values,
@@ -1705,7 +1707,7 @@ fn run_timed(
             &product,
             &policy,
             start,
-            bound,
+            &bound,
             binding.as_ref().map(|binding| &binding.reference),
             &limits,
             cancel,
@@ -1814,7 +1816,7 @@ fn run_timed(
                     &identity,
                     &bytes,
                     side.map_or(fsl_replay::CertificateRole::Claim, |side| {
-                        interval_role(side, bound)
+                        interval_role(side, &bound)
                     }),
                     limits,
                     cancel,
@@ -1878,7 +1880,7 @@ fn run_timed(
                         Some(side),
                         accounting::document(accounting, interval_limits),
                     );
-                    if interval_role(side, bound) == fsl_replay::CertificateRole::Claim {
+                    if interval_role(side, &bound) == fsl_replay::CertificateRole::Claim {
                         extremum = extremum_of(optimization);
                     }
                     documents.push(checked.map(|check| (certificate, check)));
@@ -1889,7 +1891,7 @@ fn run_timed(
                 };
                 finish_interval(
                     IntervalSettlement {
-                        bound,
+                        bound: &bound,
                         limits: &limits,
                         claim,
                         lower,
@@ -2575,11 +2577,11 @@ fn run_timed_mean(
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
         None => return broken(),
     };
-    let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject())
-    {
-        Ok(timed) => timed,
-        Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
-    };
+    let timed =
+        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()) {
+            Ok(timed) => timed,
+            Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
+        };
     let region = match region_of(decided, &system, &timed, claim, &limits, cancel, accounting) {
         Ok(region) => region,
         Err(stop) => return settled(stop_issue(stop), subject),
@@ -2718,8 +2720,8 @@ fn run_timed_mean(
         bound,
     ) {
         (Some(ExtRational::PlusInfinity), Bound::AtLeast(_)) => true,
-        (Some(ExtRational::Finite(value)), Bound::AtLeast(threshold)) => value >= threshold,
-        (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => value <= threshold,
+        (Some(ExtRational::Finite(value)), Bound::AtLeast(threshold)) => *value >= *threshold,
+        (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => *value <= *threshold,
         _ => false,
     };
     let holds = starts.iter().all(|start| holds_for(start));
@@ -2740,7 +2742,7 @@ fn run_timed_mean(
             return max_states_limit(&limits, subject);
         }
         let checked = (|| {
-            let identity = claim_subject::claim_identity(claim)?;
+            let identity = crate::engine_kernel::claim_identity::claim_identity(claim)?;
             let mut certificate = certificate_of(
                 &product,
                 None,
@@ -2854,7 +2856,7 @@ fn run_timed_mean(
     // refutes the bound, or the value route decides. A bound the grid holds
     // on a closed route is never searched.
     let unreachable_minimum = infinite && matches!(bound, Bound::AtLeast(_));
-    let identity = claim_subject::claim_identity(claim);
+    let identity = crate::engine_kernel::claim_identity::claim_identity(claim);
     let binding = claim_binding(&system, claim);
     if !workload && !fair && !unreachable_minimum && (region || !holds) {
         // Without an identity or a binding there is no chain document to
@@ -3065,7 +3067,7 @@ fn region_not_built(
     let Ok(timed) = TimedSystem::for_subject(&system, &request.claim.subject()) else {
         return Ok(None);
     };
-    let issue = match crate::exact_probabilistic::timed_route(
+    let issue = match timed_route(
         &system,
         &timed,
         request.claim,
@@ -3085,7 +3087,7 @@ fn region_not_built(
                 ProbForm::Probability {
                     event: Event::Formula { formula, timed_horizon: None, .. },
                     ..
-                } if is_unbounded_eventually_formula(formula)
+                } if is_unbounded_eventually_formula(&formula)
             )) && !crate::exact_probabilistic::every_delay_given(&system, request.claim)
                 && !crate::exact_probabilistic::every_delay_free(&system, request.claim) =>
         {
@@ -3105,7 +3107,7 @@ fn region_not_built(
             // FR-198: a claim whose only reason to be unbuilt is its fairness set
             // takes its fairness-free twin's route once the premise scan passes.
             fair_gate::admit(&system, &timed, request, cancel, subject)?;
-            match crate::exact_probabilistic::fairness_free_route(
+            match fairness_free_route(
                 &system,
                 &timed,
                 request.claim,
@@ -3140,7 +3142,7 @@ fn region_of(
 ) -> Result<bool, ProductStop> {
     match decided {
         Some(region) => Ok(region),
-        None => crate::exact_probabilistic::region_product(system, timed, claim, limits, cancel),
+        None => region_product(system, timed, claim, limits, cancel),
     }
 }
 
@@ -3195,7 +3197,7 @@ fn run_accounted(
 #[implements("FR-203-AC-20", "FR-203-AC-34", "FR-203-AC-37")]
 fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
     let system = ModelSystem::new_with_cancel(request.subject.simulation.clone(), cancel).ok()?;
-    let parameters = on_each_instancing::claim_parameters(&system, request.claim.claim());
+    let parameters = crate::engine_kernel::on_each_instancing::claim_parameters(&system, request.claim.claim());
     let failure = parameter_instances(&[&system], &parameters).err()?;
     Some(match instance_stop(failure) {
         InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
@@ -3362,7 +3364,7 @@ fn run(
                 ..
             },
             ..
-        } if timed_horizon.is_some() || is_nested_timed_profile(formula)
+        } if timed_horizon.is_some() || is_nested_timed_profile(&formula)
     ) {
         return run_timed(request, cancel, region, tamper, tamper_witness, accounting);
     }
@@ -3710,7 +3712,7 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
     let mut reward_subject_undefined = None;
     let mut reward_subject_stopped = None;
     let reward_system = if expected_reward {
-        if let Err(error) = claim_subject::claim_identity(claim) {
+        if let Err(error) = crate::engine_kernel::claim_identity::claim_identity(claim) {
             return stop(graph_failure_at_claim(error, &limits, subject, Some(claim)));
         }
         let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
@@ -4012,10 +4014,7 @@ fn prepare(
     }
     if let Some(formula) = bounded_formula {
         let profile = temporal_profile_of(claim)?;
-        if !fsl_eval::automaton::QualifiedBoundedMonitor::supports(
-            formula.formula(),
-            profile,
-        ) {
+        if !fsl_eval::automaton::QualifiedBoundedMonitor::supports(formula.formula(), profile) {
             return stop(not_yet(NOT_YET));
         }
     }
@@ -4749,7 +4748,7 @@ impl<'a> ClaimSystem<'a> {
         let cancel = cx.cancel;
         let simulation = &cx.simulation;
         let subject = cx.subject();
-        let item = match claim_subject::claim_identity(claim) {
+        let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
             Ok(item) => item,
             Err(error) => {
                 return stop(graph_failure_at_claim(error, &limits, subject, Some(claim)))
@@ -7136,7 +7135,7 @@ fn replay_produced_witness<
     let produced = produced.into();
     use crate::exact_probabilistic::ProductAction;
     let measure = fsl_semantics::check::claim_bounded_measure(claim.claim());
-    let item = match claim_subject::claim_identity(claim) {
+    let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),
     };
@@ -7884,7 +7883,7 @@ fn replay_timed_paths(
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     use crate::exact_probabilistic::ProductAction;
-    let item = match claim_subject::claim_identity(claim) {
+    let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),
     };

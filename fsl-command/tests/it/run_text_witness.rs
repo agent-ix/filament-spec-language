@@ -116,7 +116,7 @@ fn fsl_command_run_text_includes_paid_short_witness_values() {
     let rendered = render_outcome(
         document,
         RenderForm::Text,
-        &fsl_command::render_sources(result.sources()),
+        &crate::render_sources(result.sources()),
         RenderLimits::default(),
         &Cancel::new(),
     )
@@ -142,7 +142,7 @@ fn fsl_command_run_text_includes_paid_short_witness_values() {
     let json = render_outcome(
         document,
         RenderForm::Json,
-        &fsl_command::render_sources(result.sources()),
+        &crate::render_sources(result.sources()),
         RenderLimits::default(),
         &Cancel::new(),
     )

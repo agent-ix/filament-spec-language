@@ -23,7 +23,7 @@ use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::unique_json::Deep;
+use fsl_foundation::unique_json::Deep;
 
 /// FSpec FR-336's common top-level replay request members, in the order a
 /// missing member is reported. `invocation` and `observation` are conditional
@@ -103,7 +103,7 @@ pub fn read<E: From<RequestDefect>>(
         .ok_or_else(|| RequestDefect::new("/package", "missing member"))?;
     let package = fsl_replay::ReplayPackage::read(raw_package.get().as_bytes(), input_bytes)
         .map_err(|error| RequestDefect::new("/package", error.to_string()))?;
-    let value = crate::unique_json::read(request)
+    let value = fsl_foundation::unique_json::read(request)
         .map_err(|error| RequestDefect::new("", error.to_string()))?;
     decode(&value, provide, package, documents)
 }
@@ -1264,7 +1264,7 @@ mod tests {
                 bytes
                     .extend_from_slice(br#"{"kind":"exact_integer","decimal":"9007199254740993"}"#);
                 bytes.extend_from_slice(&b"]}".repeat(depth));
-                let value = crate::unique_json::read(&bytes)
+                let value = fsl_foundation::unique_json::read(&bytes)
                     .expect("the byte-bounded witness reads past 128 levels");
                 let graph = fsl_replay::WireGraph::new([]).expect("an unused, empty key lookup");
                 let witness = super::witness(&value, "/source/assignments/0/value", &graph)

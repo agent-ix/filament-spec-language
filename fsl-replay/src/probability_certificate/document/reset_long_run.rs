@@ -2,8 +2,10 @@
 //! FR-920's reset-position wire owner and FR-921's independent ratio checker.
 
 use super::*;
+mod ordered_node;
 use crate::{ProductAction, Schedule};
 use ix_trace_rs::implements;
+use ordered_node::insert_ordered_node;
 use serde_json::value::RawValue;
 
 /// Candidate reset-position evidence. Construction grants no acceptance.
@@ -2280,20 +2282,7 @@ fn source_graph(
             // and must not be assigned the payoff of a reached lock.
             return Err(general_route());
         }
-        let mut ordered = node
-            .actions
-            .into_iter()
-            .map(|action| {
-                action
-                    .choice
-                    .to_bytes()
-                    .map(|bytes| (bytes, action))
-                    .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        ordered.sort_by(|left, right| left.0.cmp(&right.0));
-        node.actions = ordered.into_iter().map(|(_, action)| action).collect();
-        cx.add_node(&mut graph.nodes, root_key, node)?;
+        insert_ordered_node(&mut graph, root_key, node, cx)?;
     }
     Ok(graph)
 }

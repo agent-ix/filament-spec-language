@@ -11,8 +11,10 @@ mod analyze_cli_support;
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
 )]
+#[path = "../support/counter.rs"]
 mod counter;
 mod exact_vs_statistical;
+#[path = "../support/letters.rs"]
 mod letters;
 mod litmus;
 mod long_run_support;
@@ -26,5 +28,6 @@ mod statistical_manifest;
 mod statistical_model;
 mod statistical_witness_support;
 mod statistical_witness_wire;
+#[path = "../support/timed_world.rs"]
 mod timed_world;
 mod ue6_statistical;

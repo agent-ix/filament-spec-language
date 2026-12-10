@@ -185,7 +185,7 @@ fn analyze(
 /// rejected, as in `native_run`: no disposition is simulated.
 #[implements("FR-350-AC-44")]
 fn prove(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execution, Failure> {
-    use fsl_command::command::{prove_with_limits, CommandLimits, CommandRunLimits};
+    use fsl_command::command::{prove_with_limits, CommandLimits, RunLimits};
     let (directory, request_path) = match super::native_run::request(
         inputs,
         fsl_foundation::wire_format::WireFormat::ProveRequest,
@@ -233,7 +233,7 @@ fn prove(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execution, Failure>
     let cancel = filament_exact::Cancel::new();
     let result = prove_with_limits(
         &directory.path().join(&request_path),
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &limits,
         &negotiation,
         &cancel,
@@ -273,7 +273,7 @@ fn prove(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execution, Failure>
         members.insert("exit_code".to_owned(), json!(exit_code));
     }
     Ok(Execution {
-        actual: fsl_command::unique_json::Deep::new(actual),
+        actual: fsl_foundation::unique_json::Deep::new(actual),
         bytes: Some(encoded),
         partition: Partition::Result,
     })

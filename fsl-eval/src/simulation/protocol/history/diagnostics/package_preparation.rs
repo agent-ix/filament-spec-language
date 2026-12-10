@@ -52,26 +52,26 @@ pub(super) fn prepare_package<'package>(
     session: SessionLimits,
 ) -> Result<PreparedPackage<'package>, SetupStop> {
     if !producers.shares_owner_with(owner) {
-        return Err(SetupStop::Native(point_fault(
+        return Err(SetupStop::native(point_fault(
             "package-preparation-shares-the-original-request-owner",
         )));
     }
     let package = model.precheck_package_owner(current).map_err(|original| {
-        SetupStop::Native(native::Stop::Frame(
+        SetupStop::native(native::Stop::Frame(
             fsl_foundation::diagnostic::DiagnosticFrameError::Fault(original),
         ))
     })?;
     let (world, _) = model
         .precheck_package_context(current)
         .map_err(|original| {
-            SetupStop::Native(native::Stop::Frame(
+            SetupStop::native(native::Stop::Frame(
                 fsl_foundation::diagnostic::DiagnosticFrameError::Fault(original),
             ))
         })?;
     let declarations = model
         .precheck_package_state_clauses(current)
         .map_err(|original| {
-            SetupStop::Native(native::Stop::Frame(
+            SetupStop::native(native::Stop::Frame(
                 fsl_foundation::diagnostic::DiagnosticFrameError::Fault(original),
             ))
         })?;
@@ -168,11 +168,11 @@ pub(super) fn prepare_package<'package>(
     match original {
         Err(ValueConstructionStop::Projection(original)) => return Err(projection_stop(original)),
         Err(ValueConstructionStop::Expansion(original)) => {
-            return Err(SetupStop::Native(native::Stop::Expansion(original)));
+            return Err(SetupStop::native(native::Stop::Expansion(original)));
         }
         Ok(None) => {}
         Ok(Some(_)) => {
-            return Err(SetupStop::Native(point_fault(
+            return Err(SetupStop::native(point_fault(
                 "the-original-preparation-callback-does-not-construct-a-value",
             )));
         }
@@ -181,7 +181,7 @@ pub(super) fn prepare_package<'package>(
         return Err(original);
     }
     product.ok_or_else(|| {
-        SetupStop::Native(point_fault(
+        SetupStop::native(point_fault(
             "the-original-package-preparation-callback-publishes-its-product",
         ))
     })
@@ -270,7 +270,7 @@ fn visit_slots(
         }
         visit_stage_expressions(runtime, owner, &mut |expression| match expression {
             crate::simulation::protocol::program::Expression::Package { slot, .. } => visit(slot),
-            crate::simulation::protocol::program::Expression::Source(_) => Err(SetupStop::Native(
+            crate::simulation::protocol::program::Expression::Source(_) => Err(SetupStop::native(
                 point_fault("the-package-program-retains-package-expression-authority"),
             )),
         })
@@ -365,7 +365,7 @@ fn selected_key(
             return Ok(false);
         };
         if crate::value::native_frame_keys_equal(candidate, key, owner)
-            .map_err(|original| SetupStop::Native(native::Stop::Frame(original)))?
+            .map_err(|original| SetupStop::native(native::Stop::Frame(original)))?
         {
             return Ok(true);
         }
@@ -508,11 +508,11 @@ fn native_identity_result<T>(
 
 #[implements("FR-226-AC-13")]
 fn projection_stop(original: ProjectionStop) -> SetupStop {
-    SetupStop::Native(native::Stop::Projection(original))
+    SetupStop::native(native::Stop::Projection(original))
 }
 #[implements("FR-226-AC-13")]
 fn observation(original: ObservationPreparationError) -> SetupStop {
-    SetupStop::Native(native::Stop::Observation(original))
+    SetupStop::native(native::Stop::Observation(original))
 }
 
 /// Keep borrowed original producer products through the real H cache lifetime.
@@ -538,7 +538,7 @@ fn collect_equality_inputs<'package>(
         },
         &mut |left, right| {
             crate::value::native_frame_keys_equal(left, right, owner)
-                .map_err(|original| SetupStop::Native(native::Stop::Frame(original)))
+                .map_err(|original| SetupStop::native(native::Stop::Frame(original)))
         },
         &mut |original| {
             super::super::driver::work(owner, 1).map_err(projection_stop)?;
@@ -562,7 +562,7 @@ fn collect_equality_inputs<'package>(
     if covered {
         Ok(())
     } else {
-        Err(SetupStop::Native(point_fault(
+        Err(SetupStop::native(point_fault(
             "the-original-paid-reader-product-retains-its-actual-equality-inputs",
         )))
     }

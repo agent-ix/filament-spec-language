@@ -116,7 +116,7 @@ pub fn capture_lanes_supported(lanes: &[CapturedLane]) -> bool {
 #[implements("FR-338-AC-27")]
 pub fn capture_value_json(value: &Value, max_bytes: u64) -> Result<Json, KeyRefusal> {
     match value {
-        Value::Composite(composite) if step_identity_key(&composite.declaration()) => {
+        Value::Composite(composite) if step_identity_key(composite.declaration()) => {
             let [FieldValue::Present(Value::Bytes(bytes))] = composite.slots() else {
                 return Err(KeyRefusal::Encoding);
             };
@@ -147,7 +147,7 @@ pub fn capture_value_json(value: &Value, max_bytes: u64) -> Result<Json, KeyRefu
 pub fn is_step_capture(mut value: &Value) -> bool {
     loop {
         match value {
-            Value::Composite(composite) => return step_identity_key(&composite.declaration()),
+            Value::Composite(composite) => return step_identity_key(composite.declaration()),
             Value::Option(option) => {
                 if let Some(payload) = option.payload() {
                     value = payload;

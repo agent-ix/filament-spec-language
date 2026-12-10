@@ -18,7 +18,7 @@ use fsl_analyze::protocol_analysis::{
     SubjectRefusal,
 };
 use fsl_command::checked_handoff::{self, CheckedHandoffRequest, CompiledHandoff, Corpus};
-use fsl_command::emit_checked_v2::Request;
+use fsl_command::package_inputs::Request;
 use fsl_eval::model_subject::{ModelInstance, RoleBinding};
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal};

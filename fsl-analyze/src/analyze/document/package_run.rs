@@ -4732,7 +4732,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 match simulation {
                     Some(simulation) => {
                         let binding = (*self.binding).clone();
-                        crate::contract_check::package_simulation_item(
+                        crate::analyze::package_simulation_item(
                             item.request_index,
                             item.claim.clone(),
                             selection,
@@ -4745,7 +4745,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             item.options.max_cases,
                         )
                     }
-                    None => crate::contract_check::package_step_relation_item(
+                    None => crate::analyze::package_step_relation_item(
                         item.request_index,
                         item.claim.clone(),
                         selection,
@@ -4840,7 +4840,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                         },
                     )
                 } else {
-                    crate::value_check::value_item_in(
+                    crate::analyze::value_item_in(
                         item.request_index,
                         family,
                         Ok(crate::value_check::ValueRequest {

@@ -43,7 +43,7 @@ impl From<fsl_semantics::model::model_query::ModelQueryHalt> for Halt {
 pub(super) enum Halt {
     Stop(Stop),
     Located {
-        stop: Stop,
+        stop: Box<Stop>,
         location: Option<ExpressionLocation>,
     },
     Family(FamilyResult),

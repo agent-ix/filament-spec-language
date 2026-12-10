@@ -320,7 +320,6 @@ impl Access for Funded<'_, '_, '_> {
             bits,
             self.construct,
             &|cause| super::super::walk::record_scalar_stop(system, None, cause),
-            &super::super::walk::Walk::origin_failure,
         )?
         .ok_or_else(|| super::super::walk::stop(super::super::BROKEN))?;
         Ok(Some(domain))

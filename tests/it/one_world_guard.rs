@@ -97,7 +97,6 @@ const WORLDS: &[(&str, &str)] = &[
 /// writes its snapshots through it.
 const FIXTURE_USERS: &[&str] = &[
     "fsl-analyze/tests/it/closure_certificate.rs",
-    "fsl-analyze/tests/it/counter.rs",
     "fsl-analyze/tests/it/fill.rs",
     "fsl-analyze/tests/it/flag_world.rs",
     "fsl-analyze/tests/it/graph_world.rs",
@@ -112,8 +111,9 @@ const FIXTURE_USERS: &[&str] = &[
     "fsl-analyze/tests/it/protocol_roles.rs",
     "fsl-analyze/tests/it/reduction_world.rs",
     "fsl-analyze/tests/it/schedulability_routing.rs",
-    "fsl-analyze/tests/it/timed_world.rs",
-    "fsl-analyze/tests/it/units.rs",
+    "fsl-analyze/tests/support/counter.rs",
+    "fsl-analyze/tests/support/timed_world.rs",
+    "fsl-analyze/tests/support/units.rs",
 ];
 
 /// What only the shared fixture may spell among [`FIXTURE_USERS`].

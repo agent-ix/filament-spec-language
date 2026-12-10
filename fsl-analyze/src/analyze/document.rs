@@ -34,10 +34,13 @@ use fsl_replay::{
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
-use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
+use fsl_semantics::model::observation::{DocumentProvision};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+
+pub use crate::engine_kernel::document_selection::DocumentSelection;
+pub use crate::protocol_analysis::recording_request::{ActivatedRoleMember, ActivatedRolePopulation};
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
@@ -66,60 +69,6 @@ fn present_json_value<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<Value>, D::Error> {
     Value::deserialize(decoder).map(Some)
-}
-
-/// A `{authority, identity}` reference to a provisioned document.
-#[derive(Clone, Debug, Deserialize, Serialize, Eq, Ord, PartialEq, PartialOrd)]
-#[serde(deny_unknown_fields)]
-pub struct DocumentSelection {
-    /// The document's declared authority.
-    pub authority: String,
-    /// The document's declared identity.
-    pub identity: String,
-}
-
-/// One activated protocol role population supplied with a recording request.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct ActivatedRolePopulation {
-    /// The checked protocol role whose activated members are listed.
-    pub role: String,
-    /// The protocol activation instance, when the protocol is `on each`.
-    #[serde(default, deserialize_with = "present_json_value")]
-    pub instance: Option<Value>,
-    /// The activated role members.
-    pub members: Vec<ActivatedRoleMember>,
-}
-
-/// One authority-scoped identity in an activated role population.
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
-#[serde(deny_unknown_fields)]
-pub struct ActivatedRoleMember {
-    /// The member reference authority.
-    pub authority: String,
-    /// The member reference identity.
-    pub identity: String,
-}
-
-impl DocumentSelection {
-    /// The document reference this selection names.
-    pub fn reference(&self) -> DocumentRef {
-        DocumentRef {
-            authority: self.authority.clone(),
-            identity: self.identity.clone(),
-        }
-    }
-
-    fn of(reference: &DocumentRef) -> Self {
-        Self {
-            authority: reference.authority.clone(),
-            identity: reference.identity.clone(),
-        }
-    }
-
-    fn wire(&self) -> Value {
-        json!({"authority": self.authority, "identity": self.identity})
-    }
 }
 
 /// FSpec FR-520's model subject `{initial_states, universes, proof_bounds}`:

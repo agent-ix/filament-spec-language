@@ -15,6 +15,7 @@ mod bounded_successors;
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
 )]
+#[path = "../support/counter.rs"]
 mod counter;
 mod cyclic_key_admission;
 mod cyclic_mdp_certificate;
@@ -36,6 +37,7 @@ mod false_claim_witnesses;
 mod fill;
 mod fixture_ids;
 mod lasso_support;
+#[path = "../support/letters.rs"]
 mod letters;
 mod litmus;
 mod liveness_support;
@@ -71,8 +73,10 @@ mod state_probabilistic_replay;
 )]
 #[path = "../support/statistical_witness_wire_fixtures.rs"]
 mod statistical_witness_wire;
+#[path = "../support/timed_world.rs"]
 mod timed_world;
 mod ue6_exact;
 mod undefined_draw_refutation;
+#[path = "../support/units.rs"]
 mod units;
 mod weighted_long_run_certificate;

@@ -252,9 +252,10 @@ pub fn closed_executions(
                     Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
                         // The shortest prefix with such a state is the first refuting
                         // evidence (ADR-018 UE-4), not the first the depth-first walk meets.
-                        let (prefix, contract) =
-                            shortest_undefined_impl(system, depth, limit, skips, cancel, &execution)?
-                                .unwrap_or((execution, contract));
+                        let (prefix, contract) = shortest_undefined_impl(
+                            system, depth, limit, skips, cancel, &execution,
+                        )?
+                        .unwrap_or((execution, contract));
                         return Err(ClosedStop::Undefined {
                             prefix: Box::new(prefix),
                             contract: Box::new(contract),
@@ -484,7 +485,7 @@ pub fn shortest_undefined(
 #[derive(Debug)]
 pub enum ClosedVerdict {
     /// An original native allocation failed during the tuple reading.
-    NativeConstruction(crate::simulation::model::ClauseOutcome),
+    NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
     /// `μ_U` is false at a joint step every universal component takes: the
     /// tuple is outside the quantifier prefix and `match`.
     UniversalUnmatched,
@@ -518,7 +519,7 @@ pub enum ClosedVerdict {
         limit: filament_exact::LimitKind,
     },
     /// A semantic family result was incomplete independently of the meter.
-    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// The same original incomplete family cause retained by its request owner.
     FamilyIncompleteShared(std::sync::Arc<crate::semantic_incomplete::SemanticIncomplete>),
     /// An invariant of the evaluation broke.
@@ -639,7 +640,7 @@ pub fn match_closed_step(
         Ok(MatchReading::Refused {
             outcome: outcome @ crate::simulation::model::ClauseOutcome::Allocation { .. },
             ..
-        }) => Err(ClosedVerdict::NativeConstruction(outcome)),
+        }) => Err(ClosedVerdict::NativeConstruction(Box::new(outcome))),
         Ok(MatchReading::Fault(fault)) => Err(ClosedVerdict::Fault(fault)),
         Ok(reading) => Ok(reading),
         Err(_) => Err(ClosedVerdict::MatchUndetermined {

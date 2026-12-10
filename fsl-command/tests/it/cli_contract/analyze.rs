@@ -10,7 +10,7 @@
 use filament_exact::Cancel;
 use fsl_analyze::analyze::Engine;
 use fsl_analyze::provider::{EngineSet, ProviderOptions};
-use fsl_command::command::CommandRunLimits;
+use fsl_command::command::RunLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -84,7 +84,7 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
     );
     let ordinary = command::analyze_with_providers_and_limits(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &CommandLimits::analyze(),
         &crate::negotiation::Fr290,
         Vec::new(),
@@ -95,7 +95,7 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
     let mut visits = 0;
     let actual = command::with_analyze_execution(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &CommandLimits::analyze(),
         &crate::negotiation::Fr290,
         Vec::new(),
@@ -137,7 +137,7 @@ fn admitted_analyze_meaning_binds_content_and_preserves_logical_identity_across_
     let meaning = |path: &std::path::Path| {
         command::with_analyze_execution(
             path,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &CommandLimits::analyze(),
             &crate::negotiation::Fr290,
             Vec::new(),
@@ -199,7 +199,7 @@ fn admitted_analyze_keeps_caller_faults_outside_results_and_refuses_duplicate_id
     );
     let fault = command::with_analyze_execution(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &CommandLimits::analyze(),
         &crate::negotiation::Fr290,
         Vec::new(),
@@ -213,7 +213,7 @@ fn admitted_analyze_keeps_caller_faults_outside_results_and_refuses_duplicate_id
     let mut visits = 0;
     let refused = command::with_analyze_execution(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &CommandLimits::analyze(),
         &crate::negotiation::Fr290,
         vec![fsl_analyze::analyze::Engine::model_check().expect("real linked engine")],
@@ -285,7 +285,7 @@ fn a_cancelled_run_settles_every_item_incomplete() {
     cancel.cancel(filament_exact::CancelCause::Requested);
     let outcome = analyze_under(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &ProviderOptions::default(),
         &cancel,
     );
@@ -363,9 +363,9 @@ fn request_byte_ceiling_is_reached_and_raised() {
         &request(json!([{"claim": "WithinCapacity"}])),
     );
     let size = std::fs::metadata(&path).unwrap().len() as usize;
-    let limits = |request_bytes| CommandRunLimits {
+    let limits = |request_bytes| RunLimits {
         request_bytes,
-        ..CommandRunLimits::default()
+        ..RunLimits::default()
     };
     let over = analyze_under(
         &path,
@@ -396,7 +396,7 @@ fn provider_limits_without_a_provider_change_nothing() {
     let mut options = ProviderOptions::default();
     options.provider_limits.max_frame_bytes = 1;
     options.provider_limits.deadline_ms = 1;
-    let limited = analyze_under(&path, CommandRunLimits::default(), &options, &Cancel::new());
+    let limited = analyze_under(&path, RunLimits::default(), &options, &Cancel::new());
     let plain = analyze(&path);
     assert_eq!(limited.exit, plain.exit);
     assert_eq!(limited.bytes, plain.bytes);
@@ -598,7 +598,7 @@ mod persisted_analyze {
             let calls = Arc::new(AtomicUsize::new(0));
             let fresh = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 if counted {
@@ -641,7 +641,7 @@ mod persisted_analyze {
             assert_eq!(calls.load(Ordering::SeqCst), usize::from(counted));
             let hit = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 if counted {
@@ -721,7 +721,7 @@ mod persisted_analyze {
             };
             let (original_meaning, original_requests, bytes) = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &SelectProvider(BACKEND),
                 providers(fsl_route::ProviderOrigin::Linked, "first", 1000),
@@ -776,7 +776,7 @@ mod persisted_analyze {
                 };
                 command::with_analyze_execution(
                     &changed_path,
-                    CommandRunLimits::default(),
+                    RunLimits::default(),
                     &CommandLimits::analyze(),
                     &SelectProvider(if variant == 0 {
                         "other-native-values"
@@ -874,7 +874,7 @@ mod persisted_analyze {
             let calls = Arc::new(AtomicUsize::new(0));
             let bytes = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
@@ -890,7 +890,7 @@ mod persisted_analyze {
             .expect("admit");
             command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
@@ -1013,7 +1013,7 @@ mod persisted_analyze {
             let changed_path = case.json("changed.json", &changed);
             command::with_analyze_execution(
                 &changed_path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
@@ -1041,7 +1041,7 @@ mod persisted_analyze {
             let calls = Arc::new(AtomicUsize::new(0));
             let bytes = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
@@ -1058,7 +1058,7 @@ mod persisted_analyze {
             let cancel = Cancel::new();
             let cancelled = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
@@ -1100,7 +1100,7 @@ mod persisted_analyze {
         );
         command::with_analyze_execution(
             &path,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &CommandLimits::analyze(),
             &crate::negotiation::Fr290,
             vec![],
@@ -1132,7 +1132,7 @@ mod persisted_analyze {
             std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
             let mixed = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
@@ -1157,7 +1157,7 @@ mod persisted_analyze {
             std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
             let empty = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
@@ -1189,7 +1189,7 @@ mod persisted_analyze {
             let calls = Arc::new(AtomicUsize::new(0));
             let before = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
@@ -1205,7 +1205,7 @@ mod persisted_analyze {
             assert_eq!(calls.load(Ordering::SeqCst), 0);
             let after = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
@@ -1243,7 +1243,7 @@ mod persisted_analyze {
             let calls = Arc::new(AtomicUsize::new(0));
             let bytes = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
@@ -1269,7 +1269,7 @@ mod persisted_analyze {
             );
             command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
@@ -1331,7 +1331,7 @@ mod persisted_analyze {
             let calls = Arc::new(AtomicUsize::new(0));
             let result = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine_with_origin(
@@ -1383,7 +1383,7 @@ mod persisted_analyze {
             let calls = Arc::new(AtomicUsize::new(0));
             let bytes = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
@@ -1429,7 +1429,7 @@ mod persisted_analyze {
             case.json("start.json", &changed);
             command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
@@ -1470,7 +1470,7 @@ mod persisted_analyze {
         let calls = Arc::new(AtomicUsize::new(0));
         let (fresh, bytes) = command::with_analyze_execution(
             path,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &CommandLimits::analyze(),
             &crate::negotiation::Fr290,
             vec![engine(&calls)],
@@ -1490,7 +1490,7 @@ mod persisted_analyze {
         let copied_path = case.json("copied-request.json", &copied);
         let hit = command::with_analyze_execution(
             &copied_path,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &CommandLimits::analyze(),
             &crate::negotiation::Fr290,
             vec![engine(&calls)],
@@ -1544,7 +1544,7 @@ mod persisted_analyze {
             let calls = Arc::new(AtomicUsize::new(0));
             let stopped = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
@@ -1602,7 +1602,7 @@ mod persisted_analyze {
         );
         command::with_analyze_execution(
             &path,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &CommandLimits::analyze(),
             &crate::negotiation::Fr290,
             vec![],
@@ -1644,7 +1644,7 @@ mod persisted_analyze {
         );
         command::with_analyze_execution(
             &mixed,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &CommandLimits::analyze(),
             &crate::negotiation::Fr290,
             vec![],
@@ -1780,7 +1780,7 @@ fn the_empty_engine_set_settles_an_infinite_trace_item_unsupported() {
     );
     let outcome = analyze_under(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &empty_set(),
         &Cancel::new(),
     );

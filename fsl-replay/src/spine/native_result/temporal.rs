@@ -2626,7 +2626,7 @@ mod shared_family_projection_tests {
     fn owned_temporal_disposition_moves_the_shared_source_and_preserves_denial() {
         let owned = source(&Arc::new(AtomicUsize::new(0)), true);
         let owned = crate::spine::temporal_disposition_json(
-            Ok(TemporalOutcome::FamilyIncomplete(owned)),
+            Ok(TemporalOutcome::FamilyIncomplete(Box::new(owned))),
             None,
             &mut owner(1_000_000),
         )

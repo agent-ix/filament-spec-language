@@ -46,13 +46,7 @@ impl PreparedEntries for FaultInjectingPrepared {
 
     fn call(
         &self,
-        _entry: &QualifiedName,
-        _arguments: &[Value],
-        _environment: &ObjectEnvironment,
-        _limits: &CallLimits,
-        _meter: &mut filament_exact::Meter,
-        _run: &mut filament_semantic_value::supplied_stop::SuppliedRun,
-        _cancel: &Cancel,
+        _request: fsl_eval::execution::PreparedCall<'_>,
     ) -> Result<Evaluation, CallFailure> {
         Err(fault())
     }

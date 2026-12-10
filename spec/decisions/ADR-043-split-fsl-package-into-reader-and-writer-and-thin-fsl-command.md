@@ -136,8 +136,9 @@ By owner, the production lines are:
 
 `lib.rs:50` names `fsl_inspect::CATALOG_PAIRS` (FR-286) and `:58`
 `render_sources`; the ADR-011 command row ratifies this `fsl-inspect` edge
-(QSL-4180). `filament-mltl` is a normal dependency with no `filament_mltl`
-path in `fsl-command/src`.
+(QSL-4180). `filament-mltl` is a dev dependency used by the temporal-owner
+integration tests; production lowering lives in `fsl-analyze`, and there is no
+`filament_mltl` path in `fsl-command/src`.
 
 ## Decision
 
@@ -409,7 +410,7 @@ unless named.
 | Checker reads without the writer | `layering.toml` row for `fsl-replay-certificate-check` lists `fsl-package-read` and `fsl-package-base` and not `fsl-package-write` or `fsl-package`; `arch-lint layering` refuses the edge. FR-1051 classes the writer and the facade producer, so `arch-lint trusted-base` refuses a checker reference to them |
 | Facade adds nothing | `fsl-package/src/lib.rs` holds only `pub use` lines; `package-root-surface.txt` lists every public path and does not change during the split |
 | One emit entry point | the public-surface ratchet (QSL-4430) counts public `emit*` functions in `fsl-package-write`; the count only falls, to 3 |
-| fsl-command stays the edge | its `layering.toml` row drops `olean-export`, `filament-mltl` and the TL crates as the moves land; the size ratchet (QSL-4399) holds `command.rs` and the crate total at their new values |
+| fsl-command stays the edge | its `layering.toml` row drops `olean-export`, `filament-mltl` and the TL crates from normal dependencies as the moves land; the size ratchet (QSL-4399) holds `command.rs` and the crate total at their new values |
 | One strict JSON reader | an arch-lint rule refuses `serde_json::from_slice` on request files outside `fsl_foundation::unique_json` |
 
 ## Consequences

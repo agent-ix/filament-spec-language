@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual by-move Source setup and serial native OVER/frontier integration.
 
-use filament_checked::model::protocol::{CheckedProtocol};
+use filament_checked::model::protocol::CheckedProtocol;
 use ix_trace_rs::implements;
 
 use std::cell::RefCell;
@@ -17,7 +17,6 @@ use fsl_foundation::budget::{
 };
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
-
 
 use super::super::admission::ProjectionStop;
 use super::super::driver::{self, Completion};
@@ -93,7 +92,7 @@ impl<'r, 'a> FactoryInputs<'r, 'a> {
 // refusal. This private operational tuple does not replace the shared stream,
 // cause or verdict types. No original validated prefix is dropped after a stop.
 pub(super) type Production<Where> =
-    Result<(Completion, Option<Where>), (SetupStop, Option<Completion>, Option<Where>)>;
+    Result<(Completion, Option<Where>), (Box<SetupStop>, Option<Box<Completion>>, Option<Where>)>;
 
 impl<'owner> LoadBufferingDiagnostics<'owner> {
     /// Both actual native routes use the same pre-admitted final indexed
@@ -109,8 +108,8 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             Ok(at) => at,
             Err(original) => {
                 return Err((
-                    SetupStop::Native(native::Stop::Frame(original)),
-                    Some(completion),
+                    Box::new(SetupStop::native(native::Stop::Frame(original))),
+                    Some(Box::new(completion)),
                     None,
                 ));
             }
@@ -119,16 +118,16 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             Ok(node) => node,
             Err(original) => {
                 return Err((
-                    SetupStop::Native(native::Stop::Frame(original)),
-                    Some(completion),
+                    Box::new(SetupStop::native(native::Stop::Frame(original))),
+                    Some(Box::new(completion)),
                     at,
                 ));
             }
         };
         if let Err(original) = self.finish_report_point_slot(output_slot, node) {
             return Err((
-                SetupStop::Native(native::Stop::Frame(original)),
-                Some(completion),
+                Box::new(SetupStop::native(native::Stop::Frame(original))),
+                Some(Box::new(completion)),
                 at,
             ));
         }
@@ -143,6 +142,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         reason = "Move the exact original completion and point back on refusal without allocation after a stop"
     )]
     #[implements("FR-226-AC-13")]
+    #[cfg(test)]
     pub(super) fn run_system<Where, M: MemoryModel>(
         &self,
         system: ProtocolSystem<'_, M>,
@@ -343,7 +343,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         )
         .map_err(before)?;
         let mut wire = prepare_wire_points(&points, self.owner, project)
-            .map_err(|original| (original, None, None))?;
+            .map_err(|original| (Box::new(original), None, None))?;
         let mut data = PreparedDataRoots::new(self.owner, producers).map_err(before)?;
         data.source_inputs(&points, system.program, producers)
             .map_err(before)?;
@@ -560,7 +560,7 @@ pub(super) fn run_stored_over(
         let over = match built {
             Ok(over) => over,
             Err(original) => {
-                remember(&first, driver::Stop::Native(original));
+                remember(&first, driver::Stop::native(original));
                 return Err(unwind());
             }
         };
@@ -589,23 +589,25 @@ pub(super) fn run_stored_over(
     let mut stop = first.into_inner().or_else(|| {
         result
             .err()
-            .map(|original| driver::Stop::Native(native::Stop::Expansion(original)))
+            .map(|original| driver::Stop::native(native::Stop::Expansion(original)))
     });
     if let Some(cause) = native.model.take_diagnostic_stop() {
         // This exact original model cause precedes its later unwind marker.
         // Preserve BOTH genuine native point fields by move if that marker
         // already owns them; wire Where uses the same final selected column.
-        let (location, locus) = if let Some(driver::Stop::Native(native::Stop::Evaluation(
-            DiagnosticEvaluation::Stopped {
-                location, locus, ..
+        let (location, locus) = match stop.take() {
+            Some(driver::Stop::Native(original)) => match *original {
+                native::Stop::Evaluation(evaluation) => match *evaluation {
+                    DiagnosticEvaluation::Stopped {
+                        location, locus, ..
+                    } => (location, locus),
+                    _ => (None, None),
+                },
+                _ => (None, None),
             },
-        ))) = stop.take()
-        {
-            (location, locus)
-        } else {
-            (None, None)
+            _ => (None, None),
         };
-        stop = Some(driver::Stop::Native(native::Stop::Evaluation(
+        stop = Some(driver::Stop::native(native::Stop::evaluation(
             DiagnosticEvaluation::Stopped {
                 cause,
                 location,
@@ -719,8 +721,8 @@ fn source_invariant(invariant: &'static str) -> native::Stop {
 #[implements("FR-226-AC-13")]
 pub(super) fn before<Where>(
     original: native::Stop,
-) -> (SetupStop, Option<Completion>, Option<Where>) {
-    (SetupStop::Native(original), None, None)
+) -> (Box<SetupStop>, Option<Box<Completion>>, Option<Where>) {
+    (Box::new(SetupStop::native(original)), None, None)
 }
 #[implements("FR-226-AC-13")]
 pub(super) fn complete() -> Completion {
@@ -733,7 +735,7 @@ pub(super) fn complete() -> Completion {
 pub(super) fn context_unavailable() -> Completion {
     Completion {
         warnings: Vec::new(),
-        stop: Some(driver::Stop::Native(native::Stop::Evaluation(
+        stop: Some(driver::Stop::native(native::Stop::evaluation(
             DiagnosticEvaluation::Stopped {
                 cause: DiagnosticStop::ContextUnavailable(
                     DiagnosticContextUnavailable::RequiredProducerContextUnavailable,

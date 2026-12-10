@@ -23,6 +23,7 @@ mod certificate_rejection_support;
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
 )]
+#[path = "../support/counter.rs"]
 mod counter;
 mod dense_route;
 mod dense_route_support;
@@ -35,6 +36,7 @@ mod external_oracle_rows;
 mod external_oracle_timed;
 mod fixture_ids;
 mod free_delays;
+#[path = "../support/letters.rs"]
 mod letters;
 mod litmus;
 mod long_run_support;
@@ -65,8 +67,10 @@ mod timed_refinement;
 mod timed_refinement_certificate;
 mod timed_refinement_liveness;
 mod timed_state_graph;
+#[path = "../support/timed_world.rs"]
 mod timed_world;
 mod undefined_guard_refutes;
+#[path = "../support/units.rs"]
 mod units;
 #[allow(
     dead_code,

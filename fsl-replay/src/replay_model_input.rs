@@ -56,7 +56,7 @@ pub struct PackageWindowEvaluation {
 impl From<fsl_eval::temporal::WindowEvaluation> for PackageWindowEvaluation {
     fn from(inner: fsl_eval::temporal::WindowEvaluation) -> Self {
         Self {
-            inner: fsl_eval::temporal::WindowEvaluationView::Owned(inner),
+            inner: fsl_eval::temporal::WindowEvaluationView::Owned(Box::new(inner)),
         }
     }
 }
