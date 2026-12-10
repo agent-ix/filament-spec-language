@@ -2002,8 +2002,11 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
         &Cancel::new(),
         |_, _| unreachable!("a holding source has no counterexample"),
     );
-    let Err((source, fsl_replay::HyperSettleRefusal::CertificateRetention { rejection, failure })) =
-        result
+    let Err(failure) = result else {
+        panic!("the original request cannot fund retention of the certificate rejection");
+    };
+    let (source, fsl_replay::HyperSettleRefusal::CertificateRetention { rejection, failure }) =
+        *failure
     else {
         panic!("the original request cannot fund retention of the certificate rejection");
     };
