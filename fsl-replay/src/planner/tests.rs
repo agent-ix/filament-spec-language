@@ -1237,9 +1237,9 @@ fn a_constraint_stronger_than_every_scheduling_premise_fails_the_fairness_slot()
     );
     assert!(matches!(
         result.slots[FAIRNESS].cause.as_deref(),
-        Some(PlannerCause::Wire { member: "cause", value })
-            if value["constraint"]["kind"] == "strong"
-                && value["constraint"]["granularity"] == "each"
+        Some(PlannerCause::Inconclusive(InconclusiveCause::TransferNotPreserving {
+            reason: TransferReason::Fairness { constraint },
+        })) if *constraint == strong
     ));
     let wire = result.to_wire().expect("wire");
     assert_eq!(
@@ -1305,9 +1305,9 @@ fn a_fairness_slot_with_no_frame_binding_is_not_implied() {
     let result = settled(&declaration, &request_for(&declaration));
     assert!(matches!(
         result.slots[FAIRNESS].cause.as_deref(),
-        Some(PlannerCause::Wire { member: "cause", value })
-            if value["constraint"]["kind"] == "weak"
-                && value["constraint"]["granularity"] == "each"
+        Some(PlannerCause::Inconclusive(InconclusiveCause::TransferNotPreserving {
+            reason: TransferReason::Fairness { constraint },
+        })) if *constraint == weak_each()
     ));
 }
 
