@@ -492,9 +492,9 @@ fn check_deterministic_successors<R: PlanRules>(
             continue;
         }
         let (cost, accumulated) = if let Some(total) = &prefix_total {
-            let mut extended_states = states.clone();
+            let mut extended_states = states.to_vec();
             extended_states.push(state.clone());
-            let mut extended_steps = steps.clone();
+            let mut extended_steps = steps.to_vec();
             extended_steps.push(step.clone());
             let view = PlanView {
                 states: &extended_states,
