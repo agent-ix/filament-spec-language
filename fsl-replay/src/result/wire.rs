@@ -695,11 +695,6 @@ impl RecordWire<Box<RawValue>> {
     }
 }
 
-/// Package-independent shape check for a `/2` deciding element.
-pub(crate) fn validate_state_element(node: NodeRef<'_>) -> Result<(), CauseCodecError> {
-    validate_element_shape(node).map_err(|_| CauseCodecError::Shape("deciding_element"))
-}
-
 /// FR-269's element encoding of `value`, as the canonical JSON text a carried
 /// clause state writes a capture in (FR-820 "Bytes"); `None` when a
 /// `filament-canonical` limit or number bound refuses it.
@@ -1211,35 +1206,6 @@ fn decode_operands(
     ])
 }
 
-/// FR-283's `decisive` member of a temporal violation's monitor record and
-/// item: `quantifier` and `index` absent when no quantifier decides.
-#[derive(Serialize)]
-pub(crate) struct DecisiveWire {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    quantifier: Option<OccurrenceWire>,
-    element: Box<RawValue>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    index: Option<u64>,
-    value_path: RuntimeValuePathWire,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    aggregate: Option<OccurrenceWire>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    position: Option<u64>,
-}
-
-impl DecisiveWire {
-    pub(crate) fn of(decisive: &super::TemporalDecisive) -> Result<Self, CauseCodecError> {
-        Ok(Self {
-            quantifier: decisive.quantifier.as_ref().map(OccurrenceWire::of),
-            element: encode_element(&decisive.element)?,
-            index: decisive.index,
-            value_path: RuntimeValuePathWire::of(&decisive.value_path)?,
-            aggregate: decisive.aggregate.as_ref().map(OccurrenceWire::of),
-            position: decisive.position,
-        })
-    }
-}
-
 /// An occurrence key: `node_id`, `role`, `ordinal` (FSpec FR-322).
 
 #[derive(Serialize, Deserialize)]
@@ -1366,15 +1332,6 @@ fn is_spelling(text: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         })
-}
-
-/// Whether `left` and `right` have the same typed value encoding; a value
-/// with no encoding is the same as nothing.
-pub(super) fn same_encoding(left: &Value, right: &Value) -> bool {
-    matches!(
-        (encode_element(left), encode_element(right)),
-        (Ok(left), Ok(right)) if left.get() == right.get()
-    )
 }
 
 /// A structural identity read back from its text spelling, or the refusal

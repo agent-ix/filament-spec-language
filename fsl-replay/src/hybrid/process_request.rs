@@ -19,9 +19,8 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use super::{BudgetRefusal, InconclusiveCause, SolverBudget};
-use crate::proof_result::{
-    read_plugin_inconclusive_cause, PluginInconclusiveRefused, PluginResultRefusal, TerminalRecord,
-};
+use crate::proof_result::plugin_read::read_plugin_inconclusive_cause;
+use crate::proof_result::{PluginInconclusiveRefused, PluginResultRefusal, TerminalRecord};
 
 /// A package document that may nest as deeply as the admitted package does;
 /// dropped without recursing.
@@ -554,9 +553,7 @@ impl AdmittedHybridProcessRequest {
             return Err(HybridProcessRequestRefusal::ResultMismatch);
         }
         TerminalRecord::from_plugin_inconclusive(item.request_index, backend, cause)
-            .map_err(|refusal| {
-                HybridProcessRequestRefusal::ResultInconclusive(Box::new(refusal))
-            })
+            .map_err(|refusal| HybridProcessRequestRefusal::ResultInconclusive(Box::new(refusal)))
     }
 }
 

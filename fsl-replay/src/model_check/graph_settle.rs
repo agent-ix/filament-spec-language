@@ -16,7 +16,6 @@
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_exact::Cancel;
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::StateKey;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_package::TemporalClockSelection;
 use ix_trace_rs::implements;
@@ -34,40 +33,10 @@ use crate::model_check::state_graph::{
     GraphUndefined, GraphWitness, OpenCause, RunEnd, StateGraphInstanceOutcome, StateGraphOutcome,
     WitnessSource,
 };
+use crate::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
-use crate::result::DisagreementCause;
-
-/// How the replay of a state-graph outcome's evidence settled (FR-170).
-#[derive(Debug)]
-pub enum GraphReplaySettlement {
-    /// `reproduced-with-evaluated-witness`: the evidence re-executed and
-    /// every predicate it claims evaluated as claimed.
-    Reproduced,
-    /// `inconclusive`: the replay disagrees with the engine.
-    Inconclusive(DisagreementCause),
-    /// The replay of a trap's closure stopped at a limit.
-    Stopped(ReachedLimit),
-}
-
-/// The result of replaying a state-graph outcome's evidence: the settlement
-/// it was settled to.
-#[derive(Debug)]
-pub struct GraphReplayResult {
-    /// The settlement.
-    pub settlement: GraphReplaySettlement,
-    /// Each claim predicate replay evaluated and its Boolean value, in
-    /// evidence evaluation order.
-    pub evaluated_predicates: Vec<(fsl_semantics::check::PredicateRole, bool)>,
-    /// The number of states in a replayed trap closure.
-    pub closure_nodes: Option<u64>,
-    /// The first target state's key in a replayed trap closure.
-    pub first_target: Option<StateKey>,
-    /// Whether the claim is a unique-path claim, whose end predicate FR-323
-    /// names `to` in `evaluated_predicates` where other forms name `target`.
-    pub unique_path: bool,
-}
 
 /// The method parameters of the run that decided the outcome: what every
 /// FR-169 record states beside its value.

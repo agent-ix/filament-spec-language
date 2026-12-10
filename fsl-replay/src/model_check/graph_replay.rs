@@ -33,7 +33,6 @@ use crate::model_check::counterexample::ModelStep;
 use crate::model_check::graph_evidence_read::{
     invalid, read_graph_evidence, EvidenceForm, EvidenceSubject, OccurrenceTable,
 };
-use crate::model_check::graph_settle::{GraphReplayResult, GraphReplaySettlement};
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::identity::{confirms_hyper, confirms_state_graph};
 use crate::model_check::replay::{
@@ -42,6 +41,7 @@ use crate::model_check::replay::{
 use crate::model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
 };
+use crate::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::witness::ReplaySource;
