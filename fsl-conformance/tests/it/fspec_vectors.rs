@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 fn orders() -> Value {
     crate::published_fspec::json("proposals/checked-package-v2/domain-package-acme-orders.json")
+        .expect("published orders document is valid JSON")
 }
 
 /// The admission or record-reader refusals of a domain package document,
@@ -67,7 +68,8 @@ fn a_rendered_type_text_type_ref_refuses() {
 
 /// The published V2 schema, compiled.
 fn v2_schema() -> jsonschema::JSONSchema {
-    let schema = crate::published_fspec::json("proposals/checked-package-v2/schema.json");
+    let schema = crate::published_fspec::json("proposals/checked-package-v2/schema.json")
+        .expect("published V2 schema is valid JSON");
     jsonschema::JSONSchema::compile(&schema)
         .unwrap_or_else(|error| panic!("the published schema compiles: {error}"))
 }
@@ -77,7 +79,8 @@ fn v2_schema() -> jsonschema::JSONSchema {
 fn anchor_with_point(point: Value) -> Value {
     let mut package = crate::published_fspec::json(
         "proposals/checked-package-v2/fixtures/positive-timed-clause-nodes.json",
-    );
+    )
+    .expect("published timed-clause nodes fixture is valid JSON");
     let members = package["semantic_graph"]["nodes"][70]["body"]["members"]
         .as_array_mut()
         .expect("the anchor body has members");

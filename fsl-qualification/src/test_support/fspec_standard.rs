@@ -19,6 +19,11 @@ pub fn published_file(path: &str) -> Option<&'static [u8]> {
     filament_specification::published_file(path)
 }
 
+/// Exact bytes of a file published by the pinned standard package.
+pub fn file(path: &str) -> &'static [u8] {
+    published_file(path).unwrap_or_else(|| panic!("FSpec does not publish {path}"))
+}
+
 /// Reads `path` from the pinned standard package.
 pub fn read(path: &str) -> Result<Vec<u8>, String> {
     published_file(path)
@@ -114,11 +119,7 @@ pub fn registry_failures(registry: &[Pending]) -> Vec<String> {
 /// well-formed ticket key. A key pins the reason the case fails: a keyed
 /// case that fails with another reason, or whose runner errors, fails the
 /// run.
-pub fn settle(
-    runner: &str,
-    cases: Vec<(String, Settled)>,
-    registry: &'static [Pending],
-) -> Tally {
+pub fn settle(runner: &str, cases: Vec<(String, Settled)>, registry: &'static [Pending]) -> Tally {
     let mut tally = Tally::default();
     tally.failures.extend(registry_failures(registry));
     let known: BTreeSet<&str> = cases.iter().map(|(id, _)| id.as_str()).collect();
@@ -187,8 +188,8 @@ pub fn registry() -> &'static [Pending] {
 mod tests {
     use ix_trace_rs::trace;
 
-    use super::{is_ticket_key, registry_failures, settle, Settled};
     use super::super::fspec_pending::{Pending, ALLOWED_TICKETS};
+    use super::{is_ticket_key, registry_failures, settle, Settled};
 
     const RUNNER: &str = "state-core";
 
