@@ -2021,7 +2021,7 @@ pub struct PackageClauseForm {
     pub formula: Vec<PackageFormulaNode>,
     /// Exact authored interval members, indexed by the admitted Formula visit.
     /// The shared pair retains its original source-arena ordinal separately.
-    pub temporal_intervals: Vec<Option<filament_contract_model::CheckedTemporalIntervalSource>>,
+    pub temporal_intervals: Vec<Option<crate::model::carried::CarriedIntervalSource>>,
     /// The admitted model-operation fairness constraints, in first-occurrence
     /// order, with their authenticated effective declaring identities.
     pub fairness: Vec<FairnessConstraint>,

@@ -28,6 +28,12 @@ use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use filament_semantic_value::temporal::StateClauseKind;
 
+/// Whether FSpec FR-402's slot decoder, which is contract-ir's, accepts
+/// `name` as a slot parameter.
+pub(crate) fn is_slot_parameter_name(name: &str) -> bool {
+    filament_contract_model::is_slot_parameter_name(name)
+}
+
 /// The accepted `ClauseBinding.execution_point` (FSpec FR-322-AC-131) as the
 /// IR's closed four-variant [`ExecutionPoint`], which the IR owns: this
 /// wrapper adds only the `Hash` the IR type lacks, over the variant and its

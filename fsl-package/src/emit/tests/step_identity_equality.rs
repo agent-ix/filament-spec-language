@@ -522,7 +522,7 @@ fn a_step_identity_option_equality_projects_on_the_package_route() {
             })
             .expect("projected identity read");
         let expected = fsl_semantics::source::step_identity_value_type(
-            filament_contract_model::StepIdentityKind::Message,
+            filament_checked::node::StepIdentityField::Message,
             package,
         )
         .expect("canonical identity type");
@@ -575,4 +575,27 @@ fn a_step_identity_literal_fix_preserves_an_ordinary_reference_option() {
         assert_eq!(identity.original().package(), "acme/orders");
         assert_eq!(identity.original().node(), "ix://acme/orders/OrderView");
     });
+}
+
+#[test]
+#[ix_trace_rs::trace("FSpec-FR-828-AC-1")]
+fn the_checked_identity_types_spell_the_package_kinds() {
+    for kind in filament_contract_model::StepIdentityKind::ALL
+        .iter()
+        .copied()
+    {
+        let field = crate::term_scan::step_identity_field(kind);
+        let Some(ValueType::Composite(key)) =
+            fsl_semantics::source::step_identity_value_type(field, "p")
+        else {
+            panic!("an identity type is a composite");
+        };
+        assert_eq!(
+            key.path().as_slice().last(),
+            Some(&filament_exact::PathSegment::Text(
+                kind.as_wire().to_owned()
+            ))
+        );
+        assert_eq!(fsl_semantics::source::step_identity_kind(&key), Some(field));
+    }
 }

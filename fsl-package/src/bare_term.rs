@@ -2409,19 +2409,21 @@ impl<'p> BarePackage<'p> {
                         work.text(&selected.region.source.authority)?;
                         work.text(&selected.region.source.identity)?;
                     }
-                    Some(filament_contract_model::CheckedTemporalIntervalSource {
-                        operator_region: filament_contract_model::CheckedSourceRegion {
-                            source: selected.region.source.clone(),
-                            start: operator_start,
-                            end: operator_end,
+                    Some(fsl_semantics::model::carried::CarriedIntervalSource::new(
+                        filament_contract_model::CheckedTemporalIntervalSource {
+                            operator_region: filament_contract_model::CheckedSourceRegion {
+                                source: selected.region.source.clone(),
+                                start: operator_start,
+                                end: operator_end,
+                            },
+                            region: filament_contract_model::CheckedSourceRegion {
+                                source: selected.region.source.clone(),
+                                start,
+                                end,
+                            },
+                            source_ordinal,
                         },
-                        region: filament_contract_model::CheckedSourceRegion {
-                            source: selected.region.source.clone(),
-                            start,
-                            end,
-                        },
-                        source_ordinal,
-                    })
+                    ))
                 } else {
                     None
                 };

@@ -35,7 +35,7 @@ use filament_contract_model::{
     CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedRational,
     CheckedRefinementStepRowRegion, CheckedScopedDeletion, CheckedSelection, CheckedSelectionRole,
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
-    CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, NominalBody,
+    CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, ModelForm, NominalBody,
     ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm,
     ScalarTypeForm, StateForm, ValueForm,
 };
@@ -58,7 +58,7 @@ use fsl_foundation::Code;
 use fsl_semantics::check::quantity_spelling;
 use crate::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm,
+    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm, DeclaringForm,
     FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole,
     LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Operator,
     Owner, SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
@@ -10456,10 +10456,19 @@ impl SelectedRowDrafts {
                         filament_contract_model::SelectedOperationMemberRow {
                             anchor: node_id(ids, anchor),
                             selected_document: member.selected_document.clone(),
-                            declaring_form: member.declaring_form,
+                            declaring_form: match member.declaring_form {
+                                DeclaringForm::ObjectType => ModelForm::ObjectType,
+                                DeclaringForm::SystemsInterface => ModelForm::SystemsInterface,
+                                DeclaringForm::StateMachine => ModelForm::StateMachine,
+                                DeclaringForm::Process => ModelForm::Process,
+                            },
                             original_model_identity: member.original_model_identity.clone(),
                             original_operation_identity: member.original_operation_identity.clone(),
-                            selected_operation_identity: member.selected_operation_identity.clone(),
+                            selected_operation_identity:
+                                filament_contract_model::SelectedOperationIdentity::new(
+                                    member.declaring.clone(),
+                                    member.operation.clone(),
+                                ),
                         },
                     )
                 })

@@ -1336,10 +1336,13 @@ impl Scope {
     /// Their reserved types do not add authored name lookup entries.
     #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
     pub(crate) fn with_step_identity_types(&self, package: &str) -> Option<Self> {
-        use filament_contract_model::StepIdentityKind;
-        let declarations = StepIdentityKind::ALL
-            .iter()
-            .copied()
+        use filament_checked::node::StepIdentityField;
+        let declarations = [
+            StepIdentityField::Message,
+            StepIdentityField::Delivery,
+            StepIdentityField::Effect,
+        ]
+            .into_iter()
             .map(|kind| crate::check::step_read::identity_declaration(kind, package))
             .collect::<Option<Vec<_>>>()?;
         let mut scope = self.clone();
@@ -6310,7 +6313,7 @@ impl<'a> Typer<'a> {
         };
         if let Some(kind) = super::step_read::identity_of_key(key) {
             use filament_checked::node::StepIdentityMember;
-            if kind != filament_contract_model::StepIdentityKind::Delivery {
+            if kind != filament_checked::node::StepIdentityField::Delivery {
                 return Err(ineligible(location));
             }
             let (member, value_type) = match field {
@@ -6318,7 +6321,7 @@ impl<'a> Typer<'a> {
                 "message" => (
                     StepIdentityMember::Message,
                     super::step_read::identity_value_type(
-                        filament_contract_model::StepIdentityKind::Message,
+                        filament_checked::node::StepIdentityField::Message,
                         key.package(),
                     )
                     .ok_or_else(|| mismatch(location))?,
@@ -7351,7 +7354,7 @@ pub(crate) fn reserved_slot_refusal(
 
 /// [`reserved_slot_refusal`]'s cause, for a site that reports a bare cause.
 pub(crate) fn reserved_slot_cause(name: &str, span: Option<Span>) -> Option<CheckCause> {
-    if !filament_contract_model::is_slot_parameter_name(name) {
+    if !crate::value::member::is_slot_parameter_name(name) {
         return None;
     }
     Some(CheckCause::ReservedSlotName(Box::new(ReservedSlotName {

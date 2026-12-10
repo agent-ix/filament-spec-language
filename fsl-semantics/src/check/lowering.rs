@@ -124,7 +124,7 @@ pub(crate) use model::{
 pub use crate::model::clock_reference::PlaceRow;
 pub use model::{
     clock_field_member_type, collection_kind, model_root_key, source_object_owner_chain,
-    AdmittedModel, ForeignView, ModelClause, SelectedModelEnumDeclaration,
+    AdmittedModel, DeclaringForm, ForeignView, ModelClause, SelectedModelEnumDeclaration,
     SelectedModelEnumMember, SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload,
     SelectedOperationMember, SourceClockEntry, SourceClockMembers,
 };
@@ -3260,7 +3260,7 @@ impl<'a> Lowering<'a> {
         if let ValueType::Composite(declaration) = value_type {
             if let Some(kind) = crate::check::step_read::identity_of_key(declaration) {
                 return self
-                    .step_identity_type(crate::check::step_read::identity_field(kind), location)
+                    .step_identity_type(kind, location)
                     .map(TypeStep::Built);
             }
         }
@@ -8734,8 +8734,7 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             ],
             Some(NodeRef::Pending(_)) => Vec::new(),
             None => vec![PathSegment::Text(
-                crate::check::step_read::identity_of_field(term.field())
-                    .as_wire()
+                crate::check::step_read::identity_spelling(term.field())
                     .to_owned(),
             )],
         };

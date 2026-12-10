@@ -6717,8 +6717,11 @@ fn step_identity_carrier_type(
     let CheckedTerm::StepIdentityType { kind } = leaf.body else {
         return Ok(None);
     };
-    let identity = fsl_semantics::source::step_identity_value_type(kind, &leaf.node_id.package)
-        .ok_or_else(|| fault("reader-step-identity-has-canonical-type"))?;
+    let identity = fsl_semantics::source::step_identity_value_type(
+        crate::term_scan::step_identity_field(kind),
+        &leaf.node_id.package,
+    )
+    .ok_or_else(|| fault("reader-step-identity-has-canonical-type"))?;
     Ok(Some(wrap_layers(index, identity, layers)?))
 }
 
