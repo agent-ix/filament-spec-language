@@ -174,7 +174,7 @@ fn inputs(values: &[(&str, &str)]) -> Inputs {
         snapshots: documents.into_iter().collect(),
         trace,
         over: OverObject {
-            population: ident("counters"),
+            population: fsl_semantics::model::key::PopulationKey::decode(ident("counters")),
             key: "c".to_owned(),
         },
     }

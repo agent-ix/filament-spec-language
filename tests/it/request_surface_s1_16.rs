@@ -5123,7 +5123,7 @@ fn package_window_adapter_controls(
     let input = fsl_replay::PackageModelCheckInput::from(model.input());
     let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
     let over = replay::OverObject {
-        population: "P".to_owned(),
+        population: fsl_semantics::model::key::PopulationKey::decode("P".to_owned()),
         key: "k".to_owned(),
     };
     for (name, driven) in [
