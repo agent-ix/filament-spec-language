@@ -701,7 +701,7 @@ pub(super) fn run_bytes(
                     None,
                     None,
                 ) => ItemExecution::ValueInvariants(Ok(value_invariant_items(
-                    result,
+                    result.map_err(|failure| *failure),
                     batch.package_id.as_ref(),
                     Some(value_invariant_output_owner(
                         accounting.as_ref(),
