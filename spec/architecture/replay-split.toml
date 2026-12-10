@@ -9,8 +9,8 @@
 # reached so far and may only fall; `items_upward` and `items_sideways` count
 # distinct crossing items, each classified in `replay-split-items.toml`.
 # Ranks, bottom to top (SR-002 of QSL-4182): envelopes (0); spine (1);
-# certificate checker (2); engine (3); clause runner, result settlement and
-# planner (4). The engine calls the checker (CE-7: the producer hands its run
+# certificate checker (2); engine (3); clause runner and result settlement (4);
+# planner (6), above the outcome document crate (5, ADR-039). The engine calls the checker (CE-7: the producer hands its run
 # to the checker; CF-3/CF-6), so the checker sits below it. Behaviour
 # submodules of the result types (`proof_result::plugin*`, `witness::derivation`,
 # `result::wire`, `outcome::accounting`) are owned by settle; `request` by the
@@ -26,10 +26,10 @@ items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
 upward = 97
-sideways = 10
+sideways = 5
 scc_modules = 34
 items_upward = 356
-items_sideways = 13
+items_sideways = 7
 
 [[crates]]
 name = "envelopes"
@@ -99,5 +99,5 @@ paths = [
 
 [[crates]]
 name = "planner"
-rank = 4
+rank = 6
 paths = ["planner", "plan_certificate"]
