@@ -23,6 +23,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     admit_observations, AdmissionFailure, AdmissionRecord, AdmittedObservations, AnchorKind,
     ClauseFacts, ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits,
@@ -502,7 +503,7 @@ impl Admission {
                         name: "validate".to_owned(),
                     },
                     self_object: Some(SelectedObject {
-                        population: identity("Q"),
+                        population: PopulationKey::decode(identity("Q")),
                         key: "s1".to_owned(),
                     }),
                 },
@@ -1518,7 +1519,7 @@ fn violation_change(
     };
     assert_eq!(witness.code, Code::FrameViolation);
     assert_eq!(witness.cause, "unauthorized-change");
-    (witness.population.clone(), witness.change)
+    (witness.population.as_str().to_owned(), witness.change)
 }
 
 fn link_change(
@@ -1532,11 +1533,11 @@ fn link_change(
         relationship,
         difference,
         source: SelectedObject {
-            population: identity("Q"),
+            population: PopulationKey::decode(identity("Q")),
             key: source.to_owned(),
         },
         target: SelectedObject {
-            population: identity("Q"),
+            population: PopulationKey::decode(identity("Q")),
             key: target.to_owned(),
         },
         modifies,

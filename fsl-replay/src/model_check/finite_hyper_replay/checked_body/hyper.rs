@@ -21,6 +21,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::hyper::{HyperSlot, MatchPart};
 use fsl_eval::simulation::model::{ReferenceBinding, ReferenceBindings};
 use fsl_package::{BareClauseRefusal, BarePackage, BareSelectionFailure, SlotSelectionFailure};
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use std::collections::BTreeMap;
 
@@ -46,7 +47,7 @@ impl<'a> Context<'a> {
             match binding {
                 HyperSlot::Bound(value) => values.push(value),
                 HyperSlot::Absent { key, population } => {
-                    absent.push((slot, population, key.clone()));
+                    absent.push((slot, population.as_str().to_owned(), key.clone()));
                     values.push(Value::Reference(key));
                 }
             }
@@ -160,7 +161,7 @@ impl<'a> Context<'a> {
                     .ok_or_else(|| fault("component-environment-resolved"))?;
                 let reference = populations.iter().find_map(|population| {
                     objects
-                        .population_members(&population.node)
+                        .population_members(&PopulationKey::from_declaration(population))
                         .into_iter()
                         .flatten()
                         .find(|reference| {

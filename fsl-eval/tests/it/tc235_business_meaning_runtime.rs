@@ -1497,7 +1497,10 @@ fn process_observation(
                 identity: label.to_owned(),
             },
             environment: ObjectEnvironment::new(closure),
-            populations: BTreeMap::from([(crate::tc235_k2::id("PF"), true)]),
+            populations: BTreeMap::from([(
+                fsl_semantics::model::key::PopulationKey::decode(crate::tc235_k2::id("PF")),
+                true,
+            )]),
             out_of_range: Vec::new(),
         },
         references,

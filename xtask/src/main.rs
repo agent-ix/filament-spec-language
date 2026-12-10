@@ -51,7 +51,7 @@ const USAGE: &str = "usage: cargo xtask seam-probe\n       \
                      cargo xtask facade-tests [--tests <dir>] [--inventory <file>]\n       \
                      cargo xtask consumer-facades [--bindings <file>] [--inventory <file>]\n       \
                      cargo xtask merge-gate-recipe --workspace <path> [--preflight] <changed-path>...\n       \\
-                     cargo xtask clean-clone-check\n       cargo xtask release-check\n       cargo xtask tag-release";
+                     cargo xtask typed-identifiers\n       cargo xtask clean-clone-check\n       cargo xtask release-check\n       cargo xtask tag-release";
 
 #[ix_trace_rs::string_edge]
 #[implements("NFR-018-AC-1", "NFR-018-AC-2", "NFR-018-AC-3")]
@@ -64,6 +64,12 @@ fn run(arguments: &[OsString]) -> Result<Outcome> {
         .parent()
         .expect("xtask is one level under the workspace root")
         .to_path_buf();
+    if command == "typed-identifiers" {
+        if !operands.is_empty() {
+            return Err(Error::Usage(USAGE));
+        }
+        return xtask::typed_identifiers::run(&workspace_root);
+    }
     if command == "test-suites" {
         return test_suites::run(&workspace_root, operands).map(Outcome::success);
     }

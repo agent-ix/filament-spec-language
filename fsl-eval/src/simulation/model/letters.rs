@@ -32,6 +32,7 @@ use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Outcome, Valu
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::StepPosition;
 use fsl_semantics::model::observation::Observation;
 use ix_trace_rs::implements;
@@ -583,7 +584,9 @@ impl ClauseLetters<'_, '_> {
             ClauseSource::Package { key, use_claim, .. } => {
                 let observed = self.observe(state)?;
                 let bound = self.bound(&observed.rows, instance);
-                let absent = bound.is_none().then_some(instance.population.node.as_str());
+                let absent = bound
+                    .is_none()
+                    .then(|| PopulationKey::from_declaration(&instance.population));
                 let over = match bound {
                     Some(bound) => bound,
                     None => self.key_reference(instance)?,
@@ -607,7 +610,7 @@ impl ClauseLetters<'_, '_> {
                                 position: atom.index(),
                             },
                             Value::Reference(over),
-                            absent,
+                            absent.as_ref(),
                             captures,
                             &observed.observation.environment,
                             &self.preparation.reference_bindings,
@@ -627,7 +630,7 @@ impl ClauseLetters<'_, '_> {
                                 position: atom.index(),
                             },
                             Value::Reference(over),
-                            absent,
+                            absent.as_ref(),
                             captures,
                             &observed.observation.environment,
                             &self.preparation.reference_bindings,
@@ -720,6 +723,9 @@ impl ClauseLetters<'_, '_> {
         let observed = self.observe(state)?;
         let binders = 1 + usize::from(clause.trigger().is_some());
         let bound = self.bound(&observed.rows, instance);
+        let absent_population = bound
+            .is_none()
+            .then(|| PopulationKey::from_declaration(&instance.population));
         let object = match &bound {
             Some(bound) => bound.clone(),
             None => self.key_reference(instance)?,
@@ -747,7 +753,7 @@ impl ClauseLetters<'_, '_> {
                             key,
                             index,
                             Value::Reference(object.clone()),
-                            bound.is_none().then_some(instance.population.node.as_str()),
+                            absent_population.as_ref(),
                             &values,
                             &observed.observation.environment,
                             &self.preparation.reference_bindings,
@@ -1107,7 +1113,9 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             ClauseSource::Package { key, use_claim, .. } => {
                 let observed = self.observe(state)?;
                 let bound = self.bound(&observed.rows, instance);
-                let absent = bound.is_none().then_some(instance.population.node.as_str());
+                let absent = bound
+                    .is_none()
+                    .then(|| PopulationKey::from_declaration(&instance.population));
                 let over = match bound {
                     Some(bound) => bound,
                     None => self.key_reference(instance)?,
@@ -1128,7 +1136,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                         .evaluate_model_guard_for_use(
                             key,
                             Value::Reference(over),
-                            absent,
+                            absent.as_ref(),
                             &observed.observation.environment,
                             &self.preparation.reference_bindings,
                             meter,
@@ -1143,7 +1151,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                         .evaluate_model_guard(
                             key,
                             Value::Reference(over),
-                            absent,
+                            absent.as_ref(),
                             &observed.observation.environment,
                             &self.preparation.reference_bindings,
                             meter,

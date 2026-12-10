@@ -124,7 +124,9 @@ fn snapshot(label: &DocumentRef, observation: &str, history: &[i64]) -> Vec<u8> 
 
 fn mid() -> SelectedObject {
     SelectedObject {
-        population: config_version_population_identity(),
+        population: fsl_semantics::model::key::PopulationKey::decode(
+            config_version_population_identity(),
+        ),
         key: "mid".to_owned(),
     }
 }

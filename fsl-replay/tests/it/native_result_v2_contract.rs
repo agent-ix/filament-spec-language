@@ -13,6 +13,7 @@ use fsl_replay::{
     AnchorKind, DependencyInput, ObservationLimits, ScalarLimits, SelectedAnchor, SelectedObject,
     SourceIdentity, SpineLimits,
 };
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     document_reference, ClauseSelection, ClauseSelectionInput, DocumentRef,
 };
@@ -88,7 +89,7 @@ fn report_bytes() -> Vec<u8> {
                 name: "validate".to_owned(),
             },
             self_object: Some(SelectedObject {
-                population: format!("ix://{PACKAGE}/config_history"),
+                population: PopulationKey::decode(format!("ix://{PACKAGE}/config_history")),
                 key: "child".to_owned(),
             }),
         },

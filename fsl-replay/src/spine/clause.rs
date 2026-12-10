@@ -939,7 +939,7 @@ impl ClauseDisposition {
                     invocation: empty_document(),
                     pre: empty_document(),
                     post: empty_document(),
-                    population: String::new(),
+                    population: fsl_semantics::model::key::PopulationKey::decode(String::new()),
                     change: fsl_semantics::model::observation::FrameChange::FieldWrite {
                         object: String::new(),
                         field: String::new(),

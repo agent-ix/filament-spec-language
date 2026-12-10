@@ -633,7 +633,9 @@ fn completed(evaluation: Evaluation) -> Value {
 
 fn owner(environment: &ObjectEnvironment, name: &str) -> ObjectReference {
     environment
-        .population_members(&node(CLOCKS, "calls"))
+        .population_members(&fsl_semantics::model::key::PopulationKey::decode(node(
+            CLOCKS, "calls",
+        )))
         .expect("calls")
         .iter()
         .find(|owner| owner.object().as_str() == name)
@@ -680,7 +682,9 @@ fn capture(
                 references: vec![ProtocolReferenceOccurrence {
                     path: Vec::new(),
                     population: environment
-                        .population_node(&node(CLOCKS, "calls"))
+                        .population_node(&fsl_semantics::model::key::PopulationKey::decode(node(
+                            CLOCKS, "calls",
+                        )))
                         .expect("authenticated population")
                         .clone(),
                 }],
@@ -750,7 +754,9 @@ fn assert_producer_clause(
                         name: "start".to_owned(),
                     },
                     self_object: Some(SelectedObject {
-                        population: node(CLOCKS, "calls"),
+                        population: fsl_semantics::model::key::PopulationKey::decode(node(
+                            CLOCKS, "calls",
+                        )),
                         key: name.to_owned(),
                     }),
                 },
@@ -790,7 +796,9 @@ fn assert_supplied_clock_data(
     };
     let population = admitted
         .environment()
-        .population_node(&node(CLOCKS, "calls"))
+        .population_node(&fsl_semantics::model::key::PopulationKey::decode(node(
+            CLOCKS, "calls",
+        )))
         .expect("actual supplied owner population")
         .clone();
     let supply = |reference: ClockPlaceReference| ProtocolSupply {
@@ -1654,7 +1662,9 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
         };
         let population = admitted
             .environment()
-            .population_node(&node(CLOCKS, "calls"))
+            .population_node(&fsl_semantics::model::key::PopulationKey::decode(node(
+                CLOCKS, "calls",
+            )))
             .expect("actual owner population")
             .clone();
         let supply = ProtocolSupply {

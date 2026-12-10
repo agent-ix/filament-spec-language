@@ -25,6 +25,7 @@ pub mod refinement;
 pub mod release;
 pub mod seam_probe;
 pub mod test_suites;
+pub mod typed_identifiers;
 
 /// Test helpers shared by the unit tests.
 #[cfg(test)]

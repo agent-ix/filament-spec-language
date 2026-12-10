@@ -26,7 +26,7 @@ use filament_exact::{Cancel, Identifier, NodeKey, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::{Code, SourceIdentity};
+use fsl_foundation::{Code, PopulationRef, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -124,7 +124,7 @@ impl Default for CallSiteContext {
 ///   `ClauseSelection` names it, and locates a [`ClauseSite`];
 /// - a [`FieldName`] `M::T.f` selects a state field of an object type and
 ///   locates a [`FieldSite`], its ADR-012 §15.4 domain key;
-/// - a [`PopulationName`] `M::P` selects a population of a model and
+/// - a [`PopulationRef`] `M::P` selects a population of a model and
 ///   locates a [`PopulationSite`], its ADR-012 §15.7 domain key;
 /// - an [`ImportedFunctionName`] selects a function a direct import of the
 ///   unit declares and locates an [`ImportedFunctionSite`] in the library's
@@ -137,7 +137,7 @@ impl CallSiteSelection for QualifiedName {}
 impl CallSiteSelection for OperationName {}
 impl CallSiteSelection for ClauseName {}
 impl CallSiteSelection for FieldName {}
-impl CallSiteSelection for PopulationName {}
+impl CallSiteSelection for PopulationRef {}
 impl CallSiteSelection for ImportedFunctionName {}
 
 /// A function a library declares: the `library` the unit imports by its
@@ -153,23 +153,6 @@ pub struct ImportedFunctionName {
 impl std::fmt::Display for ImportedFunctionName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}::{}", self.library.as_str(), self.function.as_str())
-    }
-}
-
-/// A population `M::P`: the `model` alias `M` and a population declaration
-/// `P` of that model's domain package, by its artifact id (the `P` of
-/// `ix://<package>/P`).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PopulationName {
-    /// The model alias `M`.
-    pub model: Identifier,
-    /// The population `P`.
-    pub population: Identifier,
-}
-
-impl std::fmt::Display for PopulationName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}::{}", self.model.as_str(), self.population.as_str())
     }
 }
 
@@ -553,7 +536,7 @@ pub enum CallSiteRefusal {
     )]
     UnknownPopulation {
         /// The population `call_site` was given.
-        selection: PopulationName,
+        selection: PopulationRef,
         /// The compiled package's name.
         package: LibraryName,
     },
@@ -1126,7 +1109,7 @@ impl sealed::Locate for FieldName {
     }
 }
 
-impl sealed::Locate for PopulationName {
+impl sealed::Locate for PopulationRef {
     type Site = PopulationSite;
 
     /// `self`'s domain key in `package` (ADR-012 §15.7).

@@ -11,6 +11,7 @@ use super::{
     admission_record, allocation_failed, fault, refuse, AdmissionFailure, AdmissionRecordExt,
 };
 use crate::model::domain_package::DomainPackageRecord;
+use crate::model::key::PopulationKey;
 use crate::model::normalize::EffectiveView;
 use crate::model::object_environment::ObjectEnvironment;
 use crate::model::population::{MemberFieldValues, PopulationDocument, PopulationMember};
@@ -34,7 +35,7 @@ pub fn admitted_population_document(
     view: &EffectiveView,
     types: &TypeEnvironment,
     objects: &ObjectEnvironment,
-    population: &str,
+    population: &PopulationKey,
     member_order: &[&str],
 ) -> Result<PopulationDocument, AdmissionFailure> {
     let provenance = objects

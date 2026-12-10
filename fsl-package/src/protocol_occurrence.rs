@@ -19,6 +19,7 @@ use filament_contract_model::{
     CheckedNodeKind, CheckedNodeTag, CheckedPackageV2, CheckedTerm, LiteralKind, ProtocolForm,
 };
 use filament_exact::{Integer, NodeKey};
+use fsl_foundation::ident::PopulationName;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::check::{
     BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag,
@@ -141,17 +142,6 @@ impl RoleLifetime {
             "until" => Self::Until,
             _ => return None,
         })
-    }
-}
-
-/// The authored name of the population a replicated role draws from.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct PopulationName(String);
-
-impl PopulationName {
-    /// The authored population text.
-    pub fn as_str(&self) -> &str {
-        &self.0
     }
 }
 
@@ -956,7 +946,7 @@ fn derive(nodes: &[Raw]) -> Result<Vec<ProtocolOccurrence>, OccurrenceRefusal> {
                         _ => Err(role.malformed("replication")),
                     };
                     RoleReplication::Replicated {
-                        population: PopulationName(text("population")?.to_owned()),
+                        population: PopulationName::decode(text("population")?.to_owned()),
                         max: field(fields, "max")
                             .and_then(as_integer)
                             .ok_or_else(|| role.malformed("replication"))?,

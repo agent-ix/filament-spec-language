@@ -186,7 +186,9 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
     let population = observations
         .pre
         .environment
-        .population_node(&node(CLOCKS, "calls"))
+        .population_node(&fsl_semantics::model::key::PopulationKey::decode(node(
+            CLOCKS, "calls",
+        )))
         .expect("actual admitted population");
     assert_eq!(observations.self_population.as_ref(), Some(population));
     let provenance = observations
@@ -197,7 +199,9 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
     assert!(observations
         .pre
         .environment
-        .population_members(&provenance.declaration().node)
+        .population_members(&fsl_semantics::model::key::PopulationKey::decode(
+            provenance.declaration().node.clone(),
+        ))
         .expect("actual admitted population members")
         .contains(&observations.self_reference));
     assert!(graph

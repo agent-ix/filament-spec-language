@@ -23,6 +23,7 @@ use fsl_package::{
     BareClauseTerm, BarePackage, BareSelectionFailure, BareSlot, BareWorld, CheckedNodeId,
     ClauseBinder, ProtocolSlotDescriptor, SourceOperationClause,
 };
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
@@ -48,7 +49,7 @@ pub(crate) fn evaluate_model_capture(
     clause: &NodeKey,
     index: usize,
     over: Value,
-    absent_population: Option<&str>,
+    absent_population: Option<&PopulationKey>,
     captures: &[Value],
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -100,7 +101,7 @@ fn evaluate_model_term(
     world: &BareWorld,
     term: &BareClauseTerm,
     over: &Value,
-    absent_population: Option<&str>,
+    absent_population: Option<&PopulationKey>,
     captures: &[Value],
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -123,7 +124,7 @@ fn evaluate_model_term_in_world(
     world: World<'_>,
     term: &BareClauseTerm,
     over: &Value,
-    absent_population: Option<&str>,
+    absent_population: Option<&PopulationKey>,
     captures: &[Value],
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -142,7 +143,8 @@ fn evaluate_model_term_in_world(
         };
         for (slot, binder) in term.binders() {
             if matches!(binder, ClauseBinder::Over | ClauseBinder::Trigger) {
-                machine = machine.with_absent_key(*slot, population.to_owned(), key.clone());
+                machine =
+                    machine.with_absent_key(*slot, population.as_str().to_owned(), key.clone());
             }
         }
     }
@@ -163,7 +165,7 @@ pub(crate) fn evaluate_model_holds_with_types(
     package: &BarePackage<'_>,
     atom: &super::HoldsAtom,
     over: Value,
-    absent_population: Option<&str>,
+    absent_population: Option<&PopulationKey>,
     captures: &[Value],
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -199,7 +201,7 @@ pub(crate) fn evaluate_model_holds_for_use_with_types(
     package: &BarePackage<'_>,
     atom: &super::HoldsAtom,
     over: Value,
-    absent_population: Option<&str>,
+    absent_population: Option<&PopulationKey>,
     captures: &[Value],
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -636,7 +638,8 @@ fn evaluate_hyper_holds_inner(
         match binding {
             crate::hyper::HyperSlot::Bound(value) => values.push(value),
             crate::hyper::HyperSlot::Absent { key, population } => {
-                machine = machine.with_absent_key(slot, population, key.clone());
+                machine =
+                    machine.with_absent_key(slot, population.as_str().to_owned(), key.clone());
                 values.push(Value::Reference(key));
             }
         }
@@ -2582,7 +2585,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         &self,
         atom: &super::HoldsAtom,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -2683,7 +2686,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         &self,
         clause: &NodeKey,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
@@ -2795,7 +2798,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         &self,
         atom: &super::HoldsAtom,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
@@ -2951,7 +2954,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         &self,
         clause: &NodeKey,
         over: Value,
-        absent_population: Option<&str>,
+        absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,

@@ -171,7 +171,7 @@ fn run_order(positions: [Option<serde_json::Value>; 3]) -> ClauseDisposition {
                 name: "validate".to_owned(),
             },
             self_object: Some(SelectedObject {
-                population: identity("Q"),
+                population: fsl_semantics::model::key::PopulationKey::decode(identity("Q")),
                 key: "s1".to_owned(),
             }),
         },

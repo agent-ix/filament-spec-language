@@ -21,6 +21,7 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_eval::CallFailure;
 use filament_exact::{Meter, ObjectReference, Value};
 use fsl_package::CheckedPackage;
+use fsl_semantics::model::key::PopulationKey;
 use ix_trace_rs::implements;
 
 use super::contracts::{verdict, ClauseEvaluationVerdict};
@@ -235,7 +236,7 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
                 })?;
                 Ok(HyperSlot::Absent {
                     key,
-                    population: instance.population.node.clone(),
+                    population: PopulationKey::from_declaration(&instance.population),
                 })
             }
         }

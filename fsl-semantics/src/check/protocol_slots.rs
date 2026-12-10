@@ -49,7 +49,7 @@ use fsl_forms::{
     ProtocolDeclarationForm, ProtocolMemberForm, ReplicatedRoleForm, RoleForm, RoleLifetime,
     TerminalForm,
 };
-use fsl_foundation::{diagnostic::Locus, Span};
+use fsl_foundation::{diagnostic::Locus, PopulationName, Span};
 
 use super::check::{NamedScope, Scope};
 use super::lowering::{protocol_location, ProtocolSite};
@@ -2007,7 +2007,7 @@ fn role_population(
     let name = &replicated.population;
     let missing = || ProtocolAnchorCause::MissingRolePopulation {
         role: role.name.name.clone(),
-        population: name.name.clone(),
+        population: PopulationName::decode(name.name.clone()),
         span: name.span,
     };
     // The package that declares `T` is the one its resolved type belongs to.
@@ -2030,7 +2030,7 @@ fn role_population(
     } else {
         Err(ProtocolAnchorCause::RolePopulationType {
             role: role.name.name.clone(),
-            population: name.name.clone(),
+            population: PopulationName::decode(name.name.clone()),
             span: name.span,
         })
     }

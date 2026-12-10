@@ -130,7 +130,10 @@ fn five_source_model_forms_have_the_declared_nodes_and_types() {
     let table = &dispatch.dispatch_tables()[*table];
     assert_eq!(table.candidate_count(), 1);
     let candidate = table.linked_for(&object_type(&view)).unwrap();
-    assert_eq!(dispatch.function_state(candidate.body()).unwrap().name(), READY);
+    assert_eq!(
+        dispatch.function_state(candidate.body()).unwrap().name(),
+        READY
+    );
 }
 
 #[trace("TC-790", "FR-300-AC-2", "FR-363-AC-9")]
@@ -625,7 +628,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let invocation = document_reference(&invocation_bytes).expect("invocation names itself");
     let invocations = BTreeMap::from([(invocation.clone(), invocation_bytes)]);
     let selected = Some(SelectedObject {
-        population: POPULATION.to_owned(),
+        population: fsl_semantics::model::key::PopulationKey::decode(POPULATION.to_owned()),
         key: "present".to_owned(),
     });
     let admit = |graph: &CheckedGraph, name: &str, postcondition: bool| {
@@ -954,7 +957,7 @@ fn observations(graph: &CheckedGraph, view: &EffectiveView) -> AdmittedObservati
         ClauseSelectionInput::PreCall {
             snapshot,
             self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                population: POPULATION.to_owned(),
+                population: fsl_semantics::model::key::PopulationKey::decode(POPULATION.to_owned()),
                 key: "present".to_owned(),
             }),
             parameters: BTreeMap::new(),

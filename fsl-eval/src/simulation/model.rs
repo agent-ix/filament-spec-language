@@ -196,6 +196,7 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     AdmissionFailure, AdmissionRecord, AnchorKind, DocumentRef, ObservationLimits, SelectedAnchor,
 };
@@ -3314,7 +3315,11 @@ impl<'a> ModelSystem<'a> {
                 )?;
                 for population in &populations {
                     for object in environment
-                        .population_members(&population.key.node)
+                        .population_members(
+                            &fsl_semantics::model::key::PopulationKey::from_declaration(
+                                &population.key,
+                            ),
+                        )
                         .into_iter()
                         .flatten()
                     {
@@ -3767,7 +3772,7 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-895-AC-56", "FR-895-AC-57")]
     pub fn recording_reference_with_budget(
         &self,
-        population: &str,
+        population: &PopulationKey,
         key: &str,
         declared: &EffectiveId,
         identity: IdentityLimits,
@@ -3792,7 +3797,10 @@ impl<'a> ModelSystem<'a> {
                     break;
                 };
                 if scope
-                    .compare(candidate.key.node.as_bytes(), population.as_bytes())?
+                    .compare(
+                        candidate.key.node.as_bytes(),
+                        population.as_str().as_bytes(),
+                    )?
                     .is_eq()
                 {
                     if selected.is_some() {

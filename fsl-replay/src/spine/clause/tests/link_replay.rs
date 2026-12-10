@@ -229,7 +229,7 @@ fn invocation_i() -> (DocumentRef, Vec<(DocumentRef, Vec<u8>)>) {
 
 fn link(difference: LinkDifference, source: &str, target: &str) -> ClaimedChange {
     let end = |key: &str| SelectedObject {
-        population: identity("Q"),
+        population: fsl_semantics::model::key::PopulationKey::decode(identity("Q")),
         key: key.to_owned(),
     };
     ClaimedChange::Link {
@@ -312,7 +312,7 @@ fn assert_found_removed_p1_t1(result: &FrameReplayResult) {
     assert_eq!(relationship.node, identity(HOUSING));
     assert_eq!(*difference, LinkDifference::Removed);
     assert_eq!((source.key.as_str(), target.key.as_str()), ("p1", "t1"));
-    assert_eq!(source.population, identity("Q"));
+    assert_eq!(source.population.as_str(), identity("Q"));
     assert!(modifies.is_empty());
 }
 

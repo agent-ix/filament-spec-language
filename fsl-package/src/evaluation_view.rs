@@ -13,6 +13,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, AdmissionUsage, DocumentRef, ModelSelections,
     Observation, ObservationLimits,
@@ -562,7 +563,7 @@ impl<'view> AdmittedProtocolObservation<'view> {
 
     /// The admitted completeness manifest keyed by population declaration
     /// identity.
-    pub fn populations(&self) -> &BTreeMap<String, bool> {
+    pub fn populations(&self) -> &BTreeMap<PopulationKey, bool> {
         &self.observation.populations
     }
 

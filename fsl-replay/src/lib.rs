@@ -314,7 +314,7 @@ pub use call_requirements::{
 pub use call_site::{
     call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
     CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
-    ImportedFunctionSite, OperationSite, PopulationName, PopulationSite, ValueParitySite,
+    ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
 };
 pub use certificate::closed_form::check::{
     check_closed_form, CertificateRefusal, ClaimTriple, ClosedFormResult,
@@ -379,6 +379,7 @@ pub use certificate::zone_certificate::{
     ZoneCertificateRequest, ZoneCertificateVerdict, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
+pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_package::wire_id::{structural_key, WireGraph, WireIdError};
 pub use limits::CertificateCheckLimits;

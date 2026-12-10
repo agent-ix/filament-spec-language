@@ -352,11 +352,19 @@ fn compile_parsed(unit: &str, packages: &Packages) -> Compiled {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
+        fsl_forms::parse_clause_text(
+            &qsl3309_parser_context,
+            text,
+            fsl_cst::SyntaxLimits::default(),
+        )
     })
     .expect("the kept operation clauses parse");
     let models = match models.with_parsed_type_invariants(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
+        fsl_forms::parse_clause_text(
+            &qsl3309_parser_context,
+            text,
+            fsl_cst::SyntaxLimits::default(),
+        )
     }) {
         Ok(models) => models,
         Err(failure) => return Compiled::Unparsed(failure.clause, failure.member),
@@ -794,7 +802,7 @@ fn invoked(
                 name: "validate".to_owned(),
             },
             self_object: Some(SelectedObject {
-                population: population.clone(),
+                population: fsl_semantics::model::key::PopulationKey::decode(population.clone()),
                 key: "o1".to_owned(),
             }),
         },
@@ -852,7 +860,9 @@ fn raw_clause_selections_retain_the_explicit_receiver_population() {
                     name: "validate".to_owned(),
                 },
                 self_object: Some(SelectedObject {
-                    population: population.clone(),
+                    population: fsl_semantics::model::key::PopulationKey::decode(
+                        population.clone(),
+                    ),
                     key: "o1".to_owned(),
                 }),
             },
@@ -874,7 +884,9 @@ fn raw_clause_selections_retain_the_explicit_receiver_population() {
             .expect("admitted receiver observation");
         let expected = observation
             .environment
-            .population_node(&population)
+            .population_node(&fsl_semantics::model::key::PopulationKey::decode(
+                population.clone(),
+            ))
             .expect("the explicitly named declared population");
         assert_eq!(
             admitted.self_population.as_ref(),
@@ -1542,7 +1554,7 @@ fn a_process_invariant_has_one_result_for_each_run() {
                 name: "validate".to_owned(),
             },
             self_object: Some(SelectedObject {
-                population,
+                population: fsl_semantics::model::key::PopulationKey::decode(population),
                 key: "r1".to_owned(),
             }),
         },
