@@ -1323,7 +1323,7 @@ where
 
 fn deduplicate_initial_states<State>(
     mut initial: Vec<(Vec<u8>, Vec<u8>, State)>,
-    spill_memory_ceiling: Option<usize>,
+    spill_memory_ceiling: Option<u64>,
 ) -> Result<Vec<(Vec<u8>, Vec<u8>, State)>, SpillStorageError> {
     initial.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
     let mut scratch = None;
