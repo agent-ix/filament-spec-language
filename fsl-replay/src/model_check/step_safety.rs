@@ -24,13 +24,13 @@ use crate::certificate::smt::{
 use crate::certificate::zone_certificate::CertificateCheckLimits;
 use crate::certificate::{CertificateLocus, CertificateRule, QueryPart};
 use crate::execute::ReplayRefusal;
-use crate::model_check::refinement_replay::RefinementTraceSettlement;
 use crate::model_check::settle::Row;
 use crate::model_check::step_settle::{
     settle_step_simulation, BackendCertificate, OtherBackendResult, StepBackendOutcome,
     StepSimulationSettlement, STEP_INDUCTION_DEPTH,
 };
 use crate::outcome::ItemLabel;
+use crate::proof_result::refinement_values::RefinementTraceSettlement;
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
     SharedCertificateLocus, TerminalValue,
