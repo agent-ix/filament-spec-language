@@ -418,29 +418,6 @@ impl SelectedProtocolTerm<'_, '_> {
     }
 }
 
-/// A native denial with the stage's original ceiling and attempted charge.
-#[cfg(feature = "std")]
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("{limit}: {native}")]
-pub struct NativeJoinLimitError {
-    /// The native refusal, including its structural locus and admitted work.
-    #[source]
-    pub native: crate::NativeJoinFailure,
-    /// The stage limit with its configured bound and attempted total.
-    pub limit: fsl_foundation::diagnostic::LimitExceeded,
-}
-
-#[cfg(feature = "std")]
-impl filament_semantic_value::catalog::CatalogCoded for NativeJoinLimitError {
-    fn catalog_code(&self) -> CatalogCode {
-        self.limit.catalog_code()
-    }
-
-    fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
-        self.limit.catalog_fields()
-    }
-}
-
 /// Why an admitted package could not expose its evaluation view.
 #[derive(Debug)]
 pub enum ViewFailure {

@@ -17,9 +17,10 @@ paths = [
     "checked",
     "native_row",
     "number",
+    "native_join_failure",
     "obligation_identity",
     "read_limits",
-    "read_error",
+    "source_enum_catalog",
     "term_scan",
 ]
 
@@ -54,7 +55,6 @@ paths = [
     "introduced_binders",
     "model_input_form",
     "model_relation_form",
-    "native_join_failure",
     "occurrence_source",
     "package_admission",
     "probabilistic_read",
@@ -67,7 +67,6 @@ paths = [
     "reference_catalog",
     "refinement_view",
     "semantic_reference",
-    "source_enum_catalog",
     "source_model_read",
     "source_operation",
     "verification_plan",
