@@ -1128,24 +1128,20 @@ where
                 };
             }
         };
-        if let Some(ample) = ample {
-            let mut candidates = Vec::with_capacity(successors.len());
-            for (_, _, state_identity, transition, ..) in &successors {
-                candidates.push((transition, known.get(state_identity)?.is_none()));
-            }
-            let choice = ample.choose(&source_state, &expansion.findings, &candidates);
-            match choice {
-                Ok(Choice::All) => {}
-                Ok(Choice::Only(chosen)) => {
-                    successors.retain(|(_, _, _, transition, ..)| chosen.contains(transition));
-                }
-                Err(stop) => {
-                    break 'run Outcome::Stopped {
-                        stats: graph.stats(transitions),
-                        frontier: graph.frontier(source, &mut queue)?,
-                        cause: stop.cause,
-                    };
-                }
+        match apply_ample_choice(
+            ample,
+            &source_state,
+            &expansion.findings,
+            &mut successors,
+            &mut known,
+        )? {
+            Ok(()) => {}
+            Err(cause) => {
+                break 'run Outcome::Stopped {
+                    stats: graph.stats(transitions),
+                    frontier: graph.frontier(source, &mut queue)?,
+                    cause,
+                };
             }
         }
         for (order, key, state_identity, transition, state, permutation) in successors {
@@ -1288,6 +1284,30 @@ where
     }
     successors.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     Ok(Ok(successors))
+}
+
+fn apply_ample_choice<S: RetainedTransitionSystem>(
+    ample: Option<&dyn Ample<S>>,
+    source_state: &S::State,
+    findings: &[S::Finding],
+    successors: &mut Vec<CanonicalSuccessor<S>>,
+    known: &mut SeenSet,
+) -> Result<Result<(), CatalogCode>, SpillStorageError> {
+    let Some(ample) = ample else {
+        return Ok(Ok(()));
+    };
+    let mut candidates = Vec::with_capacity(successors.len());
+    for (_, _, state_identity, transition, ..) in successors.iter() {
+        candidates.push((transition, known.get(state_identity)?.is_none()));
+    }
+    match ample.choose(source_state, findings, &candidates) {
+        Ok(Choice::All) => Ok(Ok(())),
+        Ok(Choice::Only(chosen)) => {
+            successors.retain(|(_, _, _, transition, ..)| chosen.contains(transition));
+            Ok(Ok(()))
+        }
+        Err(stop) => Ok(Err(stop.cause)),
+    }
 }
 
 fn prefetch_frontier<S, Prefetch>(
