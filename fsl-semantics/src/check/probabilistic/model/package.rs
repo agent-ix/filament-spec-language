@@ -215,8 +215,8 @@ pub enum PackageProbabilisticRefusal {
 
 /// FSL FR-740: the provider probabilistic model and its facts that `read`
 /// spells, joined to the selected domain packages' views and to `operations`
-/// ([`StateModel::operation_table`]), with `claims` admitted from the package
-/// as its claims (FR-940-AC-39).
+/// (the [`crate::check::StateModelAssembly::operation_table`] extension),
+/// with `claims` admitted from the package as its claims (FR-940-AC-39).
 ///
 /// FSL-only facts it sets: one [`ClaimFacts`](crate::check::source_facts::ClaimFacts)
 /// per claim, as [`package_claim`](super::super::claim::package_claim) sets them.

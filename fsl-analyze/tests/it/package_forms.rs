@@ -18,6 +18,7 @@ use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_eval::value::{CheckedPackageEvaluation, HoldsAtom, HoldsBinders};
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 
+use fsl_semantics::check::StateModelAssembly;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{admit_trace_snapshot, DocumentRef, ObservationLimits};

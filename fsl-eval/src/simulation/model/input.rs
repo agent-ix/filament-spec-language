@@ -769,22 +769,19 @@ impl ProbabilisticParts {
                 }
             })
             .collect();
-        world
+        let operations = world
             .read_state_object_types(&mut model, &unit_names, cancel, native_budget)
             .map_err(|failure| match failure {
                 fsl_package::BareStateObjectFailure::Native(failure) => PendingPackageForm::World(
                     fsl_package::BareSelectionFailure::NativeJoin(failure),
                 ),
-                fsl_package::BareStateObjectFailure::Types(
-                    fsl_semantics::model::state::StateObjectTypesFailure::Admission(failure),
-                ) => PendingPackageForm::Model(failure),
-                fsl_package::BareStateObjectFailure::Types(
-                    fsl_semantics::model::state::StateObjectTypesFailure::Assembly(refusal),
-                ) => PendingPackageForm::Operations(refusal),
+                fsl_package::BareStateObjectFailure::Admission(failure) => {
+                    PendingPackageForm::Model(failure)
+                }
+                fsl_package::BareStateObjectFailure::Assembly(refusal) => {
+                    PendingPackageForm::Operations(refusal)
+                }
             })?;
-        let operations = model
-            .operation_table(&unit_names)
-            .map_err(PendingPackageForm::Operations)?;
         let nodes = package
             .probabilistic()
             .map_err(PendingPackageForm::ProbabilisticNodes)?;
@@ -991,7 +988,7 @@ impl<'p> PackageModelInput<'p> {
     /// (FR-517 handoff identity rows, FR-531), with the domain package
     /// documents `packages` bound to its model selections (FR-850
     /// "Admission"). Its operation table is the one S3's assembly declares for
-    /// those packages ([`fsl_semantics::check::model_operation_table`]), so a
+    /// those packages (through `fsl-package`), so a
     /// step applies the operations and effects the source route applies.
     ///
     /// Its random parameters and workloads are the ones the package's
@@ -1060,15 +1057,18 @@ impl<'p> PackageModelInput<'p> {
         )?;
         // A value-invariant run reads every object type's attributes.
         input
-            .model
-            .require_object_attributes()
+            .world
+            .require_model_object_attributes(&input.model)
             .map_err(|failure| match failure {
-                fsl_semantics::model::state::StateObjectTypesFailure::Admission(failure) => {
+                fsl_package::BareStateObjectFailure::Admission(failure) => {
                     PendingPackageForm::Model(failure)
                 }
-                fsl_semantics::model::state::StateObjectTypesFailure::Assembly(refusal) => {
+                fsl_package::BareStateObjectFailure::Assembly(refusal) => {
                     PendingPackageForm::Operations(refusal)
                 }
+                fsl_package::BareStateObjectFailure::Native(failure) => PendingPackageForm::World(
+                    fsl_package::BareSelectionFailure::NativeJoin(failure),
+                ),
             })?;
         Ok(input)
     }
@@ -1116,15 +1116,18 @@ impl<'p> PackageModelInput<'p> {
             Some(refinements),
         )?;
         input
-            .model
-            .require_object_attributes()
+            .world
+            .require_model_object_attributes(&input.model)
             .map_err(|failure| match failure {
-                fsl_semantics::model::state::StateObjectTypesFailure::Admission(failure) => {
+                fsl_package::BareStateObjectFailure::Admission(failure) => {
                     PendingPackageForm::Model(failure)
                 }
-                fsl_semantics::model::state::StateObjectTypesFailure::Assembly(refusal) => {
+                fsl_package::BareStateObjectFailure::Assembly(refusal) => {
                     PendingPackageForm::Operations(refusal)
                 }
+                fsl_package::BareStateObjectFailure::Native(failure) => PendingPackageForm::World(
+                    fsl_package::BareSelectionFailure::NativeJoin(failure),
+                ),
             })?;
         Ok(input)
     }
