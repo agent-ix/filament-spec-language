@@ -7,6 +7,7 @@ use filament_contract_model::{
     SelectedSourceOperationRow, SelectedSourceRecordRow, SelectedSourceUnionRow,
 };
 use filament_exact::{EffectiveId, MemberId, MemberOwner, PathSegmentView};
+use ix_trace_rs::implements;
 
 use crate::native_row as charge;
 use crate::{IdentityFileRefusal, NativeRowError, ReadIdentityRows};
@@ -56,7 +57,8 @@ pub(super) fn with_identity_row_selection(
     emission
 }
 
-pub(crate) fn identity_rows(
+#[implements("FR-531-AC-21")]
+pub fn identity_rows(
     emission: &Emission,
     package: &filament_contract_model::CheckedPackageV2,
     budget: &mut NativeJoinBudget,

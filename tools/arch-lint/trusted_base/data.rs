@@ -298,6 +298,7 @@ const CLASSES: Classes = Classes {
         "fsl-forms",
         "fsl-semantics-value",
         "fsl-semantics",
+        "fsl-package-base",
         "fsl-package",
         "fsl-route",
         "fsl-eval",
