@@ -25,10 +25,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 107
+upward = 104
 sideways = 10
 scc_modules = 34
-items_upward = 408
+items_upward = 393
 items_sideways = 13
 
 [[crates]]
@@ -46,7 +46,7 @@ paths = [
     "model_check::hyper_counterexample", "model_check::hyper_outcome",
     "model_check::hyper_smt_outcome", "model_check::identity", "model_check::item",
     "model_check::limits", "model_check::outcome", "model_check::state_graph",
-    "model_check::subject_identity", "statistical::claim",
+    "model_check::subject_identity", "statistical::claim", "statistical::verdict",
 ]
 
 [[crates]]
@@ -77,6 +77,7 @@ rank = 2
 paths = [
     "certificate", "hybrid", "hybrid_replay", "probability_certificate",
     "probability_certificate_wire", "probability_certificate_tests", "smt",
+    "timed::explore",
 ]
 
 [[crates]]

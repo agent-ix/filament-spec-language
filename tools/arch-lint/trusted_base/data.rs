@@ -204,6 +204,7 @@ const CLASSES: Classes = Classes {
         "shared_wire/diagnostic_measure.rs",
         "shared_wire/graph_evidence.rs",
         "shared_wire/located_reason.rs",
+        "shared_wire/model_step.rs",
         "shared_wire/rational.rs",
         "shared_wire/state.rs",
         "shared_wire/transition.rs",

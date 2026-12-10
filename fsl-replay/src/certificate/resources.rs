@@ -4,6 +4,7 @@
 //! The scope borrows the invocation's existing meter and cancellation handle.
 //! It owns no quota, task plan, source model, trace or producer judgement.
 
+pub use crate::proof_result::certificate_refusals::CheckerResourceRefusal;
 use ix_trace_rs::implements;
 
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
@@ -27,32 +28,6 @@ pub struct CheckerResources<'a> {
     pub identity: IdentityLimits,
     /// The original cancellation handle, also installed on `accounting`.
     pub cancel: &'a Cancel,
-}
-
-/// Resource failure preserves its native cause without a checking judgement.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum CheckerResourceRefusal {
-    /// The original cumulative meter denied its next charge.
-    #[error("checker accounting stopped: {0:?}")]
-    Accounting(Box<Incomplete>),
-    /// The original invocation cancellation cause.
-    #[error("checker cancelled: {0:?}")]
-    Cancelled(CancelCause),
-    /// The model identity primitive refused its bounded operation.
-    #[error("checker identity stopped: {0}")]
-    Identity(ModelKeyError),
-    /// The allocator refused storage after its resource admission.
-    #[error("checker allocation refused")]
-    Allocation,
-    /// A representation size cannot fit the platform's index type.
-    #[error("checker size overflow")]
-    SizeOverflow,
-    /// The meter must poll the supplied original cancellation handle.
-    #[error("checker requires its original meter cancellation handle")]
-    CancellationHandle,
-    /// An internal resource contract failed.
-    #[error("checker resource fault: {0:?}")]
-    Fault(InternalFault),
 }
 
 pub(crate) struct Scope<'m, 'c> {

@@ -39,6 +39,7 @@ use serde::{Serialize, Serializer};
 use std::collections::BTreeSet;
 
 mod basis_wire;
+pub(crate) mod certificate_refusals;
 pub(crate) mod claim_forms;
 mod cross_check;
 pub(crate) mod cross_check_vocabulary;
@@ -59,6 +60,8 @@ pub(crate) use read_proof_cap::RetainedProofView;
 pub(crate) use retention::shared_storage_bytes;
 pub use retention::RetainedUncertifiedProof;
 pub(crate) mod warning_retention;
+pub(crate) mod protocol_causes;
+pub(crate) mod refinement_values;
 pub(crate) mod solver_basis;
 pub(crate) mod verdict_label;
 pub(crate) use warning_retention::RecordWarning;
