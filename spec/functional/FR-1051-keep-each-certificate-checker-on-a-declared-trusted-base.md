@@ -747,6 +747,7 @@ route; a route it does not yet cover is tracked by QSL-3500.
 | R-58 to R-61 | Refinement trace; timed refinement trace; free-delay refinement trace; protocol assumption witness | not yet (refinement, protocols) |
 | R-62 | Operation-contract counterexample | not yet (contract claims) |
 | R-63 | EN-5 `on-each-timed-window/v1` (kind `timed-windows`): per-instance time-window documents of an `on each` time-window claim under a workload, digital route | covered |
+| R-64 | FR-650 plan certificate checker: potential certificates for optimal plans and closure certificates for infeasible plans over checked syntheses | not yet (plan certificates) |
 
 Checker code owns fairness constraint assembly, lasso judgment, component
 traversal and fair-cycle refinement. The native fairness records are B-12 data
