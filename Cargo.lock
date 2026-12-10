@@ -4034,6 +4034,7 @@ dependencies = [
  "filament-exact",
  "filament-observation",
  "filament-semantic-value",
+ "filament-spec-language",
  "filament-specification-qualification",
  "filament-walk",
  "fsl-analyze",

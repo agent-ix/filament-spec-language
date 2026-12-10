@@ -1101,7 +1101,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             .temporal_clauses()
             .iter()
             .find(|clause| {
-                clause.identity() == *claim.item.claim.node()
+                clause.identity() == claim.item.claim.node()
                     && clause.claim() == claim.item.claim.origin()
             })
             .expect("the selected temporal clause is in the checked package");

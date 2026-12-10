@@ -210,7 +210,7 @@ fn a_protocol_tp3_claim_settles_from_the_package_as_from_source() {
 #[trace("TC-2920", "FR-1030-AC-11")]
 #[test]
 fn the_emitted_clause_node_carries_its_on_each_activation() {
-    use fsl_package::checked_views::ActivationArgument as Activation;
+    use fsl_package::checked_views::ActivationArgument;
     use fsl_package::{AnalysisView, BarePackage, EmitLimits, V2ReadLimits};
 
     let model = crate::counter::document(false);

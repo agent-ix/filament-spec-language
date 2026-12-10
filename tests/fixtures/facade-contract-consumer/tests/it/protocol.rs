@@ -299,7 +299,7 @@ fn verify_protocol_facts() {
         fsl_package::protocol_view::ControlOperation::Await,
         "Wait",
     );
-    let anchor_edge = fsl_package::protocol_view::CausalEdge {
+    let anchor_edge = fsl_package::protocol_view::ProtocolCausalEdge {
         from: fsl_package::protocol_view::PortRef {
             node: applied.node_id.clone(),
             port: fsl_package::protocol_view::Port::Exit,
