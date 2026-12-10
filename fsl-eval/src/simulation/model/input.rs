@@ -39,7 +39,7 @@ use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedObservations, ModelSelections};
 use fsl_semantics::model::state::StateModel;
-use fsl_semantics::source::footprint::{
+use fsl_semantics::model::footprint::{
     derive_atom_reads, derive_attempt_footprint_fallback_with_reference_literals,
     derive_constraint_reads, derive_footprint, derive_guard_reads, derive_node_reads,
     derive_selected_footprint_with_reference_literals, derive_slot_reads, reference_literals_of,
@@ -481,8 +481,7 @@ impl<'a> ModelCheckInput<'a> {
     /// re-normalizes: [`Self::model_selections`] and [`Self::source_packages`].
     #[implements("FR-940-AC-61")]
     pub fn model_inputs(&self) -> ModelSelections<'a> {
-        let selections = ModelSelections::new(self.model_selections, self.source_packages)
-            .with_clock_places(self.timed_models);
+        let selections = ModelSelections::new(self.model_selections, self.source_packages);
         match self.clock_declarations {
             Some(table) => selections.with_clock_declaration_table(table),
             None => selections,
@@ -769,22 +768,19 @@ impl ProbabilisticParts {
                 }
             })
             .collect();
-        world
+        let operations = world
             .read_state_object_types(&mut model, &unit_names, cancel, native_budget)
             .map_err(|failure| match failure {
                 fsl_package::BareStateObjectFailure::Native(failure) => PendingPackageForm::World(
                     fsl_package::BareSelectionFailure::NativeJoin(failure),
                 ),
-                fsl_package::BareStateObjectFailure::Types(
-                    fsl_semantics::model::state::StateObjectTypesFailure::Admission(failure),
-                ) => PendingPackageForm::Model(failure),
-                fsl_package::BareStateObjectFailure::Types(
-                    fsl_semantics::model::state::StateObjectTypesFailure::Assembly(refusal),
-                ) => PendingPackageForm::Operations(refusal),
+                fsl_package::BareStateObjectFailure::Admission(failure) => {
+                    PendingPackageForm::Model(failure)
+                }
+                fsl_package::BareStateObjectFailure::Assembly(refusal) => {
+                    PendingPackageForm::Operations(refusal)
+                }
             })?;
-        let operations = model
-            .operation_table(&unit_names)
-            .map_err(PendingPackageForm::Operations)?;
         let nodes = package
             .probabilistic()
             .map_err(PendingPackageForm::ProbabilisticNodes)?;
@@ -991,7 +987,7 @@ impl<'p> PackageModelInput<'p> {
     /// (FR-517 handoff identity rows, FR-531), with the domain package
     /// documents `packages` bound to its model selections (FR-850
     /// "Admission"). Its operation table is the one S3's assembly declares for
-    /// those packages ([`fsl_semantics::check::model_operation_table`]), so a
+    /// those packages (through `fsl-package`), so a
     /// step applies the operations and effects the source route applies.
     ///
     /// Its random parameters and workloads are the ones the package's
@@ -1060,15 +1056,18 @@ impl<'p> PackageModelInput<'p> {
         )?;
         // A value-invariant run reads every object type's attributes.
         input
-            .model
-            .require_object_attributes()
+            .world
+            .require_model_object_attributes(&input.model)
             .map_err(|failure| match failure {
-                fsl_semantics::model::state::StateObjectTypesFailure::Admission(failure) => {
+                fsl_package::BareStateObjectFailure::Admission(failure) => {
                     PendingPackageForm::Model(failure)
                 }
-                fsl_semantics::model::state::StateObjectTypesFailure::Assembly(refusal) => {
+                fsl_package::BareStateObjectFailure::Assembly(refusal) => {
                     PendingPackageForm::Operations(refusal)
                 }
+                fsl_package::BareStateObjectFailure::Native(failure) => PendingPackageForm::World(
+                    fsl_package::BareSelectionFailure::NativeJoin(failure),
+                ),
             })?;
         Ok(input)
     }
@@ -1116,15 +1115,18 @@ impl<'p> PackageModelInput<'p> {
             Some(refinements),
         )?;
         input
-            .model
-            .require_object_attributes()
+            .world
+            .require_model_object_attributes(&input.model)
             .map_err(|failure| match failure {
-                fsl_semantics::model::state::StateObjectTypesFailure::Admission(failure) => {
+                fsl_package::BareStateObjectFailure::Admission(failure) => {
                     PendingPackageForm::Model(failure)
                 }
-                fsl_semantics::model::state::StateObjectTypesFailure::Assembly(refusal) => {
+                fsl_package::BareStateObjectFailure::Assembly(refusal) => {
                     PendingPackageForm::Operations(refusal)
                 }
+                fsl_package::BareStateObjectFailure::Native(failure) => PendingPackageForm::World(
+                    fsl_package::BareSelectionFailure::NativeJoin(failure),
+                ),
             })?;
         Ok(input)
     }
@@ -2700,9 +2702,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         _slot: &fsl_package::BareSlot,
         _projection: &fsl_package::ReaderProtocolProjection,
         _over: &NodeKey,
-        _budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+        _budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
     ) -> Result<
-        Result<BodyReads, fsl_semantics::source::footprint::FootprintDerivationError>,
+        Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError>,
         InternalFault,
     > {
         Err(PACKAGE_FORM)
@@ -4682,12 +4684,12 @@ impl ModelEvaluator for BarePackage<'_> {
         slot: &fsl_package::BareSlot,
         projection: &fsl_package::ReaderProtocolProjection,
         over: &NodeKey,
-        budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+        budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
     ) -> Result<
-        Result<BodyReads, fsl_semantics::source::footprint::FootprintDerivationError>,
+        Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError>,
         InternalFault,
     > {
-        use fsl_semantics::source::footprint::FootprintDerivationError;
+        use fsl_semantics::model::footprint::FootprintDerivationError;
 
         if budget.reserve(8).is_err() {
             return Ok(Err(FootprintDerivationError::Denied));
@@ -5122,7 +5124,7 @@ fn package_footprint(
         model,
         &clauses,
         reference_literals,
-        fsl_semantics::source::footprint::PackageOperation {
+        fsl_semantics::model::footprint::PackageOperation {
             receiver_type,
             declaring,
             operation,

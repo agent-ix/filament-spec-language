@@ -847,7 +847,7 @@ fn scalar_type(
             };
             if super::type_form::is_clock_type_form(target) {
                 return Ok(ValueTypeRef::Resolved(Box::new(
-                    crate::check::clock_reference_type(),
+                    crate::model::clock_reference::clock_reference_type(),
                 )));
             }
             let TypeFormHead::Name(name) = &target.head else {
@@ -1118,7 +1118,7 @@ pub fn source_identity(package_name: &str, position: usize) -> String {
 /// by. `None` when `object` is no artifact id.
 #[must_use]
 pub fn source_type_node_key(package_name: &str, object: &str) -> Option<filament_exact::NodeKey> {
-    super::node_path::source_object_node_key(package_name, object)
+    crate::value::node_path::source_object_node_key(package_name, object)
 }
 
 /// Builds the source object's assembly error at its declaration span.

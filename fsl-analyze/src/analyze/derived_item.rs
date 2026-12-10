@@ -24,7 +24,7 @@ use fsl_replay::{
     TemporalCounterexample,
 };
 use fsl_route::request::ItemKind;
-use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
 use ix_trace_rs::implements;
 
 use super::clause_item::{request_and_envelope_model_subject, ReplayInputs, WireParts};

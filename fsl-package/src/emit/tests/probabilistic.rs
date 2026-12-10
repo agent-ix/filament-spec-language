@@ -8,6 +8,7 @@
 use super::admission_corpus::config_version_unit;
 use super::*;
 use filament_semantic_value::checking::CheckMode;
+use fsl_semantics::check::StateModelAssembly;
 
 /// The ConfigVersion unit with a workload and a reward on `attemptUpdate`.
 fn probabilistic_package() -> CheckedPackage {

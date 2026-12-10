@@ -48,12 +48,15 @@ impl ValueEncoder {
                     declared,
                 ) = record
                 {
-                    if let Ok(Some(key)) = crate::check::record_node_key(record) {
+                    if let Ok(Some(key)) = crate::model::key::record_node_key(record) {
                         records.insert(key, declared.key.node.clone());
                     }
                 }
             }
-            let declared = crate::check::variant_type_declarations(&view.view, "")
+            let declared = crate::model::variant_declaration::variant_type_declarations(
+                &view.view,
+                "",
+            )
                 .map_err(|_| fault("variant-type-declaration"))?;
             for (key, declaration) in declared {
                 for case in declaration.cases() {

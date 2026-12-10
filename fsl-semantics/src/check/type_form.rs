@@ -641,7 +641,9 @@ fn resolve_builtin<'f>(
         BuiltinType::Reference => {
             let target = only_argument(form)?;
             if is_clock_type_form(target) {
-                return Ok(Step::Leaf(super::clock_reference_type()));
+                return Ok(Step::Leaf(
+                    crate::model::clock_reference::clock_reference_type(),
+                ));
             }
             let TypeFormHead::Name(name) = &target.head else {
                 return Err(malformed(form));

@@ -5,7 +5,6 @@
 //! source identities and retained source-analysis data that remain owned by
 //! FSL.
 
-pub use crate::check::footprint;
 pub use crate::check::{named_populations, ClaimRef, SourceRefinement};
 pub use crate::check::node_walk::NodeWalk;
 pub use crate::check::operation_text;
@@ -196,5 +195,3 @@ pub fn hyper_match_site(
         _ => format!("hyper match {conjunct}"),
     })
 }
-
-pub use crate::check::observation::admit_location_match_with_work;

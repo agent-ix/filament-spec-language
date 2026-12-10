@@ -30,12 +30,12 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use ix_trace_rs::implements;
 
 use super::check::{EnumBinding, NamedScope};
-use super::node_path;
 use super::source_facts::PlanFacts;
 use super::{CheckCause, Scope, SemanticCheckRefusal};
 use crate::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
 };
+use crate::value::node_path;
 use crate::value::semantic_node::{NodeOwner, OwnerSelection, OwnerSubject};
 use filament_checked::construct;
 use filament_checked::model::plan::{CheckedPlan, PlanOperation, PlanPopulation};

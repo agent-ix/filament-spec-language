@@ -115,11 +115,11 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
     }
 }
 
-impl<'arena> fsl_semantics::source::footprint::AtomNode<'arena> for ReaderNode<'arena> {
+impl<'arena> fsl_semantics::model::footprint::AtomNode<'arena> for ReaderNode<'arena> {
     type Children = NodeChildren<'arena, Self>;
 
-    fn form(self) -> fsl_semantics::source::footprint::AtomForm<'arena, Self> {
-        fsl_semantics::source::footprint::atom_form(
+    fn form(self) -> fsl_semantics::model::footprint::AtomForm<'arena, Self> {
+        fsl_semantics::model::footprint::atom_form(
             NodeSource::kind(self),
             NodeSource::value_type(self),
             |child| NodeSource::at(self, child),
@@ -133,7 +133,7 @@ impl<'arena> fsl_semantics::source::footprint::AtomNode<'arena> for ReaderNode<'
     }
 }
 
-impl<'arena> fsl_semantics::source::footprint::ReadNode<'arena> for ReaderNode<'arena> {
+impl<'arena> fsl_semantics::model::footprint::ReadNode<'arena> for ReaderNode<'arena> {
     type Child = usize;
     type Literal = CheckedLiteral;
     type Children = NodeChildren<'arena, Self>;
@@ -161,7 +161,7 @@ impl<'arena> fsl_semantics::source::footprint::ReadNode<'arena> for ReaderNode<'
 
     fn callee(
         self,
-        _graph: Option<&'arena fsl_semantics::CheckedGraph>,
+        _graph: Option<&'arena dyn fsl_semantics::model::footprint::FootprintGraph>,
         function: usize,
     ) -> Option<Self> {
         NodeSource::callee(self, None, function).map(|callee| callee.body)
@@ -180,11 +180,11 @@ fn clause_body<'p>(
     projected: &'p ProjectedClause,
     operation: Option<&filament_checked::model::operation::OperationDeclaration>,
 ) -> Result<
-    fsl_semantics::source::footprint::ClauseBody<'p, ReaderNode<'p>>,
-    fsl_semantics::source::footprint::FootprintRefusal,
+    fsl_semantics::model::footprint::ClauseBody<'p, ReaderNode<'p>>,
+    fsl_semantics::model::footprint::FootprintRefusal,
 > {
     use filament_checked::model::observation::Observation;
-    use fsl_semantics::source::footprint::FootprintRefusal;
+    use fsl_semantics::model::footprint::FootprintRefusal;
     let declaration = &projected.declaration;
     let mut types = vec![ValueType::Reference(declaration.context.clone())];
     let mut binds_result = false;
@@ -223,7 +223,7 @@ fn clause_body<'p>(
         .collect();
     let observation = declaration.observation;
     let root = ReaderNode::root(projected.clause.projection());
-    Ok(fsl_semantics::source::footprint::ClauseBody {
+    Ok(fsl_semantics::model::footprint::ClauseBody {
         name: &declaration.name,
         identity: declaration.identity.clone(),
         context: declaration.context.clone(),
@@ -232,7 +232,7 @@ fn clause_body<'p>(
             .as_ref()
             .map(|owner| (owner.declaring.clone(), owner.operation.clone())),
         binds_result,
-        pre_reads: fsl_semantics::source::footprint::pre_observed_locations(
+        pre_reads: fsl_semantics::model::footprint::pre_observed_locations(
             root,
             observation,
             parameters.len(),
@@ -249,7 +249,7 @@ fn clause_body<'p>(
 ///
 /// # Errors
 ///
-/// [`fsl_semantics::source::footprint::FootprintRefusal`] as the derivation
+/// [`fsl_semantics::model::footprint::FootprintRefusal`] as the derivation
 /// refuses.
 pub(crate) fn package_operation_footprint(
     types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -259,17 +259,17 @@ pub(crate) fn package_operation_footprint(
         (filament_exact::EffectiveId, Vec<u8>),
         Vec<filament_checked::key::DeclarationKey>,
     >,
-    operation: fsl_semantics::source::footprint::PackageOperation<'_>,
+    operation: fsl_semantics::model::footprint::PackageOperation<'_>,
     select: &dyn Fn(filament_exact::NodeKey) -> bool,
 ) -> Result<
-    fsl_semantics::source::footprint::SymbolicFootprint,
-    fsl_semantics::source::footprint::FootprintRefusal,
+    fsl_semantics::model::footprint::SymbolicFootprint,
+    fsl_semantics::model::footprint::FootprintRefusal,
 > {
     let bodies: Vec<_> = clauses
         .iter()
         .map(|clause| clause_body(clause, Some(operation.operation)))
         .collect::<Result<_, _>>()?;
-    fsl_semantics::source::footprint::derive_selected_footprint_over(
+    fsl_semantics::model::footprint::derive_selected_footprint_over(
         types,
         model,
         &bodies,
@@ -289,13 +289,13 @@ pub(crate) fn package_constraint_reads(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     clause: &ProjectedClause,
-) -> Result<BodyReads, fsl_semantics::source::footprint::FootprintRefusal> {
+) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
     let body = clause_body(clause, None)?;
     let reads =
-        fsl_semantics::source::footprint::derive_constraint_reads_over(types, model, &body)?;
+        fsl_semantics::model::footprint::derive_constraint_reads_over(types, model, &body)?;
     Ok(BodyReads {
         reads,
-        literals: fsl_semantics::source::footprint::reference_literals_of(body.root),
+        literals: fsl_semantics::model::footprint::reference_literals_of(body.root),
     })
 }
 
@@ -311,13 +311,13 @@ pub(crate) fn package_term_reads(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     receivers: &[usize],
-) -> Result<BodyReads, fsl_semantics::source::footprint::FootprintRefusal> {
+) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
-        reads: fsl_semantics::source::footprint::derive_atom_reads_over(
+        reads: fsl_semantics::model::footprint::derive_atom_reads_over(
             types, model, receivers, root,
         )?,
-        literals: fsl_semantics::source::footprint::reference_literals_of(root),
+        literals: fsl_semantics::model::footprint::reference_literals_of(root),
     })
 }
 
@@ -334,17 +334,17 @@ pub(crate) fn package_guard_reads(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     receivers: &[usize],
-) -> Result<BodyReads, fsl_semantics::source::footprint::FootprintRefusal> {
+) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
-        reads: fsl_semantics::source::footprint::derive_guard_reads_over(
+        reads: fsl_semantics::model::footprint::derive_guard_reads_over(
             types,
             model,
             &[],
             receivers,
             root,
         )?,
-        literals: fsl_semantics::source::footprint::reference_literals_of(root),
+        literals: fsl_semantics::model::footprint::reference_literals_of(root),
     })
 }
 
@@ -357,13 +357,13 @@ pub(crate) fn package_node_reads(
     name: &str,
     parameters: &[(String, ValueType)],
     receivers: &[usize],
-) -> Result<BodyReads, fsl_semantics::source::footprint::FootprintRefusal> {
+) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
-        reads: fsl_semantics::source::footprint::derive_node_reads_over(
+        reads: fsl_semantics::model::footprint::derive_node_reads_over(
             types, model, name, parameters, receivers, root,
         )?,
-        literals: fsl_semantics::source::footprint::reference_literals_of(root),
+        literals: fsl_semantics::model::footprint::reference_literals_of(root),
     })
 }
 
@@ -376,14 +376,14 @@ pub(crate) fn package_node_reads_diagnostic(
     name: &str,
     parameters: &[(&str, &ValueType)],
     receivers: &[usize],
-    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
-) -> Result<BodyReads, fsl_semantics::source::footprint::FootprintDerivationError> {
+    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
-        reads: fsl_semantics::source::footprint::derive_node_reads_over_with_budget(
+        reads: fsl_semantics::model::footprint::derive_node_reads_over_with_budget(
             types, model, None, name, parameters, receivers, root, budget,
         )?,
-        literals: fsl_semantics::source::footprint::reference_literals_of_with_budget(
+        literals: fsl_semantics::model::footprint::reference_literals_of_with_budget(
             root, budget,
         )?,
     })
@@ -404,13 +404,13 @@ pub(crate) fn package_operation_footprint_diagnostic(
         filament_checked::key::DeclarationKey,
         std::sync::Arc<Vec<fsl_semantics::model::state::StateField>>,
     >,
-    reference_literals: &fsl_semantics::source::footprint::ReferenceLiterals,
-    operation: fsl_semantics::source::footprint::PackageOperation<'_>,
+    reference_literals: &fsl_semantics::model::footprint::ReferenceLiterals,
+    operation: fsl_semantics::model::footprint::PackageOperation<'_>,
     selected: &std::collections::BTreeSet<filament_exact::NodeKey>,
-    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
 ) -> Result<
-    fsl_semantics::source::footprint::SymbolicFootprint,
-    fsl_semantics::source::footprint::FootprintDerivationError,
+    fsl_semantics::model::footprint::SymbolicFootprint,
+    fsl_semantics::model::footprint::FootprintDerivationError,
 > {
     package_operation_footprint_diagnostic_selecting(
         types,
@@ -439,16 +439,16 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
         filament_checked::key::DeclarationKey,
         std::sync::Arc<Vec<fsl_semantics::model::state::StateField>>,
     >,
-    reference_literals: &fsl_semantics::source::footprint::ReferenceLiterals,
-    operation: fsl_semantics::source::footprint::PackageOperation<'_>,
+    reference_literals: &fsl_semantics::model::footprint::ReferenceLiterals,
+    operation: fsl_semantics::model::footprint::PackageOperation<'_>,
     selected: Option<&std::collections::BTreeSet<filament_exact::NodeKey>>,
-    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
 ) -> Result<
-    fsl_semantics::source::footprint::SymbolicFootprint,
-    fsl_semantics::source::footprint::FootprintDerivationError,
+    fsl_semantics::model::footprint::SymbolicFootprint,
+    fsl_semantics::model::footprint::FootprintDerivationError,
 > {
     use filament_checked::model::observation::Observation;
-    use fsl_semantics::source::footprint::{
+    use fsl_semantics::model::footprint::{
         ClauseBody, FootprintDerivationError, FootprintRefusal,
     };
     let mut retained = Vec::new();
@@ -551,7 +551,7 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
             footprint_push(&mut parameters, (name.as_str(), value_type), budget)?;
         }
         let root = ReaderNode::root(projected.clause.projection());
-        let pre_reads = fsl_semantics::source::footprint::pre_observed_locations_with_budget(
+        let pre_reads = fsl_semantics::model::footprint::pre_observed_locations_with_budget(
             root,
             declaration.observation,
             parameters.len(),
@@ -585,7 +585,7 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
             budget,
         )?;
     }
-    fsl_semantics::source::footprint::derive_footprint_over_selecting_with_budget(
+    fsl_semantics::model::footprint::derive_footprint_over_selecting_with_budget(
         types,
         model,
         &bodies,
@@ -600,9 +600,9 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
 fn footprint_push<T>(
     values: &mut Vec<T>,
     value: T,
-    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
-) -> Result<(), fsl_semantics::source::footprint::FootprintDerivationError> {
-    use fsl_semantics::source::footprint::FootprintDerivationError;
+    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+) -> Result<(), fsl_semantics::model::footprint::FootprintDerivationError> {
+    use fsl_semantics::model::footprint::FootprintDerivationError;
     budget
         .work(1)
         .map_err(|_| FootprintDerivationError::Denied)?;
@@ -623,9 +623,9 @@ fn footprint_push<T>(
 }
 fn footprint_text_work(
     text: &str,
-    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
-) -> Result<(), fsl_semantics::source::footprint::FootprintDerivationError> {
-    use fsl_semantics::source::footprint::FootprintDerivationError;
+    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+) -> Result<(), fsl_semantics::model::footprint::FootprintDerivationError> {
+    use fsl_semantics::model::footprint::FootprintDerivationError;
     let units = u64::try_from(text.len()).map_err(|_| FootprintDerivationError::SizeOverflow)?;
     budget
         .work(units)
@@ -633,9 +633,9 @@ fn footprint_text_work(
 }
 fn footprint_text(
     text: &str,
-    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
-) -> Result<String, fsl_semantics::source::footprint::FootprintDerivationError> {
-    use fsl_semantics::source::footprint::FootprintDerivationError;
+    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+) -> Result<String, fsl_semantics::model::footprint::FootprintDerivationError> {
+    use fsl_semantics::model::footprint::FootprintDerivationError;
     footprint_text_work(text, budget)?;
     budget
         .reserve(text.len())
@@ -651,10 +651,10 @@ fn footprint_text(
 }
 fn footprint_effective_copy(
     value: &filament_exact::EffectiveId,
-    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
-) -> Result<filament_exact::EffectiveId, fsl_semantics::source::footprint::FootprintDerivationError>
+    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+) -> Result<filament_exact::EffectiveId, fsl_semantics::model::footprint::FootprintDerivationError>
 {
-    use fsl_semantics::source::footprint::FootprintDerivationError;
+    use fsl_semantics::model::footprint::FootprintDerivationError;
     for part in value.owner_chain() {
         budget
             .work(1)
@@ -675,9 +675,9 @@ fn footprint_effective_copy(
 fn footprint_effective_equal(
     left: &filament_exact::EffectiveId,
     right: &filament_exact::EffectiveId,
-    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
-) -> Result<bool, fsl_semantics::source::footprint::FootprintDerivationError> {
-    use fsl_semantics::source::footprint::FootprintDerivationError;
+    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+) -> Result<bool, fsl_semantics::model::footprint::FootprintDerivationError> {
+    use fsl_semantics::model::footprint::FootprintDerivationError;
     for value in [left, right] {
         budget
             .work(1)
@@ -702,12 +702,12 @@ pub(crate) fn package_slot_reads(
     model: &fsl_semantics::model::state::StateModel,
     name: &str,
     parameters: &[(String, ValueType)],
-) -> Result<BodyReads, fsl_semantics::source::footprint::FootprintRefusal> {
+) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
-        reads: fsl_semantics::source::footprint::derive_slot_reads_over(
+        reads: fsl_semantics::model::footprint::derive_slot_reads_over(
             types, model, name, parameters, root,
         )?,
-        literals: fsl_semantics::source::footprint::reference_literals_of(root),
+        literals: fsl_semantics::model::footprint::reference_literals_of(root),
     })
 }

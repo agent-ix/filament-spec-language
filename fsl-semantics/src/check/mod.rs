@@ -69,6 +69,11 @@
 // resolution and typing) -- the inception is the spec's own naming, not an
 // accidental collision this file introduced.
 use crate::check::node_walk::NodeWalk;
+pub use crate::value::node_path;
+
+#[cfg(test)]
+#[path = "../value/node_path/tests.rs"]
+mod node_path_tests;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys, ProtocolNodeId};
 use filament_checked::model::timed::ClockPlaceStep;
@@ -89,7 +94,6 @@ mod clock_order;
 mod composition;
 mod dispatch_link;
 pub mod evaluator;
-pub mod footprint;
 mod guarantee;
 mod induction;
 mod numeric_conversion;
@@ -128,7 +132,7 @@ mod facts;
 mod family;
 // The scalar limits of a caller that bounds nothing itself, for the model
 // layer's kernel admissions (a Text snapshot value's retention).
-pub(crate) use family::SCALAR_LIMITS_UNLIMITED as UNBOUNDED_SCALAR_LIMITS;
+pub(crate) use crate::value::limits::SCALAR_LIMITS_UNLIMITED as UNBOUNDED_SCALAR_LIMITS;
 mod field_refinement;
 mod identity;
 mod model_conformance;
@@ -158,20 +162,24 @@ pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
 pub use temporal_source::{SourcePreparedCheckRefusal, SourceUseIdentity};
 mod layer;
 pub(crate) mod lowering;
-pub(crate) use assemble::variant_type_declarations;
-pub(crate) use lowering::record_node_key;
+mod state_assembly;
+mod source_declarations;
 pub use lowering::type_invariant_site;
 pub use lowering::{protocol_site, write_protocol_site, ProtocolSite, RelatedSide};
+pub use state_assembly::{StateModelAssembly, StateObjectTypesFailure};
+pub use source_declarations::{
+    source_declarations_from_graph, source_declarations_from_graph_with_composites,
+};
 mod diagnostic_join;
 mod diagnostic_points;
 mod extension;
+mod fault;
+mod footprint_adapter;
 mod hybrid;
 mod hybrid_locus;
 mod hybrid_synthesis;
 mod hyper_clause;
 mod node_key;
-pub mod node_path;
-pub(crate) mod observation;
 mod operation_body;
 mod operation_clause;
 mod package_terms;
@@ -425,6 +433,7 @@ pub use lowering::use_capture::{
 };
 use std::fmt;
 
+pub use crate::model::clock_reference::clock_reference_target;
 pub use check::Scope;
 pub use claims::{
     ClaimSite, PathConditionView, PathGuard, RequirementMap, RequirementRecord, ResultBound,
@@ -493,22 +502,6 @@ pub(crate) fn clock_place_node_key(
 
 /// The kernel type of `Reference<Clock>` (FR-230-AC-71): filament-exact's
 /// clock-place reference, never an object reference.
-pub(crate) fn clock_reference_type() -> filament_exact::ValueType {
-    filament_exact::ValueType::ClockReference
-}
-
-/// Effective object type identity carried by a canonical clock-place reference.
-///
-/// Model evaluators use this identity when translating a retained
-/// `ClockPlaceReference` into the common reference-key form used by candidate
-/// enumeration.
-pub fn clock_reference_target() -> filament_exact::EffectiveId {
-    filament_exact::EffectiveId::new(
-        None,
-        filament_exact::OriginalDeclarationKey::new("filament/native", "Clock"),
-    )
-}
-
 /// Mint a derived node under FSpec FR-322's non-group path rule:
 /// `[node_tag, semantic_form, ...operands]` in the containing package.
 /// Recursion-group members use their producer-chosen path instead.
@@ -521,7 +514,7 @@ pub fn derived_node_key(
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
     node_path::node_key(
         package_name,
-        node_path::derived_path(node_tag, semantic_form, operands)?,
+        node_path::derived_path(node_tag.as_str(), semantic_form, operands)?,
         ordinal,
     )
 }
@@ -1042,7 +1035,9 @@ type OccurrencesByLocation =
 
 /// `occurrences` by canonical typed location, preserving each location's occurrence order.
 #[implements("FR-226-AC-13")]
-fn occurrences_by_location(occurrences: &family::DeclarationOccurrences<Location>) -> OccurrencesByLocation {
+fn occurrences_by_location(
+    occurrences: &family::DeclarationOccurrences<Location>,
+) -> OccurrencesByLocation {
     let mut index = OccurrencesByLocation::new();
     for (key, origin, at) in occurrences.iter() {
         index.entry(at.clone()).or_default().push((key, origin));
@@ -3496,7 +3491,6 @@ impl SourceCheckedGraph {
             &self.model_selections,
             &self.source_packages,
         )
-        .with_clock_places(&self.timed_models)
         .with_clock_declaration_table(&self.clock_declaration_table)
     }
 
@@ -3509,7 +3503,7 @@ impl SourceCheckedGraph {
 
     fn check_clock_declaration_table(&mut self) -> Result<(), Vec<SemanticCheckRefusal>> {
         use crate::model::clock_reference::normalization::{
-            ClockDeclarationResolutionError, ClockDeclarationTable, SourceDeclarations,
+            ClockDeclarationResolutionError, ClockDeclarationTable,
         };
 
         if self.timed_models.is_empty() {
@@ -3523,7 +3517,7 @@ impl SourceCheckedGraph {
                 )))),
             }]
         };
-        let declarations = SourceDeclarations::from_graph(self).map_err(internal)?;
+        let declarations = source_declarations_from_graph(self).map_err(internal)?;
         let mut entries = Vec::new();
         let mut run_places = Vec::new();
         let mut locations = BTreeMap::new();
@@ -3566,10 +3560,10 @@ impl SourceCheckedGraph {
                     continue;
                 }
                 let template = declarations
-                    .clock_template(clock, clock_facts)
+                    .clock_template_rows(clock.path(), clock_facts.resolved_path())
                     .map_err(resolution)?;
                 let origin = declarations
-                    .clock_origin(clock, clock_facts)
+                    .clock_origin_rows(clock.path(), clock_facts.resolved_path())
                     .map_err(resolution)?;
                 locations.insert(origin.clone(), location.clone());
                 run_places.push((node.clone(), clock.owner().clone(), template.clone()));

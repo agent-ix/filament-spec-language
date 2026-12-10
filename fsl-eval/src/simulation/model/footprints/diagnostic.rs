@@ -9,7 +9,7 @@ use std::sync::Arc;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_semantics::source::footprint::{
+use fsl_semantics::model::footprint::{
     FootprintDerivationError, FootprintObject, PackageOperation, ReferenceLiterals,
 };
 
@@ -190,7 +190,7 @@ impl ModelSystem<'_> {
             };
             let symbolic = match route {
                 OperationFootprintRoute::Source(package) => {
-                    fsl_semantics::source::footprint::derive_footprint_selecting_with_budget(
+                    fsl_semantics::model::footprint::derive_footprint_selecting_with_budget(
                         package.graph(),
                         &self.model,
                         &self.fields,
@@ -367,7 +367,7 @@ impl ModelSystem<'_> {
                         )?;
                     }
                     let reads =
-                        fsl_semantics::source::footprint::derive_node_reads_over_with_budget(
+                        fsl_semantics::model::footprint::derive_node_reads_over_with_budget(
                             package.graph().evaluator_scope().types(),
                             &self.model,
                             Some(package.graph()),
@@ -378,7 +378,7 @@ impl ModelSystem<'_> {
                             values.budget,
                         )?;
                     let literals =
-                        fsl_semantics::source::footprint::reference_literals_of_with_budget(
+                        fsl_semantics::model::footprint::reference_literals_of_with_budget(
                             body.root(),
                             values.budget,
                         )?;

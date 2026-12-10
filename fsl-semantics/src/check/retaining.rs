@@ -5591,16 +5591,16 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                     .parameters()
                     .iter()
                     .filter_map(|(name, value_type)| {
-                        footprint::parameter_target(value_type).map(|target| (name.clone(), target))
+                        crate::model::footprint::parameter_target(value_type).map(|target| (name.clone(), target))
                     })
                     .collect();
-                footprint::derive_from(
+                crate::model::footprint::derive_from(
                     scope.types(),
                     &state_clauses,
                     &model,
                     None,
                     None,
-                    footprint::Operation {
+                    crate::model::footprint::Operation {
                         receiver_type: binding.receiver.clone(),
                         declaring,
                         operation: &binding.operation.declaration(),

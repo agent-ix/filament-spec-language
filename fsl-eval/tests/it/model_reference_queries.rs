@@ -8,13 +8,13 @@
 //! `tests/model_population.rs`'s L01-L08 already back FR-153 at the
 //! `crate::model::population` layer; those calls never pass through
 //! `Expression::AllInstances`/`Expression::Lookup`, the `Typer`, `NodeKind`,
-//! `Machine` or `crate::value::model_query`'s own identity bridge — the
+//! `Machine` or `fsl_semantics::model::model_query`'s own identity bridge — the
 //! layer FSL #120 slice 1a actually adds. This file is L12 onward: the same
 //! TC-195 F1 model (`model.A`, `model.B`, generalization `B -> A`) and TC-198
 //! P1 population document, run as real source expressions with a
 //! `Value::Population` parameter and, for `lookup`, a `Value::Reference`
 //! argument bridged through `filament_exact::ObjectReference`/`UniverseId` and
-//! the object type's `EffectiveId` exactly as `crate::value::model_query`
+//! the object type's `EffectiveId` exactly as `fsl_semantics::model::model_query`
 //! does (ADR-013 §8 OQ-C ruling).
 
 use fsl_semantics::ExpressionRecord;
@@ -369,7 +369,7 @@ fn admitted_binding(view: &EffectiveView, document: &PopulationDocument) -> Popu
 
 /// A model type/universe/object identity as a checked
 /// `filament_exact::ObjectReference`, exactly as
-/// `crate::value::model_query::to_object_reference` converts a real
+/// `fsl_semantics::model::model_query::to_object_reference` converts a real
 /// `all_instances`/`lookup` result: the type is the same `EffectiveId`, and
 /// the universe is the same `filament_exact::UniverseId` (ADR-013 §8 OQ-C
 /// ruling). Test-side construction of an argument `Value::Reference`, not a
@@ -1646,7 +1646,7 @@ fn the_empty_lookup_equals_absent_exactly_when_the_key_is_not_held() {
 /// (`invalid_runtime_input`/`absent-key`) `crate::model::population::lookup`
 /// itself raises — backing FR-153-AC-2 (per-mode presence, `refused` mode)
 /// through the identity bridge's refusal path
-/// (`crate::value::model_query::model_refusal`), not only its success path.
+/// (`fsl_semantics::model::model_query::model_refusal`), not only its success path.
 #[test]
 #[trace(
     "FSpec-TC-198",
@@ -2447,8 +2447,8 @@ fn lookup_refuses_non_population_operand_as_ineligible() {
 /// FR-153-AC-3: a package may declare an object type its checked
 /// `TypeEnvironment` admits that a particular runtime `PopulationBinding`'s
 /// model never exports -- the checker cannot decide that (the
-/// "TypeEnvironment island", `crate::value::model_query`'s module docs), so
-/// `crate::value::model_query::resolve_target` must itself refuse it at
+/// "TypeEnvironment island", `fsl_semantics::model::model_query`'s module docs), so
+/// `fsl_semantics::model::model_query::resolve_target` must itself refuse it at
 /// evaluation, `ill_typed`/`type-mismatch`, the same cause
 /// `crate::model::population::all_instances`'s own `is_object_type` gives a
 /// declared type the model doesn't recognize -- never
@@ -2513,7 +2513,7 @@ fn all_instances_expression_target_declared_but_not_in_model_is_type_mismatch() 
 /// `l04b_lookup_wrong_length_universe_refuses_as_foreign` covers a
 /// wrong-length universe directly, at `crate::model::population::lookup`'s
 /// own byte-comparison layer.
-/// `crate::value::model_query::bridge_lookup_key` carries the foreign
+/// `fsl_semantics::model::model_query::bridge_lookup_key` carries the foreign
 /// universe's own bytes, so `lookup` itself -- the single owner of the
 /// FR-153 lookup order -- reaches this same outcome by its own byte
 /// comparison: the same `ModelIndex::conforms` check, the same single `lookup.key`
@@ -4794,7 +4794,7 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
 #[test]
 #[trace("TC-916", "FR-090-AC-14", "FR-090-AC-16")]
 fn model_query_shapes_fault_at_the_real_producers_without_added_query_charges() {
-    use fsl_semantics::value::model_query::{
+    use fsl_semantics::model::model_query::{
         evaluate_all_instances, evaluate_lookup, ModelQueryHalt,
     };
     let scenario = scenario();

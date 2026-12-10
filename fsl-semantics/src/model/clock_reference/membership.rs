@@ -4,7 +4,7 @@
 use ix_trace_rs::implements;
 use std::borrow::Cow;
 
-use crate::source::footprint::FootprintBudget;
+use crate::model::footprint::FootprintBudget;
 use filament_exact::{EffectiveId, ObjectReference};
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::budget::DiagnosticPreparationBudget;

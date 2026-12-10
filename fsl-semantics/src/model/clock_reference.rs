@@ -6,6 +6,42 @@ use ix_trace_rs::implements;
 
 mod membership;
 
+/// One row of a clock place's `resolved_path` (FSpec FR-322 "Timed-model
+/// nodes"): for one path step, its declaring type, the member it resolves
+/// to and that member's declared type, and for a step a slot follows, the
+/// collection's kind and bounds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlaceRow {
+    /// The declaring object, record, variant or collection type.
+    pub declaring_type: String,
+    /// The member identity: a field's declaration key, `<type>/union/<case>`
+    /// (`<type>/<case>` of a source timed model) or `<collection>[slot]`.
+    pub member_identity: String,
+    /// The member's declared type, rendered.
+    pub member_type: String,
+    /// `sequence`, `set`, `bag`, `ordered_set` when a slot step follows,
+    /// else `none`.
+    pub collection_kind: String,
+    /// The collection's minimum when a slot step follows, else empty.
+    pub minimum: String,
+    /// The collection's maximum (`unbounded` with none) when a slot step
+    /// follows, else empty.
+    pub maximum: String,
+}
+
+/// Effective object type identity carried by a canonical clock-place reference.
+pub fn clock_reference_target() -> filament_exact::EffectiveId {
+    filament_exact::EffectiveId::new(
+        None,
+        filament_exact::OriginalDeclarationKey::new("filament/native", "Clock"),
+    )
+}
+
+/// The kernel type of `Reference<Clock>` (FR-230-AC-71).
+pub(crate) fn clock_reference_type() -> filament_exact::ValueType {
+    filament_exact::ValueType::ClockReference
+}
+
 /// Route-neutral declared clock identity and its canonical text grammar.
 pub mod identity;
 /// Authenticated source declaration spelling shared by emission and clock ids.
@@ -15,7 +51,7 @@ pub mod path;
 
 /// Whether the target type is the native clock reference's exact target.
 pub fn is_clock_type(target: &filament_exact::EffectiveId) -> bool {
-    target == &crate::check::clock_reference_target()
+    target == &clock_reference_target()
 }
 
 /// Compare the canonical native target without constructing another identity.
@@ -43,7 +79,7 @@ pub fn is_clock_type_with(
 /// The FSL runtime type of an admitted Clock-reference DATA scalar.
 /// This is the same canonical native target used by source checking.
 pub fn reference_type() -> filament_exact::ValueType {
-    crate::check::clock_reference_type()
+    clock_reference_type()
 }
 
 /// Whether S names an actual object declaration the real owner conforms to.
@@ -78,13 +114,12 @@ pub struct DeclaredClockPlaces {
 impl DeclaredClockPlaces {
     /// A context without original declaration provenance cannot validate a
     /// transported v2 identity. Callers with an admitted table attach it below.
-    pub fn new(_models: &[filament_checked::model::timed::CheckedTimedModel]) -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
     /// Retain the exact checked declaration table once for model observations.
     pub fn with_declaration_table(
-        _models: &[filament_checked::model::timed::CheckedTimedModel],
         table: &normalization::ClockDeclarationTable,
     ) -> Self {
         Self {
@@ -106,7 +141,7 @@ impl DeclaredClockPlaces {
     ) -> Result<bool, crate::model::observation::ObservationPreparationError>
     where
         B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::source::footprint::FootprintBudget
+            + crate::model::footprint::FootprintBudget
             + ?Sized,
     {
         membership::Check::new(Some(budget))
@@ -394,7 +429,7 @@ pub fn encode_identity(
     let object = ObjectId::new(encoded).map_err(|_| identity::IdentityError::Malformed)?;
     Ok(ObjectReference::new(
         owner.universe().clone(),
-        crate::check::clock_reference_target(),
+        clock_reference_target(),
         object,
     ))
 }
