@@ -23,10 +23,6 @@ use super::types::{
 /// model reader. This carries input documents and limits, never a producer
 /// `ModelSystem` or a decision made by one.
 pub struct PlanCertificateBinding<'a> {
-    /// The checked model package whose plan is being verified.
-    pub package: &'a CheckedPackage,
-    /// The checked synthesis declaration whose certificate is being verified.
-    pub synthesis: &'a CheckedSynthesis,
     /// The admitted model package inputs.
     pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// Model normalization limits selected for the checked run.
@@ -43,10 +39,6 @@ pub struct PlanCertificateBinding<'a> {
     pub observation: fsl_semantics::model::observation::ObservationLimits,
     /// Package emission limit for model evaluation.
     pub emit: fsl_package::EmitLimits,
-    /// The checked policy clauses, in the request's order.
-    pub policies: Vec<&'a TemporalClauseNode>,
-    /// Scalar limits selected for checker-owned model evaluation.
-    pub scalar_limits: ScalarLimits,
 }
 
 /// A rule the independent checker evaluates for each plan certificate.
