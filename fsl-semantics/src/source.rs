@@ -7,7 +7,7 @@
 
 pub use crate::check::footprint;
 pub use crate::check::{named_populations, ClaimRef, SourceRefinement};
-pub use crate::check::node_walk::{dispatch_callees, NodeWalk};
+pub use crate::check::node_walk::NodeWalk;
 pub use crate::check::operation_text;
 pub use crate::check::recording_terms::{
     package_deadline, package_recording_terms, recording_fifo_binder, PackageRecordingBinder,
@@ -15,9 +15,9 @@ pub use crate::check::recording_terms::{
 };
 pub use crate::check::source_facts::SourceFactsCell;
 pub use crate::check::source_facts::{
-    admit_universes, admitted_population_type, claim_predicates, form_predicates,
-    guard_constraints, invariant_bounds, is_step_for_step, part_constraints, refinement_rows,
-    ClaimFacts, ClaimPredicateFacts, ClockFieldFacts, ClockPartFacts, GuardFacts, HyperClauseFacts,
+    admit_universes, admitted_population_type, claim_predicates, guard_constraints,
+    invariant_bounds, is_step_for_step, part_constraints, refinement_rows, ClaimFacts,
+    ClaimPredicateFacts, ClockFieldFacts, ClockPartFacts, GuardFacts, HyperClauseFacts,
     InvariantFacts, MatchConjunctFacts, PartFacts, PlanFacts, PredicateFacts,
     ProbabilisticModelFacts, ProtocolFacts, RefinementFacts, RelationFacts, ResetFacts,
     ResetsFacts, RowFacts, SelectionFacts, StateGraphClaimFacts, StepFacts, TaskSetFacts,
@@ -31,10 +31,10 @@ pub use crate::check::timed_by;
 pub use crate::check::AbstractionKey;
 pub use crate::check::NodeTag;
 pub use crate::check::{
-    argument_read_type, has_existential_match, has_universal_match, hyper_universals,
-    package_hyper_clause, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, MatchPart,
-    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
-    PackageHyperQuantifier, PackageMatchConjunct,
+    has_existential_match, has_universal_match, hyper_universals, package_hyper_clause,
+    CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, MatchPart, OperationContractClaim,
+    PackageAlignSkip, PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier,
+    PackageMatchConjunct,
 };
 pub use crate::check::{
     claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
@@ -43,10 +43,10 @@ pub use crate::check::{
     reads_at_activation, timed_interval_key, CheckedOperator, ClauseCheck,
 };
 pub use crate::check::{
-    guard_covered, package_alternative, package_constraint, package_guard, package_invariant,
-    package_part, package_predicate, package_reset, package_resets, written_of_pre_state,
-    AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry, GuardEntry,
-    InvariantEntry, PartEntry, PredicateEntry, ResetEntry, ResetsEntry, TimedModelDraft,
+    package_alternative, package_constraint, package_guard, package_invariant, package_part,
+    package_predicate, package_reset, package_resets, written_of_pre_state, AlternativeEntry,
+    ClockConstraintDraft, ClockFieldDraft, ConstraintEntry, GuardEntry, InvariantEntry, PartEntry,
+    PredicateEntry, ResetEntry, ResetsEntry, TimedModelDraft,
 };
 pub use crate::check::{node_predicates, package_state_graph_claim, state_graph_requirements};
 pub use crate::check::{operation_clause_member, operation_clause_origin};

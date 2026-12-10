@@ -335,21 +335,21 @@ mod time_units;
 pub use time_units::is_clock_unit_node;
 mod timed_model;
 pub use probabilistic::{
-    declaration_location, admit_confidence, claim_application_location, claim_bounded_measure,
+    admit_confidence, claim_application_location, claim_bounded_measure,
     claim_declaration_location, claim_exact_only, claim_exact_only_form, claim_interval_location,
-    claim_over_location, claim_reads, claim_reads_clock, claim_reward_read, delay_node_key,
-    formula_member_path, package_claim, package_probabilistic_model, package_temporal_formula,
-    probabilistic_claim_requirements, probabilistic_declaration_location,
+    claim_over_location, claim_reads, claim_reads_clock, claim_reward_read, declaration_location,
+    delay_node_key, formula_member_path, package_claim, package_probabilistic_model,
+    package_temporal_formula, probabilistic_claim_requirements, probabilistic_declaration_location,
     random_parameter_node_key, reward_node_key, timed_form_member_path, weighting_reward,
-    weighting_reward_name, workload_model_node_key, workload_node_key, ClaimMemberPath,
-    ClaimNormalForm, ClaimReadFault, ClaimReads, ConfidenceFault, DelayFault, FairnessRead,
-    OverBinding, PackageDelay, PackageDelayFamily, PackageEachActivation, PackageLiteral,
-    PackageProbabilistic, PackageProbabilisticRefusal, PackageProbabilityClaimBody,
-    PackageProbabilityClaimForm, PackageRandomParameter, PackageReward, PackageSupport,
-    PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration,
-    ProbabilisticFeature, QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason,
-    WeightOwner,
+    workload_model_node_key, workload_node_key, ClaimMemberPath, ClaimNormalForm, ClaimReadFault,
+    ClaimReads, ConfidenceFault, DelayFault, FairnessRead, OverBinding, PackageDelay,
+    PackageDelayFamily, PackageEachActivation, PackageLiteral, PackageProbabilistic,
+    PackageProbabilisticRefusal, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
+    PackageRandomParameter, PackageReward, PackageSupport, PackageWeight, PackageWorkload,
+    PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
+    QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason, WeightOwner,
 };
+pub(crate) use probabilistic::weighting_reward_name;
 pub(crate) use probabilistic::{
     ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
     PredicateDraft, ProbFormDraft, ProbabilisticModelDraft, ReachDraft, RewardDraft,
@@ -748,16 +748,16 @@ pub use hyper_clause::check_hyper_clauses;
 #[cfg(any(test, feature = "test-support"))]
 pub use hyper_clause::CheckedHyper;
 pub use hyper_clause::{
-    argument_read_type, classify_package_hyper_facts, decodable_argument, has_existential_match,
-    has_universal_match, hyper_universals, hyper_unsupported_reason, operation_text,
-    package_hyper_clause, relation_code_claim, CheckedFiniteHyperClause,
-    CheckedFiniteTraceQuantifier, HyperCause, HyperDeclaration, HyperDeclarations, MatchPart,
-    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
-    PackageHyperQuantifier, PackageMatchConjunct, STUTTER_TEXT,
+    classify_package_hyper_facts, decodable_argument, has_existential_match, has_universal_match,
+    hyper_universals, hyper_unsupported_reason, operation_text, package_hyper_clause,
+    relation_code_claim, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, HyperCause,
+    HyperDeclaration, HyperDeclarations, MatchPart, OperationContractClaim, PackageAlignSkip,
+    PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct,
+    STUTTER_TEXT,
 };
 pub use identity::{
-    admit_sum_variants, to_kernel_value_type, CheckedClauseKind, CorrespondenceConflict,
-    InvalidSumVariants, ModelCorrespondence,
+    to_kernel_value_type, CheckedClauseKind, CorrespondenceConflict, InvalidSumVariants,
+    ModelCorrespondence,
 };
 pub use ir::DispatchProducerDecision;
 pub use model_conformance::ModelConformanceFailure;
@@ -822,13 +822,14 @@ pub use package_terms::{
     package_predicate_node, package_probabilistic_predicate, package_protocol_fairness,
 };
 pub use timed_model::{
-    guard_covered, invariant_site, package_alternative, package_constraint, package_guard,
-    package_invariant, package_part, package_predicate, package_reset, package_resets, timed_by,
-    written_of_pre_state, AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry,
-    ConstraintNodes, ConstraintTargetNodes, GuardEntry, GuardNodes, InvariantEntry, InvariantNodes,
-    PartEntry, PartNodes, PredicateEntry, ResetEntry, ResetNodes, ResetTargetNodes, ResetsEntry,
+    invariant_site, package_alternative, package_constraint, package_guard, package_invariant,
+    package_part, package_predicate, package_reset, package_resets, timed_by, written_of_pre_state,
+    AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry, ConstraintNodes,
+    ConstraintTargetNodes, GuardEntry, GuardNodes, InvariantEntry, InvariantNodes, PartEntry,
+    PartNodes, PredicateEntry, ResetEntry, ResetNodes, ResetTargetNodes, ResetsEntry,
     TimedClauseNodes, TimedModelDraft, TimedSite,
 };
+pub(crate) use timed_model::guard_covered;
 
 /// Every checked function with its signature, index-aligned by construction:
 /// [`Self::new`] is the only way in, and it splits one list of

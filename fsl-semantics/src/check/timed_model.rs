@@ -157,7 +157,7 @@ fn clock_op_negated(op: ClockOp) -> Vec<ClockOp> {
 /// (FSpec `GJ-03`). Such a guard is that part alone: a disjunct that
 /// constrains no clock adds nothing to it, and S4 writes it as built rather
 /// than excluding it.
-pub fn guard_covered(guard: &CheckedClockGuard) -> bool {
+pub(crate) fn guard_covered(guard: &CheckedClockGuard) -> bool {
     guard.parts().iter().any(|part| {
         part.data().is_none()
             && part.presences().is_empty()

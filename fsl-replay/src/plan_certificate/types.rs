@@ -78,7 +78,7 @@ impl PlanLimit {
     }
 
     /// FSpec FR-801's published default for this member.
-    pub const fn default_value(self) -> u64 {
+    pub(crate) const fn default_value(self) -> u64 {
         match self {
             Self::MaxStates => 10_000_000,
             Self::MaxWork | Self::MaxCheckWork => 100_000_000,
@@ -341,7 +341,7 @@ impl PlanStep {
 
     /// Attach a timed delay and its exact elapsed infimum contribution.
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    pub fn with_timed_objective(
+    pub(crate) fn with_timed_objective(
         mut self,
         delay: Rational,
         infimum: Rational,
