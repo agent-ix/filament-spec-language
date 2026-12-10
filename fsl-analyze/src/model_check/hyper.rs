@@ -154,10 +154,9 @@ use fsl_replay::{
 
 use ix_trace_rs::implements;
 
-use super::check::{
-    atom_refusal, empty_cause, fault, not_simulated, widen, ModelCheckRefusal, BOUND_POSITIONS,
-    EN1_STATE_OVERHEAD_BYTES,
-};
+use crate::model_check::refusal::HyperRefusal;
+use super::check::{atom_refusal, empty_cause, not_simulated, widen, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES};
+use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use super::fair_walk::{tree_path, FairModel};
 use super::graph::{
     retain_reduced_admitting_with_accounting, retain_with_fingerprint, GraphExploration,
@@ -263,59 +262,6 @@ pub struct HyperCheckRequest<'a> {
     /// The item's `analysis.retained_bytes` allowance (FR-255 "Retained
     /// bytes"); `None` runs on the published default.
     pub retained: Option<&'a Budget>,
-}
-
-/// Why [`check_hyper`] explored nothing, or built no counterexample
-/// (FR-176, FR-177).
-#[derive(Debug, thiserror::Error)]
-pub enum HyperRefusal {
-    /// The clause is not an HP-2, HP-3 or HP-6 clause.
-    #[error(
-        "EN-1 decides a universal (HP-2), forall-exists safety (HP-3) or projection-aligned (HP-6) hyperproperty here, not {form:?}"
-    )]
-    FormNotDecided {
-        /// The clause's form.
-        form: Option<HyperForm>,
-    },
-    /// The clause is not an HP-5 clause.
-    #[error("EN-1 decides a single-existential (HP-5) hyperproperty here, not {form:?}")]
-    NotSingleExistential {
-        /// The clause's form.
-        form: Option<HyperForm>,
-    },
-    /// The request does not supply one subject per alias of the clause.
-    #[error("the clause names {expected} model aliases and the request supplies {found} subjects")]
-    SubjectCount {
-        /// The clause's distinct aliases.
-        expected: usize,
-        /// The subjects supplied.
-        found: usize,
-    },
-    /// The negated body has no property automaton.
-    #[error(transparent)]
-    Automaton(#[from] AutomatonError),
-    /// An undefined evaluation of an HP-3 clause's universal side at a state
-    /// whose witness set is empty: no existential tuple is left to give the
-    /// counterexample a path for the existential variables, and FR-177 states
-    /// no verdict for it.
-    #[error(
-        "an undefined evaluation on the universal side of an HP-3 clause names no existential path"
-    )]
-    NoPartnerPath,
-    /// The selected state constraint has no value at a component state; FR-174
-    /// states no verdict for it.
-    #[error("the state constraint has no value at a component state: {cause:?}")]
-    ConstraintUndefined {
-        /// Why it has no value.
-        cause: fsl_eval::temporal::UndefinedCause,
-    },
-    /// A fairness constraint names an operation its variable's subject does
-    /// not declare.
-    #[error("the fairness constraint on `{name}` names an operation the subject does not declare")]
-    UnknownOperation {
-        /// The operation's resolved name.
-        name: String,
-    },
 }
 
 /// Decide an HP-2 (FR-176), HP-3 (FR-177) or HP-6 (FR-178) item.

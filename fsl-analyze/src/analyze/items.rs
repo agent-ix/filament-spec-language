@@ -43,12 +43,8 @@ use filament_exact::{Cancel, ObjectReference, ValueType};
 use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
 use fsl_replay::settle::zone_check::{settle_timed_refinement, settle_zone_check, ZoneItem};
 use crate::claim_family::{claim_family, kind_family};
-use crate::model_check::{
-    check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
-    check_protocol_finalizing, check_protocol_finalizing_with_accounting, manifest as en1,
-    HyperRefusal, LivenessRefusal, ModelCheckRefusal, ModelCheckRequest, ProtocolCheckRequest,
-    ProtocolFinalizer,
-};
+use crate::model_check::{check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting, check_protocol_finalizing, check_protocol_finalizing_with_accounting, manifest as en1, ModelCheckRequest, ProtocolCheckRequest, ProtocolFinalizer};
+use crate::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 use crate::statistical::{
     check_statistical_with_references, manifest as en4, StatisticalOutputRefusal,
     StatisticalRequest,

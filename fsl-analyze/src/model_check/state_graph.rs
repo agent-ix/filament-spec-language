@@ -55,8 +55,9 @@ use fsl_semantics::check::footprint::SymbolicLocation;
 use fsl_semantics::check::{PredicateRole};
 use fsl_semantics::model::observation::AdmissionFailure;
 
-use super::check::{fault, BOUND_POSITIONS};
-use super::ModelCheckRefusal;
+use super::check::BOUND_POSITIONS;
+use crate::model_check::refusal::fault;
+use crate::model_check::refusal::ModelCheckRefusal;
 use crate::analyze::EngineBounds;
 use fsl_foundation::budget::{Budget, OutputAdmission};
 

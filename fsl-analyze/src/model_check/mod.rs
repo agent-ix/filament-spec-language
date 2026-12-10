@@ -34,6 +34,7 @@ mod quotient;
 mod reduce;
 mod refine;
 pub(crate) mod refinement_kernel;
+pub(crate) mod refusal;
 mod relation;
 mod request;
 mod scc;
@@ -55,7 +56,7 @@ pub use check::choose_protocol_ample_for_test;
 pub(crate) use check::ProtocolFinalizer;
 pub use check::{
     check_model, check_protocol, check_protocol_constrained, protocol_certificate_request,
-    ModelCheckRefusal, ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
+    ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
 };
 pub(crate) use check::{
     check_model_retaining_system, check_model_with_stutter_closure, check_protocol_finalizing,
@@ -80,14 +81,13 @@ pub(crate) use hyper::check_hyper_capturing_reductions;
 pub(crate) use hyper::check_single_existential_capturing;
 pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
-    HyperRefusal, SingleExistentialRequest, SingleExistentialRun,
+    SingleExistentialRequest, SingleExistentialRun,
 };
 pub(crate) use hyper::{claim_instance_tuples, parameter_instances, ParameterRequest};
 #[cfg(feature = "test-support")]
 pub use hyper::{read_closed_undefined, ClosedRead};
 #[cfg(feature = "test-support")]
 pub use initial::keyed_initial_states;
-pub use liveness::LivenessRefusal;
 #[cfg(feature = "engine-probe")]
 pub use probe::{ModelCheckProbe, ModelCheckProbeSnapshot};
 pub use product::{
@@ -101,6 +101,7 @@ pub use reduce::{
 };
 pub(crate) use refine::check_refinement_with_accounting;
 pub use refine::{check_refinement, AbstractProtocolBinding, RefinementCheckRequest};
+pub use refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 pub(crate) use relation::check_model_relation_input_with_accounting;
 pub use relation::{
     check_model_relation, check_model_relation_input, ModelRelationCheckRequest,

@@ -44,7 +44,7 @@ impl PendingFinishError {
     /// failure.
     #[implements("FR-896-AC-13")]
     fn into_refusal(self) -> crate::analyze::Refusal {
-        use crate::model_check::ModelCheckRefusal;
+        use crate::model_check::refusal::ModelCheckRefusal;
         match self {
             Self::Expansion(stop) => crate::analyze::items::native_construction(stop),
             Self::Initial(refusal) => {

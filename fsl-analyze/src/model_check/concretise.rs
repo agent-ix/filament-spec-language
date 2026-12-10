@@ -28,7 +28,7 @@ use fsl_eval::simulation::{
 use fsl_replay::{CounterexampleKind, ModelStep};
 use ix_trace_rs::implements;
 
-use super::check::{fault, ModelCheckRefusal};
+use crate::model_check::refusal::{fault, ModelCheckRefusal};
 
 /// Why a path could not be concretised.
 pub(super) enum LiftStop {

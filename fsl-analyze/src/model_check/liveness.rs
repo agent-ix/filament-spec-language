@@ -152,10 +152,10 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::ample::{Atoms, Por};
-use super::check::{
-    atom_refusal, claim_bindings, empty_cause, not_simulated, precheck, refuse_capture_read,
-    Admitted, ModelCheckRefusal, ModelCheckRequest, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES,
-};
+use super::fair_walk::LoopEdge;
+use crate::model_check::refusal::LivenessRefusal;
+use super::check::{atom_refusal, claim_bindings, empty_cause, not_simulated, precheck, refuse_capture_read, Admitted, ModelCheckRequest, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES};
+use crate::model_check::refusal::ModelCheckRefusal;
 use super::concretise::{Lift, LiftStop, PermuterOf};
 use super::fair_walk::{fairness_constraints, tree_path, FairModel, RetainedFairGraph};
 use super::graph::{
@@ -166,7 +166,7 @@ use super::graph::{
 use super::instance_end::{instance_end, End};
 use super::product::{ProductKey, ProductTransition};
 use super::quotient::{
-    Analysis as QuotientAnalysis, Analyzer, LoopEdge, Quotient, QuotientConstraint, QuotientEdge,
+    Analysis as QuotientAnalysis, Analyzer, Quotient, QuotientConstraint, QuotientEdge,
     QuotientStop,
 };
 use super::reduce;
@@ -176,20 +176,6 @@ mod component;
 /// `resource_exhausted`/`insufficient-next-charge`, the code of an expansion
 /// that stopped; [`Halt`] records which budget it was.
 const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficient-next-charge");
-
-/// Why EN-1 refused a liveness clause, or could not settle one it explored.
-#[derive(Debug, thiserror::Error)]
-pub enum LivenessRefusal {
-    /// The clause has no property automaton.
-    #[error(transparent)]
-    Automaton(#[from] AutomatonError),
-    /// A fairness constraint names an operation the subject does not admit.
-    #[error("the fairness constraint on `{name}` names an operation the subject does not declare")]
-    UnknownOperation {
-        /// The operation's resolved name.
-        name: String,
-    },
-}
 
 /// Decide a TP-4 clause (FR-126 first and second phase).
 ///

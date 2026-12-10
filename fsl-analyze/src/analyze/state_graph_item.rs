@@ -294,7 +294,7 @@ fn run_with_accounting(
     ) {
         Ok(settled) => settled,
         Err(StateGraphPipelineRefusal::Engine(
-            crate::model_check::ModelCheckRefusal::GraphStopRetention { original, failure },
+            crate::model_check::refusal::ModelCheckRefusal::GraphStopRetention { original, failure },
         )) => {
             return Err(super::AnalyzeRefusal::GraphStopRetention { original, failure });
         }

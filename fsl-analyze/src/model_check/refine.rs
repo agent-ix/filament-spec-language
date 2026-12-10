@@ -76,7 +76,7 @@ use ix_trace_rs::implements;
 #[cfg(test)]
 use super::refinement_kernel::{check_protocol_initial, check_protocol_step};
 
-use super::check::{fault, not_simulated, widen, ModelCheckRefusal, BOUND_POSITIONS};
+use super::check::{not_simulated, widen, BOUND_POSITIONS};
 use super::fair_summary::{
     candidate_steps_relation, candidate_stutter_relation, compose_candidate_relations,
     compose_fair_labels, concrete_label_is_fair, idempotent_has_fair_candidate,
@@ -90,6 +90,7 @@ use super::initial::{admit_initial, Refused};
 use super::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 use super::FingerprintOptions;
 use crate::analyze::EngineBounds;
+use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_foundation::budget::Budget;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 

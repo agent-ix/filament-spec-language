@@ -22,8 +22,8 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{any_affects, independent, ExpansionStop, Footprint, Location};
 use fsl_semantics::check::footprint::SymbolicLocation;
 
-use super::check::ModelCheckRefusal;
-use super::liveness::LivenessRefusal;
+use crate::model_check::refusal::LivenessRefusal;
+use crate::model_check::refusal::ModelCheckRefusal;
 
 /// `runtime_invariant`/`established-invariant-broken`.
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");

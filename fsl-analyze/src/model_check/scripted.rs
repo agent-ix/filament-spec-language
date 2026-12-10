@@ -97,7 +97,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     use crate::counter::UNLIMITED;
-    use crate::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
+    use crate::model_check::refusal::ModelCheckRefusal;
+    use crate::model_check::{check_model, ModelCheckRequest};
     use crate::units::{clause, config_object, unit, Domain, World};
 
     /// The example unit's post clause: the version advances modulo 3.

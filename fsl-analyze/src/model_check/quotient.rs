@@ -36,6 +36,7 @@ use fsl_eval::simulation::model::ModelKeyExpansionError;
 use fsl_eval::simulation::Permutation;
 use ix_trace_rs::implements;
 
+use super::fair_walk::LoopEdge;
 use super::graph::ProductStateId;
 
 /// One edge of the annotated quotient (AQ-1): its transition identity
@@ -178,10 +179,6 @@ pub(crate) enum QuotientStop {
 
 /// How a permutation acts on a transition identity (ADR-021 SYM-1).
 pub(crate) type Rename<'r, I> = &'r dyn Fn(&I, &Permutation) -> Result<I, ModelKeyExpansionError>;
-
-/// One step of a loop: the source state and the position of the edge among
-/// its outgoing edges.
-pub(crate) type LoopEdge = (ProductStateId, usize);
 
 /// The annotated quotient's fairness filter for one product.
 pub(crate) struct Analyzer<'q, I> {

@@ -35,19 +35,23 @@ item = "plan_search::certificate::check"
 ticket = "QSL-4411"
 
 [ratchet]
-upward = 17
-sideways = 18
+upward = 16
+sideways = 13
 scc_modules = 13
 
 [[crates]]
 name = "fsl-engine-kernel"
 rank = 0
 paths = [
-    "analyze::claim_family", "analyze::fault",
-    "analyze::extent_failure", "claim_family", "fault", "extent_failure",
-    "model_check::graph", "model_check::scc", "model_check::reduction",
-    "model_check::fair", "model_check::refinement_kernel",
-    "exact_probabilistic::model_constraints", "analyze::accounting",
+    "claim_family", "extent_failure", "analyze::accounting",
+    "model_check::graph", "model_check::scc", "model_check::product",
+    "model_check::reduce", "model_check::fair_walk",
+    "model_check::fair_summary", "model_check::false_extension",
+    "model_check::scripted", "model_check::instance_end",
+    "model_check::refinement_kernel", "model_check::refusal",
+    "model_check::spill", "model_check::fingerprint",
+    "zone_check::dbm", "exact_probabilistic::digital_grid",
+    "exact_probabilistic::model_constraints",
 ]
 
 [[crates]]

@@ -239,7 +239,7 @@ mod tests {
                     location,
                 };
                 let refusal = if atom {
-                    items::model_refusal(crate::model_check::ModelCheckRefusal::AtomRefused(
+                    items::model_refusal(crate::model_check::refusal::ModelCheckRefusal::AtomRefused(
                         original,
                     ))
                 } else {
