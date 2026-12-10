@@ -33,31 +33,38 @@
 //! Raw source bytes are not a [`ParsedUnitSource`], and the control with the
 //! right type compiles:
 //!
-//! ```compile_fail
-//! # use fsl_replay::spine::{check, AdmittedModels, DependencyInput, SpineLimits};
+//! ```compile_fail,E0308
+//! # use fsl_replay::spine::{
+//! #     check, AdmittedModels, DependencyInput, SpineLimits, UnitCheckOptions,
+//! # };
 //! # use filament_exact::Cancel;
 //! let _ = check(
 //!     b"language \"ix:native\" edition \"1-draft\";",
-//!     &AdmittedModels::default(),
-//!     &DependencyInput::default(),
-//!     SpineLimits::default(),
-//!     &Cancel::new(),
-//! );
-//! ```
-//!
-//! ```
-//! # use fsl_replay::spine::{
-//! #     check, AdmittedModels, DependencyInput, ParsedUnitSource, SpineLimits,
-//! # };
-//! # use filament_exact::Cancel;
-//! fn control(parsed: &ParsedUnitSource) {
-//!     let _ = check(
-//!         parsed,
+//!     UnitCheckOptions::new(
 //!         "fixture".to_owned(),
 //!         &AdmittedModels::default(),
 //!         &DependencyInput::default(),
 //!         SpineLimits::default(),
 //!         &Cancel::new(),
+//!     ),
+//! );
+//! ```
+//!
+//! ```
+//! # use fsl_replay::spine::{
+//! #     check, AdmittedModels, DependencyInput, ParsedUnitSource, SpineLimits, UnitCheckOptions,
+//! # };
+//! # use filament_exact::Cancel;
+//! fn control(parsed: &ParsedUnitSource) {
+//!     let _ = check(
+//!         parsed,
+//!         UnitCheckOptions::new(
+//!             "fixture".to_owned(),
+//!             &AdmittedModels::default(),
+//!             &DependencyInput::default(),
+//!             SpineLimits::default(),
+//!             &Cancel::new(),
+//!         ),
 //!     );
 //! }
 //! ```
