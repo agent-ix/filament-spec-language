@@ -982,29 +982,9 @@ where
             });
         }
     };
-    initial.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
-    let mut initial_scratch = None;
-    let mut initial_seen = SeenSet::new();
-    let mut deduplicated = Vec::with_capacity(initial.len());
-    for item in initial {
-        if initial_seen.get(&item.1)?.is_none() {
-            initial_seen.insert(
-                &item.1,
-                deduplicated.len(),
-                spill_memory_ceiling_bytes.map(|bytes| bytes / 64),
-                &mut initial_scratch,
-            )?;
-            deduplicated.push(item);
-        }
-    }
-    initial_seen.close()?;
-    drop(initial_seen);
-    if let Some(scratch) = &mut initial_scratch {
-        scratch.remove()?;
-    }
-    drop(initial_scratch);
+    initial =
+        deduplicate_initial_states(initial, spill_memory_ceiling_bytes.map(|bytes| bytes / 64))?;
     let mut scratch = None;
-    initial = deduplicated;
     let initial_frontier = initial
         .iter()
         .map(|(key, _, _)| StateKey::from_canonical_bytes(key.clone()))
@@ -1339,6 +1319,32 @@ where
         initial.push((state_key, identity, state));
     }
     Ok(Ok((initial, fingerprint_key_inputs)))
+}
+
+fn deduplicate_initial_states<State>(
+    mut initial: Vec<(Vec<u8>, Vec<u8>, State)>,
+    spill_memory_ceiling: Option<usize>,
+) -> Result<Vec<(Vec<u8>, Vec<u8>, State)>, SpillStorageError> {
+    initial.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
+    let mut scratch = None;
+    let mut seen = SeenSet::new();
+    let mut deduplicated = Vec::with_capacity(initial.len());
+    for item in initial {
+        if seen.get(&item.1)?.is_none() {
+            seen.insert(
+                &item.1,
+                deduplicated.len(),
+                spill_memory_ceiling,
+                &mut scratch,
+            )?;
+            deduplicated.push(item);
+        }
+    }
+    seen.close()?;
+    if let Some(scratch) = &mut scratch {
+        scratch.remove()?;
+    }
+    Ok(deduplicated)
 }
 
 fn prefetch_frontier<S, Prefetch>(
