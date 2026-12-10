@@ -337,15 +337,15 @@ impl Lowering<'_> {
         occurrences: OccurrenceCount,
         depth: NestingDepth,
     ) -> Result<usize, AutomatonError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let positive = matches!(polarity, Polarity::Positive);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let positive = false;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let many = matches!(occurrences, OccurrenceCount::Many);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let many = false;
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let _ = (polarity, occurrences);
         fold(
             &mut Lower(self),
