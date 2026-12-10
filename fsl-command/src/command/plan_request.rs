@@ -993,7 +993,7 @@ mod tests {
         };
         assert!(matches!(
             cause_member(
-                fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(cause),
+                fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(Box::new(cause)),
                 Some(&mut owner),
             ),
             Err(fsl_analyze::plan_search::PlanSearchError::Output(
