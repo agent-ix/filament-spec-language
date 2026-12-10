@@ -287,9 +287,7 @@ pub fn realizability_item<'a>(
                             found(ProtocolAnalysisArtifact::Realizability(Box::new(result)))
                         }
                         Err(RealizabilityRefusal::Comparison(error)) => {
-                            return Err(crate::analyze::AnalyzeRefusal::ProtocolComparison(
-                                Box::new(error),
-                            ))
+                            return Err(crate::analyze::AnalyzeRefusal::ProtocolComparison(error))
                         }
                         Err(RealizabilityRefusal::Cancelled(source)) => {
                             EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled {
@@ -348,9 +346,7 @@ pub(crate) fn realizability_item_owned<'a>(
                             found(ProtocolAnalysisArtifact::Realizability(Box::new(result)))
                         }
                         Err(RealizabilityRefusal::Comparison(error)) => {
-                            return Err(crate::analyze::AnalyzeRefusal::ProtocolComparison(
-                                Box::new(error),
-                            ))
+                            return Err(crate::analyze::AnalyzeRefusal::ProtocolComparison(error))
                         }
                         Err(RealizabilityRefusal::Cancelled(source)) => {
                             EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled {

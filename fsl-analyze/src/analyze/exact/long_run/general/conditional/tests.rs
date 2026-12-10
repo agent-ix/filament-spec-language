@@ -164,7 +164,7 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             &mut candidate,
             &cancel,
         );
-        match (case, result.map_err(|failure| *failure)) {
+        match (case, result) {
             (
                 0,
                 Err(Failure::Document(ProbabilityDocumentError::Limit {

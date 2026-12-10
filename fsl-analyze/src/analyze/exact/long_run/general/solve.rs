@@ -19,7 +19,7 @@ pub(super) fn original(
     cancel: &Cancel,
     objective: UnboundedObjective,
     accounting: &mut accounting::Capture,
-) -> Result<LongRunResult, Box<Failure>> {
+) -> Result<LongRunResult, Failure> {
     if !source.dead.is_empty() {
         candidate.reserve(source.product.states.len())?;
         let mut needed = vec![false; source.product.states.len()];
@@ -38,7 +38,7 @@ pub(super) fn original(
             cancel,
         )?;
         if !source.dead.is_empty() {
-            return Err(Box::new(Failure::Unavailable));
+            return Err(Failure::Unavailable);
         }
     }
     let accepting = source
@@ -89,7 +89,7 @@ pub(super) fn original(
             candidate,
             cancel,
         )? {
-            return Err(Box::new(Failure::Unavailable));
+            return Err(Failure::Unavailable);
         }
         // The uncovered mask never includes a previously accepted core.
         for (state, _) in &source.product.decided {
@@ -102,7 +102,7 @@ pub(super) fn original(
             .iter()
             .any(|covered| !*covered)
         {
-            return Err(Box::new(Failure::Unavailable));
+            return Err(Failure::Unavailable);
         }
     }
     candidate.reserve(

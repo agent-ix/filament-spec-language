@@ -132,7 +132,7 @@ pub(super) fn subject_item<'a>(
                 Err(ClosedFormRetentionError::OutputAdmission { original, failure }) => {
                     return Err(super::AnalyzeRefusal::ClosedFormRetention {
                         subject: Box::new(subject),
-                        original: Box::new(*original),
+                        original,
                         miss,
                         accounting: Box::new(accounting),
                         failure,
@@ -141,7 +141,7 @@ pub(super) fn subject_item<'a>(
                 Err(ClosedFormRetentionError::UnexpectedTerminal(terminal)) => {
                     return Err(super::AnalyzeRefusal::ClosedFormRetentionInvariant {
                         subject: Box::new(subject),
-                        terminal: Box::new(*terminal),
+                        terminal,
                         miss,
                         accounting: Box::new(accounting),
                     })

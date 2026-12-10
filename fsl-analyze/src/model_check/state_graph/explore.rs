@@ -271,9 +271,10 @@ enum RetainedModelState {
 impl RetainedModelState {
     #[implements("FR-101-AC-21")]
     fn retain(system: &ModelSystem<'_>, state: ModelSimState) -> Self {
-        fsl_eval::simulation::TransitionSystem::packed_state(system, &state)
-            .map(Self::Packed)
-            .unwrap_or(Self::Original(Box::new(state)))
+        match fsl_eval::simulation::TransitionSystem::packed_state(system, &state) {
+            Some(packed) => Self::Packed(packed),
+            None => Self::Original(Box::new(state)),
+        }
     }
 
     #[implements("FR-101-AC-21")]

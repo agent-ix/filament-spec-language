@@ -490,9 +490,7 @@ fn single(
                     Err(original)
                         if super::is_replay_materialization_failure(original.as_ref()) =>
                     {
-                        return Err(super::AnalyzeRefusal::ReplayMaterialization(Box::new(
-                            *original,
-                        )))
+                        return Err(super::AnalyzeRefusal::ReplayMaterialization(original))
                     }
                     Ok(false) | Err(_) => {
                         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))

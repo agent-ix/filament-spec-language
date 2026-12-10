@@ -5213,9 +5213,9 @@ fn outcome_item_document_error(error: fsl_replay::OutcomeItemError) -> AnalyzeDo
             original => AnalyzeDocumentError::CauseCodec(original),
         },
         fsl_replay::OutcomeItemError::PathComparison(original) => {
-            AnalyzeDocumentError::from(super::AnalyzeRefusal::ProtocolComparison(Box::new(
+            AnalyzeDocumentError::from(super::AnalyzeRefusal::ProtocolComparison(
                 fsl_replay::ReplayRefusal::RuntimeValuePathComparison(original),
-            )))
+            ))
         }
         fsl_replay::OutcomeItemError::MissingCounterexample
         | fsl_replay::OutcomeItemError::CounterexampleAssociation

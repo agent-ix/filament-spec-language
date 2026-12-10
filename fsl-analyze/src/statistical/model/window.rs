@@ -1116,7 +1116,7 @@ impl Shared<'_, '_, '_> {
             | TemporalOutcome::Incomplete(_)
             | TemporalOutcome::WindowLimitReached(_) => return Err(broken()),
             TemporalOutcome::FamilyIncomplete(cause) => {
-                return Err(SampleHalt::FamilyIncomplete(Box::new(*cause)));
+                return Err(SampleHalt::FamilyIncomplete(cause));
             }
             TemporalOutcome::FamilyIncompleteShared(cause) => {
                 return Err(SampleHalt::FamilyIncompleteShared(cause))

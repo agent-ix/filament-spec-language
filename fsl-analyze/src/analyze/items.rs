@@ -1802,7 +1802,7 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
 pub(super) fn zone_refusal(refusal: ZoneCheckRefusal) -> Result<Refusal, AnalyzeRefusal> {
     Ok(match refusal {
         ZoneCheckRefusal::ReplayMaterialization(original) => {
-            return Err(AnalyzeRefusal::ReplayMaterialization(Box::new(*original)))
+            return Err(AnalyzeRefusal::ReplayMaterialization(original))
         }
 
         ZoneCheckRefusal::SourceKey { original, code } => {

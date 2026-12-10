@@ -405,7 +405,7 @@ pub(super) fn package_settlement_cause(
 ) -> RunCause {
     use fsl_analyze::analyze::document::PackageRunError;
     match error {
-        PackageRunError::Document(error) => document_cause(*error),
+        PackageRunError::Document(error) => document_cause(error),
         other @ PackageRunError::Pending(_) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::UnsupportedConstruct,
             cause: Some("not-yet-implemented".to_owned()),
@@ -614,16 +614,12 @@ mod tests {
     #[test]
     fn a_package_settlement_failure_keeps_its_own_typed_cause() {
         assert!(matches!(
-            package_settlement_cause(PackageRunError::Document(Box::new(
-                AnalyzeDocumentError::Fault
-            ))),
+            package_settlement_cause(PackageRunError::Document(AnalyzeDocumentError::Fault)),
             RunCause::AnalyzeFault
         ));
         assert!(matches!(
-            package_settlement_cause(PackageRunError::Document(Box::new(
-                AnalyzeDocumentError::from(
-                    fsl_analyze::analyze::AnalyzeRefusal::InvocationRequired
-                )
+            package_settlement_cause(PackageRunError::Document(AnalyzeDocumentError::from(
+                fsl_analyze::analyze::AnalyzeRefusal::InvocationRequired
             ))),
             RunCause::AnalyzeRefused(_)
         ));

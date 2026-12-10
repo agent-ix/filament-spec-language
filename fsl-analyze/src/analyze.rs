@@ -2042,7 +2042,7 @@ pub enum AnalyzeRefusal {
     },
     /// The original typed refusal of a request-funded protocol witness comparison.
     #[error(transparent)]
-    ProtocolComparison(Box<fsl_replay::ReplayRefusal>),
+    ProtocolComparison(fsl_replay::ReplayRefusal),
     /// The request owner refused sharing a proof stop; the complete original report remains owned here.
     #[error("task-product stop retention refused: {failure:?}")]
     TaskProofRetention {
@@ -3470,12 +3470,12 @@ pub(crate) enum Refusal {
     NativeStatistical(fsl_replay::statistical::UnsettledRefusal),
     /// A physical graph construction refusal and its original failing native instance.
     NativeGraphConstruction {
-        original: Box<fsl_replay::StateGraphInstanceOutcome>,
+        original: fsl_replay::StateGraphInstanceOutcome,
         stop: fsl_eval::simulation::ExpansionStop,
     },
     /// A graph replay allocation diagnostic and its original failing native instance.
     NativeGraphAllocation {
-        original: Box<fsl_replay::StateGraphInstanceOutcome>,
+        original: fsl_replay::StateGraphInstanceOutcome,
         record: Box<fsl_semantics::model::observation::AdmissionRecord>,
     },
     /// Original physical allocation evidence, with its producer-owned point when available.
@@ -4253,9 +4253,9 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
 
 /// The diagnostic storage belonging to a protocol record in its analyze parent.
 #[derive(Debug)]
-pub enum ProtocolDiagnosticSource {
+pub enum ProtocolDiagnosticSource<Stream = Box<fsl_replay::RecordedDiagnosticStream>> {
     /// An independently supplied original diagnostic stream.
-    Owned(Box<fsl_replay::RecordedDiagnosticStream>),
+    Owned(Stream),
     /// The canonical stream owned by this same analyze record's terminal.
     Terminal,
 }
@@ -5819,6 +5819,15 @@ fn settle_model_record(
     })
 }
 
+/// The output bytes one retained protocol or model record is charged: the
+/// record with its diagnostic stream inline, whatever its stored layout.
+#[implements("FR-226-AC-6", "FR-226-AC-16")]
+const fn model_record_charge<T: fsl_eval::simulation::SubjectTransition>() -> usize {
+    std::mem::size_of::<
+        ModelCheckRecord<T, ProtocolDiagnosticSource<fsl_replay::RecordedDiagnosticStream>>,
+    >()
+}
+
 #[implements("FR-226-AC-6", "FR-226-AC-16")]
 fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
     model: Box<ModelCheckRecord<T>>,
@@ -5843,9 +5852,7 @@ fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
             },
         )));
     }
-    if let Err(failure) = owner.admit_output_materialization(std::mem::size_of::<
-        ModelCheckRecord<T, ProtocolDiagnosticSource>,
-    >()) {
+    if let Err(failure) = owner.admit_output_materialization(model_record_charge::<T>()) {
         return Err(NativeModelRetention::Metadata {
             original: model,
             failure,
@@ -6414,7 +6421,7 @@ fn settle(
                     detail,
                     item_admission_diagnostic,
                 ) => AnalyzeRecord {
-                    item_admission_diagnostic: Some(Box::new(*item_admission_diagnostic)),
+                    item_admission_diagnostic: Some(item_admission_diagnostic),
                     ..AnalyzeRecord::of(
                         index,
                         terminal_by(|| {

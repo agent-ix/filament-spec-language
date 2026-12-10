@@ -314,7 +314,7 @@ fn run_with_accounting(
                     }))
                 }
                 refusal => Err(super::AnalyzeRefusal::StateGraphAdmission {
-                    original: Box::new(*original),
+                    original: Box::new(original),
                     refusal,
                 }),
             };
@@ -691,9 +691,7 @@ fn run_digital(
                 Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
                 Err(refusal) => {
                     if super::is_replay_materialization_failure(refusal.as_ref()) {
-                        return EngineReport::Refused(Refusal::ReplayMaterialization(Box::new(
-                            *refusal,
-                        )));
+                        return EngineReport::Refused(Refusal::ReplayMaterialization(refusal));
                     }
                     let allocation = super::document::effect_decision::ReplayAllocation::default();
                     let _: Result<(), _> = allocation.capture(Err(*refusal));
@@ -1571,9 +1569,7 @@ fn run_timed(
                 Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
                 Err(refusal) => {
                     if super::is_replay_materialization_failure(refusal.as_ref()) {
-                        return EngineReport::Refused(Refusal::ReplayMaterialization(Box::new(
-                            *refusal,
-                        )));
+                        return EngineReport::Refused(Refusal::ReplayMaterialization(refusal));
                     }
                     let allocation = super::document::effect_decision::ReplayAllocation::default();
                     let _: Result<(), _> = allocation.capture(Err(*refusal));
@@ -2167,7 +2163,7 @@ impl<'a> PackageStateGraphSubject<'a> {
         binding: SubjectBinding<'a>,
         limits: AnalyzeLimits,
         key: &OccurrenceKey,
-    ) -> Result<Self, Box<PendingClauseForm>> {
+    ) -> Result<Self, PendingClauseForm> {
         let claim = package.state_graph_claim(
             key,
             filament_semantic_value::checking::CheckingLimits::default().nodes(),

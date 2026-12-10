@@ -51,6 +51,11 @@ enum SelectedWorkflow {
     OnEach(Option<super::RecordingWorkflowBindings>),
 }
 
+/// The native-join storage one assessment's prepared handles are charged.
+const PREPARED_HANDLES_STORAGE: u128 = (std::mem::size_of::<super::RecordingAssessment>()
+    + std::mem::size_of::<RecordingNativeFacts>()
+    + 4 * std::mem::size_of::<usize>()) as u128;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum NativeAuthority {
     Incomplete {
@@ -553,7 +558,7 @@ pub(super) fn admit_carrier_with(
         let pair = metadata_index("/workflow_bindings/entries", entry, charge)?;
         let pointer = metadata_member(&pair, member, charge)?;
         let mut refusal = RecordingRefusal::lifecycle_evidence("invalid-value", pointer);
-        refusal.state.kind = super::RefusalKind::LifecycleSelection;
+        refusal.kind = super::RefusalKind::LifecycleSelection;
         Ok::<_, RecordingRefusal>(refusal)
     };
     for (entry, binding) in selected.entries().iter().enumerate() {
@@ -628,6 +633,12 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
     use serde_json::json;
+
+    #[trace("FR-895-AC-58")]
+    #[test]
+    fn prepared_handles_storage_charge_is_unchanged() {
+        assert_eq!(PREPARED_HANDLES_STORAGE, 1128);
+    }
 
     fn admitted(value: Value) -> AdmittedRecording {
         let input_bytes = serde_json::to_vec(&value).unwrap().len();
@@ -1084,12 +1095,12 @@ pub(super) fn admit_definitions(
         let object =
             metadata_closed(raw, fields, &evidence_pointer, charge).map_err(|mut error| {
                 if error.is_lifecycle_evidence() {
-                    error.state.kind = super::RefusalKind::Recording;
-                    if error.state.cause == "unknown-member" {
-                        error.state.cause = "invalid-value";
+                    error.kind = super::RefusalKind::Recording;
+                    if error.cause == "unknown-member" {
+                        error.cause = "invalid-value";
                     }
                 }
-                error.state.position = Some(original);
+                error.position = Some(original);
                 error
             })?;
         if kind != ObservationKind::CompensationAttempt {
@@ -1101,16 +1112,16 @@ pub(super) fn admit_definitions(
                 let pointer = metadata_member(&evidence_pointer, member, charge)?;
                 metadata_selector(&object[*member], &pointer, charge).map_err(|mut error| {
                     if error.is_lifecycle_evidence() {
-                        error.state.kind = super::RefusalKind::Recording;
+                        error.kind = super::RefusalKind::Recording;
                     }
-                    error.state.position = Some(original);
+                    error.position = Some(original);
                     error
                 })?;
             }
         }
         let definition_pointer = metadata_member(&evidence_pointer, "definition", charge)?;
         let key = reader(raw).map_err(|mut error| {
-            error.state.position = Some(original);
+            error.position = Some(original);
             error
         });
         let key = match key {
@@ -1131,15 +1142,15 @@ pub(super) fn admit_definitions(
                     _ => None,
                 };
                 if let Some(category) = category {
-                    error.state.kind = super::RefusalKind::Recording;
-                    error.state.pointer = Some(match category {
+                    error.kind = super::RefusalKind::Recording;
+                    error.pointer = Some(match category {
                         Some(member) => metadata_member(&definition_pointer, member, charge)?,
                         None => definition_pointer,
                     });
                 } else {
                     // This pointer was funded before the original codec could deny.
                     // Resource/cancel/poison/allocator classification and source stay intact.
-                    error.state.pointer = Some(definition_pointer);
+                    error.pointer = Some(definition_pointer);
                 }
                 return Err(error);
             }
@@ -2667,7 +2678,7 @@ fn selected_invalid<M: MemoryModel>(
 ) -> Result<NativeAuthority, NativeProtocolPrefixRefusal> {
     let mut authority = evidence_invalid_at(prefix, "/workflow_bindings/entries", entry, member)?;
     if let NativeAuthority::EvidenceRefused(error) = &mut authority {
-        error.state.kind = super::RefusalKind::LifecycleSelection;
+        error.kind = super::RefusalKind::LifecycleSelection;
     }
     Ok(authority)
 }
@@ -3410,7 +3421,7 @@ fn classify_prefix(
         | NativeProtocolPrefixRefusal::NodeWire(_)) => {
             let mut refusal = RecordingRefusal::native_prefix_failure(failure);
             if let Some(pointer) = pointer {
-                refusal.state.pointer = Some(pointer);
+                refusal.pointer = Some(pointer);
             }
             if refusal.is_lifecycle_evidence() {
                 NativeAuthority::EvidenceRefused(refusal)
@@ -3792,12 +3803,7 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
     };
     // Both handles must exist to preserve the prepared safe rows if later
     // ownership admission fails. No payload is retained by these empty slots.
-    charge(
-        NativeJoinChargeKind::Storage,
-        (std::mem::size_of::<super::RecordingAssessment>()
-            + std::mem::size_of::<RecordingNativeFacts>()
-            + 4 * std::mem::size_of::<usize>()) as u128,
-    )?;
+    charge(NativeJoinChargeKind::Storage, PREPARED_HANDLES_STORAGE)?;
     let count = original_indices
         .as_ref()
         .map_or(document.observations.len(), |(_, count)| *count);

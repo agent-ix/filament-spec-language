@@ -1101,7 +1101,7 @@ pub enum StateGraphPipelineRefusal {
     #[error("state-graph settlement refused: {refusal}")]
     Settlement {
         /// The untouched failing native instance.
-        original: Box<StateGraphInstanceOutcome>,
+        original: StateGraphInstanceOutcome,
         /// The actual provider refusal, without synthesized budget or allocation data.
         refusal: fsl_replay::ModelCheckSettlementError,
         /// The original replay allocation diagnostic, when replay produced one.
@@ -1111,7 +1111,7 @@ pub enum StateGraphPipelineRefusal {
     #[error("state-graph replay allocation failed")]
     ReplayAllocation {
         /// The original native instance.
-        original: Box<StateGraphInstanceOutcome>,
+        original: StateGraphInstanceOutcome,
         /// The original allocation diagnostic.
         record: Box<fsl_semantics::model::observation::AdmissionRecord>,
     },
@@ -1254,7 +1254,7 @@ fn check_and_settle_state_graph_until(
                         return Err(StateGraphPipelineRefusal::Engine(admission));
                     }
                     return Err(StateGraphPipelineRefusal::Settlement {
-                        original: Box::new(original),
+                        original,
                         refusal,
                         allocation: None,
                     });
