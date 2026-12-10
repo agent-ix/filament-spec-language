@@ -280,7 +280,7 @@ pub(super) fn hyper_item<'a>(
                         }
                         Err(fsl_replay::HyperSettleRefusal::Settlement(original)) => {
                             return Ok(EngineReport::Refused(
-                                super::items::model_settlement_refusal(original)?,
+                                super::items::model_settlement_refusal(*original)?,
                             ));
                         }
                         Err(fsl_replay::HyperSettleRefusal::CertificateRetention {
@@ -288,7 +288,7 @@ pub(super) fn hyper_item<'a>(
                             failure,
                         }) => {
                             return Err(super::AnalyzeRefusal::CertificateRetention {
-                                rejection,
+                                rejection: *rejection,
                                 failure,
                             });
                         }
@@ -884,11 +884,14 @@ fn run_relation(
             }
             Err(fsl_replay::HyperSettleRefusal::Settlement(original)) => {
                 return Ok(EngineReport::Refused(
-                    super::items::model_settlement_refusal(original)?,
+                    super::items::model_settlement_refusal(*original)?,
                 ));
             }
             Err(fsl_replay::HyperSettleRefusal::CertificateRetention { rejection, failure }) => {
-                return Err(super::AnalyzeRefusal::CertificateRetention { rejection, failure });
+                return Err(super::AnalyzeRefusal::CertificateRetention {
+                    rejection: *rejection,
+                    failure,
+                });
             }
             Err(refusal) => EngineReport::Refused(Refusal::Failed(BROKEN)),
         })
