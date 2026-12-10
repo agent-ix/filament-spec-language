@@ -1743,17 +1743,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fsl-replay-base"
-version = "0.2.4"
-
-[[package]]
-name = "fsl-replay-spine"
-version = "0.2.4"
-dependencies = [
- "fsl-replay-base",
-]
-
-[[package]]
 name = "fsl-route"
 version = "0.1.0"
 dependencies = [
