@@ -1494,9 +1494,10 @@ mod worker_capacity_tests {
                 ),
             )
         };
-        let denied = run(0)
-            .err()
-            .expect("reconstruction must apply the byte allowance");
+        let denied = match run(0) {
+            Err(denied) => denied,
+            Ok(_) => panic!("reconstruction must apply the byte allowance"),
+        };
         let RetainError::Encoding(filament_canonical::Error::Limit(limit)) = denied else {
             panic!("{denied:?}")
         };

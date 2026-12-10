@@ -500,7 +500,7 @@ mod kernel_properties {
     #[trace("FR-203-AC-41")]
     #[test]
     fn kernel_returns_the_first_work_refusal() {
-        let adjacency = vec![vec![1], vec![0, 2], vec![]];
+        let adjacency = [vec![1], vec![0, 2], vec![]];
         for stop in 1..=6 * 3 + 3 * 3 {
             let mut charged = 0_usize;
             let result = try_component_groups(
