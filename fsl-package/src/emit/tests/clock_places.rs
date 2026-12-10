@@ -95,7 +95,7 @@ fn emitted_source_place_member_type_matches_its_target_node_identity() {
         })
         .collect();
     let source_template = normalization
-        .clock_template(source_clock, source_clock_facts)
+        .clock_template_rows(source_clock.path(), source_clock_facts.resolved_path())
         .expect("actual source path retains original declaration scopes");
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the source emits");
     let wire = wire(&emission);
@@ -312,7 +312,7 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
             .flat_map(|(timed, facts)| timed.clocks().iter().zip(facts.clocks()))
             .map(|(clock, facts)| {
                 declarations
-                    .clock_template(clock, facts)
+                    .clock_template_rows(clock.path(), facts.resolved_path())
                     .expect("source clock normalizes")
             })
             .collect::<Vec<_>>();
