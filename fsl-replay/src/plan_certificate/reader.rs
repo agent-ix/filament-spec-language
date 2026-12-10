@@ -41,7 +41,7 @@ use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
-use num_traits::One;
+use num_traits::{CheckedMul, One};
 
 use super::types::{
     Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanRules, PlanStep, PlanView,
@@ -372,7 +372,13 @@ impl<'a> CheckedPlanReader<'a> {
                 let body = if goal_reads_final_attributes {
                     synthesis.satisfies()
                 } else {
-                    synthesis.objective().unwrap_or_else(|| synthesis.satisfies())
+                    synthesis
+                        .objective()
+                        .ok_or_else(|| PlanReaderError::UnsupportedForm {
+                            form: "final-attribute objective projection requires an objective"
+                                .to_owned(),
+                            location: synthesis.satisfies().root().location().clone(),
+                        })?
                 };
                 return Err(PlanReaderError::UnsupportedForm {
                     form: "ambiguous grammar-object state-field projection (requires exactly one stable grammar object)".to_owned(),
@@ -1541,7 +1547,7 @@ fn least_delay(
     } else if lower.1 {
         (lower.0.clone(), lower.0.clone(), true)
     } else {
-        let denominator = std::ops::Mul::mul(grid_scale, Integer::from(2_i64));
+        let denominator = Integer::from_big(grid_scale.as_big().checked_mul(&BigInt::from(2_i64))?);
         let midpoint = Rational::new(Integer::from(1_i64), Integer::from_big(denominator)).ok()?;
         (lower.0.add(&midpoint), lower.0.clone(), false)
     };
