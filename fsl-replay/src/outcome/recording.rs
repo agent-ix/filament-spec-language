@@ -288,9 +288,10 @@ fn read_with_context(
 
 #[implements("FR-990-AC-20", "FR-621-AC-38", "FR-621-AC-42")]
 pub(crate) fn is_recording_result_entry(entry: &Map<String, Value>) -> bool {
-    entry
-        .keys()
-        .any(|member| member != "recording" && is_recording_result_member(member))
+    (entry.contains_key("recording")
+        && entry
+            .keys()
+            .any(|member| member != "recording" && is_recording_result_member(member)))
         || entry
             .get("closure")
             .and_then(|closure| closure.get("producer"))
@@ -316,6 +317,7 @@ pub(crate) fn is_recording_result_member(name: &str) -> bool {
     "FR-990-AC-16",
     "FR-990-AC-17",
     "FR-990-AC-18",
+    "FR-990-AC-19",
     "FR-990-AC-20",
     "FSpec-FR-059-AC-17"
 )]
@@ -372,7 +374,7 @@ fn read_payload(
         }
     } else if let Some(summaries) = entry.get("instance_recovery") {
         read_summaries(summaries, &child(pointer, "instance_recovery"))?;
-    } else if !prefix && !prefix_aggregate {
+    } else if !prefix_aggregate {
         return Err(failure(
             RecordingResultCause::MissingMember,
             &child(pointer, "instance_recovery"),
@@ -531,6 +533,24 @@ fn classify_payload(
                 .and_then(|record| record.get("settled_by"))
                 .and_then(Value::as_str)
                 == Some("disposition"));
+    if result == Some("unsupported")
+        && category == Some("unsupported")
+        && cause.is_none()
+        && (prefix
+            || carrying
+                .get("record")
+                .and_then(|record| record.get("settled_by"))
+                .and_then(Value::as_str)
+                == Some("disposition"))
+    {
+        let diagnostic = closed_diagnostic(terminal, &at)?;
+        if diagnostic.get("code").and_then(Value::as_str)
+            == Some(Code::UnsupportedConstruct.as_str())
+            && diagnostic.get("cause").and_then(Value::as_str) == Some("not-yet-implemented")
+        {
+            return Ok(true);
+        }
+    }
     if recording_refusal || selection_refusal {
         let diagnostic = closed_diagnostic(terminal, &at)?;
         if evidence_diagnostic(carrying, diagnostic, recording_refusal, &at)? {
@@ -1692,6 +1712,91 @@ mod tests {
         assert!(
             read_recording_result_entry(&item).is_err(),
             "a naked acquisition display cannot supply its carrying frame"
+        );
+    }
+
+    fn unsupported_item() -> Value {
+        use crate::{BackendId, RequestIndex, TerminalRecord};
+        use fsl_foundation::diagnostic::CatalogCode;
+        let mut terminal = TerminalRecord::disposition_unsupported_by(
+            RequestIndex::new(0),
+            Some(BackendId::new("fsl-analyze")),
+            CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+            serde_json::Map::new(),
+        );
+        native_item(&mut terminal, Vec::new())
+    }
+
+    #[trace("FR-990-AC-20")]
+    #[test]
+    fn recording_byte_reader_admits_an_unsupported_item_without_summaries() {
+        let item = unsupported_item();
+        assert_eq!(item["record"]["result"], "unsupported");
+        assert!(item["record"].get("cause").is_none());
+        let document = analyze_document(item.clone());
+        read_outcome_document(&serde_json::to_vec(&document).expect("native frame"))
+            .expect("the unsupported disposition omits global and recovery summaries");
+
+        let mut changed = item.clone();
+        changed["instance_recovery"] = json!([]);
+        refusal(
+            &changed,
+            RecordingResultCause::InvalidValue,
+            "/instance_recovery",
+        );
+        for (member, value) in [("code", "invalid_result"), ("cause", "invalid-value")] {
+            let mut changed = item.clone();
+            changed["record"]["diagnostic"][member] = json!(value);
+            refusal(
+                &changed,
+                RecordingResultCause::MissingMember,
+                "/instance_recovery",
+            );
+        }
+        let mut changed = item;
+        changed["record"]["settled_by"] = json!("result");
+        refusal(
+            &changed,
+            RecordingResultCause::MissingMember,
+            "/instance_recovery",
+        );
+    }
+
+    #[trace("FR-990-AC-19", "FR-990-AC-20")]
+    #[test]
+    fn recording_byte_reader_admits_an_unsupported_prefix_without_summaries() {
+        let mut item = unsupported_item();
+        item["prefixes"] = json!([{
+            "observations": 1,
+            "label": "unsupported",
+            "obligations": [],
+            "diagnostic": item["record"]["diagnostic"].clone(),
+        }]);
+        read_outcome_document(
+            &serde_json::to_vec(&analyze_document(item.clone())).expect("native frame"),
+        )
+        .expect("the unsupported prefix omits its summary");
+
+        let mut changed = item.clone();
+        changed["prefixes"][0]["instance_recovery"] = json!([]);
+        refusal(
+            &changed,
+            RecordingResultCause::InvalidValue,
+            "/prefixes/0/instance_recovery",
+        );
+        let mut changed = item.clone();
+        changed["prefixes"][0]["diagnostic"]["cause"] = json!("invalid-value");
+        refusal(
+            &changed,
+            RecordingResultCause::MissingMember,
+            "/prefixes/0/instance_recovery",
+        );
+        let mut changed = item;
+        changed["prefixes"][0]["label"] = json!("proved");
+        refusal(
+            &changed,
+            RecordingResultCause::MissingMember,
+            "/prefixes/0/instance_recovery",
         );
     }
 

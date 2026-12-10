@@ -619,10 +619,14 @@ mod shared_value_tests {
                 rule: CertificateRule::ShapeMismatch,
                 at,
             });
-            let (original, value) = native.try_split_for_retention(&mut owner).unwrap();
-            let TerminalValue::Shared(original) = original else {
-                panic!("the fixture must exercise admitted shared native storage");
-            };
+            // The splitting policy keeps a certificate rejection inline,
+            // since its locus is already a shared handle. Wrap it in admitted
+            // public storage to settle through that storage.
+            owner
+                .admit_output_materialization(TerminalValue::retention_bytes())
+                .unwrap();
+            let original = Arc::new(native);
+            let value = TerminalValue::Shared(Arc::clone(&original));
             let prefix = (owner.work_units(), owner.output_bytes());
             let record =
                 TerminalRecord::with_backend(RequestIndex::new(9), BackendId::new("cvc5"), value)
