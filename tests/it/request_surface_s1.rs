@@ -385,7 +385,10 @@ fn assert_document_refusal(
     assert_eq!(actual_member, locus_member);
     match (object, actual_object) {
         (Some((population, key)), Some(object)) => {
-            assert_eq!(object.population, population);
+            assert_eq!(
+                object.population,
+                fsl_semantics::model::key::PopulationKey::decode(population.to_owned())
+            );
             assert_eq!(object.key, key);
         }
         (None, None) => {}
