@@ -17,7 +17,6 @@
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_checked::model::timed::CheckedClockGuardPart;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -4500,7 +4499,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .map_err(|_| fault("state-key-encodes"))?;
-        Err(crate::analyze::reference_output::not_markov(
+        Err(crate::exact_probabilistic::not_markov::not_markov(
             self.system,
             Box::new(NotMarkov {
                 state,
@@ -7767,7 +7766,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
                     )
                     .map_err(|_| fault("state-key-encodes"))?;
-                return Err(crate::analyze::reference_output::not_markov(
+                return Err(crate::exact_probabilistic::not_markov::not_markov(
                     self.system,
                     Box::new(NotMarkov {
                         state: source,

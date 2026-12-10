@@ -102,6 +102,7 @@ use ix_trace_rs::implements;
 
 pub use crate::contract_check::contract_item;
 pub use crate::value_check::value_item;
+pub(crate) use crate::engine_kernel::refusal_document::refusal_document;
 pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
     read_package, replay_protocol_over, request_and_envelope, request_and_envelope_model_subject,
@@ -757,6 +758,9 @@ pub use fsl_replay::SubjectBinding;
 /// simulation request to the checker's plain-data subject (QSL-3501).
 pub use fsl_replay::{checked_subject, subject_binding, subject_run_limits};
 
+/// [`checked_subject`] of a producer's model subject, with its proof bounds.
+pub use crate::engine_kernel::subject::checked_model_subject;
+
 /// The binding of each of `subjects`, in order: what a product closure
 /// request carries per alias (FR-1051 "No producer objects").
 pub fn subject_bindings<'a>(
@@ -766,13 +770,6 @@ pub fn subject_bindings<'a>(
         .iter()
         .map(|subject| subject_binding(&subject.simulation))
         .collect()
-}
-
-/// [`checked_subject`] of a producer's model `subject`, with its proof bounds.
-pub fn checked_model_subject<'a>(
-    subject: &fsl_eval::model_subject::ModelSubject<'a>,
-) -> Option<fsl_replay::CheckedSubject<'a>> {
-    checked_subject(&subject.simulation, subject.proof_bounds.clone())
 }
 
 /// Copy replay document bytes under the originating request's cumulative owner.
@@ -2660,39 +2657,6 @@ impl AnalyzeRefusal {
     }
 }
 
-/// The FR-286 document of an `operation` refused by an admission `failure`:
-/// the failure's category and one diagnostic with its catalog code and cause.
-pub(crate) fn refusal_document(
-    operation: Operation,
-    failure: &AdmissionFailure,
-    message: String,
-) -> OutcomeDocument {
-    let (catalog, category, details) = match failure {
-        AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
-            let details = (!record.fields.is_empty()).then(|| {
-                record
-                    .fields
-                    .iter()
-                    .map(|(name, value)| ((*name).to_owned(), serde_json::json!(value)))
-                    .collect()
-            });
-            (
-                record.catalog,
-                exit_category_of(&record.catalog).unwrap_or(Category::Refusal),
-                details,
-            )
-        }
-        AdmissionFailure::Fault(fault) => (fault.catalog_code(), fault.category(), None),
-    };
-    OutcomeDocument::new(operation, None, category).with_diagnostics(vec![OutcomeDiagnostic::new(
-        Some(catalog.cause()),
-        catalog.code(),
-        None,
-        message,
-    )
-    .with_details(details)])
-}
-
 impl AnalyzeOutcome {
     /// The FR-286 `analyze` document of these records: one item per record in
     /// request order (FR-286-AC-3), a `refuted` item carrying its one
@@ -3383,7 +3347,7 @@ pub(crate) enum EngineReport {
         Option<Box<fsl_replay::outcome::ProtocolWire>>,
     ),
     /// EN-4's record, settled by FR-192's map.
-    Statistical(Box<StatisticalRecord>, reference_output::StatisticalOutput),
+    Statistical(Box<StatisticalRecord>, crate::statistical::StatisticalOutput),
     /// The value-validity arm's finding.
     Value(Box<value_check::ValueReport>),
     /// The operation-contract arm's finding.

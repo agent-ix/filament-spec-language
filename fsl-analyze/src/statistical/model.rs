@@ -165,6 +165,13 @@ pub fn check_statistical(
     check_statistical_inner(request, cancel, None, None)
 }
 
+/// The references written for one statistical run.
+#[derive(Default)]
+pub(crate) struct StatisticalOutput {
+    pub(crate) verdict: Option<fsl_replay::ReferenceOutput>,
+    pub(crate) transition: Option<fsl_replay::ReferenceOutput>,
+}
+
 /// Backend output keeps the engine's native refusal distinct from a typed
 /// reference conversion refusal made against that engine's actual runtime.
 pub(crate) enum StatisticalOutputRefusal {
@@ -180,11 +187,10 @@ pub(crate) fn check_statistical_with_references(
 ) -> Result<
     (
         StatisticalOutcome,
-        crate::analyze::reference_output::StatisticalOutput,
+        StatisticalOutput,
     ),
     StatisticalOutputRefusal,
 > {
-    use crate::analyze::reference_output::StatisticalOutput;
     use fsl_replay::ReferenceOutputKind;
     let mut converted = Ok(StatisticalOutput::default());
     let mut write = |system: &ModelSystem<'_>, outcome: &mut StatisticalOutcome| {
@@ -199,7 +205,7 @@ pub(crate) fn check_statistical_with_references(
         } else {
             None
         };
-        converted = crate::analyze::reference_output::with_system(system, cancel, |scope| {
+        converted = crate::engine_kernel::reference_system::with_system(system, cancel, |scope| {
             let mut output = StatisticalOutput::default();
             if let Some(verdict) = &verdict {
                 output.verdict =

@@ -58,7 +58,7 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use super::check::BOUND_POSITIONS;
 use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
-use crate::analyze::EngineBounds;
+use crate::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::{Budget, OutputAdmission};
 
 #[implements("FR-621-AC-37")]
@@ -893,7 +893,7 @@ fn check_state_graph_with_accounting(
     let retained = request
         .retained
         .cloned()
-        .unwrap_or_else(|| EngineBounds::default().item_budget(budgets.meter, cancel));
+        .unwrap_or_else(|| published_item_budget(budgets.meter, cancel));
     let explored = explore::Exploration {
         system: &system,
         limits: &request.limits,

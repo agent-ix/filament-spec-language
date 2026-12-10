@@ -65,7 +65,9 @@ pub use model::{
     check_statistical, witness_reader, witness_reader_with_timed_sampling, ModelWitnessReader,
     StatisticalRequest,
 };
-pub(crate) use model::{check_statistical_with_references, StatisticalOutputRefusal};
+pub(crate) use model::{
+    check_statistical_with_references, StatisticalOutput, StatisticalOutputRefusal,
+};
 #[cfg(feature = "test-support")]
 pub use model::{check_statistical_with_worker_observer, ModelSampleEvent};
 

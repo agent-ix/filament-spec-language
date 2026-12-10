@@ -163,7 +163,7 @@ use super::graph::{
     StateRebuildError,
 };
 use super::reduce;
-use crate::analyze::EngineBounds;
+use crate::engine_kernel::subject::published_item_budget;
 
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_route::reductions::Reductions;
@@ -401,7 +401,7 @@ fn check_hyper_inner(
         retained: request
             .retained
             .cloned()
-            .unwrap_or_else(|| EngineBounds::default().item_budget(request.meter, cancel)),
+            .unwrap_or_else(|| published_item_budget(request.meter, cancel)),
         retain_stop: std::cell::RefCell::new(None),
     };
     run.decide(&instances)

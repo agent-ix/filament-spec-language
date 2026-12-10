@@ -12,7 +12,9 @@ use super::recording_input::{
     Body, Input as CheckedPackage, Ordering, Protocol as CheckedProtocol,
 };
 use super::recording_workflow_bindings::RecordingWorkflowBindings;
-use crate::analyze::document::{ActivatedRoleMember, ActivatedRolePopulation};
+use super::recording_request::{
+    ActivatedRoleMember, ActivatedRolePopulation, RecordingCompensationLimits,
+};
 use filament_canonical::FixedShape;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_eval::FamilyOutcome;
@@ -1129,7 +1131,7 @@ fn present_raw_evidence<'de, D: serde::Deserializer<'de>>(
 fn present_recording_identity<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<fsl_semantics::model::observation::DocumentRef>, D::Error> {
-    let selected = crate::analyze::document::DocumentSelection::deserialize(decoder)?;
+    let selected = crate::engine_kernel::document_selection::DocumentSelection::deserialize(decoder)?;
     if selected.authority.is_empty() || selected.identity.is_empty() {
         return Err(serde::de::Error::custom(
             "recording identity requires nonempty labels",
@@ -1193,7 +1195,7 @@ pub fn assess_recording_incrementally(
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
     let source = CheckedPackage::Source(package);
     let tables = join_tables_of(&source, None, bytes)?;
-    let compensation_limits = crate::analyze::request::RecordingCompensationLimits::default();
+    let compensation_limits = RecordingCompensationLimits::default();
     assess_prefixes(bytes, |prefix, original_indices, original_count| {
         assess_with_input(
             &source,
@@ -1219,7 +1221,7 @@ pub(super) fn assess_selected_prefixes(
     bytes: &[u8],
     population: Option<&[ActivatedRolePopulation]>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
@@ -1530,7 +1532,7 @@ pub fn assess_recording_with_population(
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
-    let compensation_limits = crate::analyze::request::RecordingCompensationLimits::default();
+    let compensation_limits = RecordingCompensationLimits::default();
     assess_with_input(
         &CheckedPackage::Source(package),
         None,
@@ -1552,7 +1554,7 @@ pub(super) fn assess_selected_recording(
     bytes: &[u8],
     population: Option<&[ActivatedRolePopulation]>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
@@ -1630,7 +1632,7 @@ pub(crate) fn assess_selected_recording_native<
     bytes: &[u8],
     population: Option<&[ActivatedRolePopulation]>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
@@ -1731,7 +1733,7 @@ pub(crate) fn assess_selected_recording_native_prefixes<
     bytes: &[u8],
     population: Option<&[ActivatedRolePopulation]>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'a, M>,
@@ -2084,7 +2086,7 @@ fn assess_with_input(
     population: Option<&[ActivatedRolePopulation]>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
     join_tables: Option<&JoinTables>,
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
@@ -2112,7 +2114,7 @@ fn assess_with_input_retained<'a>(
     population: Option<&[ActivatedRolePopulation]>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
     join_tables: Option<&JoinTables>,
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
@@ -2182,7 +2184,7 @@ fn assess_with_input_retained_clock<'a>(
     population: Option<&[ActivatedRolePopulation]>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
     join_tables: Option<&JoinTables>,
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
@@ -2232,7 +2234,7 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
     population: Option<&[ActivatedRolePopulation]>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
     join_tables: Option<&JoinTables>,
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
@@ -2298,7 +2300,7 @@ fn assess_with_input_retained_by<'a>(
     population: Option<&[ActivatedRolePopulation]>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
     join_tables: Option<&JoinTables>,
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
@@ -2402,7 +2404,7 @@ fn assess_admitted_input<'tables>(
     population: Option<&[ActivatedRolePopulation]>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
     join_tables: Option<&'tables JoinTables>,
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
     input_bytes: usize,
     original_indices: Option<&[usize]>,
     charge: &mut dyn FnMut(
@@ -2610,7 +2612,7 @@ fn assess_admitted_input<'tables>(
 fn check_recording_compensation_limits(
     protocol: &CheckedProtocol<'_>,
     document: &RecordingDocument,
-    limits: &crate::analyze::request::RecordingCompensationLimits,
+    limits: &RecordingCompensationLimits,
 ) -> Result<(), RecordingRefusal> {
     use fsl_replay::ModelCheckLimit;
 
@@ -6454,7 +6456,7 @@ pub fn recording_assessment_native<'a, M: fsl_eval::simulation::protocol::Memory
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'a, M>,
     bytes: &[u8],
     recording_identity: &fsl_semantics::model::observation::DocumentRef,
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -6517,7 +6519,7 @@ pub fn recording_assessment_native_prefixes<
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'a, M>,
     bytes: &[u8],
     recording_identity: &fsl_semantics::model::observation::DocumentRef,
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -6582,7 +6584,7 @@ pub fn recording_assessment_package(
     bytes: &[u8],
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     if input.reference_budget().is_none() {
         return Err(RecordingRefusal::unavailable(
@@ -9303,7 +9305,7 @@ pub(super) fn assess_selected_recording_against_decision(
     bytes: &[u8],
     population: Option<&[ActivatedRolePopulation]>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     expected: &filament_exact::NodeKey,
@@ -9397,7 +9399,7 @@ pub fn recording_assessment_decision(
     bytes: &[u8],
     population: Option<&[ActivatedRolePopulation]>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    compensation_limits: &RecordingCompensationLimits,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     expected: &filament_exact::NodeKey,

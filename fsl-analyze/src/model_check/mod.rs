@@ -21,7 +21,7 @@ pub(crate) mod fair_summary;
 pub(crate) mod fair_walk;
 pub(crate) mod false_extension;
 mod fingerprint;
-mod graph;
+pub(crate) mod graph;
 mod hyper;
 mod initial;
 pub(crate) mod instance_end;
@@ -31,7 +31,7 @@ pub mod manifest;
 mod probe;
 mod product;
 mod quotient;
-mod reduce;
+pub(crate) mod reduce;
 mod refine;
 pub(crate) mod refinement_kernel;
 pub(crate) mod refusal;
@@ -93,7 +93,6 @@ pub use product::{
     Product, ProductFinding, ProductKey, ProductReconstruction, ProductState, ProductTransition,
     PropertyComponent,
 };
-pub(crate) use reduce::closure_under_limit;
 pub use reduce::{
     admit, closure, generators, instance_groups, not_preserving, preserves, unoffered,
     ClosureRefusal, InstanceGroup, TableForm,

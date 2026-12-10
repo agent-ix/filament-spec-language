@@ -1051,7 +1051,7 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
         fsl_replay::outcome::accounting::AccountingSettlement::Result,
     );
     super::accounting::update(&mut accounting, |record| {
-        super::accounting::zone_limits(record, request.limits)
+        crate::analyze::settlement::accounting::zone_limits(record, request.limits)
     });
     let checked = std::cell::Cell::new(false);
     let subject = request.subject;
@@ -1733,7 +1733,7 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                 fsl_replay::outcome::accounting::AccountingSettlement::Result,
             );
             super::accounting::update(&mut accounting, |record| {
-                super::accounting::zone_limits(record, request.limits)
+                crate::analyze::settlement::accounting::zone_limits(record, request.limits)
             });
             let checked = std::cell::Cell::new(false);
             let report = (|| -> Result<EngineReport, AnalyzeRefusal> {

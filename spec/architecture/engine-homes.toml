@@ -35,8 +35,8 @@ item = "plan_search::certificate::check"
 ticket = "QSL-4411"
 
 [ratchet]
-upward = 16
-sideways = 4
+upward = 3
+sideways = 1
 scc_modules = 13
 
 [[crates]]
@@ -83,7 +83,14 @@ paths = ["statistical"]
 [[crates]]
 name = "fsl-engine-protocol"
 rank = 2
-paths = ["protocol_analysis"]
+paths = [
+    "protocol_analysis::manifest", "protocol_analysis::obligation_order",
+    "protocol_analysis::profile", "protocol_analysis::project",
+    "protocol_analysis::realize", "protocol_analysis::recording",
+    "protocol_analysis::recording_input", "protocol_analysis::recording_request",
+    "protocol_analysis::recording_workflow_bindings",
+    "protocol_analysis::step_view", "protocol_analysis::subject",
+]
 
 [[crates]]
 name = "fsl-engine-plan"
@@ -100,8 +107,10 @@ name = "fsl-analyze"
 rank = 3
 paths = [
     "analyze", "analyze_tests", "provider", "plan", "step_simulation", "monitor_root",
-    "protocol_analysis::item", "protocol_analysis::conformance",
-    "protocol_analysis::recording_workflow_bindings",
+    # ADR-040 D-6: the protocol module root is the facade over the engine
+    # files above and these adapter files.
+    "protocol_analysis", "protocol_analysis::item",
+    "protocol_analysis::conformance", "protocol_analysis::finite_replay",
     "shared_world", "test_support", "native_allocation_location_fixture",
     "test_ids", "letters", "counter", "units", "timed_world",
     "timed_hand_models", "zone_search", "zone_orbits",

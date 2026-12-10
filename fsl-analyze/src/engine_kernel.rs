@@ -5,7 +5,11 @@
 //! names no engine family and no adapter.
 
 pub(crate) mod claim_identity;
+pub(crate) mod document_selection;
 pub(crate) mod formula_monitor;
 pub(crate) mod instance_tuples;
 pub(crate) mod manifest_ids;
 pub(crate) mod on_each_instancing;
+pub(crate) mod reference_system;
+pub(crate) mod refusal_document;
+pub(crate) mod subject;

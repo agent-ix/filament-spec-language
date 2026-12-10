@@ -31,6 +31,7 @@ pub(crate) use class_rows::target as race_class_target;
 mod digital;
 pub(crate) mod digital_grid;
 pub(crate) mod model_constraints;
+pub(crate) mod not_markov;
 
 /// Derive the timed context and scaled horizon for a finite timed measure.
 pub(crate) fn timed_measure_objective(

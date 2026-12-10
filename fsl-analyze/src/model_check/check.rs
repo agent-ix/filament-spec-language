@@ -95,39 +95,37 @@ use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Incomplete, Meter};
-use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
     translate_counted, translate_per_activation, Atom, AutomatonError, AutomatonKind, BoundedState,
-    BoundedTranslation, CaptureBound, CaptureVector, CapturedLane, Gba, GbaBuilder, Guard,
-    KeyRefusal, Letter, Monitor, OnEachStep, SafetyAutomaton, SafetyState, SafetyStates, StateId,
-    SubjectKind,
+    BoundedTranslation, CaptureBound, CaptureVector, CapturedLane, Gba, GbaBuilder, Guard, Letter,
+    Monitor, OnEachStep, SafetyAutomaton, SafetyState, SafetyStates, StateId, SubjectKind,
 };
 use fsl_eval::fairness::{EdgeLabel, Vertex};
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject,
 };
 use fsl_eval::simulation::model::{
-    check_model_bounds, guard_stop, ClaimBindings, ClauseOutcome, EmptyClaim, GuardSite, GuardStop,
-    ModelFinding, ModelSimState, ModelSystem, TerminalClass,
+    check_model_bounds, guard_stop, ClaimBindings, EmptyClaim, GuardSite, GuardStop, ModelFinding,
+    ModelSimState, ModelSystem, TerminalClass,
 };
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::protocol::CycleReads;
 use fsl_eval::simulation::protocol::{
     check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
     visible as protocol_visible, AnchorName, Capacities, ClaimReads, DataRace, MemoryModel,
-    PackageProtocolProgram, ProtocolFairnessError, ProtocolFootprintError, ProtocolRefusal,
-    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
-    UnboundCapacity, WeakAccessShape,
+    PackageProtocolProgram, ProtocolFootprintError, ProtocolRefusal, ProtocolState, ProtocolSystem,
+    ProtocolTransition, Sc, StepReads, SubjectMemory, WeakAccessShape,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit,
     ExpansionStop, InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation,
-    RequiresBound, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
+    SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -139,11 +137,10 @@ use fsl_replay::{
     InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
     ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep,
     ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit, ReductionCause, RunStats,
-    SymmetryRefusal, TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation,
-    UndefinedLocus, UndefinedSite,
+    TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation, UndefinedLocus,
+    UndefinedSite,
 };
 
-use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
 
@@ -157,7 +154,7 @@ use super::graph::{admit_candidate, drive_fifo, CandidateAdmission, RetainedTran
 use super::initial::{admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
 use super::spill::{Frontier, Scratch, SeenSet, StateKeyStore};
-use crate::analyze::EngineBounds;
+use crate::engine_kernel::subject::published_item_budget;
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_route::reductions::Reductions;
 use lanes::{keyable, LaneStore};
@@ -255,7 +252,7 @@ impl<'a> ModelCheckRequest<'a> {
         'a: 'i,
     {
         Some(fsl_replay::CertificateRequest {
-            subject: crate::analyze::checked_model_subject(subject)?,
+            subject: crate::engine_kernel::subject::checked_model_subject(subject)?,
             temporal_clock_selections,
             item: Self::check_item(item, claim)?,
             smt_encoding,
@@ -925,7 +922,7 @@ pub fn check_model_with_probe_counters(
 
 /// The allowance of a run whose caller set no engine setting.
 fn published_budget(subject: &ModelSubject<'_>, cancel: &Cancel) -> Budget {
-    EngineBounds::default().item_budget(subject.simulation.meter, cancel)
+    published_item_budget(subject.simulation.meter, cancel)
 }
 
 /// Decide one model item, optionally adding the unfair self-loop at every
@@ -1588,7 +1585,7 @@ pub fn protocol_certificate_request<'a>(
     let item = ModelCheckRequest::check_item(&item, claim.or(source_claim.as_ref()))?.into_owned();
     Some(fsl_replay::ProtocolCertificateRequest {
         subject: fsl_replay::ProtocolCheckSubject {
-            model: crate::analyze::checked_model_subject(&subject.model)?,
+            model: crate::engine_kernel::subject::checked_model_subject(&subject.model)?,
             protocol: subject.protocol,
             over: subject.over,
             roles: subject.roles,

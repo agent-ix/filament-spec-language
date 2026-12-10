@@ -899,7 +899,7 @@ fn prove<'a>(
     let limits = certificate_limits(&bounds);
     let zone_limits = zone_limits(&bounds);
     accounting::update(accounting, |record| {
-        accounting::zone_limits(record, zone_limits)?;
+        crate::analyze::settlement::accounting::zone_limits(record, zone_limits)?;
         record.set_limit(
             fsl_replay::ModelCheckLimit::MaxClocks.as_str(),
             product.source().max_clocks().get(),

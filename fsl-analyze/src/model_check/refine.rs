@@ -89,7 +89,7 @@ use super::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use super::initial::{admit_initial, Refused};
 use super::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 use super::FingerprintOptions;
-use crate::analyze::EngineBounds;
+use crate::engine_kernel::subject::published_item_budget;
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_foundation::budget::Budget;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
@@ -442,7 +442,7 @@ fn check_opened(
         retained: request
             .retained
             .cloned()
-            .unwrap_or_else(|| EngineBounds::default().item_budget(simulation.meter, cancel)),
+            .unwrap_or_else(|| published_item_budget(simulation.meter, cancel)),
         nodes: Vec::new(),
         known: SeenSet::new(),
         queue: Frontier::new(request.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
@@ -4193,7 +4193,7 @@ mod tests {
             meter: UNLIMITED,
             max_candidates: systems.abstract_system.max_candidates(),
             cancel: &cancel,
-            retained: EngineBounds::default().item_budget(UNLIMITED, &cancel),
+            retained: published_item_budget(UNLIMITED, &cancel),
             nodes: Vec::new(),
             known: SeenSet::new(),
             fingerprint: None,

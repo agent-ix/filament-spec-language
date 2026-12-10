@@ -1443,7 +1443,7 @@ fn run_timed(
     let bounds = super::timed_item::zone_bounds(read.form, read.limits.engines);
     let limits = super::timed_item::zone_limits(&bounds);
     accounting::update(accounting, |record| {
-        accounting::zone_limits(record, limits)?;
+        crate::analyze::settlement::accounting::zone_limits(record, limits)?;
         record.set_limit(
             fsl_replay::ModelCheckLimit::MaxCandidates.as_str(),
             read.form.max_candidates,

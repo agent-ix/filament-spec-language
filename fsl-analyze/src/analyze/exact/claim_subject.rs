@@ -9,7 +9,6 @@ use filament_exact::ObjectReference;
 use fsl_eval::automaton::{ContextActivation, ContextBinding, ContextRoot, StateContext};
 use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::NotSimulated;
-use fsl_package::ObligationIdentity;
 use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
 use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;

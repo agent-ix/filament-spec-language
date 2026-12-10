@@ -7,7 +7,7 @@ use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Identifier, Meter, Rational, Value};
 use fsl_eval::automaton::{
-    translate_body, Atom, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
+    translate_body, Monitor, PropertyAutomaton, StateId,
 };
 use fsl_foundation::Span;
 use filament_checked::model::probabilistic::Bound;
@@ -20,7 +20,7 @@ use filament_checked::model::probabilistic::ReachTarget;
 
 use crate::model_check::false_extension::false_extension_rejects;
 
-use crate::engine_kernel::formula_monitor::{decided, read_letter, PlanFault};
+use crate::engine_kernel::formula_monitor::{read_letter, PlanFault};
 use super::{
     Accumulator, FormulaState, MonitorState, MonitorVerdict, PredicateRole, UndefinedRead,
 };

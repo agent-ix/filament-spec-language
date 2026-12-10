@@ -5,8 +5,6 @@
 //! is built; the producer's own settlement (the exact adapter's `on_each`, test support)
 //! reads the same instancing.
 
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::ClaimActivation;
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{ExactProbabilityGraphError, ProbabilityDocumentError};
