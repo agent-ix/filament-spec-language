@@ -1662,9 +1662,11 @@ version = "0.2.4"
 dependencies = [
  "filament-canonical",
  "filament-checked",
+ "filament-contract-model",
  "filament-exact",
  "filament-observation",
  "filament-semantic-value",
+ "filament-specification-qualification",
  "filament-walk",
  "fsl-cst",
  "fsl-engine-kernel",
