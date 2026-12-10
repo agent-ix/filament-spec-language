@@ -1159,6 +1159,7 @@ impl<'a> CheckedPlanReader<'a> {
         let node = self
             .policies
             .get(index)
+            .copied()
             .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
         let policy_instances = self
             .policy_instances
@@ -1547,7 +1548,7 @@ fn least_delay(
     } else if lower.1 {
         (lower.0.clone(), lower.0.clone(), true)
     } else {
-        let denominator = Integer::from_big(grid_scale.as_big().checked_mul(&BigInt::from(2_i64))?);
+        let denominator = grid_scale.checked_mul(&BigInt::from(2_i64))?;
         let midpoint = Rational::new(Integer::from(1_i64), Integer::from_big(denominator)).ok()?;
         (lower.0.add(&midpoint), lower.0.clone(), false)
     };
@@ -1873,7 +1874,12 @@ impl PlanRules for CheckedPlanReader<'_> {
 
         let mut policy_instances = Vec::new();
         let mut has_empty = false;
-        for policy in &self.policies {
+        for index in 0..self.policies.len() {
+            let Some(policy) = self.policies.get(index).copied() else {
+                return Err(RuleStop::Cancelled(
+                    filament_exact::CancelCause::Requested,
+                ));
+            };
             let over = policy.clause().over().1.clone();
             let instances = if matches!(over, ValueType::Reference(_)) {
                 let instances = self
