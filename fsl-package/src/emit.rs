@@ -13929,11 +13929,15 @@ fn provide_closure_emissions(
     let mut packages = vec![root];
     while let Some(package) = packages.pop() {
         for (identity, dependency) in package.dependencies() {
-            held.insert(
-                identity.clone(),
-                (&**dependency, root.dependency_emission(identity)),
-            );
-            packages.push(dependency);
+            if held
+                .insert(
+                    identity.clone(),
+                    (&**dependency, root.dependency_emission(identity)),
+                )
+                .is_none()
+            {
+                packages.push(dependency);
+            }
         }
     }
 
