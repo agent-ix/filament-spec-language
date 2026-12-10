@@ -47,6 +47,7 @@ use crate::model_check::replay::{
     close_loop, disagreement, fault, loop_states_of, native_construction, no_value_cause,
     reexecute, refused, timed_prefix, unfair_constraint, ModelTraceRefusal, Position,
 };
+use crate::proof_result::refinement_values::RefinementTraceSettlement;
 use crate::refinement::ReplayStop;
 use crate::refinement::{
     abstract_classes, candidate_edge_target_ordinal, candidate_lasso_has_fair_run, check_initial,
@@ -64,25 +65,6 @@ use crate::result::DisagreementCause;
 use crate::timed::explore::{explore, widen, Closure};
 
 type TimedPosition = (usize, Vec<u8>, Vec<ModelTransition>);
-
-/// FR-145's settlement of a refinement counterexample's replay.
-#[derive(Debug)]
-pub enum RefinementTraceSettlement {
-    /// `reproduced-with-evaluated-witness`: replay reached the recorded
-    /// failure.
-    Reproduced {
-        /// The failure it reproduced.
-        failure: RefinementFailure,
-        /// The abstract state each position maps to, from position 0 to the
-        /// failing position, the failing one included when it maps.
-        mapped: Vec<ModelState>,
-    },
-    /// `inconclusive`, `ReplayParity`: replay disagrees with the engine.
-    Inconclusive(DisagreementCause),
-    /// A run budget stopped the replay: V-7 with the limit and its value
-    /// (FR-145-AC-6), never `ReplayParity`.
-    Stopped(ReachedLimit),
-}
 
 /// The original inconclusive replay shared with its native report.
 /// Cloning this handle never copies the settlement or its disagreement.

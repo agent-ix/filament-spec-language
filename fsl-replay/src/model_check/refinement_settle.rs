@@ -42,9 +42,10 @@ use crate::model_check::counterexample::TemporalCounterexample;
 use crate::model_check::limits::ModelCheckLimits;
 use crate::model_check::outcome::{ModelCheckOutcome, UndecidedCause};
 use crate::model_check::refinement_replay::{
-    ProtocolAssumptionReplaySettlement, RefinementTraceSettlement, RetainedRefinementReplayParity,
+    ProtocolAssumptionReplaySettlement, RetainedRefinementReplayParity,
 };
 use crate::model_check::settle::{ModelCheckRecord, Row, EXPLICIT_STATE};
+use crate::proof_result::refinement_values::RefinementTraceSettlement;
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
