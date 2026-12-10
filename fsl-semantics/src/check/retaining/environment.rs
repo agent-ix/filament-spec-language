@@ -24,8 +24,8 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::Span;
 
 /// What the later stages type against.
-pub(in crate::check) struct Environment {
-    pub(in crate::check) scope: Scope,
+pub(in crate::check) struct Environment<S = Scope> {
+    pub(in crate::check) scope: S,
     pub(in crate::check) signatures: Signatures,
     /// By function index, whether its body is typed in model context.
     pub(in crate::check) model_function_bodies: Vec<bool>,
@@ -70,6 +70,90 @@ pub(in crate::check) struct Environment {
     pub(in crate::check) header_layers: Vec<crate::value::layer::HeaderLayer>,
     pub(in crate::check) extension_selections: Vec<DefinitionRef>,
     pub(in crate::check) extension_definitions: crate::library::extension::SelectedDefinitions,
+}
+
+impl<S> Environment<S> {
+    /// This environment with its scope handed to `map` and replaced by what
+    /// it returns.
+    pub(in crate::check) fn try_map_scope<T, E>(
+        self,
+        map: impl FnOnce(S) -> Result<T, E>,
+    ) -> Result<Environment<T>, E> {
+        let Environment {
+            scope,
+            signatures,
+            model_function_bodies,
+            package_unit_ids,
+            models,
+            model_tables,
+            model_roots,
+            model_clauses,
+            model_inputs,
+            model_versions,
+            dispatch_tables,
+            pending_types,
+            checked_syntheses,
+            synthesis_nodes,
+            operation_bodies,
+            operation_effects,
+            population_targets,
+            result_population_targets,
+            predicate_names,
+            temporal_subject_aliases,
+            source,
+            owner,
+            source_owners,
+            source_packages,
+            source_object_identity_fields,
+            package_name,
+            embedding,
+            form_spans,
+            function_parameter_spans,
+            synthesized_spans,
+            clause_declaration_spans,
+            protocol_profile,
+            header_layers,
+            extension_selections,
+            extension_definitions,
+        } = self;
+        Ok(Environment {
+            scope: map(scope)?,
+            signatures,
+            model_function_bodies,
+            package_unit_ids,
+            models,
+            model_tables,
+            model_roots,
+            model_clauses,
+            model_inputs,
+            model_versions,
+            dispatch_tables,
+            pending_types,
+            checked_syntheses,
+            synthesis_nodes,
+            operation_bodies,
+            operation_effects,
+            population_targets,
+            result_population_targets,
+            predicate_names,
+            temporal_subject_aliases,
+            source,
+            owner,
+            source_owners,
+            source_packages,
+            source_object_identity_fields,
+            package_name,
+            embedding,
+            form_spans,
+            function_parameter_spans,
+            synthesized_spans,
+            clause_declaration_spans,
+            protocol_profile,
+            header_layers,
+            extension_selections,
+            extension_definitions,
+        })
+    }
 }
 
 /// The declarations the stages after Environment read. [`build`] consumes the
@@ -138,8 +222,15 @@ pub(in crate::check) struct ClauseInputs {
 pub(in crate::check) struct Remaining {
     pub(in crate::check) declarations: Declarations,
     pub(in crate::check) regions: DeclarationRegions,
-    pub(in crate::check) checked_task_sets: task_set::TaskSetsDraft,
-    pub(in crate::check) task_sets_admitted: bool,
+}
+
+/// The task sets as admission built them, which the Claim families stage
+/// takes.
+pub(in crate::check) struct AdmittedTaskSets {
+    /// The task sets and the claims over them.
+    pub(in crate::check) drafts: task_set::TaskSetsDraft,
+    /// Whether the unit's header admits its task sets.
+    pub(in crate::check) admitted: bool,
 }
 
 /// The source spans that later stages read and add to.
@@ -176,13 +267,21 @@ pub(in crate::check) struct ModelRoots {
 type PopulationTargets = (Vec<Vec<Option<EffectiveId>>>, Vec<Option<EffectiveId>>);
 
 /// The environment, its spans, and what the later stages take.
-type BuiltEnvironment = (Environment, Spans, FunctionInputs, ClauseInputs, Remaining);
+type BuiltEnvironment = (
+    Environment,
+    Spans,
+    FunctionInputs,
+    ClauseInputs,
+    AdmittedTaskSets,
+    Remaining,
+);
 
 /// Build the environment of `admitted`'s declarations.
 ///
 /// This consumes `admitted`. Later stages read what it takes from the
 /// declarations in the [`Environment`] and [`Spans`], and the rest in
-/// [`FunctionInputs`], [`ClauseInputs`] and [`Remaining`].
+/// [`FunctionInputs`], [`ClauseInputs`], [`AdmittedTaskSets`] and
+/// [`Remaining`].
 ///
 /// # Errors
 ///
@@ -343,14 +442,17 @@ pub(in crate::check) fn build(
     let remaining = Remaining {
         declarations,
         regions,
-        checked_task_sets,
-        task_sets_admitted,
+    };
+    let task_sets = AdmittedTaskSets {
+        drafts: checked_task_sets,
+        admitted: task_sets_admitted,
     };
     Ok((
         environment,
         spans,
         function_inputs,
         clause_inputs,
+        task_sets,
         remaining,
     ))
 }

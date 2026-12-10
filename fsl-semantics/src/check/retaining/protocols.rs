@@ -38,6 +38,10 @@ pub(in crate::check) struct Protocols {
 pub(in crate::check) struct GatedClauses(Clauses);
 
 impl GatedClauses {
+    pub(in crate::check) fn clauses(&self) -> &Clauses {
+        &self.0
+    }
+
     pub(in crate::check) fn into_clauses(self) -> Clauses {
         self.0
     }

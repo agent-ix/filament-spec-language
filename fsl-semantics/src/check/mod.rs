@@ -2535,7 +2535,7 @@ impl PackageDeclarations {
             policy,
         };
         let admitted = retaining::admission::admit(self, &run)?;
-        let (mut environment, mut spans, function_inputs, clause_inputs, remaining) =
+        let (mut environment, mut spans, function_inputs, clause_inputs, task_sets, remaining) =
             retaining::environment::build(admitted, &run)?;
         let (functions, mut budget) =
             retaining::functions::check(function_inputs, &remaining, &mut environment, &run)?;
@@ -2557,11 +2557,24 @@ impl PackageDeclarations {
             &run,
             protocol_check_refusals,
         )?;
+        let claimed = retaining::claim_drafts::check(
+            &remaining.declarations,
+            environment,
+            task_sets,
+            retaining::claim_drafts::Earlier {
+                functions: &functions,
+                clauses: &checked.clauses,
+                protocols: &checked.protocols,
+            },
+            &mut budget,
+            &run,
+            checked.refusals,
+        )?;
         let mut cx = Cx::new(remaining, run, protocol_check_refusals);
-        cx.take_environment(environment, spans);
+        cx.take_environment(claimed.environment, spans);
         cx.take_functions(functions, budget);
-        cx.take_protocols(checked);
-        retaining::stage_temporal_and_claims(&mut cx)?;
+        cx.take_protocols(checked.protocols, checked.clauses, checked.unit_refusals);
+        cx.take_claims(claimed.claims, claimed.task_sets);
         retaining::stage_lowering_inputs(&mut cx)?;
         retaining::stage_lowering(&mut cx)?;
         retaining::stage_claim_records(&mut cx)?;
