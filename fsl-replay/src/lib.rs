@@ -134,12 +134,12 @@ mod clause_evaluation;
 mod compile;
 mod composite;
 pub mod contract_check;
+mod exact_probabilistic;
 mod execute;
 #[cfg(test)]
 mod heavy_test;
 mod hybrid;
 mod hybrid_replay;
-mod exact_probabilistic;
 mod id_text;
 mod identity;
 mod instance_records;
@@ -355,13 +355,11 @@ pub use certificate::task_product::{
     TaskTransitionTemplate,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
-pub use limits::CertificateCheckLimits;
-pub use model_check::limits::ProbabilityDocumentIoLimits;
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
-    check_zone_certificate_accounted, AcceptanceSet, CertEdge, CertNode,
-    CertifiedItem, CheckerFault, ComponentReason, Components, DivergenceWitness, DivergentTarget,
-    EdgeEffect, FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
+    check_zone_certificate_accounted, AcceptanceSet, CertEdge, CertNode, CertifiedItem,
+    CheckerFault, ComponentReason, Components, DivergenceWitness, DivergentTarget, EdgeEffect,
+    FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
     QuotientInitial, QuotientStop, QuotientVertex, RefinementIdentity, RefinementPart, SilentMove,
     StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphPart, TaskProductQuotient,
     TaskReplayResourceRefusal, TaskReplayResources, ZoneCertificate, ZoneCertificateReferenceError,
@@ -371,6 +369,8 @@ pub use certificate::zone_certificate::{
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_semantics::check::wire_id::{structural_key, WireGraph, WireIdError};
+pub use limits::CertificateCheckLimits;
+pub use model_check::limits::ProbabilityDocumentIoLimits;
 // FR-491: the state-clause evaluation entry and its typed result, at the root
 // so CG names them without naming `spine` (ADR-011 FB-05, T-12 rule (a)).
 pub use clause_evaluation::{
@@ -390,7 +390,6 @@ pub use composite::{
     VerifiedShadowResult,
 };
 pub use exact_probabilistic::ExactProbBuildIssue;
-pub use settle::exact_probabilistic::{settle_exact_prob_build_issue, ExactProbBuildRecord};
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{
@@ -480,6 +479,7 @@ pub use model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult, SmtMet
 pub use model_check::hyper_smt_query::{
     encode_hyper_query, HyperProductIdentity, HyperQuery, HyperQueryRequest,
 };
+pub use settle::exact_probabilistic::{settle_exact_prob_build_issue, ExactProbBuildRecord};
 pub use spine::EmittedUnit;
 /// The SMT replay API for HP-2 products, kept together as the replay module's
 /// narrow downstream surface (FR-315).
@@ -489,7 +489,7 @@ pub mod replay {
     };
 }
 pub use model_check::identity::{
-    node_occurrence, ClauseIdentity, ClauseRootRefusal, ClauseHyperIdentity, StateGraphIdentity,
+    node_occurrence, ClauseHyperIdentity, ClauseIdentity, ClauseRootRefusal, StateGraphIdentity,
 };
 pub use model_check::item::{
     CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,
@@ -602,10 +602,10 @@ pub use refinement::{
     ProtocolPathNode, ProtocolPathRef, ProtocolRelationError, ProtocolStateRelation, ProtocolStep,
     ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal, ProtocolTrace, RefinementFailure,
     RefinementOutcome, RefinementPosition, RefinementRead, RefinementReplayRequest,
-    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld, SourceRefinement,
-    RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, StateIndex, StepArgument,
-    StepMapping, StepRejection, StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken,
-    TerminalSuccessDirection, Undetermined, UnsteppedConstruct,
+    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld,
+    RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, SourceRefinement, StateIndex,
+    StepArgument, StepMapping, StepRejection, StepResult, StepVerdict, StepViewRefusal,
+    SubjectRefusal, Taken, TerminalSuccessDirection, Undetermined, UnsteppedConstruct,
 };
 // The equality operator a composite parity claim names (FR-358).
 pub use filament_semantic_value::declaration::EqualityOperator;
@@ -684,21 +684,21 @@ pub use probability_certificate::{
     ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityBoundSide,
     ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
     ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityConditional,
-    ProbabilityDocumentError, ProbabilityDocumentLimit,
-    ProbabilityDocumentLimits, ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus,
-    ProbabilityKeyAdmission, ProbabilityLimitReading, ProbabilityObjective,
-    ProbabilityPackageRequest, ProbabilityProductKey, ProbabilityProofDocument,
-    ProbabilityRewardObjective, ProbabilitySourceError, ProbabilitySourceLimits,
-    ProbabilitySourceRequest, ProbabilityStateEvent, ProbabilitySubsystemCertificate,
-    ProbabilityUndefinedWitness, ProbabilityValueFreeAcceptance, ProbabilityWitnessError,
-    ProbabilityWitnessPath, ProbabilityWitnessReplay, ProbabilityWitnessStep, ProofProfile,
-    RegionClock, RegionKey, ReproducedProbabilityWitness, ReproducedTimedChain, ResetLongRunAnchor,
-    ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval, ResetLongRunProjection,
-    ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide, SubsystemBoundKind, TimedChain,
-    TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
-    TimedProbabilityRoute, ValueBoundsMeasureCertificate, ValueBoundsPolicyHint,
-    ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
-    WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
+    ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
+    ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus, ProbabilityKeyAdmission,
+    ProbabilityLimitReading, ProbabilityObjective, ProbabilityPackageRequest,
+    ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
+    ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
+    ProbabilityStateEvent, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
+    ProbabilityValueFreeAcceptance, ProbabilityWitnessError, ProbabilityWitnessPath,
+    ProbabilityWitnessReplay, ProbabilityWitnessStep, ProofProfile, RegionClock, RegionKey,
+    ReproducedProbabilityWitness, ReproducedTimedChain, ResetLongRunAnchor, ResetLongRunControl,
+    ResetLongRunDocument, ResetLongRunInterval, ResetLongRunProjection, ResetLongRunRealization,
+    ResetLongRunScope, ResetLongRunSide, SubsystemBoundKind, TimedChain, TimedChainBranch,
+    TimedChainState, TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
+    ValueBoundsMeasureCertificate, ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate,
+    ValueBoundsProbabilityProofDocument, WeightedLongRunProbabilityDocument,
+    WorkloadFreeDelayRefusal,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{

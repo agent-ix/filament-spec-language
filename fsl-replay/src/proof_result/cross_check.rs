@@ -3,10 +3,10 @@
 //! cross-check, row for row with FSpec FR-349's cross-check table. The
 //! backend runs both solvers; this module settles what they reported.
 
+use super::cross_check_vocabulary::tool_name;
 use super::cross_check_vocabulary::{
     CrossCheck, CrossCheckRefusal, CrossCheckRun, CrossCheckVerdict, SmtCrossCheckTool,
 };
-use super::cross_check_vocabulary::tool_name;
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};

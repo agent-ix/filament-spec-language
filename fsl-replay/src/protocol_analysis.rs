@@ -12,7 +12,9 @@
 //! (`max_states`, `max_transitions`, the evaluation meter) are outside the
 //! key (PA-14).
 
-pub use crate::proof_result::protocol_causes::{InconclusiveCause, UnsupportedCause, UnsupportedSlug};
+pub use crate::proof_result::protocol_causes::{
+    InconclusiveCause, UnsupportedCause, UnsupportedSlug,
+};
 use std::collections::BTreeSet;
 
 use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2};

@@ -382,17 +382,18 @@ pub fn select_contract(
             Ok(selected(ContractForm::Frame, Target::Frame, bound))
         }
         (CheckedOccurrenceRole::Generated, _) => {
-            let entry = graph
-                .refinement_facts()
-                .iter()
-                .enumerate()
-                .find_map(|(index, refinement)| {
-                    refinement
-                        .step_simulations()
-                        .iter()
-                        .find(|entry| entry.occurrence() == claim)
-                        .map(|entry| (index, entry))
-                });
+            let entry =
+                graph
+                    .refinement_facts()
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, refinement)| {
+                        refinement
+                            .step_simulations()
+                            .iter()
+                            .find(|entry| entry.occurrence() == claim)
+                            .map(|entry| (index, entry))
+                    });
             let Some((refinement, entry)) = entry else {
                 not_step_simulable(package, claim)?;
                 return Ok(selected(
@@ -489,8 +490,7 @@ fn not_step_simulable(
         .zip(graph.refinement_facts())
         .any(|(refinement, facts)| {
             !facts.proof_eligible()
-                && usize::try_from(ordinal)
-                    .is_ok_and(|ordinal| ordinal <= refinement.steps().len())
+                && usize::try_from(ordinal).is_ok_and(|ordinal| ordinal <= refinement.steps().len())
                 && facts
                     .v2_emission()
                     .is_ok_and(|emission| emission.identity == *claim.node())

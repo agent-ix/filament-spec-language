@@ -11,8 +11,8 @@
 //! chain, which this checker derives itself; no producer component list or
 //! qualitative set is read.
 
-pub use crate::proof_result::claim_forms::SubsystemBoundKind;
 use super::*;
+pub use crate::proof_result::claim_forms::SubsystemBoundKind;
 use ix_trace_rs::implements;
 
 type RandomizedSchedule = BTreeMap<ProbabilityProductKey, Vec<(usize, Rational)>>;

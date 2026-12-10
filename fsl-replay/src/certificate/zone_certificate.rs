@@ -1229,13 +1229,13 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 refinement,
                 abstract_initial,
                 ..
-            } => refinement
-                .facts()
-                .requirement_occurrence()
-                .map_or(ItemIdentity::Other, |occurrence| ItemIdentity::Refinement {
+            } => refinement.facts().requirement_occurrence().map_or(
+                ItemIdentity::Other,
+                |occurrence| ItemIdentity::Refinement {
                     occurrence: occurrence.clone(),
                     abstract_initial: abstract_initial.iter().cloned().collect(),
-                }),
+                },
+            ),
             CertifiedItem::StateGraph { claim, .. } => source
                 .graph()
                 .state_graph_claim(claim.name())

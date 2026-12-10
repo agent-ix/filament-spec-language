@@ -28,8 +28,8 @@ pub(crate) mod statistical_limits;
 
 use crate::bounds::ReplayLimits;
 use crate::model_check::limits::{ExactProbLimits, ModelCheckLimits};
-use fsl_eval::smt::SmtEncodingLimits;
 use crate::statistical::claim::TimedSampling;
+use fsl_eval::smt::SmtEncodingLimits;
 use spine_limits::{default_accounting, SpineLimits, DEFAULT_WORK_UNITS};
 use statistical_limits::StatisticalLimits;
 

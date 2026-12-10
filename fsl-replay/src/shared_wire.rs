@@ -10,12 +10,12 @@
 //! `MEMBERS` first where its refusal order is specified.
 
 pub(crate) mod bound;
-pub(crate) mod model_step;
 mod dbm;
 pub(crate) mod diagnostic;
 mod diagnostic_measure;
 pub mod graph_evidence;
 mod located_reason;
+pub(crate) mod model_step;
 mod rational;
 mod state;
 mod transition;

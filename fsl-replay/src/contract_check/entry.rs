@@ -140,7 +140,8 @@ fn with_target<R>(
                     .iter()
                     .enumerate()
                     .map(|(index, _)| {
-                        let (declaring, name) = refinement_facts.step(index)?.concrete_operation()?;
+                        let (declaring, name) =
+                            refinement_facts.step(index)?.concrete_operation()?;
                         let anchor = package
                             .graph()
                             .operation_anchor_of(declaring.clone(), name)?;
@@ -151,7 +152,8 @@ fn with_target<R>(
                         })
                     })
                     .collect();
-                let refinement = fsl_semantics::source::SourceRefinement::new(refinement, refinement_facts);
+                let refinement =
+                    fsl_semantics::source::SourceRefinement::new(refinement, refinement_facts);
                 let simulation = Simulation {
                     refinement: &refinement,
                     world: package,

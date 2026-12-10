@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-
 /// Raw terminal status of a temporal SMT solver invocation.
 ///
 /// This FSL-owned type carries Codegen's observed status across the handoff;

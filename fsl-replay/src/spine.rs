@@ -21,17 +21,18 @@
 //! (ADR-011 §6.1), and `replay` may not depend on `command`, so this is the
 //! one place the chain is written.
 
-pub use crate::outcome::spine_stage::SpineStage;
 pub use crate::limits::spine_limits::{
     default_accounting, DependencyLimits, EvidenceLimits, ExportLimits, PackageEmissionLimits,
     ProgressLimits, SpineLimits, DEFAULT_WORK_UNITS, EMIT_OUTPUT_BYTES_DEFAULT,
     I2_NATIVE_JOIN_STORAGE_DEFAULT,
 };
+pub use crate::outcome::spine_stage::SpineStage;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::outcome::hint::MissingSelection;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::protocol::AccessClass;
 use filament_semantic_value::catalog::CatalogCoded;
 pub use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::StorageUnit;
@@ -45,8 +46,12 @@ pub use fsl_package::{
     ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, EmitRefusal,
 };
 use fsl_package::{ImportViewRefusal, LinkRefusal, OmittedNode};
-use fsl_semantics::check::{AssemblyCause, AssemblyRefusal, CheckCause, ClockSelectionFault, ExtensionCause, Obligation, ProbabilisticCause, ProfileRefusal, ProtocolAnchorCause, ProvedInterval, RefinementCause, RetainedCheckRefusal, RowClass, SemanticCheckRefusal, ShadowedDeclaration, SourceObjectFault, TemporalCause, TimeTypeMismatchReason, TimeUnitCause, TopologyRetained};
-use filament_checked::model::protocol::AccessClass;
+use fsl_semantics::check::{
+    AssemblyCause, AssemblyRefusal, CheckCause, ClockSelectionFault, ExtensionCause, Obligation,
+    ProbabilisticCause, ProfileRefusal, ProtocolAnchorCause, ProvedInterval, RefinementCause,
+    RetainedCheckRefusal, RowClass, SemanticCheckRefusal, ShadowedDeclaration, SourceObjectFault,
+    TemporalCause, TimeTypeMismatchReason, TimeUnitCause, TopologyRetained,
+};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::{UnitIntakeCause, UnitIntakeRefusal};
 use fsl_semantics::model::refusal::MemberPath;
@@ -99,9 +104,9 @@ pub use lifecycle::{
     parse_selecting_extensions_context, parse_with_context, parse_with_extensions,
     parse_with_extensions_context, preflight_unit_list, refusal_or_fault, select, select_units,
     AdmittedModels, AdmittedUnitList, CheckSubject, CheckedUnit, EmittedUnit, FrontEndFailure,
-    FrontEndFailurePayload, ObligationState, ParseReport, ParseRequest,
-    ParsedUnitSource, PendingObligation, ProfileCatalogInput, ProfileCheckFailure,
-    ProtocolCheckSite, TypeDeclaration, TypeReport, TypeRequirement, UnitCheckOptions,
+    FrontEndFailurePayload, ObligationState, ParseReport, ParseRequest, ParsedUnitSource,
+    PendingObligation, ProfileCatalogInput, ProfileCheckFailure, ProtocolCheckSite,
+    TypeDeclaration, TypeReport, TypeRequirement, UnitCheckOptions,
 };
 pub(crate) use lifecycle::{
     check_for_continuation, check_units_controlled, parse_for_continuation, CheckControls,
@@ -238,9 +243,8 @@ mod run_value;
 #[cfg(test)]
 pub(crate) use call::tests::bounded_record_fixture;
 pub use call::{
-    run, Call, CallArgument, CallIncomplete, CallLocus, CallOutcome,
-    CallRefusal, CallSnapshot, CallValue, RunRefusal, RunRequest, WireArgument,
-    DEFAULT_LIVE_OCCURRENCES,
+    run, Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal, CallSnapshot,
+    CallValue, RunRefusal, RunRequest, WireArgument, DEFAULT_LIVE_OCCURRENCES,
 };
 #[cfg(test)]
 pub(crate) use call::{run_compiled, CallSources};
@@ -287,13 +291,14 @@ pub use clause::{
     ProgramCompilationRequest, ProgressAssertion, ProgressClosure, ProgressCompleteness,
     ProgressContradiction, ProgressLedger, ProgressLedgerEntry, ProgressLimitReached,
     ProgressLowerBoundary, ProgressRefusal, ProgressValue, RenderedClauseAtom, RunBinding,
-    RunRelation, SharedFiniteWindowReport, TemporalAuthentication, TemporalBounds, TemporalIndeterminateReason,
-    TemporalPositionRefusal, TemporalTraceRefusal, TemporalUndefinedCause, TemporalValuation,
-    TemporalVerdict, TemporalWindowRefusal, TimedObservation, TimestampedCover,
-    TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
-    TraceBinding, TraceInput, TraceRefusal, TraceSubjectClauseRequest, ValueInvariantsBatchFailure,
-    ValueInvariantsBatchOutcome, ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
-    DEFAULT_MODEL_MAX_CANDIDATES, EVIDENCE_LEDGER_FORMAT, SAMPLE_AUTHORITY,
+    RunRelation, SharedFiniteWindowReport, TemporalAuthentication, TemporalBounds,
+    TemporalIndeterminateReason, TemporalPositionRefusal, TemporalTraceRefusal,
+    TemporalUndefinedCause, TemporalValuation, TemporalVerdict, TemporalWindowRefusal,
+    TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
+    TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput, TraceRefusal,
+    TraceSubjectClauseRequest, ValueInvariantsBatchFailure, ValueInvariantsBatchOutcome,
+    ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT, DEFAULT_MODEL_MAX_CANDIDATES,
+    EVIDENCE_LEDGER_FORMAT, SAMPLE_AUTHORITY,
 };
 pub use refusal_types::LocatedAssemblyRefusal;
 mod refinement;
@@ -3566,8 +3571,7 @@ pub(crate) fn effective_spelling(id: &filament_exact::EffectiveId) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        check_message, compose, CompileRefusal, DependencyInput, ImportRefusal,
-        SpineStage,
+        check_message, compose, CompileRefusal, DependencyInput, ImportRefusal, SpineStage,
     };
     use crate::limits::spine_limits::SpineLimits;
     use filament_exact::{Integer, IntegerInterval, ValueType};
@@ -3577,7 +3581,10 @@ mod tests {
     };
     use fsl_foundation::{Code, SourceIdentity, Span};
     use fsl_semantics::check::Edge;
-    use fsl_semantics::check::{CheckCause, HybridCause, ProtocolAnchorCause, RefinementCause, RefinementRefusal, RefusedProtocolDependency, RowClass, SemanticCheckRefusal};
+    use fsl_semantics::check::{
+        CheckCause, HybridCause, ProtocolAnchorCause, RefinementCause, RefinementRefusal,
+        RefusedProtocolDependency, RowClass, SemanticCheckRefusal,
+    };
     use fsl_semantics::value::DefinitionRole;
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
@@ -3633,7 +3640,10 @@ mod tests {
     #[test]
     fn declared_type_storage_requests_reach_compile_diagnostics() {
         use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
-        use fsl_semantics::check::{CheckingStage, PredicateRole, SlotKind, StateGraphCause, StateModelRefusal, TemporalCause};
+        use fsl_semantics::check::{
+            CheckingStage, PredicateRole, SlotKind, StateGraphCause, StateModelRefusal,
+            TemporalCause,
+        };
         for (amount, unit, name) in [
             (13, StorageUnit::Bytes, "bytes"),
             (31, StorageUnit::AdditionalElements, "additional-elements"),

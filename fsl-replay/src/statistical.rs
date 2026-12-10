@@ -8,11 +8,6 @@
 //! (layer A). They live here, in layer 6, because ADR-024 ST-1 places every
 //! verdict type the settlement map and CG read in `fsl-replay`.
 
-pub use verdict::{
-    ConfidenceRefusal, SampledWitness, StatisticalBasis, StatisticalConfidence,
-    StatisticalProvenance,
-    StatisticalVerdict, TestProvenance, TestResult, TraceRange, WitnessValue,
-};
 pub use claim::{
     Coverage, IdleTailReason, IdleTailUndecided, MeasureHorizon, MeasureValue, StatisticalMethod,
 };
@@ -24,6 +19,11 @@ use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
 use fsl_eval::simulation::{Draw, ExpansionStop, RequiresBound, SampleEnd, SampledStep};
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
+pub use verdict::{
+    ConfidenceRefusal, SampledWitness, StatisticalBasis, StatisticalConfidence,
+    StatisticalProvenance, StatisticalVerdict, TestProvenance, TestResult, TraceRange,
+    WitnessValue,
+};
 
 pub use crate::limits::statistical_limits::{StatisticalLimit, StatisticalLimits};
 use crate::proof_result::SymmetryRefusal;
@@ -305,7 +305,12 @@ mod tests {
     #[test]
     fn confidence_parameters_lie_in_the_open_unit_interval() {
         let hundredth = ratio(1, 100);
-        assert!(StatisticalConfidence::new(hundredth.clone(), hundredth.clone(), hundredth.clone()).is_ok());
+        assert!(StatisticalConfidence::new(
+            hundredth.clone(),
+            hundredth.clone(),
+            hundredth.clone()
+        )
+        .is_ok());
         assert_eq!(
             StatisticalConfidence::new(ratio(0, 1), hundredth.clone(), hundredth.clone()),
             Err(ConfidenceRefusal::Alpha)

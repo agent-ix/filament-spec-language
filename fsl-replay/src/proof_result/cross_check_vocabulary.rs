@@ -80,7 +80,9 @@ pub enum CrossCheckRun {
     },
 }
 
-pub(super) fn tool_name<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+pub(super) fn tool_name<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
     let tool = String::deserialize(deserializer)?;
     if tool.is_empty() {
         return Err(serde::de::Error::custom("the cross-check names no tool"));

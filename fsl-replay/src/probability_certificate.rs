@@ -4,21 +4,21 @@
 //! graph through `fsl-eval::ModelSystem`; it does not consume analyzer output.
 
 pub use crate::proof_result::claim_forms::ProbabilityBoundSide;
+use filament_checked::model::probabilistic::Bound;
 use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
-use filament_checked::model::probabilistic::Bound;
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::state_graph::StatePredicate;
 use filament_exact::ObjectReference;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
-use filament_checked::model::probabilistic::ReachTarget;
 use serde_json::{json, Value};
 
 use fsl_package::ObligationIdentity;
@@ -45,9 +45,7 @@ pub(crate) fn claims_match_evaluator(
         && evaluator_claims
             .iter()
             .zip(claims)
-            .all(|(evaluator, source)| {
-                evaluator == source
-            })
+            .all(|(evaluator, source)| evaluator == source)
 }
 
 mod bounded;
