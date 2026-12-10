@@ -50,7 +50,7 @@ pub enum AnalyzeReadError {
     },
     /// Original recording read work/storage denial, preserving its native owner.
     #[error("{0}")]
-    NativeJoin(#[source] Box<fsl_package::NativeJoinFailure>),
+    NativeJoin(#[source] std::pin::Pin<Box<fsl_package::NativeJoinFailure>>),
     /// The original resource-only native read owner, including precise first denial.
     #[error("{0}")]
     NativePrefix(#[from] fsl_replay::NativeProtocolPrefixRefusal),
@@ -115,7 +115,7 @@ impl From<ResultEntryRefusal> for AnalyzeReadError {
 
 impl From<fsl_package::NativeJoinFailure> for AnalyzeReadError {
     fn from(failure: fsl_package::NativeJoinFailure) -> Self {
-        Self::NativeJoin(Box::new(failure))
+        Self::NativeJoin(Box::pin(failure))
     }
 }
 

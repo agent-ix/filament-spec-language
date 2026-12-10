@@ -2953,7 +2953,7 @@ mod tests {
             let original = read
                 .source()
                 .unwrap()
-                .downcast_ref::<Box<fsl_package::NativeJoinFailure>>()
+                .downcast_ref::<fsl_package::NativeJoinFailure>()
                 .unwrap();
             let fsl_package::NativeJoinFailure::Rows(original) = original.native() else {
                 panic!("original row source");
