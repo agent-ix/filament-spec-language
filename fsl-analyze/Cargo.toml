@@ -17,6 +17,9 @@ description = "ADR-011 §6.1 layer A: in-process analysis engines, including ret
 # and its arithmetic is its own, so the checker recomputes it independently.
 [dependencies]
 fsl-eval = { path = "../fsl-eval" }
+fsl-model-intake = { path = "../fsl-model-intake" }
+# ADR-040 D-2/D-10: FR-650 engine implementation; this crate keeps facade modules.
+fsl-engine-plan = { path = "../fsl-engine-plan" }
 fsl-cst = { path = "../fsl-cst" }
 # ADR-011 §6.1 layer H: the reference hybrid provider (FR-1019) this crate
 # registers as `Engine::hybrid_reference`.
@@ -57,6 +60,9 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.10.9"
 smallvec = "1.16.0"
+# ADR-043: temporal lowering adapters and their trace evaluator.
+tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
+tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
 
 # `Por::visible` and `Por::candidate_seeded_by` let a test read the visibility
 # and the candidate that `Por::ample` decides on. Only the dev-dependency on
@@ -65,12 +71,10 @@ smallvec = "1.16.0"
 test-support = ["fsl-eval/test-support", "fsl-replay/test-support"]
 engine-probe = ["fsl-eval/engine-probe"]
 [dev-dependencies]
-fsl-model-intake = { path = "../fsl-model-intake" }
+fsl-forms = { path = "../fsl-forms" }
 # Isolate scratch-lifecycle observations from concurrent test processes.
 tempfile = "3.27.0"
 fsl-definitional-reference = { path = "../fsl-definitional-reference" }
-# Test-only (ADR-011 layer A row): tests build S2 units from source.
-fsl-forms = { path = "../fsl-forms" }
 # FR-1051: the external test oracles' pins file and the SHA-256 of a pinned
 # binary.
 semver = "1.0.28"
@@ -82,7 +86,7 @@ filament-exact = { workspace = true, features = ["test-support"] }
 filament-specification = { workspace = true }
 # The analyze request stubs (FR-620 to FR-636) read `native-analyze/1`
 # documents through the in-process command adapter.
-fsl-command = { path = "../fsl-command" }
+fsl-command = { path = "../fsl-command", features = ["test-support"] }
 # `V2ReadLimits::fixture`, the explicit finite fixture limits (FR-358).
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
 fsl-analyze = { path = ".", features = ["test-support"] }

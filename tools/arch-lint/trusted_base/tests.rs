@@ -2175,6 +2175,37 @@ fn the_requirement_and_the_data_agree() {
 
 #[trace("FR-1051-AC-9")]
 #[test]
+fn plan_certificate_base_items_match_the_requirement() {
+    let plan_evaluator = data::FSL
+        .base
+        .iter()
+        .find(|row| row.id == "B-13")
+        .expect("B-13 plan-certificate row is present");
+    assert_eq!(plan_evaluator.type_items.len(), 4);
+    assert_eq!(plan_evaluator.recorded.len(), 8);
+    assert!(plan_evaluator
+        .recorded
+        .contains(&"fsl_eval::automaton::policy::StepPolicy::copy_states"));
+    let all_items = plan_evaluator
+        .type_items
+        .iter()
+        .chain(plan_evaluator.recorded.iter())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(all_items.len(), 12);
+
+    let differences = spec::differences(&read(REQUIREMENT), &data::FSL)
+        .into_iter()
+        .filter(|difference| {
+            difference.starts_with("B-12 native interface type items")
+                || difference.starts_with("B-13 plan certificate evaluator type items")
+                || difference.starts_with("B-13 plan certificate evaluator function items")
+        })
+        .collect::<Vec<_>>();
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
 fn a_changed_native_query_type_extent_is_named() {
     let changed = read(REQUIREMENT).replace(
         "- `fsl_eval::smt::query::SmtItem`",

@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1022: admission, binding, and settlement of export evidence.
 
-mod artifact;
 mod binding;
-mod lean;
-mod replay;
 mod result;
-mod tlc;
 
-use super::super::{CommandRunLimits, RequestOverrides, Result, RunCause, RunResult};
-use crate::command::export::Assembled;
+use super::super::{RunLimits, RequestOverrides, Result, RunCause, RunResult};
+#[cfg(test)]
+use fsl_export::evidence::{replay, tlc, Assembled};
 use ix_trace_rs::implements;
 use serde_json::Value;
-use sha2::Digest;
 use std::path::Path;
 
 /// Every member of `export_evidence`; `trace` and `export` are optional.
@@ -25,17 +21,6 @@ const MEMBERS: [&str; 6] = [
     "export",
 ];
 
-struct SettleContext<'a> {
-    member: &'a Value,
-    assembled: &'a Assembled,
-    input: &'a std::collections::BTreeMap<String, Vec<u8>>,
-    tool: &'a super::tools::Probed,
-    sandbox: &'a super::tools::Sandbox,
-    budget: &'a mut super::tools::EvidenceBudget,
-    versions: &'a Value,
-    limits: fsl_replay::spine::EvidenceLimits,
-}
-
 fn refuse(member: &str, cause: &'static str, reason: impl Into<String>) -> RunCause {
     RunCause::ExportRequest {
         path: format!("/export_evidence{member}"),
@@ -44,78 +29,41 @@ fn refuse(member: &str, cause: &'static str, reason: impl Into<String>) -> RunCa
     }
 }
 
-/// Decode and natively replay a TLC trace before projecting it to a result.
-#[implements("FR-1022-AC-18", "FR-1022-AC-22")]
-#[implements("FR-262-AC-14")]
-fn settle_trace(
-    member: &Value,
-    assembled: &Assembled,
-    trace: &[u8],
-    versions: &Value,
-) -> Result<RunResult> {
-    let text = assembled.export["target_text"].as_str().unwrap_or_default();
-    let name_map = assembled.export["name_map"]
-        .as_array()
-        .map_or(&[][..], Vec::as_slice);
-    match tlc::decode_trace(trace, text, name_map) {
-        Ok(decoded) => settle_reproduction(
+fn settlement_error(error: fsl_export::evidence::settle::SettlementError) -> RunCause {
+    use fsl_export::evidence::settle::SettlementError;
+
+    match error {
+        SettlementError::ExportRequest {
             member,
-            assembled,
-            replay::reproduces(
-                assembled,
-                &decoded,
-                member["obligation"].as_str().unwrap_or_default(),
-            ),
-            &decoded,
-            versions,
-        ),
-        Err(error) => Ok(result::inconclusive(
-            member,
-            assembled,
-            &format!(
-                "TLC trace did not decode through the export name map: {}",
-                error.0
-            ),
-            versions,
-        )),
+            cause,
+            reason,
+        } => RunCause::ExportRequest {
+            path: format!("/export_evidence{member}"),
+            cause,
+            reason,
+        },
+        SettlementError::ExportMapper { construct, reason } => {
+            RunCause::ExportMapper { construct, reason }
+        }
+        SettlementError::NativeConstruction {
+            requested,
+            location,
+        } => RunCause::NativeConstruction {
+            requested,
+            location,
+        },
     }
 }
 
-/// Settle the original native replay result before rendering semantic evidence.
-#[implements("FR-1022-AC-18", "FR-1022-AC-22", "FR-262-AC-14")]
-fn settle_reproduction(
-    member: &Value,
-    assembled: &Assembled,
-    reproduction: std::result::Result<
-        std::result::Result<(), replay::ReplayMismatch>,
-        fsl_eval::simulation::ExpansionStop,
-    >,
-    decoded: &tlc::Trace,
-    versions: &Value,
-) -> Result<RunResult> {
-    let reason = match reproduction {
-        Ok(Ok(())) => return Ok(result::refuted(member, assembled, versions)),
-        Ok(Err(reason)) => reason,
-        Err(stop) => {
-            if let Some(requested) = stop.allocation_requested {
-                return Err(RunCause::NativeConstruction {
-                    requested,
-                    location: None,
-                });
-            }
-            replay::ReplayMismatch::ExpansionRefused
-        }
-    };
-    Ok(result::inconclusive(
-        member,
-        assembled,
-        &format!(
-            "TLC trace with {} states and {} actions did not replay natively: {reason}",
-            decoded.states.len(),
-            decoded.actions.len()
-        ),
-        versions,
-    ))
+#[implements("FR-1022-AC-3")]
+fn package_member(body: &serde_json::Map<String, Value>) -> Result<&Value> {
+    let package = body
+        .get("package")
+        .ok_or_else(|| refuse("/package", "missing-member", "required member is absent"))?;
+    if !package.is_object() {
+        return Err(refuse("/package", "wrong-value-kind", "expected an object"));
+    }
+    Ok(package)
 }
 
 /// Validate and bind the evidence input, then admit its files and settle the
@@ -132,10 +80,10 @@ pub(super) fn run(
     directory: &Path,
     bytes: &[u8],
     member: &Value,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<RunResult> {
-    let host = super::tools::HostTools::from_env();
+    let host = fsl_export::tools::HostTools::from_env();
     run_with_host(directory, bytes, member, limits, overrides, &host)
 }
 
@@ -150,9 +98,9 @@ fn run_with_host(
     directory: &Path,
     bytes: &[u8],
     member: &Value,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
-    host: &super::tools::HostTools,
+    host: &fsl_export::tools::HostTools,
 ) -> Result<RunResult> {
     let body = member
         .as_object()
@@ -164,12 +112,7 @@ fn run_with_host(
             "unknown evidence member",
         ));
     }
-    let package = body
-        .get("package")
-        .ok_or_else(|| refuse("/package", "missing-member", "required member is absent"))?;
-    if !package.is_object() {
-        return Err(refuse("/package", "wrong-value-kind", "expected an object"));
-    }
+    package_member(body)?;
     for name in ["obligation", "tool", "artifact"] {
         let path = format!("/{name}");
         let value = body
@@ -222,719 +165,17 @@ fn run_with_host(
         binding::Binding::Unchanged(result) => return Ok(*result),
         binding::Binding::Bound(assembled) => *assembled,
     };
-    let tool_name = body["tool"].as_str().unwrap_or_default();
-    if matches!(tool_name, "apalache" | "tlaps") {
-        return Ok(result::unsupported_projection(
-            member, &assembled, tool_name,
-        ));
-    }
-    let evidence_limits = overrides.spine_limits().evidence;
-    let mut budget = super::tools::EvidenceBudget::new(
-        evidence_limits.max_wall_time,
-        evidence_limits.max_memory,
-        evidence_limits.max_output,
-    );
-    let sandbox = match super::tools::Sandbox::new() {
-        Ok(sandbox) => sandbox,
-        Err(error) => {
-            return Ok(result::unavailable(
-                member,
-                &assembled,
-                "sandbox",
-                &format!("cannot create private run directory: {error}"),
-                &serde_json::json!({}),
-            ));
-        }
-    };
-    let selected = match tool_name {
-        "tlc" => super::tools::Tool::Tlc,
-        "lean" => super::tools::Tool::Lean,
-        _ => unreachable!("the request shape admitted a known tool"),
-    };
-    let probed = match super::tools::probe_with_budget(selected, host, &sandbox, &mut budget) {
-        Ok(probed) => probed,
-        Err(unavailable) => {
-            return Ok(result::probe_failure(
-                member,
-                &assembled,
-                &unavailable,
-                evidence_limits,
-                &serde_json::json!({}),
-            ));
-        }
-    };
-    let mut versions = serde_json::Map::new();
-    versions.insert(tool_name.to_owned(), Value::String(probed.version.clone()));
-    let mut checker_probed = None;
-    let mut sandbox_probed = None;
-    if selected == super::tools::Tool::Lean {
-        let checker = match super::tools::probe_with_budget(
-            super::tools::Tool::Lean4Checker,
-            host,
-            &sandbox,
-            &mut budget,
-        ) {
-            Ok(checker) if checker.version == probed.version => checker,
-            Ok(checker) => {
-                return Ok(result::unavailable(
-                    member,
-                    &assembled,
-                    "lean4checker",
-                    &format!(
-                        "checker release {:?} differs from Lean release {:?}",
-                        checker.version, probed.version
-                    ),
-                    &Value::Object(versions),
-                ));
-            }
-            Err(unavailable) => {
-                return Ok(result::probe_failure(
-                    member,
-                    &assembled,
-                    &unavailable,
-                    evidence_limits,
-                    &Value::Object(versions),
-                ));
-            }
-        };
-        checker_probed = Some(checker.clone());
-        versions.insert(
-            "lean4checker".to_owned(),
-            Value::String(checker.version.clone()),
-        );
-        let sandbox_tool = match super::tools::probe_with_budget(
-            super::tools::Tool::Bubblewrap,
-            host,
-            &sandbox,
-            &mut budget,
-        ) {
-            Ok(tool) => tool,
-            Err(unavailable) => {
-                return Ok(result::probe_failure(
-                    member,
-                    &assembled,
-                    &unavailable,
-                    evidence_limits,
-                    &Value::Object(versions),
-                ));
-            }
-        };
-        sandbox_probed = Some(sandbox_tool.clone());
-        versions.insert(
-            "sandbox".to_owned(),
-            Value::String(sandbox_tool.version.clone()),
-        );
-        let probe_dir = sandbox.path().join("probe");
-        std::fs::create_dir(&probe_dir).map_err(|error| RunCause::ExportMapper {
-            construct: "export_evidence".to_owned(),
-            reason: format!("cannot create the sandbox probe directory: {error}"),
-        })?;
-        let search = host.lean_search_path();
-        let environment = host.lean_environment(&search);
-        let version_args = [std::ffi::OsString::from("--version")];
-        for (runtime, expected, label) in [
-            (&probed, probed.version.as_str(), "lean"),
-            (&checker, checker.version.as_str(), "lean4checker"),
-        ] {
-            match super::tools::run_sandboxed(
-                super::tools::SandboxInvocation {
-                    bubblewrap: &sandbox_tool,
-                    tool: runtime,
-                    args: &version_args,
-                    workspace: sandbox.path(),
-                    writable: &probe_dir,
-                    host,
-                    environment: &environment,
-                },
-                &mut budget,
-            ) {
-                super::tools::SandboxRun::Run(super::tools::RunEnd::Exited {
-                    code: Some(0),
-                    stdout,
-                    stderr,
-                }) if format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&stdout),
-                    String::from_utf8_lossy(&stderr)
-                )
-                .trim()
-                    == expected => {}
-                super::tools::SandboxRun::Run(end) => {
-                    let reason = match end {
-                        super::tools::RunEnd::WallExceeded => {
-                            "sandboxed version probe exceeded the shared deadline".to_owned()
-                        }
-                        super::tools::RunEnd::MemoryExceeded => {
-                            "sandboxed version probe exceeded the process-group RSS cap".to_owned()
-                        }
-                        super::tools::RunEnd::OutputExceeded => {
-                            "sandboxed version probe exceeded the aggregate output cap".to_owned()
-                        }
-                        super::tools::RunEnd::Exited {
-                            code,
-                            stdout,
-                            stderr,
-                        } => format!(
-                            "sandboxed {label} version probe exited {code:?}: {}{}",
-                            String::from_utf8_lossy(&stdout),
-                            String::from_utf8_lossy(&stderr)
-                        ),
-                    };
-                    return Ok(result::unavailable(
-                        member,
-                        &assembled,
-                        "sandbox",
-                        &reason,
-                        &Value::Object(versions),
-                    ));
-                }
-                super::tools::SandboxRun::Unavailable(reason) => {
-                    return Ok(result::unavailable(
-                        member,
-                        &assembled,
-                        "sandbox",
-                        &reason,
-                        &Value::Object(versions),
-                    ));
-                }
-            }
-        }
-    } else if selected == super::tools::Tool::Tlc {
-        if let Err(unavailable) = super::tools::probe_tlc_json_trace(&probed, &sandbox, &mut budget)
-        {
-            return Ok(result::probe_failure(
-                member,
-                &assembled,
-                &unavailable,
-                evidence_limits,
-                &Value::Object(versions),
-            ));
-        }
-    }
-    let versions = Value::Object(versions);
-    let maximum = overrides.spine_limits().evidence.max_artifact;
-    let mut inputs = std::collections::BTreeMap::new();
-    for name in ["artifact", "trace"] {
-        if let Some(path) = body.get(name).and_then(Value::as_str) {
-            let bytes = artifact::read(directory, path, maximum)
-                .map_err(|error| refuse(&format!("/{name}"), "invalid-value", error.to_string()))?;
-            inputs.insert(name.to_owned(), bytes);
-        }
-    }
-    match selected {
-        super::tools::Tool::Tlc => settle_tlc(SettleContext {
-            member,
-            assembled: &assembled,
-            input: &inputs,
-            tool: &probed,
-            sandbox: &sandbox,
-            budget: &mut budget,
-            versions: &versions,
-            limits: evidence_limits,
-        }),
-        super::tools::Tool::Lean => settle_lean(
-            SettleContext {
-                member,
-                assembled: &assembled,
-                input: &inputs,
-                tool: &probed,
-                sandbox: &sandbox,
-                budget: &mut budget,
-                versions: &versions,
-                limits: evidence_limits,
-            },
-            checker_probed.as_ref(),
-            sandbox_probed.as_ref(),
-            host,
-        ),
-        super::tools::Tool::Lean4Checker | super::tools::Tool::Bubblewrap => {
-            unreachable!("only selected evidence backends are settled")
-        }
-    }
-}
-
-#[implements(
-    "FR-1022-AC-16",
-    "FR-1022-AC-17",
-    "FR-1022-AC-19",
-    "FR-1022-AC-20",
-    "FR-1022-AC-22"
-)]
-fn settle_tlc(context: SettleContext<'_>) -> Result<RunResult> {
-    let SettleContext {
+    let outcome = fsl_export::evidence::run_with_host(
+        directory,
         member,
-        assembled,
-        input,
-        tool,
-        sandbox,
-        budget,
-        versions,
-        limits,
-    } = context;
-    let artifact = input.get("artifact").cloned().ok_or_else(|| {
-        refuse(
-            "/artifact",
-            "invalid-value",
-            "configuration was not admitted",
-        )
-    })?;
-    let parsed = tlc::Config::parse(&artifact)
-        .map_err(|error| refuse("/artifact", "invalid-value", error.0))?;
-    let obligation = member["obligation"].as_str().unwrap_or_default();
-    let check = super::map::mangle("c_", obligation);
-    let (config, bounded) = parsed
-        .regenerate(&check)
-        .map_err(|error| refuse("/artifact", "invalid-value", error.0))?;
-    let target_text = assembled.export["target_text"].as_str().unwrap_or_default();
-    let module = target_text
-        .lines()
-        .next()
-        .and_then(|line| line.strip_prefix("---- MODULE "))
-        .and_then(|line| line.strip_suffix(" ----"))
-        .filter(|name| {
-            !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        })
-        .ok_or_else(|| RunCause::ExportMapper {
-            construct: "export_evidence".to_owned(),
-            reason: "the re-derived TLA+ module has no safe module identity".to_owned(),
-        })?;
-    std::fs::write(sandbox.path().join(format!("{module}.tla")), target_text).map_err(|error| {
-        refuse(
-            "/artifact",
-            "invalid-value",
-            format!("cannot stage mapped module: {error}"),
-        )
-    })?;
-    std::fs::write(sandbox.path().join(format!("{module}.cfg")), config).map_err(|error| {
-        refuse(
-            "/artifact",
-            "invalid-value",
-            format!("cannot stage regenerated configuration: {error}"),
-        )
-    })?;
-    let args = [
-        std::ffi::OsString::from("-workers"),
-        std::ffi::OsString::from("1"),
-        std::ffi::OsString::from("-dumpTrace"),
-        std::ffi::OsString::from("json"),
-        std::ffi::OsString::from("counterexample.json"),
-        std::ffi::OsString::from("-config"),
-        std::ffi::OsString::from(format!("{module}.cfg")),
-        std::ffi::OsString::from(format!("{module}.tla")),
-    ];
-    match budget.run(tool, &args, sandbox) {
-        super::tools::RunEnd::WallExceeded => Ok(result::incomplete(
-            member,
-            assembled,
-            "export_evidence.max_wall_time",
-            limits.max_wall_time,
-            versions,
-        )),
-        super::tools::RunEnd::MemoryExceeded => Ok(result::incomplete(
-            member,
-            assembled,
-            "export_evidence.max_memory",
-            limits.max_memory,
-            versions,
-        )),
-        super::tools::RunEnd::OutputExceeded => Ok(result::incomplete(
-            member,
-            assembled,
-            "export_evidence.max_output",
-            limits.max_output,
-            versions,
-        )),
-        super::tools::RunEnd::Exited {
-            code: Some(0),
-            stdout,
-            stderr,
-        } => {
-            let report = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&stdout),
-                String::from_utf8_lossy(&stderr)
-            );
-            if report.contains("Error:") || super::tlc_distinct_states(&report).is_none() {
-                Ok(result::failed(
-                    member,
-                    assembled,
-                    "tlc",
-                    "TLC returned an error after its version probe",
-                    versions,
-                ))
-            } else {
-                Ok(result::proved(member, assembled, &bounded, versions))
-            }
-        }
-        super::tools::RunEnd::Exited {
-            code: Some(code),
-            stdout,
-            stderr,
-        } => {
-            let report = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&stdout),
-                String::from_utf8_lossy(&stderr)
-            );
-            if report.contains(" is violated.") {
-                let trace = match input.get("trace").cloned() {
-                    Some(trace) => Some(trace),
-                    None => match artifact::read(
-                        sandbox.path(),
-                        "counterexample.json",
-                        limits.max_artifact,
-                    ) {
-                        Ok(trace) => Some(trace),
-                        Err(artifact::AdmissionError::Limit(_)) => {
-                            return Ok(result::incomplete(
-                                member,
-                                assembled,
-                                "export_evidence.max_artifact",
-                                limits.max_artifact,
-                                versions,
-                            ));
-                        }
-                        Err(_) => None,
-                    },
-                };
-                match trace {
-                    Some(trace) => settle_trace(member, assembled, &trace, versions),
-                    None => Ok(result::inconclusive(
-                        member,
-                        assembled,
-                        "TLC reported a violation but produced no admitted JSON trace",
-                        versions,
-                    )),
-                }
-            } else {
-                Ok(result::failed(
-                    member,
-                    assembled,
-                    "tlc",
-                    &format!("TLC exited {code}"),
-                    versions,
-                ))
-            }
-        }
-        super::tools::RunEnd::Exited { code: None, .. } => Ok(result::failed(
-            member,
-            assembled,
-            "tlc",
-            "TLC could not be started after its version probe",
-            versions,
-        )),
-    }
-}
-
-#[implements(
-    "FR-1022-AC-1",
-    "FR-1022-AC-10",
-    "FR-1022-AC-11",
-    "FR-1022-AC-12",
-    "FR-1022-AC-13",
-    "FR-1022-AC-14",
-    "FR-1022-AC-19",
-    "FR-1022-AC-20",
-    "FR-1022-AC-22"
-)]
-fn settle_lean(
-    context: SettleContext<'_>,
-    checker_tool: Option<&super::tools::Probed>,
-    sandbox_tool: Option<&super::tools::Probed>,
-    host: &super::tools::HostTools,
-) -> Result<RunResult> {
-    let SettleContext {
-        member,
-        assembled,
-        input,
-        tool,
-        sandbox,
-        budget,
-        versions,
-        limits,
-    } = context;
-    let Some(checker_tool) = checker_tool else {
-        return Err(RunCause::ExportMapper {
-            construct: "export_evidence".to_owned(),
-            reason: "the admitted Lean route has no probed lean4checker".to_owned(),
-        });
-    };
-    let Some(sandbox_tool) = sandbox_tool else {
-        return Ok(result::unavailable(
-            member,
-            assembled,
-            "sandbox",
-            "the admitted Lean route has no probed namespace sandbox",
-            versions,
-        ));
-    };
-    let proof = input.get("artifact").ok_or_else(|| {
-        refuse(
-            "/artifact",
-            "invalid-value",
-            "proof source was not admitted",
-        )
-    })?;
-    let module = assembled.export["target_text"]
-        .as_str()
-        .and_then(|text| text.lines().next())
-        .and_then(|line| line.strip_prefix("namespace "))
-        .ok_or_else(|| RunCause::ExportMapper {
-            construct: "export_evidence".to_owned(),
-            reason: "the re-derived Lean module has no safe module identity".to_owned(),
-        })?;
-    let module = module.split_whitespace().next().unwrap_or_default();
-    if module.is_empty()
-        || !module
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
-        return Err(RunCause::ExportMapper {
-            construct: "export_evidence".to_owned(),
-            reason: "the re-derived Lean module has no safe module identity".to_owned(),
-        });
-    }
-    let proof_name = super::map::mangle("Pf_", member["obligation"].as_str().unwrap_or_default());
-    let target_name = super::map::mangle("Ob_", member["obligation"].as_str().unwrap_or_default());
-    let base = sandbox.path();
-    let phase0 = base.join("phase0");
-    let compile = base.join("compile");
-    let checker = base.join("checker");
-    for directory in [&phase0, &compile, &checker] {
-        std::fs::create_dir_all(directory).map_err(|error| RunCause::ExportMapper {
-            construct: "export_evidence".to_owned(),
-            reason: format!("cannot create private Lean phase directory: {error}"),
-        })?;
-    }
-    let target_source = phase0.join(format!("{module}.lean"));
-    std::fs::write(
-        &target_source,
-        assembled.export["target_text"].as_str().unwrap_or_default(),
+        body,
+        &assembled,
+        host,
+        overrides.spine_limits().evidence,
+        env!("CARGO_PKG_VERSION"),
     )
-    .map_err(|error| RunCause::ExportMapper {
-        construct: "export_evidence".to_owned(),
-        reason: format!("cannot stage the re-derived Lean module: {error}"),
-    })?;
-    let mut lean_path = vec![phase0.clone(), checker.clone()];
-    lean_path.extend(host.lean_search_path());
-    lean_path.sort();
-    lean_path.dedup();
-    let env = host.lean_environment(&lean_path);
-    let target_olean = phase0.join(format!("{module}.olean"));
-    let compile_args = [
-        std::ffi::OsString::from("-o"),
-        target_olean.as_os_str().to_owned(),
-        target_source.as_os_str().to_owned(),
-    ];
-    match super::tools::run_sandboxed(
-        super::tools::SandboxInvocation {
-            bubblewrap: sandbox_tool,
-            tool,
-            args: &compile_args,
-            workspace: base,
-            writable: &phase0,
-            host,
-            environment: &env,
-        },
-        budget,
-    ) {
-        super::tools::SandboxRun::Unavailable(reason) => {
-            return Ok(result::unavailable(
-                member, assembled, "sandbox", &reason, versions,
-            ))
-        }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::WallExceeded) => {
-            return Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_wall_time",
-                limits.max_wall_time,
-                versions,
-            ))
-        }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::MemoryExceeded) => {
-            return Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_memory",
-                limits.max_memory,
-                versions,
-            ))
-        }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::OutputExceeded) => {
-            return Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_output",
-                limits.max_output,
-                versions,
-            ))
-        }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::Exited { code: Some(0), .. }) => {}
-        super::tools::SandboxRun::Run(super::tools::RunEnd::Exited { code, .. }) => {
-            return Ok(result::failed(
-                member,
-                assembled,
-                "lean",
-                &format!("Lean failed to compile the re-derived module (exit {code:?})"),
-                versions,
-            ));
-        }
-    }
-    let compile_source = compile.join("FslArtifact.lean");
-    std::fs::write(&compile_source, proof).map_err(|error| {
-        refuse(
-            "/artifact",
-            "invalid-value",
-            format!("cannot stage proof source: {error}"),
-        )
-    })?;
-    let proof_olean = compile.join("FslArtifact.olean");
-    let args = [
-        std::ffi::OsString::from("-o"),
-        proof_olean.as_os_str().to_owned(),
-        compile_source.as_os_str().to_owned(),
-    ];
-    match super::tools::run_sandboxed(
-        super::tools::SandboxInvocation {
-            bubblewrap: sandbox_tool,
-            tool,
-            args: &args,
-            workspace: base,
-            writable: &compile,
-            host,
-            environment: &env,
-        },
-        budget,
-    ) {
-        super::tools::SandboxRun::Unavailable(reason) => {
-            return Ok(result::unavailable(
-                member, assembled, "sandbox", &reason, versions,
-            ))
-        }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::WallExceeded) => {
-            return Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_wall_time",
-                limits.max_wall_time,
-                versions,
-            ))
-        }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::MemoryExceeded) => {
-            return Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_memory",
-                limits.max_memory,
-                versions,
-            ))
-        }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::OutputExceeded) => {
-            return Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_output",
-                limits.max_output,
-                versions,
-            ))
-        }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::Exited { code: Some(0), .. }) => {}
-        super::tools::SandboxRun::Run(super::tools::RunEnd::Exited { .. }) => {
-            return Err(refuse(
-                "/artifact",
-                "invalid-value",
-                "Lean could not compile the proof artifact",
-            ));
-        }
-    }
-    let admitted = artifact::read(base, "compile/FslArtifact.olean", limits.max_artifact)
-        .map_err(|error| refuse("/artifact", "invalid-value", error.to_string()))?;
-    let owned_olean = checker.join("FslArtifact.olean");
-    std::fs::write(&owned_olean, &admitted).map_err(|error| RunCause::ExportMapper {
-        construct: "export_evidence".to_owned(),
-        reason: format!("cannot retain admitted proof olean: {error}"),
-    })?;
-    match lean::check(&lean_path, &owned_olean, module, &target_name, &proof_name) {
-        Ok(()) => {}
-        Err(lean::StructuralFault::Artifact(reason)) => {
-            return Err(refuse("/artifact", "invalid-value", reason));
-        }
-        Err(lean::StructuralFault::Mapper(reason)) => {
-            return Ok(result::failed(member, assembled, "lean", &reason, versions));
-        }
-    }
-    let replay_args = [std::ffi::OsString::from("FslArtifact")];
-    match super::tools::run_sandboxed(
-        super::tools::SandboxInvocation {
-            bubblewrap: sandbox_tool,
-            tool: checker_tool,
-            args: &replay_args,
-            workspace: base,
-            writable: &checker,
-            host,
-            environment: &env,
-        },
-        budget,
-    ) {
-        super::tools::SandboxRun::Unavailable(reason) => Ok(result::unavailable(
-            member, assembled, "sandbox", &reason, versions,
-        )),
-        super::tools::SandboxRun::Run(super::tools::RunEnd::WallExceeded) => {
-            Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_wall_time",
-                limits.max_wall_time,
-                versions,
-            ))
-        }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::MemoryExceeded) => {
-            Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_memory",
-                limits.max_memory,
-                versions,
-            ))
-        }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::OutputExceeded) => {
-            Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_output",
-                limits.max_output,
-                versions,
-            ))
-        }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::Exited { code: Some(0), .. }) => {
-            let digest = sha2::Sha256::digest(&admitted);
-            let digest = digest
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
-            Ok(result::proved_with_olean(
-                member, assembled, versions, &digest,
-            ))
-        }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::Exited { code: None, .. }) => {
-            Ok(result::failed(
-                member,
-                assembled,
-                "lean4checker",
-                "checker vanished after its passing probe",
-                versions,
-            ))
-        }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::Exited { .. }) => Err(refuse(
-            "/artifact",
-            "invalid-value",
-            "lean4checker rejected the admitted proof olean",
-        )),
-    }
+    .map_err(settlement_error)?;
+    Ok(result::command_result(outcome))
 }
 
 #[cfg(test)]
@@ -1058,7 +299,7 @@ mod tests {
                 self.directory.path(),
                 bytes,
                 selection,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 overrides,
             )
         }
@@ -1093,14 +334,14 @@ mod tests {
         fn evidence_with_host(
             &self,
             member: &Value,
-            host: &super::super::tools::HostTools,
+            host: &fsl_export::tools::HostTools,
         ) -> Result<RunResult> {
             let bytes = self.request("export_evidence", member, 1);
             run_with_host(
                 self.directory.path(),
                 &bytes,
                 member,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &RequestOverrides::default(),
                 host,
             )
@@ -1133,7 +374,7 @@ mod tests {
             case.directory.path(),
             &bytes,
             body,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &RequestOverrides::default(),
         )
         .unwrap()
@@ -1146,7 +387,7 @@ mod tests {
     }
 
     fn trace_with_initial_counter_value(assembled: &Assembled, value: i64) -> Vec<u8> {
-        let target_text = assembled.export["target_text"].as_str().unwrap();
+        let target_text = assembled.export()["target_text"].as_str().unwrap();
         let variables = target_text
             .lines()
             .find_map(|line| line.strip_prefix("VARIABLES "))
@@ -1199,7 +440,7 @@ mod tests {
             Path::new("."),
             &bytes,
             member,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &RequestOverrides::default(),
         )
     }
@@ -1210,7 +451,7 @@ mod tests {
         let case = Case::new();
         let member = bound(&case);
         let assembled = assembled(&case, &member);
-        let system = assembled.replay.model_system().unwrap();
+        let system = assembled.replay().model_system().unwrap();
         let target_key = system
             .populations()
             .first()
@@ -1247,32 +488,41 @@ mod tests {
         let versions = json!({"tlc": "test-runtime"});
 
         let valid = trace_with_initial_counter_value(&assembled, 0);
-        let settled = settle_trace(&member, &assembled, &valid, &versions).unwrap();
-        assert_eq!(settled.exit_code, 10, "{}", settled.value);
-        assert_eq!(
-            settled.value.as_value()["export_evidence"]["value"],
-            "refuted"
-        );
-        assert_eq!(
-            settled.value.as_value()["export_evidence"]["basis"]["kind"],
-            "native-replay"
-        );
+        let settled = fsl_export::evidence::settle::settle_trace(
+            &member,
+            &assembled,
+            &valid,
+            &versions,
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap();
+        assert_eq!(settled.exit_code(), 10, "{}", settled.document());
+        assert_eq!(settled.document()["value"], "refuted");
+        assert_eq!(settled.document()["basis"]["kind"], "native-replay");
 
         let mutated = trace_with_initial_counter_value(&assembled, 1);
-        let observed = settle_trace(&member, &assembled, &mutated, &versions).unwrap();
-        assert_eq!(observed.exit_code, 22);
-        assert_eq!(
-            observed.value.as_value()["export_evidence"]["value"],
-            "inconclusive"
-        );
+        let observed = fsl_export::evidence::settle::settle_trace(
+            &member,
+            &assembled,
+            &mutated,
+            &versions,
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap();
+        assert_eq!(observed.exit_code(), 22);
+        assert_eq!(observed.document()["value"], "inconclusive");
 
-        assembled.replay.initial = None;
-        let no_initial = settle_trace(&member, &assembled, &valid, &versions).unwrap();
-        assert_eq!(no_initial.exit_code, 22);
-        assert_eq!(
-            no_initial.value.as_value()["export_evidence"]["value"],
-            "inconclusive"
-        );
+        let assembled = assembled.without_initial();
+        let no_initial = fsl_export::evidence::settle::settle_trace(
+            &member,
+            &assembled,
+            &valid,
+            &versions,
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap();
+        assert_eq!(no_initial.exit_code(), 22);
+        assert_eq!(no_initial.document()["value"], "inconclusive");
     }
 
     /// Supplied native records qualify transport, not allocator exhaustion.
@@ -1283,16 +533,18 @@ mod tests {
         let member = bound(&case);
         let assembled = assembled(&case, &member);
         let bytes = trace_with_initial_counter_value(&assembled, 0);
-        let text = assembled.export["target_text"].as_str().unwrap();
-        let names = assembled.export["name_map"].as_array().unwrap();
+        let text = assembled.export()["target_text"].as_str().unwrap();
+        let names = assembled.export()["name_map"].as_array().unwrap();
         let decoded = tlc::decode_trace(&bytes, text, names).unwrap();
-        let error = settle_reproduction(
+        let error = fsl_export::evidence::settle::settle_reproduction(
             &member,
             &assembled,
             Err(fsl_eval::simulation::ExpansionStop::allocation(9191)),
             &decoded,
             &json!({"tlc": "test-runtime"}),
+            env!("CARGO_PKG_VERSION"),
         )
+        .map_err(settlement_error)
         .unwrap_err();
         assert!(matches!(
             &error,
@@ -1436,7 +688,7 @@ mod tests {
         });
 
         let missing_tool = case
-            .evidence_with_host(&input, &super::super::tools::HostTools::default())
+            .evidence_with_host(&input, &fsl_export::tools::HostTools::default())
             .unwrap();
         assert_eq!(missing_tool.exit_code, 21);
         assert_eq!(
@@ -1452,7 +704,7 @@ mod tests {
             "lean"
         );
 
-        let sandbox_missing = super::super::tools::HostTools::for_test(
+        let sandbox_missing = fsl_export::tools::HostTools::for_test(
             Path::new("/bin/echo"),
             Path::new("/bin/echo"),
             Path::new("/definitely/missing/fsl-bwrap"),
@@ -1485,7 +737,7 @@ mod tests {
             case.directory.path(),
             &bytes,
             &request,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &RequestOverrides::default(),
         )
         .unwrap()
@@ -1495,11 +747,11 @@ mod tests {
         };
         let ordinary = case.export(&tla());
         for key in ["package", "records", "target_text", "name_map"] {
-            assert_eq!(derived.export[key], ordinary["export"][key], "{key}");
+            assert_eq!(derived.export()[key], ordinary["export"][key], "{key}");
         }
-        assert_eq!(derived.export, ordinary["export"]);
-        assert_eq!(derived.records.len(), 1);
-        assert!(derived.replay.model_system().is_some());
+        assert_eq!(derived.export(), &ordinary["export"]);
+        assert_eq!(derived.records().len(), 1);
+        assert!(derived.replay().model_system().is_some());
     }
 
     /// The tool fixes the profile: Lean re-derives under `lean4`, TLC under

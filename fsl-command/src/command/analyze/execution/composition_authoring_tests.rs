@@ -7,7 +7,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use super::Package;
-use crate::command::{self, CommandLimits, CommandRunLimits};
+use crate::command::{self, CommandLimits, RunLimits};
 
 struct NativeOnly;
 
@@ -221,7 +221,7 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
     let path = source_path;
     let source = command::with_analyze_execution(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &CommandLimits::analyze(),
         &NativeOnly,
         Vec::new(),
@@ -233,7 +233,7 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
     let path = package_path;
     let admitted = command::with_analyze_execution(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &CommandLimits::analyze(),
         &NativeOnly,
         Vec::new(),
@@ -267,7 +267,7 @@ fn composition_source_and_package_settle_with_the_original_effective_policy() {
             let caller = CommandLimits::analyze();
             let result = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &caller,
                 &NativeOnly,
                 Vec::new(),
@@ -334,7 +334,7 @@ fn composition_original_allowance_continues_after_binding_and_admission() {
             let caller = CommandLimits::analyze();
             let consumed = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &caller,
                 &NativeOnly,
                 Vec::new(),
@@ -373,7 +373,7 @@ fn composition_original_allowance_continues_after_binding_and_admission() {
                 .unwrap();
             command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &caller,
                 &NativeOnly,
                 Vec::new(),
@@ -443,7 +443,7 @@ fn composition_preserves_original_requested_and_deadline_stops() {
         ] {
             for after_admission in [false, true] {
                 let caller = CommandLimits::analyze();
-                command::with_analyze_execution(&path, CommandRunLimits::default(), &caller, &NativeOnly, Vec::new(), &ProviderOptions::default(), &fsl_replay::Cancel::new(), |execution| {
+                command::with_analyze_execution(&path, RunLimits::default(), &caller, &NativeOnly, Vec::new(), &ProviderOptions::default(), &fsl_replay::Cancel::new(), |execution| {
                     let request = if after_admission {
                         let graphs = execution.composition_dependency_graphs(0).unwrap();
                         Some(admitted_request(&execution, &graphs, bytes).unwrap())
@@ -484,7 +484,7 @@ fn composition_graph_preparation_respects_the_already_spent_original_allowance()
         let caller = CommandLimits::analyze();
         let consumed = command::with_analyze_execution(
             &path,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &caller,
             &NativeOnly,
             Vec::new(),
@@ -513,7 +513,7 @@ fn composition_graph_preparation_respects_the_already_spent_original_allowance()
             .unwrap();
         command::with_analyze_execution(
             &path,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &caller,
             &NativeOnly,
             Vec::new(),

@@ -51,7 +51,6 @@ mod residual;
 mod reward_interval;
 mod route;
 mod rows;
-#[cfg(test)]
 mod settle;
 pub(crate) mod store;
 mod tail;
@@ -230,12 +229,12 @@ pub use build::{
     BudgetedProductError,
 };
 pub(crate) use digital::elapsed_region;
-pub(crate) use digital::{model_constraint_sites, model_constraints};
 pub(crate) use digital::symbolic_elapsed_claim;
 #[cfg(feature = "test-support")]
 pub use digital::WindowKeyProbe;
 pub(crate) use digital::ELAPSED_REWARD;
 pub(crate) use digital::{is_window_claim, is_window_mean, is_window_quantile};
+pub(crate) use digital::{model_constraint_sites, model_constraints};
 pub(crate) use fair::bottom_components;
 pub use fair::{
     decide_fair_bounded_event, decide_fair_expected_reward, decide_fair_long_run_mdp,
@@ -286,6 +285,7 @@ pub(crate) use route::{
     TimedRoute,
 };
 pub use rows::free_delays_choice;
+pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]
 pub use unbounded::polling_dense_elimination;
 pub(crate) use unbounded::same_action;
@@ -299,9 +299,8 @@ pub use unbounded::{
 pub(crate) use unbounded::{
     charge_refinement_work, decide_always_with_budget, decide_delay_long_run_mdp,
     decide_expected_reward_with_budget, decide_general_delay_long_run_mdp,
-    decide_long_run_mdp_with_budget_and_meter,
-    decide_long_run_mdp_with_meter, decide_proper_terminal, decide_reachability_with_budget,
-    decide_until_with_budget, Graph,
+    decide_long_run_mdp_with_budget_and_meter, decide_long_run_mdp_with_meter,
+    decide_proper_terminal, decide_reachability_with_budget, decide_until_with_budget, Graph,
 };
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
@@ -380,7 +379,6 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::Span;
 pub use fsl_replay::ExactProbLimits;
 use fsl_replay::{ModelCheckLimit, ProbabilityProductKey};
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use fsl_semantics::model::observation::AdmissionFailure;
 use std::cmp::Ordering;
 

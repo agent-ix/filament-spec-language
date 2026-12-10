@@ -48,7 +48,7 @@ waits on IR.
 - One finding per violation, naming the canonical type, its definition's
   file and line, the second item's file and line, and the rule
   (`identifier`, `re-export`, `copy`, `wire-label`, `wire-transition`,
-  `wire-state`, `wire-mirror` or FR-271's `tag`). A wire finding names the
+  `wire-state`, `wire-mirror`, `checked-type` or FR-271's `tag`). A wire finding names the
   literal, object or struct it flags, its file and line, and the file that
   owns the wire type.
 - Exit status 0 when there is no finding, non-zero otherwise.
@@ -133,6 +133,17 @@ waits on IR.
 - If the run does not scan an owner's crate at all (a backend workspace that
   does not depend on it), then the rule that owner holds has nothing to hold
   there, and the gate reports no error for it.
+- Every plain `pub` module-level type item of the shared leaf
+  `filament-checked` is a checked type, with no tag
+  ([FR-400](FR-400-separate-checked-terms-from-the-checker.md)). If shipped
+  code of the root crate or an `fsl-*` member declares (also through a macro)
+  a non-private `struct`, `enum`, `union`, `trait` or `type` alias with a
+  checked type's name, exports that name with a non-private `use`, gives that
+  name to another item with `use ... as`, globs `filament_checked` in a
+  non-private `use`, or brings back a retired name of a moved type, then the
+  gate SHALL report a `checked-type` finding. An allowed same-named item is an
+  entry naming its file, name and reason, with an optional expiry; an expired
+  entry, or one that matches nothing, SHALL fail the gate.
 - The gate SHALL report every finding it meets before it exits.
 
 ## Acceptance Criteria
@@ -148,6 +159,7 @@ waits on IR.
 | FR-272-AC-7 | A `json!` object, also one inside `vec!`, holding `"type": "transition"`, including one nested in an array or object, gives a `wire-transition` finding; a `json!` object whose only member is `"key"`, including a nested one, gives a `wire-state` finding; `"kind": "transition"`, `"type": "transitions"`, `{"key": k, "type": "x"}` and the owners' own files give none. | Test (TC-747) |
 | FR-272-AC-8 | A strict `Deserialize` struct, also one that derives it through `cfg_attr`, whose serde member names equal a canonical type's of two or more members, whatever its identifier, member order or `rename`, gives a `wire-mirror` finding naming the canonical type, for a canonical type that derives `Deserialize` and for one that carries a `MEMBERS` const; a one-member struct (even with State's member `key`), a lenient struct, a struct with a further member and a struct with `flatten` give none. | Test (TC-747) |
 | FR-272-AC-9 | The owners are read from the types: the labels equal `WireFormat::ALL`'s, and the three owner files are those of `WireFormat`, `TransitionIdentity` and `StateLocus`. An owner whose module resolves to no file of a scanned crate, or to two files (`m.rs` and `m/mod.rs`), fails the gate with an error and no rule is skipped; an owner whose crate the run does not scan gives no error and no finding for its rule. The FSL workspace scans all three owner crates. | Test (TC-747) |
+| FR-272-AC-10 | Over a fixture whose `filament-checked` declares `pub struct CheckedBody`, a second `CheckedBody` in an FSL crate with different members and no tag anywhere gives a `checked-type` finding naming its file, and so do a re-export of the name and a rename onto it; a private item of that name gives none. Over the FSL workspace the rule gives no finding. | Test (TC-747) |
 
 ## Dependencies
 

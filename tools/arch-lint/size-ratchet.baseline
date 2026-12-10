@@ -482,7 +482,6 @@ baseline	function	fsl-analyze/src/model_check/refinement_kernel/step.rs	decide_s
 baseline	function	fsl-analyze/src/model_check/relation.rs	check_model_relation_input_with_accounting#1	371
 baseline	function	fsl-analyze/src/model_check/state_graph.rs	check_state_graph_with_accounting#1	343
 baseline	function	fsl-analyze/src/monitor_entries.rs	entries#1	354
-baseline	function	fsl-analyze/src/plan_search/certificate.rs	check#1	481
 baseline	function	fsl-analyze/src/protocol_analysis/conformance.rs	recording_result_native_in#1	503
 baseline	function	fsl-analyze/src/protocol_analysis/recording.rs	control_obligations#1	359
 baseline	function	fsl-analyze/src/protocol_analysis/recording/lifecycle.rs	inspect_on_each#1	351
@@ -492,15 +491,10 @@ baseline	function	fsl-analyze/src/zone_check/refine.rs	step_pieces#1	353
 baseline	function	fsl-analyze/src/zone_check/task_product.rs	check_task_product_with_cancel#1	326
 baseline	function	fsl-command/src/checked_handoff/selection.rs	derive#1	311
 baseline	function	fsl-command/src/command.rs	refusal_document#1	532
-baseline	function	fsl-command/src/command/export/evidence.rs	run_with_host#1	306
-baseline	function	fsl-command/src/command/export/lower.rs	lean#1	484
-baseline	function	fsl-command/src/command/export/map/hybrid.rs	lower#1	328
-baseline	function	fsl-command/src/command/hybrid_plan_synthesis.rs	run#1	385
 baseline	function	fsl-command/src/command/items.rs	run_bytes#1	765
 baseline	function	fsl-command/src/command/output.rs	error#1	662
 baseline	function	fsl-command/src/command/package_run.rs	execute_inner#1	349
 baseline	function	fsl-command/src/command/plan.rs	run_bytes#1	344
-baseline	function	fsl-command/src/command/plan_synthesis.rs	run#1	337
 baseline	function	fsl-command/src/command/synthesis.rs	run_bytes#1	358
 baseline	function	fsl-command/src/replay_request.rs	decode#1	326
 baseline	function	fsl-cst/src/grammar.rs	expressions#1	508

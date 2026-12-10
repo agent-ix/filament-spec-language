@@ -2,14 +2,13 @@
 //! Original authored constants and carry-closed region caps.
 
 use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{IntegerDecimalBudget, Rational, Reservation};
 use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
 use fsl_replay::{
     ExactProbLimits, ModelCheckLimit, ProbabilityDocumentError, ProbabilityKeyAdmission,
 };
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::ProbForm;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -66,11 +65,9 @@ pub(crate) fn derive(
     for part in predicate.clock_parts().into_iter().flatten() {
         budget.work(1).map_err(|_| denied(budget))?;
         budget
-            .reserve(
-                part.clocks()
-                    .len()
-                    .saturating_mul(std::mem::size_of::<&filament_checked::model::timed::CheckedClockConstraint>()),
-            )
+            .reserve(part.clocks().len().saturating_mul(std::mem::size_of::<
+                &filament_checked::model::timed::CheckedClockConstraint,
+            >()))
             .map_err(|_| denied(budget))?;
         constraints.extend(part.clocks().iter());
     }

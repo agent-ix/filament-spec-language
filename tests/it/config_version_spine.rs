@@ -7,7 +7,7 @@
 use crate::command_harness::{compile_file, run_file, run_file_with_limits, Output};
 use crate::support::config_version_spine::{cases::CASES, spine, Case};
 use filament_semantic_value::catalog::Category;
-use fsl_command::command::CommandRunLimits;
+use fsl_command::command::RunLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::spine::{
     run_clause, CallOutcome, ClauseDisposition, ClauseRunRequest, ClauseRunStage,
@@ -720,9 +720,9 @@ fn clause_run_observation_limit_reports_its_own_bound() {
     .unwrap();
     let output = run_file_with_limits(
         &path.join("request.json"),
-        CommandRunLimits {
+        RunLimits {
             dependent_bytes: 8_000_000,
-            ..CommandRunLimits::default()
+            ..RunLimits::default()
         },
     );
     assert_eq!(output.status.code(), Some(22), "{output:?}");
@@ -787,9 +787,9 @@ fn clause_run_observation_limit_is_one_stage_limit_item_naming_its_setting() {
         .unwrap();
         run_file_with_limits(
             &path.join("request.json"),
-            CommandRunLimits {
+            RunLimits {
                 dependent_bytes: 8_000_000,
-                ..CommandRunLimits::default()
+                ..RunLimits::default()
             },
         )
     };
@@ -1358,13 +1358,13 @@ fn clause_run_command_honors_caller_byte_ceilings() {
     .map(|file| std::fs::metadata(path.join(file)).unwrap().len() as usize)
     .sum::<usize>();
     let invoke = |option: &str, limit: usize| {
-        let defaults = CommandRunLimits::default();
+        let defaults = RunLimits::default();
         let limits = match option {
-            "--dependent-bytes" => CommandRunLimits {
+            "--dependent-bytes" => RunLimits {
                 dependent_bytes: limit,
                 ..defaults
             },
-            _ => CommandRunLimits {
+            _ => RunLimits {
                 request_bytes: limit,
                 ..defaults
             },

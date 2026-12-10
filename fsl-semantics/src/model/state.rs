@@ -22,6 +22,7 @@ use filament_contract_model::{
 };
 
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::population::PopulationDomain;
 use filament_checked::node::AuthoredBound;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
@@ -299,9 +300,6 @@ pub(crate) fn populations_overlapping(
     found.sort_by_key(|(key, _)| *key);
     found.into_iter().map(|(_, domain)| domain).collect()
 }
-
-/// One population domain of a requested item (FR-104 "Requirements").
-pub use filament_checked::model::population::PopulationDomain;
 
 impl ModelState {
     /// The object to write, detaching this state's population and object

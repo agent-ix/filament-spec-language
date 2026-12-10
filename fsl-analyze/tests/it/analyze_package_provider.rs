@@ -751,7 +751,7 @@ mod admitted_real_cg {
     use filament_contract_codegen as cg;
     use fsl_analyze::analyze::document::Negotiate;
     use fsl_analyze::provider::ProviderTarget;
-    use fsl_command::command::{self, AnalyzeReadLimits, CommandLimits, CommandRunLimits};
+    use fsl_command::command::{self, AnalyzeReadLimits, CommandLimits, RunLimits};
 
     const BACKEND: &str = "fsl.cg-counted-native";
 
@@ -839,7 +839,7 @@ mod admitted_real_cg {
         > {
             Ok({
                 use fsl_analyze::value_check::check_value_target;
-                use fsl_replay::outcome::engine::ValueOutcome;
+                use fsl_analyze::value_check::ValueOutcome;
                 self.0.fetch_add(1, Ordering::SeqCst);
                 crate::provider_test_support::answers(
                     request,
@@ -963,7 +963,7 @@ mod admitted_real_cg {
             let calls = Arc::new(AtomicUsize::new(0));
             let (fresh, bytes) = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &negotiate,
                 vec![engine(&descriptor, &calls)],
@@ -1009,7 +1009,7 @@ mod admitted_real_cg {
             let bytes = std::fs::read(stored).expect("persisted bytes");
             let hit = command::with_analyze_execution(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::analyze(),
                 &negotiate,
                 vec![engine(&descriptor, &calls)],

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use filament_semantic_value::catalog::Category;
-use fsl_command::command::{RequestOverrides, CommandRunLimits};
+use fsl_command::command::{RunLimits, RequestOverrides};
 use fsl_foundation::SettingName;
 use ix_trace_rs::implements;
 
@@ -24,7 +24,8 @@ pub(in crate::qualification) fn requires_host(
         super::native_run::request(&inputs, fsl_foundation::wire_format::WireFormat::RunRequest)
             .is_ok_and(|request| {
                 request.is_some_and(|(_, bytes)| {
-                    fsl_command::unique_json::read(bytes).is_ok_and(|document| selects(&document))
+                    fsl_foundation::unique_json::read(bytes)
+                        .is_ok_and(|document| selects(&document))
                 })
             })
     })
@@ -46,7 +47,7 @@ pub(super) fn execute(
     operands: &[String],
     host: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<Execution, Failure> {
-    let document = fsl_command::unique_json::read(bytes)
+    let document = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode("/input/files", message))?;
     if !crate::specialized_run_input::admits_subset(&document) {
         return Err(Failure::decode("/request", "specialized qualification requires one source-backed testing, executing-plan or value-synthesis selection"));
@@ -76,7 +77,7 @@ pub(super) fn execute(
     let host = host.ok_or_else(|| Failure::decode("", "specialized host was not preflighted"))?;
     let result = host.run_specialized(
         &directory.path().join(&file.path),
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &overrides,
         &cancel,
     );
@@ -118,8 +119,8 @@ pub(super) fn execute(
             (bytes, category)
         }
     };
-    let actual =
-        fsl_command::unique_json::read(&bytes).map_err(|message| Failure::decode("", message))?;
+    let actual = fsl_foundation::unique_json::read(&bytes)
+        .map_err(|message| Failure::decode("", message))?;
     Ok(Execution {
         actual,
         bytes: Some(bytes),

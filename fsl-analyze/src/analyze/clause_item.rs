@@ -1290,7 +1290,7 @@ impl<'a> PackageClauseSubject<'a> {
     }
 
     /// The FSL-only facts the checker keeps beside the clause.
-    pub fn facts(&self) -> &fsl_semantics::source::TemporalClauseFacts {
+    pub(crate) fn facts(&self) -> &fsl_semantics::source::TemporalClauseFacts {
         &self.facts
     }
 

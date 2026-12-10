@@ -54,6 +54,73 @@ fn fixture() -> tempfile::TempDir {
     dir
 }
 
+fn special_scope_fixture() -> (tempfile::TempDir, Vec<tempfile::TempDir>) {
+    let dir = fixture();
+    write(
+        dir.path(),
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"lower\", \"upper\", \"xtask\"]\nresolver = \"2\"\n",
+    );
+    write(
+        dir.path(),
+        "xtask/Cargo.toml",
+        "[package]\nname = \"xtask\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(dir.path(), "xtask/src/lib.rs", "");
+
+    let mut policy = POLICY
+        .replace(
+            "external = []",
+            "external = [\"filament-checked\", \"filament-observation\", \"fsl-inspect\"]",
+        )
+        .replace(
+            "normal = [\"lower\"]\ndev = []\nbuild = []",
+            "normal = [\"lower\"]\ndev = []\nbuild = []\nexact_normal = [\"lower\"]",
+        );
+    policy.push_str(
+        "\n[[packages]]\nname = \"xtask\"\nlayer = \"repository-tool\"\ncore = false\nnormal = []\ndev = []\nbuild = []\n",
+    );
+    policy.push_str(
+        "\n[[bottom_type_owners]]\nname = \"filament-checked\"\nrank = \"bottom\"\ncriterion = \"FR-400\"\n",
+    );
+    policy.push_str(
+        "\n[[outside_product_tooling]]\npackage = \"xtask\"\nticket = \"QSL-4431\"\nnormal = [\"filament-observation\", \"fsl-inspect\"]\n",
+    );
+    write(dir.path(), "spec/architecture/layering.toml", &policy);
+
+    let mut external = Vec::new();
+    for name in ["filament-checked", "filament-observation", "fsl-inspect"] {
+        let package = tempfile::tempdir().unwrap();
+        write(
+            package.path(),
+            "Cargo.toml",
+            &format!("[package]\nname = {name:?}\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        );
+        write(package.path(), "src/lib.rs", "");
+        external.push(package);
+    }
+    (dir, external)
+}
+
+fn write_dependency_tables(root: &Path, package: &str, tables: &[(&str, &[(&str, &Path)])]) {
+    let mut manifest =
+        format!("[package]\nname = {package:?}\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+    for &(table, dependencies) in tables {
+        if dependencies.is_empty() {
+            continue;
+        }
+        manifest.push_str(&format!("\n[{table}]\n"));
+        for &(name, path) in dependencies {
+            manifest.push_str(&format!("{name} = {{ path = {:?} }}\n", path));
+        }
+    }
+    write(root, &format!("{package}/Cargo.toml"), &manifest);
+}
+
+fn write_dependencies(root: &Path, package: &str, dependencies: &[(&str, &Path)]) {
+    write_dependency_tables(root, package, &[("dependencies", dependencies)]);
+}
+
 fn module_fixture() -> tempfile::TempDir {
     let dir = fixture();
     write(
@@ -192,6 +259,120 @@ fn editing_the_runtime_policy_changes_the_real_manifest_verdict() {
     );
     write(dir.path(), "spec/architecture/layering.toml", POLICY);
     assert_result(run(dir.path()), 0, "PASS");
+}
+
+#[trace("FR-059-AC-12", "FR-059-AC-13", "FR-400")]
+#[test]
+fn bottom_type_owner_is_global_but_outside_product_tooling_is_xtask_only() {
+    let (dir, external) = special_scope_fixture();
+    let checked = external[0].path();
+    let observation = external[1].path();
+    let inspect = external[2].path();
+    let lower = dir.path().join("lower");
+
+    // A normal dependency to the global bottom type owner passes without a
+    // per-package allow row, including the exact-normal package.
+    write_dependencies(
+        dir.path(),
+        "upper",
+        &[("lower", &lower), ("filament-checked", checked)],
+    );
+    assert_result(run(dir.path()), 0, "PASS");
+
+    // The same owner is available for test-only consumers.
+    write_dependency_tables(
+        dir.path(),
+        "lower",
+        &[("dev-dependencies", &[("filament-checked", checked)])],
+    );
+    assert_result(run(dir.path()), 0, "PASS");
+
+    // The type-owner scope does not permit build dependencies.
+    write_dependency_tables(
+        dir.path(),
+        "upper",
+        &[
+            (
+                "dependencies",
+                &[("lower", &lower), ("filament-checked", checked)],
+            ),
+            ("build-dependencies", &[("filament-checked", checked)]),
+        ],
+    );
+    assert_result(
+        run(dir.path()),
+        1,
+        "upper -> filament-checked: forbidden build dependency",
+    );
+    write_dependencies(
+        dir.path(),
+        "upper",
+        &[("lower", &lower), ("filament-checked", checked)],
+    );
+
+    // Only xtask receives the repository-tool inputs, and only as normal deps.
+    write_dependencies(
+        dir.path(),
+        "xtask",
+        &[
+            ("filament-observation", observation),
+            ("fsl-inspect", inspect),
+        ],
+    );
+    assert_result(run(dir.path()), 0, "PASS");
+
+    write_dependency_tables(
+        dir.path(),
+        "xtask",
+        &[("dev-dependencies", &[("filament-observation", observation)])],
+    );
+    assert_result(
+        run(dir.path()),
+        1,
+        "xtask -> filament-observation: forbidden dev dependency",
+    );
+
+    write_dependency_tables(
+        dir.path(),
+        "xtask",
+        &[("build-dependencies", &[("fsl-inspect", inspect)])],
+    );
+    assert_result(
+        run(dir.path()),
+        1,
+        "xtask -> fsl-inspect: forbidden build dependency",
+    );
+
+    // Product packages do not inherit the tooling class.
+    write_dependencies(
+        dir.path(),
+        "upper",
+        &[
+            ("lower", &lower),
+            ("filament-checked", checked),
+            ("filament-observation", observation),
+        ],
+    );
+    assert_result(
+        run(dir.path()),
+        1,
+        "upper -> filament-observation: forbidden normal dependency",
+    );
+
+    write_dependencies(
+        dir.path(),
+        "upper",
+        &[
+            ("lower", &lower),
+            ("filament-checked", checked),
+            ("fsl-inspect", inspect),
+        ],
+    );
+    assert_result(
+        run(dir.path()),
+        1,
+        "upper -> fsl-inspect: forbidden normal dependency",
+    );
 }
 
 #[trace("FR-059-AC-12", "FR-059-AC-15")]

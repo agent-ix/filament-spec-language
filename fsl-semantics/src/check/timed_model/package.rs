@@ -29,27 +29,27 @@ use crate::value::member::AcceptedPoint;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConstraintEntry {
     /// The provider's constraint.
-    pub constraint: CheckedClockConstraint,
+    pub(crate) constraint: CheckedClockConstraint,
     /// Where the constraint was read.
-    pub site: TimedSite,
+    pub(crate) site: TimedSite,
 }
 
 /// A timed predicate and the facts beside it.
 #[derive(Debug)]
 pub struct PredicateEntry {
     /// The provider's predicate.
-    pub predicate: CheckedTimedPredicate,
+    pub(crate) predicate: CheckedTimedPredicate,
     /// The predicate's slot names.
-    pub facts: PredicateFacts,
+    pub(crate) facts: PredicateFacts,
 }
 
 /// A guard part and the facts beside it.
 #[derive(Debug)]
 pub struct PartEntry {
     /// The provider's part.
-    pub part: CheckedClockGuardPart,
+    pub(crate) part: CheckedClockGuardPart,
     /// The part's facts.
-    pub facts: PartFacts,
+    pub(crate) facts: PartFacts,
 }
 
 /// An operation guard and the facts beside it.
@@ -65,9 +65,9 @@ pub struct GuardEntry {
 #[derive(Debug)]
 pub struct ResetEntry {
     /// The provider's reset.
-    pub reset: CheckedClockReset,
+    pub(crate) reset: CheckedClockReset,
     /// The reset's facts.
-    pub facts: ResetFacts,
+    pub(crate) facts: ResetFacts,
 }
 
 /// A postcondition's reset table and the facts beside it.
@@ -83,9 +83,9 @@ pub struct ResetsEntry {
 #[derive(Debug)]
 pub struct AlternativeEntry {
     /// The provider's alternative.
-    pub alternative: CheckedClockAlternative,
+    pub(crate) alternative: CheckedClockAlternative,
     /// The alternative's predicate facts.
-    pub facts: PredicateFacts,
+    pub(crate) facts: PredicateFacts,
 }
 
 /// A time invariant and the facts beside it.

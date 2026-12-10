@@ -4,7 +4,7 @@
 //! for `--limit`): success, every refusal class, the `--output`, `--clocks`
 //! and `--limit` overrides, and odd request and source input.
 
-use fsl_command::command::{RequestOverrides, CommandRunLimits};
+use fsl_command::command::{RequestOverrides, RunLimits};
 use ix_trace_rs::trace;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
@@ -218,9 +218,9 @@ fn clocks_override_equals_the_member_and_both_refuse() {
 fn request_byte_ceiling_is_reached_and_raised() {
     let (_case, path) = parcel(SOURCE.as_bytes());
     let size = std::fs::metadata(&path).unwrap().len() as usize;
-    let limits = |request_bytes| CommandRunLimits {
+    let limits = |request_bytes| RunLimits {
         request_bytes,
-        ..CommandRunLimits::default()
+        ..RunLimits::default()
     };
     let over = compile(&path, Some(limits(size - 1)), &RequestOverrides::default());
     over.expect("package", "incomplete", 22);
@@ -248,7 +248,7 @@ fn source_byte_stage_limit_is_reached_and_raised() {
         limits: Some(&limits),
         ..RequestOverrides::default()
     };
-    let over = compile(&path, Some(CommandRunLimits::default()), &overrides);
+    let over = compile(&path, Some(RunLimits::default()), &overrides);
     let diagnostic = over.refused("package", 22, "stage_limit_exceeded");
     assert!(
         diagnostic.to_string().contains("s1.input_bytes"),
@@ -260,7 +260,7 @@ fn source_byte_stage_limit_is_reached_and_raised() {
         limits: Some(&limits),
         ..RequestOverrides::default()
     };
-    compile(&path, Some(CommandRunLimits::default()), &overrides).expect("package", "success", 0);
+    compile(&path, Some(RunLimits::default()), &overrides).expect("package", "success", 0);
 }
 
 /// FR-001-AC-3, AC-8: invalid UTF-8 and a NUL byte in the source refuse with
@@ -356,7 +356,7 @@ fn text_of(path: &std::path::Path, overrides: &RequestOverrides<'_>) -> String {
         ..fsl_command::command::CompileRequest::new(path)
     })
     .expect("the compile succeeds");
-    let sources = fsl_command::render_sources(outcome.sources());
+    let sources = crate::render_sources(outcome.sources());
     fsl_inspect::render_outcome(
         outcome.document(),
         fsl_inspect::RenderForm::Text,
@@ -529,7 +529,7 @@ fn compile_without_the_selected_model_carries_the_model_selection() {
     let text = fsl_inspect::render_outcome(
         &document,
         fsl_inspect::RenderForm::Text,
-        &fsl_command::render_sources(&error.sources),
+        &crate::render_sources(&error.sources),
         fsl_replay::RenderLimits::default(),
         &filament_exact::Cancel::new(),
     )

@@ -21,7 +21,7 @@
 use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
 use filament_checked::model::operation::ClauseOperation;
-use crate::model::state::PopulationDomain;
+use filament_checked::model::population::PopulationDomain;
 use filament_checked::node::{AuthoredBound, NodeKind};
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Lossless recovering syntax through the public parser's byte entry point.
 
-use fsl_command::unique_json::Deep;
+use fsl_foundation::unique_json::Deep;
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::implements;
 use serde::Serialize;
@@ -16,7 +16,10 @@ struct ParsedProjection {
 }
 
 #[implements("FR-350-AC-68")]
-pub(super) fn execute(inputs: &Inputs<'_>, limits: fsl_cst::SyntaxLimits) -> Result<Execution, Failure> {
+pub(super) fn execute(
+    inputs: &Inputs<'_>,
+    limits: fsl_cst::SyntaxLimits,
+) -> Result<Execution, Failure> {
     let (file, bytes) = inputs.one(InputKind::Source)?;
     let parsed = match fsl_cst::ParserContext::new().parse(
         SourceIdentity::new("agent-ix", &file.path),
@@ -167,11 +170,15 @@ mod tests {
             files: vec![(&first, b"language".to_vec()), (&second, Vec::new())],
             unreadable_bytes: Vec::new(),
         };
-        let failure = execute(&inputs, fsl_cst::SyntaxLimits::default()).expect_err("ambiguous sources");
+        let failure =
+            execute(&inputs, fsl_cst::SyntaxLimits::default()).expect_err("ambiguous sources");
         assert_eq!(failure.cause, Some("corpus-decode"));
         inputs.files.pop();
-        let result = execute(&inputs, fsl_cst::SyntaxLimits::default().with_source_bytes(1))
-            .expect("typed parser refusal");
+        let result = execute(
+            &inputs,
+            fsl_cst::SyntaxLimits::default().with_source_bytes(1),
+        )
+        .expect("typed parser refusal");
         assert_eq!(result.actual["code"], "stage_limit_exceeded");
         assert_eq!(result.actual["cause"], "input-bytes-exceeded");
     }
