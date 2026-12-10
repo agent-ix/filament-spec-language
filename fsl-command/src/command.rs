@@ -1034,7 +1034,7 @@ pub enum RunCause {
     Output(#[source] serde_json::Error),
     /// A typed clause report failed canonical wire production.
     #[error("cannot serialize clause-run result: {0}")]
-    ClauseOutput(#[source] fsl_replay::spine::NativeRunResultError),
+    ClauseOutput(#[source] Box<fsl_replay::spine::NativeRunResultError>),
     /// FR-1047: required request members the document lacks, all at once.
     #[error("{message}")]
     MissingMembers {
@@ -1058,7 +1058,7 @@ pub enum RunCause {
     #[error("{message}")]
     Identifier {
         /// The shared diagnostic retained in the structured JSON details.
-        diagnostic: ir::Diagnostic,
+        diagnostic: Box<ir::Diagnostic>,
         /// Plain request-facing sentence, without Rust's `Debug` rendering.
         message: String,
     },
@@ -1349,7 +1349,7 @@ pub enum RunCause {
     ReplayOutput {
         /// The codec failure.
         #[source]
-        error: fsl_replay::CauseCodecError,
+        error: Box<fsl_replay::CauseCodecError>,
         /// The all-or-nothing outcome document for this failed row.
         outcome: Box<fsl_replay::OutcomeDocument>,
     },
@@ -1461,12 +1461,27 @@ impl From<ir::Diagnostic> for RunCause {
         };
         Self::Identifier {
             message,
-            diagnostic: value,
+            diagnostic: Box::new(value),
         }
     }
 }
 
 impl RunCause {
+    fn clause_output(error: fsl_replay::spine::NativeRunResultError) -> Self {
+        Self::ClauseOutput(Box::new(error))
+    }
+
+    /// The codec failure a clause-output cause retains, when that is its source.
+    fn codec_failure(&self) -> Option<&fsl_replay::CauseCodecError> {
+        match self {
+            Self::ClauseOutput(source) => match &**source {
+                fsl_replay::spine::NativeRunResultError::Witness(original) => Some(original),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// FR-1047: the `details` of a missing-members or format refusal.
     fn request_details(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
         match self {
@@ -1502,7 +1517,7 @@ impl RunCause {
                 }
                 _ => Code::RuntimeInvariant,
             },
-            Self::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+            Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
                 original.catalog().0
             }
             Self::Io { .. } => Code::IoError,
@@ -1634,7 +1649,7 @@ impl RunCause {
     #[implements("FR-286-AC-21")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
-            Self::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+            Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
                 original.catalog().0.category()
             }
             Self::Output(_)
@@ -2360,7 +2375,7 @@ impl RunError {
                     self.cause.to_string(),
                 )]),
             },
-            RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+            RunCause::ClauseOutput(_) if let Some(original) = self.cause.codec_failure() => {
                 let code = original.catalog().0;
                 OutcomeDocument::new(operation, None, code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::from_cause_codec_error(original)])
@@ -7479,7 +7494,7 @@ mod tests {
                 outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
                     1, &codec,
                 )),
-                error: codec,
+                error: Box::new(codec),
             },
             crate::Sources::default(),
         );
