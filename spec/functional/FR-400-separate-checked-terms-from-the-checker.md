@@ -273,6 +273,18 @@ family marker types `ValueFunctionFamily` and `ProtocolClauseFamily`, and
 SHALL name no `fsl_forms` item. `#[cfg(test)]` code may still build checked terms through
 `fsl-semantics`' checker.
 
+The import-direction check that enforces this paragraph SHALL judge a path by
+the module that defines the item it reaches, not by the path's spelling. It
+SHALL follow `pub use` re-exports (with renames, nested groups and globs),
+`type` aliases and the module's own `use` aliases, across the FSL crates, to
+that module. A glob import is judged by every item it brings in. The check
+reads the modules reachable from each crate's `lib.rs`, including files
+brought in by `include!`, and leaves out `#[cfg(test)]` and `test-support`
+items. A checker item still reached from the evaluator is allowed only by an
+entry that names its defining path, the ticket that removes it and an expiry
+date; an entry that has expired, or that matches no reference, SHALL fail the
+check.
+
 ### Source locations
 
 A checked term SHALL carry its source position as the SV
@@ -493,6 +505,8 @@ fields with no key.
 | FR-400-AC-59 | The whole public API of `BodyLookupKey` is `Clone`, `Copy`, `Eq`, `PartialEq`, `Ord`, `PartialOrd` and a `Debug` that writes exactly `BodyLookupKey`; its field is private, so reading it from another crate fails to compile. | Test and Inspection |
 | FR-400-AC-60 | From another crate, a write to the `identity` field of a `CheckedBody` fails to compile, and so does assigning a new token through the reference `CheckedBody::identity` returns. | Test |
 | FR-400-AC-61 | With the `std` feature, each record named here is built with one key in every field listed for it and no node or occurrence key anywhere else, and the pair of the record with itself is formatted through `node_table::scoped`: the `value` part writes each listed field, in the listed order, as `#0` and holds no `NodeKey(`, and `nodes` holds one entry. `CheckedAttempt` (`anchor`, `frame`, `contracts`); `CheckedFunction` (`identity`); `CheckedFunctions` (each function's `identity`); `CheckedJoinPolicy::Predicate` (`function`); `CheckedParallel` (`policy`); `CheckedModelRelation` (`identity`); `CheckedOperationFrame` (`anchor`, `frame`); `CheckedOperationNodes` (`anchor`, `frame`); `CheckedProtocolBinderKey` (`node`, `semantic_type`); `CheckedProtocolNodeKeys` (`clause`, `nodes`, `channels`, `roles`, `compensations`, `terminal`, `binders`, `expressions`); `CheckedProtocol` (`attempts`, `compensation_operations`, `node`); `CheckedRefinement` (`populations`, `concrete_protocol`, `abstract_protocol`, `abstract_subject`, `concrete_subject`); `CheckedPopulationRow` (`order_key`); `CheckedStateClause` (`identity`); `CheckedTemporalClause` (`clock_binding`); `CheckedTemporalClauseNode` (`clause`, `identity`, `over`); `CheckedTypeNode::Composite` (`node`, `declaration`); `TypeSlot::Composite` (its key); `CheckedTypeInvariant` (`applies_to`); `CheckedTaskSet` (`unit_node`, `dimension_node`); `CheckedTaskSets` (`task_sets`); `CheckedTimeSourceRef` (`model_node`); `CheckedTimedModel` (`model_node`, `place_nodes`); `CheckedVariantType` (`node`); `OccurrenceMap` (each entry's node). | Test |
+| FR-400-AC-79 | Over a fixture tree in which `fsl-semantics` defines items in `check`, the import-direction check reports, each with its file, line and defining path, a shipped `fsl-eval` reference to one of them through a `pub use` re-export in another module, through a renamed re-export, through a `type` alias, through a glob re-export, through a glob import of a module that re-exports it, and through an `fsl-eval` `use ... as` alias of the crate or of a module, including one inside a nested `use` group. A re-export of an item defined outside `check`, and the same references in `#[cfg(test)]` code, give none. | Test |
+| FR-400-AC-80 | An allowance for a defining path suppresses the references to that path and no other. An allowance past its expiry date fails the check, and so does one that matches no reference. | Test |
 
 ## Dependencies
 
