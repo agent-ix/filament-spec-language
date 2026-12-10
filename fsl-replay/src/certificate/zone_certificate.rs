@@ -620,7 +620,7 @@ pub enum CertifiedItem<'a> {
     /// subject is `simulation` and whose concrete model is `model`.
     Refinement {
         /// The checked refinement.
-        refinement: crate::refinement::SourceRefinement<'a>,
+        refinement: fsl_semantics::source::SourceRefinement<'a>,
         /// The package holding the abstract model.
         abstract_package: &'a CheckedPackage,
         /// The abstract model's initial states.
@@ -970,7 +970,7 @@ fn subject_refusal<O>(refusal: SubjectRefusal) -> ZoneCertificateRefusal<O> {
 /// A refinement form's check (FR-245 "Refinement form"): `check_step` in
 /// place of the claim automaton, over the positions the part lists.
 struct Refined<'c, 'a> {
-    refinement: crate::refinement::SourceRefinement<'c>,
+    refinement: fsl_semantics::source::SourceRefinement<'c>,
     abstract_system: &'c ModelSystem<'a>,
     part: &'c RefinementPart,
 }
@@ -1200,7 +1200,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                     .iter()
                     .zip(graph.refinement_facts())
                     .find(|(_, own)| own.requirement_occurrence() == Some(occurrence))
-                    .map(|(own, facts)| crate::refinement::SourceRefinement::new(own, facts))
+                    .map(|(own, facts)| fsl_semantics::source::SourceRefinement::new(own, facts))
                     .ok_or_else(absent)?;
                 CertifiedItem::Refinement {
                     refinement,

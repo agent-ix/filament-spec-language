@@ -509,7 +509,7 @@ pub enum SimulationRefusal {
 /// The refinement the checked package declares under `name`, and the world
 /// that holds its abstract model.
 pub(crate) enum Declared<'a> {
-    Source(&'a CheckedPackage, crate::refinement::SourceRefinement<'a>),
+    Source(&'a CheckedPackage, fsl_semantics::source::SourceRefinement<'a>),
     Package(&'a PackageModelInput<'a>, PackageRefinement<'a>),
 }
 
@@ -529,7 +529,7 @@ pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Opt
                 .map(|(found, facts)| {
                     Declared::Source(
                         package,
-                        crate::refinement::SourceRefinement::new(found, facts),
+                        fsl_semantics::source::SourceRefinement::new(found, facts),
                     )
                 });
         }

@@ -151,7 +151,7 @@ fn with_target<R>(
                         })
                     })
                     .collect();
-                let refinement = crate::refinement::SourceRefinement::new(refinement, refinement_facts);
+                let refinement = fsl_semantics::source::SourceRefinement::new(refinement, refinement_facts);
                 let simulation = Simulation {
                     refinement: &refinement,
                     world: package,

@@ -137,6 +137,7 @@ use ClaimBinding
 use ClaimClock
 use ClaimHorizon
 use ClaimPredicate
+use ClaimRef
 use ClaimTriple
 use ClaimedChange
 use ClassDelta
@@ -907,6 +908,7 @@ use SolverStop
 use SourceHolder
 use SourceIdentity
 use SourceRef
+use SourceRefinement
 use SourceRegion
 use SpillStorageFailure
 use SpineLimits
