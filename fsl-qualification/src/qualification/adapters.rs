@@ -911,7 +911,9 @@ fn run(
                 let pointer = format!("/arguments/{index}");
                 let name = text(&value["name"], &pointer)?;
                 let provenance = objects
-                    .population_node(name)
+                    .population_node(&fsl_semantics::model::key::PopulationKey::decode(
+                        name.to_owned(),
+                    ))
                     .and_then(|node| objects.population_provenance(node))
                     .ok_or_else(|| Failure::decode(&pointer, "population was not admitted"))?;
                 let key = provenance.declaration();
@@ -933,7 +935,7 @@ fn run(
                     &model.view,
                     checked.package().graph().scope().types(),
                     &objects,
-                    name,
+                    &fsl_semantics::model::key::PopulationKey::decode(name.to_owned()),
                     &member_order,
                 ) {
                     Ok(document) => document,
@@ -1121,7 +1123,9 @@ fn call_value(
         "population" => {
             let name = text(&value["name"], &pointer)?;
             let binding = objects
-                .population_binding(name)
+                .population_binding(&fsl_semantics::model::key::PopulationKey::decode(
+                    name.to_owned(),
+                ))
                 .ok_or_else(|| Failure::decode(&pointer, "population was not admitted"))?;
             Ok(fsl_replay::Value::Population(binding.population_id()))
         }

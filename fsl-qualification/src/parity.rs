@@ -2094,7 +2094,12 @@ fn corpus_input_value(
                 .and_then(serde_json::Value::as_str)
                 .ok_or(Undecodable)?;
             if let filament_exact::ValueType::Population(maximum) = value_type {
-                if environment.population_binding(name).is_none() {
+                if environment
+                    .population_binding(&fsl_semantics::model::key::PopulationKey::decode(
+                        name.to_owned(),
+                    ))
+                    .is_none()
+                {
                     admit_population(
                         name,
                         *maximum,
@@ -2106,7 +2111,9 @@ fn corpus_input_value(
                 }
             }
             environment
-                .population_binding(name)
+                .population_binding(&fsl_semantics::model::key::PopulationKey::decode(
+                    name.to_owned(),
+                ))
                 .map(|binding| Value::Population(binding.population_id()))
                 .ok_or(Undecodable)
         }
@@ -2161,7 +2168,9 @@ fn admit_population(
 ) -> Result<(), ArgumentStop> {
     use fsl_semantics::model::population::AdmissionOutcome;
     use ArgumentStop::Undecodable;
-    let node = environment.population_node(name).ok_or(Undecodable)?;
+    let population_key =
+        fsl_semantics::model::key::PopulationKey::decode(name.to_owned());
+    let node = environment.population_node(&population_key).ok_or(Undecodable)?;
     let provenance = environment.population_provenance(node).ok_or(Undecodable)?;
     let declaration = provenance.declaration();
     let model = compiled
@@ -2196,7 +2205,7 @@ fn admit_population(
         &model.view,
         compiled.checked.package().graph().scope().types(),
         environment,
-        name,
+        &population_key,
         &member_order,
     )
     .map_err(|failure| ArgumentStop::of_admission(&failure))?;
