@@ -69,7 +69,7 @@ impl<T> NonEmptyVec<T> {
     }
 
     /// Iterates over the items.
-    pub fn iter(&self) -> core::slice::Iter<'_, T> {
+    pub(crate) fn iter(&self) -> core::slice::Iter<'_, T> {
         self.0.iter()
     }
 
