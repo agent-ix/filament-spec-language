@@ -42,12 +42,6 @@ pub(in crate::check) struct Environment {
     /// The selected version of each model, by identity.
     pub(in crate::check) model_versions: BTreeMap<String, String>,
     pub(in crate::check) dispatch_tables: Vec<DispatchTable>,
-    /// Empty, sized for one draft per function.
-    pub(in crate::check) drafts: Vec<(
-        Signature,
-        family::CheckedDeclarationBody,
-        fsl_forms::DeclarationKind,
-    )>,
     pub(in crate::check) pending_types: Option<std::cell::RefCell<PendingTypeEnvironment<'static>>>,
     pub(in crate::check) checked_syntheses: Vec<CheckedSynthesis>,
     /// The nodes the synthesis claim bodies used.
@@ -91,10 +85,7 @@ pub(in crate::check) struct Declarations {
     pub(in crate::check) emit_unwritten_refinements: bool,
     pub(in crate::check) emit_unwritten_timed_members: bool,
     pub(in crate::check) extension_forms: Vec<ExtensionForm>,
-    pub(in crate::check) function_modes: BTreeMap<String, CheckMode>,
-    pub(in crate::check) function_selections: BTreeMap<usize, AuthoredProfileSelection>,
     pub(in crate::check) function_sources: BTreeMap<usize, Option<RawSourceRef>>,
-    pub(in crate::check) functions: Vec<FunctionDeclaration>,
     pub(in crate::check) guarantees: Vec<GuaranteeDeclarationForm>,
     pub(in crate::check) inductions: Vec<fsl_forms::InductionDeclarationForm>,
     pub(in crate::check) held_extensions: HeldExtensions,
@@ -129,10 +120,18 @@ pub(in crate::check) struct Declarations {
     pub(in crate::check) verification_plans: Vec<VerificationPlanForm>,
 }
 
-/// The admitted unit as Environment hands it on.
+/// What only the Functions stage takes: the functions it consumes and the
+/// admission meter it opens the budget on.
+pub(in crate::check) struct FunctionInputs {
+    pub(in crate::check) functions: Vec<FunctionDeclaration>,
+    pub(in crate::check) function_modes: BTreeMap<String, CheckMode>,
+    pub(in crate::check) function_selections: BTreeMap<usize, AuthoredProfileSelection>,
+    pub(in crate::check) meter: Meter,
+}
+
+/// The rest of the admitted unit, for the stages from Functions on.
 pub(in crate::check) struct Remaining {
     pub(in crate::check) declarations: Declarations,
-    pub(in crate::check) meter: Meter,
     pub(in crate::check) timed_drafts: TimedDrafts,
     pub(in crate::check) regions: DeclarationRegions,
     pub(in crate::check) checked_task_sets: task_set::TaskSetsDraft,
@@ -176,7 +175,7 @@ type PopulationTargets = (Vec<Vec<Option<EffectiveId>>>, Vec<Option<EffectiveId>
 ///
 /// This consumes `admitted`. Later stages read what it takes from the
 /// declarations in the [`Environment`] and [`Spans`], and the rest in
-/// [`Remaining`].
+/// [`FunctionInputs`] and [`Remaining`].
 ///
 /// # Errors
 ///
@@ -186,7 +185,7 @@ type PopulationTargets = (Vec<Vec<Option<EffectiveId>>>, Vec<Option<EffectiveId>
 pub(in crate::check) fn build(
     admitted: Admitted,
     run: &CheckRun<'_>,
-) -> Result<(Environment, Spans, Remaining), Vec<SemanticCheckRefusal>> {
+) -> Result<(Environment, Spans, FunctionInputs, Remaining), Vec<SemanticCheckRefusal>> {
     let Admitted {
         mut declarations,
         mut meter,
@@ -305,7 +304,6 @@ pub(in crate::check) fn build(
         model_inputs,
         model_versions,
         dispatch_tables,
-        drafts: Vec::with_capacity(declarations.functions.len()),
         pending_types,
         checked_syntheses,
         synthesis_nodes,
@@ -333,20 +331,23 @@ pub(in crate::check) fn build(
         extension_selections,
         extension_definitions,
     };
+    let (declarations, function_inputs) = later_declarations(declarations, meter);
     let remaining = Remaining {
-        declarations: later_declarations(declarations),
-        meter,
+        declarations,
         timed_drafts,
         regions,
         checked_task_sets,
         task_sets_admitted,
     };
-    Ok((environment, spans, remaining))
+    Ok((environment, spans, function_inputs, remaining))
 }
 
-/// Splits off the declarations the later stages read. The pattern names every
-/// field, so a new one must be placed on one side.
-fn later_declarations(declarations: PackageDeclarations) -> Declarations {
+/// Splits off what the Functions stage takes and what the later stages read.
+/// The pattern names every field, so a new one must be placed.
+fn later_declarations(
+    declarations: PackageDeclarations,
+    meter: Meter,
+) -> (Declarations, FunctionInputs) {
     let PackageDeclarations {
         pending_types: _,
         model_inputs: _,
@@ -433,7 +434,7 @@ fn later_declarations(declarations: PackageDeclarations) -> Declarations {
         selected_views,
         identity: _,
     } = declarations;
-    Declarations {
+    let later = Declarations {
         abstractions,
         alias_names,
         clock_reading,
@@ -444,10 +445,7 @@ fn later_declarations(declarations: PackageDeclarations) -> Declarations {
         emit_unwritten_refinements,
         emit_unwritten_timed_members,
         extension_forms,
-        function_modes,
-        function_selections,
         function_sources,
-        functions,
         guarantees,
         inductions,
         held_extensions,
@@ -480,7 +478,14 @@ fn later_declarations(declarations: PackageDeclarations) -> Declarations {
         unit_alias_names,
         units,
         verification_plans,
-    }
+    };
+    let function_inputs = FunctionInputs {
+        functions,
+        function_modes,
+        function_selections,
+        meter,
+    };
+    (later, function_inputs)
 }
 
 /// The package scope the declarations resolve against, with the object
