@@ -25,6 +25,10 @@ pub use filament_contract_model as contract_model;
 
 #[cfg(feature = "std")]
 mod source_enum_catalog;
+/// Construct a selected temporal clock for an exact checked declaration.
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub use emit::temporal_clock_selection;
 #[cfg(feature = "std")]
 pub use fsl_package_base::{SourceEnumCatalogError, SourceEnumRowKind, SourceEnumUnsupportedScope};
 #[cfg(feature = "std")]

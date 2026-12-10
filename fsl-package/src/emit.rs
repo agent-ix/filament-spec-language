@@ -447,7 +447,7 @@ fn diagnostics_catalog() -> CheckedArtifactRef {
 }
 
 /// Build the writer's temporal clock selection from its typed source clock.
-pub(crate) fn temporal_clock_selection(
+pub fn temporal_clock_selection(
     source: fsl_foundation::source::provenance::RawSourceRef,
     declaration_span: fsl_foundation::Span,
     clock: filament_contract_model::ClockConfiguration,
