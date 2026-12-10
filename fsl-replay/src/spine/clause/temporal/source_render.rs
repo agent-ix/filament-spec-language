@@ -22,7 +22,7 @@ pub(super) fn atom_name(
 ) -> Result<super::RenderedClauseAtom, Box<RunRefusal>> {
     if !matches!(
         node.clause().formula().nodes().get(atom.index()),
-        Some(FormulaNode::Holds | FormulaNode::Aggregate { .. })
+        Some(FormulaNode::Holds | FormulaNode::Aggregate)
     ) {
         return Err(fault("named-atom-is-a-holds-or-aggregate-node"));
     }

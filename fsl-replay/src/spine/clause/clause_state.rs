@@ -573,7 +573,7 @@ impl<'a> ClauseState<'a> {
             .formula()
             .nodes()
             .iter()
-            .any(|node| matches!(node, FormulaNode::Aggregate { .. }));
+            .any(|node| matches!(node, FormulaNode::Aggregate));
         let reading = match (sampled, request.kind, clause.clause().profile()) {
             (true, ClauseTraceKind::Timed, _) => Reading::Observed,
             (false, ClauseTraceKind::Timed, _) => Reading::Snapshot,
