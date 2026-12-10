@@ -2392,7 +2392,7 @@ fn every_received_kernel_cause_survives_both_replay_fault_adapters() {
             assert_eq!(carried.kernel_cause(), Some(cause));
             assert_eq!(refusal.code(), Code::RuntimeInvariant);
             assert_eq!(refusal.code().category(), Category::InternalFailure);
-            let terminal = TerminalValue::from_replay_refusal(&refusal);
+            let terminal = TerminalValue::from(&refusal);
             assert!(matches!(terminal, TerminalValue::Failed));
             assert_eq!(terminal.category(), Category::InternalFailure);
         }
@@ -2701,7 +2701,7 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
         assert_eq!(fault.invariant(), "model-query-object-identity-empty");
         assert_eq!(fault.kernel_cause(), None);
         assert_eq!(refusal.code(), Code::RuntimeInvariant);
-        let terminal = TerminalValue::from_replay_refusal(&refusal);
+        let terminal = TerminalValue::from(&refusal);
         assert!(matches!(terminal, TerminalValue::Failed));
         assert_eq!(terminal.category(), Category::InternalFailure);
         let mut expected = vec![];
@@ -2841,7 +2841,7 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
             filament_exact::IllTypedCause::DistinctEnumDeclarations
         );
         assert_eq!(refusal.code(), Code::RuntimeInvariant);
-        let terminal = TerminalValue::from_replay_refusal(&refusal);
+        let terminal = TerminalValue::from(&refusal);
         assert!(matches!(terminal, TerminalValue::Failed));
         assert_eq!(terminal.category(), Category::InternalFailure);
         let prefix: &[ChargePoint] = if call {

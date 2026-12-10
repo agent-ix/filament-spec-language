@@ -86,7 +86,7 @@ use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::{Lasso, ModelStep};
 use crate::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
-    HyperUndefined, MatchWitness, MatchWitnessCheck, StepMark,
+    HyperUndefined, MatchWitness, StepMark,
 };
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
@@ -95,6 +95,15 @@ use crate::model_check::replay::{
 };
 
 pub(crate) mod letters;
+
+/// The result of checking a candidate non-vacuity witness.
+#[derive(Debug)]
+pub enum MatchWitnessCheck {
+    /// Its universal traces replay as a matched, fair lasso.
+    Accepted,
+    /// The witness could not be established by replay.
+    Refused(ReplayRefusal),
+}
 
 /// The seam through which a replay reads the `holds` atoms of its clause.
 pub(crate) type HyperAtoms<'a> = &'a dyn HyperLetters;

@@ -23,7 +23,7 @@ impl TerminalRecord {
     /// assignments (`ReplaySource::Input`). A reproduced violation settles
     /// `refuted`, naming `plugin` and keeping the replay result; a replay
     /// that did not reproduce it settles `inconclusive` with `replay-parity`;
-    /// a refusal settles through [`TerminalValue::from_replay_refusal`]. A
+    /// a refusal settles through [`TerminalValue::from`]. A
     /// witness-arm result is not a plugin counterexample's replay and
     /// settles `failed`.
     #[implements("FR-289-AC-4", "FR-289-AC-5", "FR-289-AC-6")]
@@ -54,7 +54,7 @@ impl TerminalRecord {
             Ok(ReplayResult::ModelGraph(_)) => (TerminalValue::Failed, None),
             Ok(ReplayResult::ProtocolAnalysis(_)) => (TerminalValue::Failed, None),
             Ok(ReplayResult::Hybrid(_)) => (TerminalValue::Failed, None),
-            Err(refusal) => (TerminalValue::from_replay_refusal(&refusal), None),
+            Err(refusal) => (TerminalValue::from(&refusal), None),
         };
         let mut record = Self::with_backend(request_index, plugin, value);
         record.replay = evidence;

@@ -127,6 +127,7 @@ mod build_inventory;
 mod call_replay_context;
 mod call_requirements;
 mod call_site;
+mod call_site_value;
 /// Canonical checked-expression atom labels shared by lowering and reporting.
 pub mod canonical_atom;
 mod certificate;
@@ -147,6 +148,7 @@ mod instance_records;
 mod limits;
 mod model_check;
 mod replay_model_input;
+mod replay_refusal_value;
 pub use replay_model_input::{PackageEvaluator, PackageModelCheckInput, PackageWindowEvaluation};
 mod scalar_smt;
 mod solver_status;
@@ -489,13 +491,14 @@ pub use model_check::graph_replay::{
 pub use model_check::graph_settle::{settle_state_graph, StateGraphMethod, StateGraphRecord};
 pub use model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
-    HyperUndefined, MatchWitness, MatchWitnessCheck, StepMark,
+    HyperUndefined, MatchWitness, StepMark,
 };
 pub use model_check::hyper_outcome::{
     BoundCovers, HyperOutcome, HyperReducedScope, HyperReductionCause,
 };
 pub use model_check::hyper_replay::{
     check_match_witness, replay_hyper_trace_tuple, replay_model_relation_tuple, HyperReplayRequest,
+    MatchWitnessCheck,
 };
 pub use model_check::hyper_settle::{
     settle_hyper_check, settle_hyper_check_with_source, settle_hyper_form, settle_hyper_smt,

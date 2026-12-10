@@ -571,7 +571,7 @@ fn replay_refusal(refusal: ReplayRefusal) -> Result<ZoneCheckRecord, ZoneCheckRe
             fsl_eval::simulation::ExpansionStop::allocation(requested),
         ));
     }
-    Ok(match TerminalValue::from_replay_refusal(&refusal) {
+    Ok(match TerminalValue::from(&refusal) {
         TerminalValue::Inconclusive(cause) => ZoneCheckRecord::inconclusive(cause),
         _ => ZoneCheckRecord::failed(),
     })
