@@ -51,22 +51,26 @@ fn is_term(node: &CheckedSemanticNodeV2) -> bool {
                 "filament.op.control.let" | "filament.op.control.if" | "filament.op.control.case")))
 }
 
+/// FSpec FR-322-AC-659's named producer correction: map entries participate
+/// in the body walk, matching Contract IR's cursor.
+fn is_map_value_walk_node(node: &CheckedSemanticNodeV2) -> bool {
+    written_kind(node) == Some(CheckedNodeKind::Value(ValueForm::MapValue))
+}
+
 /// The local nodes followed by FSpec FR-322's function-body location walk:
 /// the producer's own copy of the rule, which Contract IR's reader checks.
 #[implements("FSpec-FR-322-AC-539", "FSpec-FR-322-AC-540", "FSpec-FR-322-AC-659")]
 fn is_walk_node(node: &CheckedSemanticNodeV2) -> bool {
-    matches!(
-        written_kind(node),
-        Some(
-            CheckedNodeKind::Expression(_)
-                | CheckedNodeKind::Value(
-                    ValueForm::RecordValue
-                        | ValueForm::TupleValue
-                        | ValueForm::OptionValue
-                        | ValueForm::MapValue
-                )
+    is_map_value_walk_node(node)
+        || matches!(
+            written_kind(node),
+            Some(
+                CheckedNodeKind::Expression(_)
+                    | CheckedNodeKind::Value(
+                        ValueForm::RecordValue | ValueForm::TupleValue | ValueForm::OptionValue
+                    )
+            )
         )
-    )
 }
 
 /// References encountered in stored member / ascending tuple order. Atomic

@@ -8742,14 +8742,42 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let (_, checked) = crate::emit::tests::package_from_text(source);
         let emission = crate::emit(&checked, &request).unwrap();
         let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
-        let emitted = wire["checked_term_data"]["body_locations"]
-            .as_array()
-            .expect("the map body has body-location rows")
-            .len();
+        let body_rows = &wire["checked_term_data"]["body_locations"];
+        let emitted = body_rows.as_array().expect("the map body has rows").len();
         let (located, read) = unpaid_and_admitted_body_paths(source, "m");
         assert_eq!(read.len(), 1);
         assert_eq!(emitted, read.len());
         assert_eq!(located, read);
+    }
+
+    /// Pins the sole producer byte-stability exception required by FSpec
+    /// FR-322-AC-659.
+    #[trace("FSpec-FR-322-AC-659")]
+    #[test]
+    fn map_value_body_location_bytes_are_pinned() {
+        let source = "function m using v(a: Integer, x: Integer): Map<Integer, Integer> pure \
+                      { map[a -> x + 1] }\n";
+        let (_, checked) = crate::emit::tests::package_from_text(source);
+        let request = crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20));
+        let emission = crate::emit(&checked, &request).unwrap();
+        let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
+        let body_rows = serde_json::to_vec(&wire["checked_term_data"]["body_locations"])
+            .expect("body rows serialize deterministically");
+        assert_eq!(body_rows, br#"[{"application":{"ordinal":0,"package":"pkg","path":["expression","binary",{"node":4},{"node":0},"1","filament.op.integer.add","binary",{"node":0},{"node":0}]},"location":{"down":[1],"origin":{"function":{"ordinal":0,"package":"pkg","path":["m"]},"index":0,"kind":"function_body","name":"m"},"up":0},"occurrence":{"ordinal":0,"role":"expression"},"term_ordinal":0}]"#);
+    }
+
+    /// Non-map output remains byte-for-byte equal to main's producer output.
+    #[trace("FSpec-FR-322-AC-659")]
+    #[test]
+    fn body_without_map_keeps_main_body_location_bytes() {
+        let no_map = "function n using v(x: Integer): Integer pure { x + 1 }\n";
+        let (_, checked) = crate::emit::tests::package_from_text(no_map);
+        let request = crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20));
+        let emission = crate::emit(&checked, &request).unwrap();
+        let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
+        let body_rows = serde_json::to_vec(&wire["checked_term_data"]["body_locations"])
+            .expect("body rows serialize deterministically");
+        assert_eq!(body_rows, br#"[{"application":{"ordinal":0,"package":"pkg","path":["expression","binary",{"node":2},{"node":0},"1","filament.op.integer.add","binary",{"node":0},{"node":0}]},"location":{"down":[],"origin":{"function":{"ordinal":0,"package":"pkg","path":["n"]},"index":0,"kind":"function_body","name":"n"},"up":0},"occurrence":{"ordinal":0,"role":"expression"},"term_ordinal":0}]"#);
     }
 
     #[trace("FR-531-AC-39", "FSpec-FR-322-AC-510")]
