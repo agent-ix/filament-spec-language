@@ -151,6 +151,7 @@ pub fn from_canonical_bytes_with_budget(
 pub(crate) mod probabilistic;
 mod reference_bindings;
 mod restore;
+pub(crate) use restore::ProbabilisticKeyBudgetAdapter;
 pub use restore::{ModelRestoreBudget, ModelRestoreError};
 mod refine;
 mod state_predicate;

@@ -5,6 +5,7 @@ use super::{Accumulator, Amount, MeasurePhase, MonitorState};
 use crate::simulation::model::ModelKeyBudget;
 use filament_canonical::{Encode, Error, NodeRef, Sink, Writer};
 use filament_exact::{Integer, NodeKey, ObjectReference, UnitId};
+use fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget;
 use std::cell::RefCell;
 
 /// Borrowed, checked reward descriptor used by accumulator identity.
@@ -94,16 +95,10 @@ impl MeasureProductKey<'_, '_> {
         value: &Integer,
         writer: &mut Writer<'_, S>,
     ) -> Result<(), Error> {
-        // The streaming writer reserves through the same budget as it emits, so the
-        // borrow ends before the first byte is written.
-        let text = {
-            let mut budget = self.budget.borrow_mut();
-            budget
-                .integer(value)
-                .map_err(|_| Error::ReservationDenied { requested: 0 })?;
-            fsl_foundation::scalar_wire::integer_text(value, self.max_bytes, Some(&mut **budget))?
-        };
-        writer.string(&text)
+        let mut budget = self.budget.borrow_mut();
+        let mut adapter =
+            crate::simulation::model::ProbabilisticKeyBudgetAdapter::new(&mut **budget);
+        adapter.write_integer(value, self.max_bytes, writer)
     }
     fn rational<S: Sink + ?Sized>(
         &self,
@@ -156,7 +151,12 @@ impl Encode for MeasureProductKey<'_, '_> {
         writer.begin_array()?;
         writer.string("filament.probability-product-key/v1")?;
         match self.binding {
-            Some(binding) => crate::simulation::model::encode_reference(binding, writer)?,
+            Some(binding) => {
+                let mut budget = self.budget.borrow_mut();
+                let mut adapter =
+                    crate::simulation::model::ProbabilisticKeyBudgetAdapter::new(&mut **budget);
+                adapter.write_reference(binding, writer)?;
+            }
             None => writer.null()?,
         }
         writer.null()?;

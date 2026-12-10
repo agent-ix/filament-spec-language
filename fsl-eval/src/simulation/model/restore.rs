@@ -44,6 +44,44 @@ impl ModelRestoreBudget for ReconstructionBudget {
     }
 }
 
+/// Adapts the model's caller-owned key budget to the source-free probabilistic
+/// key writer interface.
+pub(crate) struct ProbabilisticKeyBudgetAdapter<'a> {
+    budget: &'a mut dyn ModelKeyBudget,
+}
+
+impl<'a> ProbabilisticKeyBudgetAdapter<'a> {
+    pub(crate) fn new(budget: &'a mut dyn ModelKeyBudget) -> Self {
+        Self { budget }
+    }
+}
+
+impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget for ProbabilisticKeyBudgetAdapter<'_> {
+    #[implements("FR-196-AC-6", "FR-196-AC-9")]
+    fn write_integer<S: filament_canonical::Sink + ?Sized>(
+        &mut self,
+        value: &Integer,
+        max_bytes: u64,
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
+        self.budget
+            .integer(value)
+            .map_err(|_| filament_canonical::Error::ReservationDenied { requested: 0 })?;
+        let text =
+            fsl_foundation::scalar_wire::integer_text(value, max_bytes, Some(&mut *self.budget))?;
+        writer.string(&text)
+    }
+
+    #[implements("FR-196-AC-6")]
+    fn write_reference<S: filament_canonical::Sink + ?Sized>(
+        &mut self,
+        reference: &filament_exact::ObjectReference,
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
+        super::encode_reference(reference, writer)
+    }
+}
+
 /// Key construction and scalar admission share the actual caller's accounting scope.
 pub trait ModelRestoreBudget: ModelKeyBudget {
     /// The caller's existing meter; restoration never creates a fresh budget.
