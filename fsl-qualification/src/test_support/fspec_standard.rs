@@ -14,9 +14,14 @@ use std::collections::BTreeSet;
 
 use super::fspec_pending::{Pending, ALLOWED_TICKETS, PENDING, RUNNERS};
 
+/// Returns an exact file published by the pinned standard package.
+pub fn published_file(path: &str) -> Option<&'static [u8]> {
+    filament_specification::published_file(path)
+}
+
 /// Reads `path` from the pinned standard package.
 pub fn read(path: &str) -> Result<Vec<u8>, String> {
-    filament_specification::published_file(path)
+    published_file(path)
         .map(<[u8]>::to_vec)
         .ok_or_else(|| format!("the pinned FSpec package does not publish {path}"))
 }
