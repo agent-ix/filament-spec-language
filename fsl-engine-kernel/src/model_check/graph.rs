@@ -939,7 +939,6 @@ where
         fingerprint_key_inputs: 0,
     };
     let mut transition_ids = BTreeMap::<Vec<u8>, Vec<usize>>::new();
-    let mut initial = Vec::new();
     let mut fingerprint_key_inputs = 0_u64;
     if let Some(bytes) = spill_memory_ceiling_bytes {
         if let Some(accounting) = accounting.as_deref_mut() {
@@ -955,43 +954,34 @@ where
             });
         }
     }
-    for state in system.initial_iter() {
-        let state = state.map_err(|error| RetainError::Initial(error.into()))?;
-        let state = match canonical(system, group, state, identity_limits) {
-            Ok((state, _)) => state,
-            Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
-            Err(ModelKeyExpansionError::Expansion(stop)) => {
-                let cause = stop.cause;
-                let outcome = Outcome::Stopped {
-                    stats: graph.stats(0),
-                    frontier: Vec::new(),
-                    cause,
-                };
-                return Ok(GraphExploration {
-                    graph,
-                    outcome,
-                    fingerprint_key_inputs,
-                });
-            }
-        };
-        let state_key = key(&state)?;
-        let identity = fingerprint_options.map_or_else(
-            || state_key.clone(),
-            |options| fingerprint(options, &state_key),
-        );
-        if fingerprint_options.is_some() {
-            fingerprint_key_inputs = fingerprint_key_inputs.saturating_add(1);
-            graph.fingerprint_key_inputs = fingerprint_key_inputs;
-            if let (Some(options), Some(accounting)) =
-                (fingerprint_options, accounting.as_deref_mut())
-            {
-                crate::analyze::accounting::update(accounting, |record| {
-                    record.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
-                });
-            }
+    let mut initial = match canonical_initial_states(
+        system,
+        group,
+        identity_limits,
+        fingerprint_options,
+        &key,
+        &mut accounting,
+    )? {
+        Ok((initial, count)) => {
+            fingerprint_key_inputs = count;
+            graph.fingerprint_key_inputs = count;
+            initial
         }
-        initial.push((state_key, identity, state));
-    }
+        Err((cause, count)) => {
+            fingerprint_key_inputs = count;
+            graph.fingerprint_key_inputs = count;
+            let outcome = Outcome::Stopped {
+                stats: graph.stats(0),
+                frontier: Vec::new(),
+                cause,
+            };
+            return Ok(GraphExploration {
+                graph,
+                outcome,
+                fingerprint_key_inputs,
+            });
+        }
+    };
     initial.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
     let mut initial_scratch = None;
     let mut initial_seen = SeenSet::new();
@@ -1308,6 +1298,47 @@ fn apply_ample_choice<S: RetainedTransitionSystem>(
         }
         Err(stop) => Ok(Err(stop.cause)),
     }
+}
+
+fn canonical_initial_states<S, Key>(
+    system: &S,
+    group: &SymmetryGroup,
+    identity_limits: IdentityLimits,
+    fingerprint_options: Option<FingerprintOptions>,
+    key: &Key,
+    accounting: &mut Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<Result<(Vec<(Vec<u8>, Vec<u8>, S::State)>, u64), (CatalogCode, u64)>, RetainError>
+where
+    S: RetainedTransitionSystem,
+    Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, filament_canonical::Error>,
+{
+    let mut initial = Vec::new();
+    let mut fingerprint_key_inputs = 0_u64;
+    for state in system.initial_iter() {
+        let state = state.map_err(|error| RetainError::Initial(error.into()))?;
+        let state = match canonical(system, group, state, identity_limits) {
+            Ok((state, _)) => state,
+            Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
+            Err(ModelKeyExpansionError::Expansion(stop)) => {
+                return Ok(Err((stop.cause, fingerprint_key_inputs)));
+            }
+        };
+        let state_key = key(&state)?;
+        let identity = fingerprint_options.map_or_else(
+            || state_key.clone(),
+            |options| fingerprint(options, &state_key),
+        );
+        if let Some(options) = fingerprint_options {
+            fingerprint_key_inputs = fingerprint_key_inputs.saturating_add(1);
+            if let Some(accounting) = accounting.as_deref_mut() {
+                crate::analyze::accounting::update(accounting, |record| {
+                    record.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
+                });
+            }
+        }
+        initial.push((state_key, identity, state));
+    }
+    Ok(Ok((initial, fingerprint_key_inputs)))
 }
 
 fn prefetch_frontier<S, Prefetch>(
