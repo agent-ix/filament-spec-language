@@ -18,7 +18,10 @@ pub enum CauseCodecError {
     ),
     /// The admitted native proof projection could not reserve its storage.
     #[error("proof basis projection could not allocate {requested} bytes")]
-    ProofBasisAllocation { requested: usize },
+    ProofBasisAllocation {
+        /// Number of bytes requested for the proof-basis projection.
+        requested: usize,
+    },
     /// Original error from the shared typed-value/path owner.
     #[error(transparent)]
     ValueWire(#[from] fsl_foundation::value_wire::ValueWireError),
@@ -122,7 +125,13 @@ pub enum CauseCodecError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IncompleteProjectionNativeFailure {
     /// The allocator denied an admitted reserve.
-    Allocation { requested: usize },
+    Allocation {
+        /// Number of bytes the allocator could not reserve.
+        requested: usize,
+    },
     /// A projected native layout could not be represented.
-    Capacity { requested: usize },
+    Capacity {
+        /// Number of bytes required by the projected layout.
+        requested: usize,
+    },
 }

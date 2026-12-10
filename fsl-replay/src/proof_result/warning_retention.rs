@@ -91,7 +91,10 @@ impl RecordWarnings {
         };
         let (native, terminal) = match value.split_with_fixed_storage(additional, owner) {
             Ok(values) => values,
-            Err((original, failure)) => return Err((self, original, failure)),
+            Err(failure) => {
+                let (original, failure) = *failure;
+                return Err((self, original, failure));
+            }
         };
         let source = match self.0 {
             Storage::Owned(warnings) if warnings.is_empty() => {
