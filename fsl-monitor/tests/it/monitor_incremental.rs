@@ -5132,7 +5132,7 @@ fn qsl_2750_atom(world: &World) -> u64 {
             .position(|node| {
                 matches!(
                     node,
-                    filament_checked::model::temporal::FormulaNode::Aggregate { .. }
+                    filament_checked::model::temporal::FormulaNode::Aggregate
                 )
             })
             .expect("the real checked clause contains its aggregate atom"),
@@ -5312,8 +5312,8 @@ fn qsl_2750_missing_marker_refusals_preserve_session_state() {
             .position(|node| {
                 !matches!(
                     node,
-                    filament_checked::model::temporal::FormulaNode::Holds { .. }
-                        | filament_checked::model::temporal::FormulaNode::Aggregate { .. }
+                    filament_checked::model::temporal::FormulaNode::Holds
+                        | filament_checked::model::temporal::FormulaNode::Aggregate
                 )
             })
             .expect("the surrounding always node is not an atom"),

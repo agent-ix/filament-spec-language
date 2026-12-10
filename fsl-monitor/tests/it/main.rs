@@ -2,6 +2,10 @@
 //! Runtime monitor acceptance tests.
 
 #[path = "../../../fsl-analyze/tests/support/counter.rs"]
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod counter;
 #[path = "../../../fsl-analyze/tests/support/letters.rs"]
 mod letters;
