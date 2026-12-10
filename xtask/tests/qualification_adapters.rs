@@ -1627,7 +1627,7 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
         .expect("the Kernel-checked function packages")
         .into_value();
     let graph = checked.package().checker_record();
-    let function = graph.callable("negative").expect("the declared function");
+    let function = graph.checked().functions().callable("negative").expect("the declared function");
     let parameter = graph
         .semantic_graph()
         .node(function.identity().clone())
