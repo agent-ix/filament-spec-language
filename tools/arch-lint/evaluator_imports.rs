@@ -24,14 +24,17 @@ pub struct Allowance {
     pub item: &'static str,
     /// The ticket that removes the reference.
     pub owner: &'static str,
+    /// Exactly how many references reach it.
+    pub sites: usize,
     /// The last day (year, month, day) the entry may stand.
     pub expires: (i64, u32, u32),
 }
 
-const fn allow(item: &'static str, owner: &'static str) -> Allowance {
+const fn allow(item: &'static str, owner: &'static str, sites: usize) -> Allowance {
     Allowance {
         item,
         owner,
+        sites,
         expires: (2027, 3, 31),
     }
 }
@@ -39,87 +42,131 @@ const fn allow(item: &'static str, owner: &'static str) -> Allowance {
 /// The checker items shipped `fsl-eval` reaches today, by the ticket that
 /// removes each: QSL-4446 moves the data to `filament-checked`, and QSL-4417
 /// gives the package-admission functions their own module.
-const ALLOWED: [Allowance; 39] = [
-    allow("check::SourceCheckedGraph", "QSL-4446"),
-    allow("check::ExpressionRecord", "QSL-4446"),
-    allow("check::ClauseStepReads", "QSL-4446"),
-    allow("check::abstraction::AbstractionKey", "QSL-4446"),
-    allow("check::check::EnumBinding", "QSL-4446"),
-    allow("check::check::Scope", "QSL-4446"),
-    allow("check::evaluator", "QSL-4446"),
-    allow("check::hyper_clause::lowering::operation_text", "QSL-4446"),
-    allow("check::node_key::ApplicationTerm", "QSL-4446"),
-    allow("check::node_key::BodyTerm", "QSL-4446"),
-    allow("check::node_key::Operator", "QSL-4446"),
+const ALLOWED: [Allowance; 45] = [
+    allow("check::SourceCheckedGraph", "QSL-4446", 22),
+    allow("check::ExpressionRecord", "QSL-4446", 5),
+    allow("check::ClauseStepReads", "QSL-4446", 1),
+    allow("check::abstraction::AbstractionKey", "QSL-4446", 3),
+    allow("check::check::EnumBinding", "QSL-4446", 2),
+    allow("check::check::Scope", "QSL-4446", 2),
+    allow("check::evaluator::STUTTER_TEXT", "QSL-4446", 1),
+    allow("check::evaluator::access_ordering", "QSL-4446", 5),
+    allow("check::evaluator::channel_capacity", "QSL-4446", 2),
+    allow("check::evaluator::channel_delivery", "QSL-4446", 1),
+    allow("check::evaluator::channel_overflow", "QSL-4446", 1),
+    allow("check::evaluator::decodable_argument", "QSL-4446", 1),
+    allow(
+        "check::evaluator::fairness_preserving_copy_group",
+        "QSL-4446",
+        2,
+    ),
+    allow(
+        "check::hyper_clause::lowering::operation_text",
+        "QSL-4446",
+        1,
+    ),
+    allow("check::node_key::ApplicationTerm", "QSL-4446", 2),
+    allow("check::node_key::BodyTerm", "QSL-4446", 3),
+    allow("check::node_key::Operator", "QSL-4446", 6),
     allow(
         "check::operation_clause::operation_clause_member",
         "QSL-4446",
+        2,
     ),
-    allow("check::refinement::RefinementV2EncodingError", "QSL-4446"),
-    allow("check::refusal::PredicateRole", "QSL-4446"),
-    allow("check::refusal::TimeUnitCause", "QSL-4446"),
+    allow(
+        "check::refinement::RefinementV2EncodingError",
+        "QSL-4446",
+        3,
+    ),
+    allow("check::refusal::PredicateRole", "QSL-4446", 21),
+    allow("check::refusal::TimeUnitCause", "QSL-4446", 3),
     allow(
         "check::reward_evaluator::RewardEvaluationFailure",
         "QSL-4446",
+        3,
     ),
-    allow("check::reward_evaluator::RewardEvaluator", "QSL-4446"),
-    allow("check::source_facts::hyper::HyperClauseFacts", "QSL-4446"),
-    allow("check::source_facts::hyper::RelationFacts", "QSL-4446"),
+    allow("check::reward_evaluator::RewardEvaluator", "QSL-4446", 1),
+    allow(
+        "check::source_facts::hyper::HyperClauseFacts",
+        "QSL-4446",
+        1,
+    ),
+    allow("check::source_facts::hyper::RelationFacts", "QSL-4446", 1),
     allow(
         "check::source_facts::probabilistic::ProbabilisticModelFacts",
         "QSL-4446",
+        3,
     ),
     allow(
         "check::source_facts::refinement::RefinementFacts",
         "QSL-4446",
+        1,
     ),
-    allow("check::state_graph_claim::node_predicates", "QSL-4446"),
-    allow("check::temporal_clause::timed::ModelTimeSource", "QSL-4446"),
+    allow("check::state_graph_claim::node_predicates", "QSL-4446", 3),
+    allow(
+        "check::temporal_clause::timed::ModelTimeSource",
+        "QSL-4446",
+        2,
+    ),
     allow(
         "check::temporal_clause::view::clause_step_reads",
         "QSL-4446",
+        1,
     ),
-    allow("check::terminal::TerminalKeys", "QSL-4446"),
-    allow("check::timed_model::timed_by", "QSL-4446"),
-    allow("check::assemble::refusal::AssemblyRefusal", "QSL-4417"),
-    allow("check::hyper_clause::package_hyper_clause", "QSL-4417"),
+    allow("check::terminal::TerminalKeys", "QSL-4446", 2),
+    allow("check::timed_model::timed_by", "QSL-4446", 1),
+    allow("check::assemble::refusal::AssemblyRefusal", "QSL-4417", 1),
+    allow("check::hyper_clause::package_hyper_clause", "QSL-4417", 2),
     allow(
         "check::probabilistic::model::package::PackageProbabilistic",
         "QSL-4417",
+        1,
     ),
     allow(
         "check::probabilistic::model::package::PackageProbabilisticRefusal",
         "QSL-4417",
+        1,
     ),
     allow(
         "check::probabilistic::model::package::package_probabilistic_model",
         "QSL-4417",
+        1,
     ),
     allow(
         "check::state_graph_claim::PackageStateGraphForm",
         "QSL-4417",
+        2,
     ),
     allow(
         "check::state_graph_claim::package_state_graph_claim",
         "QSL-4417",
+        1,
     ),
-    allow("check::temporal_clause::ClauseCheck", "QSL-4417"),
-    allow("check::temporal_clause::PackageClauseRefusal", "QSL-4417"),
+    allow("check::temporal_clause::ClauseCheck", "QSL-4417", 2),
+    allow(
+        "check::temporal_clause::PackageClauseRefusal",
+        "QSL-4417",
+        1,
+    ),
     allow(
         "check::temporal_clause::package::model_time_binding",
         "QSL-4417",
+        1,
     ),
     allow(
         "check::temporal_clause::package::package_clause",
         "QSL-4417",
+        1,
     ),
     allow(
         "check::temporal_clause::package::package_model_time_clause",
         "QSL-4417",
+        1,
     ),
     allow(
         "check::temporal_clause::package::package_run_clause",
         "QSL-4417",
+        1,
     ),
 ];
 
@@ -177,6 +224,9 @@ fn judge(workspace: &Workspace, reference: &Reference, out: &mut Vec<Finding>) {
             }
         }
     }
+    // One reference is one site, however many ways it resolves.
+    reached.sort();
+    reached.dedup();
     for path in reached {
         let through = |what: &str| {
             let defined = path.join("::");
@@ -253,15 +303,17 @@ pub fn violations(root: &Path) -> Result<Vec<Finding>> {
             defined: None,
         });
     }
+    // Two references on one line stay two: allowances count them.
     findings.sort_by(|left, right| {
         (&left.file, left.line, &left.item).cmp(&(&right.file, right.line, &right.item))
     });
-    findings.dedup();
     Ok(findings)
 }
 
 /// Drop the findings `allowances` cover on day `today`, and add one for each
-/// entry that has expired or covers nothing.
+/// entry that has expired or whose references are not exactly as many as it
+/// records. The references of an entry that has too many are kept, so that
+/// the new one can be found.
 #[implements("FR-400-AC-80")]
 #[ix_trace_rs::string_edge]
 pub fn apply_allowances(
@@ -277,8 +329,9 @@ pub fn apply_allowances(
         })
     };
     let mut problems = Vec::new();
+    let mut admitted = Vec::new();
     for allowance in allowances {
-        let mut problem = |what: &str| {
+        let mut problem = |what: String| {
             problems.push(Finding {
                 file: "tools/arch-lint/evaluator_imports.rs".to_owned(),
                 line: None,
@@ -291,15 +344,25 @@ pub fn apply_allowances(
         };
         let (year, month, day) = allowance.expires;
         if today > expiry::days_from_civil(year, month, day) {
-            problem("has expired");
+            problem("has expired".to_owned());
         }
-        if !findings.iter().any(|finding| covers(allowance, finding)) {
-            problem("matches nothing; remove it");
+        let found = findings
+            .iter()
+            .filter(|finding| covers(allowance, finding))
+            .count();
+        if found != allowance.sites {
+            problem(format!(
+                "records {} references and {found} reach it",
+                allowance.sites
+            ));
+        }
+        if found <= allowance.sites {
+            admitted.push(allowance);
         }
     }
     findings
         .into_iter()
-        .filter(|finding| !allowances.iter().any(|entry| covers(entry, finding)))
+        .filter(|finding| !admitted.iter().any(|entry| covers(entry, finding)))
         .chain(problems)
         .collect()
 }
@@ -363,8 +426,14 @@ mod tests {
     /// The violations of an `fsl-eval` whose one other module is `planted`,
     /// over a checker that re-exports itself under other paths.
     fn planted(planted: &str) -> Vec<String> {
-        let lib = format!("{CAUSE}mod planted;\n");
-        let root = tree(&[
+        planted_with("", &[], planted)
+    }
+
+    /// [`planted`], with `root_items` at the `fsl-eval` crate root and `extra`
+    /// files in the tree.
+    fn planted_with(root_items: &str, extra: &[(&str, &str)], planted: &str) -> Vec<String> {
+        let lib = format!("{CAUSE}{root_items}mod planted;\n");
+        let mut files = vec![
             (
                 "fsl-semantics/src/lib.rs",
                 "pub mod check;\n\
@@ -396,7 +465,9 @@ mod tests {
             ("fsl-semantics/src/model.rs", "pub struct Plain;\n"),
             ("fsl-eval/src/lib.rs", &lib),
             ("fsl-eval/src/planted.rs", planted),
-        ]);
+        ];
+        files.extend_from_slice(extra);
+        let root = tree(&files);
         violations(root.path())
             .expect("scan the fixture")
             .iter()
@@ -463,6 +534,72 @@ mod tests {
             planted("use fsl_semantics::source as s;\nmod inner { use super::*; fn f(_: s::Graph) {} }\n"),
             vec![reported(2, "s::Graph", "Graph")]
         );
+    }
+
+    #[trace("FR-400-AC-79")]
+    #[test]
+    fn an_extern_crate_rename_at_the_root_does_not_hide_a_checker_item() {
+        for root_items in [
+            "extern crate fsl_semantics as sem;\n",
+            "extern crate fsl_semantics as first;\nextern crate first as sem;\n",
+        ] {
+            assert_eq!(
+                planted_with(
+                    root_items,
+                    &[],
+                    "fn f(_: sem::source::Graph) {}\nuse sem::source::Budget;\n"
+                ),
+                vec![
+                    reported(1, "sem::source::Graph", "Graph"),
+                    reported(2, "sem::source::Budget", "footprint::Budget"),
+                ],
+                "{root_items}"
+            );
+        }
+        assert_eq!(
+            planted_with(
+                "extern crate fsl_semantics as sem;\n",
+                &[],
+                "use ::sem::Renamed;\n"
+            ),
+            vec![reported(1, "sem::Renamed", "Graph")]
+        );
+    }
+
+    #[trace("FR-400-AC-79")]
+    #[test]
+    fn a_cargo_package_rename_does_not_hide_a_checker_item() {
+        for (manifest, shared) in [
+            (
+                "[dependencies]\nsem = { package = \"fsl-semantics\", path = \"..\" }\n",
+                "",
+            ),
+            (
+                "[dependencies]\nsem = { workspace = true }\n",
+                "[workspace.dependencies]\nsem = { package = \"fsl-semantics\", path = \"s\" }\n",
+            ),
+            (
+                "[target.'cfg(unix)'.dependencies]\nsem = { package = \"fsl-semantics\" }\n",
+                "",
+            ),
+        ] {
+            assert_eq!(
+                planted_with(
+                    "",
+                    &[
+                        ("Cargo.toml", shared),
+                        ("fsl-eval/Cargo.toml", manifest),
+                        (
+                            "fsl-semantics/Cargo.toml",
+                            "[package]\nname = \"fsl-semantics\"\n"
+                        ),
+                    ],
+                    "use sem::source::Graph;\n"
+                ),
+                vec![reported(1, "sem::source::Graph", "Graph")],
+                "{manifest}"
+            );
+        }
     }
 
     #[trace("FR-400-AC-79")]
@@ -551,6 +688,7 @@ mod tests {
         let entry = Allowance {
             item: "check::footprint",
             owner: "QSL-1",
+            sites: 2,
             expires: (2027, 1, 31),
         };
         let last_day = expiry::days_from_civil(2027, 1, 31);
@@ -563,15 +701,53 @@ mod tests {
             apply_allowances(findings.clone(), &[entry], last_day),
             vec![reached("check::footprints")]
         );
-        let expired = apply_allowances(vec![reached("check::footprint")], &[entry], last_day + 1);
+        let problems = |found: Vec<Finding>| {
+            found
+                .into_iter()
+                .filter(|found| found.defined.is_none())
+                .map(|found| found.item)
+                .collect::<Vec<_>>()
+        };
+        let two = vec![
+            reached("check::footprint"),
+            reached("check::footprint::Budget"),
+        ];
         assert_eq!(
-            expired.iter().map(|found| &found.item).collect::<Vec<_>>(),
+            problems(apply_allowances(two, &[entry], last_day + 1)),
             ["allowance `check::footprint` (QSL-1) has expired"]
         );
-        let unused = apply_allowances(Vec::new(), &[entry], last_day);
+        // One site more: the entry fails and its references are shown.
+        let three = vec![reached("check::footprint"); 3];
+        let more = apply_allowances(three.clone(), &[entry], last_day);
+        assert_eq!(more[..3], three[..]);
         assert_eq!(
-            unused.iter().map(|found| &found.item).collect::<Vec<_>>(),
-            ["allowance `check::footprint` (QSL-1) matches nothing; remove it"]
+            problems(more),
+            ["allowance `check::footprint` (QSL-1) records 2 references and 3 reach it"]
+        );
+        // One site fewer, and none at all: the entry must shrink or go.
+        for found in [1, 0] {
+            assert_eq!(
+                problems(apply_allowances(
+                    vec![reached("check::footprint"); found],
+                    &[entry],
+                    last_day
+                )),
+                [format!(
+                    "allowance `check::footprint` (QSL-1) records 2 references and {found} reach it"
+                )]
+            );
+        }
+    }
+
+    #[trace("FR-400-AC-80")]
+    #[test]
+    fn two_references_on_one_line_are_two_sites() {
+        assert_eq!(
+            planted("use fsl_semantics::source as s;\nfn f(_: s::Graph, _: s::Graph) {}\n"),
+            vec![
+                reported(2, "s::Graph", "Graph"),
+                reported(2, "s::Graph", "Graph"),
+            ]
         );
     }
 

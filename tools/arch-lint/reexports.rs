@@ -3,10 +3,12 @@
 //! item a path reaches.
 //!
 //! [`Workspace::load`] reads the module tree of every `<root>/fsl-*/src/lib.rs`,
-//! with `mod x;` files, `#[path]` and `include!`d files, and leaves out
+//! under the crate name its manifest gives, with `mod x;` files, `#[path]` and `include!`d files, and leaves out
 //! `#[cfg(test)]` and `test-support` items. [`Workspace::definitions`] follows
 //! `pub use` re-exports (renames, nested groups, globs), `type` aliases and a
-//! module's own `use` bindings until it reaches the defining module.
+//! module's own `use` bindings until it reaches the defining module. A crate
+//! renamed by `extern crate .. as` at the root, or by a `package =`
+//! dependency, is read as the crate it renames.
 //!
 //! Names a macro generates are not seen: such a path resolves as far as the
 //! last re-export that names it.
@@ -20,7 +22,7 @@ use proc_macro2::{TokenStream, TokenTree};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use crate::error::{Error, Result};
+use crate::error::{Code, Error, Result};
 use crate::walk::{item_attributes, test_only, UseLeafKind};
 
 /// A path as its segments, the first one a crate name once it is absolute.
@@ -85,6 +87,9 @@ struct Module {
 pub struct Workspace {
     modules: BTreeMap<Segments, Module>,
     references: Vec<Reference>,
+    /// For each crate, the other names it knows crates by: its manifest's
+    /// `package =` dependencies and its root's `extern crate .. as`.
+    renames: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// One module body still to read.
@@ -127,9 +132,67 @@ fn child_dir(file: &Path) -> PathBuf {
     }
 }
 
+/// The manifest in `directory`, or an empty one when there is none.
+fn manifest(directory: &Path) -> Result<toml::Table> {
+    let path = directory.join("Cargo.toml");
+    if !path.is_file() {
+        return Ok(toml::Table::new());
+    }
+    let source = fs::read_to_string(&path).map_err(|source| Error::io(&path, source))?;
+    source.parse().map_err(|source| {
+        Error::new(
+            Code::InvalidMetadata,
+            format!("{source} ({})", path.display()),
+        )
+    })
+}
+
+fn ident(name: &str) -> String {
+    name.replace('-', "_")
+}
+
+/// The `key = value` string of `table`.
+#[ix_trace_rs::string_edge]
+fn text<'a>(table: Option<&'a toml::Value>, key: &str) -> Option<&'a str> {
+    table?.get(key)?.as_str()
+}
+
+/// The dependency renames of `manifest`, as (name in code, package). A
+/// `workspace = true` entry takes its package from `shared`. Dev-dependencies
+/// are not shipped.
+#[implements("FR-400-AC-79")]
+#[ix_trace_rs::string_edge]
+fn dependency_renames(manifest: &toml::Table, shared: &toml::Table) -> Vec<(String, String)> {
+    let inherited = shared
+        .get("workspace")
+        .and_then(|workspace| workspace.get("dependencies"));
+    let targets = manifest
+        .get("target")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flat_map(|targets| targets.values())
+        .filter_map(|target| target.get("dependencies"));
+    manifest
+        .get("dependencies")
+        .into_iter()
+        .chain(targets)
+        .filter_map(toml::Value::as_table)
+        .flatten()
+        .filter_map(|(key, entry)| {
+            let entry = if entry.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+                inherited.and_then(|inherited| inherited.get(key))
+            } else {
+                Some(entry)
+            };
+            text(entry, "package").map(|package| (ident(key), package.to_owned()))
+        })
+        .collect()
+}
+
 impl Workspace {
-    /// Read every `<root>/fsl-*/src/lib.rs` module tree. The crate in
-    /// directory `fsl-x` is named `fsl_x`.
+    /// Read every `<root>/fsl-*/src/lib.rs` module tree. A crate is named by
+    /// its manifest's `[lib]` or package name, or by its directory when it
+    /// has no manifest.
     #[implements("FR-400-AC-79")]
     pub fn load(root: &Path) -> Result<Self> {
         let mut workspace = Self::default();
@@ -143,13 +206,33 @@ impl Workspace {
             }
         }
         crates.sort();
-        for name in crates {
-            let file = PathBuf::from(&name).join("src/lib.rs");
+        let mut packages = BTreeMap::new();
+        let mut manifests = Vec::new();
+        for directory in crates {
+            let manifest = manifest(&root.join(&directory))?;
+            let package = text(manifest.get("package"), "name")
+                .unwrap_or(&directory)
+                .to_owned();
+            let name = ident(text(manifest.get("lib"), "name").unwrap_or(&package));
+            packages.insert(package, name.clone());
+            manifests.push((directory, name, manifest));
+        }
+        let shared = self::manifest(root)?;
+        for (directory, name, manifest) in manifests {
+            let renames = workspace.renames.entry(name.clone()).or_default();
+            for (alias, package) in dependency_renames(&manifest, &shared) {
+                let target = packages
+                    .get(&package)
+                    .cloned()
+                    .unwrap_or_else(|| ident(&package));
+                renames.insert(alias, target);
+            }
+            let file = PathBuf::from(&directory).join("src/lib.rs");
             let items = parse(root, &file)?;
             workspace.read_crate(
                 root,
                 Pending {
-                    module: vec![name.replace('-', "_")],
+                    module: vec![name],
                     children: child_dir(&file),
                     file,
                     items,
@@ -273,18 +356,7 @@ impl Workspace {
                 }
                 _ => self.define(module, &item.ident, &item.vis),
             },
-            syn::Item::ExternCrate(item) => {
-                let name = item
-                    .rename
-                    .as_ref()
-                    .map_or(&item.ident, |(_, rename)| rename);
-                let binding = Binding {
-                    public: matches!(item.vis, syn::Visibility::Public(_)),
-                    target: vec![item.ident.to_string()],
-                    external: true,
-                };
-                self.bind(module, name.to_string(), binding);
-            }
+            syn::Item::ExternCrate(item) => self.extern_crate(module, item),
             _ => {}
         }
         let mut collector = Collector {
@@ -294,6 +366,48 @@ impl Workspace {
             in_body: 0,
         };
         collector.visit_item(item);
+    }
+
+    /// `extern crate` binds a name in its module; at the crate root, in every
+    /// module of the crate.
+    #[implements("FR-400-AC-79")]
+    fn extern_crate(&mut self, module: &[String], item: &syn::ItemExternCrate) {
+        let Some(krate) = module.first() else {
+            return;
+        };
+        let name = item
+            .rename
+            .as_ref()
+            .map_or(&item.ident, |(_, rename)| rename)
+            .to_string();
+        let written = vec![item.ident.to_string()];
+        let target = if item.ident == "self" {
+            vec![krate.clone()]
+        } else {
+            self.crate_path(krate, &written)
+        };
+        if let ([_], [renamed]) = (module, target.as_slice()) {
+            let renames = self.renames.entry(krate.clone()).or_default();
+            renames.insert(name.clone(), renamed.clone());
+        }
+        let binding = Binding {
+            public: matches!(item.vis, syn::Visibility::Public(_)),
+            target,
+            external: true,
+        };
+        self.bind(module, name, binding);
+    }
+
+    /// `path`, which starts with a crate's name as `krate` knows it, under
+    /// the name that crate has itself.
+    fn crate_path(&self, krate: &str, path: &[String]) -> Segments {
+        let mut path = path.to_vec();
+        if let Some(first) = path.first_mut() {
+            if let Some(renamed) = self.renames.get(krate).and_then(|names| names.get(first)) {
+                first.clone_from(renamed);
+            }
+        }
+        path
     }
 
     /// Rewrite every binding target to start with a crate name.
@@ -339,8 +453,9 @@ impl Workspace {
             return Vec::new();
         };
         let under = |base: &[String], rest: &[String]| base.iter().chain(rest).cloned().collect();
+        let krate = module.first().map_or("", String::as_str);
         match first.as_str() {
-            _ if external => target.to_vec(),
+            _ if external => self.crate_path(krate, target),
             "crate" => under(&module[..1], rest),
             "self" => under(module, rest),
             "super" => {
@@ -359,7 +474,7 @@ impl Workspace {
                 if local {
                     under(module, target)
                 } else {
-                    target.to_vec()
+                    self.crate_path(krate, target)
                 }
             }
         }
@@ -388,7 +503,12 @@ impl Workspace {
                 || here.uses.contains_key(first)
                 || (!here.globs.is_empty() && self.found(&relative))
         });
-        vec![if known { relative } else { written.to_vec() }]
+        let krate = module.first().map_or("", String::as_str);
+        vec![if known {
+            relative
+        } else {
+            self.crate_path(krate, written)
+        }]
     }
 
     /// Whether `path` reaches a definition through the loaded crates.
