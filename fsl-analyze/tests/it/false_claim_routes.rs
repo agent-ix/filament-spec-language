@@ -537,7 +537,7 @@ const CORPUS: &[Entry] = &[
     Entry {
         route: "R-64",
         ticket: "QSL-4491",
-        file: "../fsl-replay/tests/plan_certificate.rs",
+        file: "../fsl-replay/tests/it/plan_certificate.rs",
         test: "r64_the_plan_checker_rejects_a_false_infeasibility_certificate",
         asserts: "PlanCertificateRule::Closure",
         forged: true,
@@ -589,6 +589,7 @@ fn table_routes() -> Vec<u32> {
 /// The Routes table names R-1 to R-64 once each, every corpus entry names a
 /// route of the table, and each entry's test exists in its file as a test
 /// whose file mentions the rule the entry says it asserts.
+#[trace("FR-1051-AC-16")]
 #[test]
 fn the_routes_table_names_sixty_four_routes_and_the_corpus_names_only_them() {
     let routes = table_routes();
