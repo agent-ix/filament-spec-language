@@ -114,24 +114,27 @@ pub(super) fn produce(
         })
     };
     let findings = native.model.visit_diagnostic_recommendations(
-        native.observed,
-        native.observation,
-        (native.identity, native.points),
-        match &native.expressions {
-            super::native::Expressions::Source(_) => None,
-            super::native::Expressions::Package(prepared) => {
-                let (world, declarations) = prepared.context()?;
-                Some((world, declarations, prepared.operation_clauses))
-            }
+        crate::simulation::model::DiagnosticOperationInputs {
+            observed: native.observed,
+            observation: native.observation,
+            identity: native.identity,
+            points: native.points,
+            package_clauses: match &native.expressions {
+                super::native::Expressions::Source(_) => None,
+                super::native::Expressions::Package(prepared) => {
+                    let (world, declarations) = prepared.context()?;
+                    Some((world, declarations, prepared.operation_clauses))
+                }
+            },
+            operation: &operation,
+            select: &select,
+            budget: candidates,
+            construct: &construct_origins,
+            construct_value: &construct_value,
+            receiver_origin: &receiver_origin,
+            clause_stop: &clause_stop,
+            clause_storage: &clause_storage,
         },
-        &operation,
-        &select,
-        candidates,
-        &construct_origins,
-        &construct_value,
-        &receiver_origin,
-        &clause_stop,
-        &clause_storage,
         &visit,
     );
     if let Some(original) = failed.into_inner() {

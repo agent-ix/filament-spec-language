@@ -67,55 +67,51 @@ impl Effect {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "preserves native typed refusals through the private history adapter until public settlement"
-    )
-)]
 pub(super) enum Stop {
     Projection(ProjectionStop),
     Source(SourceStop),
     Expansion(ExpansionStop),
-    Invariant(
-        #[cfg_attr(
-            test,
-            expect(
-                dead_code,
-                reason = "preserves the typed native protocol refusal through diagnostic settlement"
-            )
-        )]
-        ProtocolRefusal,
-    ),
+    Invariant(ProtocolRefusal),
     Evaluation(Box<DiagnosticEvaluation<ReferenceOrigins>>),
     Package(super::package::Stop),
     Frame(fsl_foundation::diagnostic::DiagnosticFrameError),
-    #[cfg_attr(
-        test,
-        expect(
-            dead_code,
-            reason = "preserves the original call refusal through native history settlement"
-        )
-    )]
+
     Call(filament_eval::CallFailure),
-    #[cfg_attr(
-        test,
-        expect(
-            dead_code,
-            reason = "preserves the original model finding through native history settlement"
-        )
-    )]
+
     Finding(Box<crate::simulation::model::ModelFinding>),
-    #[cfg_attr(
-        test,
-        expect(
-            dead_code,
-            reason = "preserves the original footprint refusal through native history settlement"
-        )
-    )]
+
     Footprint(crate::simulation::model::FootprintError),
     Observation(fsl_semantics::model::observation::ObservationPreparationError),
+}
+impl core::fmt::Debug for Stop {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Projection(original) => {
+                formatter.debug_tuple("Projection").field(original).finish()
+            }
+            Self::Source(original) => formatter.debug_tuple("Source").field(original).finish(),
+            Self::Expansion(original) => {
+                formatter.debug_tuple("Expansion").field(original).finish()
+            }
+            Self::Invariant(original) => {
+                formatter.debug_tuple("Invariant").field(original).finish()
+            }
+            Self::Evaluation(original) => {
+                formatter.debug_tuple("Evaluation").field(original).finish()
+            }
+            Self::Package(original) => formatter.debug_tuple("Package").field(original).finish(),
+            Self::Frame(original) => formatter.debug_tuple("Frame").field(original).finish(),
+            Self::Call(original) => formatter.debug_tuple("Call").field(original).finish(),
+            Self::Finding(original) => formatter.debug_tuple("Finding").field(original).finish(),
+            Self::Footprint(original) => {
+                formatter.debug_tuple("Footprint").field(original).finish()
+            }
+            Self::Observation(original) => formatter
+                .debug_tuple("Observation")
+                .field(original)
+                .finish(),
+        }
+    }
 }
 impl Stop {
     pub(super) fn evaluation(original: DiagnosticEvaluation<ReferenceOrigins>) -> Self {

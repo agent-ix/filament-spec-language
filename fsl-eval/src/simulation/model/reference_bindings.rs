@@ -28,6 +28,14 @@ pub struct ReferenceLiteralKey {
     pub(crate) identity: Vec<u8>,
 }
 
+pub(super) struct ReferenceLiteralContext<'a> {
+    pub(super) model: &'a StateModel,
+    pub(super) types: &'a TypeEnvironment,
+    pub(super) populations: &'a [StatePopulation],
+    pub(super) universes: &'a BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
+    pub(super) initial: &'a [ModelSimState],
+}
+
 /// The subject's resolution of one reference literal.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReferenceBinding {
@@ -196,19 +204,12 @@ impl ReferenceBindings {
 
     /// Extend the model's decisions with the admitted literals of one package clause.
     #[implements("FR-487-AC-13", "FR-1000-AC-10")]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
-    )]
+
     pub(super) fn with_literals(
         &self,
         literals: Vec<(EffectiveId, Vec<u8>)>,
         barred: BTreeSet<ReferenceLiteralKey>,
-        model: &StateModel,
-        types: &TypeEnvironment,
-        populations: &[StatePopulation],
-        universes: &BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
-        initial: &[ModelSimState],
+        context: ReferenceLiteralContext<'_>,
     ) -> Result<Self, fsl_semantics::model::observation::AdmissionFailure> {
         let literals = literals
             .into_iter()
@@ -221,11 +222,11 @@ impl ReferenceBindings {
         extended.extend(resolve_literals(
             literals,
             &barred,
-            model,
-            types,
-            populations,
-            universes,
-            initial,
+            context.model,
+            context.types,
+            context.populations,
+            context.universes,
+            context.initial,
         )?);
         Ok(Self::of_map(extended))
     }

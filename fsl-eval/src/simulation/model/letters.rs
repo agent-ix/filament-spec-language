@@ -466,11 +466,13 @@ impl<'a> ModelSystem<'a> {
                     .with_literals(
                         literals,
                         barred,
-                        &self.model,
-                        self.types,
-                        &self.populations,
-                        &self.universes,
-                        &self.initial_base,
+                        super::reference_bindings::ReferenceLiteralContext {
+                            model: &self.model,
+                            types: self.types,
+                            populations: &self.populations,
+                            universes: &self.universes,
+                            initial: &self.initial_base,
+                        },
                     )
                     .map_err(LettersRefusal::ReferenceBindingsAdmission)?
             }

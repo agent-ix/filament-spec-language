@@ -21,14 +21,6 @@ pub(super) struct Admission<'a> {
     denied: Option<ProjectionStop>,
 }
 
-#[derive(Debug)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "carries the first original typed refusal across private projection layers without replacing its diagnostic payload"
-    )
-)]
 pub(super) enum ProjectionStop {
     Owned(BudgetStop),
     /// Original native Vec reservation failure. The actual argument is an
@@ -50,6 +42,57 @@ pub(super) enum ProjectionStop {
     UniverseIdentity(fsl_semantics::model::normalize::UniverseIdentityError),
     EmptyObjectIdentity(filament_exact::EmptyObjectIdentity),
     Fault(filament_semantic_value::catalog::InternalFault),
+}
+
+impl core::fmt::Debug for ProjectionStop {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Owned(original) => formatter.debug_tuple("Owned").field(original).finish(),
+            Self::VecReservation {
+                additional,
+                original,
+            } => formatter
+                .debug_struct("VecReservation")
+                .field("additional", additional)
+                .field("original", original)
+                .finish(),
+            Self::Native(original) => formatter.debug_tuple("Native").field(original).finish(),
+            Self::Origins(original) => formatter.debug_tuple("Origins").field(original).finish(),
+            Self::ObservationPreparation(original) => formatter
+                .debug_tuple("ObservationPreparation")
+                .field(original)
+                .finish(),
+            Self::Environment(original) => formatter
+                .debug_tuple("Environment")
+                .field(original)
+                .finish(),
+            Self::ClockIdentity(original) => formatter
+                .debug_tuple("ClockIdentity")
+                .field(original)
+                .finish(),
+            Self::IdentityCopy(original) => formatter
+                .debug_tuple("IdentityCopy")
+                .field(original)
+                .finish(),
+            Self::NonCanonicalInteger(original) => formatter
+                .debug_tuple("NonCanonicalInteger")
+                .field(original)
+                .finish(),
+            Self::IntegerDecimal(original) => formatter
+                .debug_tuple("IntegerDecimal")
+                .field(original)
+                .finish(),
+            Self::UniverseIdentity(original) => formatter
+                .debug_tuple("UniverseIdentity")
+                .field(original)
+                .finish(),
+            Self::EmptyObjectIdentity(original) => formatter
+                .debug_tuple("EmptyObjectIdentity")
+                .field(original)
+                .finish(),
+            Self::Fault(original) => formatter.debug_tuple("Fault").field(original).finish(),
+        }
+    }
 }
 
 impl<'a> Admission<'a> {

@@ -45,26 +45,23 @@ pub(super) struct Expressions<'a> {
     pub(super) owner: &'a DiagnosticBudget,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "retains the original typed package refusal until the history caller settles it"
-    )
-)]
 pub(super) enum Stop {
     Projection(ProjectionStop),
     Frame(DiagnosticFrameError),
-    Invariant(
-        #[cfg_attr(
-            test,
-            expect(
-                dead_code,
-                reason = "preserves the typed package protocol refusal through diagnostic settlement"
-            )
-        )]
-        ProtocolRefusal,
-    ),
+    Invariant(ProtocolRefusal),
+}
+impl core::fmt::Debug for Stop {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Projection(original) => {
+                formatter.debug_tuple("Projection").field(original).finish()
+            }
+            Self::Frame(original) => formatter.debug_tuple("Frame").field(original).finish(),
+            Self::Invariant(original) => {
+                formatter.debug_tuple("Invariant").field(original).finish()
+            }
+        }
+    }
 }
 impl From<ProjectionStop> for Stop {
     fn from(value: ProjectionStop) -> Self {

@@ -90,6 +90,8 @@ use evaluate::{Machine, ReferenceOrigins};
 use filament_checked::model::hyper::StepRead;
 use filament_eval::{Registry, SessionLimits};
 use filament_exact::{FieldValue, Meter, NodeKey, Outcome, Value, ValueType};
+
+type MeterFactory<'a> = dyn FnMut(&mut dyn FnMut(&mut Meter)) + 'a;
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
@@ -4927,15 +4929,12 @@ impl CheckedPackageEvaluation for CheckedPackage {
 ///
 /// Refuses as [`CheckedPackageEvaluation::evaluate_clause`] does for an
 /// unknown clause or mismatched observations; a fault of an evaluation.
-#[expect(
-    clippy::type_complexity,
-    reason = "keeps the caller-owned nested meter loan explicit without requiring a static callback"
-)]
+///
 pub(crate) fn source_post_targets(
     package: &CheckedPackage,
     clause: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
-    meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
+    meter: &mut MeterFactory<'_>,
 ) -> Result<post_targets::PostTargets, CallFailure> {
     let setup = ClauseSetup::of(package, clause, observations)?;
     let graph = package.graph();

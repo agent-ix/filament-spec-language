@@ -883,12 +883,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
     }
     fn construct_type_arc(
         &mut self,
-        build: &mut dyn FnMut(
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ) -> Result<
-            Arc<ValueType>,
-            crate::simulation::model::ModelKeyExpansionError,
-        >,
+        build: crate::simulation::model::TypeArcBuilder<'_>,
     ) -> Result<Arc<ValueType>, crate::simulation::model::ModelKeyExpansionError> {
         if self.stopped.is_some() {
             return Err(ModelKeyError::Denied.into());
@@ -972,12 +967,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
     fn construct_state_origin_writes(
         &mut self,
         original: Option<&Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>>,
-        build: &mut dyn FnMut(
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ) -> Result<
-            Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-            crate::simulation::model::ModelKeyExpansionError,
-        >,
+        build: crate::simulation::model::StateOriginWritesBuilder<'_>,
     ) -> Result<
         Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
         crate::simulation::model::ModelKeyExpansionError,

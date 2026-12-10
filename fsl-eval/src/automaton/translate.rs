@@ -640,13 +640,15 @@ pub fn translate(
     meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
-        clause.formula(),
-        clause.profile(),
-        clause.activation(),
-        Selection::Clause,
-        Counting::Every,
-        max_states,
-        None,
+        TranslationRequest {
+            formula: clause.formula(),
+            profile: clause.profile(),
+            activation: clause.activation(),
+            selection: Selection::Clause,
+            counting: Counting::Every,
+            max_states,
+            symmetry: None,
+        },
         meter,
     )
 }
@@ -667,13 +669,15 @@ pub fn translate_counted(
     meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
-        clause.formula(),
-        clause.profile(),
-        clause.activation(),
-        Selection::Clause,
-        Counting::ByKind,
-        max_states,
-        None,
+        TranslationRequest {
+            formula: clause.formula(),
+            profile: clause.profile(),
+            activation: clause.activation(),
+            selection: Selection::Clause,
+            counting: Counting::ByKind,
+            max_states,
+            symmetry: None,
+        },
         meter,
     )
 }
@@ -694,17 +698,19 @@ pub fn translate_per_activation(
     meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
-        clause.formula(),
-        clause.profile(),
-        Activation::Origin,
-        Selection::Clause,
-        if by_kind {
-            Counting::ByKind
-        } else {
-            Counting::Every
+        TranslationRequest {
+            formula: clause.formula(),
+            profile: clause.profile(),
+            activation: Activation::Origin,
+            selection: Selection::Clause,
+            counting: if by_kind {
+                Counting::ByKind
+            } else {
+                Counting::Every
+            },
+            max_states,
+            symmetry: None,
         },
-        max_states,
-        None,
         meter,
     )
 }
@@ -727,13 +733,15 @@ pub fn translate_negation(
     meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
-        body,
-        profile,
-        Activation::Origin,
-        Selection::Negation,
-        Counting::Every,
-        max_states,
-        symmetry,
+        TranslationRequest {
+            formula: body,
+            profile,
+            activation: Activation::Origin,
+            selection: Selection::Negation,
+            counting: Counting::Every,
+            max_states,
+            symmetry,
+        },
         meter,
     )
 }
@@ -756,13 +764,15 @@ pub fn translate_itself(
     meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
-        body,
-        profile,
-        Activation::Origin,
-        Selection::Itself,
-        Counting::Every,
-        max_states,
-        None,
+        TranslationRequest {
+            formula: body,
+            profile,
+            activation: Activation::Origin,
+            selection: Selection::Itself,
+            counting: Counting::Every,
+            max_states,
+            symmetry: None,
+        },
         meter,
     )
 }
@@ -784,13 +794,15 @@ pub fn translate_body(
     meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
-        body,
-        profile,
-        Activation::Origin,
-        Selection::Clause,
-        Counting::Every,
-        max_states,
-        None,
+        TranslationRequest {
+            formula: body,
+            profile,
+            activation: Activation::Origin,
+            selection: Selection::Clause,
+            counting: Counting::Every,
+            max_states,
+            symmetry: None,
+        },
         meter,
     )
 }
@@ -839,13 +851,15 @@ fn translate_position(
 ) -> Result<PropertyAutomaton, AutomatonError> {
     let profile = position_profile(clause);
     translate_formula(
-        clause.formula(),
-        profile,
-        clause.activation(),
-        selection,
-        Counting::Every,
-        max_states,
-        None,
+        TranslationRequest {
+            formula: clause.formula(),
+            profile,
+            activation: clause.activation(),
+            selection,
+            counting: Counting::Every,
+            max_states,
+            symmetry: None,
+        },
         meter,
     )
 }
@@ -883,20 +897,29 @@ enum Selection {
     Itself,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
-)]
-fn translate_formula(
-    formula: &CheckedFormula,
+struct TranslationRequest<'formula, 'symmetry, 'data> {
+    formula: &'formula CheckedFormula,
     profile: TemporalProfile,
     activation: Activation,
     selection: Selection,
     counting: Counting,
     max_states: u64,
-    symmetry: Option<&AtomSymmetry<'_>>,
+    symmetry: Option<&'symmetry AtomSymmetry<'data>>,
+}
+
+fn translate_formula(
+    request: TranslationRequest<'_, '_, '_>,
     mut meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
+    let TranslationRequest {
+        formula,
+        profile,
+        activation,
+        selection,
+        counting,
+        max_states,
+        symmetry,
+    } = request;
     // The timed profile's intervals count time, which a step automaton
     // does not read (FR-234; its claim automata are FR-242's).
     if matches!(

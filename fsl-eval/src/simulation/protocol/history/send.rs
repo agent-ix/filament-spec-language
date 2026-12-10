@@ -18,6 +18,21 @@ use crate::simulation::model::CandidateCount;
 use crate::simulation::protocol::identity::MessageOccurrence;
 use crate::simulation::protocol::ProtocolRefusal;
 
+struct CountRequest<'borrow, 'owner> {
+    configuration: &'borrow Configuration,
+    thread: ThreadIndex,
+    node: ProtocolNodeId,
+    sender: ProducerIndex,
+    message: &'borrow Arc<MessageOccurrence>,
+    key: &'borrow Arc<QueueKey>,
+    copies: u64,
+    first_delivery: u64,
+    interval: bool,
+    effect: Effect,
+    producers: &'borrow Producers<'owner>,
+    candidates: &'borrow mut CandidateCount,
+}
+
 pub(super) fn send(
     native: &Native<'_, '_, '_>,
     configuration: &Configuration,
@@ -71,18 +86,20 @@ pub(super) fn send(
             .unwrap_or(0);
         if let Some(production) = count(
             native,
-            configuration,
-            thread,
-            node,
-            pending.sender,
-            &pending.message,
-            &pending.key,
-            pending.remaining,
-            pending.next_delivery.max(reserved),
-            true,
-            effect,
-            producers,
-            candidates,
+            CountRequest {
+                configuration,
+                thread,
+                node,
+                sender: pending.sender,
+                message: &pending.message,
+                key: &pending.key,
+                copies: pending.remaining,
+                first_delivery: pending.next_delivery.max(reserved),
+                interval: true,
+                effect,
+                producers,
+                candidates,
+            },
         )? {
             push(&mut output, production, native)?;
         }
@@ -127,18 +144,20 @@ pub(super) fn send(
                         loop {
                             if let Some(production) = count(
                                 native,
-                                configuration,
-                                thread,
-                                node,
-                                sender,
-                                &occurrence,
-                                &key,
-                                copies,
-                                0,
-                                true,
-                                effect.copy(native.owner)?,
-                                producers,
-                                candidates,
+                                CountRequest {
+                                    configuration,
+                                    thread,
+                                    node,
+                                    sender,
+                                    message: &occurrence,
+                                    key: &key,
+                                    copies,
+                                    first_delivery: 0,
+                                    interval: true,
+                                    effect: effect.copy(native.owner)?,
+                                    producers,
+                                    candidates,
+                                },
                             )? {
                                 push(&mut output, production, native)?;
                             }
@@ -156,18 +175,20 @@ pub(super) fn send(
                     | ChannelDelivery::ExactlyOncePremise => {
                         if let Some(production) = count(
                             native,
-                            configuration,
-                            thread,
-                            node,
-                            sender,
-                            &occurrence,
-                            &key,
-                            1,
-                            0,
-                            false,
-                            effect,
-                            producers,
-                            candidates,
+                            CountRequest {
+                                configuration,
+                                thread,
+                                node,
+                                sender,
+                                message: &occurrence,
+                                key: &key,
+                                copies: 1,
+                                first_delivery: 0,
+                                interval: false,
+                                effect,
+                                producers,
+                                candidates,
+                            },
                         )? {
                             push(&mut output, production, native)?;
                         }
@@ -194,25 +215,25 @@ pub(super) fn send(
 /// This is the same count loop as the original native interval send: partial
 /// progress keeps its payload/message and following delivery index until all
 /// requested copies have completed. It consumes no different model observation.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
-)]
+///
 fn count(
     native: &Native<'_, '_, '_>,
-    configuration: &Configuration,
-    thread: ThreadIndex,
-    node: ProtocolNodeId,
-    sender: ProducerIndex,
-    message: &Arc<MessageOccurrence>,
-    key: &Arc<QueueKey>,
-    copies: u64,
-    first_delivery: u64,
-    interval: bool,
-    effect: Effect,
-    producers: &Producers<'_>,
-    candidates: &mut CandidateCount,
+    request: CountRequest<'_, '_>,
 ) -> Result<Option<Production>, Stop> {
+    let CountRequest {
+        configuration,
+        thread,
+        node,
+        sender,
+        message,
+        key,
+        copies,
+        first_delivery,
+        interval,
+        effect,
+        producers,
+        candidates,
+    } = request;
     let current = configuration
         .threads
         .get(thread.0)

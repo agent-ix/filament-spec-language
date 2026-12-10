@@ -32,7 +32,7 @@ use filament_exact::{length_amount, Charge, ChargePoint, Incomplete, Meter};
 use filament_semantic_value::identity_limits::IdentityLimits;
 
 use crate::simulation::explore::{TransitionSystem, CANCELLED_STOP};
-use crate::simulation::key::{canonical_bytes, EncodingRefusal, StateKey};
+use crate::simulation::key::{canonical_bytes, EncodingRefusal, StateKey, StateKeyMap};
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sorted_initial, Expanded, OrderedSuccessor};
 use crate::simulation::trace::Trace;
@@ -174,18 +174,17 @@ fn is_choice<T, S>(
 where
     T: filament_canonical::Encode,
 {
-    #[expect(
-        clippy::mutable_key_type,
-        reason = "StateKey equality and hashing use stable semantic identity; its OnceLock only memoizes canonical encoding and does not change a key while it is resident"
-    )]
-    let mut seen: HashSet<(Vec<u8>, &StateKey)> = HashSet::new();
+    let mut first: Option<(StateKey, Vec<u8>)> = None;
     for successor in successors {
-        seen.insert((
-            canonical_bytes(&successor.transition, identity)?,
-            &successor.key,
-        ));
-        if seen.len() > 1 {
-            return Ok(true);
+        let transition = canonical_bytes(&successor.transition, identity)?;
+        match &first {
+            Some((key, original_transition))
+                if key != &successor.key || original_transition != &transition =>
+            {
+                return Ok(true);
+            }
+            Some(_) => {}
+            None => first = Some((successor.key.clone(), transition)),
         }
     }
     Ok(false)
@@ -441,13 +440,14 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
 }
 
 /// The position of `key` among `keys`, interning it on first sight.
-#[expect(
-    clippy::mutable_key_type,
-    reason = "StateKey equality and hashing use stable semantic identity; its OnceLock only memoizes canonical encoding and does not change a key while it is resident"
-)]
-fn index(key: &StateKey, keys: &mut HashMap<StateKey, usize>) -> usize {
-    let next = keys.len();
-    *keys.entry(key.clone()).or_insert(next)
+///
+fn index(key: &StateKey, keys: &mut StateKeyMap<usize>) -> usize {
+    if let Some(index) = keys.get(key) {
+        return *index;
+    }
+    let index = keys.len();
+    keys.insert(key.clone(), index);
+    index
 }
 
 /// The coverage of `traces`, each drawn from `system`: the run re-walks each
@@ -465,11 +465,8 @@ pub fn sampled_coverage<S: TransitionSystem, F>(
     identity: IdentityLimits,
 ) -> Result<Coverage, NotSimulated> {
     let initial = sorted_initial(system, identity)?;
-    #[expect(
-        clippy::mutable_key_type,
-        reason = "StateKey equality and hashing use stable semantic identity; its OnceLock only memoizes canonical encoding and does not change a key while it is resident"
-    )]
-    let mut keys: HashMap<StateKey, usize> = HashMap::new();
+
+    let mut keys: StateKeyMap<usize> = StateKeyMap::default();
     let mut transitions: HashMap<Vec<u8>, usize> = HashMap::new();
     let mut edges: HashSet<(usize, usize, usize)> = HashSet::new();
     let mut choices: HashSet<usize> = HashSet::new();

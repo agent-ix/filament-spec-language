@@ -112,13 +112,6 @@ pub(super) enum Trace {
     },
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "preserves native typed refusals through the private driver until settlement maps the original cause"
-    )
-)]
 pub(super) enum Stop {
     Projection(ProjectionStop),
     Control(ControlStop),
@@ -126,6 +119,22 @@ pub(super) enum Stop {
     Invariant(ProtocolRefusal),
     Witness(witness::WitnessStop),
     Queue(super::queue::QueueStop),
+}
+impl core::fmt::Debug for Stop {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Projection(original) => {
+                formatter.debug_tuple("Projection").field(original).finish()
+            }
+            Self::Control(original) => formatter.debug_tuple("Control").field(original).finish(),
+            Self::Native(original) => formatter.debug_tuple("Native").field(original).finish(),
+            Self::Invariant(original) => {
+                formatter.debug_tuple("Invariant").field(original).finish()
+            }
+            Self::Witness(_) => formatter.write_str("Witness"),
+            Self::Queue(_) => formatter.write_str("Queue"),
+        }
+    }
 }
 impl Stop {
     pub(super) fn native(original: super::native::Stop) -> Self {

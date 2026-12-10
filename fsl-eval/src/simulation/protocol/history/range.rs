@@ -64,13 +64,15 @@ pub(super) fn visit<'owner>(
         }
     };
     let result = native.model.visit_diagnostic_values(
-        native.observed,
-        native.observation,
-        native.identity,
-        value_type,
-        candidates,
-        &construct,
-        &construct_value,
+        crate::simulation::model::DiagnosticValueInputs {
+            observed: native.observed,
+            observation: native.observation,
+            identity: native.identity,
+            value_type,
+            candidates,
+            construct_origins: &construct,
+            construct_value: &construct_value,
+        },
         &on_value,
     );
     if let Some(original) = failed.into_inner() {

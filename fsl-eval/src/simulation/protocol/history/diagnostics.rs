@@ -282,33 +282,29 @@ fn field_setup_slot<T>(
 
 /// Setup retains the actual native stop or the original higher-owned point
 /// projection refusal. These are separate owners, not a replacement wire cause.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "retains typed setup failures alongside any admitted prefix until public settlement"
-    )
-)]
+///
 pub(super) enum SetupStop {
     Driver(Box<super::driver::Stop>),
     Native(Box<super::native::Stop>),
     Point(fsl_foundation::budget::DiagnosticProjectionError),
-    #[cfg_attr(
-        test,
-        expect(
-            dead_code,
-            reason = "retains the original preparation refusal alongside any admitted diagnostic prefix"
-        )
-    )]
+
     Preparation(fsl_package::BareProtocolPreparationError),
-    #[cfg_attr(
-        test,
-        expect(
-            dead_code,
-            reason = "retains the original universe refusal alongside any admitted diagnostic prefix"
-        )
-    )]
+
     Universe(crate::simulation::model::UniverseError),
+}
+impl core::fmt::Debug for SetupStop {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Driver(original) => formatter.debug_tuple("Driver").field(original).finish(),
+            Self::Native(original) => formatter.debug_tuple("Native").field(original).finish(),
+            Self::Point(original) => formatter.debug_tuple("Point").field(original).finish(),
+            Self::Preparation(original) => formatter
+                .debug_tuple("Preparation")
+                .field(original)
+                .finish(),
+            Self::Universe(original) => formatter.debug_tuple("Universe").field(original).finish(),
+        }
+    }
 }
 impl SetupStop {
     pub(super) fn driver(stop: super::driver::Stop) -> Self {

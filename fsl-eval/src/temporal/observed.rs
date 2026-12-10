@@ -1975,19 +1975,76 @@ pub enum PackagePositions<'a> {
     Samples(&'a [Value]),
 }
 
-/// The `holds` atoms and `on each` guard of a clause a checked package
-/// carries, read at the positions of an observed trace through the package's
-/// own evaluator.
 #[derive(Clone, Copy)]
-struct PackageClause<'a> {
-    clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
-    key: &'a filament_exact::NodeKey,
+pub struct PackageUseContext<'a> {
+    /// The authenticated claim occurrence being consumed.
+    pub claim: &'a filament_semantic_value::provenance::OccurrenceKey,
+    /// The original caller-owned native join ledger.
+    pub budget: &'a std::sync::Mutex<fsl_package::NativeJoinBudget>,
 }
 
-#[derive(Clone, Copy)]
-struct PackageUseContext<'a> {
-    claim: &'a filament_semantic_value::provenance::OccurrenceKey,
-    budget: &'a std::sync::Mutex<fsl_package::NativeJoinBudget>,
+/// Inputs for evaluating a package clause over a timestamped finite window.
+pub struct PackageFiniteWindowInput<'a> {
+    /// The evaluator for the admitted package.
+    pub evaluator: &'a dyn crate::simulation::model::ModelEvaluator,
+    /// The checked temporal clause.
+    pub clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
+    /// The clause's admitted package key.
+    pub key: &'a filament_exact::NodeKey,
+    /// The positions and values supplied by the caller.
+    pub positions: PackagePositions<'a>,
+    /// The timestamped trace.
+    pub trace: &'a TimestampedTrace,
+    /// The clause's admitted window valuation settings.
+    pub valuations: WindowValuations<'a>,
+    /// The original caller meter.
+    pub meter: &'a mut Meter,
+}
+
+/// Aggregate facts supplied for one observed package evaluation.
+pub struct PackageAggregateFacts<'a> {
+    /// The checked aggregate facts, indexed by package node slot.
+    pub facts: &'a BTreeMap<usize, filament_checked::model::temporal::CheckedAggregate>,
+}
+
+/// Aggregate facts and window bound for package position evaluation.
+pub struct PackagePositionAggregates<'a> {
+    /// The checked aggregate facts, indexed by package node slot.
+    pub facts: &'a BTreeMap<usize, filament_checked::model::temporal::CheckedAggregate>,
+    /// The caller's maximum number of window values.
+    pub max_window_values: u64,
+}
+
+/// Inputs for evaluating a package clause over positions of an observed trace.
+pub struct PackagePositionsInput<'a> {
+    /// The evaluator for the admitted package.
+    pub evaluator: &'a dyn crate::simulation::model::ModelEvaluator,
+    /// The checked temporal clause.
+    pub clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
+    /// The clause's admitted package key.
+    pub key: &'a filament_exact::NodeKey,
+    /// The represented positions and their supplied values.
+    pub positions: PackagePositions<'a>,
+    /// The observed trace's temporal positions.
+    pub trace: TemporalTrace,
+    /// The caller's original meter.
+    pub meter: &'a mut Meter,
+}
+
+/// Inputs for evaluating an observed package clause over supplied values.
+pub struct PackageValuationInput<'a> {
+    /// The evaluator for the admitted package.
+    pub evaluator: &'a dyn crate::simulation::model::ModelEvaluator,
+    /// The checked temporal clause.
+    pub clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
+    /// The clause's admitted package key.
+    pub key: &'a filament_exact::NodeKey,
+    /// The values supplied at each sample.
+    pub samples: &'a [Value],
+    /// The observed trace's temporal positions.
+    pub trace: TemporalTrace,
+    /// The caller's original meter.
+    pub meter: &'a mut Meter,
 }
 
 fn package_reading(
@@ -2618,102 +2675,52 @@ impl PackageLetters<'_> {
 /// FR-501/FR-504 over admitted package expressions. The existing window
 /// engine owns truth, support and charges; this supplies the same letters
 /// through the package evaluator, without reconstructing checked source.
-pub fn evaluate_package_finite_window(
-    evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-    key: &filament_exact::NodeKey,
-    positions: PackagePositions<'_>,
-    trace: &TimestampedTrace,
-    valuations: WindowValuations<'_>,
-    meter: &mut Meter,
-) -> ObservedWindowRun {
-    evaluate_package_finite_window_with_context(
-        evaluator,
-        PackageClause { clause, key },
-        positions,
-        trace,
-        valuations,
-        meter,
-        None,
-        None,
-    )
+pub fn evaluate_package_finite_window(input: PackageFiniteWindowInput<'_>) -> ObservedWindowRun {
+    evaluate_package_finite_window_with_context(input, None, None)
 }
 
 /// Evaluate the actual consuming claim using the invocation's original ledger.
-#[allow(clippy::too_many_arguments)]
+///
 #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub fn evaluate_package_finite_window_for_use(
-    evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-    key: &filament_exact::NodeKey,
-    positions: PackagePositions<'_>,
-    trace: &TimestampedTrace,
-    valuations: WindowValuations<'_>,
-    meter: &mut Meter,
-    claim: &filament_semantic_value::provenance::OccurrenceKey,
-    native_budget: &std::sync::Mutex<fsl_package::NativeJoinBudget>,
+    input: PackageFiniteWindowInput<'_>,
+    context: PackageUseContext<'_>,
 ) -> ObservedWindowRun {
-    evaluate_package_finite_window_with_context(
-        evaluator,
-        PackageClause { clause, key },
-        positions,
-        trace,
-        valuations,
-        meter,
-        Some(PackageUseContext {
-            claim,
-            budget: native_budget,
-        }),
-        None,
-    )
+    evaluate_package_finite_window_with_context(input, Some(context), None)
 }
 
 /// Evaluate a package window with its admitted aggregate facts and the original
 /// consuming owner. Window visits and value limits use the caller's valuations.
-#[allow(clippy::too_many_arguments)]
+///
 #[implements("FR-531-AC-78")]
 pub fn evaluate_package_window_with_aggregates(
-    evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-    key: &filament_exact::NodeKey,
-    positions: PackagePositions<'_>,
-    trace: &TimestampedTrace,
-    valuations: WindowValuations<'_>,
-    meter: &mut Meter,
-    aggregates: &BTreeMap<usize, filament_checked::model::temporal::CheckedAggregate>,
-    consuming: Option<(
-        &filament_semantic_value::provenance::OccurrenceKey,
-        &std::sync::Mutex<fsl_package::NativeJoinBudget>,
-    )>,
+    input: PackageFiniteWindowInput<'_>,
+    aggregates: &PackageAggregateFacts<'_>,
+    consuming: Option<PackageUseContext<'_>>,
 ) -> ObservedWindowRun {
-    evaluate_package_finite_window_with_context(
+    evaluate_package_finite_window_with_context(input, consuming, Some(aggregates))
+}
+
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69", "FR-531-AC-78")]
+
+fn evaluate_package_finite_window_with_context(
+    input: PackageFiniteWindowInput<'_>,
+    context: Option<PackageUseContext<'_>>,
+    aggregates: Option<&PackageAggregateFacts<'_>>,
+) -> ObservedWindowRun {
+    let PackageFiniteWindowInput {
         evaluator,
-        PackageClause { clause, key },
+        clause,
+        key,
         positions,
         trace,
         valuations,
         meter,
-        consuming.map(|(claim, budget)| PackageUseContext { claim, budget }),
-        Some(aggregates),
-    )
-}
-
-#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69", "FR-531-AC-78")]
-#[allow(clippy::too_many_arguments)]
-fn evaluate_package_finite_window_with_context(
-    evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    subject: PackageClause<'_>,
-    positions: PackagePositions<'_>,
-    trace: &TimestampedTrace,
-    valuations: WindowValuations<'_>,
-    meter: &mut Meter,
-    context: Option<PackageUseContext<'_>>,
-    aggregates: Option<&BTreeMap<usize, filament_checked::model::temporal::CheckedAggregate>>,
-) -> ObservedWindowRun {
-    let PackageClause { clause, key } = subject;
+    } = input;
+    let aggregates = aggregates.map(|facts| (facts.facts, valuations.max_window_values));
     let mut letters = PackageWindowLetters {
         inner: PackageLetters {
-            aggregates: aggregates.map(|facts| (facts, valuations.max_window_values)),
+            aggregates,
             context,
             evaluator,
             clause,
@@ -2892,18 +2899,20 @@ pub fn package_observed_valuation(
 }
 
 /// Evaluate the actual consuming claim using the invocation's original ledger.
-#[allow(clippy::too_many_arguments)]
+///
 #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub fn package_observed_valuation_for_use(
-    evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-    key: &filament_exact::NodeKey,
-    samples: &[Value],
-    trace: TemporalTrace,
-    meter: &mut Meter,
-    claim: &filament_semantic_value::provenance::OccurrenceKey,
-    native_budget: &std::sync::Mutex<fsl_package::NativeJoinBudget>,
+    input: PackageValuationInput<'_>,
+    context: PackageUseContext<'_>,
 ) -> Result<ObservedValuation, ValuationStop> {
+    let PackageValuationInput {
+        evaluator,
+        clause,
+        key,
+        samples,
+        trace,
+        meter,
+    } = input;
     package_observed_valuation_with_context(
         evaluator,
         clause,
@@ -2911,10 +2920,7 @@ pub fn package_observed_valuation_for_use(
         samples,
         trace,
         meter,
-        Some(PackageUseContext {
-            claim,
-            budget: native_budget,
-        }),
+        Some(context),
     )
 }
 
@@ -2954,31 +2960,18 @@ fn package_observed_valuation_with_context(
 
 /// Evaluate a finite record trace with its admitted aggregate facts. A supplied
 /// consuming owner is used unchanged; no native allowance is manufactured.
-#[allow(clippy::too_many_arguments)]
+///
 #[implements("FR-531-AC-76")]
 pub fn evaluate_package_positions_with_aggregates(
-    evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-    key: &filament_exact::NodeKey,
-    samples: &[Value],
-    trace: TemporalTrace,
-    meter: &mut Meter,
-    aggregates: &BTreeMap<usize, filament_checked::model::temporal::CheckedAggregate>,
-    max_window_values: u64,
-    consuming: Option<(
-        &filament_semantic_value::provenance::OccurrenceKey,
-        &std::sync::Mutex<fsl_package::NativeJoinBudget>,
-    )>,
+    input: PackagePositionsInput<'_>,
+    aggregates: &PackagePositionAggregates<'_>,
+    consuming: Option<PackageUseContext<'_>>,
 ) -> ObservedRun {
     package_positions_run(
-        evaluator,
-        PackageClause { clause, key },
-        PackagePositions::Samples(samples),
-        trace,
+        input,
         false,
-        meter,
-        consuming.map(|(claim, budget)| PackageUseContext { claim, budget }),
-        Some((aggregates, max_window_values)),
+        consuming,
+        Some((aggregates.facts, aggregates.max_window_values)),
     )
 }
 
@@ -2991,33 +2984,40 @@ pub fn evaluate_package_positions(
     trace: TemporalTrace,
     meter: &mut Meter,
 ) -> ObservedRun {
-    evaluate_package_positions_with_context(evaluator, clause, key, samples, trace, meter, None)
-}
-
-/// Evaluate the actual consuming claim using the invocation's original ledger.
-#[allow(clippy::too_many_arguments)]
-#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
-pub fn evaluate_package_positions_for_use(
-    evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-    key: &filament_exact::NodeKey,
-    samples: &[Value],
-    trace: TemporalTrace,
-    meter: &mut Meter,
-    claim: &filament_semantic_value::provenance::OccurrenceKey,
-    native_budget: &std::sync::Mutex<fsl_package::NativeJoinBudget>,
-) -> ObservedRun {
     evaluate_package_positions_with_context(
         evaluator,
         clause,
         key,
-        samples,
+        PackagePositions::Samples(samples),
         trace,
         meter,
-        Some(PackageUseContext {
-            claim,
-            budget: native_budget,
-        }),
+        None,
+    )
+}
+
+/// Evaluate the actual consuming claim using the invocation's original ledger.
+///
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+pub fn evaluate_package_positions_for_use(
+    input: PackagePositionsInput<'_>,
+    context: PackageUseContext<'_>,
+) -> ObservedRun {
+    let PackagePositionsInput {
+        evaluator,
+        clause,
+        key,
+        positions,
+        trace,
+        meter,
+    } = input;
+    evaluate_package_positions_with_context(
+        evaluator,
+        clause,
+        key,
+        positions,
+        trace,
+        meter,
+        Some(context),
     )
 }
 
@@ -3025,18 +3025,21 @@ fn evaluate_package_positions_with_context(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     key: &filament_exact::NodeKey,
-    samples: &[Value],
+    positions: PackagePositions<'_>,
     trace: TemporalTrace,
     meter: &mut Meter,
     context: Option<PackageUseContext<'_>>,
 ) -> ObservedRun {
     package_positions_run(
-        evaluator,
-        PackageClause { clause, key },
-        PackagePositions::Samples(samples),
-        trace,
+        PackagePositionsInput {
+            evaluator,
+            clause,
+            key,
+            positions,
+            trace,
+            meter,
+        },
         false,
-        meter,
         context,
         None,
     )
@@ -3058,18 +3061,20 @@ pub fn evaluate_package_positions_decisive(
 }
 
 /// Evaluate the actual consuming claim using the invocation's original ledger.
-#[allow(clippy::too_many_arguments)]
+///
 #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub fn evaluate_package_positions_decisive_for_use(
-    evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-    key: &filament_exact::NodeKey,
-    positions: PackagePositions<'_>,
-    trace: TemporalTrace,
-    meter: &mut Meter,
-    claim: &filament_semantic_value::provenance::OccurrenceKey,
-    native_budget: &std::sync::Mutex<fsl_package::NativeJoinBudget>,
+    input: PackagePositionsInput<'_>,
+    context: PackageUseContext<'_>,
 ) -> ObservedRun {
+    let PackagePositionsInput {
+        evaluator,
+        clause,
+        key,
+        positions,
+        trace,
+        meter,
+    } = input;
     evaluate_package_positions_decisive_with_context(
         evaluator,
         clause,
@@ -3077,10 +3082,7 @@ pub fn evaluate_package_positions_decisive_for_use(
         positions,
         trace,
         meter,
-        Some(PackageUseContext {
-            claim,
-            budget: native_budget,
-        }),
+        Some(context),
     )
 }
 
@@ -3094,12 +3096,15 @@ fn evaluate_package_positions_decisive_with_context(
     context: Option<PackageUseContext<'_>>,
 ) -> ObservedRun {
     package_positions_run(
-        evaluator,
-        PackageClause { clause, key },
-        positions,
-        trace,
+        PackagePositionsInput {
+            evaluator,
+            clause,
+            key,
+            positions,
+            trace,
+            meter,
+        },
         true,
-        meter,
         context,
         None,
     )
@@ -3107,21 +3112,24 @@ fn evaluate_package_positions_decisive_with_context(
 
 #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 #[implements("FR-531-AC-76")]
-#[allow(clippy::too_many_arguments)]
+
 fn package_positions_run(
-    evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    subject: PackageClause<'_>,
-    positions: PackagePositions<'_>,
-    trace: TemporalTrace,
+    input: PackagePositionsInput<'_>,
     seek: bool,
-    meter: &mut Meter,
     context: Option<PackageUseContext<'_>>,
     aggregates: Option<(
         &BTreeMap<usize, filament_checked::model::temporal::CheckedAggregate>,
         u64,
     )>,
 ) -> ObservedRun {
-    let PackageClause { clause, key } = subject;
+    let PackagePositionsInput {
+        evaluator,
+        clause,
+        key,
+        positions,
+        trace,
+        meter,
+    } = input;
     let mut letters = PackageLetters {
         aggregates,
         context,

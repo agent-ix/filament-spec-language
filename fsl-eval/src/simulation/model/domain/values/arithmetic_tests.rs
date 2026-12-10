@@ -26,19 +26,20 @@ impl Operation {
         }
     }
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
-)]
-fn invoke(
+
+struct Invocation<'a> {
     operation: Operation,
-    left: &Integer,
-    right: &Integer,
+    left: &'a Integer,
+    right: &'a Integer,
     retained: u64,
     work: u64,
     cancelled: bool,
     late_cancel: bool,
     physical_failure: bool,
+}
+
+fn invoke(
+    input: Invocation<'_>,
 ) -> (
     Result<Integer, ModelKeyExpansionError>,
     DiagnosticUsage,
@@ -46,6 +47,16 @@ fn invoke(
     usize,
     usize,
 ) {
+    let Invocation {
+        operation,
+        left,
+        right,
+        retained,
+        work,
+        cancelled,
+        late_cancel,
+        physical_failure,
+    } = input;
     let request = Cancel::new();
     let _polls = request.count_charges();
     let owner = DiagnosticBudget::new(
@@ -117,9 +128,16 @@ fn source_and_bare_raw_integer_kernels_preserve_original_values_and_exact_owner_
             // Ordinary original native arithmetic is the independent datum
             // oracle, outside this measured request, with no guessed tariff.
             let expected = operation.original(&left, &right);
-            let (full, cost, stopped, requests, _) = invoke(
-                operation, &left, &right, 100_000, 100_000, false, false, false,
-            );
+            let (full, cost, stopped, requests, _) = invoke(Invocation {
+                operation,
+                left: &left,
+                right: &right,
+                retained: 100_000,
+                work: 100_000,
+                cancelled: false,
+                late_cancel: false,
+                physical_failure: false,
+            });
             assert_eq!(
                 full.expect("original funded arithmetic"),
                 expected,
@@ -128,31 +146,31 @@ fn source_and_bare_raw_integer_kernels_preserve_original_values_and_exact_owner_
             assert!(stopped.is_none());
             assert!(cost.work_units > 0);
             for extra in [0, 1] {
-                let (exact, actual, stopped, actual_requests, _) = invoke(
+                let (exact, actual, stopped, actual_requests, _) = invoke(Invocation {
                     operation,
-                    &left,
-                    &right,
-                    cost.retained_bytes + extra,
-                    cost.work_units + extra,
-                    false,
-                    false,
-                    false,
-                );
+                    left: &left,
+                    right: &right,
+                    retained: cost.retained_bytes + extra,
+                    work: cost.work_units + extra,
+                    cancelled: false,
+                    late_cancel: false,
+                    physical_failure: false,
+                });
                 assert_eq!(exact.expect("N/N+1 exact original grant"), expected);
                 assert_eq!(actual, cost);
                 assert_eq!(actual_requests, requests);
                 assert!(stopped.is_none());
             }
-            let (denied, prefix, stopped, _, _) = invoke(
+            let (denied, prefix, stopped, _, _) = invoke(Invocation {
                 operation,
-                &left,
-                &right,
-                cost.retained_bytes,
-                cost.work_units - 1,
-                false,
-                true,
-                false,
-            );
+                left: &left,
+                right: &right,
+                retained: cost.retained_bytes,
+                work: cost.work_units - 1,
+                cancelled: false,
+                late_cancel: true,
+                physical_failure: false,
+            });
             assert!(matches!(
                 denied,
                 Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
@@ -161,16 +179,16 @@ fn source_and_bare_raw_integer_kernels_preserve_original_values_and_exact_owner_
             assert!(prefix.work_units < cost.work_units);
             assert!(prefix.retained_bytes <= cost.retained_bytes);
             if cost.retained_bytes != 0 {
-                let (denied, prefix, stopped, _, _) = invoke(
+                let (denied, prefix, stopped, _, _) = invoke(Invocation {
                     operation,
-                    &left,
-                    &right,
-                    cost.retained_bytes - 1,
-                    cost.work_units,
-                    false,
-                    true,
-                    false,
-                );
+                    left: &left,
+                    right: &right,
+                    retained: cost.retained_bytes - 1,
+                    work: cost.work_units,
+                    cancelled: false,
+                    late_cancel: true,
+                    physical_failure: false,
+                });
                 assert!(matches!(
                     denied,
                     Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
@@ -180,16 +198,16 @@ fn source_and_bare_raw_integer_kernels_preserve_original_values_and_exact_owner_
                 );
                 assert!(prefix.retained_bytes < cost.retained_bytes);
             }
-            let (cancelled, prefix, stopped, requests, _) = invoke(
+            let (cancelled, prefix, stopped, requests, _) = invoke(Invocation {
                 operation,
-                &left,
-                &right,
-                cost.retained_bytes,
-                cost.work_units,
-                true,
-                false,
-                false,
-            );
+                left: &left,
+                right: &right,
+                retained: cost.retained_bytes,
+                work: cost.work_units,
+                cancelled: true,
+                late_cancel: false,
+                physical_failure: false,
+            });
             assert!(matches!(
                 cancelled,
                 Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
@@ -213,8 +231,16 @@ fn raw_zero_initialization_is_a_native_slot_even_without_physical_capacity() {
             return;
         }
         for operation in [Operation::Add, Operation::Sub, Operation::Mul] {
-            let (result, usage, stopped, requests, bytes) =
-                invoke(operation, &zero, &zero, 8, 1, false, false, false);
+            let (result, usage, stopped, requests, bytes) = invoke(Invocation {
+                operation,
+                left: &zero,
+                right: &zero,
+                retained: 8,
+                work: 1,
+                cancelled: false,
+                late_cancel: false,
+                physical_failure: false,
+            });
             assert!(
                 result.expect("native inline zero result").is_zero(),
                 "{route}"
@@ -230,8 +256,16 @@ fn raw_zero_initialization_is_a_native_slot_even_without_physical_capacity() {
             assert_eq!(requests, 0);
             assert_eq!(bytes, 0);
             assert!(stopped.is_none());
-            let (denied, prefix, stopped, requests, _) =
-                invoke(operation, &zero, &zero, 0, 1, false, true, false);
+            let (denied, prefix, stopped, requests, _) = invoke(Invocation {
+                operation,
+                left: &zero,
+                right: &zero,
+                retained: 0,
+                work: 1,
+                cancelled: false,
+                late_cancel: true,
+                physical_failure: false,
+            });
             assert!(matches!(
                 denied,
                 Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
@@ -257,16 +291,17 @@ fn original_wide_subtraction_allocator_failure_preserves_twenty_requested_and_tw
             return;
         }
         routes += 1;
-        let (result, prefix, stopped, requests, physical) = invoke(
-            Operation::Sub,
-            &wide,
-            &Integer::one(),
-            100_000,
-            100_000,
-            false,
-            true,
-            true,
-        );
+        let one = Integer::one();
+        let (result, prefix, stopped, requests, physical) = invoke(Invocation {
+            operation: Operation::Sub,
+            left: &wide,
+            right: &one,
+            retained: 100_000,
+            work: 100_000,
+            cancelled: false,
+            late_cancel: true,
+            physical_failure: true,
+        });
         assert!(
             matches!(
                 result,

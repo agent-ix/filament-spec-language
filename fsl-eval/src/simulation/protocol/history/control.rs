@@ -41,11 +41,19 @@ pub(super) struct Control {
 
 pub(super) enum ControlStop {
     Admission(ProjectionStop),
-    #[expect(
-        dead_code,
-        reason = "preserves the original native refusal payload through the control-to-driver typed error path"
-    )]
+
     Native(ProtocolRefusal),
+}
+
+impl core::fmt::Debug for ControlStop {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Admission(original) => {
+                formatter.debug_tuple("Admission").field(original).finish()
+            }
+            Self::Native(original) => formatter.debug_tuple("Native").field(original).finish(),
+        }
+    }
 }
 
 impl From<ProjectionStop> for ControlStop {

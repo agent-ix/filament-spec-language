@@ -384,6 +384,24 @@ pub struct CallLimits {
     pub session: SessionLimits,
 }
 
+/// Inputs for one prepared function call.
+pub struct PreparedCall<'a> {
+    /// The selected function name.
+    pub entry: &'a QualifiedName,
+    /// Arguments supplied by the caller.
+    pub arguments: &'a [Value],
+    /// The admitted object environment.
+    pub environment: &'a ObjectEnvironment,
+    /// Session limits for this call.
+    pub limits: &'a CallLimits,
+    /// The call's original evaluation meter.
+    pub meter: &'a mut filament_exact::Meter,
+    /// The caller's cumulative supplied-value run.
+    pub run: &'a mut SuppliedRun,
+    /// The cancellation handle shared with the caller.
+    pub cancel: &'a Cancel,
+}
+
 /// The prepared entries of one `prepare`.
 pub trait PreparedEntries {
     /// The selected entries the backend did not prepare, in selection order,
@@ -396,20 +414,8 @@ pub trait PreparedEntries {
     /// `limits.accounting` and bounded by `limits.session`. An entry listed
     /// by [`Self::unsupported`] returns [`CallFailure::Unsupported`] with its
     /// [`UnsupportedEntry`].
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
-    )]
-    fn call(
-        &self,
-        entry: &QualifiedName,
-        arguments: &[Value],
-        environment: &ObjectEnvironment,
-        limits: &CallLimits,
-        meter: &mut filament_exact::Meter,
-        run: &mut SuppliedRun,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure>;
+    ///
+    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure>;
 
     /// Evaluate the state clause `clause` over `input` with the contract of
     /// [`CheckedPackageEvaluation::evaluate_clause`], metered by
@@ -628,16 +634,16 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         &[]
     }
 
-    fn call(
-        &self,
-        function: &QualifiedName,
-        arguments: &[Value],
-        environment: &ObjectEnvironment,
-        limits: &CallLimits,
-        meter: &mut filament_exact::Meter,
-        run: &mut SuppliedRun,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+        let PreparedCall {
+            entry: function,
+            arguments,
+            environment,
+            limits,
+            meter,
+            run,
+            cancel,
+        } = request;
         if let Some(cause) = cancel.cause() {
             return Err(CallFailure::Cancelled(cause));
         }
@@ -812,17 +818,17 @@ pub fn execute(
             name,
             arguments,
             environment,
-        } => prepared.call(
-            name,
+        } => prepared.call(PreparedCall {
+            entry: name,
             arguments,
             environment,
-            &CallLimits {
+            limits: &CallLimits {
                 session: limits.session,
             },
             meter,
             run,
             cancel,
-        ),
+        }),
         ExecuteSelection::Clause { clause, input } => {
             prepared.evaluate(clause, input, meter, cancel)
         }

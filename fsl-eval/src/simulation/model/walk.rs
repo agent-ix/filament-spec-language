@@ -25,6 +25,19 @@ use super::{
 };
 use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
 
+pub(crate) type TypeArcBuilder<'a> = &'a mut dyn FnMut(
+    &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+) -> Result<
+    std::sync::Arc<filament_exact::ValueType>,
+    super::ModelKeyExpansionError,
+>;
+pub(crate) type StateOriginWritesBuilder<'a> = &'a mut dyn FnMut(
+    &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+) -> Result<
+    std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
+    super::ModelKeyExpansionError,
+>;
+
 /// Fund original chooser paths/population metadata through the same actual
 /// diagnostic owner, whether the chooser belongs to a Walk or stored OVER.
 #[implements("FR-226-AC-13")]
@@ -358,18 +371,10 @@ pub(crate) trait DiagnosticValueAdmission:
     ) -> Result<(), super::ModelKeyExpansionError>;
     /// The original optional-field descriptor factory pays its real copy and
     /// new std Arc under this same budget, then pins that exact output once.
-    #[expect(
-        clippy::type_complexity,
-        reason = "preserves the actual funding callback at the constructor boundary without a widened callback lifetime"
-    )]
+    ///
     fn construct_type_arc(
         &mut self,
-        build: &mut dyn FnMut(
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ) -> Result<
-            std::sync::Arc<filament_exact::ValueType>,
-            super::ModelKeyExpansionError,
-        >,
+        build: TypeArcBuilder<'_>,
     ) -> Result<std::sync::Arc<filament_exact::ValueType>, super::ModelKeyExpansionError>;
 
     /// Register the actual shared custody roots before the original state
@@ -410,21 +415,13 @@ pub(crate) trait DiagnosticValueAdmission:
     /// Only the original typed state's funded mask writer supplies this
     /// synchronous build. Its actual returned root is pinned immediately;
     /// known inputs and constructor-paid owned fields are never rebilled.
-    #[expect(
-        clippy::type_complexity,
-        reason = "preserves the original state writer callback and its borrowed funding owner"
-    )]
+    ///
     fn construct_state_origin_writes(
         &mut self,
         original: Option<
             &std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
         >,
-        build: &mut dyn FnMut(
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ) -> Result<
-            std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-            super::ModelKeyExpansionError,
-        >,
+        build: StateOriginWritesBuilder<'_>,
     ) -> Result<
         std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
         super::ModelKeyExpansionError,
@@ -1076,7 +1073,6 @@ impl<'s, 'a> Walk<'s, 'a> {
             self.diagnostic_value_constructor
                 .ok_or_else(|| stop(BROKEN))?,
             &|cause| self.record_scalar_stop(cause),
-            &Self::origin_failure,
         )
     }
 

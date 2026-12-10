@@ -2039,20 +2039,20 @@ pub(crate) fn evaluate_state_graph_predicate(
 }
 
 #[implements("FR-940-AC-39")]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
-)]
+
 pub(crate) fn evaluate_probability_predicate(
     package: &BarePackage<'_>,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-    claim: &filament_semantic_value::provenance::OccurrenceKey,
-    predicate: &filament_exact::NodeKey,
-    objects: &ObjectEnvironment,
-    over: Option<filament_exact::ObjectReference>,
-    further: Vec<Value>,
-    meter: &mut Meter,
+    input: crate::simulation::model::ProbabilityPredicateInput<'_>,
 ) -> Result<Evaluation, InternalFault> {
+    let crate::simulation::model::ProbabilityPredicateInput {
+        types,
+        claim,
+        predicate,
+        objects,
+        over,
+        further,
+        meter,
+    } = input;
     let predicate = package
         .project_probability_predicate_node(claim, predicate)
         .map_err(|_| InternalFault::new("FR-940", "probability-predicate-projects"))?;
@@ -2135,15 +2135,12 @@ pub(crate) enum StateGraphOver {
 /// # Errors
 ///
 /// As [`evaluate_state_clause`].
-#[expect(
-    clippy::type_complexity,
-    reason = "keeps the caller-owned nested meter loan explicit without requiring a static callback"
-)]
+///
 pub(crate) fn post_targets(
     package: &BarePackage<'_>,
     name: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
-    meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
+    meter: &mut super::MeterFactory<'_>,
 ) -> Result<super::post_targets::PostTargets, CallFailure> {
     use filament_checked::model::observation::Observation;
     let clause = state_clause(package, name, observations)?;

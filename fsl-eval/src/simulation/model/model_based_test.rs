@@ -4128,11 +4128,8 @@ fn shortest_partition_path(
         }
     };
     let mut queue = VecDeque::new();
-    #[expect(
-        clippy::mutable_key_type,
-        reason = "StateKey equality and hashing use stable semantic identity; its OnceLock only memoizes canonical encoding and does not change a key while it is resident"
-    )]
-    let mut visited = HashSet::new();
+
+    let mut visited = crate::simulation::key::StateKeySet::default();
     for item in initial {
         if visited.insert(item.key.clone()) {
             queue.push_back(PartitionPath {

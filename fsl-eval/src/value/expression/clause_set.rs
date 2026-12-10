@@ -15,6 +15,8 @@ use super::{resolve_clause, CheckedPackageEvaluation, ClauseEvaluation, Qualifie
 use filament_eval::CallFailure;
 use fsl_package::CheckedPackage;
 
+type EntryRunner<'a, Entry, T> = &'a mut dyn FnMut(&mut Vec<Entry>) -> Result<T, CallFailure>;
+
 /// One clause a set evaluated.
 #[derive(Debug)]
 pub struct ClauseSetEntry {
@@ -159,15 +161,12 @@ pub(crate) trait ClauseSetPolicy {
 
     /// An already produced undecided result keeps its original owner while
     /// later native row preparation runs. Ordinary hosts have no such loan.
-    #[expect(
-        clippy::type_complexity,
-        reason = "keeps the runner's host-specific entry type and call failure visible at the public trait boundary"
-    )]
+    ///
     fn with_prior_results<T>(
         &self,
         results: &mut Vec<Self::Entry>,
         _index: usize,
-        run: &mut dyn FnMut(&mut Vec<Self::Entry>) -> Result<T, CallFailure>,
+        run: EntryRunner<'_, Self::Entry, T>,
     ) -> Result<T, CallFailure> {
         run(results)
     }

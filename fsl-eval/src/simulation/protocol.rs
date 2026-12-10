@@ -4610,6 +4610,14 @@ enum BorrowedKeyPart<'a> {
     Unsupported(&'static str),
 }
 
+struct BorrowedStateMembers<'a> {
+    control: Vec<(BorrowedKeyPart<'a>, BorrowedKeyPart<'a>)>,
+    queues: Vec<(BorrowedKeyPart<'a>, BorrowedKeyPart<'a>)>,
+    roles: Vec<(BorrowedKeyPart<'a>, BorrowedKeyPart<'a>)>,
+    observations: Vec<(BorrowedKeyPart<'a>, BorrowedKeyPart<'a>)>,
+    bounds: Vec<(BorrowedKeyPart<'a>, BorrowedKeyPart<'a>)>,
+}
+
 trait KeyPartsAdmission {
     type Error;
     fn work(&self, units: usize) -> Result<(), Self::Error>;
@@ -5496,24 +5504,34 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 )?;
             }
         }
-        self.borrowed_state_members(state, scope, control, queues, roles, observations, bounds)
+        self.borrowed_state_members(
+            state,
+            scope,
+            BorrowedStateMembers {
+                control,
+                queues,
+                roles,
+                observations,
+                bounds,
+            },
+        )
     }
 
     #[implements("FR-205-AC-9")]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
-    )]
+
     fn borrowed_state_members<'p, A: KeyPartsAdmission>(
         &self,
         state: &'p ProtocolState<M>,
         scope: &A,
-        control: Vec<(BorrowedKeyPart<'p>, BorrowedKeyPart<'p>)>,
-        queues: Vec<(BorrowedKeyPart<'p>, BorrowedKeyPart<'p>)>,
-        roles: Vec<(BorrowedKeyPart<'p>, BorrowedKeyPart<'p>)>,
-        observations: Vec<(BorrowedKeyPart<'p>, BorrowedKeyPart<'p>)>,
-        bounds: Vec<(BorrowedKeyPart<'p>, BorrowedKeyPart<'p>)>,
+        parts: BorrowedStateMembers<'p>,
     ) -> Result<Vec<(&'static str, BorrowedKeyPart<'p>)>, A::Error> {
+        let BorrowedStateMembers {
+            control,
+            queues,
+            roles,
+            observations,
+            bounds,
+        } = parts;
         use BorrowedKeyPart as Part;
         let mut members = Vec::new();
         scope.push(&mut members, ("type", Part::Text("simulation-state")))?;

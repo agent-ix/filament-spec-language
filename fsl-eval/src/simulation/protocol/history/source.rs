@@ -22,17 +22,21 @@ use crate::simulation::model::{ModelEvaluator, ModelKeyError};
 use crate::simulation::protocol::ProtocolRefusal;
 use crate::simulation::EncodingRefusal;
 
-#[derive(Debug)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "retains the original typed source refusal until the history caller settles it"
-    )
-)]
 pub(super) enum SourceStop {
     Projection(ProjectionStop),
     Invariant(ProtocolRefusal),
+}
+impl core::fmt::Debug for SourceStop {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Projection(original) => {
+                formatter.debug_tuple("Projection").field(original).finish()
+            }
+            Self::Invariant(original) => {
+                formatter.debug_tuple("Invariant").field(original).finish()
+            }
+        }
+    }
 }
 impl From<ProjectionStop> for SourceStop {
     fn from(stop: ProjectionStop) -> Self {

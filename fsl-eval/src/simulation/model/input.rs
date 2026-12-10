@@ -61,6 +61,27 @@ use fsl_semantics::source::{
 };
 use ix_trace_rs::implements;
 
+/// Supplies a fresh meter for each checked clause evaluated by an input.
+pub type MeterFactory<'a> = dyn FnMut(&mut dyn FnMut(&mut Meter)) + 'a;
+
+/// Inputs for evaluating one authenticated probabilistic predicate.
+pub struct ProbabilityPredicateInput<'a> {
+    /// The authenticated claim occurrence.
+    pub claim: &'a OccurrenceKey,
+    /// The checked predicate node.
+    pub predicate: &'a NodeKey,
+    /// The package's admitted type environment.
+    pub types: &'a TypeEnvironment,
+    /// The admitted object environment.
+    pub objects: &'a ObjectEnvironment,
+    /// The selected `over` value, if the claim has one.
+    pub over: Option<ObjectReference>,
+    /// Further values bound by the predicate occurrence.
+    pub further: Vec<Value>,
+    /// The caller's original evaluation meter.
+    pub meter: &'a mut Meter,
+}
+
 use crate::value::{
     CheckedPackageEvaluation, ClauseEvaluation, ClauseSetEvaluation, PostTargets, ProtocolSlot,
     ProtocolSlotEvaluation, ProtocolSupply, WrittenCollection,
@@ -931,6 +952,18 @@ impl PackageRewards {
     }
 }
 
+/// Inputs for one package route that admits refinements before publishing the model.
+struct TraceInputRequest<'package, 'request> {
+    package: &'package BarePackage<'package>,
+    packages: &'request fsl_semantics::model::intake::ModelPackageInput,
+    normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    cancel: &'request filament_exact::Cancel,
+    timed_trace: bool,
+    source_objects: bool,
+    native_budget: Option<&'request mut fsl_package::NativeJoinBudget>,
+    refinements: Option<&'request [fsl_package::RefinementView<'package>]>,
+}
+
 /// The package route's model-check input, built once from a
 /// [`BarePackage`]'s admitted nodes (FR-940): it owns the tables it read and
 /// lends them as a [`ModelCheckInput`].
@@ -1104,16 +1137,16 @@ impl<'p> PackageModelInput<'p> {
         cancel: &filament_exact::Cancel,
         native_budget: &mut fsl_package::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
-        let input = Self::of_trace_input_for_refinements(
+        let input = Self::of_trace_input_for_refinements(TraceInputRequest {
             package,
             packages,
             normalization,
             cancel,
-            false,
-            false,
-            Some(native_budget),
-            Some(refinements),
-        )?;
+            timed_trace: false,
+            source_objects: false,
+            native_budget: Some(native_budget),
+            refinements: Some(refinements),
+        })?;
         input
             .world
             .require_model_object_attributes(&input.model)
@@ -1207,7 +1240,7 @@ impl<'p> PackageModelInput<'p> {
         source_objects: bool,
         native_budget: Option<&mut fsl_package::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input_for_refinements(
+        Self::of_trace_input_for_refinements(TraceInputRequest {
             package,
             packages,
             normalization,
@@ -1215,25 +1248,25 @@ impl<'p> PackageModelInput<'p> {
             timed_trace,
             source_objects,
             native_budget,
-            None,
-        )
+            refinements: None,
+        })
     }
 
     #[implements("FR-630-AC-13")]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
-    )]
+
     fn of_trace_input_for_refinements(
-        package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
-        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
-        timed_trace: bool,
-        source_objects: bool,
-        mut native_budget: Option<&mut fsl_package::NativeJoinBudget>,
-        refinements: Option<&[fsl_package::RefinementView<'p>]>,
+        request: TraceInputRequest<'p, '_>,
     ) -> Result<Self, PendingPackageForm> {
+        let TraceInputRequest {
+            package,
+            packages,
+            normalization,
+            cancel,
+            timed_trace,
+            source_objects,
+            mut native_budget,
+            refinements,
+        } = request;
         // Timed nodes are validated in full below before a simulation input
         // is published. Supplied trace stamps keep their existing route.
         let unread = if let Some(refinements) = refinements {
@@ -1898,20 +1931,11 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     ///
     /// # Errors
     ///
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
-    )]
+    ///
     /// An unresolved claim or an inconsistent predicate projection.
     fn evaluate_probability_predicate(
         &self,
-        claim: &filament_semantic_value::provenance::OccurrenceKey,
-        predicate: &NodeKey,
-        types: &filament_semantic_value::declaration::TypeEnvironment,
-        objects: &ObjectEnvironment,
-        over: Option<ObjectReference>,
-        further: Vec<Value>,
-        meter: &mut Meter,
+        input: ProbabilityPredicateInput<'_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// The actual admitted package form of a state-graph occurrence, when
@@ -2226,15 +2250,12 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     /// # Errors
     ///
     /// As [`CheckedPackageEvaluation::evaluate_clause`].
-    #[expect(
-        clippy::type_complexity,
-        reason = "keeps the caller-owned nested meter loan explicit without requiring a static callback"
-    )]
+    ///
     fn evaluate_post_targets(
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
-        meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
+        meter: &mut MeterFactory<'_>,
     ) -> Result<PostTargets, CallFailure>;
 
     /// FR-487 "Evaluating an atom".
@@ -2971,14 +2992,15 @@ impl ModelEvaluator for CheckedPackage {
     }
     fn evaluate_probability_predicate(
         &self,
-        claim: &filament_semantic_value::provenance::OccurrenceKey,
-        _predicate: &NodeKey,
-        _types: &filament_semantic_value::declaration::TypeEnvironment,
-        objects: &ObjectEnvironment,
-        over: Option<ObjectReference>,
-        _further: Vec<Value>,
-        meter: &mut Meter,
+        input: ProbabilityPredicateInput<'_>,
     ) -> Result<Evaluation, InternalFault> {
+        let ProbabilityPredicateInput {
+            claim,
+            objects,
+            over,
+            meter,
+            ..
+        } = input;
         let found = self
             .graph()
             .probabilistic_model()
@@ -3302,7 +3324,7 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
-        meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
+        meter: &mut MeterFactory<'_>,
     ) -> Result<PostTargets, CallFailure> {
         crate::value::source_post_targets(self, clause, observations, meter)
     }
@@ -3892,17 +3914,9 @@ impl ModelEvaluator for BarePackage<'_> {
     #[implements("FR-940-AC-39")]
     fn evaluate_probability_predicate(
         &self,
-        claim: &filament_semantic_value::provenance::OccurrenceKey,
-        predicate: &NodeKey,
-        types: &filament_semantic_value::declaration::TypeEnvironment,
-        objects: &ObjectEnvironment,
-        over: Option<ObjectReference>,
-        further: Vec<Value>,
-        meter: &mut Meter,
+        input: ProbabilityPredicateInput<'_>,
     ) -> Result<Evaluation, InternalFault> {
-        crate::value::evaluate_bare_probability_predicate(
-            self, types, claim, predicate, objects, over, further, meter,
-        )
+        crate::value::evaluate_bare_probability_predicate(self, input)
     }
 
     fn package_state_graph_form(
@@ -4240,7 +4254,7 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
-        meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
+        meter: &mut MeterFactory<'_>,
     ) -> Result<PostTargets, CallFailure> {
         crate::value::bare_post_targets(self, clause, observations, meter)
     }
@@ -4269,11 +4283,13 @@ impl ModelEvaluator for BarePackage<'_> {
             &system.reference_bindings,
             literals,
             barred,
-            &system.model,
-            system.types,
-            &system.populations,
-            &system.universes,
-            &system.initial_base,
+            super::reference_bindings::ReferenceLiteralContext {
+                model: &system.model,
+                types: system.types,
+                populations: &system.populations,
+                universes: &system.universes,
+                initial: &system.initial_base,
+            },
         )
         .map_err(super::LettersRefusal::ReferenceBindingsAdmission)
     }

@@ -52,13 +52,15 @@ pub(super) fn attempt(
         |outcome, producers| {
             if let Some(production) = admit(
                 native,
-                configuration,
-                thread,
-                node,
-                &frame,
-                &parents,
-                &outcome,
-                producers,
+                AdmissionRequest {
+                    configuration,
+                    thread,
+                    node,
+                    readable: &frame,
+                    parents: &parents,
+                    outcome: &outcome,
+                    producers,
+                },
             )? {
                 native.owner.retain(256).map_err(ProjectionStop::Owned)?;
                 alternatives
@@ -149,24 +151,27 @@ pub(super) fn visit_applications<'owner>(
         }
     };
     let findings = native.model.visit_diagnostic_operation(
-        native.observed,
-        native.observation,
-        (native.identity, native.points),
-        match &native.expressions {
-            super::native::Expressions::Source(_) => None,
-            super::native::Expressions::Package(prepared) => {
-                let (world, declarations) = prepared.context()?;
-                Some((world, declarations, prepared.operation_clauses))
-            }
+        crate::simulation::model::DiagnosticOperationInputs {
+            observed: native.observed,
+            observation: native.observation,
+            identity: native.identity,
+            points: native.points,
+            package_clauses: match &native.expressions {
+                super::native::Expressions::Source(_) => None,
+                super::native::Expressions::Package(prepared) => {
+                    let (world, declarations) = prepared.context()?;
+                    Some((world, declarations, prepared.operation_clauses))
+                }
+            },
+            operation,
+            select,
+            budget: candidates,
+            construct: &construct,
+            construct_value: &construct_value,
+            receiver_origin: &receiver_origin,
+            clause_stop: &clause_stop,
+            clause_storage: &clause_storage,
         },
-        operation,
-        select,
-        candidates,
-        &construct,
-        &construct_value,
-        &receiver_origin,
-        &clause_stop,
-        &clause_storage,
         &visit,
     );
     // Callback failure and native first-stop records are inspected before the
@@ -231,20 +236,29 @@ pub(super) fn with_clause_storage(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
-)]
-fn admit(
-    native: &Native<'_, '_, '_>,
-    configuration: &Configuration,
+struct AdmissionRequest<'borrow, 'outcome, 'owner> {
+    configuration: &'borrow Configuration,
     thread: ThreadIndex,
     node: ProtocolNodeId,
-    readable: &[Binding],
-    parents: &[Binding],
-    outcome: &DiagnosticOutcome<'_>,
-    producers: &mut Producers<'_>,
+    readable: &'borrow [Binding],
+    parents: &'borrow [Binding],
+    outcome: &'borrow DiagnosticOutcome<'outcome>,
+    producers: &'borrow mut Producers<'owner>,
+}
+
+fn admit(
+    native: &Native<'_, '_, '_>,
+    request: AdmissionRequest<'_, '_, '_>,
 ) -> Result<Option<Production>, Stop> {
+    let AdmissionRequest {
+        configuration,
+        thread,
+        node,
+        readable,
+        parents,
+        outcome,
+        producers,
+    } = request;
     let attempt = native.program.attempts.get(&node).ok_or_else(|| {
         crate::simulation::protocol::ProtocolRefusal::fault("an-attempt-node-is-an-attempt")
     })?;

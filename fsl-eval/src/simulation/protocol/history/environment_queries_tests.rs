@@ -115,15 +115,17 @@ fn attempt(
     };
     let mut candidates = model.budget();
     let result = model.visit_diagnostic_values(
-        observed,
-        observation,
-        filament_semantic_value::identity_limits::IdentityLimits {
-            input_bytes: filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES,
+        crate::simulation::model::DiagnosticValueInputs {
+            observed,
+            observation,
+            identity: filament_semantic_value::identity_limits::IdentityLimits {
+                input_bytes: filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES,
+            },
+            value_type: &target,
+            candidates: &mut candidates,
+            construct_origins: &construct_origins,
+            construct_value: &construct_value,
         },
-        &target,
-        &mut candidates,
-        &construct_origins,
-        &construct_value,
         &visitor,
     );
     let native = model.take_diagnostic_stop();

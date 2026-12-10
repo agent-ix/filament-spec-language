@@ -3160,10 +3160,7 @@ impl Domain {
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     #[implements("FR-226-AC-9")]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
-    )]
+
     pub(super) fn of_attributed(
         value_type: &ValueType,
         references: &ReferenceDomains<'_>,
@@ -3172,9 +3169,6 @@ impl Domain {
         max_value_bits: Option<u8>,
         construct: &super::walk::DiagnosticValueConstructor<'_>,
         record: &dyn Fn(fsl_foundation::budget::DiagnosticStop),
-        _origin_failure: &dyn Fn(
-            ReferenceOriginProjectionError,
-        ) -> crate::simulation::expansion::ExpansionStop,
     ) -> Result<Option<Self>, crate::simulation::expansion::ExpansionStop> {
         let mut domain = None;
         construct(&mut |meter, _session, budget| {
@@ -3405,7 +3399,7 @@ impl Domain {
 
     /// The exact number of values when this domain has a supported exact
     /// count. Text counts may exceed the machine integer used by iteration.
-
+    ///
     #[implements("FR-752-AC-9", "FR-752-AC-10")]
     pub(super) fn exact_len_with_cache(&self, cache: &mut TextCache) -> Option<Integer> {
         match self {
@@ -3416,7 +3410,7 @@ impl Domain {
 
     /// The value at an exact integer index, including Text domains wider than
     /// the machine index used by finite graph enumeration.
-
+    ///
     #[implements("FR-752-AC-9", "FR-752-AC-10")]
     pub(super) fn nth_exact_with_cache(
         &self,

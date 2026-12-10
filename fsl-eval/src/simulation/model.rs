@@ -47,9 +47,10 @@ mod initial_domain;
 mod input;
 mod relation_input;
 pub use input::{
-    BodyReads, ModelCheckInput, ModelEvaluator, ModelTerminal, ModelTerminalDeclaration,
-    PackageModelInput, PackageRewards, PendingClauseForm, PendingPackageForm, ProtocolDefinition,
-    ProtocolNodeReadError, ReferenceBudget, StateClauseEntry, TerminalWhen,
+    BodyReads, MeterFactory, ModelCheckInput, ModelEvaluator, ModelTerminal,
+    ModelTerminalDeclaration, PackageModelInput, PackageRewards, PendingClauseForm,
+    PendingPackageForm, ProbabilityPredicateInput, ProtocolDefinition, ProtocolNodeReadError,
+    ReferenceBudget, StateClauseEntry, TerminalWhen,
 };
 pub use relation_input::{ModelRelationDescriptor, ModelRelationTuple};
 #[cfg(feature = "engine-probe")]
@@ -113,7 +114,7 @@ mod timed;
 mod walk;
 pub(crate) use walk::{
     DiagnosticOutcome, DiagnosticRecommendation, DiagnosticValueAdmission, DiagnosticValueBuild,
-    DiagnosticValueConstructor,
+    DiagnosticValueConstructor, StateOriginWritesBuilder, TypeArcBuilder,
 };
 
 use ix_trace_rs::implements;
@@ -266,7 +267,10 @@ impl<'k> SelectedKeys<'k> for MeteredKeys<'k, '_, '_> {
     }
 }
 
-pub(crate) use application::{FirstApplication, Observed, ObservedIdentities, OperationRef};
+pub(crate) use application::{
+    DiagnosticOperationInputs, DiagnosticValueInputs, FirstApplication, Observed,
+    ObservedIdentities, OperationRef,
+};
 pub use cells::Cell;
 pub use contract::{
     BoundApplication, ContractClause, ContractClauseKind, DeclaredStates, DeclaredStatesRefusal,
