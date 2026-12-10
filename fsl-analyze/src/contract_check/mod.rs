@@ -44,11 +44,24 @@ use fsl_replay::contract_check::{
     ContractSimulationInput, ContractSubject, ReproducedContractViolation,
 };
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
-use fsl_replay::outcome::engine::{ContractOutcome, ContractWire};
 use fsl_replay::{Cancel, ModelCheckLimit, SubjectRefusal};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
+
+/// The FR-286 wire payload carried only when replay reproduced a contract violation.
+pub type ContractWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
+
+/// The operation-contract producer's specialization of replay's base frame.
+pub type ContractOutcome = fsl_replay::outcome::engine::ContractOutcome<
+    Box<ReproducedContractViolation>,
+    Box<ContractWire>,
+    ContractForm,
+    ContractCheckUnsupported,
+    filament_exact::CancelCause,
+    ExpansionStop,
+    filament_exact::ScalarLimits,
+>;
 
 /// The abstract side of a simulation item: the package that holds the
 /// abstract model and the abstract subject's initial snapshots.

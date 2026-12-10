@@ -104,3 +104,38 @@ impl ExactProbBuildIssue {
         }
     }
 }
+
+/// One exact-product build issue retained for replay-side settlement.
+#[derive(Debug)]
+pub struct ExactProbBuildRecord {
+    pub(crate) value: crate::proof_result::TerminalValue,
+    pub(crate) diagnostic: Option<CatalogCode>,
+    pub(crate) region: Option<RegionCause>,
+    pub(crate) backend_transition: Option<crate::ReferenceOutput>,
+}
+
+impl ExactProbBuildRecord {
+    /// Retain the backend spelling prepared before the original runtime ended.
+    #[must_use]
+    pub fn with_backend_transition(mut self, transition: crate::ReferenceOutput) -> Self {
+        self.backend_transition = Some(transition);
+        self
+    }
+
+    /// Why the claim leaves digital clocks, when the run stopped because the
+    /// region process it needs is not built.
+    pub fn region_cause(&self) -> Option<RegionCause> {
+        self.region
+    }
+
+    /// The FR-331 result kind this stop settles.
+    #[implements("FSpec-FR-331-AC-74", "FR-203-AC-2")]
+    pub fn value(&self) -> &crate::proof_result::TerminalValue {
+        &self.value
+    }
+
+    /// Its one diagnostic, when this is a failed result.
+    pub fn diagnostic(&self) -> Option<CatalogCode> {
+        self.diagnostic
+    }
+}

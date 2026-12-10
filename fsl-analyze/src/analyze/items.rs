@@ -39,9 +39,9 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 use filament_exact::{Cancel, ObjectReference, ValueType};
+use fsl_replay::settle::zone_check::{settle_timed_refinement, settle_zone_check, ZoneItem};
 
 use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
-use fsl_replay::settle::zone_check::{settle_timed_refinement, settle_zone_check, ZoneItem};
 use crate::claim_family::{claim_family, kind_family};
 use crate::model_check::{check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting, check_protocol_finalizing, check_protocol_finalizing_with_accounting, manifest as en1, ModelCheckRequest, ProtocolCheckRequest, ProtocolFinalizer};
 use crate::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
@@ -1802,7 +1802,7 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
 pub(super) fn zone_refusal(refusal: ZoneCheckRefusal) -> Result<Refusal, AnalyzeRefusal> {
     Ok(match refusal {
         ZoneCheckRefusal::ReplayMaterialization(original) => {
-            return Err(AnalyzeRefusal::ReplayMaterialization(original))
+            return Err(AnalyzeRefusal::ReplayMaterialization(*original))
         }
 
         ZoneCheckRefusal::SourceKey { original, code } => {

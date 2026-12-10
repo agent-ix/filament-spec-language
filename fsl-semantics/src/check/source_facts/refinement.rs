@@ -7,7 +7,7 @@
 //! refinement's index in `SourceCheckedGraph::refinements`. A refinement's row
 //! expressions are numbered in the order of [`refinement_rows`]: each object
 //! field's expression, each step row's receiver and arguments, then each
-//! history update's expression; [`RefinementFacts::row`] gives the facts of
+//! history update's expression; `RefinementFacts::row` gives the facts of
 //! the row at that position.
 
 use std::collections::BTreeMap;
@@ -227,7 +227,7 @@ impl RefinementFacts {
     }
 
     /// The facts of the row expression at `position` of [`refinement_rows`].
-    pub fn row(&self, position: usize) -> Option<&RowFacts> {
+    pub(crate) fn row(&self, position: usize) -> Option<&RowFacts> {
         self.rows.get(position)
     }
 
@@ -265,7 +265,7 @@ impl RefinementFacts {
     }
 }
 
-/// Every row expression of `refinement`, in the order [`RefinementFacts::row`]
+/// Every row expression of `refinement`, in the order `RefinementFacts::row`
 /// numbers them.
 pub fn refinement_rows(refinement: &CheckedRefinement) -> Vec<&CheckedRow> {
     let fields = refinement

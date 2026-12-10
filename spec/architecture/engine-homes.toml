@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# QSL-4435 / ADR-040: planned homes before extraction from fsl-analyze.
+# QSL-4435 / ADR-040: engine ownership after the first family extraction.
 # Lower ranks are allowed to depend on higher ranks only when the ratchet
 # records the existing references; every count may only decrease.
 
@@ -26,13 +26,6 @@ ratchet_item = "TerminalValue"
 # The adapter's zone settlement and TerminalValue readers add lines until
 # their replay-side move in the follow-up settlement PR.
 max_lines = 73
-
-# ADR-040 D-9: the current plan certificate check still evaluates the
-# producer's PlanRules. QSL-4411 replaces it with an independent checked-
-# package reader; do not describe this temporary check as a core checker.
-[[settlement_vocabulary.checker_exceptions]]
-item = "plan_search::certificate::check"
-ticket = "QSL-4411"
 
 [ratchet]
 upward = 0
@@ -95,7 +88,9 @@ paths = [
 [[crates]]
 name = "fsl-engine-plan"
 rank = 2
-paths = ["plan_search", "plan_source"]
+# The implementation now lives in its own Cargo source root. These names are
+# assigned to fsl-analyze below only for its retained public facade modules.
+paths = []
 
 [[crates]]
 name = "fsl-engine-arms"
@@ -107,6 +102,7 @@ name = "fsl-analyze"
 rank = 3
 paths = [
     "analyze", "analyze_tests", "provider", "plan", "step_simulation", "monitor_root",
+    "plan_search", "plan_source",
     # ADR-040 D-6: the protocol module root is the facade over the engine
     # files above and these adapter files.
     "protocol_analysis", "protocol_analysis::item",

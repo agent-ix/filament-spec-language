@@ -8,7 +8,6 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
-use fsl_replay::outcome::engine::ValueOutcome;
 use fsl_replay::value_check::ValueCheckSelection;
 use fsl_replay::{DeclineCode, ModelCheckLimit, ProofRefusalCause};
 use fsl_route::request::ItemKind;
@@ -17,7 +16,9 @@ use ix_trace_rs::implements;
 
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
-use crate::value_check::{self, check_value, ValueRefusal, ValueReport, ValueRequest};
+use crate::value_check::{
+    self, check_value, ValueOutcome, ValueRefusal, ValueReport, ValueRequest,
+};
 
 pub(crate) fn invalid_input() -> Refusal {
     Refusal::Declined(

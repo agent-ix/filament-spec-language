@@ -84,12 +84,12 @@ pub struct PredicateFacts {
 
 impl PredicateFacts {
     /// Facts of a predicate whose slots are named `slot_names`.
-    pub fn new(slot_names: Vec<String>) -> Self {
+    pub(crate) fn new(slot_names: Vec<String>) -> Self {
         Self { slot_names }
     }
 
     /// Each slot's binder name.
-    pub fn slot_names(&self) -> &[String] {
+    pub(crate) fn slot_names(&self) -> &[String] {
         &self.slot_names
     }
 }
@@ -106,7 +106,7 @@ pub struct PartFacts {
 
 impl PartFacts {
     /// Facts of a part.
-    pub fn new(
+    pub(crate) fn new(
         data: Option<PredicateFacts>,
         clocks: Vec<TimedSite>,
         families: Vec<Vec<PartFacts>>,
@@ -160,7 +160,7 @@ pub struct GuardFacts {
 
 impl GuardFacts {
     /// Facts of a guard.
-    pub fn new(
+    pub(crate) fn new(
         index: usize,
         context: EffectiveId,
         site: TimedSite,
@@ -177,12 +177,12 @@ impl GuardFacts {
     }
 
     /// The precondition's index among the unit's state clauses.
-    pub fn index(&self) -> usize {
+    pub(crate) fn index(&self) -> usize {
         self.index
     }
 
     /// The precondition's context type, which `self` ranges over.
-    pub fn context(&self) -> &EffectiveId {
+    pub(crate) fn context(&self) -> &EffectiveId {
         &self.context
     }
 
@@ -216,7 +216,7 @@ pub struct SelectionFacts {
 
 impl SelectionFacts {
     /// Facts of a selection.
-    pub fn new(condition: Option<Span>, predicate: Option<PredicateFacts>) -> Self {
+    pub(crate) fn new(condition: Option<Span>, predicate: Option<PredicateFacts>) -> Self {
         Self {
             condition,
             predicate,
@@ -243,7 +243,7 @@ pub struct ResetFacts {
 
 impl ResetFacts {
     /// Facts of a reset.
-    pub fn new(site: TimedSite, selection: Option<SelectionFacts>) -> Self {
+    pub(crate) fn new(site: TimedSite, selection: Option<SelectionFacts>) -> Self {
         Self { site, selection }
     }
 
@@ -281,7 +281,7 @@ impl ResetsFacts {
     /// match its provider lists is not constructed.
     #[allow(clippy::too_many_arguments)]
     #[implements("FR-940-AC-39")]
-    pub fn new(
+    pub(crate) fn new(
         index: usize,
         context: EffectiveId,
         site: TimedSite,
@@ -302,12 +302,12 @@ impl ResetsFacts {
     }
 
     /// The postcondition's index among the unit's state clauses.
-    pub fn index(&self) -> usize {
+    pub(crate) fn index(&self) -> usize {
         self.index
     }
 
     /// The postcondition's context type, which `self` ranges over.
-    pub fn context(&self) -> &EffectiveId {
+    pub(crate) fn context(&self) -> &EffectiveId {
         &self.context
     }
 
@@ -354,7 +354,7 @@ pub struct InvariantFacts {
 
 impl InvariantFacts {
     /// Facts of a time invariant.
-    pub fn new(
+    pub(crate) fn new(
         name: Option<String>,
         site: TimedSite,
         alternatives: Vec<PredicateFacts>,
@@ -405,7 +405,7 @@ pub struct UrgencyFacts {
 
 impl UrgencyFacts {
     /// Facts of an urgency declaration.
-    pub fn new(span: Span, alternatives: Vec<PredicateFacts>) -> Self {
+    pub(crate) fn new(span: Span, alternatives: Vec<PredicateFacts>) -> Self {
         Self { span, alternatives }
     }
 
@@ -415,7 +415,7 @@ impl UrgencyFacts {
     }
 
     /// The facts of each alternative's predicate of an `urgent when`.
-    pub fn alternatives(&self) -> &[PredicateFacts] {
+    pub(crate) fn alternatives(&self) -> &[PredicateFacts] {
         &self.alternatives
     }
 }

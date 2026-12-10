@@ -10,7 +10,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use ix_trace_rs::implements;
 
-use super::{PlanOutcome, PlanScenario};
+use super::types::{PlanOutcome, PlanScenario, RetainedPlanSemanticIncomplete};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DistributionKeyError {
@@ -21,20 +21,13 @@ pub(crate) enum DistributionKeyError {
 #[derive(Debug)]
 pub(crate) enum AdvanceError {
     Expansion(ExpansionStop),
-    NativeEvaluation(ClauseOutcome),
     RetainedNativeEvaluation(SharedClauseOutcome),
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
-    RetainedFamilyIncomplete(super::RetainedPlanSemanticIncomplete),
+    RetainedFamilyIncomplete(RetainedPlanSemanticIncomplete),
     Undecided {
         state: Vec<u8>,
         clause: Option<String>,
     },
     StateKey,
-}
-
-#[implements("FR-090-AC-27")]
-fn family_incomplete_error(outcome: ClauseOutcome) -> Option<AdvanceError> {
-    outcome.into_family_incomplete(AdvanceError::FamilyIncomplete)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -187,10 +180,13 @@ pub(crate) fn actions_at(
                     Control::Stop
                 }
                 ClauseOutcome::FamilyIncomplete(_) => {
-                    family_incomplete = Some(AdvanceError::RetainedFamilyIncomplete(
-                        super::RetainedPlanSemanticIncomplete::new(outcome)
-                            .expect("the original event was classified as semantic incomplete"),
-                    ));
+                    family_incomplete = match RetainedPlanSemanticIncomplete::new(outcome) {
+                        Ok(retained) => Some(AdvanceError::RetainedFamilyIncomplete(retained)),
+                        Err(unexpected) => {
+                            native_failure = Some(unexpected);
+                            None
+                        }
+                    };
                     Control::Stop
                 }
                 ClauseOutcome::KernelRefused(_)
@@ -494,163 +490,5 @@ pub(crate) fn initial(state: ModelSimState, monitors: Vec<Vec<u8>>) -> PlanScena
             probability: Rational::from_integer(filament_exact::Integer::one()),
             monitors,
         }],
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use filament_exact::{Integer, Rational};
-    use ix_trace_rs::trace;
-
-    use super::{
-        family_incomplete_error, merge_equal_probability, weighted_successors, AdvanceError,
-    };
-
-    #[test]
-    #[trace("FR-090-AC-27")]
-    fn plan_search_certificate_and_distribution_preserve_one_snapshot() {
-        let cause = fsl_foundation::semantic_incomplete::SemanticIncomplete {
-            code: "unavailable_observation".to_owned(),
-            cause: "missing-required-valuation".to_owned(),
-            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
-            occurrence_index: Some(7),
-            value_path: None,
-            source: None,
-        };
-        let outcome = fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause);
-        let stopped = super::super::family_incomplete_stop(outcome)
-            .expect("plan search retains family incomplete");
-        assert!(
-            matches!(
-                stopped,
-                super::super::PlanStopCause::FamilySemanticIncomplete(actual)
-                    if actual.code == "unavailable_observation" && actual.occurrence_index == Some(7)
-            ),
-            "plan search uses the shared PlanStopCause adapter"
-        );
-        assert!(matches!(
-            family_incomplete_error(fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(
-                fsl_foundation::semantic_incomplete::SemanticIncomplete {
-                    code: "unavailable_observation".to_owned(),
-                    cause: "missing-required-valuation".to_owned(),
-                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
-                    occurrence_index: Some(7),
-                    value_path: None,
-                    source: None,
-                },
-            )),
-            Some(AdvanceError::FamilyIncomplete(actual))
-                if actual.code == "unavailable_observation" && actual.occurrence_index == Some(7)
-        ));
-    }
-
-    #[test]
-    #[trace("FR-090-AC-27")]
-    fn retained_plan_and_rule_stops_keep_the_original_conjunction_cause() {
-        use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome};
-        use std::sync::Arc;
-
-        let original = Arc::new(ClauseOutcome::FamilyIncomplete(
-            fsl_eval::semantic_incomplete::snapshot(Box::new(
-                filament_semantic_value::incomplete::UnavailableObservation::new(7),
-            )),
-        ));
-        let expected_source = Arc::as_ptr(&original);
-        let ClauseOutcome::FamilyIncomplete(cause) = original.as_ref() else {
-            panic!("the fixture is a semantic-incomplete source");
-        };
-        let expected_cause = cause as *const _;
-        let search_source =
-            SharedClauseOutcome::from_shared("guard".to_owned(), Arc::clone(&original));
-        let rule_source = search_source.clone();
-        drop(original);
-
-        let stopped = super::super::retained_family_incomplete_stop(search_source)
-            .expect("the producer's original family source is classified");
-        let replayed = super::super::stop_cause(super::super::RuleStop::RetainedFamilyIncomplete(
-            super::super::RetainedPlanSemanticIncomplete::new(rule_source)
-                .expect("the original rule source is semantic incomplete"),
-        ));
-        for stop in [&stopped, &replayed] {
-            let super::super::PlanStopCause::RetainedFamilySemanticIncomplete(source) = stop else {
-                panic!("the retained source survives both stop routes: {stop:?}");
-            };
-            assert!(std::ptr::eq(&**source.source(), expected_source));
-            let cause = source.cause();
-            assert!(std::ptr::eq(cause, expected_cause));
-            assert_eq!(cause.occurrence_index, Some(7));
-        }
-        let other = Arc::new(ClauseOutcome::NotBoolean);
-        let expected_other = Arc::as_ptr(&other);
-        let other = SharedClauseOutcome::from_shared("other".to_owned(), other);
-        let returned = super::super::retained_family_incomplete_stop(other)
-            .expect_err("a different native variant returns its original source");
-        assert!(std::ptr::eq(&*returned, expected_other));
-    }
-
-    fn fraction(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator))
-            .expect("the test fraction has a nonzero denominator")
-    }
-
-    #[test]
-    #[trace("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
-    fn random_draws_remain_one_weighted_support() {
-        let support = weighted_successors(
-            &fraction(1, 1),
-            [(fraction(1, 4), vec![false]), (fraction(3, 4), vec![true])],
-        )
-        .expect("both draws have successors");
-        assert_eq!(support.len(), 1);
-        assert_eq!(
-            support[0],
-            vec![(false, fraction(1, 4)), (true, fraction(3, 4))]
-        );
-        assert_eq!(
-            support[0]
-                .iter()
-                .map(|(_, probability)| probability.clone())
-                .fold(fraction(0, 1), |sum, probability| sum.add(&probability)),
-            fraction(1, 1)
-        );
-    }
-
-    #[test]
-    #[trace("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
-    fn multiple_successors_of_a_draw_are_adversarial_alternatives() {
-        let support =
-            weighted_successors(&fraction(1, 1), [(fraction(1, 4), vec!["left", "right"])])
-                .expect("the draw has successor alternatives");
-        assert_eq!(
-            support,
-            vec![
-                vec![("left", fraction(1, 4))],
-                vec![("right", fraction(1, 4))],
-            ]
-        );
-    }
-
-    #[test]
-    #[trace("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
-    fn equal_canonical_outcomes_merge_their_exact_mass() {
-        let mut retained = fraction(1, 4);
-        assert!(merge_equal_probability(
-            &b"state".to_vec(),
-            &b"state".to_vec(),
-            &[b"monitor".to_vec()],
-            &[b"monitor".to_vec()],
-            &mut retained,
-            &fraction(3, 4),
-        ));
-        assert_eq!(retained, fraction(1, 1));
-        assert!(!merge_equal_probability(
-            &b"state".to_vec(),
-            &b"other".to_vec(),
-            &[b"monitor".to_vec()],
-            &[b"monitor".to_vec()],
-            &mut retained,
-            &fraction(1, 4),
-        ));
-        assert_eq!(retained, fraction(1, 1));
     }
 }

@@ -13,7 +13,6 @@ use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::contract_check::{ContractClaim, ContractSelection, ContractSimulationInput};
-use fsl_replay::outcome::engine::ContractOutcome;
 use fsl_replay::{Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause};
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
@@ -23,7 +22,7 @@ use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
 use crate::contract_check::{
     self, case_accounting, case_budget, check_contract, ContractInput, ContractRefusal,
-    ContractReport, ContractRequest,
+    ContractOutcome, ContractReport, ContractRequest,
 };
 
 fn invalid_input() -> Refusal {

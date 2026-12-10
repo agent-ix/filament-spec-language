@@ -26,11 +26,19 @@ use std::num::NonZeroU64;
 
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::budget::BudgetStop;
-use fsl_replay::outcome::engine::{Stop, ValueOutcome};
+use fsl_replay::outcome::Stop;
 use fsl_replay::value_check::{
     integers, ClaimForm, ParameterDomain, ReproducedViolation, ValueCheckVerdict, ValueTarget,
 };
 use fsl_replay::{Cancel, Value, ValueCheckUnsupported};
+
+/// The value-validity producer's specialization of replay's base outcome frame.
+pub type ValueOutcome = fsl_replay::outcome::engine::ValueOutcome<
+    Box<ReproducedViolation>,
+    Stop,
+    ClaimForm,
+    ValueCheckUnsupported,
+>;
 
 /// Why the arm settles without a check.
 #[derive(Debug)]

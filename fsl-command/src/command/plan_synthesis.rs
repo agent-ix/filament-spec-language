@@ -15,8 +15,8 @@ use std::time::Duration;
 use filament_exact::{Cancel, Integer, ValueType};
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
 use fsl_analyze::plan_search::{
-    search, Direction, PlanExplored, PlanLengths, PlanResult, PlanSearchError, PlanSearchRequest,
-    PlanStatus, ReportedPlan,
+    search, CheckedPackagePlanCertificateChecker, Direction, PlanExplored, PlanLengths, PlanResult,
+    PlanSearchError, PlanSearchRequest, PlanStatus, ReportedPlan,
 };
 use fsl_analyze::plan_source::{PlanSourceError, SourcePlan};
 use fsl_eval::simulation::model::{
@@ -341,43 +341,15 @@ pub(super) fn run(
     let model_alias = checked
         .grammar_model()
         .ok_or_else(|| method_failure("the checked plan grammar has no model alias"))?;
-    let model_identity = package
-        .graph()
-        .model_package_identity(model_alias)
-        .ok_or_else(|| method_failure("the checked plan grammar has no admitted model"))?;
-    let system = ModelSystem::over_model(
-        ModelSimulationRequest {
-            input: ModelCheckInput::source(package),
-            packages: binding.packages,
-            normalization: effective.spine.model,
-            snapshots: binding.snapshots,
-            initial: binding.initial.clone(),
-            universes: binding.universes.clone(),
-            observation: effective.observation,
-            // Source search, replay and certificate re-derivation use the
-            // accounted native cursor exclusively. A legacy eager expansion
-            // is denied rather than borrowing a planner work counter.
-            expansion: ExpansionLimits { max_candidates: 0 },
-            meter: limits,
-            emit: fsl_package::EmitLimits::new(emit_output_bytes).with_use_location_limits(
-                effective.spine.package.use_location_work_units,
-                effective.spine.package.use_location_storage,
-            ),
-        },
-        model_identity,
-    )
-    .map_err(|failure| match failure {
-        fsl_semantics::model::observation::AdmissionFailure::Refused(record)
-        | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
-            RunCause::SynthesisSnapshot {
-                file: initial.to_owned(),
-                record,
-            }
-        }
-        fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
-            method_failure("initial snapshot admission violated its invariant")
-        }
-    })?;
+    let (system, checker_binding) = plan_model_and_checker_binding(
+        package,
+        model_alias,
+        &binding,
+        effective,
+        limits,
+        emit_output_bytes,
+        initial,
+    )?;
     // Source bounds are part of snapshot admission even when no expression
     // happens to call allInstances and observe the population's cardinality.
     use fsl_eval::simulation::TransitionSystem;
@@ -400,7 +372,7 @@ pub(super) fn run(
             })?;
         for state in system
             .try_initial()
-            .map_err(|stop| plan_failure(PlanSearchError::Expansion(stop)))?
+            .map_err(|stop| plan_failure(PlanSearchError::Expansion(Box::new(stop))))?
         {
             let count = state
                 .state()
@@ -501,6 +473,13 @@ pub(super) fn run(
             });
         }
     }
+    let mut checker = CheckedPackagePlanCertificateChecker::new(
+        package,
+        checked,
+        checker_binding,
+        policies.clone(),
+        limits,
+    );
     let mut rules = SourcePlan::new(package, checked, &system, policies, limits)
         .map_err(|error| source_failure(error, initial, package, intake))?;
     let cancel = Cancel::new();
@@ -512,6 +491,7 @@ pub(super) fn run(
         search(
             &system,
             &mut rules,
+            &mut checker,
             PlanSearchRequest {
                 lengths,
                 limits: request.limits,
@@ -555,6 +535,67 @@ pub(super) fn run(
     )
     .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
+}
+
+#[implements("FR-755-AC-2", "FR-755-AC-4", "FR-262-AC-14", "FR-1037-AC-4")]
+fn plan_model_and_checker_binding<'a>(
+    package: &'a CheckedPackage,
+    model_alias: &str,
+    binding: &fsl_replay::SubjectBinding<'a>,
+    effective: fsl_replay::CallerLimits,
+    limits: fsl_replay::ScalarLimits,
+    emit_output_bytes: u64,
+    initial: &str,
+) -> super::Result<(ModelSystem<'a>, fsl_replay::PlanCertificateBinding<'a>)> {
+    let model_identity = package
+        .graph()
+        .model_package_identity(model_alias)
+        .ok_or_else(|| method_failure("the checked plan grammar has no admitted model"))?;
+    let emit_limits = fsl_package::EmitLimits::new(emit_output_bytes).with_use_location_limits(
+        effective.spine.package.use_location_work_units,
+        effective.spine.package.use_location_storage,
+    );
+    let checker_binding = fsl_replay::PlanCertificateBinding {
+        packages: binding.packages,
+        normalization: effective.spine.model,
+        snapshots: binding.snapshots,
+        initial: binding.initial.clone(),
+        universes: binding.universes.clone(),
+        expansion: ExpansionLimits { max_candidates: 0 },
+        observation: effective.observation,
+        emit: emit_limits.clone(),
+    };
+    let system = ModelSystem::over_model(
+        ModelSimulationRequest {
+            input: ModelCheckInput::source(package),
+            packages: binding.packages,
+            normalization: effective.spine.model,
+            snapshots: binding.snapshots,
+            initial: binding.initial.clone(),
+            universes: binding.universes.clone(),
+            observation: effective.observation,
+            // Source search, replay and certificate re-derivation use the
+            // accounted native cursor exclusively. A legacy eager expansion
+            // is denied rather than borrowing a planner work counter.
+            expansion: ExpansionLimits { max_candidates: 0 },
+            meter: limits,
+            emit: emit_limits,
+        },
+        model_identity,
+    )
+    .map_err(|failure| match failure {
+        fsl_semantics::model::observation::AdmissionFailure::Refused(record)
+        | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
+            RunCause::SynthesisSnapshot {
+                file: initial.to_owned(),
+                record,
+            }
+        }
+        fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
+            method_failure("initial snapshot admission violated its invariant")
+        }
+    })?;
+    Ok((system, checker_binding))
 }
 
 #[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
@@ -913,17 +954,18 @@ fn source_failure(
 #[implements("FR-262-AC-14", "FR-286-AC-43")]
 fn plan_failure(error: PlanSearchError) -> RunCause {
     let error = match error {
-        PlanSearchError::NativeEvaluation(
+        PlanSearchError::NativeEvaluation(outcome) => match *outcome {
             fsl_eval::simulation::model::ClauseOutcome::Allocation {
                 requested,
                 location,
-            },
-        ) => {
-            return RunCause::NativeConstruction {
-                requested,
-                location,
+            } => {
+                return RunCause::NativeConstruction {
+                    requested,
+                    location,
+                }
             }
-        }
+            other => PlanSearchError::NativeEvaluation(Box::new(other)),
+        },
         PlanSearchError::RetainedNativeEvaluation(original)
             if matches!(
                 &*original,
@@ -934,15 +976,14 @@ fn plan_failure(error: PlanSearchError) -> RunCause {
         }
         other => other,
     };
-    if let PlanSearchError::RuleStopped(fsl_analyze::plan_search::RuleStop::NativeConstruction(
-        stop,
-    )) = &error
-    {
-        if let Some(requested) = stop.allocation_requested {
-            return RunCause::NativeConstruction {
-                requested,
-                location: None,
-            };
+    if let PlanSearchError::RuleStopped(stop) = &error {
+        if let fsl_analyze::plan_search::RuleStop::NativeConstruction(stop) = stop.as_ref() {
+            if let Some(requested) = stop.allocation_requested {
+                return RunCause::NativeConstruction {
+                    requested,
+                    location: None,
+                };
+            }
         }
     }
     if let PlanSearchError::Expansion(stop) = &error {
@@ -1114,7 +1155,7 @@ mod tests {
             requested: usize::MAX,
             location: Some(point.clone()),
         };
-        match plan_failure(PlanSearchError::NativeEvaluation(original)) {
+        match plan_failure(PlanSearchError::NativeEvaluation(Box::new(original))) {
             RunCause::NativeConstruction {
                 requested,
                 location: Some(location),
@@ -1127,8 +1168,8 @@ mod tests {
         }
         let stop = fsl_eval::simulation::ExpansionStop::allocation(17);
         for original in [
-            PlanSearchError::Expansion(stop),
-            PlanSearchError::RuleStopped(RuleStop::NativeConstruction(stop)),
+            PlanSearchError::Expansion(Box::new(stop)),
+            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeConstruction(Box::new(stop)))),
         ] {
             assert!(matches!(
                 plan_failure(original),
@@ -1204,7 +1245,7 @@ mod tests {
                 ..
             }
         ));
-        let owned = PlanSearchError::NativeEvaluation(ClauseOutcome::NotBoolean);
+        let owned = PlanSearchError::NativeEvaluation(Box::new(ClauseOutcome::NotBoolean));
         assert!(matches!(
             plan_failure(owned),
             RunCause::SynthesisRequest {
@@ -1237,12 +1278,12 @@ mod tests {
             } else {
                 let location = ExpressionLocation::at(ExpressionOwner::Expression, &[4, 1]);
                 let original_chain = location.chain_address();
-                let cause = plan_failure(PlanSearchError::NativeEvaluation(
+                let cause = plan_failure(PlanSearchError::NativeEvaluation(Box::new(
                     ClauseOutcome::Allocation {
                         requested: 4096,
                         location: Some(location),
                     },
-                ));
+                )));
                 let RunCause::NativeConstruction {
                     requested: 4096,
                     location: Some(location),
