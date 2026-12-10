@@ -49,6 +49,7 @@ mod dimension_equivalence;
 mod division_law_selection;
 #[cfg(feature = "test-support")]
 mod enum_type_admission;
+mod fr400_graph_charges;
 mod ieee_profiles;
 mod import_view_names;
 mod imported_call;

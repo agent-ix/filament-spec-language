@@ -944,6 +944,70 @@ fn a_copy_group_carries_the_exchange_of_the_body_s_atoms() {
     assert!(clause(&["V"], one).copy_group().generators().is_empty());
 }
 
+/// FR-400-AC-70 (source route): the fairness-preserving copy group of each
+/// clause is the one recorded before the group was stored on the clause.
+#[trace("FR-400-AC-70")]
+#[test]
+fn each_clause_has_the_recorded_fairness_preserving_copy_group() {
+    const FAIR: &str = "fair weak V::ConfigVersion::step;";
+    let header = "hyper H using inf over behaviours (v: V::ConfigVersion)";
+    let pair = |a: &str, b: &str| {
+        format!(
+            "{header} forall trace a of V {a} forall trace b of V {b} {STEP_INPUT_MATCH} \
+             {{ {READ_A_B} }}"
+        )
+    };
+    let two_classes = |a: &str, c: &str| {
+        format!(
+            "{header} forall trace a of V {a} forall trace b of V {a} \
+             forall trace c of V {c} forall trace d of V {c} \
+             {{ always (holds(v.versionNumber @ a = v.versionNumber @ b) \
+             and holds(v.versionNumber @ c = v.versionNumber @ d)) }}"
+        )
+    };
+    let three = format!(
+        "{header} forall trace a of V forall trace b of V forall trace c of V \
+         {{ always (holds(v.versionNumber @ a = v.versionNumber @ b) \
+         and holds(v.versionNumber @ b = v.versionNumber @ c) \
+         and holds(v.versionNumber @ a = v.versionNumber @ c)) }}"
+    );
+    let corpus = [
+        ("non-interference", non_interference()),
+        ("fair on one", pair(FAIR, "")),
+        ("fair on both", pair(FAIR, FAIR)),
+        ("three", three),
+        ("two classes", two_classes("", "")),
+        ("first class fair", two_classes(FAIR, "")),
+        ("second class fair", two_classes("", FAIR)),
+        ("opaque", OPAQUE.to_owned()),
+    ];
+    let mut out = String::new();
+    for (name, declaration) in corpus {
+        let checked = clause(&["V"], &declaration);
+        let render = |group: &CopyGroup| {
+            let generators: Vec<_> = group
+                .generators()
+                .iter()
+                .map(|generator| {
+                    (
+                        generator.first(),
+                        generator.second(),
+                        generator.atoms().to_vec(),
+                    )
+                })
+                .collect();
+            format!("{:?} {generators:?}", group.classes())
+        };
+        let kept = fsl_semantics::evaluator::fairness_preserving_copy_group(&checked.0);
+        out.push_str(&format!(
+            "{name}: all {} kept {}\n",
+            render(checked.copy_group()),
+            render(&kept)
+        ));
+    }
+    assert_eq!(out, include_str!("fr400_copy_groups.expected"), "{out}");
+}
+
 /// TC-605: a bound relation exposes an operation-contract claim, while an
 /// unbound one has no code claim. This does not assert the finalized package
 /// claim identities or relation payload.
