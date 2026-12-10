@@ -3900,7 +3900,16 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let [member] = members.as_slice() else {
                     return Err(fault("reader-option-value-has-one-member").into());
                 };
-                let child = self.project_argument(id, member, context, locals)?;
+                // The emitter writes the payload as the member's binding.
+                let payload = match member {
+                    CheckedTerm::Binding { value, .. } => value.as_ref(),
+                    other => other,
+                };
+                let children = self.project_terms(id, std::iter::once(payload), context, locals)?;
+                let [child] = children.as_slice() else {
+                    return Err(fault("reader-option-value-has-one-member").into());
+                };
+                let child = *child;
                 (
                     NodeKind::OptionSome(child),
                     self.copy_indices(&[child])?,
@@ -8619,6 +8628,106 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
                 .len(),
             locations.len()
         );
+    }
+
+    /// Project `name` of `source` through the unpaid reader route and return
+    /// the sorted paths of the applications it locates, beside the sorted
+    /// paths the admitted cursor reads for the same function with no limit.
+    fn unpaid_and_admitted_body_paths(
+        source: &str,
+        name: &str,
+    ) -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
+        let (_, checked) = crate::emit::tests::package_from_text(source);
+        let request = crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20));
+        let emission = crate::emit(&checked, &request).unwrap();
+        let admitted = match filament_contract_model::read_checked_package(
+            emission.package().bytes(),
+            crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+            emission.evidence(),
+        ) {
+            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            other => panic!("the authentic emitted body must read: {other:?}"),
+        };
+        let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+        let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
+        let package = crate::BarePackage::new(&admitted)
+            .with_supply(
+                crate::BareSupply {
+                    identities: &identities,
+                    equality: None,
+                },
+                &mut budget,
+            )
+            .unwrap();
+        let projection = package.project_function(name).unwrap().unwrap();
+        let mut located: Vec<Vec<usize>> = projection
+            .located_applications()
+            .map(|(location, _)| location.path())
+            .collect();
+        located.sort();
+
+        let rows = &admitted.checked_term_data().unwrap().body_locations;
+        let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &rows[0].location.origin;
+        let mut cursor = admitted.body_locations(function, u64::MAX).unwrap();
+        let mut read = Vec::new();
+        while let Some(view) = cursor.next_location().unwrap() {
+            read.push(
+                view.path
+                    .iter()
+                    .map(|ordinal| match ordinal {
+                        filament_contract_model::CheckedKeyOrdinal::Safe(value) => {
+                            usize::try_from(*value).unwrap()
+                        }
+                        other => panic!("a small body has safe ordinals: {other:?}"),
+                    })
+                    .collect(),
+            );
+        }
+        read.sort();
+        (located, read)
+    }
+
+    /// FSpec FR-322-AC-539/540: the unpaid route's reconstruction allowance
+    /// follows option values, so a body under `Some(..)` is projected with
+    /// every application located. The first source is FSpec's BL-PS01 producer
+    /// vector; the second puts most of the walk below two option values.
+    #[trace("FSpec-FR-322-AC-539", "FSpec-FR-322-AC-540")]
+    #[test]
+    fn an_option_body_projects_with_every_application_located() {
+        let vectors: serde_json::Value = serde_json::from_slice(
+            filament_specification::published_file(
+                "proposals/checked-package-v2/checked-term-data-vectors.json",
+            )
+            .expect("the FSpec checked-term-data vectors are published"),
+        )
+        .expect("the FSpec checked-term-data vectors are JSON");
+        let vector = vectors["body_locations"]["producer_expectations"]
+            .as_array()
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row["id"] == "BL-PS01-nested-option-record-tuple")
+            })
+            .expect("the nested option producer vector is marked");
+        let (located, read) =
+            unpaid_and_admitted_body_paths(vector["source"].as_str().unwrap(), "nested");
+        assert_eq!(
+            located.len() as u64,
+            vector["expected_rows"].as_u64().unwrap()
+        );
+        assert_eq!(located, read);
+
+        let fields: Vec<String> = (0..64).map(|n| format!("f{n}: Integer;")).collect();
+        let values: Vec<String> = (1..64).map(|n| format!("f{n}: x")).collect();
+        let source = format!(
+            "record Wide {{ {} }}\n\
+             function wide using v(x: Integer): Option<Option<Wide>> pure \
+             {{ Some(Some(Wide {{ f0: x + 1, {} }})) }}\n",
+            fields.join(" "),
+            values.join(", ")
+        );
+        let (located, read) = unpaid_and_admitted_body_paths(&source, "wide");
+        assert_eq!(located.len(), 1);
+        assert_eq!(located, read);
     }
 
     #[trace("FR-531-AC-39", "FSpec-FR-322-AC-510")]
