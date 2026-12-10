@@ -1755,7 +1755,7 @@ impl Row {
                     | ReplayRefusal::ReplayMaterializationReservationSizeOverflow
             )
         {
-            return Err(ModelCheckSettlementError::ReplayMaterialization(refusal));
+            return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(refusal)));
         }
         if let Some(requested) = refusal.native_allocation_requested() {
             return Err(ModelCheckSettlementError::NativeConstruction(
@@ -2040,10 +2040,12 @@ mod replay_materialization_settlement_tests {
             consumed: 8,
             requested: 5,
         };
-        let Err(ModelCheckSettlementError::ReplayMaterialization(ReplayRefusal::OutputAdmission(
-            actual,
-        ))) = Row::refused(ReplayRefusal::OutputAdmission(failure))
+        let Err(ModelCheckSettlementError::ReplayMaterialization(refusal)) =
+            Row::refused(ReplayRefusal::OutputAdmission(failure))
         else {
+            panic!("output admission must retain the original replay refusal")
+        };
+        let ReplayRefusal::OutputAdmission(actual) = *refusal else {
             panic!("output admission must retain the original replay refusal")
         };
         assert_eq!(actual, failure);
@@ -2052,15 +2054,18 @@ mod replay_materialization_settlement_tests {
             Row::refused(ReplayRefusal::ReplayMaterializationHostAllocationFailed {
                 requested: 4096,
             }),
-            Err(ModelCheckSettlementError::ReplayMaterialization(
+            Err(ModelCheckSettlementError::ReplayMaterialization(refusal)) if matches!(
+                refusal.as_ref(),
                 ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 4096 }
-            ))
+            )
         ));
         assert!(matches!(
             Row::refused(ReplayRefusal::ReplayMaterializationReservationSizeOverflow),
-            Err(ModelCheckSettlementError::ReplayMaterialization(
-                ReplayRefusal::ReplayMaterializationReservationSizeOverflow
-            ))
+            Err(ModelCheckSettlementError::ReplayMaterialization(refusal))
+                if matches!(
+                    refusal.as_ref(),
+                    ReplayRefusal::ReplayMaterializationReservationSizeOverflow
+                )
         ));
     }
 }

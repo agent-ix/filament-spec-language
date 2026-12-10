@@ -52,6 +52,7 @@ name = "filament-spec-language"
 layer = "root"
 core = false
 normal = [
+    "filament-checked",
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
@@ -347,6 +348,32 @@ exact_normal = [
 ]
 
 [[packages]]
+name = "fsl-semantics-value"
+layer = "3"
+core = true
+normal = [
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-foundation",
+    "filament-canonical",
+]
+dev = []
+build = []
+exact_normal = [
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-foundation",
+    "filament-canonical",
+    "ix-trace-rs",
+    "serde",
+    "serde_json",
+    "thiserror",
+]
+
+[[packages]]
 name = "fsl-semantics"
 layer = "3"
 core = true
@@ -358,6 +385,7 @@ normal = [
     "filament-walk",
     "fsl-forms",
     "fsl-foundation",
+    "fsl-semantics-value",
     "filament-canonical",
 ]
 dev = ["filament-specification-qualification", "fsl-cst", "fsl-proptest-policy"]
@@ -417,7 +445,7 @@ sideways = 0
 [[module_rules]]
 name = "fsl-semantics"
 plan = "spec/architecture/semantics-split.toml"
-upward = 19
+upward = 0
 sideways = 0
 
 [[module_rules]]

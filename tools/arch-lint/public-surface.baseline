@@ -2845,7 +2845,6 @@ baseline	fsl-analyze	function	exact_probabilistic::reward_interval::decide_expec
 origin	fsl-analyze	function	exact_probabilistic::rows::free_delays_choice
 baseline	fsl-analyze	function	exact_probabilistic::rows::free_delays_choice
 origin	fsl-analyze	function	exact_probabilistic::settle::settle_product_refusal
-baseline	fsl-analyze	function	exact_probabilistic::settle::settle_product_refusal
 origin	fsl-analyze	function	exact_probabilistic::unbounded::avoiding_policy
 baseline	fsl-analyze	function	exact_probabilistic::unbounded::avoiding_policy
 origin	fsl-analyze	function	exact_probabilistic::unbounded::decide_always
@@ -4175,7 +4174,6 @@ baseline	fsl-analyze	reexport	exact_probabilistic::policy_action
 origin	fsl-analyze	reexport	exact_probabilistic::produce_witness
 baseline	fsl-analyze	reexport	exact_probabilistic::produce_witness
 origin	fsl-analyze	reexport	exact_probabilistic::settle_product_refusal
-baseline	fsl-analyze	reexport	exact_probabilistic::settle_product_refusal
 origin	fsl-analyze	reexport	exact_probabilistic::witness_scheduler
 baseline	fsl-analyze	reexport	exact_probabilistic::witness_scheduler
 origin	fsl-analyze	reexport	model_check::AbstractProtocolBinding
@@ -74643,4 +74641,4 @@ baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 origin	fsl-string-edge	variant	error::Error::RulesRead
 baseline	fsl-string-edge	variant	error::Error::RulesRead
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x1a06a6b7aae52e79
+# active fingerprint: 0x8cd2c8bce120e461

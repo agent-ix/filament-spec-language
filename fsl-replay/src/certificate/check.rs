@@ -96,20 +96,20 @@ fn bounded(
 /// A finished check: a rejection or a stop, or a refusal.
 pub(super) enum Halt {
     /// A rejection or a stop.
-    Check(TemporalCertificateCheck),
+    Check(Box<TemporalCertificateCheck>),
     /// The request, not the certificate, is at fault.
-    Refusal(ClosureRefusal),
+    Refusal(Box<ClosureRefusal>),
 }
 
 impl From<ClosureRefusal> for Halt {
     fn from(refusal: ClosureRefusal) -> Self {
-        Self::Refusal(refusal)
+        Self::Refusal(Box::new(refusal))
     }
 }
 
 impl From<EncodingRefusal> for Halt {
     fn from(refusal: EncodingRefusal) -> Self {
-        Self::Refusal(refusal.into())
+        Self::Refusal(Box::new(refusal.into()))
     }
 }
 
@@ -120,20 +120,20 @@ pub(super) type Step<T> = Result<T, Halt>;
 pub(super) fn finish(run: Step<()>) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     match run {
         Ok(()) => Ok(TemporalCertificateCheck::Accepted),
-        Err(Halt::Check(result)) => Ok(result),
-        Err(Halt::Refusal(refusal)) => Err(refusal),
+        Err(Halt::Check(result)) => Ok(*result),
+        Err(Halt::Refusal(refusal)) => Err(*refusal),
     }
 }
 
 /// The stop at `limit`, set to `value`.
 pub(super) fn stopped(limit: ModelCheckLimit, value: u64) -> Halt {
-    Halt::Check(TemporalCertificateCheck::Stopped(
+    Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
         IncompleteCause::LimitReached {
             limit,
             value,
             required: None,
         },
-    ))
+    )))
 }
 
 /// Preserve a semantic incomplete result as a product result, not a budget
@@ -142,16 +142,16 @@ pub(super) fn stopped(limit: ModelCheckLimit, value: u64) -> Halt {
 pub(super) fn family_incomplete(
     cause: fsl_foundation::semantic_incomplete::SemanticIncomplete,
 ) -> Halt {
-    Halt::Check(TemporalCertificateCheck::FamilyIncomplete(cause))
+    Halt::Check(Box::new(TemporalCertificateCheck::FamilyIncomplete(cause)))
 }
 
 /// Stop `Cancelled` when `cancel` is cancelled.
 pub(super) fn poll(cancel: &Cancel) -> Step<()> {
     if cancel.poll() {
         if let Some(source) = cancel.cause() {
-            return Err(Halt::Check(TemporalCertificateCheck::Stopped(
+            return Err(Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
                 IncompleteCause::Cancelled { source },
-            )));
+            ))));
         }
     }
     Ok(())
@@ -162,9 +162,9 @@ pub(super) fn poll(cancel: &Cancel) -> Step<()> {
 /// limit, and a broken invariant is `checker`'s fault.
 pub(super) fn expansion_halt(stop: &ExpansionStop, budgets: Budgets, checker: Checker) -> Halt {
     if stop.allocation_requested.is_some() {
-        return Halt::Refusal(ClosureRefusal::from_not_simulated(
+        return Halt::Refusal(Box::new(ClosureRefusal::from_not_simulated(
             fsl_eval::simulation::NotSimulated::native_construction(*stop),
-        ));
+        )));
     }
     match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => stopped(
@@ -175,11 +175,11 @@ pub(super) fn expansion_halt(stop: &ExpansionStop, budgets: Budgets, checker: Ch
             stopped(ModelCheckLimit::MaxCandidates, budgets.max_candidates)
         }
         None if stop.is_internal_failure() => {
-            Halt::Refusal(checker.fault("model-expansion-invariant"))
+            Halt::Refusal(Box::new(checker.fault("model-expansion-invariant")))
         }
-        None => Halt::Check(TemporalCertificateCheck::Stopped(
+        None => Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
             IncompleteCause::ResourceExhausted,
-        )),
+        ))),
     }
 }
 
