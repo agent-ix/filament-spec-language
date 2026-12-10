@@ -2898,15 +2898,15 @@ fn equality_producer_emission_rows_excluding(
                     application: application.clone(),
                 });
             }
-            Ok(EqualityProducerEmissionRow {
-                application: application.clone(),
+            Ok(fsl_package_base::internal::equality_producer_emission_row(
+                application.clone(),
                 checked_node,
                 occurrence,
-                location: filament_exact::Location::new(node.clone(), origin.clone()),
+                filament_exact::Location::new(node.clone(), origin.clone()),
                 source_map_entry,
-                producer_identity: producer_identity.clone(),
+                producer_identity.clone(),
                 producer_data,
-            })
+            ))
         })
         .collect()
 }
@@ -2974,18 +2974,18 @@ fn equality_fact_witness_rows(
                 });
             };
             let owner = wire_node.owner.clone();
-            witnesses.push(EqualityFactWitnessRow {
-                application: row.application().clone(),
-                checked_application: row.checked_node().clone(),
-                occurrence: row.occurrence().clone(),
-                source_map_entry: row.source_map_entry().clone(),
-                structural_key: key.clone(),
+            witnesses.push(fsl_package_base::internal::equality_fact_witness_row(
+                row.application().clone(),
+                row.checked_node().clone(),
+                row.occurrence().clone(),
+                row.source_map_entry().clone(),
+                key.clone(),
                 structural_node,
                 owner,
                 value_type,
                 fact,
-                selected_for_emission: true,
-            });
+                true,
+            ));
             Ok(())
         };
 
@@ -8443,11 +8443,11 @@ fn emit_package_nodes(
             equality_fact_witness_rows,
             retained_nodes,
             temporal_binding_rows,
-            temporal_rows: TemporalRows {
-                clauses: temporal_clause_refs,
-                profile_selections: lock.profile_selections,
-                bindings: temporal_bindings,
-            },
+            temporal_rows: fsl_package_base::internal::temporal_rows(
+                temporal_clause_refs,
+                lock.profile_selections,
+                temporal_bindings,
+            ),
         });
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::RetainedEmissionAssembly,

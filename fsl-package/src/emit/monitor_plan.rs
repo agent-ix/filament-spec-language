@@ -1159,32 +1159,15 @@ pub(super) fn carry_rows(
     }
     let mut producers = retained.equality_producer_identity_rows().to_vec();
     for row in &mut producers {
-        let super::EqualityProducerEmissionRow {
-            application: _,
-            checked_node,
-            occurrence: _,
-            location: _,
-            source_map_entry,
-            producer_identity: _,
-            producer_data: _,
-        } = row;
+        let (checked_node, source_map_entry) =
+            fsl_package_base::internal::equality_producer_rekey_parts_mut(row);
         rekey.id(checked_node);
         rekey.entry(source_map_entry);
     }
     let mut facts = retained.equality_fact_witness_rows().to_vec();
     for row in &mut facts {
-        let super::EqualityFactWitnessRow {
-            application: _,
-            checked_application,
-            occurrence: _,
-            source_map_entry,
-            structural_key: _,
-            structural_node,
-            owner: _,
-            value_type: _,
-            fact,
-            selected_for_emission: _,
-        } = row;
+        let (checked_application, source_map_entry, structural_node, fact) =
+            fsl_package_base::internal::equality_fact_rekey_parts_mut(row);
         rekey.id(checked_application);
         rekey.entry(source_map_entry);
         rekey.id(structural_node);

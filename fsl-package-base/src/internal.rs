@@ -133,6 +133,95 @@ pub fn set_equality_fact_selected_for_emission(
     row.selected_for_emission = selected;
 }
 
+/// Construct writer-owned equality occurrence metadata.
+pub fn equality_producer_emission_row(
+    application: NodeKey,
+    checked_node: filament_contract_model::CheckedNodeId,
+    occurrence: filament_contract_model::CheckedOccurrence,
+    location: filament_exact::Location,
+    source_map_entry: filament_contract_model::CheckedSourceMapEntry,
+    producer_identity: fsl_semantics::check::EqualityProducerIdentity,
+    producer_data: fsl_semantics::check::EqualityProducerData,
+) -> crate::EqualityProducerEmissionRow {
+    crate::EqualityProducerEmissionRow {
+        application,
+        checked_node,
+        occurrence,
+        location,
+        source_map_entry,
+        producer_identity,
+        producer_data,
+    }
+}
+
+/// Construct writer-owned equality fact metadata.
+#[allow(clippy::too_many_arguments)]
+pub fn equality_fact_witness_row(
+    application: NodeKey,
+    checked_application: filament_contract_model::CheckedNodeId,
+    occurrence: filament_contract_model::CheckedOccurrence,
+    source_map_entry: filament_contract_model::CheckedSourceMapEntry,
+    structural_key: NodeKey,
+    structural_node: filament_contract_model::CheckedNodeId,
+    owner: Option<filament_contract_model::CheckedNodeOwner>,
+    value_type: Option<filament_exact::ValueType>,
+    fact: crate::EqualityFactWitness,
+    selected_for_emission: bool,
+) -> crate::EqualityFactWitnessRow {
+    crate::EqualityFactWitnessRow {
+        application,
+        checked_application,
+        occurrence,
+        source_map_entry,
+        structural_key,
+        structural_node,
+        owner,
+        value_type,
+        fact,
+        selected_for_emission,
+    }
+}
+
+/// Construct the wire temporal rows produced by the package writer.
+pub fn temporal_rows(
+    clauses: Vec<crate::TemporalClauseRef>,
+    profile_selections: Vec<filament_contract_model::CheckedSelection>,
+    bindings: Vec<filament_contract_model::TemporalBinding>,
+) -> crate::TemporalRows {
+    crate::TemporalRows {
+        clauses,
+        profile_selections,
+        bindings,
+    }
+}
+
+/// Mutable node and source-map fields for rekeying an equality producer row.
+pub fn equality_producer_rekey_parts_mut(
+    row: &mut crate::EqualityProducerEmissionRow,
+) -> (
+    &mut filament_contract_model::CheckedNodeId,
+    &mut filament_contract_model::CheckedSourceMapEntry,
+) {
+    (&mut row.checked_node, &mut row.source_map_entry)
+}
+
+/// Mutable node, source-map and fact fields for rekeying an equality witness.
+pub fn equality_fact_rekey_parts_mut(
+    row: &mut crate::EqualityFactWitnessRow,
+) -> (
+    &mut filament_contract_model::CheckedNodeId,
+    &mut filament_contract_model::CheckedSourceMapEntry,
+    &mut filament_contract_model::CheckedNodeId,
+    &mut crate::EqualityFactWitness,
+) {
+    (
+        &mut row.checked_application,
+        &mut row.source_map_entry,
+        &mut row.structural_node,
+        &mut row.fact,
+    )
+}
+
 /// Construct the writer-owned package bytes without exposing a facade method.
 pub fn emission_identity(
     kind: crate::EmissionIdentityKind,
