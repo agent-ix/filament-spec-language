@@ -242,8 +242,8 @@ impl<'a> PackageOperationContractInput<'a> {
         abstract_initial: Vec<DocumentRef>,
         position_limit: u64,
     ) -> Result<Self, OperationContractFact> {
-        if fsl_package::occurrence_role(occurrence.origin().role().as_str())
-            != Some(filament_contract_model::CheckedOccurrenceRole::Generated)
+        if occurrence.origin().role().as_str()
+            != filament_contract_model::CheckedOccurrenceRole::Generated.as_wire()
             || package.node_key(declaration).as_ref() != Some(occurrence.node())
         {
             return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
@@ -354,9 +354,7 @@ fn operation_identity(members: &[CheckedTerm; 3]) -> Option<(&CheckedNodeId, &st
 /// declaration order.
 #[implements("FR-940-AC-54")]
 fn package_simulation_claim(claim: OccurrenceKey) -> Result<ContractClaim, ContractSelection> {
-    if fsl_package::occurrence_role(claim.origin().role().as_str())
-        != Some(CheckedOccurrenceRole::Generated)
-    {
+    if claim.origin().role().as_str() != CheckedOccurrenceRole::Generated.as_wire() {
         return Err(ContractSelection::NoForm);
     }
     let ordinal =
@@ -390,10 +388,7 @@ fn package_step_relation_claim(
     claim: OccurrenceKey,
     bound: bool,
 ) -> Result<ContractClaim, ContractSelection> {
-    if fsl_package::occurrence_role(claim.origin().role().as_str())
-        != Some(CheckedOccurrenceRole::Claim)
-        || !bound
-    {
+    if claim.origin().role().as_str() != CheckedOccurrenceRole::Claim.as_wire() || !bound {
         return Err(ContractSelection::NoForm);
     }
     Ok(ContractClaim {

@@ -51,15 +51,13 @@ use filament_checked::model::protocol::ProtocolNodeId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{
-    CheckedArtifactRef, CheckedDependencySelection, CheckedNodeId, CheckedOperationMember,
-    CheckedPackageLockV2, CheckedPackageV2, CheckedProtocolActivationRow, CheckedSelectionRole,
-    CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef, CheckedTerm, LiteralKind,
-    TemporalBinding,
+    CheckedArtifactRef, CheckedDependencySelection, CheckedNodeId, CheckedNodeKind,
+    CheckedOperationMember, CheckedPackageLockV2, CheckedPackageV2, CheckedProtocolActivationRow,
+    CheckedSelectionRole, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
+    CheckedTerm, LiteralKind, ProtocolForm, TemporalBinding,
 };
 use filament_semantic_value::protocol::LossSelector;
 use ix_trace_rs::implements;
-
-use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 
 use filament_checked::model::protocol::{EdgeKind, Port};
 
@@ -453,16 +451,23 @@ impl<'p> ProtocolView<'p> {
 
 struct Index<'p> {
     nodes: BTreeMap<&'p CheckedNodeId, &'p Node>,
+    package: &'p CheckedPackageV2,
 }
 
 impl<'p> Index<'p> {
     fn new(package: &'p CheckedPackageV2) -> Self {
-        Self::of(&package.resolved_graph().nodes)
+        Self::with_nodes(package, &package.resolved_graph().nodes)
     }
 
-    fn of(nodes: &'p [Node]) -> Self {
+    /// The admitted kind of `node`.
+    fn kind(&self, node: &Node) -> Option<CheckedNodeKind> {
+        self.package.node_kind(&node.node_id)
+    }
+
+    fn with_nodes(package: &'p CheckedPackageV2, nodes: &'p [Node]) -> Self {
         Self {
             nodes: nodes.iter().map(|node| (&node.node_id, node)).collect(),
+            package,
         }
     }
 
@@ -471,9 +476,9 @@ impl<'p> Index<'p> {
             .nodes
             .get(id)
             .copied()
-            .filter(|node| has_tag(node, WireTag::Protocol))
+            .filter(|node| matches!(self.kind(node), Some(CheckedNodeKind::Protocol(_))))
             .ok_or_else(|| ViewRefusal::UnknownProtocol { node: id.clone() })?;
-        if has_form(node, WireTag::Protocol, WireForm::ProtocolClause) {
+        if self.kind(node) == Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolClause)) {
             Ok(node)
         } else {
             Err(ViewRefusal::NotAProtocolClause { node: id.clone() })
@@ -1021,19 +1026,23 @@ pub fn attempts_maximum(
     package: &CheckedPackageV2,
     compensation: &CheckedNodeId,
 ) -> Result<u64, ViewRefusal> {
-    attempts_over(&package.resolved_graph().nodes, compensation)
+    attempts_over(package, &package.resolved_graph().nodes, compensation)
 }
 
 /// [`attempts_maximum`] over the graph nodes themselves.
 pub(crate) fn attempts_over(
+    package: &CheckedPackageV2,
     nodes: &[CheckedSemanticNodeV2],
     compensation: &CheckedNodeId,
 ) -> Result<u64, ViewRefusal> {
-    let node = Index::of(nodes)
+    let index = Index::with_nodes(package, nodes);
+    let node = index
         .nodes
         .get(compensation)
         .copied()
-        .filter(|node| has_form(node, WireTag::Protocol, WireForm::Compensation))
+        .filter(|node| {
+            index.kind(node) == Some(CheckedNodeKind::Protocol(ProtocolForm::Compensation))
+        })
         .ok_or_else(|| ViewRefusal::NotACompensation {
             node: compensation.clone(),
         })?;
@@ -1056,15 +1065,16 @@ pub fn causal_relation(
     package: &CheckedPackageV2,
     protocol: &CheckedNodeId,
 ) -> Result<CausalRelation, ViewRefusal> {
-    relation_over(&package.resolved_graph().nodes, protocol)
+    relation_over(package, &package.resolved_graph().nodes, protocol)
 }
 
 /// [`causal_relation`] over the graph nodes themselves.
 pub(crate) fn relation_over(
+    package: &CheckedPackageV2,
     nodes: &[CheckedSemanticNodeV2],
     protocol: &CheckedNodeId,
 ) -> Result<CausalRelation, ViewRefusal> {
-    let index = Index::of(nodes);
+    let index = Index::with_nodes(package, nodes);
     let clause = index.clause(protocol)?;
     let mut derive = Derive {
         index: &index,
@@ -2089,7 +2099,7 @@ fn reads_from(
             continue;
         }
         let node = index.target(owner, member, id)?;
-        if forced || has_tag(node, WireTag::Value) {
+        if forced || matches!(index.kind(node), Some(CheckedNodeKind::Value(_))) {
             let mut found = Vec::new();
             collect_references(&node.body, &mut found);
             pending.extend(found.into_iter().map(|id| (id, false)));

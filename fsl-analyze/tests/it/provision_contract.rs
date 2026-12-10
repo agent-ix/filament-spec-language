@@ -479,8 +479,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         .expect("the checked Boolean body");
     let mut claims = package.graph().occurrences().filter(|(node, origin, _)| {
         *node == body
-            && fsl_package::occurrence_role(origin.role().as_str())
-                == Some(fsl_package::CheckedOccurrenceRole::Claim)
+            && origin.role().as_str() == fsl_package::CheckedOccurrenceRole::Claim.as_wire()
     });
     let (claim_node, claim_origin, _) = claims
         .next()

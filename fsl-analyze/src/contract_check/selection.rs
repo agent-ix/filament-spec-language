@@ -67,8 +67,16 @@ pub fn select_contract(
     claim: &OccurrenceKey,
 ) -> Result<ContractClaim, ContractSelection> {
     let graph = package.graph();
-    let role = fsl_package::occurrence_role(claim.origin().role().as_str())
-        .ok_or(ContractSelection::NoForm)?;
+    // The roles that select a contract form; every other role selects none.
+    let role = [
+        CheckedOccurrenceRole::Declaration,
+        CheckedOccurrenceRole::Claim,
+        CheckedOccurrenceRole::Anchor,
+        CheckedOccurrenceRole::Generated,
+    ]
+    .into_iter()
+    .find(|role| role.as_wire() == claim.origin().role().as_str())
+    .ok_or(ContractSelection::NoForm)?;
     // A refinement node is minted beside the semantic graph (FR-375), so a
     // `generated` claim is matched by occurrence, not resolved.
     let refinement = graph.refinements_with_facts().find(|(_, facts)| {

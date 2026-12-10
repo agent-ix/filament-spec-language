@@ -1298,7 +1298,7 @@ pub(super) fn protocol_analysis_item<'a>(
         .nodes
         .iter()
         .find(|node| {
-            &*node.semantic_form == "protocol_clause"
+            &*node.semantic_form == filament_contract_model::ProtocolForm::ProtocolClause.as_wire()
                 && node.declaration.as_ref().is_some_and(|declaration| {
                     declaration.qualified_name.last().map(|segment| &**segment)
                         == Some(

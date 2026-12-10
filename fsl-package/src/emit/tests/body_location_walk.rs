@@ -90,35 +90,54 @@ fn assert_cycle_refused(emission: &Emission, wire: &Value, cycle: &[Value]) {
 /// FSpec FR-322-AC-540/541: option values and their record/tuple payloads
 /// contribute no rows, while each reached application visit keeps its exact
 /// occurrence and term ordinal pairing.
-#[trace("FSpec-FR-322-AC-540", "FSpec-FR-322-AC-541")]
+#[trace("FSpec-FR-322-AC-539", "FSpec-FR-322-AC-540", "FSpec-FR-322-AC-541")]
 #[test]
 fn nested_option_record_tuple_walk_emits_one_row_per_application_visit() {
-    let (_, package) = package_from_text(
-        "record Cell { left: Option<Integer>; right: Integer; }\n\
-         tuple Pair(Cell, Option<Integer>);\n\
-         function nested using v(x: Integer): Option<Pair> pure {\n\
-             Some(Pair(Cell { left: Some(x + 1), right: x + 1 }, Some(x + 2)))\n\
-         }\n",
-    );
+    let vectors = serde_json::from_slice::<Value>(
+        filament_specification::published_file(
+            "proposals/checked-package-v2/checked-term-data-vectors.json",
+        )
+        .expect("the FSpec checked-term-data vectors are published"),
+    )
+    .expect("the FSpec checked-term-data vectors are JSON");
+    let producer_vector = vectors["body_locations"]["producer_expectations"]
+        .as_array()
+        .and_then(|vectors| {
+            vectors
+                .iter()
+                .find(|vector| vector["id"] == "BL-PS01-nested-option-record-tuple")
+        })
+        .expect("the nested option producer vector is marked");
+    let source = producer_vector["source"]
+        .as_str()
+        .expect("the producer vector carries source");
+    let (_, package) = package_from_text(source);
     let emission = emit_checked(&package).expect("the package emits");
     let wire = wire(&emission);
     let rows = body_rows(&wire);
     assert_eq!(
         rows.len(),
-        3,
+        producer_vector["expected_rows"].as_u64().unwrap() as usize,
         "each application reached below options is retained"
     );
 
     let nodes = nodes(&wire);
-    let option_ids: Vec<_> = nodes
+    let excluded_value_forms = producer_vector["excluded_value_forms"]
+        .as_array()
+        .expect("excluded producer value forms are listed");
+    let option_values = nodes
         .iter()
         .filter(|node| node["semantic_form"] == "option_value")
+        .count();
+    assert_eq!(option_values, 3, "outer and field options are emitted");
+    let excluded_ids: Vec<_> = nodes
+        .iter()
+        .filter(|node| excluded_value_forms.contains(&node["semantic_form"]))
         .map(|node| &node["node_id"])
         .collect();
-    assert_eq!(option_ids.len(), 3, "outer and field options are emitted");
     assert!(rows
         .iter()
-        .all(|row| !option_ids.contains(&&row["application"])));
+        .all(|row| !excluded_ids.contains(&&row["application"])));
 
     for row in rows {
         let app = nodes
@@ -158,6 +177,69 @@ fn nested_option_record_tuple_walk_emits_one_row_per_application_visit() {
         keys.len(),
         2,
         "each visit keeps its occurrence/term ordinal key"
+    );
+    assert_eq!(
+        keys,
+        BTreeSet::from([(0, 0), (1, 0)]),
+        "the shared application keeps its exact visit keys"
+    );
+    let distinct_applications = rows
+        .iter()
+        .map(|row| row["application"].to_string())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        distinct_applications.len(),
+        producer_vector["expected_distinct_applications"]
+            .as_u64()
+            .unwrap() as usize
+    );
+    let mut application_keys = std::collections::BTreeMap::<String, Vec<(u64, u64)>>::new();
+    for row in rows {
+        application_keys
+            .entry(row["application"].to_string())
+            .or_default()
+            .push((
+                row["occurrence"]["ordinal"].as_u64().unwrap(),
+                row["term_ordinal"].as_u64().unwrap(),
+            ));
+    }
+    let mut application_keys_by_visits = application_keys
+        .into_values()
+        .map(|mut keys| {
+            keys.sort_unstable();
+            (keys.len() as u64, keys)
+        })
+        .collect::<Vec<_>>();
+    application_keys_by_visits.sort_by_key(|(visits, _)| *visits);
+    let expected_application_keys_by_visits = producer_vector
+        ["expected_application_keys_by_visit_count"]
+        .as_array()
+        .expect("the vector lists exact application visit keys")
+        .iter()
+        .map(|group| {
+            let visits = group["visits"]
+                .as_u64()
+                .expect("a visit count is an integer");
+            let keys = group["occurrence_term_ordinals"]
+                .as_array()
+                .expect("the visit keys are listed")
+                .iter()
+                .map(|key| {
+                    let key = key.as_array().expect("a visit key is a pair");
+                    (
+                        key[0]
+                            .as_u64()
+                            .expect("an occurrence ordinal is an integer"),
+                        key[1].as_u64().expect("a term ordinal is an integer"),
+                    )
+                })
+                .collect::<Vec<_>>();
+            (visits, keys)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        application_keys_by_visits,
+        expected_application_keys_by_visits
     );
 }
 
