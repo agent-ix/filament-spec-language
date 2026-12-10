@@ -18,6 +18,7 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 
+mod compile;
 mod systems;
 
 /// A model unit compiled to the Semantic IR document FR-154 admits.
@@ -1123,30 +1124,14 @@ pub fn compile_model_unit_with_causes(
             format!("model-unit document serialization failed: {error}"),
         )]
     })?;
-    validate_nonobject_links(&document, &encoded, &object_links, parsed)?;
-    let tree = filament_canonical::read(&encoded, limits.intake.input_bytes).map_err(|error| {
-        vec![diagnostic(
-            parsed,
-            CompleteCode::RuntimeInvariant,
-            CompleteCause::EstablishedInvariantBroken,
-            Span { start: 0, end: 0 },
-            format!("model-unit document could not be read for canonicalization: {error}"),
-        )]
-    })?;
-    let bytes = filament_canonical::to_vec(
-        &tree,
-        filament_canonical::Limits::new(limits.intake.input_bytes),
+    compile::canonicalize(
+        parsed,
+        identity,
+        &document,
+        &encoded,
+        &object_links,
+        limits.intake.input_bytes,
     )
-    .map_err(|error| {
-        vec![diagnostic(
-            parsed,
-            CompleteCode::RuntimeInvariant,
-            CompleteCause::EstablishedInvariantBroken,
-            Span { start: 0, end: 0 },
-            format!("model-unit document could not be canonicalized: {error}"),
-        )]
-    })?;
-    Ok(CompiledModelUnit { identity, bytes })
 }
 
 #[implements("FR-710-AC-4")]

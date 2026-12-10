@@ -35326,7 +35326,6 @@ baseline	fsl-replay	enum	planner::transfer::TransferPremiseValue
 origin	fsl-replay	enum	probability_certificate::ProbabilityCertificatePart
 baseline	fsl-replay	enum	probability_certificate::ProbabilityCertificatePart
 origin	fsl-replay	enum	probability_certificate::document::ProbabilityConditional
-baseline	fsl-replay	enum	probability_certificate::document::ProbabilityConditional
 origin	fsl-replay	enum	probability_certificate::document::ProbabilityDocumentError
 baseline	fsl-replay	enum	probability_certificate::document::ProbabilityDocumentError
 origin	fsl-replay	enum	probability_certificate::document::ProbabilityDocumentLimit
@@ -35341,6 +35340,7 @@ origin	fsl-replay	enum	probability_certificate::document::TimedProbabilityRoute
 baseline	fsl-replay	enum	probability_certificate::document::TimedProbabilityRoute
 origin	fsl-replay	enum	probability_certificate::document::WorkloadFreeDelayRefusal
 baseline	fsl-replay	enum	probability_certificate::document::WorkloadFreeDelayRefusal
+baseline	fsl-replay	enum	probability_certificate::document::conditional_wire::ProbabilityConditional	replaces	fsl-replay	enum	probability_certificate::document::ProbabilityConditional
 origin	fsl-replay	enum	probability_certificate::document::fairness::BoundedFairProbabilityPhase
 baseline	fsl-replay	enum	probability_certificate::document::fairness::BoundedFairProbabilityPhase
 origin	fsl-replay	enum	probability_certificate::document::general_long_run::GeneralLongRunControl
@@ -57706,11 +57706,8 @@ baseline	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart:
 origin	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Reset
 baseline	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Reset
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityConditional::Optimum
-baseline	fsl-replay	variant	probability_certificate::document::ProbabilityConditional::Optimum
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityConditional::Ratio
-baseline	fsl-replay	variant	probability_certificate::document::ProbabilityConditional::Ratio
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityConditional::Vacuous
-baseline	fsl-replay	variant	probability_certificate::document::ProbabilityConditional::Vacuous
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentError::Accounting
 baseline	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentError::Accounting
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentError::Build
@@ -57811,6 +57808,9 @@ origin	fsl-replay	variant	probability_certificate::document::WorkloadFreeDelayRe
 baseline	fsl-replay	variant	probability_certificate::document::WorkloadFreeDelayRefusal::ClosesBeforeFiring
 origin	fsl-replay	variant	probability_certificate::document::WorkloadFreeDelayRefusal::ManyFreeEnabled
 baseline	fsl-replay	variant	probability_certificate::document::WorkloadFreeDelayRefusal::ManyFreeEnabled
+baseline	fsl-replay	variant	probability_certificate::document::conditional_wire::ProbabilityConditional::Optimum	replaces	fsl-replay	variant	probability_certificate::document::ProbabilityConditional::Optimum
+baseline	fsl-replay	variant	probability_certificate::document::conditional_wire::ProbabilityConditional::Ratio	replaces	fsl-replay	variant	probability_certificate::document::ProbabilityConditional::Ratio
+baseline	fsl-replay	variant	probability_certificate::document::conditional_wire::ProbabilityConditional::Vacuous	replaces	fsl-replay	variant	probability_certificate::document::ProbabilityConditional::Vacuous
 origin	fsl-replay	variant	probability_certificate::document::fairness::BoundedFairProbabilityPhase::Declaration
 baseline	fsl-replay	variant	probability_certificate::document::fairness::BoundedFairProbabilityPhase::Declaration
 origin	fsl-replay	variant	probability_certificate::document::fairness::BoundedFairProbabilityPhase::Equality
@@ -74649,4 +74649,4 @@ baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 origin	fsl-string-edge	variant	error::Error::RulesRead
 baseline	fsl-string-edge	variant	error::Error::RulesRead
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x51dbe1b8c75ed9e3
+# active fingerprint: 0x0722c825587b16ff

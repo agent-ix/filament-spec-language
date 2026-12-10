@@ -980,108 +980,12 @@ struct WireDocument {
     policy: Option<Vec<WirePolicy>>,
 }
 
-/// The shared closed conditioning payload. Each enclosing certificate family
-/// still admits only the roles its original checked claim establishes.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(tag = "mode", deny_unknown_fields)]
-pub enum ProbabilityConditional<D = Box<serde_json::value::RawValue>> {
-    /// A conditional quotient with exact numerator and denominator parts.
-    #[serde(rename = "ratio")]
-    Ratio {
-        /// Evidence for the joint activated numerator.
-        numerator: D,
-        /// Evidence for activation probability.
-        denominator: D,
-    },
-    /// An exact post-activation envelope and original reset/activation proof.
-    #[serde(rename = "optimum")]
-    Optimum {
-        /// Evidence rebuilt in the original first-activation role.
-        post: D,
-        /// Evidence establishing the original activation premise.
-        reset: D,
-    },
-    /// Independent enumeration established that activation is unreachable.
-    #[serde(rename = "vacuous")]
-    Vacuous,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, bound(deserialize = "D: Deserialize<'de>"))]
-struct ConditionalParts<D> {
-    mode: String,
-    #[serde(default, deserialize_with = "present_conditional_part")]
-    numerator: Option<D>,
-    #[serde(default, deserialize_with = "present_conditional_part")]
-    denominator: Option<D>,
-    #[serde(default, deserialize_with = "present_conditional_part")]
-    post: Option<D>,
-    #[serde(default, deserialize_with = "present_conditional_part")]
-    reset: Option<D>,
-}
-
-#[implements("FR-920-AC-12")]
-fn present_conditional_part<'de, D: Deserialize<'de>, De: serde::Deserializer<'de>>(
-    deserializer: De,
-) -> Result<Option<D>, De::Error> {
-    D::deserialize(deserializer).map(Some)
-}
-
-impl<'de, D: Deserialize<'de>> Deserialize<'de> for ProbabilityConditional<D> {
-    #[implements("FR-920-AC-12")]
-    fn deserialize<De: serde::Deserializer<'de>>(deserializer: De) -> Result<Self, De::Error> {
-        // An internally tagged enum buffers its payload, losing RawValue's
-        // original octets. Read typed parts directly from the JSON stream.
-        let parts = ConditionalParts::<D>::deserialize(deserializer)?;
-        match (
-            parts.mode.as_str(),
-            parts.numerator,
-            parts.denominator,
-            parts.post,
-            parts.reset,
-        ) {
-            ("ratio", Some(numerator), Some(denominator), None, None) => Ok(Self::Ratio {
-                numerator,
-                denominator,
-            }),
-            ("optimum", None, None, Some(post), Some(reset)) => Ok(Self::Optimum { post, reset }),
-            ("vacuous", None, None, None, None) => Ok(Self::Vacuous),
-            _ => Err(<De::Error as serde::de::Error>::custom(
-                "closed conditional member set",
-            )),
-        }
-    }
-}
-
+mod conditional_wire;
+pub use conditional_wire::ProbabilityConditional;
+pub(super) use conditional_wire::present_conditional_part;
 #[cfg(test)]
-mod conditional_wire_tests {
-    use super::ProbabilityConditional;
-    use ix_trace_rs::trace;
-
-    #[trace("FR-920-AC-12")]
-    #[test]
-    fn shared_conditional_payload_preserves_raw_parts_and_rejects_mixed_or_null_members() {
-        let bytes = br#"{"mode":"ratio","numerator":{"value" : 1},"denominator":{"value":2}}"#;
-        let ProbabilityConditional::Ratio {
-            numerator,
-            denominator,
-        } = serde_json::from_slice::<ProbabilityConditional>(bytes).expect("typed raw parts")
-        else {
-            panic!("ratio role");
-        };
-        assert_eq!(numerator.get(), r#"{"value" : 1}"#);
-        assert_eq!(denominator.get(), r#"{"value":2}"#);
-        for bytes in [
-            br#"{"mode":"vacuous","post":null}"#.as_slice(),
-            br#"{"mode":"ratio","numerator":{},"denominator":{},"post":{}}"#,
-            br#"{"mode":"ratio","numerator":{}}"#,
-            br#"{"mode":"optimum","post":{},"reset":{},"extra":true}"#,
-        ] {
-            assert!(serde_json::from_slice::<ProbabilityConditional>(bytes).is_err());
-        }
-    }
-}
-
+#[path = "document/conditional_wire/tests.rs"]
+mod conditional_wire_tests;
 fn poll(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
     poll_cancel(cancel).map_err(Into::into)
 }
@@ -2860,7 +2764,10 @@ fn check_document_bytes(
     if identity != *item || !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    if let Some(outcome) = instancing_outcome(system, bind_claim(claims, claim_facts(system), item, cancel)?)? {
+    if let Some(outcome) = instancing_outcome(
+        system,
+        bind_claim(claims, claim_facts(system), item, cancel)?,
+    )? {
         return Ok(outcome);
     }
     match dispatch {

@@ -125,7 +125,7 @@ fn raw_protocol_step_refuses_wrapper_and_state_shape_at_the_original_pointer() {
 #[test]
 fn protocol_counterexample_uses_the_same_raw_step_reader_and_numeric_selector() {
     let wrapper = json!({"transition":{"type":"protocol-transition","step":"event"},
-        "post_state":{"key":"WzAsW11d"}, "send_record":{"value":true}});
+            "post_state":{"key":"WzAsW11d"}, "send_record":{"value":true}});
     let mut document = json!({
         "trace":"model", "kind":"deadlock", "initial_state":7,
         "prefix":[wrapper], "loop":[], "over_binding":null,
@@ -1823,7 +1823,7 @@ fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
     assert_eq!(
         first["end"],
         json!({"type": "time-lock", "state": state(&key(2)).expect("spelled"),
-            "stamp": {"numerator": "7", "denominator": "2"}})
+                "stamp": {"numerator": "7", "denominator": "2"}})
     );
     assert_eq!(witnesses[5].end, None);
     assert!(sampled_witness_wire(&witnesses[5], &types)
