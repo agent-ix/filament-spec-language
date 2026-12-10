@@ -1866,7 +1866,7 @@ impl Row {
                 Self::incomplete(cause, limit_reached)
             }
             Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => Self::incomplete(
-                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                IncompleteCause::FamilySemanticIncomplete(cause),
                 None,
             ),
             Ok(TemporalCertificateCheck::MemoryBoundReached { bound, states }) => {
@@ -2145,7 +2145,7 @@ mod family_incomplete_settlement_tests {
         let code_ptr = cause.code.as_ptr();
         let mut owner = output_owner();
         let row = Row::of_check(
-            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)),
+            Ok(TemporalCertificateCheck::FamilyIncomplete(Box::new(cause))),
             || panic!("an incomplete certificate is not accepted"),
             &mut owner,
         )
