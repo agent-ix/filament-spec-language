@@ -1696,7 +1696,7 @@ pub fn run_package_valuation(
             }
             fsl_eval::temporal::ValuationStop::Letter(
                 fsl_eval::temporal::LetterStop::FamilyIncomplete(cause),
-            ) => ClauseDisposition::Temporal(TemporalVerdict::FamilyIncomplete(*cause)),
+            ) => ClauseDisposition::Temporal(TemporalVerdict::FamilyIncomplete(Box::new(*cause))),
             fsl_eval::temporal::ValuationStop::Letter(_)
             | fsl_eval::temporal::ValuationStop::Refused(_) => ClauseDisposition::EvaluateFault(
                 filament_semantic_value::catalog::InternalFault::new(
@@ -2784,7 +2784,7 @@ fn run_temporal_meter(
             Err(fsl_eval::temporal::ValuationStop::Letter(
                 fsl_eval::temporal::LetterStop::FamilyIncomplete(cause),
             )) => late(ClauseDisposition::Temporal(
-                TemporalVerdict::FamilyIncomplete(*cause),
+                TemporalVerdict::FamilyIncomplete(Box::new(*cause)),
             )),
             Err(
                 fsl_eval::temporal::ValuationStop::Letter(_)
@@ -3842,7 +3842,7 @@ pub(crate) fn with_decisive_by<C>(
         }
         Some(Err(DecisiveStop::FamilyIncomplete(cause))) => {
             return stopped(ClauseDisposition::Temporal(
-                TemporalVerdict::FamilyIncomplete(*cause),
+                TemporalVerdict::FamilyIncomplete(Box::new(*cause)),
             ));
         }
         Some(Err(DecisiveStop::Encoding(error))) => {
@@ -4462,7 +4462,9 @@ fn window_verdict<E>(
         }
         WindowVerdict::Undefined(undefined) => verdict_of_undefined(undefined),
         WindowVerdict::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
-        WindowVerdict::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(*cause),
+        WindowVerdict::FamilyIncomplete(cause) => {
+            TemporalVerdict::FamilyIncomplete(Box::new(*cause))
+        }
         WindowVerdict::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
             limit: "max_window_values",
             value: reached.limit,
@@ -4934,7 +4936,9 @@ pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
             TemporalVerdict::MissingFairnessPremise { constraint }
         }
         TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
-        TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(*cause),
+        TemporalOutcome::FamilyIncomplete(cause) => {
+            TemporalVerdict::FamilyIncomplete(Box::new(*cause))
+        }
         TemporalOutcome::FamilyIncompleteShared(cause) => {
             TemporalVerdict::SharedFamilyIncomplete(cause)
         }

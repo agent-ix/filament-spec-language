@@ -365,8 +365,9 @@ pub(super) fn run_model(
                 disposition = ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete));
             }
             Some(Err(DecisiveStop::FamilyIncomplete(cause))) => {
-                disposition =
-                    ClauseDisposition::Temporal(TemporalVerdict::FamilyIncomplete(*cause));
+                disposition = ClauseDisposition::Temporal(TemporalVerdict::FamilyIncomplete(
+                    Box::new(*cause),
+                ));
             }
             Some(Err(DecisiveStop::Encoding(error))) => {
                 disposition = ClauseDisposition::TemporalRefusal(super::temporal::trace_refusal(
