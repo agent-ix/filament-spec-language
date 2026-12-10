@@ -13,7 +13,7 @@ mod funded_population_tests {
     /// Its ordinary StateModel output is the independent ordering oracle.
     fn model() -> StateModel {
         let mut document: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../examples/config-version/model.semantic-ir.json"
+            "../../../../examples/config-version/model.semantic-ir.json"
         ))
         .expect("real native semantic-IR fixture");
         let rows = document["populations"]
