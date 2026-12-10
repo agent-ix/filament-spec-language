@@ -26,7 +26,7 @@ use ix_trace_rs::{implements, trace};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::fspec_standard::{self, Settled};
+use fsl_qualification::test_support::fspec_standard::{self, Settled};
 
 const RUNNER: &str = "finite-window";
 const PROFILE: &str = "filament.temporal.timestamped-event.finite-window/v1";
@@ -1168,7 +1168,7 @@ fn a_finite_window_runner_error_is_an_error_and_cannot_be_keyed() {
         panic!("a runner error was not Settled::Error: {settled:?}");
     };
     assert!(text.contains("no source operator adapter"), "{text}");
-    static KEYED: &[crate::fspec_pending::Pending] = &[crate::fspec_pending::Pending {
+    static KEYED: &[fsl_qualification::test_support::fspec_pending::Pending] = &[fsl_qualification::test_support::fspec_pending::Pending {
         runner: RUNNER,
         case: "FWV-X",
         ticket: "QSL-3027",

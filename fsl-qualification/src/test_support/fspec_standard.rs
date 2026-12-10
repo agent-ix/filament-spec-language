@@ -7,29 +7,29 @@
 //!
 //! A case that does not match its fixture, or that no source adapter can
 //! execute, fails the run unless the checked-in registry in
-//! [`crate::fspec_pending`] keys it to an open ticket. A keyed case that
+//! [`super::fspec_pending`] keys it to an open ticket. A keyed case that
 //! starts to match fails the run too, so a fixed gap cannot stay on the list.
 
 use std::collections::BTreeSet;
 
-use crate::fspec_pending::{Pending, ALLOWED_TICKETS, PENDING, RUNNERS};
+use super::fspec_pending::{Pending, ALLOWED_TICKETS, PENDING, RUNNERS};
 
 /// Reads `path` from the pinned standard package.
-pub(crate) fn read(path: &str) -> Result<Vec<u8>, String> {
+pub fn read(path: &str) -> Result<Vec<u8>, String> {
     filament_specification::published_file(path)
         .map(<[u8]>::to_vec)
         .ok_or_else(|| format!("the pinned FSpec package does not publish {path}"))
 }
 
 /// Reads `path` as JSON.
-pub(crate) fn json(path: &str) -> Result<serde_json::Value, String> {
+pub fn json(path: &str) -> Result<serde_json::Value, String> {
     let bytes = read(path)?;
     serde_json::from_slice(&bytes).map_err(|error| format!("{path} is not JSON: {error}"))
 }
 
 /// What running one case against its fixture produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Settled {
+pub enum Settled {
     /// The compiler gave the fixture's answer.
     Matched,
     /// The compiler gave another answer; the text names expected and actual.
@@ -43,7 +43,7 @@ pub(crate) enum Settled {
 
 /// The decision over a whole run.
 #[derive(Debug, Default)]
-pub(crate) struct Tally {
+pub struct Tally {
     /// Cases that matched, in run order.
     pub matched: Vec<String>,
     /// Cases keyed to a ticket that still do not match: id, key, reason.
@@ -53,7 +53,7 @@ pub(crate) struct Tally {
 }
 
 /// Whether `key` is a Linear ticket key: capitals, a hyphen, digits.
-pub(crate) fn is_ticket_key(key: &str) -> bool {
+pub fn is_ticket_key(key: &str) -> bool {
     key.split_once('-').is_some_and(|(team, number)| {
         !team.is_empty()
             && team.bytes().all(|byte| byte.is_ascii_uppercase())
@@ -64,7 +64,7 @@ pub(crate) fn is_ticket_key(key: &str) -> bool {
 
 /// Failures of the registry itself: an unknown runner name (an entry no run
 /// would ever check), a duplicate entry, a malformed or foreign key.
-pub(crate) fn registry_failures(registry: &[Pending]) -> Vec<String> {
+pub fn registry_failures(registry: &[Pending]) -> Vec<String> {
     let mut failures = Vec::new();
     let mut seen: BTreeSet<(&str, &str)> = BTreeSet::new();
     for entry in registry {
@@ -109,7 +109,7 @@ pub(crate) fn registry_failures(registry: &[Pending]) -> Vec<String> {
 /// well-formed ticket key. A key pins the reason the case fails: a keyed
 /// case that fails with another reason, or whose runner errors, fails the
 /// run.
-pub(crate) fn settle(
+pub fn settle(
     runner: &str,
     cases: Vec<(String, Settled)>,
     registry: &'static [Pending],
@@ -162,7 +162,7 @@ pub(crate) fn settle(
 }
 
 /// Prints the keyed cases and returns the failure text, if any.
-pub(crate) fn report(runner: &str, tally: &Tally) -> Result<(), String> {
+pub fn report(runner: &str, tally: &Tally) -> Result<(), String> {
     for (id, key, reason) in &tally.keyed {
         println!("pending ({key}): {runner}: {id}: {reason}");
     }
@@ -174,7 +174,7 @@ pub(crate) fn report(runner: &str, tally: &Tally) -> Result<(), String> {
 }
 
 /// The registry this build checks in.
-pub(crate) fn registry() -> &'static [Pending] {
+pub fn registry() -> &'static [Pending] {
     PENDING
 }
 
@@ -183,7 +183,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::{is_ticket_key, registry_failures, settle, Settled};
-    use crate::fspec_pending::{Pending, ALLOWED_TICKETS};
+    use super::fspec_pending::{Pending, ALLOWED_TICKETS};
 
     const RUNNER: &str = "state-core";
 
@@ -340,6 +340,6 @@ mod tests {
         assert!(registry_failures(UNPINNED)
             .iter()
             .any(|text| text.contains("pins no failure reason")));
-        assert!(registry_failures(crate::fspec_pending::PENDING).is_empty());
+        assert!(registry_failures(super::fspec_pending::PENDING).is_empty());
     }
 }
