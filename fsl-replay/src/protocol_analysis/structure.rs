@@ -932,7 +932,7 @@ impl GlobalStructure {
         Some(ChoiceBasis::MustMerge)
     }
 
-    /// Merge the cases `first` and `second` for `role` (PA-10). A choice
+    /// Merge the two `cases` of `choice` for `role` (PA-10). A choice
     /// nested in a case contributes one run per alternative, and every run of
     /// one case must merge with every run of the other: each nested
     /// alternative is compared on its own, never as a concurrent action.
@@ -940,13 +940,12 @@ impl GlobalStructure {
     pub fn merge(
         &self,
         role: &CheckedNodeId,
-        decision: &PortRef,
-        first: &CheckedNodeId,
-        second: &CheckedNodeId,
+        choice: &GlobalEvent,
+        cases: [&CheckedNodeId; 2],
         max_depth: u64,
         calls: &mut u64,
     ) -> BranchMerge {
-        self.merge_inner(role, decision, first, second, max_depth, calls, None)
+        self.merge_inner(role, choice, cases, max_depth, calls, None)
             .unwrap_or_else(|_| unreachable!("an uncancellable merge cannot stop"))
     }
 
@@ -960,18 +959,16 @@ impl GlobalStructure {
     pub fn merge_with_cancel(
         &self,
         role: &CheckedNodeId,
-        decision: &PortRef,
-        first: &CheckedNodeId,
-        second: &CheckedNodeId,
+        choice: &GlobalEvent,
+        cases: [&CheckedNodeId; 2],
         max_depth: u64,
         calls: &mut u64,
         cancel: &Cancel,
     ) -> Result<BranchMerge, CancelCause> {
         self.merge_inner(
             role,
-            decision,
-            first,
-            second,
+            choice,
+            cases,
             max_depth,
             calls,
             Some(cancel),
@@ -981,16 +978,21 @@ impl GlobalStructure {
     fn merge_inner(
         &self,
         role: &CheckedNodeId,
-        decision: &PortRef,
-        first: &CheckedNodeId,
-        second: &CheckedNodeId,
+        choice: &GlobalEvent,
+        cases: [&CheckedNodeId; 2],
         max_depth: u64,
         calls: &mut u64,
         cancel: Option<&Cancel>,
     ) -> Result<BranchMerge, CancelCause> {
+        let Some(event) = self.event(&choice.at) else {
+            return Ok(BranchMerge::Cut);
+        };
+        if !matches!(&event.kind, GlobalEventKind::Choice { .. }) {
+            return Ok(BranchMerge::Cut);
+        }
         let (Some(lefts), Some(rights)) = (
-            self.case_variants(role, decision, first, max_depth),
-            self.case_variants(role, decision, second, max_depth),
+            self.case_variants(role, &event.at, cases[0], max_depth),
+            self.case_variants(role, &event.at, cases[1], max_depth),
         ) else {
             return Ok(BranchMerge::Cut);
         };
