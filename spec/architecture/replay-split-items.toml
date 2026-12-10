@@ -504,12 +504,6 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "probability_certificate::ProbabilityBoundSide"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
 item = "probability_certificate::ProbabilityProductKey"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -529,12 +523,6 @@ note = "envelopes -> certificate"
 
 [[item]]
 item = "probability_certificate::ReproducedProbabilityWitness"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::SubsystemBoundKind"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
@@ -678,12 +666,6 @@ held_by = ["#4555"]
 note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
-item = "protocol_analysis::InconclusiveCause"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
 item = "protocol_analysis::KeyReadError"
 class = "move-down"
 held_by = ["#4555"]
@@ -742,12 +724,6 @@ item = "refinement::failure::Taken"
 class = "move-down"
 held_by = []
 note = "certificate -> engine"
-
-[[item]]
-item = "refinement::MappingRowRef"
-class = "move-down"
-held_by = []
-note = "envelopes -> engine"
 
 [[item]]
 item = "refinement::OpenArgumentRows"
@@ -814,12 +790,6 @@ item = "refinement::step::RefinementPosition"
 class = "move-down"
 held_by = []
 note = "certificate -> engine"
-
-[[item]]
-item = "refinement::StepArgument"
-class = "move-down"
-held_by = []
-note = "envelopes -> engine"
 
 [[item]]
 item = "refinement::StepVerdict"
@@ -1956,12 +1926,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "spine::ModelTransitionRead"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine"
-
-[[item]]
 item = "spine::native_fences::FenceCheckCause"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -2124,18 +2088,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "spine::SpineStage"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::StepTag"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine"
-
-[[item]]
 item = "spine::TemporalUndefinedCause"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -2154,25 +2106,7 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
-item = "statistical::IdleTailUndecided"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "statistical::MeasureHorizon"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
 item = "statistical::MeasureValue"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "statistical::StatisticalMethod"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"

@@ -24,7 +24,7 @@ use crate::model_check::counterexample::{
     ClosureStutter, CounterexampleKind, ModelStep, Race, StepSite, TemporalCounterexample,
     UndefinedEvaluation, UndefinedLocus,
 };
-use crate::refinement::{RefinementFailure, StepRejection};
+use crate::proof_result::refinement_values::{RefinementFailure, StepRejection};
 use crate::shared_wire::graph_evidence::{
     GraphArm, GraphBinding, GraphEvidenceDocument, GraphEvidenceTag, GraphInstanceDocument,
     GraphUndefinedDocument, GraphWhereDocument, GraphWitnessDocument, ModelPathDocument,
@@ -34,7 +34,7 @@ use crate::shared_wire::{
     protocol_send_record_wire, protocol_transition_wire, write_reference_identities,
     ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect, WireDefectKind,
 };
-use crate::spine::{ModelStepRead, ModelTransitionRead, StepTag};
+use crate::shared_wire::model_step::{ModelStepRead, ModelTransitionRead, StepTag};
 
 /// Why a counterexample has no wire spelling here.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -2004,10 +2004,11 @@ fn sampled_end_wire(
 #[implements("FSpec-FR-410-AC-7")]
 #[implements("FSpec-FR-410-AC-14")]
 pub fn sampled_witness_wire(
-    witness: &crate::statistical::SampledWitness,
+    witness: &crate::statistical::verdict::SampledWitness,
     declarations: &dyn WitnessDeclarations,
 ) -> Result<Json, super::UnspelledMember> {
-    use crate::statistical::{MeasureHorizon, MeasureValue, WitnessValue};
+    use crate::statistical::claim::{MeasureHorizon, MeasureValue};
+    use crate::statistical::verdict::{WitnessValue};
     let unspelled = |at: String| super::UnspelledMember { at };
     let value = match &witness.value {
         WitnessValue::Event(holds) => json!({"type": "event", "value": holds}),
@@ -2070,8 +2071,8 @@ fn race(race: &Race) -> Result<Json, CounterexampleWireError> {
 
 /// The mapping row an `Undefined` failure names (FSpec FR-379): its kind and
 /// the declarations that identify it, as one string.
-fn mapping_row(row: &crate::refinement::MappingRowRef) -> Result<String, CounterexampleWireError> {
-    use crate::refinement::{MappingRowRef, StepArgument};
+fn mapping_row(row: &crate::proof_result::refinement_values::MappingRowRef) -> Result<String, CounterexampleWireError> {
+    use crate::proof_result::refinement_values::{MappingRowRef, StepArgument};
     let key = |key: &filament_checked::key::DeclarationKey| {
         fsl_eval::simulation::model::declaration_identity_text(key)
             .ok_or(CounterexampleWireError::Unspelled("mapping row"))

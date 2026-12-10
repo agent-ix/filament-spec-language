@@ -22,7 +22,7 @@ pub(super) enum FundedBasis {
         method: crate::SolverMethod,
         horizon: crate::proof_result::solver_basis::SolverHorizon,
         jumps: u64,
-        exhaustive: Vec<crate::BoundDimension>,
+        exhaustive: Vec<crate::proof_result::solver_basis::BoundDimension>,
     },
 }
 
@@ -291,7 +291,7 @@ pub(super) fn project(
             exhaustive,
         } => {
             work(owner, exhaustive.len())?;
-            let bytes = std::alloc::Layout::array::<crate::BoundDimension>(exhaustive.len())
+            let bytes = std::alloc::Layout::array::<crate::proof_result::solver_basis::BoundDimension>(exhaustive.len())
                 .map_err(|_| crate::CauseCodecError::PathAdmissionSizeOverflow)?
                 .size();
             storage(owner, bytes)?;

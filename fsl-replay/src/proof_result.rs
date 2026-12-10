@@ -14,14 +14,15 @@ use crate::call_site::CallSiteRefusal;
 use crate::certificate::closed_form::outcome::ClosedFormAnalysis;
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::execute::ReplayRefusal;
-use crate::hybrid::{BoundDimension, SolverHorizon, SolverMethod};
+use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon};
+use crate::hybrid::{SolverMethod};
 use crate::hybrid_replay::{HybridTrace, ReplayRecord};
 use crate::model_check::limits::ModelCheckLimit;
 use crate::model_check::state_graph::{StateGraphPropertyForm, WitnessSource};
 use crate::result::{DisagreementCause, ReplayResult, WitnessSettlement};
 use crate::scalar::ScalarAgreement;
 use crate::shared_wire::bound::verdict::Decision;
-use crate::statistical::StatisticalVerdict;
+use crate::statistical::verdict::StatisticalVerdict;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::HyperUnsupported;
 use filament_contract_model::Std001Code;
@@ -304,7 +305,8 @@ impl ProofBasis {
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self> {
-        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
+        use crate::proof_result::claim_forms::{SubsystemBoundKind};
+        use crate::{ExactProbabilityCertificateCheck::Accepted};
         let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
             return None;
         };
@@ -317,8 +319,8 @@ impl ProofBasis {
             _ => return None,
         };
         let side_kind = match claim.side() {
-            crate::ProbabilityBoundSide::AtLeast => SubsystemBoundKind::Lower,
-            crate::ProbabilityBoundSide::AtMost => SubsystemBoundKind::Upper,
+            crate::proof_result::claim_forms::ProbabilityBoundSide::AtLeast => SubsystemBoundKind::Lower,
+            crate::proof_result::claim_forms::ProbabilityBoundSide::AtMost => SubsystemBoundKind::Upper,
         };
         if claim.bound()? != side_kind || lower.value() > upper.value() {
             return None;
@@ -356,7 +358,8 @@ impl ProofBasis {
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self> {
-        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
+        use crate::proof_result::claim_forms::{SubsystemBoundKind};
+        use crate::{ExactProbabilityCertificateCheck::Accepted};
         let Accepted(claim) = claim else {
             return None;
         };
@@ -817,7 +820,7 @@ pub enum IncompleteCause {
     },
     /// A statistical sample's reading over a dense idle tail is not decided
     /// over every completion (FR-254; FSpec FR-420 "Undecided completions").
-    IdleTailUndecided(crate::statistical::IdleTailUndecided),
+    IdleTailUndecided(crate::statistical::claim::IdleTailUndecided),
 }
 
 impl IncompleteCause {
@@ -845,7 +848,7 @@ impl IncompleteCause {
             Self::Cancelled { .. } => "cancelled",
             Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
             Self::PrecisionBudget { .. } => "precision-budget",
-            Self::IdleTailUndecided(_) => crate::statistical::IdleTailUndecided::CAUSE,
+            Self::IdleTailUndecided(_) => crate::statistical::claim::IdleTailUndecided::CAUSE,
             Self::RouteUnavailableRegionMdp => "route-unavailable",
             Self::UnresolvedDynamics | Self::CertificateUnchecked => "bounded-search-incomplete",
         }
@@ -1069,7 +1072,7 @@ pub enum UnavailabilityCause {
     },
     /// ADR-036 PA-21 (FSL FR-575): a protocol analysis met a construct
     /// outside the `bounded-static` profile, spelled by its slug.
-    ProtocolAnalysis(crate::protocol_analysis::UnsupportedCause),
+    ProtocolAnalysis(crate::proof_result::protocol_causes::UnsupportedCause),
 }
 
 /// The state key carried by the existing `not-stochastic` cause.
