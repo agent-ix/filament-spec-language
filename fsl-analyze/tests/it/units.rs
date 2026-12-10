@@ -224,7 +224,7 @@ impl World {
         let population = json!({"population": self.extra.domain.ident(self.extra.domain.population),
             "complete": true, "objects": objects});
         self.documents
-            .write(name, &self.extra.domain.package, vec![population])
+            .write(name, self.extra.domain.package, vec![population])
     }
 
     pub(crate) fn subject(&self, meter: ScalarLimits) -> ModelSubject<'_> {
