@@ -10,7 +10,6 @@ use fsl_eval::automaton::{ContextActivation, ContextBinding, ContextRoot, StateC
 use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::NotSimulated;
 use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 
 #[cfg(test)]

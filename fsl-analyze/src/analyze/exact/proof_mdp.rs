@@ -21,7 +21,6 @@ use fsl_replay::{
     ProbabilityObjective, ProbabilityProductKey,
 };
 use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::ReachTarget;

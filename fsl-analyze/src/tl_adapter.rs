@@ -595,7 +595,6 @@ pub fn lower_package_clause(
                 .ok_or_else(|| fault("a formula operand is in range"))
         };
         let interval = package_interval(entry.interval.as_ref())?;
-        let span = fsl_foundation::Span { start: 0, end: 0 };
         let unary = |operator, interval| -> Result<FormulaNode, TlLoweringError> {
             Ok(FormulaNode::Unary {
                 operator,

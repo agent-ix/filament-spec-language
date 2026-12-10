@@ -5,7 +5,6 @@ use super::{
     AdmittedRecording, Observation, RecordingAssessment, RecordingClosure, RecordingRefusal,
 };
 use ix_trace_rs::implements;
-use serde::Serialize;
 
 // This sibling consumes the existing retained admission. It neither reparses a
 // document nor chooses a separating-witness root or claims semantic replay.

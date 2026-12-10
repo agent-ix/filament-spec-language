@@ -12,7 +12,6 @@ use crate::analyze::exact::candidate::{ranks, sort, CandidateBudget};
 use crate::exact_probabilistic::{
     policy_action, ExactProbLimits, ProbEdge, ProbKey, ProbStateId, UnboundedError,
 };
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_exact::IntegerDecimalBudget;
 use fsl_eval::simulation::model::ModelKeyError;
 use fsl_replay::{

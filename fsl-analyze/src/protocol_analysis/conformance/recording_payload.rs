@@ -397,7 +397,6 @@ pub(super) fn complete_payload_funded<M: fsl_eval::simulation::protocol::MemoryM
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<(), RecordingRefusal> {
-    use filament_contract_model::NativeJoinChargeKind as K;
     use fsl_replay::ConformanceRecoveryOutcome;
     use serde_json::Value;
     let root = output.as_object_mut().ok_or_else(|| {

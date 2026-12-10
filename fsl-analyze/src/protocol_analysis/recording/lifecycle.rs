@@ -2689,7 +2689,7 @@ fn selected_invalid<M: MemoryModel>(
 fn fanout_observation_reaches_join<M: MemoryModel>(
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     protocol: &super::CheckedProtocol<'_>,
-    document: &AdmittedRecording,
+    _document: &AdmittedRecording,
     closure: &super::RecordingClosure,
     observation: &Observation,
     instance: Option<&fsl_foundation::WorkflowInstanceKey>,
@@ -3061,7 +3061,7 @@ fn inspect_on_each<M: MemoryModel>(
 
     let mut summaries = Vec::new();
     prefix.reserve_items(&mut summaries, lifetimes.len())?;
-    for (_, instance, key, finish) in &lifetimes {
+    for (_, _instance, key, finish) in &lifetimes {
         let finish = finish.ok_or(NativeProtocolPrefixRefusal::Fault(
             "selected on-each finish",
         ))?;
