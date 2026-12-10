@@ -815,10 +815,10 @@ pub(super) fn run_unsupported_if_missing_provider(
             locus: None,
         });
     }
-    let objective = super::plan_request::PlanObjective::new(
+    let objective = fsl_analyze::plan_adapter::PlanObjective::new(
         fsl_analyze::plan_search::Direction::Minimize,
         "elapsed",
-        super::plan_request::ValueForm::Rational,
+        fsl_analyze::plan_adapter::ValueForm::Rational,
     );
     let document = super::plan_request::unsupported_outcome(
         super::plan_request::OutcomeHeader {

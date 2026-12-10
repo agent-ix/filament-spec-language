@@ -34,7 +34,7 @@ pub(crate) mod digital_grid;
 /// Derive the timed context and scaled horizon for a finite timed measure.
 pub(crate) fn timed_measure_objective(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
 ) -> Result<(fsl_replay::TimedProbabilityObjective, u64), ProductRefusal> {
     digital::timed_measure_objective(system, claim)
 }
@@ -51,7 +51,6 @@ mod residual;
 mod reward_interval;
 mod route;
 mod rows;
-#[cfg(test)]
 mod settle;
 pub(crate) mod store;
 mod tail;
@@ -80,7 +79,7 @@ pub(crate) struct TimedRoots {
 pub(crate) fn build_digital_from_timed_roots(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     limits: &ExactProbLimits,
     cancel: &filament_exact::Cancel,
     decided: Option<bool>,
@@ -106,7 +105,7 @@ pub(crate) fn build_digital_from_timed_roots(
 pub(crate) fn build_activation_frontier(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     limits: &ExactProbLimits,
     cancel: &filament_exact::Cancel,
     starts: Vec<fsl_eval::simulation::model::TimedState>,
@@ -208,7 +207,7 @@ pub(crate) fn observe_path_search() {
 pub fn route_conditions(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     cancel: &filament_exact::Cancel,
 ) -> Result<Option<fsl_eval::simulation::model::RouteConditions>, fsl_eval::simulation::ExpansionStop>
 {
@@ -230,7 +229,7 @@ pub use build::{
     BudgetedProductError,
 };
 pub(crate) use digital::elapsed_region;
-pub(crate) use digital::{model_constraint_sites, model_constraints};
+pub(crate) use digital::model_constraints;
 pub(crate) use digital::symbolic_elapsed_claim;
 #[cfg(feature = "test-support")]
 pub use digital::WindowKeyProbe;
@@ -286,6 +285,8 @@ pub(crate) use route::{
     TimedRoute,
 };
 pub use rows::free_delays_choice;
+pub use settle::settle_product_refusal;
+pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]
 pub use unbounded::polling_dense_elimination;
 pub(crate) use unbounded::same_action;
@@ -299,9 +300,8 @@ pub use unbounded::{
 pub(crate) use unbounded::{
     charge_refinement_work, decide_always_with_budget, decide_delay_long_run_mdp,
     decide_expected_reward_with_budget, decide_general_delay_long_run_mdp,
-    decide_long_run_mdp_with_budget_and_meter,
-    decide_long_run_mdp_with_meter, decide_proper_terminal, decide_reachability_with_budget,
-    decide_until_with_budget, Graph,
+    decide_long_run_mdp_with_budget_and_meter, decide_long_run_mdp_with_meter,
+    decide_proper_terminal, decide_reachability_with_budget, decide_until_with_budget, Graph,
 };
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
@@ -315,7 +315,7 @@ pub(crate) use witness::{
 
 pub(crate) fn timed_region_route(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &CheckedProbabilisticClaim,
 ) -> bool {
     digital::region_route(timed, claim)
 }
@@ -335,7 +335,7 @@ pub(crate) fn exceeds_rational_budget(values: &[ExtRational], max_rational_bits:
 pub(crate) fn timed_certificate_scale(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &CheckedProbabilisticClaim,
     region: bool,
 ) -> Result<u64, ProductRefusal> {
     digital::certificate_scale(system, timed, claim, region)
@@ -343,7 +343,7 @@ pub(crate) fn timed_certificate_scale(
 
 /// Whether the claim is read by FR-196's window monitor, so that its timed
 /// document states the `bounded-window` form (FR-920).
-pub(crate) fn timed_window_form(claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub(crate) fn timed_window_form(claim: &CheckedProbabilisticClaim) -> bool {
     digital::bounded_window_form(claim)
 }
 
@@ -355,7 +355,7 @@ pub(crate) use residual::ConcreteRun as WindowRun;
 pub(crate) fn window_run(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &CheckedProbabilisticClaim,
     member: &serde_json::Value,
     model_classes: &[u32],
 ) -> Option<WindowRun> {
@@ -366,7 +366,6 @@ pub(crate) fn window_run(
     )
 }
 
-use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{CancelCause, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -380,7 +379,7 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::Span;
 pub use fsl_replay::ExactProbLimits;
 use fsl_replay::{ModelCheckLimit, ProbabilityProductKey};
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use fsl_semantics::check::{CheckedProbabilisticClaim, FormulaNodeId};
 use fsl_semantics::model::observation::AdmissionFailure;
 use std::cmp::Ordering;
 
@@ -1040,7 +1039,7 @@ pub struct ProductRequest<'a> {
     /// The model subject (FR-125).
     pub subject: ModelSubject<'a>,
     /// The checked claim (FR-186, FR-195).
-    pub claim: fsl_replay::ClaimRef<'a>,
+    pub claim: &'a CheckedProbabilisticClaim,
     /// EN-5's product and arithmetic limits (FR-203).
     pub limits: ExactProbLimits,
 }

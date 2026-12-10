@@ -559,6 +559,14 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         Rule::ProducerCall,
         &[("hybrid_replay/**", &["fsl-replay/src/hybrid_replay/**"])],
     ),
+    row(
+        "P-12",
+        Rule::ProducerCall,
+        &[(
+            "with_native_protocol_prefix",
+            &["fsl-replay/src/model_check/replay/native_wire.rs"],
+        )],
+    ),
 ];
 
 const ROUTES: &[&str] = &[

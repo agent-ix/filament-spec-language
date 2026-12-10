@@ -90,7 +90,7 @@ pub(crate) fn decide_general_delay_long_run_mdp(
             admitted_children = admitted_children
                 .checked_add(1)
                 .ok_or(UnboundedError::InvalidState)?;
-            let (rho, selected, bias, _) = optimize_mec_fraction(
+            let (rho, selected, bias, _) = optimize_mec_fraction_with_budget(
                 &graph,
                 child,
                 predicate,

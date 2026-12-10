@@ -46,7 +46,7 @@ arithmetic_side_effects = 213
 unwrap_used = 0
 expect_used = 23
 panic_macro = 0
-unreachable_macro = 4
+unreachable_macro = 3
 indexing_slicing = 176
 arithmetic_side_effects = 69
 
@@ -55,5 +55,5 @@ unwrap_used = 0
 expect_used = 0
 panic_macro = 0
 unreachable_macro = 1
-indexing_slicing = 184
-arithmetic_side_effects = 75
+indexing_slicing = 185
+arithmetic_side_effects = 76

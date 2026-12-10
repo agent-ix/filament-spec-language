@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use filament_exact::{CancelCause, Integer, Rational};
+use fsl_analyze::plan_adapter::PlanObjective;
 use fsl_analyze::plan_search::{
     CertificateOutcome, Direction, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus,
     PlanStopCause,
@@ -333,9 +334,6 @@ fn rational(value: &Rational) -> Value {
         "denominator": value.denominator().to_string()})
 }
 
-/// Objective value forms and metadata produced by the analyze adapter.
-pub use fsl_analyze::plan_adapter::{PlanObjective, ValueForm};
-
 /// One plan step as the outcome writes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderedStep {
@@ -631,8 +629,9 @@ fn family_incomplete_member(
 
 #[cfg(test)]
 mod tests {
-    use super::{cause_member, PlanRequest, PlanRequestCause, ValueForm};
+    use super::{cause_member, PlanRequest, PlanRequestCause};
     use filament_exact::{IeeeValue, IeeeWidth, Integer, Rational};
+    use fsl_analyze::plan_adapter::ValueForm;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 

@@ -17,7 +17,7 @@ use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
 /// every run stop or settled build failure has an FR-331 result.
 #[implements("FR-203-AC-2", "FR-203-AC-16", "FR-203-AC-17")]
 #[implements("FR-204-AC-59")]
-pub(crate) fn settle_product_refusal(
+pub fn settle_product_refusal(
     refusal: ProductRefusal,
     subject: SubjectLimits<'_>,
 ) -> Result<ExactProbBuildRecord, ProductRefusal> {

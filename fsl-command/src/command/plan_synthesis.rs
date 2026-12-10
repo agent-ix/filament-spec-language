@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
+use fsl_analyze::plan_adapter::PlanObjective;
 use fsl_analyze::plan_search::{PlanLengths, PlanResult, PlanSearchError};
 use fsl_analyze::plan_source::{PlanSourceError, SourcePlan};
 use fsl_eval::simulation::model::{
@@ -30,8 +31,8 @@ use serde_json::{json, Map, Value as Json};
 use super::analyze::deadline::with_deadline;
 use super::overrides::{effective_limits, stated_emit, RequestLimits, RunRoute};
 use super::plan_request::{
-    self, OutcomeHeader, PlanObjective, PlanRequest, PlanRequestRefusal, RenderedPlan,
-    RenderedStep, NATIVE_RUN_POINTER,
+    self, OutcomeHeader, PlanRequest, PlanRequestRefusal, RenderedPlan, RenderedStep,
+    NATIVE_RUN_POINTER,
 };
 use super::{Intake, RunCause};
 
