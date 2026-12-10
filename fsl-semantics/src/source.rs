@@ -26,6 +26,7 @@ pub use crate::check::state_clause_named_reads;
 pub use crate::check::step_read::identity_declaration as step_identity_declaration;
 pub use crate::check::step_read::identity_of_key as step_identity_kind;
 pub use crate::check::step_read::identity_value_type as step_identity_value_type;
+pub use crate::check::timed_by;
 pub use crate::check::AbstractionKey;
 pub use crate::check::NodeTag;
 pub use crate::check::{
@@ -46,16 +47,18 @@ pub use crate::check::{
     AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry, GuardEntry,
     InvariantEntry, PartEntry, PredicateEntry, ResetEntry, ResetsEntry, TimedModelDraft,
 };
-pub use crate::check::timed_by;
 pub use crate::check::{node_predicates, package_state_graph_claim, state_graph_requirements};
 pub use crate::check::{operation_clause_member, operation_clause_origin};
+pub use crate::check::{
+    package_probabilistic_model, PackageClauseRefusal, PackageProbabilistic,
+    PackageProbabilisticRefusal,
+};
 pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work};
 pub use crate::check::{
     AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, ClauseStepReads, EnumBinding,
     ExpressionRecord, ModelTimeSource, Operator, PackageStateGraphForm, PredicateRole,
     RefinementV2EncodingError, Scope, TerminalKeys, TimeUnitCause, VariantTypeDeclaration,
 };
-pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};
 use filament_checked::CheckedNode;
 pub use filament_semantic_value::protocol::ProtocolNodeKind;
 pub use filament_semantic_value::temporal::StateClauseKind;
@@ -162,7 +165,10 @@ pub fn hyper_formula_nodes<'a>(
 }
 
 /// Whether the source-checked hyper formula belongs to the safety fragment.
-pub fn hyper_is_safety(graph: &crate::check::SourceCheckedGraph, clause_name: &str) -> Option<bool> {
+pub fn hyper_is_safety(
+    graph: &crate::check::SourceCheckedGraph,
+    clause_name: &str,
+) -> Option<bool> {
     graph
         .hyper_clauses()
         .iter()
