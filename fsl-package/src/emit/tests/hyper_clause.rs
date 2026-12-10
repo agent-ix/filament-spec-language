@@ -1179,52 +1179,48 @@ fn a_universal_package_hyper_form_rebuilds_equal_from_emitted_facts() {
 }
 
 /// FR-400-AC-70 (package route): a clause rebuilt from its emitted facts
-/// returns the fairness-preserving copy group of the source clause, which
-/// `fsl-semantics` compares with the recorded groups. The package route reads
-/// no fairness set, so no clause here has one.
+/// returns the fairness-preserving copy group recorded here. Each route
+/// numbers atoms in its own formula order, so the permutations are the
+/// route's own; the classes are the source clause's. The package route reads
+/// no fairness set, so no clause here has one and the group is the clause's
+/// copy group.
 #[trace("FR-400-AC-70")]
 #[test]
-fn a_package_hyper_clause_has_the_source_fairness_preserving_copy_group() {
+fn a_package_hyper_clause_has_the_recorded_fairness_preserving_copy_group() {
     let header = "hyper H using t over behaviours (v: V::ConfigVersion)";
+    let three = format!(
+        "{header} forall trace a of V forall trace b of V forall trace c of V \
+         {{ always (holds(v.versionNumber @ a = v.versionNumber @ b) \
+         and holds(v.versionNumber @ b = v.versionNumber @ c) \
+         and holds(v.versionNumber @ a = v.versionNumber @ c)) }}"
+    );
+    let two_classes = format!(
+        "{header} forall trace a of V forall trace b of V \
+         forall trace c of V forall trace d of V \
+         {{ always (holds(v.versionNumber @ a = v.versionNumber @ b) \
+         and holds(v.versionNumber @ c = v.versionNumber @ d)) }}"
+    );
+    let forall_exists = format!(
+        "{header} forall trace a of V exists trace b of V \
+         {{ always holds(v.versionNumber @ a = v.versionNumber @ b) }}"
+    );
     let corpus = [
-        ("pair", PACKAGE_EQUAL.to_owned(), vec![vec!["a", "b"]]),
-        (
-            "forall exists",
-            format!(
-                "{header} forall trace a of V exists trace b of V \
-                 {{ always holds(v.versionNumber @ a = v.versionNumber @ b) }}"
-            ),
-            vec![],
-        ),
+        ("pair", PACKAGE_EQUAL, r#"[["a", "b"]] [(0, 1, [0])]"#),
+        ("forall exists", forall_exists.as_str(), "[] []"),
         (
             "three",
-            format!(
-                "{header} forall trace a of V forall trace b of V forall trace c of V \
-                 {{ always (holds(v.versionNumber @ a = v.versionNumber @ b) \
-                 and holds(v.versionNumber @ b = v.versionNumber @ c) \
-                 and holds(v.versionNumber @ a = v.versionNumber @ c)) }}"
-            ),
-            vec![vec!["a", "b", "c"]],
+            three.as_str(),
+            r#"[["a", "b", "c"]] [(0, 1, [0, 2, 1]), (1, 2, [2, 1, 0])]"#,
         ),
         (
             "two classes",
-            format!(
-                "{header} forall trace a of V forall trace b of V \
-                 forall trace c of V forall trace d of V \
-                 {{ always (holds(v.versionNumber @ a = v.versionNumber @ b) \
-                 and holds(v.versionNumber @ c = v.versionNumber @ d)) }}"
-            ),
-            vec![vec!["a", "b"], vec!["c", "d"]],
+            two_classes.as_str(),
+            r#"[["a", "b"], ["c", "d"]] [(0, 1, [0, 1]), (2, 3, [0, 1])]"#,
         ),
     ];
-    for (name, declaration, classes) in corpus {
-        let built = build(INFINITE, &["V"], &declaration);
+    for (name, declaration, recorded) in corpus {
+        let built = build(INFINITE, &["V"], declaration);
         let (source, _) = &built.clauses[0];
-        assert_eq!(
-            source.fairness_preserving_copy_group().classes(),
-            classes,
-            "{name}"
-        );
         let admitted = admitted(&built);
         let root = hyper_roots(&admitted).expect("hyper roots").remove(0);
         supplied_hyper(&built, &admitted, |bare| {
@@ -1234,9 +1230,27 @@ fn a_package_hyper_clause_has_the_source_fairness_preserving_copy_group() {
             let (rebuilt, _) =
                 fsl_semantics::source::package_hyper_clause(form, &built.types, 1_000_000)
                     .expect("package form rebuilds");
+            let kept = rebuilt.fairness_preserving_copy_group();
+            let generators: Vec<_> = kept
+                .generators()
+                .iter()
+                .map(|generator| {
+                    (
+                        generator.first(),
+                        generator.second(),
+                        generator.atoms().to_vec(),
+                    )
+                })
+                .collect();
             assert_eq!(
-                rebuilt.fairness_preserving_copy_group(),
-                source.fairness_preserving_copy_group(),
+                format!("{:?} {generators:?}", kept.classes()),
+                recorded,
+                "{name}"
+            );
+            assert_eq!(kept, rebuilt.copy_group(), "{name}");
+            assert_eq!(
+                kept.classes(),
+                source.fairness_preserving_copy_group().classes(),
                 "{name}"
             );
         });
