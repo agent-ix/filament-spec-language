@@ -74,6 +74,8 @@ relationships:
     type: contains
   - target: ix://agent-ix/filament-spec-language/NFR-145
     type: contains
+  - target: ix://agent-ix/filament-spec-language/NFR-146
+    type: contains
   - target: ix://agent-ix/filament-spec-language/FR-043
     type: contains
   - target: ix://agent-ix/filament-spec-language/FR-044
@@ -1422,6 +1424,7 @@ The full task is tmp/formalization-agent-a-language-core.md in the workspace. Th
 | [NFR-142](non-functional/NFR-142-reuse-compatible-xtask-for-merge-gate-recipe.md) | NFR |
 | [NFR-144](non-functional/NFR-144-keep-test-support-out-of-builds-and-fixtures-in-one-place.md) | NFR |
 | [NFR-145](non-functional/NFR-145-keep-each-integration-test-binary-under-60000-lines.md) | NFR |
+| [NFR-146](non-functional/NFR-146-hold-function-and-source-file-sizes-to-a-shrink-only-baseline.md) | NFR |
 | [ADR-014](decisions/ADR-014-temporal-trace-and-boundedness-architecture.md) | ADR |
 | [ADR-015](decisions/ADR-015-compile-and-replay-against-dependencies.md) | ADR |
 | [ADR-016](decisions/ADR-016-state-model-finite-execution-mapping.md) | ADR |
