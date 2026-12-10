@@ -318,7 +318,7 @@ impl EqualityProducerData {
 #[derive(Clone, Debug)]
 pub struct DispatchProducerDecision {
     /// The exact checked operation selector used by this call.
-    pub operation: super::DispatchOperation,
+    pub operation: filament_checked::model::dispatch::DispatchOperation,
     /// The linked candidate sequence selected by that operation.
     pub table: DispatchTable,
     /// The selected operation owner's model node.
@@ -450,4 +450,219 @@ pub(crate) fn scalar_conversion_target<'t>(
 ) -> Option<&'t ValueType> {
     let target = target.target().unwrap_or(operand);
     (target != operand).then_some(target)
+}
+
+#[cfg(all(test, feature = "test-heavy"))]
+mod tests {
+    use filament_checked::construct;
+    use filament_checked::node::{
+        CheckedBody, CheckedLiteral, CheckedNode, NodeChildIds, NodeId, NodeKind, Slot,
+    };
+    use filament_exact::{MapType, NodeKey, Value, ValueType};
+    use filament_semantic_value::location::{
+        ExpressionLocation as Location, ExpressionOwner as Origin,
+    };
+    use ix_trace_rs::trace;
+
+    use crate::check::source_facts::{BodyBuilder, NodeDraft, SourceFactsCell};
+
+    /// How many nodes the deep body holds.
+    const DEEP: usize = 100_000;
+
+    fn node(kind: NodeKind<NodeId>) -> NodeDraft {
+        NodeDraft {
+            kind,
+            value_type: ValueType::Integer,
+            location: Location::root(Origin::Expression),
+            equality_producer: None,
+            field_population: None,
+            equality_range_context: None,
+            type_argument: None,
+            binder_annotation: None,
+        }
+    }
+
+    /// `-(-(… -x))`: [`DEEP`] nodes, the local read `slot` at the bottom.
+    fn negations(slot: Slot) -> CheckedBody {
+        let mut builder = BodyBuilder::default();
+        let mut operand = builder.push(node(NodeKind::Local(slot)));
+        for _ in 2..DEEP {
+            operand = builder.push(node(NodeKind::Negate(operand)));
+        }
+        builder.finish(node(NodeKind::Negate(operand)), &SourceFactsCell::default())
+    }
+
+    /// Every node reached from `root`, itself included, walked over the
+    /// direct operands with a heap stack.
+    fn reached(root: CheckedNode<'_>) -> usize {
+        let mut pending = vec![root];
+        let mut count = 0;
+        while let Some(next) = pending.pop() {
+            count += 1;
+            pending.extend(next.children_iter());
+        }
+        count
+    }
+
+    /// A literal holding a float, alone or inside an option, or a
+    /// population has no canonical key, and still equals its own clone and
+    /// differs from another bit pattern or identity.
+    #[trace("TC-725", "FR-258-AC-1")]
+    #[test]
+    fn a_float_literal_equals_its_clone_and_differs_by_bit_pattern() {
+        let float = |bits| Value::Float(filament_exact::IeeeValue::binary64(bits));
+        let option = |bits| {
+            filament_exact::OptionValue::present(
+                filament_exact::ValueType::Float(filament_exact::FloatType::new(
+                    filament_exact::IeeeWidth::Binary64,
+                    filament_exact::RoundingMode::Exact,
+                )),
+                float(bits),
+            )
+            .expect("the payload fits its type")
+        };
+        let nan = CheckedLiteral(float(0x7ff8_0000_0000_0001));
+        assert!(filament_exact::compare_keys(&nan.0, &nan.0).is_none());
+        assert_eq!(nan, nan.clone());
+        assert_ne!(nan, CheckedLiteral(float(0x7ff8_0000_0000_0002)));
+        assert_ne!(nan, CheckedLiteral(float(0x3ff0_0000_0000_0000)));
+        let nested = CheckedLiteral(option(0x7ff8_0000_0000_0001));
+        assert_eq!(nested, nested.clone());
+        assert_ne!(nested, CheckedLiteral(option(0x7ff8_0000_0000_0002)));
+        // A population has no canonical key and is compared by identity.
+        let population = |byte: u8| {
+            Value::Population(filament_exact::PopulationId::new(
+                NodeKey::new(
+                    "fixture".to_owned(),
+                    vec![filament_exact::PathSegment::Text(format!("p{byte}"))],
+                    0,
+                )
+                .expect("a fixture key"),
+            ))
+        };
+        let one = CheckedLiteral(population(1));
+        assert!(filament_exact::compare_keys(&one.0, &one.0).is_none());
+        assert_eq!(one, one.clone());
+        assert_ne!(one, CheckedLiteral(population(2)));
+    }
+
+    /// A clock-place reference traverses its owner before each slot selector.
+    #[trace("TC-685", "NFR-141-AC-6")]
+    #[test]
+    fn place_reference_children_visit_owner_then_selectors_in_order() {
+        let id = construct::node_id;
+        let place = NodeKey::new(
+            "fixture".to_owned(),
+            vec![filament_exact::PathSegment::Text("clock".to_owned())],
+            0,
+        )
+        .expect("a valid place key");
+        let mut builder = BodyBuilder::default();
+        for slot in 0..9 {
+            builder.push(node(NodeKind::Local(slot)));
+        }
+        let body = builder.finish(
+            node(NodeKind::PlaceReference {
+                reference: id(8),
+                place,
+                slots: vec![id(3), id(2)],
+            }),
+            &SourceFactsCell::default(),
+        );
+
+        assert_eq!(
+            NodeChildIds::new(body.root().kind()).collect::<Vec<_>>(),
+            [id(8), id(3), id(2)]
+        );
+        let mut visited = Vec::new();
+        let result = body.root().try_for_each_child(&mut |child| {
+            visited.push(child.id());
+            if child.id() == id(3) {
+                Err(filament_exact::CancelCause::Deadline)
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(result, Err(filament_exact::CancelCause::Deadline));
+        assert_eq!(visited, [id(8), id(3)]);
+    }
+
+    /// Child access exposes direct operands as an exact-size iterator.
+    #[trace("NFR-141-AC-6")]
+    #[test]
+    fn checked_children_iterate_direct_operands_in_order() {
+        let mut builder = BodyBuilder::default();
+        let child = builder.push(node(NodeKind::Local(0)));
+        let body = builder.finish(node(NodeKind::Negate(child)), &SourceFactsCell::default());
+
+        let mut children = body.root().children_iter();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children.next().expect("one direct operand").id(), child);
+        assert!(children.next().is_none());
+    }
+
+    /// Child traversal preserves evaluation order when callers walk from
+    /// either end, without materializing an intermediate child list.
+    #[trace("NFR-141-AC-6")]
+    #[test]
+    fn child_ids_support_mixed_front_and_back_iteration() {
+        let id = construct::node_id;
+        let kind: NodeKind<NodeId> = NodeKind::If {
+            condition: id(8),
+            then: id(3),
+            otherwise: id(2),
+        };
+        let mut children = NodeChildIds::new(&kind);
+
+        assert_eq!(children.len(), 3);
+        assert_eq!(children.next(), Some(id(8)));
+        assert_eq!(children.next_back(), Some(id(2)));
+        assert_eq!(children.len(), 1);
+        assert_eq!(children.next(), Some(id(3)));
+        assert_eq!(children.next_back(), None);
+    }
+
+    #[trace("NFR-141-AC-6")]
+    #[test]
+    fn map_child_ids_preserve_key_value_order_from_both_ends() {
+        let id = construct::node_id;
+        let kind: NodeKind<NodeId> = NodeKind::Map {
+            map_type: MapType::new(ValueType::Integer, ValueType::Integer, None)
+                .expect("integer map key type"),
+            entries: vec![(id(1), id(2)), (id(3), id(4))],
+        };
+        let mut children = NodeChildIds::new(&kind);
+
+        assert_eq!(children.len(), 4);
+        assert_eq!(children.next(), Some(id(1)));
+        assert_eq!(children.next_back(), Some(id(4)));
+        assert_eq!(children.next_back(), Some(id(3)));
+        assert_eq!(children.next(), Some(id(2)));
+        assert!(children.next().is_none());
+    }
+
+    /// FR-258 behaviour 2: a 100,000-deep checked body clones, compares
+    /// equal to its clone and unequal to a body differing at its deepest
+    /// node, walks every node, formats for debug and drops on a 512 KiB
+    /// stack, since each of those runs over the arena's one vector.
+    #[trace("TC-725", "FR-258-AC-1")]
+    #[test]
+    fn a_100000_deep_checked_body_clones_compares_formats_and_drops_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let body = negations(0);
+                assert_eq!(body.len(), DEEP);
+                assert_eq!(reached(body.root()), DEEP);
+                let clone = body.clone();
+                assert_eq!(clone, body);
+                assert_ne!(negations(1), body);
+                assert!(format!("{clone:?}").matches("Negate").count() == DEEP - 1);
+                drop(clone);
+                drop(body);
+            })
+            .expect("the thread spawns")
+            .join()
+            .expect("the deep body completes on a 512 KiB stack");
+    }
 }
