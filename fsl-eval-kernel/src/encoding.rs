@@ -1791,6 +1791,12 @@ pub struct SharedEnc {
 }
 
 impl Enc {
+    /// Construct a shared value with caller-supplied bytes for test fixtures.
+    #[cfg(feature = "test-support")]
+    pub fn shared_with_bytes(value: Enc, bytes: Option<Vec<u8>>) -> Self {
+        Self::Shared(Arc::new(SharedEnc { value, bytes }))
+    }
+
     /// `value` as an [`Enc::Shared`], its bytes written once now.
     pub fn shared(value: Enc) -> Self {
         let bytes = Canonicalizer::default()

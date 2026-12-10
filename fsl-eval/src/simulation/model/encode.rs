@@ -1455,7 +1455,7 @@ mod tests {
                 },
                 &mut writer,
             )
-                .expect("the existing ordering owner admits its full sort");
+            .expect("the existing ordering owner admits its full sort");
         }
         assert!(comparisons.get() <= 4 * count * 8);
         for (position, value) in values.iter().enumerate() {
@@ -2222,10 +2222,7 @@ mod tests {
         for level in 0..depth {
             tree = match level % 3 {
                 0 => Enc::Object(vec![("a", tree), ("b", Enc::Null)]),
-                1 => Enc::Shared(Arc::new(SharedEnc {
-                    value: tree,
-                    bytes: None,
-                })),
+                1 => Enc::shared_with_bytes(tree, None),
                 _ => Enc::Map(vec![(Enc::text("k"), tree)]),
             };
         }
@@ -2258,10 +2255,7 @@ mod tests {
     #[test]
     fn ordinary_trees_compare_clone_and_print_as_derived() {
         let shared = |value: Enc, bytes: Option<&[u8]>| {
-            Enc::Shared(Arc::new(SharedEnc {
-                value,
-                bytes: bytes.map(<[u8]>::to_vec),
-            }))
+            Enc::shared_with_bytes(value, bytes.map(<[u8]>::to_vec))
         };
         let ascending = [
             Enc::Null,

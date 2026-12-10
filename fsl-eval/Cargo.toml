@@ -61,6 +61,7 @@ thiserror = "2.0.20"
 test-support = []
 engine-probe = []
 [dev-dependencies]
+fsl-eval-kernel = { path = "../fsl-eval-kernel", features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "4cd56e1cca7f5ecdf72bbb17e48737b458c3313f" }
 allocation-counter = "0.8.1"
