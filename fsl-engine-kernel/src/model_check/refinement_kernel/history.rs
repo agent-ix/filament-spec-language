@@ -218,7 +218,7 @@ pub(super) fn advance(
         match reading {
             RowReading::Value(value) => {
                 if row.declared().admits(&value) {
-                    written.push((row.field().clone(), value));
+                    written.push((row.field(), value));
                 } else {
                     failed.insert((receiver.clone(), row.field().to_owned()));
                     outcomes.record(MappingFailure::Undetermined(MappingUndetermined {
