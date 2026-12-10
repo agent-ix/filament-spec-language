@@ -19,6 +19,9 @@ pub mod digital;
 pub(crate) mod digitisable;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use fsl_engine_kernel::model_check::scripted;
+#[cfg(test)]
+#[path = "scripted_tests.rs"]
+mod scripted_tests;
 pub(crate) use fsl_engine_kernel::model_check::{
     fair_summary, fair_walk, false_extension, fingerprint, graph, instance_end, product, reduce,
     refinement_kernel, refusal, scc, spill,
