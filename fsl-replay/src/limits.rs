@@ -287,7 +287,8 @@ pub struct EngineLimits {
     /// `.max_check_work` and `.max_state_key_bytes` (FR-1011), in that order.
     pub plan_search: [u64; 5],
     /// `task_product.max_work` (FR-249), read and set through
-    /// [`SettingLimits`].
+    /// [`SettingLimits`]. No engine reads this value yet: the task-product
+    /// item takes its own `max_task_product_work`.
     pub(crate) task_product_max_work: u64,
 }
 
