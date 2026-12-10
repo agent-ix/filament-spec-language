@@ -62,7 +62,7 @@ pub enum WitnessReadStop {
     /// The sampler stopped.
     Sample(Box<SampleStop>),
     /// A semantic family stopped while reading the recomputed claim.
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original shared semantic-family stop, retained without copying its cause.
     FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The bounded event's automaton would exceed its state limit, at the
@@ -600,7 +600,7 @@ mod tests {
             Some(AUTOMATON_STATES)
         );
         assert_eq!(
-            SampledWitnessRefusal::Read(WitnessReadStop::FamilyIncomplete(
+            SampledWitnessRefusal::Read(WitnessReadStop::FamilyIncomplete(Box::new(
                 fsl_foundation::semantic_incomplete::SemanticIncomplete {
                     code: "unavailable_observation".to_owned(),
                     cause: "missing-required-valuation".to_owned(),
@@ -609,7 +609,7 @@ mod tests {
                     value_path: None,
                     source: None,
                 },
-            ))
+            )))
             .catalog_code(),
             None,
             "dynamic family causes stay typed instead of narrowing to CatalogCode"
