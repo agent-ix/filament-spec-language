@@ -372,6 +372,55 @@ fn tick_source_resolves_its_operation_and_exact_period() {
     assert!(checked.time_sources()[0].tick_operation_span.is_some());
 }
 
+#[trace("FR-400-AC-74")]
+#[test]
+fn the_published_time_source_returns_what_it_was_built_from_and_no_span() {
+    let body = "dimension Time;\nunit ms : Time = rational(1, 1);\ntime Config tick ConfigVersion::attemptUpdate period rational(1,2) ms unit ms;\n";
+    let declarations = admit_and_assemble_with_profiles(
+        &document(),
+        "profile t = \"filament.temporal.complete/v1\";\n",
+        body,
+    )
+    .expect("S2 retains the tick form");
+    let checked = declarations
+        .check(
+            CheckMode::Linked,
+            filament_semantic_value::checking::CheckingLimits::default(),
+            &crate::reward_evaluator::ZeroRewardEvaluator,
+        )
+        .expect("the operation and positive period check");
+    let [held] = checked.time_sources() else {
+        panic!("one time source");
+    };
+    let [published] = checked.checked().time_sources() else {
+        panic!("one published time source");
+    };
+    assert_eq!(published.model(), "Config");
+    assert_eq!(published.model_node(), &held.model_node);
+    assert!(matches!(
+        published.source(),
+        filament_checked::model::temporal::TimeSourceKind::Tick { operation, period }
+            if operation == &config_version_identity("attemptUpdate")
+                && *period == filament_exact::Rational::new(1_i64.into(), 2_i64.into()).expect("half")
+    ));
+    assert!(published.tick_operation_key().is_some());
+    assert_eq!(
+        published.tick_operation_key(),
+        held.tick_operation_key.as_ref()
+    );
+    assert!(published.tick_operation_anchor().is_some());
+    assert_eq!(
+        published.tick_operation_anchor(),
+        held.tick_operation_anchor.as_ref()
+    );
+    assert_eq!(published.unit(), "ms");
+    assert_eq!(published.unit_node(), &held.unit_node);
+    assert_eq!(published.time_dimension(), &held.time_dimension);
+    // The record holds spans; the published reference prints none.
+    assert!(held.tick_operation_span.is_some());
+    assert!(!format!("{published:?}").contains("span"));
+}
+
 #[trace("TC-685", "FR-230-AC-38")]
 #[test]
 fn unqualified_tick_operation_resolves_to_its_declaration_identity() {

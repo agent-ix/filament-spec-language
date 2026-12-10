@@ -1626,7 +1626,7 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
     let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
         .expect("the Kernel-checked function packages")
         .into_value();
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let function = graph.callable("negative").expect("the declared function");
     let parameter = graph
         .semantic_graph()
