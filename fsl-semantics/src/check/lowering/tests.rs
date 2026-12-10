@@ -20,8 +20,8 @@ use super::test_support::{fixture_key, view};
 use super::*;
 use crate::check::depth_forms::{binary, boolean, function, int_form, integer_expr, name_expr};
 use crate::check::family::fixtures::{admitted_source, empty_scope, fixture_source, scope_with};
-use crate::check::{SourceCheckedGraph, PackageDeclarations};
-use filament_checked::CheckedBody;
+use crate::check::source_facts::{BodyBuilder, NodeDraft};
+use crate::check::{PackageDeclarations, SourceCheckedGraph};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, FieldDeclaration, TypeEnvironment,
@@ -665,19 +665,42 @@ fn seq_lowers_as_a_map_over_its_integer_range() {
         int(0, 2),
         Some(CardinalityBound::new(0, 3).expect("bound")),
     ));
-    let checked = CheckedBody::fixture(
-        vec![ValueType::Integer; 3],
-        |ids| NodeKind::Seq {
-            slot: 0,
-            name: "i".to_owned(),
-            low: ids[0],
-            high: ids[1],
-            body: ids[2],
-        },
-        sequence,
-    )
-    .with_root_binder_annotation(int(0, 1));
     let scope = empty_scope();
+    let draft = |kind, value_type| NodeDraft {
+        kind,
+        value_type,
+        location: filament_semantic_value::location::ExpressionLocation::root(
+            filament_semantic_value::location::ExpressionOwner::Expression,
+        ),
+        equality_producer: None,
+        field_population: None,
+        equality_range_context: None,
+        type_argument: None,
+        binder_annotation: None,
+    };
+    // The binder annotation is a checker fact, so the body is published to
+    // the scope that lowering reads.
+    let mut builder = BodyBuilder::default();
+    let [low, high, body] = std::array::from_fn(|_| {
+        builder.push(draft(
+            NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+            ValueType::Integer,
+        ))
+    });
+    let checked = builder.finish(
+        draft(
+            NodeKind::Seq {
+                slot: 0,
+                name: "i".to_owned(),
+                low,
+                high,
+                body,
+            },
+            sequence,
+        )
+        .with_binder_annotation(Some(int(0, 1))),
+        &scope.facts,
+    );
     let owner = SourceOwner::from(&fixture_source());
     let mut occurrences = DeclarationOccurrences::default();
     let location = generated_location();
