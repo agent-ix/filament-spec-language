@@ -1488,6 +1488,7 @@ dependencies = [
  "fsl-replay",
  "fsl-semantics",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "libproc",
  "nix",
  "olean-export",
  "serde_json",

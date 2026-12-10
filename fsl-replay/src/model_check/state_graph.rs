@@ -24,10 +24,10 @@ use fsl_package::ObligationIdentity;
 use fsl_route::deadlock::ItemObligation;
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::certificate::state_graph::StateGraphCertificate;
 use crate::model_check::counterexample::ModelStep;
 use crate::model_check::limits::ReachedLimit;
 use crate::model_check::subject_identity::SubjectIdentity;
+use crate::proof_result::state_graph_certificate::StateGraphCertificate;
 use crate::proof_result::{AppliedReduction, IncompleteCause};
 
 /// A path of the subject's state graph (ADR-022 GX-1): an initial state and

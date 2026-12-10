@@ -386,6 +386,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     }
 
     #[implements("FR-630-AC-13")]
+    /// Return the declared name of this protocol system.
     pub fn protocol_name(&self) -> &str {
         &self.protocol
     }

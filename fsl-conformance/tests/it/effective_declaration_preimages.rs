@@ -160,7 +160,7 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
         .validate_derivation_detail()
         .expect_err("swapped ordinals refuse");
     assert!(matches!(
-        cause,
+        cause.as_ref(),
         ModelRefusalCause::UnsortedDerivation {
             position: 0,
             ordinal: 1,
@@ -189,7 +189,7 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
         .validate_derivation_detail()
         .expect_err("same rule and inputs refuse");
     assert!(matches!(
-        cause,
+        cause.as_ref(),
         ModelRefusalCause::DuplicatePath {
             earlier: 0,
             later: 1,
@@ -228,8 +228,8 @@ fn exact_qualify_duplicate_path_is_rejected_from_another_crate() {
         .validate_derivation_detail()
         .expect_err("duplicate qualify path is refused");
     assert_eq!(
-        cause,
-        ModelRefusalCause::DuplicatePath {
+        cause.as_ref(),
+        &ModelRefusalCause::DuplicatePath {
             original,
             earlier: 0,
             later: 1,

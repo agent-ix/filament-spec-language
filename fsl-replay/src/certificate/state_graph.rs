@@ -61,22 +61,8 @@ use crate::certificate::subject::CheckedSubject;
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
 use crate::probability_certificate::is_model_state_key;
+pub(crate) use crate::proof_result::state_graph_certificate::StateGraphCertificate;
 use crate::proof_result::IncompleteCause;
-
-/// FR-169's state-graph certificate of one item instance.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct StateGraphCertificate {
-    /// Every explored model state's full canonical key, strictly ascending.
-    pub closure: Vec<StateKey>,
-    /// `possible` and `always possible`: `(closure index, d)`, the state's
-    /// distance to the nearest target state, for every state that reaches
-    /// one; ascending by index.
-    pub ranks: Vec<(u64, u32)>,
-    /// `unique path`: `(closure index, count, order)` for every node of `H`:
-    /// its path count to `to`, saturated at 2, and its position in a reverse
-    /// topological order of `H`; ascending by index.
-    pub counts: Vec<(u64, u8, u64)>,
-}
 
 /// What [`check_state_graph`] checks: the model subject, re-admitted by the
 /// checker from its own model input (FR-1051 "No producer objects"), the
@@ -275,10 +261,12 @@ fn validate_certificate_shape(
 }
 
 fn reject(rule: CertificateRule, at: StateKey) -> Halt {
-    Halt::Check(Box::new(TemporalCertificateCheck::Rejected(CertificateRejection {
-        rule,
-        at: CertificateLocus::ModelKey(at),
-    })))
+    Halt::Check(Box::new(TemporalCertificateCheck::Rejected(
+        CertificateRejection {
+            rule,
+            at: CertificateLocus::ModelKey(at),
+        },
+    )))
 }
 
 /// A reached closure state: the successor of each of its edges, in

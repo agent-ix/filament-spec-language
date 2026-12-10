@@ -406,7 +406,7 @@ fn clause_run_command_uses_explicit_current_self_and_anchor() {
         let self_object = self_object.as_ref().expect("a named self");
         assert_eq!(self_object.key, "child");
         assert_eq!(
-            self_object.population,
+            self_object.population.as_str(),
             format!("ix://{}/config_history", spine::PACKAGE_IDENTITY)
         );
         assert_eq!(

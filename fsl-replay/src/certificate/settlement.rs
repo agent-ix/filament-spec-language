@@ -3,7 +3,7 @@
 
 use crate::certificate::closure::CertificateRejection;
 use crate::execute::ReplayRefusal;
-use crate::model_check::refinement_replay::RefinementTraceSettlement;
+use crate::proof_result::refinement_values::RefinementTraceSettlement;
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::budget::OutputAdmissionFailure;
 

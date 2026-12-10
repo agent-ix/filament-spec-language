@@ -2,7 +2,6 @@
 //! FR-247's outcome of a closed-form analysis and the evidence it carries
 //! (ADR-026 RT-7), the vocabulary EN-7 returns and the checker recomputes.
 
-pub(crate) use crate::proof_result::claim_forms::ClosedFormAnalysis;
 use filament_exact::{Identifier, Rational};
 
 use crate::proof_result::IncompleteCause;

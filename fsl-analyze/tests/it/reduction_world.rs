@@ -359,7 +359,9 @@ impl World {
                         name: "start".to_owned(),
                     },
                     self_object: Some(SelectedObject {
-                        population: ident("counters"),
+                        population: fsl_semantics::model::key::PopulationKey::decode(
+                            ident("counters"),
+                        ),
                         key: "a".to_owned(),
                     }),
                 },

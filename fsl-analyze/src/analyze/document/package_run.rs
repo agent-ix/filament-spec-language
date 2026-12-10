@@ -27,7 +27,9 @@
 //! bounded extent, and a default `pre` or `post` item (a request with no
 //! `items`) routed to the check over a bounded extent.
 
-use fsl_semantics::check::{capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES};
+use fsl_semantics::check::{
+    capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES,
+};
 use std::collections::BTreeMap;
 
 use filament_checked::model::capability::Capability;
@@ -60,9 +62,13 @@ use super::package_value::{
 };
 use operation_contract::PackageOperationContractInput;
 mod operation_contract;
+mod recording_activation;
+use recording_activation::recording_activation;
+mod resolution_helpers;
 #[cfg(feature = "test-support")]
 pub use operation_contract::simulation_extents;
 pub use operation_contract::OperationContractFact;
+use resolution_helpers::{declaration_pending_family, protocol_parallel_name};
 mod probability;
 mod schedule;
 
@@ -1768,17 +1774,7 @@ fn resolve_names<'s>(
         let resolved = (|| {
             let index = RequestIndex::new(position);
             let pending = |family| pending(Some(index), family);
-            let on_each = if selection.recording.is_some()
-                || selection.execution_instance.is_some()
-                || selection.workflow_bindings.is_some()
-            {
-                match selection.claim.as_deref() {
-                    Some(name) => recording_activation(view, name)?,
-                    None => None,
-                }
-            } else {
-                None
-            };
+            let on_each = selection_on_each(view, selection)?;
             if let Some((member, cause)) = selection.recording_selection_member(on_each) {
                 return Ok(Named::Settled(super::invalid_member_cause(
                     index,
@@ -2165,53 +2161,21 @@ fn resolve_names<'s>(
     Ok(named)
 }
 
-#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
-fn recording_activation(
+fn selection_on_each(
     view: &BarePackage<'_>,
-    name: &str,
+    selection: &ItemSelection,
 ) -> Result<Option<bool>, PackageRunError> {
-    let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
-    let Some(protocol) = view.protocol_execution_named(name).map_err(|_| fault())? else {
-        return Ok(None);
-    };
-    let clause = view
-        .package()
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|node| &node.node_id == protocol.protocol.clause())
-        .ok_or_else(fault)?;
-    fsl_package::protocol_view::clause_activation(clause)
-        .map(|activation| Some(activation == fsl_package::protocol_view::ClauseActivation::Each))
-        .map_err(|_| fault())
-}
-
-/// Refine only the pending diagnostic of an already resolved declaration.
-fn declaration_pending_family(view: &dyn AnalysisView, node: &CheckedNodeId) -> PendingFamily {
-    if matches!(
-        view.package().node_kind(node),
-        Some(filament_contract_model::CheckedNodeKind::Correspondence(
-            filament_contract_model::CorrespondenceForm::ComponentComposition
-        ))
-    ) {
-        PendingFamily::CompositionOwningWorkPermission
+    if selection.recording.is_some()
+        || selection.execution_instance.is_some()
+        || selection.workflow_bindings.is_some()
+    {
+        match selection.claim.as_deref() {
+            Some(name) => recording_activation(view, name),
+            None => Ok(None),
+        }
     } else {
-        PendingFamily::Declaration
+        Ok(None)
     }
-}
-
-/// The protocol name of `name` when it names one of the package protocol's
-/// memory-governed parallel controls (`Protocol::path`).
-fn protocol_parallel_name(view: &dyn AnalysisView, name: &str) -> Option<String> {
-    let (protocol, path) = name.split_once("::")?;
-    let form = view.protocol_execution_named(protocol).ok().flatten()?;
-    form.controls
-        .iter()
-        .any(|control| {
-            control.operation == fsl_package::protocol_view::ControlOperation::Parallel
-                && control.path.join("::") == path
-        })
-        .then(|| protocol.to_owned())
 }
 
 fn protocol_member<'a>(
@@ -3921,7 +3885,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 self.registry.restrict_to_state_graph_form(
                     self.registry.restrict_to_timing(
                         fsl_route::request::requirement_candidates(
-                            &fsl_semantics::source::state_graph_requirements(subject.claim().claim(), key.clone()),
+                            &fsl_semantics::source::state_graph_requirements(
+                                subject.claim().claim(),
+                                key.clone(),
+                            ),
                             self.registry,
                             named.as_ref(),
                         ),
@@ -4418,7 +4385,9 @@ fn reads_no_clocks(selection: &ItemSelection) -> bool {
 /// are population domains, which have a finite bound kind, and a package
 /// form is under the infinite-trace profile, whose formula domain makes the
 /// extent unbounded already, so they do not change it.
-fn clause_extent(clause: &filament_checked::model::temporal::CheckedTemporalClause) -> ExtentClassification {
+fn clause_extent(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+) -> ExtentClassification {
     let kinds = fsl_semantics::source::claim_domain_kinds(clause.claim());
     if kinds.is_empty() {
         return ExtentClassification::Bounded;
@@ -5001,8 +4970,7 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
     fn component_graph(
         &self,
         identity: &str,
-    ) -> Result<fsl_package::wire_id::WireGraph, super::composition_item::Unavailable>
-    {
+    ) -> Result<fsl_package::wire_id::WireGraph, super::composition_item::Unavailable> {
         let artifact = self
             .dependencies
             .iter()

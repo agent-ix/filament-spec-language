@@ -11,13 +11,13 @@ use fsl_semantics::check::NegotiationOutcome;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::call_site::CallSiteRefusal;
-use crate::certificate::closed_form::outcome::ClosedFormAnalysis;
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::execute::ReplayRefusal;
 use crate::hybrid::SolverMethod;
 use crate::hybrid_replay::{HybridTrace, ReplayRecord};
 use crate::model_check::limits::ModelCheckLimit;
 use crate::model_check::state_graph::{StateGraphPropertyForm, WitnessSource};
+use crate::proof_result::claim_forms::ClosedFormAnalysis;
 use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon};
 use crate::result::{DisagreementCause, ReplayResult, WitnessSettlement};
 use crate::scalar::ScalarAgreement;
@@ -42,6 +42,7 @@ use std::collections::BTreeSet;
 mod basis_wire;
 pub(crate) mod certificate_refusals;
 pub(crate) mod claim_forms;
+pub(crate) mod closed_form_outcome;
 mod cross_check;
 pub(crate) mod cross_check_vocabulary;
 pub(crate) mod hybrid_record;
@@ -61,9 +62,11 @@ mod retention;
 pub(crate) use read_proof_cap::RetainedProofView;
 pub(crate) use retention::shared_storage_bytes;
 pub use retention::RetainedUncertifiedProof;
+pub(crate) mod proof_certificate;
 pub(crate) mod protocol_causes;
 pub(crate) mod refinement_values;
 pub(crate) mod solver_basis;
+pub(crate) mod state_graph_certificate;
 pub(crate) mod verdict_label;
 pub(crate) mod warning_retention;
 pub(crate) use warning_retention::RecordWarning;
@@ -2377,7 +2380,7 @@ impl<D> TerminalRecord<D> {
         let mut previous = None;
         let item = match item.try_map_load_buffering_diagnostics(|original| {
             previous = original;
-            Ok::<_, (Option<E>, core::convert::Infallible)>(diagnostic)
+            Ok::<_, Box<(Option<E>, core::convert::Infallible)>>(diagnostic)
         }) {
             Ok(item) => item,
             Err((_, never)) => match never {},
@@ -2504,6 +2507,7 @@ pub struct RecordingObservationStorage {
     uncertified_basis: Box<ProofBasis>,
 }
 impl RecordingObservationStorage {
+    /// Reserve storage for the public observation copy of a native recording terminal.
     #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
     pub fn prepare(
         original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -3036,7 +3040,8 @@ impl TerminalRecord {
                 );
                 Ok(self)
             }
-            Err((original, failure)) => {
+            Err(failure) => {
+                let (original, failure) = *failure;
                 self.value = original;
                 Err((self, failure))
             }
@@ -4093,11 +4098,14 @@ impl TerminalRecord {
         self.recording_diagnostic.as_ref()
     }
 
+    /// Borrow the optional document diagnostics attached to this terminal.
     pub fn recording_document_diagnostics(
         &self,
     ) -> Option<&crate::outcome::RecordingDocumentDiagnostics> {
         self.recording_document_diagnostics.as_ref()
     }
+    /// Attach document diagnostics when their catalog matches this terminal.
+    /// Returns the unchanged terminal in `Err` when the catalog differs.
     pub fn with_recording_document_diagnostics(
         mut self,
         diagnostics: crate::outcome::RecordingDocumentDiagnostics,

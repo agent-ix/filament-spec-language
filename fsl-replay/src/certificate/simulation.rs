@@ -57,11 +57,15 @@ use crate::certificate::subject::{CheckedSubject, SubjectPackage};
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::model_check::counterexample::{UndefinedEvaluation, UndefinedLocus};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
+use crate::refinement::failure::{StepVerdict, Taken, Undetermined};
+use crate::refinement::map::EvalFailure;
+use crate::refinement::package::PackageRefinement;
+use crate::refinement::subject::SubjectRefusal;
 use crate::refinement::{
-    check_initial, check_step_for_model, open_systems, ConcreteStep, EvalFailure,
-    PackageRefinement, RefinementFailure, RefinementPosition, RefinementSystems, StepRejection,
-    StepVerdict, SubjectRefusal, Taken, Undetermined,
+    check_initial, check_step_for_model, open_systems, ConcreteStep, RefinementPosition,
+    RefinementSystems,
 };
+use crate::{RefinementFailure, StepRejection};
 
 /// One position of a simulation certificate: a product state EN-1 stored.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -513,7 +517,7 @@ pub(crate) enum Declared<'a> {
         &'a CheckedPackage,
         fsl_semantics::source::SourceRefinement<'a>,
     ),
-    Package(&'a PackageModelInput<'a>, PackageRefinement<'a>),
+    Package(&'a PackageModelInput<'a>, Box<PackageRefinement<'a>>),
 }
 
 /// The refinement of `package` named `name`, or `None`.
@@ -552,9 +556,15 @@ pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Opt
         AnalysisView::refinement(bare, &node.node_id)
             .ok()
             .and_then(|view| {
-                PackageRefinement::read(view, bare, owner, crate::OpenArgumentRows::Refuse).ok()
+                PackageRefinement::read(
+                    view,
+                    bare,
+                    owner,
+                    crate::refinement::package::OpenArgumentRows::Refuse,
+                )
+                .ok()
             })
-            .map(|refinement| Declared::Package(owner, refinement))
+            .map(|refinement| Declared::Package(owner, Box::new(refinement)))
     })
 }
 
@@ -586,7 +596,7 @@ pub fn check_simulation_certificate(
     let (declared, world): (&dyn crate::RefinementRead, &dyn crate::RefinementWorld) = match &found
     {
         Declared::Source(package, refinement) => (refinement, *package),
-        Declared::Package(owner, refinement) => (refinement, *owner),
+        Declared::Package(owner, refinement) => (refinement.as_ref(), *owner),
     };
     let concrete_request = request.concrete.simulation();
     let budgets = Budgets::of(&concrete_request);

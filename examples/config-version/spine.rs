@@ -170,7 +170,7 @@ fn write_current(
                 name: "validate".to_owned(),
             },
             self_object: Some(SelectedObject {
-                population: population_identity(),
+                population: fsl_semantics::model::key::PopulationKey::decode(population_identity()),
                 key: self_key.to_owned(),
             }),
         },

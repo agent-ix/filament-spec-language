@@ -2,9 +2,9 @@
 //! FR-126 Outputs (ADR-018 LA-3, LA-5): what an EN-1 run returns, which
 //! FR-127's settlement map settles.
 
-use crate::certificate::scc::ProofCertificate;
 use crate::model_check::counterexample::TemporalCounterexample;
 use crate::model_check::limits::ReachedLimit;
+use crate::proof_result::proof_certificate::ProofCertificate;
 use crate::proof_result::{
     AppliedReduction, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
     SymmetryBrokenCause,

@@ -186,12 +186,10 @@ impl<'a> Run<'_, 'a> {
     /// graph keeps: the package route rebuilds the claim without its facts.
     fn claim_span(&self) -> Option<fsl_foundation::Span> {
         match &self.source {
-            Source::Checked { package, .. } => {
-                package
-                    .checker_record()
-                    .state_graph_claim_facts_of(self.claim)
-                    .map(|facts| facts.span())
-            }
+            Source::Checked { package, .. } => package
+                .checker_record()
+                .state_graph_claim_facts_of(self.claim)
+                .map(|facts| facts.span()),
             Source::Bytes { .. } => None,
         }
     }
@@ -294,7 +292,10 @@ fn run_with_accounting(
     ) {
         Ok(settled) => settled,
         Err(StateGraphPipelineRefusal::Engine(
-            crate::model_check::refusal::ModelCheckRefusal::GraphStopRetention { original, failure },
+            crate::model_check::refusal::ModelCheckRefusal::GraphStopRetention {
+                original,
+                failure,
+            },
         )) => {
             return Err(super::AnalyzeRefusal::GraphStopRetention { original, failure });
         }
@@ -458,20 +459,8 @@ fn run_digital(
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    if let Some(refusal) = digital_closed_refusal(&timed) {
+    if let Err(refusal) = digital_state_graph_precheck(read, &timed) {
         return EngineReport::Refused(refusal);
-    }
-    // FR-243: `always possible` and `unique path` quantify over timed states
-    // the integer-clock reading does not visit.
-    match digitisation_decline(DigitalItem::StateGraph(
-        read.claim,
-        read.claim_span(),
-    )) {
-        Ok(None) => {}
-        Ok(Some(declined)) => {
-            return EngineReport::Refused(super::digital_item::not_digitisable(declined));
-        }
-        Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
     }
     let initial_count = match timed.initial() {
         Ok(initials) => initials.len(),
@@ -603,7 +592,10 @@ fn run_digital(
         let held = matches!(decision, DigitalDecision::Holds(_));
         let evidence = match decision {
             DigitalDecision::Holds(witnesses)
-                if matches!(read.claim.form().view(), StateGraphFormView::Possible { .. }) =>
+                if matches!(
+                    read.claim.form().view(),
+                    StateGraphFormView::Possible { .. }
+                ) =>
             {
                 let paths = witnesses
                     .into_iter()
@@ -776,6 +768,22 @@ fn run_digital(
         }
     }
     super::reference_output::graph(&system, combined_report(read, fold), cancel)
+}
+
+fn digital_state_graph_precheck(
+    read: &Run<'_, '_>,
+    timed: &TimedSystem<'_, '_>,
+) -> Result<(), Refusal> {
+    if let Some(refusal) = digital_closed_refusal(timed) {
+        return Err(refusal);
+    }
+    // FR-243: `always possible` and `unique path` quantify over timed states
+    // the integer-clock reading does not visit.
+    match digitisation_decline(DigitalItem::StateGraph(read.claim, read.claim_span())) {
+        Ok(None) => Ok(()),
+        Ok(Some(declined)) => Err(super::digital_item::not_digitisable(declined)),
+        Err(_) => Err(Refusal::Failed(super::items::BROKEN)),
+    }
 }
 
 type DigitalPredicateValues = (Vec<bool>, Vec<(usize, fsl_replay::GraphUndefined)>);

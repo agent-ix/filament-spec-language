@@ -284,6 +284,15 @@ pub use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
 pub use crate::proof_result::certificate_refusals::TaskProductKeyRefusal;
 pub use crate::proof_result::certificate_refusals::TaskProductWireError;
 pub use crate::proof_result::claim_forms::ClosedFormAnalysis;
+pub use crate::proof_result::closed_form_outcome::{
+    AmcEvidence, ClosedFormEvidence, ClosedFormOutcome, DemandWitness, HighModeMiss, JobIterates,
+    MissEvidence, TaskFixpoint,
+};
+pub use crate::proof_result::proof_certificate::{
+    ClosureCertificate, Component, ComponentCertificate, ComponentWitness, ProductStateRef,
+    ProofCertificate,
+};
+pub use crate::proof_result::state_graph_certificate::StateGraphCertificate;
 pub use crate::reference_codec::{
     TaskProductReferenceError, ZoneCertificateReferenceError, ZoneCertificateWireError,
 };
@@ -319,10 +328,6 @@ pub use call_site::{
 pub use certificate::closed_form::check::{
     check_closed_form, CertificateRefusal, ClaimTriple, ClosedFormResult,
 };
-pub use certificate::closed_form::outcome::{
-    AmcEvidence, ClosedFormEvidence, ClosedFormOutcome, DemandWitness, HighModeMiss, JobIterates,
-    MissEvidence, TaskFixpoint,
-};
 pub use certificate::closed_form::recompute::{recompute, ClosedFormCheck, ClosedFormDisagreement};
 pub use certificate::closed_form::settle::settle;
 pub use certificate::closed_form::task_set::{
@@ -330,8 +335,8 @@ pub use certificate::closed_form::task_set::{
 };
 pub use certificate::closure::{
     check_closure, check_components, check_components_over_stutter_closure, check_protocol_closure,
-    check_protocol_components, CertificateRejection, CertificateRequest, ClosureCertificate,
-    ClosureRefusal, ProductStateRef, ProtocolCertificateRequest, TemporalCertificateCheck,
+    check_protocol_components, CertificateRejection, CertificateRequest, ClosureRefusal,
+    ProtocolCertificateRequest, TemporalCertificateCheck,
 };
 pub use certificate::product::{
     check_model_relation_closure, check_package_hyper_closure, check_product_closure,
@@ -341,7 +346,6 @@ pub use certificate::product::{
     ProductClosureRefusal, ProductClosureRequest, ProductEvidence, ProductStateKey,
 };
 pub use certificate::resources::CheckerResources;
-pub use certificate::scc::{Component, ComponentCertificate, ComponentWitness, ProofCertificate};
 pub use certificate::settlement::ModelCheckSettlementError;
 pub use certificate::simulation::{
     check_simulation_certificate, CertifiedEdge, CertifiedPosition, EvaluationOutcome, FailedStep,
@@ -353,12 +357,10 @@ pub use certificate::smt::{
     RefinementSmtRequest, RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck,
     SmtProofOutcome,
 };
-pub use certificate::state_graph::{
-    check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
-};
+pub use certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
 pub use certificate::subject::{
-    CheckedProductSubject, CheckedSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage,
-    SubjectRunLimits,
+    CheckedProductSubject, CheckedSubject, ModelTraceSubject, ProtocolCheckSubject, SubjectBinding,
+    SubjectPackage, SubjectRunLimits, TimedReplay,
 };
 pub use certificate::task_product::{
     TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
@@ -541,7 +543,7 @@ pub use model_check::outcome::{
 pub use model_check::refinement_replay::{
     replay_free_delay_refinement_trace, replay_protocol_assumption_witness,
     replay_refinement_trace, replay_refinement_trace_accounted, replay_timed_refinement_trace,
-    ProtocolAssumptionReplaySettlement, RefinementTraceSettlement, RetainedRefinementReplayParity,
+    ProtocolAssumptionReplaySettlement, RetainedRefinementReplayParity,
 };
 pub use model_check::refinement_settle::{
     settle_refinement, settle_refinement_refusal, settle_refinement_safety,
@@ -565,9 +567,9 @@ pub use model_check::replay::{
     replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
     BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
     HandoffSupply, ModelTraceEnd, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
-    ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember,
-    NativeProtocolPrefixRefusal, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
-    ProtocolTraceSubject, StrongFairnessHint, TimedReplay,
+    ModelTraceSettlement, ModelTraceValue, NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
+    NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
+    StrongFairnessHint,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
@@ -621,8 +623,8 @@ pub use refinement_query::{
 };
 
 pub use proof_result::refinement_values::{
-    MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure, StepArgument,
-    StepRejection, TerminalSuccessDirection,
+    MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
+    RefinementTraceSettlement, StepArgument, StepRejection, TerminalSuccessDirection,
 };
 pub use refinement::{
     AbstractClass, AbstractInitial, AbstractProtocolBinding, AbstractProtocolSystem,
