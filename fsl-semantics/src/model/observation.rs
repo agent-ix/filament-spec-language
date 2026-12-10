@@ -619,7 +619,7 @@ pub fn admit_protocol_reference_seeds(
                 Code::DanglingReference,
                 "absent-target-in-complete-population",
             )
-            .with("population", population.clone())
+            .with("population", population.as_str().to_owned())
             .with("object", reference.object().to_string());
             record.path = path.clone();
             return Err(refuse(record));
