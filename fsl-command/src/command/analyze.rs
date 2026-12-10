@@ -3738,26 +3738,28 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
         }
         AnalyzeDocumentError::Accounting(original) => RunCause::AnalyzeAccounting(original),
         AnalyzeDocumentError::CauseCodec(error) => {
-            RunCause::ClauseOutput(NativeRunResultError::Witness(error))
+            RunCause::clause_output(NativeRunResultError::Witness(error))
         }
-        AnalyzeDocumentError::OutputAdmission(failure) => RunCause::ClauseOutput(
+        AnalyzeDocumentError::OutputAdmission(failure) => RunCause::clause_output(
             NativeRunResultError::Witness(CauseCodecError::IncompleteProjectionAdmission(failure)),
         ),
         AnalyzeDocumentError::IncompleteProjection(state) => {
-            RunCause::ClauseOutput(NativeRunResultError::IncompleteProjection(state))
+            RunCause::clause_output(NativeRunResultError::IncompleteProjection(state))
         }
         AnalyzeDocumentError::IncompleteProjectionAllocation { requested } => {
-            RunCause::ClauseOutput(NativeRunResultError::Witness(
+            RunCause::clause_output(NativeRunResultError::Witness(
                 CauseCodecError::IncompleteProjectionNative(
                     IncompleteProjectionNativeFailure::Allocation { requested },
                 ),
             ))
         }
-        AnalyzeDocumentError::IncompleteProjectionCapacity { requested } => RunCause::ClauseOutput(
-            NativeRunResultError::Witness(CauseCodecError::IncompleteProjectionNative(
-                IncompleteProjectionNativeFailure::Capacity { requested },
-            )),
-        ),
+        AnalyzeDocumentError::IncompleteProjectionCapacity { requested } => {
+            RunCause::clause_output(NativeRunResultError::Witness(
+                CauseCodecError::IncompleteProjectionNative(
+                    IncompleteProjectionNativeFailure::Capacity { requested },
+                ),
+            ))
+        }
         AnalyzeDocumentError::Fault | AnalyzeDocumentError::TemporalSmtOutcome(_) => {
             RunCause::AnalyzeFault
         }

@@ -7,19 +7,19 @@ use filament_semantic_value::model_transition::ModelTransition;
 mod key;
 mod wire;
 
+pub(crate) use crate::proof_result::certificate_refusals::{
+    TaskProductKeyRefusal, TaskProductWireError,
+};
+pub(crate) use crate::reference_codec::TaskProductReferenceError;
+pub(crate) use crate::task_transition::{action_name, ACTIONS};
 pub use key::{
-    TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskPendingBudgetChange, TaskProductKeyRefusal,
-    TaskSchedulerControl,
+    TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskPendingBudgetChange, TaskSchedulerControl,
 };
 pub(crate) use wire::same_source_transition;
 pub(crate) use wire::{
-    action_name, child, member, refuse, source_transition, source_transition_wire, WireResources,
-    ACTIONS,
+    child, member, refuse, source_transition, source_transition_wire, WireResources,
 };
-pub use wire::{
-    TaskProductReferenceError, TaskProductShapeReason, TaskProductShapeRefusal,
-    TaskProductWireError,
-};
+pub use wire::{TaskProductShapeReason, TaskProductShapeRefusal};
 
 /// A checked arrival rule copied into the FR-418 task-product certificate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

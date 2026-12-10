@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Integer, Origin, Role, Undefined};
 use filament_semantic_value::model_transition::ModelTransition;

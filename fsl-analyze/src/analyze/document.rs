@@ -5061,7 +5061,7 @@ pub struct AnalyzeRun<'a> {
 #[derive(Debug)]
 pub struct RecordingPreparationFailure {
     request_index: RequestIndex,
-    source: RecordingPreparationSource,
+    source: Box<RecordingPreparationSource>,
     records: Vec<TerminalRecord>,
     recording_settlements: Vec<super::RecordingSettlement>,
 }
@@ -5074,7 +5074,7 @@ enum RecordingPreparationSource {
 }
 impl std::fmt::Display for RecordingPreparationFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.source {
+        match &*self.source {
             RecordingPreparationSource::Accounting => {
                 formatter.write_str("original recording accounting projection was refused")
             }
@@ -5094,7 +5094,7 @@ impl std::fmt::Display for RecordingPreparationFailure {
 }
 impl std::error::Error for RecordingPreparationFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match &self.source {
+        match &*self.source {
             RecordingPreparationSource::NativePrefix(source) => return Some(source),
             RecordingPreparationSource::Recording(source) => return Some(source),
             RecordingPreparationSource::RecordingOwner => {
@@ -5136,7 +5136,7 @@ impl RecordingPreparationFailure {
     /// Original owned read-preparation denial; accounting errors keep their
     /// independently retained original Err in the corresponding actual slot.
     pub fn native_prefix(&self) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
-        match &self.source {
+        match &*self.source {
             RecordingPreparationSource::NativePrefix(source) => Some(source),
             RecordingPreparationSource::Recording(source) => source.native_prefix(),
             RecordingPreparationSource::RecordingOwner => {
@@ -6819,7 +6819,7 @@ fn write_run(
         return Err(AnalyzeDocumentError::RecordingPreparation(
             RecordingPreparationFailure {
                 request_index,
-                source: RecordingPreparationSource::Recording(source),
+                source: Box::new(RecordingPreparationSource::Recording(source)),
                 records,
                 recording_settlements: outcome.recording_settlements,
             },
@@ -6834,7 +6834,7 @@ fn write_run(
         return Err(AnalyzeDocumentError::RecordingPreparation(
             RecordingPreparationFailure {
                 request_index,
-                source: RecordingPreparationSource::RecordingOwner,
+                source: Box::new(RecordingPreparationSource::RecordingOwner),
                 records,
                 recording_settlements: outcome.recording_settlements,
             },
@@ -6850,7 +6850,7 @@ fn write_run(
         return Err(AnalyzeDocumentError::RecordingPreparation(
             RecordingPreparationFailure {
                 request_index,
-                source: RecordingPreparationSource::Accounting,
+                source: Box::new(RecordingPreparationSource::Accounting),
                 records,
                 recording_settlements: outcome.recording_settlements,
             },
@@ -6888,7 +6888,7 @@ fn write_run(
             return Err(AnalyzeDocumentError::RecordingPreparation(
                 RecordingPreparationFailure {
                     request_index,
-                    source: RecordingPreparationSource::NativePrefix(source),
+                    source: Box::new(RecordingPreparationSource::NativePrefix(source)),
                     records,
                     recording_settlements: outcome.recording_settlements,
                 },

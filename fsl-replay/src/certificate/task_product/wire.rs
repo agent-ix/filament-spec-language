@@ -21,7 +21,10 @@ use super::{
 };
 use crate::certificate::closure::CertificateRejection;
 use crate::certificate::{CertificateLocus, CertificateRule};
+use crate::proof_result::certificate_refusals::TaskProductWireError;
+use crate::reference_codec::TaskProductReferenceError;
 use crate::shared_wire::{RationalObject, TransitionIdentity, WireDefect, WireDefectKind};
+use crate::task_transition::{action_name, ACTIONS};
 use crate::TaskTransitionAction;
 
 mod resources;
@@ -75,25 +78,6 @@ impl TaskProductShapeRefusal {
             ),
         }
     }
-}
-
-/// A value that has no wire spelling.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("the task-product value has no wire spelling")]
-pub struct TaskProductWireError;
-
-/// A task-product carrier failure retaining its reference/resource cause.
-#[derive(Debug, thiserror::Error)]
-pub enum TaskProductReferenceError {
-    /// Closed certificate metadata was refused.
-    #[error(transparent)]
-    Shape(#[from] TaskProductShapeRefusal),
-    /// The native certificate has no wire spelling.
-    #[error(transparent)]
-    Wire(#[from] TaskProductWireError),
-    /// Canonical conversion stopped under the original caller's resources.
-    #[error(transparent)]
-    Reference(#[from] crate::ReferenceCodecError),
 }
 
 pub(crate) fn refuse<T>(
@@ -231,24 +215,6 @@ fn enumerated<T: Copy>(
             pointer: pointer.to_owned(),
             reason: TaskProductShapeReason::UnknownVariant,
         })
-}
-
-pub(crate) const ACTIONS: [(&str, TaskTransitionAction); 8] = [
-    ("activate", TaskTransitionAction::Activate),
-    ("release", TaskTransitionAction::Release),
-    ("dispatch", TaskTransitionAction::Dispatch),
-    ("preempt", TaskTransitionAction::Preempt),
-    ("resume", TaskTransitionAction::Resume),
-    ("complete", TaskTransitionAction::Complete),
-    ("budget-change", TaskTransitionAction::BudgetChange),
-    ("deadline-miss", TaskTransitionAction::DeadlineMiss),
-];
-
-pub(crate) fn action_name(action: TaskTransitionAction) -> &'static str {
-    ACTIONS
-        .iter()
-        .find(|(_, candidate)| *candidate == action)
-        .map_or("", |(name, _)| name)
 }
 
 /// A shared wire value's refusal at `pointer`, in this codec's reasons.

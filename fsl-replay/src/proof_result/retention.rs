@@ -348,32 +348,32 @@ impl TerminalValue {
                 },
                 InconclusiveCause::ProtocolAnalysis(cause) => {
                     InconclusiveCause::ProtocolAnalysis(match cause {
-                        crate::protocol_analysis::InconclusiveCause::Horizon => {
-                            crate::protocol_analysis::InconclusiveCause::Horizon
+                        crate::proof_result::protocol_causes::InconclusiveCause::Horizon => {
+                            crate::proof_result::protocol_causes::InconclusiveCause::Horizon
                         }
-                        crate::protocol_analysis::InconclusiveCause::PremiseNotStated {
+                        crate::proof_result::protocol_causes::InconclusiveCause::PremiseNotStated {
                             member,
                         } => {
-                            crate::protocol_analysis::InconclusiveCause::PremiseNotStated { member }
+                            crate::proof_result::protocol_causes::InconclusiveCause::PremiseNotStated { member }
                         }
-                        crate::protocol_analysis::InconclusiveCause::ReplayDisagreed => {
-                            crate::protocol_analysis::InconclusiveCause::ReplayDisagreed
+                        crate::proof_result::protocol_causes::InconclusiveCause::ReplayDisagreed => {
+                            crate::proof_result::protocol_causes::InconclusiveCause::ReplayDisagreed
                         }
-                        crate::protocol_analysis::InconclusiveCause::Unforced => {
-                            crate::protocol_analysis::InconclusiveCause::Unforced
+                        crate::proof_result::protocol_causes::InconclusiveCause::Unforced => {
+                            crate::proof_result::protocol_causes::InconclusiveCause::Unforced
                         }
-                        crate::protocol_analysis::InconclusiveCause::StrategyReplayFailed => {
-                            crate::protocol_analysis::InconclusiveCause::StrategyReplayFailed
+                        crate::proof_result::protocol_causes::InconclusiveCause::StrategyReplayFailed => {
+                            crate::proof_result::protocol_causes::InconclusiveCause::StrategyReplayFailed
                         }
-                        crate::protocol_analysis::InconclusiveCause::CutCount => {
-                            crate::protocol_analysis::InconclusiveCause::CutCount
+                        crate::proof_result::protocol_causes::InconclusiveCause::CutCount => {
+                            crate::proof_result::protocol_causes::InconclusiveCause::CutCount
                         }
-                        crate::protocol_analysis::InconclusiveCause::Undecided => {
-                            crate::protocol_analysis::InconclusiveCause::Undecided
+                        crate::proof_result::protocol_causes::InconclusiveCause::Undecided => {
+                            crate::proof_result::protocol_causes::InconclusiveCause::Undecided
                         }
-                        crate::protocol_analysis::InconclusiveCause::InstanceBoundReached {
+                        crate::proof_result::protocol_causes::InconclusiveCause::InstanceBoundReached {
                             max_live_instances,
-                        } => crate::protocol_analysis::InconclusiveCause::InstanceBoundReached {
+                        } => crate::proof_result::protocol_causes::InconclusiveCause::InstanceBoundReached {
                             max_live_instances: *max_live_instances,
                         },
                     })
