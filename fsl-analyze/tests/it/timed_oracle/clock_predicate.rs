@@ -947,7 +947,7 @@ impl ClockStart<'_, '_, '_> {
         TimedReading::Clocked(if holds {
             vec![vec![PlaceConstraint::new(
                 place,
-                fsl_eval::simulation::model::evaluator_clock_op(self.op),
+                self.op,
                 self.bound.clone(),
             )]]
         } else {

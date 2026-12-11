@@ -131,7 +131,7 @@ layer-A producer machinery shared between engine families.
 | `policy_budget.rs` | 227 |
 | `simulation/key.rs` (`StateKey`, `EncodingRefusal`, key maps and sets), without the one function that takes a `ModelKeyBudget` (K-2) | 782 |
 | The canonical encoding tree from `simulation/model/encode.rs`: `Enc`, `SharedEnc`, `EncodeAdmission`, `Canonicalizer` and its writer, about lines 35 to 1,580; the model encoders after line 1,580 stay (K-1) | about 1,550 |
-| `PlaceConstraint` and its `ClockOp` from `simulation/model/timed.rs` (K-3) | about 60 |
+| `PlaceConstraint` from `simulation/model/timed.rs` (K-3) | about 60 |
 | Total | about 22,200 |
 
 Its normal dependencies are exactly: `filament-exact`, `filament-canonical`,
@@ -173,7 +173,7 @@ fsl-analyze, fsl-replay (engines, checkers), filament-driver, codegen
 | --- | --- | --- |
 | K-1 | `automaton` names `Enc` | Move the encoding tree down (D-2). The model value encoders stay in `fsl-eval` and produce `Enc` values |
 | K-2 | `automaton/key.rs` and `temporal` name `EncodingRefusal`; `key.rs` has one function taking `&mut dyn ModelKeyBudget` and returning `ModelKeyError`: `StateKey::from_canonical_bytes_with_budget` (`simulation/key.rs:204`) | Move `key.rs` down; that one function becomes a free function in `simulation::model`, where its budget and error live, built on the kernel's public constructor `StateKey::from_canonical_bytes` and one new public read, the `Layout` of the private `StateKeyStorage` that the function charges. Its two callers change path: `fsl-eval/src/simulation/protocol.rs:5009` and `fsl-replay/src/shared_wire/state.rs:141` (a B-12 module). The function keeps its body, its work and reservation charges and their order |
-| K-3 | `automaton/{timed_claim, timed_window}` name `PlaceConstraint` | Move `PlaceConstraint` and `ClockOp` down. The mapping from the checker's `ClockOp` (`evaluator_clock_op`) stays in `simulation::model::timed` |
+| K-3 | `automaton/{timed_claim, timed_window}` name `PlaceConstraint` | Move `PlaceConstraint` down. It compares with `filament-checked`'s `ClockOp`: FSL holds no second checked type (FR-272-AC-10), so there is no mapping |
 | K-4 | `automaton/key.rs` and `timed_window.rs` name `fsl_semantics::source::{temporal_property_form, TemporalClauseNode, TimedPropertyForm, ProtocolNodeId}`; `automaton/policy.rs` wraps `simulation::NotSimulated` | After QSL-4412, read the temporal clause from `filament_checked` (`CheckedTemporalClause`, `CheckedTemporalClauseNode`; `ProtocolNodeId` is among the 158 names). If QSL-4412 leaves `TimedPropertyForm` or `temporal_property_form` in FSL, the port is `TemporalClauseForm`: a trait in the kernel with the one reading the automaton needs, implemented by an FSL adapter in `fsl-eval`. `PolicyStateError::Instances` takes a kernel-owned payload; `fsl-eval` converts `NotSimulated` into it (`NotSimulated` names `fsl_semantics::family::classify_extent_at` and stays) |
 | K-5 | `probabilistic/key.rs` names `ModelKeyError`, `ModelRestoreBudget`, `encode_reference` | Port `ProbabilisticKeyBudget`: a trait in the kernel for the reservation and the reference text; `simulation::model` implements it. Errors keep their variants and order |
 

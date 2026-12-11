@@ -156,7 +156,7 @@ impl<'package> AdmittedEvaluationView<'package> {
             #[cfg(not(feature = "std"))]
             {
                 self.package
-                    .graph()
+                    .checker_record()
                     .semantic_graph()
                     .node(root_node.clone())
                     .is_some()

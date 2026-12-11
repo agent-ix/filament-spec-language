@@ -97,7 +97,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::{ClockOp, PlaceConstraint};
+use crate::PlaceConstraint;
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::{
     Activation, BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause,
     FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
