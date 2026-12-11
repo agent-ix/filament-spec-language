@@ -104,7 +104,7 @@ fn rational(
     source: &filament_exact::Rational,
     owner: &mut OutputAdmission,
 ) -> Result<filament_exact::Rational, crate::CauseCodecError> {
-    let mut admission = crate::id_text::funded::IdentityAdmission::new(owner);
+    let mut admission = crate::result::identity_admission::IdentityAdmission::new(owner);
     let copied = source.try_clone_with_budget(&mut admission);
     admission.stopped()?;
     copied.map_err(crate::CauseCodecError::ProofBasisIntegerCopy)

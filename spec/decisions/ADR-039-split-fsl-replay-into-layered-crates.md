@@ -61,6 +61,10 @@ extension trait in the higher crate. Decision tables (settlement, soundness,
 coverage) stay in the crate that owns the decision. Only wire codecs and
 invariant-guarding constructors move down with a data type.
 
+`result::identity_admission` is base codec support alongside `CauseCodecError`:
+it owns the request-funded canonical identity reads and comparisons used by
+result producers. `result::wire` remains in settle.
+
 The clause-specific replay callers in `execute/frame.rs` and
 `execute/state_clause.rs`, together with `prepare_state_clause` and the
 state-clause outcome derivation in `model_check/derivation.rs`, belong to the
