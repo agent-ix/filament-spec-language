@@ -27,10 +27,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 31
+upward = 23
 sideways = 0
 scc_modules = 31
-items_upward = 148
+items_upward = 139
 items_sideways = 0
 
 [[crates]]
@@ -108,7 +108,10 @@ paths = [
 name = "clause"
 package = "fsl-replay-clause"
 rank = 4
-paths = ["clause_evaluation", "spine::clause"]
+paths = [
+    "clause_evaluation", "spine::clause", "spine::native_result::clause_report",
+    "spine::refinement::clause_report",
+]
 
 [[crates]]
 name = "settle"

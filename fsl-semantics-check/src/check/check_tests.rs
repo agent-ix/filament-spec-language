@@ -731,14 +731,14 @@ mod tests {
 /// `check` leaves no name for it.
 ///
 /// ```compile_fail,E0432
-/// use fsl_semantics::check::WrongSnapshotCause;
+/// use fsl_semantics_check::check::WrongSnapshotCause;
 /// ```
 ///
 /// A positive control: the surviving `CheckCause` still imports cleanly, so
 /// the failure above is the removed name, not a broken module path.
 ///
 /// ```
-/// use fsl_semantics::check::CheckCause;
+/// use fsl_semantics_check::check::CheckCause;
 /// fn _use(_: Option<CheckCause>) {}
 /// ```
 #[cfg(doctest)]

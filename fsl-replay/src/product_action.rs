@@ -24,13 +24,27 @@ use filament_canonical::{read, to_vec, Document, Encode, Limits, Node, NodeRef, 
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ModelSystem, ScheduledIdentity};
 
-use crate::probability_certificate::ProbabilityProductKey;
-
 /// Bodies are bounded by the bytes the caller already holds.
 const LIMITS: Limits = Limits::new(u64::MAX);
 
 /// The first member of every canonical product key (FR-196).
 const PRODUCT_KEY_TAG: &str = "filament.probability-product-key/v1";
+
+/// A complete canonical product-state key, encoded by the checker.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ProbabilityProductKey(Vec<u8>);
+
+impl ProbabilityProductKey {
+    /// Construct a key from its canonical encoding.
+    pub fn from_canonical_bytes(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    /// The canonical product-state encoding.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
 
 /// One row of a `FreeDelays` action (FR-196): a drawn given-delay vector and
 /// the scheduler's delay for every free racing identity after that draw.

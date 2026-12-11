@@ -331,7 +331,7 @@ impl World {
 
     /// FR-109's state-clause run for one named clause over the §7.3 initial
     /// snapshot, whose three counters are all zero.
-    pub(crate) fn run_state_clause(&self, name: &str) -> fsl_replay::spine::ClauseRunReport {
+    pub(crate) fn run_state_clause(&self, name: &str) -> fsl_replay::ClauseRunReport {
         use fsl_replay::spine::{
             run_clause, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, SpineLimits,
         };

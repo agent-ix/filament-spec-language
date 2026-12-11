@@ -19,9 +19,9 @@
 //! at the *resolved* level.
 //!
 //! This module closes that gap by reading
-//! `fsl-semantics/src/value/mod.rs`'s own aggregate `use` block (`pub use
+//! `fsl-semantics-value/src/value/mod.rs`'s own aggregate `use` block (`pub use
 //! crate::check::{...}`) to build the name set that matters, then resolving
-//! every `use` edge found under `fsl-semantics/src/model/` against it: a flat
+//! every `use` edge found under `fsl-semantics-model/src/model/` against it: a flat
 //! `crate::value::Name` import whose `Name` is in that set resolves into
 //! `crate::check` exactly as surely as a direct `crate::check::Name` import
 //! would.
@@ -47,7 +47,7 @@
 //! This covers every shipped `use` item at any depth, every inline
 //! `crate::`/`super::`/`self::` path (including one inside a macro's
 //! arguments), and every later path through a module a `use` binds, under
-//! `fsl-semantics/src/check/`. A flat `crate::value::Name` aggregate import resolves to its
+//! `fsl-semantics-check/src/check/`. A flat `crate::value::Name` aggregate import resolves to its
 //! real submodule (failing regardless, since the rule requires the qualified
 //! form), and a `super::`/`self::` path resolves relative to its own file.
 
@@ -231,7 +231,7 @@ fn collect_use_edges(items: &[syn::Item], file: &str, out: &mut Vec<UseEdge>) {
     walk::module_items(items, &mut Edges { file, out });
 }
 
-/// The name set `fsl-semantics/src/value/mod.rs`'s own aggregate `use`
+/// The name set `fsl-semantics-value/src/value/mod.rs`'s own aggregate `use`
 /// block establishes (see this module's own doc): every name a flat
 /// `crate::value::Name` import can reach that really resolves into
 /// `crate::check`.
@@ -241,11 +241,11 @@ pub struct ValueReexports {
     pub check: BTreeSet<String>,
 }
 
-/// Read `fsl-semantics/src/value/mod.rs` and extract [`ValueReexports`] by
+/// Read `fsl-semantics-value/src/value/mod.rs` and extract [`ValueReexports`] by
 /// finding the one `use` item whose path starts `crate::check`.
 #[ix_trace_rs::string_edge]
 pub fn value_reexports(workspace_root: &Path) -> Result<ValueReexports> {
-    let value_mod = format!("{LAYER3_SRC}/value/mod.rs");
+    let value_mod = format!("{VALUE_DIR}/mod.rs");
     let parsed = parse_file(workspace_root, &value_mod)?;
     let edges = use_edges_in_file(&parsed, &value_mod);
     let mut reexports = ValueReexports::default();
@@ -298,7 +298,7 @@ fn resolves_into_check(path: &[String], leaf: &str, reexports: &ValueReexports) 
 #[ix_trace_rs::string_edge]
 fn strip_leading_crate(path: &[String]) -> &[String] {
     match path.first().map(String::as_str) {
-        Some(root) if root == "crate" || root == LAYER3_CRATE => &path[1..],
+        Some(root) if root == "crate" || LAYER3_CRATES.contains(&root) => &path[1..],
         _ => path,
     }
 }
@@ -314,7 +314,7 @@ fn strip_leading_crate(path: &[String]) -> &[String] {
 /// `check` -- a glob binds no single leaf, see [`UseEdge::is_glob`]), and
 /// whether it was written directly against `crate::check` or reached
 /// indirectly through `value`'s flat aggregate. After M-2 this edge set
-/// SHALL be empty everywhere under `fsl-semantics/src/model/`.
+/// SHALL be empty everywhere under `fsl-semantics-model/src/model/`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelCheckEdge {
     /// The file the edge was found in, relative to the workspace root.
@@ -327,7 +327,7 @@ pub struct ModelCheckEdge {
     pub direct: bool,
 }
 
-/// TC-262: every `use` edge under `fsl-semantics/src/model/` that resolves, directly or
+/// TC-262: every `use` edge under `fsl-semantics-model/src/model/` that resolves, directly or
 /// through `value`'s flat aggregate, into `crate::check` -- including a
 /// glob (`use crate::check::*;`) whose own path resolves into `check`.
 /// `resolves_into_check` doesn't need `leaf` for that branch (it only
@@ -336,7 +336,7 @@ pub struct ModelCheckEdge {
 /// used to be the bug (PR #291 review finding 1: an earlier revision
 /// skipped every glob edge outright before ever calling
 /// `resolves_into_check`, so a `use crate::check::*;` planted under
-/// `fsl-semantics/src/model/` passed `real_model_check_edge_is_empty` completely
+/// `fsl-semantics-model/src/model/` passed `real_model_check_edge_is_empty` completely
 /// undetected -- a genuine gate hole, not a false alarm; confirmed live
 /// against the real tree and reverted, see
 /// `glob_import_into_check_is_recorded_not_skipped` below for the pinned
@@ -344,7 +344,7 @@ pub struct ModelCheckEdge {
 pub fn model_check_edges(workspace_root: &Path) -> Result<Vec<ModelCheckEdge>> {
     let reexports = value_reexports(workspace_root)?;
     let mut edges_found = Vec::new();
-    for file in files_in(workspace_root, &format!("{LAYER3_SRC}/model"))? {
+    for file in files_in(workspace_root, MODEL_DIR)? {
         let parsed = parse_file(workspace_root, &file)?;
         for edge in use_edges_in_file(&parsed, &file) {
             if resolves_into_check(&edge.path, &edge.leaf, &reexports) {
@@ -372,7 +372,7 @@ pub fn model_check_edges(workspace_root: &Path) -> Result<Vec<ModelCheckEdge>> {
 /// (`crate::X`) and are excluded by construction, since TC-175 cares which
 /// `value::` submodule an item belongs to, not `check`'s own re-exports.
 fn value_submodule_reexports(workspace_root: &Path) -> Result<BTreeMap<String, String>> {
-    let value_mod = format!("{LAYER3_SRC}/value/mod.rs");
+    let value_mod = format!("{VALUE_DIR}/mod.rs");
     let parsed = parse_file(workspace_root, &value_mod)?;
     let edges = use_edges_in_file(&parsed, &value_mod);
     let mut map = BTreeMap::new();
@@ -387,19 +387,27 @@ fn value_submodule_reexports(workspace_root: &Path) -> Result<BTreeMap<String, S
     Ok(map)
 }
 
-/// The source tree these scans read: the `fsl-semantics` crate's `src/`,
-/// where `check`, `model`, `family`, `library` and the layer-3 `value`
-/// submodules live since ADR-011 §7.3 X-6. Every scanned path, and
-/// every module FR-068-AC-6 names, is relative to this crate.
-const LAYER3_SRC: &str = "fsl-semantics/src";
+/// The source tree the layer scan reads: the `fsl-semantics-check` crate's
+/// `src/`, where `check`, `family` and `source` live (ADR-041). Every scanned
+/// path is relative to this crate; `model`, `library` and `value` are the
+/// member crates below it, imported at its root.
+const LAYER3_SRC: &str = "fsl-semantics-check/src";
 
-/// That crate's own Rust name. A path rooted at it (`fsl_semantics::value::
-/// unit::UnitTable`, as a doctest or an `extern crate self` alias would
-/// write one) is the same crate-relative path as `crate::value::unit::
-/// UnitTable`. Every scan here treats it as a crate root, the same as
-/// `crate`: [`strip_leading_crate`] (TC-262), [`resolve_relative_path`]
-/// and inline-path resolution (TC-175).
-const LAYER3_CRATE: &str = "fsl_semantics";
+/// The member modules `check` imports from the crates below it.
+const MEMBER_MODULES: [&str; 3] = ["model", "library", "value"];
+
+/// The `model` module's own directory, in its member crate.
+const MODEL_DIR: &str = "fsl-semantics-model/src/model";
+
+/// The `value` module's own directory, in its member crate.
+const VALUE_DIR: &str = "fsl-semantics-value/src/value";
+
+/// The names a path may root the checker at: its own crate (a doctest) and
+/// the facade (an `extern crate self` alias in test builds). A path rooted at
+/// either is the same crate-relative path as `crate::..`: every scan here
+/// treats it as a crate root: [`strip_leading_crate`] (TC-262),
+/// [`resolve_relative_path`] and inline-path resolution (TC-175).
+const LAYER3_CRATES: [&str; 2] = ["fsl_semantics_check", "fsl_semantics"];
 
 // ---------------------------------------------------------------------
 // FR-068-AC-6: `check`'s imports are bounded by module and layer, not by
@@ -485,17 +493,19 @@ fn classify_layer_module(module: &str) -> LayerClass {
 /// crate, which FR-068-AC-6 does not classify at all.
 fn is_real_crate_module(workspace_root: &Path, name: &str) -> bool {
     let src = workspace_root.join(LAYER3_SRC);
-    src.join(format!("{name}.rs")).is_file() || src.join(name).is_dir()
+    MEMBER_MODULES.contains(&name)
+        || src.join(format!("{name}.rs")).is_file()
+        || src.join(name).is_dir()
 }
 
 /// Whether `name` is a real submodule of `value` -- a file or directory
-/// directly under `fsl-semantics/src/value/` -- used to tell a genuinely nested
+/// directly under `fsl-semantics-value/src/value/` -- used to tell a genuinely nested
 /// `crate::value::<submodule>::Name` path apart from a flat
 /// `crate::value::Name` one at the inline-path level, where (unlike a `use`
 /// line) source syntax alone does not separate a path's module prefix from
 /// its bound item.
 fn is_real_value_submodule(workspace_root: &Path, name: &str) -> bool {
-    let value_dir = workspace_root.join(LAYER3_SRC).join("value");
+    let value_dir = workspace_root.join(VALUE_DIR);
     value_dir.join(format!("{name}.rs")).is_file() || value_dir.join(name).is_dir()
 }
 
@@ -556,7 +566,9 @@ fn resolve_layer_module(
 #[ix_trace_rs::string_edge]
 fn resolve_relative_path(raw: &[String], current_module: &[String]) -> Vec<String> {
     let (mut base, mut rest) = match raw.split_first() {
-        Some((first, rest)) if first == "crate" || first == LAYER3_CRATE => (Vec::new(), rest),
+        Some((first, rest)) if first == "crate" || LAYER3_CRATES.contains(&first.as_str()) => {
+            (Vec::new(), rest)
+        }
         Some((first, rest)) if first == "self" => (current_module.to_vec(), rest),
         Some((first, _)) if first == "super" => (current_module.to_vec(), raw),
         _ => return raw.to_vec(),
@@ -573,7 +585,7 @@ fn resolve_relative_path(raw: &[String], current_module: &[String]) -> Vec<Strin
 }
 
 /// One FR-068-AC-6 layer-rule edge: a `use` line or inline
-/// `crate::`/`super::`/`self::` path under `fsl-semantics/src/check/`, resolved and
+/// `crate::`/`super::`/`self::` path under `fsl-semantics-check/src/check/`, resolved and
 /// classified (TC-175).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LayerEdge {
@@ -604,7 +616,7 @@ impl LayerEdge {
 }
 
 /// Classify one already-resolved path (crate-relative, `crate`/`super`/`self`
-/// substituted) found at `file:line` under `fsl-semantics/src/check/`. `None` when the
+/// substituted) found at `file:line` under `fsl-semantics-check/src/check/`. `None` when the
 /// path's root is `std` or a crate not on [`LAYER_PERMITTED_MODULES`] -- out
 /// of FR-068-AC-6's scope entirely, not
 /// a finding. `next_is_module_by_syntax`: see [`resolve_layer_module`].
@@ -637,7 +649,7 @@ fn classify_resolved(
     })
 }
 
-/// Classify one `use` edge found under `fsl-semantics/src/check/`, on the resolved path of
+/// Classify one `use` edge found under `fsl-semantics-check/src/check/`, on the resolved path of
 /// what it binds -- so `use crate::complete;`, `use
 /// crate::{complete, model};` and `use super::super::complete;`, which bind a
 /// module by name, are classified on that module. Every resolved segment but
@@ -668,7 +680,7 @@ fn classify_use_edge(
 
 /// The crate-relative module path segments for a `.rs` file given relative
 /// to the workspace root, dropping everything up to and including its
-/// crate's `src` directory (`fsl-semantics/src/check/check.rs` -> `["check", "check"]`;
+/// crate's `src` directory (`fsl-semantics-check/src/check/check.rs` -> `["check", "check"]`;
 /// `src/check/mod.rs` -> `["check"]`; `src/lib.rs` -> `[]`) -- Rust's own
 /// `mod.rs`/`foo.rs` file-to-module convention, needed to resolve a
 /// `super::`/`self::` path relative to its file.
@@ -913,7 +925,7 @@ struct FileEdges {
 /// scanner's own graph names directly.
 #[ix_trace_rs::string_edge]
 fn is_inline_resolvable_root(first: &str) -> bool {
-    matches!(first, "crate" | "super" | "self") || first == LAYER3_CRATE
+    matches!(first, "crate" | "super" | "self") || LAYER3_CRATES.contains(&first)
 }
 
 fn file_edges(workspace_root: &Path, file: &str) -> Result<FileEdges> {
@@ -959,7 +971,7 @@ fn file_edges(workspace_root: &Path, file: &str) -> Result<FileEdges> {
 }
 
 /// FR-068-AC-6/TC-175: every shipped `use` edge and inline path under
-/// `fsl-semantics/src/check/`, classified against the module-level layer
+/// `fsl-semantics-check/src/check/`, classified against the module-level layer
 /// rule: each resolves into a permitted module of this crate, names its
 /// `value` submodule, or is a violation. Inline paths resolve as
 /// `file_edges` describes. The crate-private `fault` module (`fault.rs`, a
@@ -1220,7 +1232,7 @@ mod tests {
     }
 
     /// `value_reexports` against the real tree: layer-3 `value`
-    /// (`fsl-semantics/src/value/mod.rs`) re-exports nothing from `check`
+    /// (`fsl-semantics-value/src/value/mod.rs`) re-exports nothing from `check`
     /// (X-6a: `semantic_value` sits before `check` in ADR-011 §6.1's
     /// order). Its own submodule re-exports are non-empty, so the resolver
     /// is reading the real file. This fails if a `check` re-export comes
@@ -1268,18 +1280,14 @@ mod tests {
             "member",
             "stop",
         ] {
-            write(
-                dir.path(),
-                &format!("{LAYER3_SRC}/value/{submodule}.rs"),
-                "",
-            );
+            write(dir.path(), &format!("{VALUE_DIR}/{submodule}.rs"), "");
         }
-        write(dir.path(), "fsl-semantics/src/value/mod.rs", "");
+        write(dir.path(), "fsl-semantics-value/src/value/mod.rs", "");
         dir
     }
 
     /// Against the real, current tree: every shipped edge under
-    /// `fsl-semantics/src/check/` -- `use` line and inline path alike -- is permitted,
+    /// `fsl-semantics-check/src/check/` -- `use` line and inline path alike -- is permitted,
     /// and every `value` edge names its submodule. This is TC-175 steps 1-2
     /// against the module-level layer rule.
     #[trace("TC-175", "FR-068-AC-6")]
@@ -1312,7 +1320,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "use crate::complete::ReaderAuthority;\n",
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
@@ -1333,7 +1341,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "use fsl_forms::Expression;\n",
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
@@ -1355,12 +1363,12 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/value/mod.rs",
+            "fsl-semantics-value/src/value/mod.rs",
             "pub use unit::UnitTable;\n",
         );
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "use fsl_semantics::value::stop::SomeThing;\n\
              use fsl_semantics::value::UnitTable;\n\
              use fsl_semantics::value::unit::QuantityUnit;\n\
@@ -1395,7 +1403,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "use crate::complete::*;\n",
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
@@ -1413,7 +1421,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "pub fn f() -> crate::value::stop::Stop {\n    todo!()\n}\n",
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
@@ -1434,12 +1442,12 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/value/mod.rs",
+            "fsl-semantics-value/src/value/mod.rs",
             "pub use unit::UnitTable;\n",
         );
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "use crate::value::UnitTable;\n",
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
@@ -1460,12 +1468,12 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/value/mod.rs",
+            "fsl-semantics-value/src/value/mod.rs",
             "pub use unit::UnitTable;\n",
         );
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "pub fn f(_: &crate::value::UnitTable) {}\n",
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
@@ -1486,7 +1494,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "use crate::value::stop::SomeThing;\n",
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
@@ -1505,7 +1513,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "#[cfg(all(feature = \"fixture\", test))]\nmod tests {\n    use crate::complete::ReaderAuthority;\n}\n",
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
@@ -1520,7 +1528,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "#[cfg(any(test, feature = \"fixture\"))]\nmod tests {\n    use crate::complete::ReaderAuthority;\n}\n",
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
@@ -1537,7 +1545,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "use crate::value::unit::BrandNewUnitItem;\n",
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
@@ -1557,7 +1565,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "use std::collections::BTreeMap;\nuse serde_json::Value;\n",
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
@@ -1593,7 +1601,7 @@ mod tests {
     #[test]
     fn module_segments_of_matches_the_mod_rs_convention() {
         assert_eq!(
-            module_segments_of("fsl-semantics/src/check/check.rs"),
+            module_segments_of("fsl-semantics-check/src/check/check.rs"),
             vec!["check", "check"]
         );
         assert_eq!(module_segments_of("src/check/mod.rs"), vec!["check"]);
@@ -1620,7 +1628,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "use crate::complete;\nuse crate::{value::stop, complete as c};\nuse super::super::complete as d;\n",
         );
         assert_eq!(
@@ -1643,7 +1651,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "use crate::complete::{self};\nuse crate::value::unit::{self as q};\n",
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
@@ -1664,12 +1672,12 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/value/mod.rs",
+            "fsl-semantics-value/src/value/mod.rs",
             "pub use unit::UnitTable;\n",
         );
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "use crate::value;\npub fn f() -> bool {\n    matches!(g(), value::UnitTable::Foo)\n}\n",
         );
         assert_eq!(
@@ -1688,7 +1696,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "use crate::complete as cp;\nuse crate::value::unit;\n\
              pub fn f() {\n    let _ = cp::ReaderAuthority::new();\n    let _ = unit::UnitTable::default();\n}\n",
         );
@@ -1712,7 +1720,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "pub fn f() {\n    use crate::complete::ReaderAuthority;\n}\n\
              #[cfg(test)]\nfn t() {\n    use crate::value::stop::Stop;\n}\n",
         );
@@ -1728,7 +1736,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "pub fn f() {\n    let _ = vec![crate::complete::X];\n    let _ = format!(\"{}\", crate::value::stop::M);\n}\n",
         );
         assert_eq!(
@@ -1746,7 +1754,7 @@ mod tests {
         let dir = layer_fixture_root();
         write(
             dir.path(),
-            "fsl-semantics/src/check/fixture.rs",
+            "fsl-semantics-check/src/check/fixture.rs",
             "pub fn f() -> self::super::super::complete::C {\n    todo!()\n}\n",
         );
         assert_eq!(violations_of(dir.path()), vec![("complete".to_owned(), 1)]);

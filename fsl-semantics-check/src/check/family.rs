@@ -826,7 +826,7 @@ fn encode_expression(
                 out.write_str("stutter");
             }
             // Not the S2 seam (`Typer::infer_form`'s own doc,
-            // `fsl-semantics/src/check/check/typing.rs`): an unconditional
+            // `fsl-semantics-check/src/check/check/typing.rs`): an unconditional
             // probe arm so this match keeps compiling under `--cfg
             // seam_probe`.
             #[cfg(seam_probe)]

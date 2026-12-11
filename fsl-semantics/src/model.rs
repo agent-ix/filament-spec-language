@@ -264,8 +264,6 @@ pub mod view_declarations {
     };
 }
 
-pub(crate) use fsl_semantics_model::model::variant_declaration;
-
 #[cfg(any(test, feature = "test-support"))]
 pub mod domain_package_fixture {
     pub use fsl_semantics_model::model::domain_package_fixture::DomainPackageRefFixture;

@@ -23,106 +23,22 @@ use fsl_foundation::budget::OutputAdmissionFailure;
 use ix_trace_rs::implements;
 
 mod relation;
-pub use relation::{
+pub use crate::model_check::outcome::{
     HyperExecutionEdges, HyperSubjectClosure, HyperTransitionEdge, HyperTransitionTuple,
-    HyperTupleStop,
+    ProductClosure, ProductClosureCertificate, ProductStateKey,
 };
+pub use relation::HyperTupleStop;
 
 use super::closure::{CertificateRejection, TemporalCertificateCheck};
-use super::scc::{check_partition, CertificateState, Component, ProductGraph};
+use super::scc::{check_partition, CertificateState, ProductGraph};
 use super::subject::CheckedSubject;
 use super::{CertificateLocus, CertificateRule};
-use crate::shared_wire::state_key_text;
 use crate::{IncompleteCause, ModelCheckLimit, ModelCheckLimits};
-
-/// The full canonical tuple and property key, including HP-3 witness members.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ProductStateKey(pub StateKey);
-
-impl serde::Serialize for ProductStateKey {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        product_key_wire(&self.0)
-            .map_err(serde::ser::Error::custom)?
-            .serialize(serializer)
-    }
-}
-
-pub(super) fn product_key_wire(key: &StateKey) -> Result<serde_json::Value, ProductClosureRefusal> {
-    use serde_json::json;
-    let encode = |bytes: &[u8]| state_key_text(&StateKey::from_canonical_bytes(bytes.to_vec()));
-    let value: serde_json::Value = serde_json::from_slice(key.as_bytes())
-        .map_err(|_| ProductClosureRefusal::Input("product-key"))?;
-    let pair = value
-        .as_array()
-        .filter(|pair| pair.len() == 2)
-        .ok_or(ProductClosureRefusal::Input("product-key"))?;
-    let states = |values: &serde_json::Value| -> Result<Vec<String>, ProductClosureRefusal> {
-        values
-            .as_array()
-            .ok_or(ProductClosureRefusal::Input("component-keys"))?
-            .iter()
-            .map(|value| {
-                serde_json::to_vec(value)
-                    .map(|bytes| encode(&bytes))
-                    .map_err(|_| ProductClosureRefusal::Input("component-key"))
-            })
-            .collect()
-    };
-    let property = pair[1]
-        .as_array()
-        .ok_or(ProductClosureRefusal::Input("property-key"))?;
-    let mut written = json!({"states": states(&pair[0])?});
-    if property.first().and_then(serde_json::Value::as_str) == Some("witnesses") {
-        let mut witnesses = Vec::new();
-        for member in property.iter().skip(1) {
-            let tuple = member
-                .as_array()
-                .filter(|tuple| !tuple.is_empty())
-                .ok_or(ProductClosureRefusal::Input("witness-key"))?;
-            let automaton = tuple
-                .last()
-                .and_then(serde_json::Value::as_str)
-                .ok_or(ProductClosureRefusal::Input("witness-automaton"))?;
-            let components = serde_json::Value::Array(tuple[..tuple.len() - 1].to_vec());
-            witnesses.push(json!({"states": states(&components)?, "automaton_state": encode(automaton.as_bytes())}));
-        }
-        written["witness_set"] = json!(witnesses);
-    } else {
-        let bytes = if property.first().and_then(serde_json::Value::as_str) == Some("after") {
-            property
-                .get(1)
-                .and_then(serde_json::Value::as_str)
-                .ok_or(ProductClosureRefusal::Input("automaton-key"))?
-                .as_bytes()
-                .to_vec()
-        } else {
-            serde_json::to_vec(&pair[1])
-                .map_err(|_| ProductClosureRefusal::Input("property-key"))?
-        };
-        written["automaton_state"] = json!(encode(&bytes));
-    }
-    Ok(written)
-}
 
 impl CertificateState for ProductStateKey {
     fn locus(self) -> CertificateLocus {
         CertificateLocus::HyperProductState(self.0)
     }
-}
-
-/// One binding's closed product and its component witnesses.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProductClosureCertificate {
-    /// The classified hyperproperty form.
-    pub form: HyperForm,
-    /// Parameters and admitted universe keys, in declaration order.
-    pub instance: Vec<(String, String)>,
-    /// The copy group used to canonicalize members, if one was applied.
-    pub reduction: Option<CopyGroup>,
-    /// Sorted, duplicate-free canonical product members.
-    pub closure: ProductClosure,
-    /// HP-2/HP-3 component partition and its independently checked witnesses.
-    pub components: Option<Vec<Component<ProductStateKey>>>,
 }
 
 impl ProductClosureCertificate {
@@ -154,16 +70,6 @@ impl ProductClosureCertificate {
         })
         .map_err(|_| ProductClosureRefusal::Input("relation-certificate-encoding"))
     }
-}
-
-/// The closed members of a temporal product or of an HP-1 relation's subjects.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
-#[serde(untagged)]
-pub enum ProductClosure {
-    /// Temporal product keys retain their existing wire shape.
-    Product(Vec<ProductStateKey>),
-    /// HP-1 subjects in model alias declaration order.
-    Relation(Vec<HyperSubjectClosure>),
 }
 
 /// An independent product certificate check, with HP-1 tuple stop detail.

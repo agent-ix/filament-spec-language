@@ -51,7 +51,7 @@ check-spec-validation:
 
 # QSL#214 (FR-063-AC-5): demonstrated on every full-gate run, not only when
 # run by hand. Runs three normal builds (the root crate, fsl-route and
-# fsl-eval) and five probe builds (fsl-semantics, the root crate, fsl-route,
+# fsl-eval) and five probe builds (fsl-semantics-check, the root crate, fsl-route,
 # fsl-eval and fsl-replay under `RUSTFLAGS=--cfg seam_probe`) on their own, independent
 # of whatever feature set the caller's own `cargo build`/`clippy` steps used.
 seam-probe:
@@ -291,7 +291,8 @@ use-remote:
 #
 # Twelve workspace crates declare a `test-support` feature. Each compiles
 # without it (`check-test-support-off`, below). Clippy lanes here:
-# - fsl-semantics and fsl-cst have the lint and test lanes below.
+# - fsl-semantics, fsl-semantics-check and fsl-cst have the lint and test
+#   lanes below.
 # - fsl-conformance, fsl-package and fsl-replay have a lint lane on the library
 #   alone. fsl-conformance lists itself as a dev-dependency with the feature
 #   on, so only its library is built without it.
@@ -332,8 +333,8 @@ ci-default-features:
 	RUST_MIN_STACK=16777216 CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked -p fsl-analyze --test it_hyper
 	RUST_MIN_STACK=16777216 CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked -p fsl-analyze --test it_refinement
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked -p fsl-analyze --doc
-	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-semantics --all-targets -- -D warnings
-	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo run --locked --package xtask -- test-suites default-fsl-semantics --locked -p fsl-semantics
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-semantics -p fsl-semantics-check --all-targets -- -D warnings
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo run --locked --package xtask -- test-suites default-fsl-semantics --locked -p fsl-semantics -p fsl-semantics-check
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-cst --all-targets -- -D warnings
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo run --locked --package xtask -- test-suites default-fsl-cst --locked -p fsl-cst
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-conformance --lib -- -D warnings
@@ -357,6 +358,7 @@ check-test-support-off:
 	cargo check --locked -p fsl-qualification --lib --bins
 	cargo check --locked -p fsl-replay --lib --bins
 	cargo check --locked -p fsl-semantics --lib --bins
+	cargo check --locked -p fsl-semantics-check --lib --bins
 	cargo check --locked -p fsl-semantics-library --lib --bins
 	cargo check --locked -p fsl-semantics-model --lib --bins
 	cargo check --locked -p xtask --lib --bins
@@ -639,7 +641,7 @@ examples-acceptance:
 # members; asserts only the refusal count, so it runs by exact name in release.
 .PHONY: termination-scaling
 termination-scaling:
-	cargo test --locked --release --package fsl-semantics --lib -- --ignored --exact --nocapture check::termination::scaling::termination_scaling_over_self_recursive_members
+	cargo test --locked --release --package fsl-semantics-check --lib -- --ignored --exact --nocapture check::termination::scaling::termination_scaling_over_self_recursive_members
 
 # Parser nesting probes: the longest chain of each shape the default ceilings
 # admit, and wall-clock parse time of long chains (release).

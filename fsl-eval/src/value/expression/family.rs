@@ -259,7 +259,7 @@ impl super::s6a::ReferenceEvaluation for ValueFunctionFamily {
 // already existed and was exhaustive by construction -- it is `Value`'s
 // pre-existing checking-refusal vocabulary, not a new enum authored to fill
 // this associated type. FR-063's S4 seam probe is wired onto it:
-// `CheckCause::code` (`fsl-semantics/src/check/refusal.rs`) carries a
+// `CheckCause::code` (`fsl-semantics-check/src/check/refusal.rs`) carries a
 // `#[cfg(seam_probe)]` variant with no arm, the same shape
 // `FamilyKind::catalog_code_prefix`'s S1 probe already used, and
 // `xtask::seam_probe::checked_in_locations` checks it in as this

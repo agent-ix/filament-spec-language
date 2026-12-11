@@ -5,16 +5,16 @@ publish = false
 edition = "2021"
 rust-version = "1.98"
 license = "AGPL-3.0-or-later"
-description = "ADR-011 §6.1 layer 3: semantic values, the model and library layers, and the S3 check core with its family checkers."
+description = "ADR-011 §6.1 layer 3: the facade over the semantic value, model, library and check member crates (ADR-041)."
 
 [features]
 default = []
 # Unit-test modules with the 100,000-depth stress cases run under this
 # feature; the default variant excludes those modules.
-test-heavy = ["fsl-semantics-value/test-heavy", "fsl-semantics-library/test-heavy"]
+test-heavy = ["fsl-semantics-value/test-heavy", "fsl-semantics-library/test-heavy", "fsl-semantics-check/test-heavy"]
 # Allocation measurement is isolated to its integration-test target so its
 # global allocator does not conflict with the library's failing allocator.
-allocation-counter-tests = ["dep:allocation-counter", "fsl-semantics-model/allocation-counter-tests"]
+allocation-counter-tests = ["dep:allocation-counter", "fsl-semantics-model/allocation-counter-tests", "fsl-semantics-check/allocation-counter-tests"]
 # Test-only fixtures and views (`ReaderAuthority::fixture`,
 # `DeclarationKey::fixture`, `DomainPackageRef::fixture{,_with_version}`,
 # `check::family::fixtures`, `model::refusal::fixtures` and the items widened
@@ -24,46 +24,25 @@ allocation-counter-tests = ["dep:allocation-counter", "fsl-semantics-model/alloc
 # `tests/it/family_outcome_layering.rs`
 # (`no_shipped_dependency_enables_test_support`) refuses any normal or build
 # dependency that does.
-test-support = ["fsl-forms/test-support", "fsl-semantics-model/test-support", "fsl-semantics-library/test-support"]
+test-support = ["fsl-semantics-model/test-support", "fsl-semantics-library/test-support", "fsl-semantics-check/test-support"]
 
-# ADR-011 §6.1 layer 3 depends on "2, F, SV, K" only; FCD crates belong to the
-# outer `fsl-model-intake` adapter. The root crate's `tests/it/family_outcome_layering.rs`
-# (TC-390) asserts that this table names no other workspace crate.
+# ADR-041: the facade names its four member crates and no other workspace crate.
+# The root crate's `tests/it/family_outcome_layering.rs` (TC-390) asserts it.
 [dependencies]
 allocation-counter = { version = "0.8.1", optional = true }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
-fsl-forms = { path = "../fsl-forms" }
-fsl-foundation = { path = "../fsl-foundation" }
 fsl-semantics-value = { path = "../fsl-semantics-value" }
 fsl-semantics-model = { path = "../fsl-semantics-model" }
 fsl-semantics-library = { path = "../fsl-semantics-library" }
-filament-exact = { workspace = true }
-# ADR-011 §6.1 layer C: the checked terms the evaluator reads (FR-400).
-filament-checked = { workspace = true, features = ["construct"] }
-# ADR-011 §6.1 layer SV: the shared no_std semantic-value leaf.
-filament-semantic-value = { workspace = true }
-# FR-307's identity projection reads the IR-owned closed V2 node-tag
-# vocabulary; it must not carry a second FSL copy that can drift from I2.
-filament-contract-model = { workspace = true }
-# ADR-011 §6.1 layer W: the shared no_std walker toolkit (ADR-030 D-1).
-filament-walk = { workspace = true }
-serde_json = { version = "1.0.151", features = ["unbounded_depth", "raw_value", "arbitrary_precision"] }
-serde_path_to_error = "0.1.20"
-# ADR-013 §2 (ADR-013:113): the one RFC 8785 implementation. Every FSL
-# normalized identity encodes through it.
-# `std` for `model::key`'s `WriteSink` over `io::sink`.
-filament-canonical = { workspace = true, features = ["std", "serde_json"] }
-serde = { version = "1.0.228", features = ["derive"] }
-thiserror = "2.0.20"
-# FSpec FR-450 "Rust spellings": the identifier syntax of a `guarantee` declaration's Rust strings.
-unicode-ident = "1.0.24"
-unicode-normalization = "0.1.25"
+fsl-semantics-check = { path = "../fsl-semantics-check" }
 
+# Everything below is for the integration tests in `tests/`.
 [dev-dependencies]
 fsl-semantics-model = { path = "../fsl-semantics-model", features = ["test-support"] }
 fsl-semantics-library = { path = "../fsl-semantics-library", features = ["test-support"] }
-# Tests run S1 directly (FR-091-AC-20). Shipped code reaches S1 only through
-# `fsl_forms::cst`: layer 3 has no layer-1 dependency (ADR-011 §6.1).
+fsl-forms = { path = "../fsl-forms" }
+fsl-foundation = { path = "../fsl-foundation" }
+# Tests run S1 directly (FR-091-AC-20).
 fsl-cst = { path = "../fsl-cst" }
 # `tests/it/model_dispatch.rs` bounds the heap a long redefinition chain's
 # normalization takes per declaration (FR-083).
@@ -85,6 +64,13 @@ filament-exact = { workspace = true, features = ["test-support"] }
 # dev-dependency enables it; the root crate's `no_shipped_dependency_enables_test_support`
 # refuses a normal or build dependency that does.
 filament-checked = { workspace = true, features = ["test-support"] }
+filament-semantic-value = { workspace = true }
+filament-contract-model = { workspace = true }
+filament-walk = { workspace = true }
+filament-canonical = { workspace = true, features = ["std", "serde_json"] }
+serde_json = { version = "1.0.151", features = ["unbounded_depth", "raw_value", "arbitrary_precision"] }
+serde = { version = "1.0.228", features = ["derive"] }
+thiserror = "2.0.20"
 # QSL-2056: the interval-soundness property suite. ADR-011 §7.1 permits this
 # test-only dependency edge under the dev-dependency allow-list.
 fsl-proptest-policy = { path = "../fsl-proptest-policy" }
