@@ -151,24 +151,9 @@ impl fsl_eval::execution::PreparedEntries for RoundingPrepared<'_> {
 
     fn call(
         &self,
-        entry: &fsl_foundation::QualifiedName,
-        arguments: &[filament_exact::Value],
-        environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
-        limits: &fsl_eval::execution::CallLimits,
-        meter: &mut filament_exact::Meter,
-        run: &mut filament_semantic_value::supplied_stop::SuppliedRun,
-        cancel: &filament_exact::Cancel,
+        request: fsl_eval::execution::PreparedCall<'_>,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
-        let mut result = fsl_eval::execution::PreparedEntries::call(
-            &self.0,
-            entry,
-            arguments,
-            environment,
-            limits,
-            meter,
-            run,
-            cancel,
-        )?;
+        let mut result = fsl_eval::execution::PreparedEntries::call(&self.0, request)?;
         if let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
             filament_exact::Value::Decimal(value),
         )) = &result.outcome
