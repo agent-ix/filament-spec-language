@@ -323,7 +323,7 @@ pub fn execute_plan(
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: limits.accounting.work_units,
-            output_bytes: limits.emit.output_bytes,
+            output_bytes: fsl_package_base::internal::emit_limit_values(&limits.emit).0,
         },
     );
     let dispositions = settle_in_order(plan, &order, |index| {
