@@ -6,6 +6,11 @@
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_exact::Cancel;
+use fsl_eval::temporal::{
+    ContradictedDimension, ProgressAssertion, ProgressClosure, ProgressCompleteness,
+};
+use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::{Source, SourceIdentity};
 use fsl_monitor::monitor::{
     MonitorClause, MonitorLimits, MonitorRefusal, MonitorVerdict, DEFAULT_RETAINED_POSITIONS,
 };
@@ -13,14 +18,11 @@ use fsl_monitor::monitor_session::{
     MonitorObservation, MonitorOpen, MonitorPosition, MonitorSession, MonitorStamp, MonitorState,
     MonitorTraceKind,
 };
-use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
-    self, run_package_temporal, ContradictedDimension, DependencyInput, PackageAuthentication,
-    PackageTemporalRequest, ParseRequest, ProgressAssertion, ProgressClosure, ProgressCompleteness,
-    ProgressLowerBoundary, SpineLimits, StateClauseExecutionPoints, TimestampedObservation,
-    TimestampedWindow, TraceBinding, TraceInput,
+    self, run_package_temporal, DependencyInput, PackageAuthentication, PackageTemporalRequest,
+    ParseRequest, ProgressLowerBoundary, SpineLimits, StateClauseExecutionPoints,
+    TimestampedObservation, TimestampedWindow, TraceBinding, TraceInput,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -5744,7 +5746,7 @@ fn asserted(watermark: u64, complete: bool) -> ProgressAssertion {
 type Answer = Result<
     spine::ProgressLedger,
     (
-        spine::ContradictedDimension,
+        fsl_eval::temporal::ContradictedDimension,
         spine::ProgressValue,
         spine::ProgressValue,
     ),
