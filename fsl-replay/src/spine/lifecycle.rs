@@ -1354,9 +1354,8 @@ fn protocol_check_sites(
 }
 
 /// A checked package emitted as `filament.checked-package/v2` bytes, with the
-/// sources another party needs to import or replay it. The context parameter
-/// is `()` for an ordinary compile and [`crate::AdmittedContext`] for an
-/// admitted compile.
+/// sources another party needs to import or replay it and an owner-specific
+/// context when the caller requests one.
 #[derive(Clone, Debug)]
 pub struct EmittedUnit<C = ()> {
     emission: pkg::Emission,
@@ -1408,10 +1407,8 @@ impl<C> EmittedUnit<C> {
 }
 
 impl EmittedUnit<()> {
-    pub(crate) fn with_context(
-        self,
-        context: crate::AdmittedContext,
-    ) -> EmittedUnit<crate::AdmittedContext> {
+    /// Attach caller-owned context without changing the emitted package.
+    pub(crate) fn with_context<C>(self, context: C) -> EmittedUnit<C> {
         let Self {
             emission,
             sources,
@@ -1429,14 +1426,14 @@ impl EmittedUnit<()> {
     }
 }
 
-impl EmittedUnit<crate::AdmittedContext> {
-    /// The admitted lookup context produced by `compile_admitted`.
-    pub fn context(&self) -> &crate::AdmittedContext {
+impl<C> EmittedUnit<C> {
+    /// Borrow the caller-owned context without exposing it to lifecycle code.
+    pub(crate) fn context_ref(&self) -> &C {
         &self.admitted_context
     }
 
-    /// Separate an admitted unit from its context.
-    pub fn into_parts(self) -> (EmittedUnit<()>, crate::AdmittedContext) {
+    /// Separate caller-owned context from the common emitted package fields.
+    pub(crate) fn into_context_parts(self) -> (EmittedUnit<()>, C) {
         let Self {
             emission,
             sources,
