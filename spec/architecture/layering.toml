@@ -116,7 +116,13 @@ normal = [
     "fsl-string-edge",
     "filament-canonical",
 ]
-dev = []
+dev = [
+    "filament-checked",
+    "filament-contract-model",
+    "filament-specification-qualification",
+    "fsl-package-base",
+    "fsl-semantics",
+]
 build = []
 
 [[packages]]
@@ -320,11 +326,45 @@ normal = [
     "fsl-foundation",
     "fsl-package",
     "fsl-package-base",
+    "fsl-package-read",
     "fsl-route",
     "fsl-semantics",
     "fsl-source",
     "filament-canonical",
     "quire-rs",
+]
+exact_normal = [
+    "base64",
+    "filament-canonical",
+    "filament-checked",
+    "filament-contract-model",
+    "filament-eval",
+    "filament-exact",
+    "filament-observation",
+    "filament-semantic-value",
+    "filament-specification-qualification",
+    "filament-walk",
+    "fsl-cst",
+    "fsl-eval",
+    "fsl-forms",
+    "fsl-foundation",
+    "fsl-package",
+    "fsl-package-base",
+    "fsl-package-read",
+    "fsl-route",
+    "fsl-semantics",
+    "fsl-source",
+    "ix-trace-rs",
+    "jsonschema",
+    "num-bigint",
+    "num-integer",
+    "num-traits",
+    "quire-rs",
+    "serde",
+    "serde_json",
+    "serde_path_to_error",
+    "sha2",
+    "thiserror",
 ]
 dev = ["fsl-bench", "fsl-model-intake"]
 build = []
@@ -509,11 +549,51 @@ exact_normal = [
 ]
 
 [[packages]]
+name = "fsl-package-read"
+layer = "4-read"
+core = true
+normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-foundation",
+    "fsl-package-base",
+    "fsl-semantics",
+]
+dev = [
+    "filament-checked",
+    "filament-contract-model",
+    "filament-specification-qualification",
+    "fsl-package-base",
+    "fsl-semantics",
+]
+build = []
+exact_normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-foundation",
+    "fsl-package-base",
+    "fsl-semantics",
+    "ix-trace-rs",
+    "serde",
+    "serde_json",
+    "thiserror",
+]
+
+[[packages]]
 name = "fsl-package"
 layer = "4"
 core = true
 normal = [
     "fsl-package-base",
+    "fsl-package-read",
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
@@ -533,6 +613,7 @@ build = []
 exact_normal = [
     "filament-contract-model",
     "fsl-package-base",
+    "fsl-package-read",
     "filament-exact",
     "filament-semantic-value",
     "filament-walk",

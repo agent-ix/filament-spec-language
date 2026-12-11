@@ -28,7 +28,7 @@ use serde_json::value::RawValue;
 use super::NativeRunReadError;
 use crate::limits::AccountingLimits;
 use crate::proof_result::SettlementBasis;
-use crate::result::RecordWire;
+use crate::shared_wire::witness_record::RecordWire;
 
 mod extraction;
 mod locus;

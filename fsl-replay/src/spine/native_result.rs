@@ -19,7 +19,7 @@ use super::{ClauseDisposition, ClauseRunReport};
 use crate::limits::AccountingLimits;
 use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
-use crate::result::RecordWire;
+use crate::shared_wire::witness_record::RecordWire;
 use crate::shared_wire::LocatedReason;
 use fsl_semantics::model::observation::FrameWitness;
 use fsl_semantics::value::environment_stage::membership_failure_cause;

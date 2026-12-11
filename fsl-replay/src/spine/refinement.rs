@@ -486,7 +486,9 @@ fn group(refusal: &CompileRefusal) -> Group {
                     Group::Limit
                 }
                 ImportViewRefusal::Read { .. }
+                | ImportViewRefusal::RootEmission { .. }
                 | ImportViewRefusal::Emission { .. }
+                | ImportViewRefusal::ArtifactIdentity { .. }
                 | ImportViewRefusal::UnheldDependency { .. }
                 | ImportViewRefusal::Evidence { .. } => Group::Setup,
             },

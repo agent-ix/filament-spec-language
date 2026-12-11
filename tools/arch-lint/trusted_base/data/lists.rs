@@ -243,7 +243,7 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::probability_certificate::document::value_bounds::ValueBoundsProbabilityCertificate",
     "fsl_replay::probability_certificate::document::value_bounds::ValueBoundsProbabilityProofDocument",
     "fsl_replay::result::ReplayResultVerdict::from_category",
-    "fsl_replay::result::wire::ProtocolWitnessWire::of",
+    "fsl_replay::shared_wire::witness_record::ProtocolWitnessWire::of",
     "fsl_replay::reference_codec::output::with_model_output_context",
     "fsl_replay::shared_wire::dbm::DbmBound::MEMBERS",
     "fsl_replay::shared_wire::dbm::DbmBound::read",
@@ -559,7 +559,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
         "C-2",
     ),
     (
-        "fsl_replay::result::wire::ProtocolWitnessWire::recording",
+        "fsl_replay::shared_wire::witness_record::ProtocolWitnessWire::recording",
         "C-2",
     ),
     ("fsl_model_intake::parse_neutral_document", "C-1"),

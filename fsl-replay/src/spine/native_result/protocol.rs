@@ -23,7 +23,8 @@ use super::{
 use crate::model_check::settle::{Execution, ResultLabel, Truth};
 use crate::proof_result::SettlementBasis;
 use crate::protocol_analysis::{ProtocolAnalysisKey, ProtocolAnalysisSettlement};
-use crate::result::{CauseCodecError, ProtocolWitnessWire, SeparatingWitnessRecord};
+use crate::result::{CauseCodecError, SeparatingWitnessRecord};
+use crate::shared_wire::witness_record::ProtocolWitnessWire;
 
 /// The kind of `key`'s analysis.
 fn kind_of(key: &ProtocolAnalysisKey) -> ProtocolAnalysisKind {

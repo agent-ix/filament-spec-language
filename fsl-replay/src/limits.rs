@@ -23,6 +23,8 @@ use fsl_semantics::model::population::PopulationAdmissionLimits;
 use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
+pub(crate) mod plan_search;
+
 pub(crate) mod spine_limits;
 pub(crate) mod statistical_limits;
 

@@ -327,6 +327,31 @@ fn a_producer_consumer_declaration_derives_its_slots_in_order() {
     );
 }
 
+/// The exported byte reader admits a root together with the producer-carried
+/// evidence that cannot be recovered from its wire bytes.
+#[trace("FR-640-AC-17")]
+#[test]
+fn public_reader_admits_root_with_provided_closure_evidence() {
+    let world = World::new();
+    let package = world.checked("assume-guarantee", CASE_ONE_MEMBERS);
+    let emission = emit_checked(&package).expect("the composition emits");
+    let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
+    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let closure = crate::provide_closure(&package, crate::EmitLimits::fixture())
+        .expect("the producer supplies root admission evidence and dependencies");
+
+    fsl_package_read::read_import_view(
+        emission.package(),
+        emission.artifact_identity().clone(),
+        library(),
+        &models,
+        &mut fsl_package_read::AdmittedPackages::default(),
+        crate::V2ReadLimits::fixture(),
+        &closure,
+    )
+    .expect("the public byte reader admits the root and its closure");
+}
+
 /// FR-491-AC-2 (TC-985 case 2): one `component`, an unknown rule spelling and
 /// a member of another form refuse `invalid_syntax`; an unknown import alias,
 /// subject or clause refuses `missing_declaration`/`missing-name`; two

@@ -16,6 +16,7 @@ name = "fsl-package-base"
 rank = 0
 paths = [
     "base",
+    "closure_provision",
     "native_row",
     "number",
     "native_join_failure",
@@ -58,6 +59,7 @@ paths = [
     "model_input_form",
     "model_relation_form",
     "occurrence_source",
+    "plan_candidate",
     "package_admission",
     "probabilistic_read",
     "protocol_activation",
