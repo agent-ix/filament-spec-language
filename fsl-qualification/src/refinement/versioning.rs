@@ -29,11 +29,11 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{AccountingSetting, Setting, SettingLimits, Source, SourceIdentity};
 use fsl_replay::shared_wire::LocatedReason;
 use fsl_replay::spine::{
-    classify_clause_run, read_clause_run_request, AnchorWire, Classification, ClauseRequestParts,
-    ClauseRunRefusal, ClauseRunRequest, ClauseRunSelectionWire, ClauseRunSource, ClauseRunStage,
-    DependencyInput, ObservationLimitsWire, RefinementClass, SpineLimits, SuppliedLibrary,
-    SuppliedObservation,
+    classify_clause_run, AnchorWire, Classification, ClauseRequestParts, ClauseRunRefusal,
+    ClauseRunRequest, ClauseRunSelectionWire, ClauseRunSource, ClauseRunStage, DependencyInput,
+    ObservationLimitsWire, RefinementClass, SpineLimits, SuppliedLibrary, SuppliedObservation,
 };
+use fsl_replay::spine::clause::read_clause_run_request;
 use fsl_replay::AccountingLimits;
 use fsl_semantics::model::observation::ObservationLimits;
 use serde::Deserialize;
