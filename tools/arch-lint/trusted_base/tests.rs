@@ -179,6 +179,32 @@ pub use fsl_eval_kernel::fairness::{analyze, check_loop, components, is_live, Co
         self
     }
 
+    /// A moved probabilistic kernel exposed through the existing evaluator facade.
+    fn probabilistic_kernel(&self) -> &Self {
+        self.write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"fsl-eval\", \"fsl-eval-kernel\", \"fsl-replay\", \"fsl-analyze\"]\nresolver = \"2\"\n",
+        );
+        self.package("fsl-eval-kernel", "");
+        self.package(
+            "fsl-eval",
+            "fsl-eval-kernel = { path = \"../fsl-eval-kernel\" }\n",
+        );
+        self.write(
+            "fsl-eval-kernel/src/lib.rs",
+            "pub mod probabilistic { pub struct MeasurePlan; pub struct MonitorState; pub fn advance() {} }\n",
+        );
+        self.write(
+            "fsl-eval/src/lib.rs",
+            "pub mod probabilistic { pub use fsl_eval_kernel::probabilistic::*; }\n",
+        );
+        self.package(
+            "fsl-replay",
+            "fsl-eval = { path = \"../fsl-eval\" }\nfsl-eval-kernel = { path = \"../fsl-eval-kernel\" }\n",
+        );
+        self
+    }
+
     fn run(&self, policy: &Policy) -> Outcome {
         check(self.0.path(), policy).unwrap()
     }
@@ -653,6 +679,41 @@ fn mode_at_boundary() {}
             "{path}"
         );
     }
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-2", "FR-1051-AC-8")]
+#[test]
+fn moved_probabilistic_types_are_admitted_without_admitting_kernel_logic() {
+    const PROBABILISTIC_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &[],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_eval_kernel::probabilistic::MeasurePlan",
+            "fsl_eval_kernel::probabilistic::MonitorState",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.probabilistic_kernel();
+    fixture.checker(
+        "use fsl_eval::probabilistic::MeasurePlan;\n\
+         use fsl_eval::probabilistic::MonitorState;\n\
+         pub fn probe(_: (MeasurePlan, MonitorState)) {\n\
+             fsl_eval_kernel::probabilistic::advance();\n\
+         }\n",
+    );
+    let outcome = fixture.run(&Policy {
+        base: PROBABILISTIC_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(
+        outcome.findings,
+        ["checker code names fsl_eval_kernel::probabilistic::advance outside the trusted base: fsl-replay/src/certificate.rs:4"]
+    );
 }
 
 #[trace("FR-1051-AC-1", "FR-1051-AC-2", "FR-1051-AC-8")]
@@ -2377,14 +2438,14 @@ fn a_changed_native_query_type_extent_is_named() {
 #[test]
 fn a_changed_native_measure_type_extent_is_named() {
     let changed = read(REQUIREMENT).replace(
-        "- `fsl_eval::probabilistic::MeasurePlan`",
-        "- `fsl_eval::probabilistic::UndeclaredMeasure`",
+        "- `fsl_eval_kernel::probabilistic::MeasurePlan`",
+        "- `fsl_eval_kernel::probabilistic::UndeclaredMeasure`",
     );
     let differences = spec::differences(&changed, &data::FSL);
     assert!(has(&differences,
-        "B-12 native interface type items: FR-1051 has fsl_eval::probabilistic::UndeclaredMeasure, the data does not"));
+        "B-12 native interface type items: FR-1051 has fsl_eval_kernel::probabilistic::UndeclaredMeasure, the data does not"));
     assert!(has(&differences,
-        "B-12 native interface type items: the data has fsl_eval::probabilistic::MeasurePlan, FR-1051 does not"));
+        "B-12 native interface type items: the data has fsl_eval_kernel::probabilistic::MeasurePlan, FR-1051 does not"));
 }
 
 #[trace("FR-1051-AC-9")]
