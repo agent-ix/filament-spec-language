@@ -5,6 +5,18 @@
 
 use fsl_engine_kernel::{engine_kernel, model_check, zone_check};
 
+macro_rules! test_support_public {
+    ($fallback:vis, $(#[$attr:meta])* enum $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$attr])*
+        pub enum $($item)*
+
+        #[cfg(not(feature = "test-support"))]
+        $(#[$attr])*
+        $fallback enum $($item)*
+    };
+}
+
 #[cfg(test)]
 #[path = "../../fsl-analyze/tests/support/world.rs"]
 mod shared_world;
