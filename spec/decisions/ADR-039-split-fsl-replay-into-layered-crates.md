@@ -39,7 +39,7 @@ first:
 | Rank | Crate | Holds |
 | --- | --- | --- |
 | 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes, canonical atoms; `target::FrameOperation` is owned here and re-exported by `witness` |
-| 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments |
+| 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments and object-reference witness construction |
 | 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay`, `probability_certificate*` |
 | 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
 | 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner, including frame and state-clause replay callers and state-clause outcome derivation; settlement of results. Equal rank, no reference between them (see the extraction plan) |
