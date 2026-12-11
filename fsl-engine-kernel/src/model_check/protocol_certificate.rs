@@ -5,10 +5,7 @@
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelSubject, ProtocolSubject};
-use fsl_package::EmitRequest;
-use fsl_package_base::{
-    AnalysisEmission, ClosureProvision, PackageProvision, TemporalClockSelection,
-};
+use fsl_package_base::{PackageProvision, TemporalClockSelection};
 use fsl_replay::ModelCheckItem;
 use ix_trace_rs::implements;
 
@@ -60,15 +57,13 @@ pub fn package_provision_for_subject(
     let Some(package) = subject.simulation.source_package() else {
         return Ok(None);
     };
-    let limits = subject.simulation.emit;
-    let request = EmitRequest::new(limits).selections(temporal_clock_selections);
-    let emission = fsl_package::emit(package, &request.analysis());
-    let closure = if matches!(&emission, AnalysisEmission::Complete(_)) {
-        fsl_package::provide_closure(package, limits)?
-    } else {
-        ClosureProvision::default()
-    };
-    Ok(Some(PackageProvision::new(emission, closure)))
+    fsl_package::provide_package(
+        package,
+        temporal_clock_selections,
+        subject.simulation.emit,
+        &filament_exact::Cancel::new(),
+    )
+    .map(Some)
 }
 
 /// Resolve a source clause to the occurrence that names it in its package.

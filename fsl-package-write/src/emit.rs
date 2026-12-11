@@ -13591,6 +13591,10 @@ pub(crate) use use_locations::{
     heap_order as order_metadata, reserve_slot as reserve_metadata_slot, UseProducerBudget,
 };
 mod monitor_plan;
+#[cfg(feature = "std")]
+mod provision;
+#[cfg(feature = "std")]
+pub use provision::provide_package;
 pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
 mod request;

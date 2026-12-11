@@ -190,9 +190,9 @@ pub use fsl_package_write::{
     declaration_less_function_id, emit_monitor_plan_over, emit_timed_models,
     has_original_source_operation, hyper_clock_name, hyper_wrapper, is_model_binding_name,
     link_prepared, link_with, link_with_prepared, original_source_operation, profile_clock_kind,
-    provide_closure, read_evaluation_emission, read_evaluation_package, read_import_view,
-    source_emission_operation, supply_closure, Analysis, Dependency, EmitPurpose, EmitRequest,
-    Linked, MonitorPlanWire, Package, ProtocolEmission, ProtocolEmissionAggregate,
+    provide_closure, provide_package, read_evaluation_emission, read_evaluation_package,
+    read_import_view, source_emission_operation, supply_closure, Analysis, Dependency, EmitPurpose,
+    EmitRequest, Linked, MonitorPlanWire, Package, ProtocolEmission, ProtocolEmissionAggregate,
     ProtocolEmissionResult, ProtocolResults, RegionResolver, SourceEmissionOperation,
 };
 #[cfg(feature = "std")]
