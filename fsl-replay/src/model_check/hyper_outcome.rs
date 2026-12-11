@@ -2,7 +2,7 @@
 //! FR-176, FR-177, FR-178 Outputs (ADR-023 HV-1 to HV-8): what an EN-1 run over
 //! an HP-1, HP-2, HP-3 or HP-6 item returns, which FR-182 settles.
 //!
-//! It is FR-126's [`ModelCheckOutcome`](crate::ModelCheckOutcome) for a hyper
+//! It is FR-126's [`ModelCheckOutcome`](crate::model_check::outcome::ModelCheckOutcome) for a hyper
 //! item: `Violated` carries a [`HyperCounterexample`], and `Undecided` the two
 //! causes FR-182 adds, `MatchUndetermined` and `VacuousMatch`. Holding outcomes
 //! carry product-closure certificates for independent core checking before

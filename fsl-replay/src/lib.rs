@@ -389,13 +389,14 @@ pub use certificate::zone_certificate::{
     TaskReplayResourceRefusal, TaskReplayResources, ZoneCertificate, ZoneCertificateRefusal,
     ZoneCertificateRequest, ZoneCertificateVerdict, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
-pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
+pub use certificate::{CertificateMember, CertificateRule};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};
 pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
 pub use limits::CertificateCheckLimits;
 pub use model_check::limits::ProbabilityDocumentIoLimits;
+pub use proof_result::certificate_locus::{CertificateLocus, QueryPart};
 // FR-491: the state-clause evaluation entry and its typed result, at the root
 // so CG names them without naming `spine` (ADR-011 FB-05, T-12 rule (a)).
 pub use clause_evaluation::{
@@ -671,6 +672,11 @@ pub use crate::proof_result::cross_check_vocabulary::CrossCheckRun;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckVerdict;
 pub use crate::proof_result::cross_check_vocabulary::SmtCrossCheckTool;
 pub use axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
+pub use exact_probabilistic::{
+    ExactProbabilityCertificate, ExactProbabilityValue, ProbabilisticCounterexample,
+    ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityWitnessPath,
+    ProbabilityWitnessStep,
+};
 pub use filament_contract_model::{std001_code, Std001Code};
 pub use fsl_foundation::{BackendId, Code, RequestIndex};
 pub use instance_records::{
@@ -735,12 +741,11 @@ pub use probability_certificate::{
     write_value_bounds_proof_document, write_weighted_long_run_probability_certificate,
     ActivationPhase, BoundMembers, CertificateRole, ChainRefusal, ClaimBinding, ClaimClock,
     ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
-    ExactProbabilityAcceptance, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
-    ExactProbabilityValue, GeneralLongRunControl, GeneralLongRunDocument, LongRunOptimization,
-    LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent, LongRunProbabilityDocument,
-    MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument, OnEachInstances,
-    OnEachOutcome, OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset,
-    OnEachWindowResetPolicy, OnEachWindowRoot, ProbabilisticCounterexample,
+    ExactProbabilityAcceptance, ExactProbabilityCertificateCheck, GeneralLongRunControl,
+    GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
+    LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
+    MeasureProbabilityDocument, OnEachInstances, OnEachOutcome, OnEachWindowActivation,
+    OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot,
     ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
     ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityConditional,
     ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
@@ -748,16 +753,14 @@ pub use probability_certificate::{
     ProbabilityLimitReading, ProbabilityObjective, ProbabilityPackageRequest,
     ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
     ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
-    ProbabilityStateEvent, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
-    ProbabilityValueFreeAcceptance, ProbabilityWitnessError, ProbabilityWitnessPath,
-    ProbabilityWitnessReplay, ProbabilityWitnessStep, ProofProfile, RegionClock, RegionKey,
-    ReproducedProbabilityWitness, ReproducedTimedChain, ResetLongRunAnchor, ResetLongRunControl,
-    ResetLongRunDocument, ResetLongRunInterval, ResetLongRunProjection, ResetLongRunRealization,
-    ResetLongRunScope, ResetLongRunSide, TimedChain, TimedChainBranch, TimedChainState,
-    TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
-    ValueBoundsMeasureCertificate, ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate,
-    ValueBoundsProbabilityProofDocument, WeightedLongRunProbabilityDocument,
-    WorkloadFreeDelayRefusal,
+    ProbabilityStateEvent, ProbabilityValueFreeAcceptance, ProbabilityWitnessError,
+    ProbabilityWitnessReplay, ProofProfile, RegionClock, RegionKey, ReproducedProbabilityWitness,
+    ReproducedTimedChain, ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument,
+    ResetLongRunInterval, ResetLongRunProjection, ResetLongRunRealization, ResetLongRunScope,
+    ResetLongRunSide, TimedChain, TimedChainBranch, TimedChainState, TimedProbabilityForm,
+    TimedProbabilityObjective, TimedProbabilityRoute, ValueBoundsMeasureCertificate,
+    ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
+    WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{

@@ -17,7 +17,7 @@ use super::funding::Funding;
 use super::replay::{ReplayResources, ReplayStop};
 pub use crate::certificate::resources::CheckerResources as TaskReplayResources;
 pub(in super::super) use crate::certificate::resources::Scope;
-use crate::outcome::TaskProductTraceReplayRefusal;
+use crate::certificate::task_product::TaskProductTraceReplayRefusal;
 pub use crate::proof_result::certificate_refusals::CheckerResourceRefusal as TaskReplayResourceRefusal;
 
 /// Typed diagnostic values keep arbitrary formatting out of resource admission.
