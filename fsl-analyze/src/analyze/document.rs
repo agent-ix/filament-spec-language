@@ -6835,6 +6835,19 @@ struct SettledParts {
 /// write their documents through this one function.
 #[implements("FR-621-AC-30", "FR-621-AC-31", "FR-621-AC-32")]
 #[implements("FSpec-FR-833-AC-1")]
+/// Whether an item's conformance members, shared recording rows first, publish
+/// a replay result; an item with neither is not held back.
+fn replay_was_published(
+    shared: Option<&fsl_replay::outcome::SharedRecordingOutput>,
+    ordinary: Option<&fsl_replay::outcome::ProtocolConformanceOutput>,
+) -> bool {
+    match (shared, ordinary) {
+        (Some(shared), _) => shared.output().replay.is_some(),
+        (None, Some(ordinary)) => ordinary.replay.is_some(),
+        (None, None) => true,
+    }
+}
+
 #[implements("FR-338-AC-13")]
 #[allow(
     clippy::too_many_arguments,
@@ -7065,30 +7078,22 @@ fn write_run(
             ),
         }
         .map_err(accounting_document_error)?;
-        let replay_was_published = outcome
-            .shared_recording_outputs
-            .get(&index)
-            .map(|shared| shared.output().replay.is_some())
-            .or_else(|| {
-                outcome
-                    .protocol_conformance
-                    .get(&index)
-                    .map(|conformance| conformance.replay.is_some())
-            })
-            .unwrap_or(true);
-        let target = replay_was_published
-            .then(|| {
-                outcome
-                    .counterexamples
-                    .iter()
-                    .find(|found| found.request_index == index)
-                    .and_then(|found| {
-                        claim_name
-                            .as_deref()
-                            .and_then(|name| replay_target(found, name))
-                    })
-            })
-            .flatten();
+        let target = replay_was_published(
+            outcome.shared_recording_outputs.get(&index),
+            outcome.protocol_conformance.get(&index),
+        )
+        .then(|| {
+            outcome
+                .counterexamples
+                .iter()
+                .find(|found| found.request_index == index)
+                .and_then(|found| {
+                    claim_name
+                        .as_deref()
+                        .and_then(|name| replay_target(found, name))
+                })
+        })
+        .flatten();
         let mut axes = OutcomeAxes::of_record(record.value(), disposed);
         if !disposed {
             if let Some(super::Counterexample::StateGraph(graph)) = outcome
