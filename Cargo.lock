@@ -1276,6 +1276,7 @@ dependencies = [
  "fsl-analyze",
  "fsl-command",
  "fsl-cst",
+ "fsl-engine-explicit",
  "fsl-eval",
  "fsl-forms",
  "fsl-foundation",
