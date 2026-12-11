@@ -11,10 +11,13 @@ use serde_json::Value;
 
 use super::wire::{present, Category, Disposition, Outcome, Stage};
 use crate::result::wire::temporal::{
-    CallLocation, CounterexampleKindRead, CounterexampleWire, DocumentRefWire, IntervalWire,
-    ObservedCounterexampleWire, ProgressValueWire, StepWire, UndefinedEnvelope, UndefinedPoint,
+    CallLocation, CounterexampleKindRead, CounterexampleWire, DocumentRefWire, EnvelopeTag,
+    FormulaTag, IntervalWire, ObservedCounterexampleWire, ProgressValueWire, StepWire,
+    UndefinedEnvelope, UndefinedPoint,
 };
-pub(crate) use crate::result::wire::temporal::{MAX_WINDOW_VALUES, ReasonWire, TemporalWire};
+pub(crate) use crate::result::wire::temporal::{
+    MAX_WINDOW_VALUES, ReasonWire, TemporalWire, undefined_reason,
+};
 pub use crate::result::wire::temporal::{GuardRead, UndefinedLocusRead};
 pub(crate) use crate::result::wire::temporal::{replay_locus_wire, replay_outcome_wire};
 use super::{NativeRunReadError, NativeRunResultError};

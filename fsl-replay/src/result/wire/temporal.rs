@@ -580,7 +580,7 @@ pub(crate) fn replay_locus_wire(locus: &ObservedLocus) -> Result<Value, CauseCod
 }
 
 /// The undefined value's FR-100 reason.
-fn undefined_reason(cause: &TemporalUndefinedCause) -> &'static str {
+pub(crate) fn undefined_reason(cause: &TemporalUndefinedCause) -> &'static str {
     cause.reason()
 }
 
