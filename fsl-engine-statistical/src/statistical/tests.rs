@@ -16,10 +16,10 @@ use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::{weighted_choice, ChoicePoint, TotalAboveDrawRange, WeightsRefusal};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::statistical::{
-    BoundComparison, ClaimForm, StatisticalConfidence, Coverage, Decision, MeasureValue, StatisticalLimit,
-    StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal, StatisticalStop,
-    StatisticalUnsupported, StatisticalVerdict, TestResult, UndecidedCause, VerdictBound,
-    WitnessValue,
+    BoundComparison, ClaimForm, Coverage, Decision, MeasureValue, StatisticalConfidence,
+    StatisticalLimit, StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal,
+    StatisticalStop, StatisticalUnsupported, StatisticalVerdict, TestResult, UndecidedCause,
+    VerdictBound, WitnessValue,
 };
 use fsl_replay::{UndefinedEvaluation, UndefinedLocus, UndefinedSite};
 use ix_trace_rs::trace;
@@ -764,7 +764,8 @@ fn okamoto_decides_a_mean_of_a_fraction_over_the_sample_mean() {
 #[trace("TC-624", "FR-189-AC-13")]
 #[test]
 fn event_samples_of_a_mean_of_a_fraction_estimate_their_holding_share() {
-    let confidence = StatisticalConfidence::new(ratio(1, 3), ratio(1, 3), ratio(2, 5)).expect("confidence");
+    let confidence =
+        StatisticalConfidence::new(ratio(1, 3), ratio(1, 3), ratio(2, 5)).expect("confidence");
     let bound = |comparison| ClaimBound {
         comparison,
         threshold: ratio(1, 2),
@@ -1388,14 +1389,11 @@ fn a_max_draws_equal_to_the_sample_count_admits_the_run() {
 #[trace("FR-191-AC-6")]
 #[test]
 fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
-    let output_limits =
-        crate::analyze::AnalyzeLimits::published(crate::analyze::DeadlineSupply::Unbounded);
-    let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: output_limits.accounting.work_units,
-            output_bytes: output_limits.emit.output_bytes,
-        },
-    );
+    let output_limits = fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+        output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+    };
+    let mut output_admission = fsl_foundation::budget::OutputAdmission::new(output_limits);
     let tests = one_test();
     let sampler = sampler_ref();
     let p95 = p95();
@@ -2509,14 +2507,11 @@ fn okamoto_sprt_and_regenerative_results_settle_measured() {
 fn a_rejected_measurement_fails_the_gate_as_a_violation() {
     use filament_semantic_value::catalog::Category;
     use fsl_replay::{Operation, OutcomeDocument, OutcomeItem, RequestIndex};
-    let output_limits =
-        crate::analyze::AnalyzeLimits::published(crate::analyze::DeadlineSupply::Unbounded);
-    let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: output_limits.accounting.work_units,
-            output_bytes: output_limits.emit.output_bytes,
-        },
-    );
+    let output_limits = fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+        output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+    };
+    let mut output_admission = fsl_foundation::budget::OutputAdmission::new(output_limits);
 
     let tests = one_test();
     let sampler = sampler_ref();
@@ -2588,14 +2583,11 @@ fn a_rejected_measurement_fails_the_gate_as_a_violation() {
 #[trace("TC-640", "FR-192-AC-5")]
 #[test]
 fn an_undefined_sample_settles_measured_rejected() {
-    let output_limits =
-        crate::analyze::AnalyzeLimits::published(crate::analyze::DeadlineSupply::Unbounded);
-    let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: output_limits.accounting.work_units,
-            output_bytes: output_limits.emit.output_bytes,
-        },
-    );
+    let output_limits = fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+        output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+    };
+    let mut output_admission = fsl_foundation::budget::OutputAdmission::new(output_limits);
     let claim = claim(
         ClaimForm::Probability,
         Comparison::AtLeast,
