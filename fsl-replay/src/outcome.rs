@@ -1673,6 +1673,20 @@ pub struct RecordingDocumentDiagnosticStorage {
     values: Vec<OutcomeDiagnostic>,
     cell: std::sync::Arc<std::sync::OnceLock<Vec<OutcomeDiagnostic>>>,
 }
+
+/// The document identity and source paths for one recording diagnostic.
+#[derive(Clone, Copy, Debug)]
+pub struct RecordingDocumentDiagnosticLocation<'a> {
+    /// The authority label used to form the document's [`RawSourceRef`].
+    pub authority: &'a str,
+    /// The identity label used to form the document's [`RawSourceRef`].
+    pub identity: &'a str,
+    /// The document-relative recording path, when one is available.
+    pub recording_path: Option<&'a str>,
+    /// The invocation-relative selection path, when one is available.
+    pub invocation_path: Option<&'a str>,
+}
+
 impl RecordingDocumentDiagnosticStorage {
     /// Reserve bounded storage for a document diagnostic before native work begins.
     #[implements("FR-895-AC-58", "FR-990-AC-20")]
@@ -1680,10 +1694,7 @@ impl RecordingDocumentDiagnosticStorage {
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         original: &fsl_eval::simulation::model::ReferenceBudget,
         cancel: &filament_exact::Cancel,
-        authority: &str,
-        identity: &str,
-        recording_path: Option<&str>,
-        invocation_path: Option<&str>,
+        location: RecordingDocumentDiagnosticLocation<'_>,
         pointer_capacity: usize,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
@@ -1717,10 +1728,10 @@ impl RecordingDocumentDiagnosticStorage {
             owned.push_str(text);
             Ok(owned)
         };
-        let document = RawSourceRef::new(own(authority)?, own(identity)?)
+        let document = RawSourceRef::new(own(location.authority)?, own(location.identity)?)
             .map_err(|_| P::Fault("original recording reference was not admitted"))?;
-        let recording_path = recording_path.map(&mut own).transpose()?;
-        let invocation_path = invocation_path.map(&mut own).transpose()?;
+        let recording_path = location.recording_path.map(&mut own).transpose()?;
+        let invocation_path = location.invocation_path.map(&mut own).transpose()?;
         let message = own("recording lifecycle evidence")?;
         crate::protocol_analysis::admit_native_protocol_charge(
             system,
