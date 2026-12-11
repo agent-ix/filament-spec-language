@@ -114,6 +114,7 @@ impl NativeRowError {
     /// Build the same native row refusal from a charge rejected by another
     /// accounting owner, retaining the original attempt, locus and bound.
     #[must_use]
+    #[implements("FR-531-AC-30")]
     pub fn charged(
         denied: NativeJoinDeniedCharge,
         locus: NativeJoinLocus,

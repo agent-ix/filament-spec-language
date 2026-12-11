@@ -187,6 +187,34 @@ pub struct NativeJoinLimitError {
     pub limit: fsl_foundation::diagnostic::LimitExceeded,
 }
 
+impl NativeJoinLimitError {
+    /// Reconstruct the native row refusal for an exact charge denied by a
+    /// shared accounting budget.
+    #[must_use]
+    #[implements("FR-531-AC-30")]
+    pub fn from_charged_row(
+        denied: filament_contract_model::NativeJoinDeniedCharge,
+        locus: filament_contract_model::NativeJoinLocus,
+        bound: u64,
+        actual: u128,
+    ) -> Self {
+        let setting = match denied.kind {
+            filament_contract_model::NativeJoinChargeKind::Work => {
+                fsl_foundation::Setting::I2WorkUnits
+            }
+            filament_contract_model::NativeJoinChargeKind::Storage => {
+                fsl_foundation::Setting::I2NativeJoinStorage
+            }
+        };
+        Self {
+            native: crate::NativeJoinFailure::Rows(crate::native_row::NativeRowError::charged(
+                denied, locus, bound,
+            )),
+            limit: fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, actual),
+        }
+    }
+}
+
 impl filament_semantic_value::catalog::CatalogCoded for NativeJoinLimitError {
     fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
         self.limit.catalog_code()

@@ -519,24 +519,13 @@ impl RecordingAllowanceState {
 
 impl RecordingDenial {
     fn refusal(self) -> RecordingRefusal {
-        let setting = match self.charge.kind {
-            filament_contract_model::NativeJoinChargeKind::Work => {
-                fsl_foundation::Setting::I2WorkUnits
-            }
-            filament_contract_model::NativeJoinChargeKind::Storage => {
-                fsl_foundation::Setting::I2NativeJoinStorage
-            }
-        };
-        let row = fsl_package_base::NativeRowError::charged(self.charge, self.locus, self.bound);
         let failure = fsl_package_base::NativeJoinFailure::Limit(Box::new(
-            fsl_package_base::NativeJoinLimitError {
-                native: fsl_package_base::NativeJoinFailure::Rows(row),
-                limit: fsl_foundation::diagnostic::LimitExceeded::new(
-                    setting,
-                    self.bound,
-                    self.actual,
-                ),
-            },
+            fsl_package_base::NativeJoinLimitError::from_charged_row(
+                self.charge,
+                self.locus,
+                self.bound,
+                self.actual,
+            ),
         ));
         RecordingRefusal::native_denial(failure)
     }
