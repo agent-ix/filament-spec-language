@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The reference codec over certificate carriers.
 
+use crate::certificate::zone_certificate::ZoneCertificateWire;
 use crate::reference_codec::tests::Budget;
 use crate::reference_codec::{ReferenceCodecError, ReferenceFailure};
 use crate::spine::reference_codec_tests::with_carrier_codec;
-use crate::certificate::zone_certificate::ZoneCertificateWire;
 use crate::TaskTransitionTemplateWire;
 use filament_exact::{Cancel, Integer, IntegerDecimalBudget};
 use fsl_eval::simulation::model::ModelKeyError;
