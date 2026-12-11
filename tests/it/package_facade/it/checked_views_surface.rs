@@ -43,12 +43,12 @@ fn doc_blocks(text: &str) -> Vec<(String, String)> {
 fn each_view_pins_its_missing_methods_and_constructor_as_compile_fail() {
     for (file, view, accessor) in [
         (
-            "src/checked_views/subject.rs",
+            "fsl-package-read/src/checked_views/subject.rs",
             "TemporalSubjectView",
             ".declaration()",
         ),
         (
-            "src/checked_views/predicate.rs",
+            "fsl-package-read/src/checked_views/predicate.rs",
             "CheckedPredicateView",
             ".declaration()",
         ),

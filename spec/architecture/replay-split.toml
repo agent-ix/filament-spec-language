@@ -82,6 +82,11 @@ paths = [
     # `refinement` is the certificate rank, except `refinement::step_view` and
     # `refinement::protocol_witness`.
     "refinement::vocabulary",
+    # The stored data of the operation-contract arm. The rest of
+    # `contract_check` is the certificate rank.
+    "contract_check::vocabulary",
+    # The realizability artifacts (FR-571).
+    "protocol_analysis::strategy",
 ]
 
 [[crates]]

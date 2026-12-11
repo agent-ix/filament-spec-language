@@ -36,11 +36,9 @@ mod reader_tests;
 pub(crate) const TEST_PACKAGE_NAME: &str = "pkg";
 #[cfg(test)]
 mod heavy_test;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod test_support;
-#[cfg(all(test, not(feature = "test-support")))]
-mod test_support;
 #[cfg(test)]
 pub(crate) use fsl_package_base::internal::term_scan::step_identity_field;
 #[cfg(test)]

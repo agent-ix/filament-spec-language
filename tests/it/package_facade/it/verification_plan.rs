@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! S4 verification-plan emission and strict reading (FR-753, TC-2103).
 
-#![cfg(feature = "std")]
 
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
@@ -35,7 +34,7 @@ fn checked(source_text: &str) -> CheckedPackage {
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the source");
     let model_packages = fsl_model_intake::package_input([include_bytes!(
-        "../fixtures/verification-plan-model.semantic-ir.json"
+        "../../../fixtures/package-facade/verification-plan-model.semantic-ir.json"
     )
     .as_slice()])
     .expect("the selected model package is admitted");

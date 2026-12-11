@@ -11,8 +11,8 @@ use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 use super::{
-    select_contract, ContractCheckUnsupported, ContractClaim, ContractCounterexample,
-    ContractCounterexampleDocument, ContractForm, ContractOperationIdentity, ContractSelection,
+    select_contract, ContractClaim, ContractCounterexample, ContractCounterexampleDocument,
+    ContractForm, ContractOperationIdentity, ContractRefusal, ContractSelection,
     ContractSimulationInput, ContractSubject, ContractTarget, ReadDocument,
     ReproducedContractViolation,
 };
@@ -27,21 +27,6 @@ pub struct ContractReplayRequest<'p> {
     pub claim: OccurrenceKey,
     /// The abstract subject's admitted initial snapshots for a simulation item.
     pub abstract_initial: Vec<DocumentRef>,
-}
-
-/// Why an operation-contract item settles without a check.
-#[derive(Debug)]
-pub enum ContractRefusal {
-    /// Preserve the original native construction stop before evidence exists.
-    Expansion(fsl_eval::simulation::ExpansionStop),
-    /// The form or an element it reads lies outside the supported reading.
-    Unsupported(ContractForm, ContractCheckUnsupported),
-    /// The item reads populations another model's state record cannot carry.
-    CrossModelState(ContractForm, Vec<String>),
-    /// The subject's model system does not admit.
-    Admission,
-    /// A broken invariant.
-    Fault(InternalFault),
 }
 
 fn fault(invariant: &'static str) -> ContractRefusal {

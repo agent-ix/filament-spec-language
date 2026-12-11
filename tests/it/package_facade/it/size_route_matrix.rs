@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked-package reader probes for the QSL-3457 route-by-size matrix.
-#![cfg(feature = "std")]
 
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{CheckedPackage, EmitLimits, V2ReadLimits};

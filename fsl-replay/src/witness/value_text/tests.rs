@@ -17,7 +17,7 @@ use super::EntryFault;
 use crate::bounds::BoundExceeded;
 
 fn id(fill: u8) -> NodeKey {
-    crate::fixture_node(fill)
+    crate::test_support::fixture_node(fill)
 }
 
 fn int(value: i64) -> WitnessValue {
@@ -54,7 +54,7 @@ fn scalar(parameter: NodeKey) -> WitnessBinding {
 fn witness(entries: &[(NodeKey, &str)]) -> Witness {
     let values: Vec<String> = entries
         .iter()
-        .map(|(parameter, text)| format!("{}={text}", crate::pn(parameter)))
+        .map(|(parameter, text)| format!("{}={text}", crate::test_support::pn(parameter)))
         .collect();
     Witness::parse(format!("<<<assertion|h|c|{}>>>", values.join(";"))).unwrap()
 }
@@ -287,12 +287,12 @@ fn tc_905_each_leaf_family_decodes_exactly() {
             coefficient: Integer::from(15_i64),
             scale: Integer::from(1_i64),
         },
-        unit: filament_exact::UnitId::declared(crate::fixture_node(0x44)),
+        unit: filament_exact::UnitId::declared(crate::test_support::fixture_node(0x44)),
     };
     assert_eq!(round_trip(&quantity), quantity);
     let reference = WitnessValue::Reference {
-        universe: crate::fixture_universe(0x01),
-        object_type: crate::fixture_effective(0x02),
+        universe: crate::test_support::fixture_universe(0x01),
+        object_type: crate::test_support::fixture_effective(0x02),
         identity: b"order-17".to_vec(),
     };
     assert_eq!(round_trip(&reference), reference);
@@ -412,7 +412,10 @@ fn tc_736_a_100000_long_list_decodes_and_walks_on_a_small_stack() {
     on_small_stack(|| {
         let value = list(100_000, "head", "tail");
         let text = value.to_value_text().unwrap();
-        let transcript = format!("<<<assertion|h|c|{}={text}>>>", crate::pn(&id(1)));
+        let transcript = format!(
+            "<<<assertion|h|c|{}={text}>>>",
+            crate::test_support::pn(&id(1))
+        );
         let witness = Witness::parse(transcript).unwrap();
 
         let mut packet = full_packet(0);

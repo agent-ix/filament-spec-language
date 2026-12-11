@@ -6,6 +6,13 @@ extern crate alloc;
 #[cfg(feature = "std")]
 use ix_trace_rs::implements;
 
+/// FR-286: the typed refusal pairs emitted by checked-package admission.
+pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
+    fsl_foundation::diagnostic::CatalogCode::new("unknown_wire", "unsupported-wire"),
+    fsl_foundation::diagnostic::CatalogCode::new("unknown_required_feature", "unsupported-feature"),
+    fsl_foundation::diagnostic::CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
+];
+
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub(crate) mod checked {
@@ -87,9 +94,7 @@ pub mod model_input_form;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod model_relation_form;
-#[cfg(all(feature = "std", not(feature = "test-support")))]
-pub(crate) mod occurrence_source;
-#[cfg(all(feature = "std", feature = "test-support"))]
+#[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod occurrence_source;
 #[cfg(feature = "std")]
@@ -107,9 +112,7 @@ pub mod protocol_occurrence_key;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod protocol_view;
-#[cfg(all(feature = "std", not(feature = "test-support")))]
-pub(crate) mod reader_protocol_projection;
-#[cfg(all(feature = "std", feature = "test-support"))]
+#[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod reader_protocol_projection;
 #[cfg(feature = "std")]
@@ -247,9 +250,6 @@ pub(crate) use source_enum_catalog::{EnumScope, SourceEnumCatalog};
 #[cfg(feature = "std")]
 pub(crate) use source_model_read::*;
 #[cfg(feature = "std")]
-#[cfg(not(feature = "test-support"))]
-pub(crate) use source_read::*;
-#[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use source_read::*;
 
@@ -286,7 +286,11 @@ pub mod internal {
     pub mod test_support {
         #[cfg(feature = "test-support")]
         pub mod package_admission {
-            pub use crate::package_admission::{cause_spelling, CauseSpellingSerializer};
+            pub use crate::package_admission::{
+                admit_checked_package, admit_checked_package_with_budget,
+                admit_checked_package_with_dependencies, cause_spelling, CauseSpellingSerializer,
+                PackageDocumentSource,
+            };
         }
         #[cfg(feature = "test-support")]
         pub mod reader_fixtures {
