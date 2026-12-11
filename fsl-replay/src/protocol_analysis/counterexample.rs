@@ -59,7 +59,7 @@ impl ProtocolAnalysisCounterexample {
     pub fn to_wire(&self) -> Result<Value, CounterexampleWireError> {
         match self {
             Self::Realizability(found) => found.to_wire(),
-            Self::Projection(found) => found.to_wire(),
+            Self::Projection(found) => projection_counterexample_wire(found),
         }
     }
 }
@@ -168,58 +168,59 @@ impl RealizabilityCounterexample {
     }
 }
 
-impl ProjectionCounterexample {
-    /// Spell the full native projection decision, separately from FR-352's record.
-    ///
-    /// # Errors
-    /// Returns an error when a native member has no canonical wire spelling.
-    pub fn to_wire(&self) -> Result<Value, CounterexampleWireError> {
-        let decision = match &self.decision {
-            ProjectionDecision::Choice {
-                point,
+/// Spell the full native projection decision, separately from FR-352's record.
+///
+/// # Errors
+/// Returns an error when a native member has no canonical wire spelling.
+#[implements("FR-286-AC-35")]
+pub fn projection_counterexample_wire(
+    found: &ProjectionCounterexample,
+) -> Result<Value, CounterexampleWireError> {
+    let decision = match &found.decision {
+        ProjectionDecision::Choice {
+            point,
+            choice,
+            owner,
+            cases,
+            paths,
+            actions,
+        } => {
+            let body = ChoiceWire {
                 choice,
-                owner,
-                cases,
-                paths,
-                actions,
-            } => {
-                let body = ChoiceWire {
-                    choice,
-                    owner: owner_wire(owner),
-                    cases,
-                    paths: [
-                        paths[0].iter().map(port).collect(),
-                        paths[1].iter().map(port).collect(),
-                    ],
-                    actions: [
-                        actions[0].as_ref().map(action),
-                        actions[1].as_ref().map(action),
-                    ],
-                };
-                match point {
-                    DecisionKind::Choice => DecisionWire::Choice(body),
-                    DecisionKind::Repeat => DecisionWire::Repeat(body),
-                }
-            }
-            ProjectionDecision::ActingInstance {
-                event,
-                owner,
-                instances,
-                maximum,
-            } => DecisionWire::ActingInstance {
-                event: port(event),
                 owner: owner_wire(owner),
-                instances: instances.map(|instance| instance.to_string()),
-                maximum: maximum.to_string(),
-            },
-        };
-        body(Evidence::Projection {
-            key: KeyWire::of(&self.key),
-            role: &self.role,
-            decision,
-            separating_witness: witness(&self.separating_witness)?,
-        })
-    }
+                cases,
+                paths: [
+                    paths[0].iter().map(port).collect(),
+                    paths[1].iter().map(port).collect(),
+                ],
+                actions: [
+                    actions[0].as_ref().map(action),
+                    actions[1].as_ref().map(action),
+                ],
+            };
+            match point {
+                DecisionKind::Choice => DecisionWire::Choice(body),
+                DecisionKind::Repeat => DecisionWire::Repeat(body),
+            }
+        }
+        ProjectionDecision::ActingInstance {
+            event,
+            owner,
+            instances,
+            maximum,
+        } => DecisionWire::ActingInstance {
+            event: port(event),
+            owner: owner_wire(owner),
+            instances: instances.map(|instance| instance.to_string()),
+            maximum: maximum.to_string(),
+        },
+    };
+    body(Evidence::Projection {
+        key: KeyWire::of(&found.key),
+        role: &found.role,
+        decision,
+        separating_witness: witness(&found.separating_witness)?,
+    })
 }
 
 #[derive(Serialize)]

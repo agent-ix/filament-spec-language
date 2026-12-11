@@ -321,7 +321,7 @@ pub use refinement::{
 };
 mod native_result;
 pub(crate) use native_result::fairness_wire;
-mod protocol_premises;
+pub(crate) mod protocol_premises;
 mod protocol_proof;
 mod protocol_structure;
 pub use crate::shared_wire::model_step::ModelStepRead;

@@ -35,6 +35,35 @@ impl ClaimForm {
             Self::LongRunFraction => "long-run-fraction",
         }
     }
+
+    /// Whether `method` decides this form (FR-189 "Methods", FR-190):
+    /// regeneration decides exactly a long-run fraction, SPRT and
+    /// Clopper–Pearson decide a probability bound or quantile, and Okamoto
+    /// decides every form but a long-run fraction.
+    pub const fn admits(self, method: StatisticalMethod) -> bool {
+        match (self, method) {
+            (Self::LongRunFraction, StatisticalMethod::Regenerative { .. })
+            | (Self::Probability | Self::Quantile, StatisticalMethod::Sprt)
+            | (Self::Probability | Self::Quantile, StatisticalMethod::ClopperPearson)
+            | (
+                Self::Probability | Self::Quantile | Self::MeanOfFraction,
+                StatisticalMethod::Okamoto,
+            ) => true,
+            (
+                Self::LongRunFraction,
+                StatisticalMethod::Okamoto
+                | StatisticalMethod::Sprt
+                | StatisticalMethod::ClopperPearson,
+            )
+            | (
+                Self::Probability | Self::Quantile | Self::MeanOfFraction,
+                StatisticalMethod::Regenerative { .. },
+            )
+            | (Self::MeanOfFraction, StatisticalMethod::Sprt | StatisticalMethod::ClopperPearson) => {
+                false
+            }
+        }
+    }
 }
 
 /// The claim's own bound, `{type, comparison, threshold}` and, for a

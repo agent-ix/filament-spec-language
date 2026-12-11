@@ -16,6 +16,7 @@ pub use self::verdict::{
     StatisticalProvenance, StatisticalVerdict, TestProvenance, TestResult, TraceRange,
     WitnessValue,
 };
+pub use self::witness::sampled_witness_counterexample;
 use filament_exact::{CancelCause, Integer, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::selection::DefinitionRef;
@@ -51,37 +52,6 @@ pub use witness::{
     replay_sampled_witness, RecordedReading, SampledParity, SampledWitnessRefusal,
     SampledWitnessReplay, WitnessReadStop, WitnessReader, WitnessReading, WitnessReplay,
 };
-
-impl ClaimForm {
-    /// Whether `method` decides this form (FR-189 "Methods", FR-190):
-    /// regeneration decides exactly a long-run fraction, SPRT and
-    /// Clopper–Pearson decide a probability bound or quantile, and Okamoto
-    /// decides every form but a long-run fraction.
-    pub const fn admits(self, method: StatisticalMethod) -> bool {
-        match (self, method) {
-            (Self::LongRunFraction, StatisticalMethod::Regenerative { .. })
-            | (Self::Probability | Self::Quantile, StatisticalMethod::Sprt)
-            | (Self::Probability | Self::Quantile, StatisticalMethod::ClopperPearson)
-            | (
-                Self::Probability | Self::Quantile | Self::MeanOfFraction,
-                StatisticalMethod::Okamoto,
-            ) => true,
-            (
-                Self::LongRunFraction,
-                StatisticalMethod::Okamoto
-                | StatisticalMethod::Sprt
-                | StatisticalMethod::ClopperPearson,
-            )
-            | (
-                Self::Probability | Self::Quantile | Self::MeanOfFraction,
-                StatisticalMethod::Regenerative { .. },
-            )
-            | (Self::MeanOfFraction, StatisticalMethod::Sprt | StatisticalMethod::ClopperPearson) => {
-                false
-            }
-        }
-    }
-}
 
 /// Why a run stopped before its method completed (FR-191; ADR-024 SV-4).
 /// A stopped run carries no decision.

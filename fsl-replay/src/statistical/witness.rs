@@ -433,61 +433,60 @@ fn test_of<'p>(
         .ok_or(SampledWitnessRefusal::UnknownTest { test: witness.test })
 }
 
-impl SampledWitness {
-    /// FR-193 "The qualitative claim" (ADR-024 SV-7): the ADR-018
-    /// counterexample over the same subject that this witness is: the
-    /// initial state and binding the provenance records for its test, and
-    /// its steps up to a terminal stutter. An undefined witness is the
-    /// undefined-evaluation counterexample of its evaluation (UE-5); any
-    /// other refutes the formula.
-    ///
-    /// # Errors
-    ///
-    /// [`SampledWitnessRefusal::UnknownTest`] when the provenance records no
-    /// test of the witness's index.
-    pub fn counterexample(
-        &self,
-        provenance: &StatisticalProvenance,
-    ) -> Result<TemporalCounterexample, SampledWitnessRefusal> {
-        let test = test_of(provenance, self)?;
-        let initial_state =
-            usize::try_from(test.initial).map_err(|_| SampledWitnessRefusal::UnknownInitial {
-                test: test.index,
-                initial: test.initial,
-            })?;
-        let prefix = self
-            .steps
-            .iter()
-            .map_while(|step| match &step.transition {
-                TransitionId::Operation(transition) => Some(ModelStep {
-                    transition: transition.clone(),
-                    post_state: step.post_state.clone(),
-                    delay: None,
-                }),
-                TransitionId::Stutter => None,
-            })
-            .collect();
-        let kind = match &self.value {
-            WitnessValue::Undefined(evaluation) => {
-                CounterexampleKind::UndefinedEvaluation(evaluation.clone())
-            }
-            WitnessValue::Event(_) | WitnessValue::Fraction(_) | WitnessValue::Measure(_) => {
-                CounterexampleKind::Formula
-            }
-        };
-        Ok(TemporalCounterexample {
-            initial_state,
-            prefix,
-            over_binding: test.binding.clone(),
-            fairness: Vec::new(),
-            kind,
-            lasso: None,
-            blocked: Vec::new(),
-            refinement: None,
-            final_delay: None,
-            closure_stutters: Vec::new(),
+/// FR-193 "The qualitative claim" (ADR-024 SV-7): the ADR-018
+/// counterexample over the same subject that this witness is: the
+/// initial state and binding the provenance records for its test, and
+/// its steps up to a terminal stutter. An undefined witness is the
+/// undefined-evaluation counterexample of its evaluation (UE-5); any
+/// other refutes the formula.
+///
+/// # Errors
+///
+/// [`SampledWitnessRefusal::UnknownTest`] when the provenance records no
+/// test of the witness's index.
+#[implements("FR-193-AC-3")]
+pub fn sampled_witness_counterexample(
+    witness: &SampledWitness,
+    provenance: &StatisticalProvenance,
+) -> Result<TemporalCounterexample, SampledWitnessRefusal> {
+    let test = test_of(provenance, witness)?;
+    let initial_state =
+        usize::try_from(test.initial).map_err(|_| SampledWitnessRefusal::UnknownInitial {
+            test: test.index,
+            initial: test.initial,
+        })?;
+    let prefix = witness
+        .steps
+        .iter()
+        .map_while(|step| match &step.transition {
+            TransitionId::Operation(transition) => Some(ModelStep {
+                transition: transition.clone(),
+                post_state: step.post_state.clone(),
+                delay: None,
+            }),
+            TransitionId::Stutter => None,
         })
-    }
+        .collect();
+    let kind = match &witness.value {
+        WitnessValue::Undefined(evaluation) => {
+            CounterexampleKind::UndefinedEvaluation(evaluation.clone())
+        }
+        WitnessValue::Event(_) | WitnessValue::Fraction(_) | WitnessValue::Measure(_) => {
+            CounterexampleKind::Formula
+        }
+    };
+    Ok(TemporalCounterexample {
+        initial_state,
+        prefix,
+        over_binding: test.binding.clone(),
+        fairness: Vec::new(),
+        kind,
+        lasso: None,
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    })
 }
 
 #[cfg(test)]

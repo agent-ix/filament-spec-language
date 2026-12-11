@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-572 (TC-1412): `ProtocolPremises::from_view` over a real checked
+//! FR-572 (TC-1412): `protocol_premises_from_view` over a real checked
 //! package, read only through `fsl_package::protocol_view` (ADR-036 PA-3,
 //! PA-6).
 
 use super::frame_replay::unit_for;
 use super::*;
 use crate::protocol_analysis::{
-    choice_premises, pair_channels, CapacityPremise, DeliveryPremise, OrderingPremise,
-    OverflowPremise, PremiseRefusal, ProtocolPremises,
+    choice_premises, pair_channels, protocol_premises_from_view, CapacityPremise, DeliveryPremise,
+    OrderingPremise, OverflowPremise, PremiseRefusal,
 };
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
@@ -98,7 +98,7 @@ fn named<'p>(
 #[test]
 fn premises_are_built_from_the_protocol_view() {
     let package = admitted();
-    let premises = ProtocolPremises::from_view(&package, &clause(&package)).unwrap();
+    let premises = protocol_premises_from_view(&package, &clause(&package)).unwrap();
     assert_eq!(premises.role_knowledge, None);
     assert_eq!(premises.environment, None);
     let [first, second] = &premises.channels[..] else {
