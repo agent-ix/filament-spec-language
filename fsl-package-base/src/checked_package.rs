@@ -34,7 +34,7 @@ pub(crate) use crate::{EmitLimits, EmittedPackage};
 /// particular, not by naming this struct's private fields directly from
 /// outside `fsl-package`:
 /// ```compile_fail,E0451
-/// use fsl_package::CheckedPackage;
+/// use fsl_package_base::CheckedPackage;
 /// let forged = CheckedPackage {
 ///     graph: todo!(),
 ///     dependencies: Default::default(),
@@ -57,7 +57,7 @@ pub(crate) use crate::{EmitLimits, EmittedPackage};
 ///
 /// TC-244 row 2's pair:
 /// ```no_run
-/// use fsl_package::CheckedPackage;
+/// use fsl_package_base::CheckedPackage;
 /// fn holds(package: CheckedPackage) -> CheckedPackage {
 ///     package
 /// }
@@ -66,7 +66,7 @@ pub(crate) use crate::{EmitLimits, EmittedPackage};
 /// TC-244 row 3: a wire-admitted `ImportView` has no conversion into a
 /// `CheckedPackage`:
 /// ```compile_fail,E0277
-/// use fsl_package::CheckedPackage;
+/// use fsl_package_base::CheckedPackage;
 /// use fsl_semantics::library::ImportView;
 /// fn forge(view: ImportView) -> CheckedPackage {
 ///     view.into()
@@ -74,7 +74,7 @@ pub(crate) use crate::{EmitLimits, EmittedPackage};
 /// ```
 /// Its pair:
 /// ```no_run
-/// use fsl_package::CheckedPackage;
+/// use fsl_package_base::CheckedPackage;
 /// use fsl_semantics::library::ImportView;
 /// fn holds(view: ImportView, package: CheckedPackage) -> CheckedPackage {
 ///     drop(view);
@@ -315,13 +315,13 @@ impl CheckedPackage {
     /// it would have to derive function semantics from itself. Neither
     /// converts into `CheckedPackage`:
     /// ```compile_fail,E0277
-    /// use fsl_package::CheckedPackage;
+    /// use fsl_package_base::CheckedPackage;
     /// fn forge(cst: fsl_cst::ParsedSource) -> CheckedPackage {
     ///     cst.into()
     /// }
     /// ```
     /// ```compile_fail,E0277
-    /// use fsl_package::CheckedPackage;
+    /// use fsl_package_base::CheckedPackage;
     /// fn forge(source: String) -> CheckedPackage {
     ///     source.into()
     /// }
@@ -331,13 +331,13 @@ impl CheckedPackage {
     /// or a raw source string also fails to compile, not only the `.into()`
     /// spelling above.
     /// ```compile_fail,E0308
-    /// use fsl_package::CheckedPackage;
+    /// use fsl_package_base::CheckedPackage;
     /// fn forge(cst: fsl_cst::ParsedSource) -> CheckedPackage {
     ///     CheckedPackage::link(cst)
     /// }
     /// ```
     /// ```compile_fail,E0308
-    /// use fsl_package::CheckedPackage;
+    /// use fsl_package_base::CheckedPackage;
     /// fn forge(source: String) -> CheckedPackage {
     ///     CheckedPackage::link(source)
     /// }
@@ -346,7 +346,7 @@ impl CheckedPackage {
     /// `compile_fail` block here is paired): a real checked node, run
     /// through `check` and linked, does compile and succeed.
     /// ```no_run
-    /// use fsl_package::CheckedPackage;
+    /// use fsl_package_base::CheckedPackage;
     /// use filament_exact::{NodeKey, PathSegment, Presence, ValueType};
     /// use fsl_semantics::check::PackageDeclarations;
     /// use filament_semantic_value::checking::{CheckMode, CheckingLimits};

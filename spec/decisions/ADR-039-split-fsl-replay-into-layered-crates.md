@@ -134,9 +134,8 @@ certificate checkers stay at the certificate rank. These files stay under
 
 The outcome vocabulary that lower crates use (locus, diagnostic, item label,
 counterexample wire) belongs to the base crate, and so do `outcome::accounting`
-and `outcome::engine` (the rank ADR-040 gives an engine outcome type), except
-`outcome::engine::zone`, which is the engine rank. The rest of `outcome` is the
-rank-5 document crate.
+and `outcome::engine` (the rank ADR-040 gives an engine outcome type), the zone
+engine's outcomes included. The rest of `outcome` is the rank-5 document crate.
 
 ### Settled cuts (QSL-4407)
 
@@ -247,9 +246,11 @@ reading settlement.
 front_end_refusal, front_end_values, hint, label, locus, recording,
 recording_header, recording_vocabulary, schema, spine_stage, statistical_wire,
 unspelled, wire_values}`.
-`outcome::engine` and `outcome::accounting` are mapped to the base crate,
-`outcome::engine::zone` to the engine rank and the rest of `outcome` to the
-outcome document crate. `expression_location_json` is in
+`outcome::engine` and `outcome::accounting` are mapped to the base crate and the
+rest of `outcome` to the outcome document crate. `ZoneCheckRefusal` names only
+engine refusals; settlement's two own refusals, replay materialization and
+certificate retention, are `ZoneSettleRefusal` in `settle::zone_check`, which
+carries the engine's refusal as `Check`. `expression_location_json` is in
 the base module `result`, and `RecordingHeaderStorage::FIELDS` is written in
 `outcome::recording_header`. `move_load_buffering_diagnostics_to_outcome` is a
 free function beside the outcome document; its test in
@@ -433,6 +434,29 @@ and becomes a free function at extraction. The new files stay under their
 parents' FR-1051 classes: `certificate/closure/vocabulary.rs`,
 `contract_check/vocabulary.rs` and `model_check/replay/vocabulary.rs` are
 checker code (`certificate/**`, `contract_check/**`, `model_check/replay/**`).
+
+**Arena and product evidence below the engines (QSL-4419).** `ArenaNames`,
+`RoleStep` and `FindingValue` of a protocol arena, and `ProductEvidence` with
+`HyperProductMember` of a hyper product certificate, are base data. The arena
+builder, the `arena_names_from_parts` constructor and the deciding node and
+channel lookups stay above as free functions; the stored-field getters stay
+beside `ArenaNames` at base rank. The product checks stay above. The new
+`protocol_analysis/arena/vocabulary.rs` falls under `protocol_analysis/**`
+(out of scope) and `certificate/product/vocabulary.rs` is checker code
+(`certificate/**`). The refinement step view resolves its control and
+channel names independently from the base getters, without calling the
+arena's deciding lookups.
+`ArenaNames` keeps its fields private. Its base-owned `from_members` only
+stores the maps, roles and nodes computed above; it derives no name,
+ambiguity, ordering or endpoint. The new `from_members` and `end_members`
+stay crate-private until the base/engine split: at that cut they widen to
+the replay engine under criterion 3, so it can assemble and borrow the data
+without field access across crates. The already-public stored-field
+getters keep their visibility. Arena consumers name the canonical public
+`protocol_analysis::arena::vocabulary` module; the arena parent retains no
+old type-path re-exports. The product types are exported directly from their
+defining vocabulary at the root facade; the product parent retains no
+intermediate type re-exports.
 
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at

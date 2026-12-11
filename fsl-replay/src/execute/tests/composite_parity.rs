@@ -10,12 +10,6 @@ use fsl_foundation::bound::{FiniteBound, FiniteBoundKind, ProofBound};
 use ix_trace_rs::trace;
 
 use super::*;
-use crate::composite::{
-    CompositeParityClaim, CompositeParityReport, CompositeParityResult, EqualityOutcome,
-    FalsifiedParity, IncompleteStage, NativeCause, NativeParityObservation, Refinement,
-    VerifiedShadow, VerifiedShadowReport, VerifiedShadowResult,
-};
-use crate::execute::composite_parity::{identity_tie, parity_preimage};
 use crate::execute::composite_site::locate;
 use crate::execute::parity_identity::parity_obligation;
 use crate::execute::scalar_site::{equality_operator, in_body};
@@ -24,6 +18,12 @@ use crate::identity::DeclaredDomain;
 use crate::scalar::{OperandIdentity, ScalarClaim};
 use crate::witness::{WitnessField, WitnessSlot};
 use crate::ScalarAgreementView;
+use crate::{identity_tie, parity_preimage};
+use crate::{
+    CompositeParityClaim, CompositeParityReport, CompositeParityResult, EqualityOutcome,
+    FalsifiedParity, IncompleteStage, NativeCause, NativeParityObservation, Refinement,
+    VerifiedShadow, VerifiedShadowReport, VerifiedShadowResult,
+};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{SuppliedLimitKind, SuppliedLimits};
 
@@ -1040,7 +1040,7 @@ fn text_leaf_is_tested(
     assert_eq!(report.claim().harness_bounds, bounds);
     assert_eq!(
         report.claim().evidence,
-        crate::composite::CompositeEvidence::Verified(exhausted)
+        crate::CompositeEvidence::Verified(exhausted)
     );
     tested(report, "a Text leaf with both integer positions covered");
 }
@@ -1525,7 +1525,7 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
 #[trace("TC-907", "FR-358-AC-3")]
 #[test]
 fn tc_907_every_outcome_carries_the_full_claim() {
-    use crate::composite::{CompositeEvidence, CompositeIdentity};
+    use crate::{CompositeEvidence, CompositeIdentity};
 
     let unit = unit();
     let claim = || unit.claim("f", EqualityOperator::Equal, unit.covering());

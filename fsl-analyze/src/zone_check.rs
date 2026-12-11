@@ -28,13 +28,15 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_replay::{
     read_stored_certificate, StoredZoneCertificate, ZoneCertificate, ZoneCertificateWire,
 };
+use ix_trace_rs::implements;
 
 /// The wire `built` writes and the certificate the checker reads from it, or
 /// `None` when the reading is not `built`: a different identity, `admitted`
 /// witness (start, path and divergent target: the wire carries no target, so
 /// a changed one shows only in the decoded value) or respelling. Transitions
 /// are equal by wire spelling, never structurally.
-pub fn read_back_unchanged(
+#[implements("FSpec-FR-418-AC-14")]
+pub(crate) fn read_back_unchanged(
     built: &StoredZoneCertificate<OccurrenceKey>,
     identity: serde_json::Value,
     claim: &OccurrenceKey,
@@ -45,7 +47,8 @@ pub fn read_back_unchanged(
 /// Reads the emitted task certificate with genuine source clock identities.
 /// Its LU bounds, guard fragments, delay edges and admission witness must all
 /// survive the round trip unchanged before the independent check runs.
-pub fn read_back_unchanged_with_source(
+#[implements("FSpec-FR-418-AC-14")]
+pub(crate) fn read_back_unchanged_with_source(
     built: &StoredZoneCertificate<OccurrenceKey>,
     identity: serde_json::Value,
     claim: &OccurrenceKey,
@@ -54,6 +57,7 @@ pub fn read_back_unchanged_with_source(
     read_back(built, identity, claim, Some(source))
 }
 
+#[implements("FSpec-FR-418-AC-14")]
 fn read_back(
     built: &StoredZoneCertificate<OccurrenceKey>,
     identity: serde_json::Value,
@@ -89,4 +93,66 @@ fn read_back(
         })
         && written == wire)
         .then_some((wire, read))
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use filament_exact::{Integer, NodeKey, Origin, PathSegment, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_replay::{
+        DivergenceWitness, DivergentTarget, LuBounds, StoredCertNode, StoredZone,
+        StoredZoneCertificate, ZoneCertificateWire,
+    };
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[trace("FSpec-TC-371")]
+    #[test]
+    fn a_witness_the_wire_decodes_differently_is_not_read_back_unchanged() {
+        let key = NodeKey::new("fixture", vec![PathSegment::Text("claim".to_owned())], 0)
+            .expect("fixture occurrence");
+        let occurrence = OccurrenceKey::new(key, Origin::new(Role::new("claim"), 0));
+        let node = |key: &[u8]| StoredCertNode {
+            state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.to_vec()),
+            automaton_state: 0,
+            zone: StoredZone::new(1, vec![Some((Integer::from(0_i64), false))])
+                .expect("zero-clock matrix"),
+            locked: false,
+            product: None,
+        };
+        let mut certificate = StoredZoneCertificate {
+            obligation: occurrence.clone(),
+            scale: Integer::from(1_i64),
+            lu_bounds: LuBounds {
+                lower: Vec::new(),
+                upper: Vec::new(),
+            },
+            nodes: vec![node(b"[0,[]]")],
+            edges: Vec::new(),
+            initials: vec![0],
+            components: None,
+            non_zeno: None,
+            divergence: None,
+            admitted: Some(DivergenceWitness {
+                start: 0,
+                path: Vec::new(),
+                target: DivergentTarget::Quiescent(0),
+            }),
+            state_graph: None,
+            refinement: None,
+            task_product: None,
+        };
+        let (honest_wire, _) = super::read_back_unchanged(&certificate, json!({}), &occurrence)
+            .expect("the honest witness reads back unchanged");
+        certificate.admitted.as_mut().expect("witness").target = DivergentTarget::Quiescent(1);
+        let forged_wire = fsl_replay::read_stored_certificate(&certificate)
+            .expect("stored matrices")
+            .to_wire(json!({}))
+            .expect("the target is omitted by the writer");
+        assert_eq!(
+            forged_wire, honest_wire,
+            "only the unwritten target changed"
+        );
+        assert!(super::read_back_unchanged(&certificate, json!({}), &occurrence).is_none());
+    }
 }

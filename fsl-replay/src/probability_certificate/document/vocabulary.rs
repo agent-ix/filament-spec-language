@@ -333,23 +333,25 @@ pub enum ProbabilityDocumentError {
     UndefinedPredicate(fsl_eval::temporal::UndefinedCause),
     /// Subject expansion or predicate admission retained its actual stop cause.
     #[error("probability certificate subject stopped: {0:?}")]
-    Build(Box<crate::ExactProbBuildIssue>),
+    Build(Box<crate::exact_probabilistic::ExactProbBuildIssue>),
     /// The original build issue with spelling retained at its actual runtime.
     #[error("probability product build refused: {issue:?}")]
     BuildOutput {
         /// The unmodified native build issue.
-        issue: Box<crate::ExactProbBuildIssue>,
+        issue: Box<crate::exact_probabilistic::ExactProbBuildIssue>,
         /// Its complete backend transition carrier.
-        transition: crate::ReferenceOutput,
+        transition: crate::reference_codec::ReferenceOutput,
     },
     /// Reference conversion retained the original typed catalog/resource cause.
     #[error(transparent)]
-    ReferenceOutput(Box<crate::ReferenceOutputError>),
+    ReferenceOutput(Box<crate::reference_codec::ReferenceOutputError>),
 }
 
 impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityDocumentError {
     fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
-        Self::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
+        Self::Build(Box::new(
+            crate::exact_probabilistic::ExactProbBuildIssue::Expansion(stop),
+        ))
     }
 }
 
@@ -362,11 +364,11 @@ impl From<ChainRefusal> for ProbabilityDocumentError {
 impl From<fsl_eval::probabilistic::MeasureError> for ProbabilityDocumentError {
     fn from(error: fsl_eval::probabilistic::MeasureError) -> Self {
         match error {
-            fsl_eval::probabilistic::MeasureError::Undefined(cause) => {
-                Self::Build(Box::new(crate::ExactProbBuildIssue::Predicate(
+            fsl_eval::probabilistic::MeasureError::Undefined(cause) => Self::Build(Box::new(
+                crate::exact_probabilistic::ExactProbBuildIssue::Predicate(
                     fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(*cause),
-                )))
-            }
+                ),
+            )),
             fsl_eval::probabilistic::MeasureError::Accounting(error) => Self::Accounting(error),
             fsl_eval::probabilistic::MeasureError::Broken(_) => Self::Malformed,
         }

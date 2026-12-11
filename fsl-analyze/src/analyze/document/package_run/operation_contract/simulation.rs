@@ -30,7 +30,7 @@ type Domains = BTreeMap<DomainKey, DomainKind>;
 /// The facts of one package refinement's generated occurrences.
 pub(super) struct SimulationFacts {
     /// Each step row's concrete operation, in declaration order.
-    pub operations: Vec<ContractOperationIdentity>,
+    pub operations: Vec<Option<ContractOperationIdentity>>,
     /// Each generated occurrence's extent: the initial-state rule, then one
     /// per step row.
     pub extents: Vec<ClaimExtent>,
@@ -72,16 +72,19 @@ pub(super) fn simulation_facts(
         let anchor = package
             .node_key(source)
             .ok_or(OperationContractFact::ConcreteOperationAnchor)?;
-        operations.push(ContractOperationIdentity {
+        operations.push(Some(ContractOperationIdentity {
             declaring,
             name,
             anchor,
-        });
+        }));
         open.push(open_argument_types(input, &lifting, &row.target)?);
     }
     let shared = shared_domains(view, input, refinement)?;
     let mut extents = vec![ClaimExtent::from_domains(shared.clone())];
     for (identity, open) in operations.iter().zip(&open) {
+        let Some(identity) = identity else {
+            continue;
+        };
         let mut domains = shared.clone();
         operation_type_domains(input, identity, open, position_limit, &mut domains)?;
         extents.push(ClaimExtent::from_domains(domains));

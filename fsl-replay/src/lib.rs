@@ -311,13 +311,13 @@ pub use certificate::closure::{
     check_protocol_components, CertificateRejection, CertificateRequest, ClosureRefusal,
     ProtocolCertificateRequest, TemporalCertificateCheck,
 };
+pub use certificate::product::vocabulary::{HyperProductMember, ProductEvidence};
 pub use certificate::product::{
     check_model_relation_closure, check_package_hyper_closure, check_product_closure,
-    product_state_key, HyperExecutionEdges, HyperProductMember, HyperSubjectClosure,
-    HyperTransitionEdge, HyperTransitionTuple, HyperTupleStop, ModelRelationClosureRequest,
-    PackageHyperClosureRequest, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
-    ProductClosureRefusal, ProductClosureRelationBytes, ProductClosureRequest, ProductEvidence,
-    ProductStateKey,
+    product_state_key, HyperExecutionEdges, HyperSubjectClosure, HyperTransitionEdge,
+    HyperTransitionTuple, HyperTupleStop, ModelRelationClosureRequest, PackageHyperClosureRequest,
+    ProductClosure, ProductClosureCertificate, ProductClosureCheck, ProductClosureRefusal,
+    ProductClosureRelationBytes, ProductClosureRequest, ProductStateKey,
 };
 pub use certificate::resources::CheckerResources;
 pub use certificate::settlement::ModelCheckSettlementError;
@@ -398,9 +398,7 @@ pub use compile_entry::{
     compile_package,
 };
 pub use composite::{
-    CompositeEvidence, CompositeIdentity, CompositeParityClaim, CompositeParityReport,
-    CompositeParityResult, EqualityOutcome, FalsifiedParity, IncompleteStage, NativeCause,
-    NativeParityObservation, Refinement, VerifiedShadow, VerifiedShadowReport,
+    CompositeParityReport, CompositeParityResult, IncompleteStage, VerifiedShadowReport,
     VerifiedShadowResult,
 };
 pub use exact_probabilistic::ExactProbBuildIssue;
@@ -412,10 +410,13 @@ pub use execute::refusal::causes::{
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{
-    parity_obligation, replay, replay_composite_parity, replay_operator_parity,
-    replay_value_parity, settle_verified_shadow, BoundEntries, Domain, ParityArgument,
+    parity_obligation, replay, replay_operator_parity,
+    replay_value_parity, BoundEntries, Domain, ParityArgument,
     ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute, ValueParityReport, ValueParityResult,
 };
+pub use composite::{replay_composite_parity, settle_verified_shadow};
+#[cfg(test)]
+pub(crate) use composite::parity::{identity_tie, parity_preimage};
 pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use hybrid::{
     check_exact_hybrid_plan_certificate, hybrid_locus_site, hybrid_locus_wire,
@@ -889,9 +890,11 @@ pub use target::{
 pub use fsl_foundation::node_wire::NodeWireError;
 pub use fsl_foundation::witness::SeparationStep;
 pub use scalar::{
-    GeneratedFault, NativeOutcome, OperandIdentity, OperandRefusal, OperatorClaim,
-    OperatorIdentity, OperatorParityReport, OperatorParityResult, ScalarAgreementView, ScalarClaim,
-    ScalarOperand, ScalarOperation, ScalarOperator, ScalarOutcome, ValueClaim, ValueIdentity,
+    CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome, FalsifiedParity,
+    GeneratedFault, NativeCause, NativeOutcome, NativeParityObservation, OperandIdentity,
+    OperandRefusal, OperatorClaim, OperatorIdentity, OperatorParityReport, OperatorParityResult,
+    Refinement, ScalarAgreementView, ScalarClaim, ScalarOperand, ScalarOperation, ScalarOperator,
+    ScalarOutcome, ValueClaim, ValueIdentity, VerifiedShadow,
 };
 pub use spine::clause::{
     derive_state_clause_witness, replay_frame, replay_state_clause, DerivationRefusal,
