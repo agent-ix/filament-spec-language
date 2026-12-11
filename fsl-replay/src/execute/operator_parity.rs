@@ -10,152 +10,19 @@
 //! and to be an application of the claim's operator. It never selects a function: no synthetic predicate or
 //! function obligation stands in for the operator.
 
-use filament_exact::NodeKey;
-use filament_exact::Origin;
-use filament_semantic_value::declaration::EqualityOperator;
-use fsl_semantics::library::LibraryName;
+use super::ScalarIdentityMismatch;
 use fsl_semantics::model::intake::ModelPackageInput;
 
 use super::parity_identity::{parity_obligation, Domain, ParityArgument, ParityPreimage};
 use super::scalar_site::{applies, check_node_operands, in_body};
 use super::{function_target, lookup, recompile, request_limits, ReplayRefusal};
 use crate::bounds::ReplayLimits;
-use crate::call_site::value_identity::IdentityEncodeError;
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::scalar::{
     compare, OperatorClaim, OperatorIdentity, OperatorParityReport, OperatorParityResult,
-    ScalarOperator,
 };
 use crate::target::ReplayEntry;
-use fsl_foundation::QualifiedName;
 use fsl_package_base::ObligationIdentity;
-
-/// FR-357's `stale_dependency`/`content-mismatch`: a claim identity that is
-/// not the recompiled package's.
-#[derive(Clone, Debug, thiserror::Error)]
-pub enum ScalarIdentityMismatch {
-    /// The claim's scalar node is no node of the recompiled package.
-    #[error("the claim names scalar node {node} but package {package} holds no such node")]
-    Node {
-        /// The claim's scalar node.
-        node: NodeKey,
-        /// The recompiled package.
-        package: LibraryName,
-    },
-    /// The claim's scalar node is no node of the body of the function the
-    /// request selects as the enclosing function.
-    #[error(
-        "scalar node {node} is not in the body of function {function} of package {package}",
-        function = .function.render_dotted()
-    )]
-    Function {
-        /// The claim's scalar node.
-        node: NodeKey,
-        /// The request's enclosing function.
-        function: QualifiedName,
-        /// The recompiled package.
-        package: LibraryName,
-    },
-    /// The request's obligation identity is not the one ADR-013 O-09's
-    /// operator-parity preimage gives for the claim.
-    #[error("the request's obligation identity {claimed} is not the {recomputed} the claim's preimage gives")]
-    Obligation {
-        /// The request's obligation identity.
-        claimed: ObligationIdentity,
-        /// The identity recomputed from the claim.
-        recomputed: ObligationIdentity,
-    },
-    /// The request's obligation identity cannot be recomputed: the claim's
-    /// preimage is beyond the encoder, so no identity exists to compare.
-    #[error("the claim's obligation preimage cannot be encoded: {0}")]
-    Encoding(IdentityEncodeError),
-    /// The claim's occurrence key is no occurrence of the scalar node.
-    #[error("scalar node {node} has no occurrence {occurrence:?}")]
-    Occurrence {
-        /// The claim's scalar node.
-        node: NodeKey,
-        /// The claimed occurrence key.
-        occurrence: Origin,
-    },
-    /// The claim names a different number of operands than the node applies
-    /// its operator to.
-    #[error("the claim names {claimed} operands but scalar node {node} has {found} arguments")]
-    OperandCount {
-        /// The claim's scalar node.
-        node: NodeKey,
-        /// The operands the claim names.
-        claimed: usize,
-        /// The arguments the node has.
-        found: usize,
-    },
-    /// A `GraphChild` operand is not the node's child at its position.
-    #[error("operand {position} of scalar node {node} is claimed to be {claimed} but is {}", found.as_ref().map_or_else(|| "no node reference".to_owned(), ToString::to_string))]
-    OperandChild {
-        /// The claim's scalar node.
-        node: NodeKey,
-        /// The operand's position.
-        position: usize,
-        /// The node the claim names.
-        claimed: Box<NodeKey>,
-        /// The node the argument references, or `None` for an inline term.
-        found: Option<Box<NodeKey>>,
-    },
-    /// An `InlineLiteral` operand is not an inline integer literal of the
-    /// node at its position.
-    #[error(
-        "operand {position} of scalar node {node} is claimed to be an inline literal but is not"
-    )]
-    NotInlineLiteral {
-        /// The claim's scalar node.
-        node: NodeKey,
-        /// The operand's position.
-        position: usize,
-    },
-    /// An `InlineLiteral` operand's value or singleton range is not the
-    /// literal's.
-    #[error("operand {position} of scalar node {node} is the inline literal {found}, not the claimed value and singleton range")]
-    LiteralValue {
-        /// The claim's scalar node.
-        node: NodeKey,
-        /// The operand's position.
-        position: usize,
-        /// The literal's value in the package.
-        found: String,
-    },
-    /// The claim's scalar node is not an application of the claim's
-    /// operator.
-    #[error("scalar node {node} of package {package} is no {operator:?} application")]
-    Operator {
-        /// The claim's scalar node.
-        node: NodeKey,
-        /// The claim's operator.
-        operator: ScalarOperator,
-        /// The recompiled package.
-        package: LibraryName,
-    },
-    /// FR-358: the claimed node is not an application of the claimed
-    /// equality operator.
-    #[error("scalar node {node} of package {package} is no {operator:?} equality application")]
-    Equality {
-        /// The claim's node.
-        node: NodeKey,
-        /// The claim's operator.
-        operator: EqualityOperator,
-        /// The recompiled package.
-        package: LibraryName,
-    },
-    /// FR-358: an operand of the claimed equality is neither a parameter
-    /// reference nor a literal.
-    #[error("operand {position} of scalar node {node} of package {package} is neither a parameter nor a literal")]
-    Operand {
-        /// The claim's node.
-        node: NodeKey,
-        /// The operand's position: 0 for the left, 1 for the right.
-        position: usize,
-        /// The recompiled package.
-        package: LibraryName,
-    },
-}
 
 /// FR-357: replay an operator-level claim.
 ///

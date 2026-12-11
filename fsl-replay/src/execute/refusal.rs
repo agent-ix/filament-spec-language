@@ -15,13 +15,9 @@ use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{AdmissionFailure, ObservationForm};
 use ix_trace_rs::implements;
 
-use super::{
-    ClauseIdentityMismatch, DependencySelectionsCause, FrameIdentityMismatch, LimitAboveReader,
-    MalformedOperationReason, ObjectEnvironmentFailure, PackageReadRefusal, ParityBoundRefusal,
-    ScalarIdentityMismatch,
-};
 use crate::hybrid_replay::TraceRefusal;
 use crate::identity::ProfileSelection;
+use crate::limits::spine_limits::LimitAboveReader;
 use crate::proof_result::{InconclusiveCause, TerminalValue};
 use crate::request::ReplayRequestRefusal;
 use crate::shared_wire::LocatedReason;
@@ -29,6 +25,14 @@ use crate::spine::{self, CompileRefusal, DependencyInputRefusal};
 use crate::target::{ReplayEntry, ReplayTarget, TargetMember};
 use crate::witness::{DecodeRefusal, FrameOperation};
 use fsl_foundation::QualifiedName;
+
+mod catalog;
+mod causes;
+pub use causes::{
+    ClauseIdentityMismatch, DependencySelectionsCause, FrameIdentityMismatch,
+    MalformedOperationReason, ObjectEnvironmentFailure, PackageReadRefusal, ParityBoundRefusal,
+    ScalarIdentityMismatch, Unresolved,
+};
 
 /// Why [`replay`](super::replay) settled no verdict. Each variant is one ADR-013 O-26
 /// refusal, with its typed cause; none carries a partial result.

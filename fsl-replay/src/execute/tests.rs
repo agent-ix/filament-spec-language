@@ -2537,11 +2537,9 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
         // Replay reports it as the typed object-environment refusal, not an
         // internal fault (FR-049-AC-2).
         let refusal = call_failure_to_replay_refusal(failure);
-        let ReplayRefusal::ObjectEnvironment(
-            super::object_environment::ObjectEnvironmentFailure::Admission(
-                fsl_semantics::model::observation::AdmissionFailure::Refused(record),
-            ),
-        ) = &refusal
+        let ReplayRefusal::ObjectEnvironment(super::ObjectEnvironmentFailure::Admission(
+            fsl_semantics::model::observation::AdmissionFailure::Refused(record),
+        )) = &refusal
         else {
             panic!("a typed object-environment refusal, not {refusal:?}");
         };

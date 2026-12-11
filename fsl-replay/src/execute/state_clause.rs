@@ -13,6 +13,7 @@
 //! evaluation `run_clause`'s `Clause` selection runs (FR-109) -- and
 //! settles an FR-072 result on the envelope's arm.
 
+use super::ClauseIdentityMismatch;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
@@ -51,32 +52,6 @@ use fsl_foundation::source::Source;
 use fsl_foundation::QualifiedName;
 use fsl_semantics::model::observation::AdmittedObservations;
 use fsl_semantics::CheckedGraph;
-
-/// FR-122's `stale_dependency`/`content-mismatch`: an envelope clause
-/// identity that is not the recompiled clause's, naming both.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum ClauseIdentityMismatch {
-    /// The clause's `state`/`state_clause` node.
-    #[error(
-        "the envelope names clause node {envelope} but the package recompiles it as {recompiled}"
-    )]
-    Node {
-        /// The envelope's clause node.
-        envelope: NodeKey,
-        /// The recompiled clause node.
-        recompiled: NodeKey,
-    },
-    /// The clause declaration's `claim` occurrence.
-    #[error(
-        "the envelope names occurrence {envelope:?} but the package recompiles it as {recompiled:?}"
-    )]
-    Occurrence {
-        /// The envelope's occurrence key.
-        envelope: OccurrenceKey,
-        /// The recompiled `claim` occurrence key.
-        recompiled: OccurrenceKey,
-    },
-}
 
 /// FR-122 Outputs: an FR-072 result on the envelope's arm, with the
 /// identities the replay kept: the source unit's reference, the

@@ -27,12 +27,12 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use super::argument::{self, Stopped};
 use super::composite_domain::derive;
 use super::composite_site::{locate, Operand, Site};
-use super::operator_parity::ScalarIdentityMismatch;
 use super::parity_identity::{
     parity_obligation, BoundEntries, Domain, ParityArgument, ParityPreimage,
 };
 use super::refusal::fault;
 use super::scalar_site::operand_identities;
+use super::ScalarIdentityMismatch;
 use super::{consumed, function_target, recompile, request_limits, Recompiled, ReplayRefusal};
 use crate::bounds::ReplayLimits;
 use crate::composite::{
