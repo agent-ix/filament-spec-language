@@ -26,6 +26,11 @@ num-traits = "0.2.19"
 serde_json = "1.0.151"
 thiserror = "2.0.20"
 
+# The scripted expansion seam, for the zone tests `fsl-analyze` compiles
+# against this crate (`cfg(test)` is off for a dependency).
+[features]
+test-support = ["fsl-engine-kernel/test-support"]
+
 [dev-dependencies]
 base64 = "0.22"
 filament-canonical = { workspace = true }
