@@ -127,6 +127,10 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
         fsl_replay::ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
+            package_provision: Some(crate::timed_world::package_provision(
+                &world.package,
+                world.request().emit,
+            )),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
@@ -321,6 +325,10 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
         fsl_replay::ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&(refused.request()), Vec::new())
                 .expect("the zone subject names its package"),
+            package_provision: Some(crate::timed_world::package_provision(
+                &refused.package,
+                refused.request().emit,
+            )),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::Clause {
@@ -463,6 +471,10 @@ fn identity_and_budgets_are_checked_first() {
         fsl_replay::ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
+            package_provision: Some(crate::timed_world::package_provision(
+                &world.package,
+                world.request().emit,
+            )),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
@@ -1165,6 +1177,10 @@ fn an_identity_mismatch_names_both_identities() {
         fsl_replay::ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
+            package_provision: Some(crate::timed_world::package_provision(
+                &world.package,
+                world.request().emit,
+            )),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::DeadlockFreedom,

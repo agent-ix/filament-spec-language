@@ -84,6 +84,10 @@ fn f2_obligation_named_for_another_clause_is_rejected() {
             ZoneCertificateRequest {
                 subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                     .expect("the zone subject names its package"),
+                package_provision: Some(crate::timed_world::package_provision(
+                    &world.package,
+                    world.request().emit,
+                )),
                 model: "M",
                 max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
                 item: fsl_replay::CertifiedItem::Clause {

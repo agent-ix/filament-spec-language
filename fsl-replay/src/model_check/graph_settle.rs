@@ -125,13 +125,7 @@ pub fn settle_state_graph(
                 ModelCheckSettlementError::RunEndAdmission { failure },
             )
         })?;
-    let result = settle_shared_state_graph(
-        &instance,
-        context,
-        output,
-        cancel,
-        replay,
-    );
+    let result = settle_shared_state_graph(&instance, context, output, cancel, replay);
     match result {
         Ok(record) => Ok((record, instance)),
         Err(error) => Err((instance, error)),
@@ -209,7 +203,9 @@ fn settle_shared_state_graph(
                     }
                     ClauseRootRefusal::Undeclared { .. }
                     | ClauseRootRefusal::Unresolved(_)
-                    | ClauseRootRefusal::Package(_) => Row::failed(),
+                    | ClauseRootRefusal::Package(_)
+                    | ClauseRootRefusal::Provision(_)
+                    | ClauseRootRefusal::MissingProvision => Row::failed(),
                 };
                 return Ok(record_of(row, walks_stopped, method, None, None));
             }

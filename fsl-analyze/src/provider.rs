@@ -2,7 +2,9 @@
 //! FR-280's in-process provider boundary over the same admitted analyze request.
 
 mod emission;
-pub(crate) use emission::{emit_selected, emit_selected_for_analysis};
+pub(crate) use emission::{
+    emit_selected, emit_selected_for_analysis, package_provision_for_analysis,
+};
 
 use crate::analyze::{
     analyze_bound, AnalyzeLimits, AnalyzeRefusal, Engines, ItemCounterexample, NegotiatedItem,

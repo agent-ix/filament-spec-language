@@ -119,8 +119,15 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
-use fsl_package::{CheckedPackage, EmitRefusal, EmittedPackage};
+use fsl_foundation::source::provenance::RawSourceRef;
+use fsl_package_base::{
+    AnalysisEmission, CheckedPackage, EmitRefusal, EmittedPackage, PackageProvision,
+};
+use fsl_package_read::{
+    read_import_view, resolve_state_graph_root, AdmittedPackages, BarePackage, CheckedPackageV2,
+};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
+use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
@@ -142,6 +149,8 @@ use crate::timed::{clock_constraints, follow_carries};
 mod obligation_tests;
 #[cfg(test)]
 mod owned_operation_tests;
+#[cfg(test)]
+mod provision_identity_tests;
 
 type CandidateRow = (
     usize,
@@ -281,6 +290,18 @@ pub struct RefinementIdentity {
     /// structurally: the certified refinement's own package on the listed
     /// side, the request's `abstract_package` on the recompiled side.
     pub abstract_package: EmittedPackage,
+}
+
+/// The abstract side's byte evidence and source identity for a zone
+/// refinement. The reader checks the source identity against admitted bytes
+/// before the checker opens the package.
+#[derive(Clone)]
+pub struct AbstractPackageProvision {
+    /// The canonical package bytes supplied by the producer.
+    pub package: EmittedPackage,
+    /// The source identity used for reader diagnostics, checked against the
+    /// admitted package's source map.
+    pub artifact_identity: RawSourceRef,
 }
 
 /// The `automaton_state` of a liveness-product node past an undefined
@@ -568,6 +589,9 @@ pub enum DivergentTarget {
 pub struct ZoneCertificateRequest<'a> {
     /// The package, binding and limits from which the checker reads its subject.
     pub subject: CheckedSubject<'a>,
+    /// Producer-supplied bytes and dependency closure for the source route.
+    /// Package-route subjects already carry admitted package bytes.
+    pub package_provision: Option<PackageProvision>,
     /// The alias of the model whose time source and timed model the
     /// subject is read under (FR-230).
     pub model: &'a str,
@@ -595,8 +619,9 @@ pub enum CertifiedItem<'a> {
     Refinement {
         /// The checked refinement.
         refinement: fsl_semantics::source::SourceRefinement<'a>,
-        /// The package holding the abstract model.
-        abstract_package: &'a CheckedPackage,
+        /// The emitted abstract package and its source identity, or the
+        /// producer's typed emission refusal.
+        abstract_package: Result<AbstractPackageProvision, EmitRefusal>,
         /// The abstract model's initial states.
         abstract_initial: &'a [DocumentRef],
     },
@@ -761,6 +786,11 @@ pub enum ZoneCertificateRefusal<O> {
     },
     /// A package of the refinement form does not emit.
     Package(Box<EmitRefusal>),
+    /// The source package provision could not be built or admitted for this
+    /// certificate check.
+    Provision(Box<fsl_package_read::ImportViewRefusal>),
+    /// The producer's source bytes did not identify the checker's package.
+    ProvisionBinding(crate::model_check::identity::PackageProvisionBindingRefusal),
     /// FR-106's admission of the subject failed.
     Admission(Box<AdmissionFailure>),
     /// The model's timed reading does not build (FR-231).
@@ -781,6 +811,49 @@ pub enum ZoneCertificateRefusal<O> {
     Undecided,
     /// The checker broke an invariant of its own.
     Fault(CheckerFault),
+}
+
+#[implements("FR-1051-AC-4")]
+fn bind_refinement_artifact_identity(
+    package: &CheckedPackageV2,
+    offered: &RawSourceRef,
+) -> Result<(), crate::model_check::identity::PackageProvisionBindingRefusal> {
+    bind_source_identities(
+        offered,
+        package.source_map().iter().flat_map(|entry| {
+            entry.regions.iter().map(|region| {
+                RawSourceRef::new(&*region.source.authority, &*region.source.identity)
+                    .map_err(|_| ())
+            })
+        }),
+    )
+}
+
+#[implements("FR-1051-AC-4")]
+fn bind_source_identities(
+    offered: &RawSourceRef,
+    identities: impl IntoIterator<Item = Result<RawSourceRef, ()>>,
+) -> Result<(), crate::model_check::identity::PackageProvisionBindingRefusal> {
+    let mut admitted_identity: Option<RawSourceRef> = None;
+    for identity in identities {
+        let identity = identity.map_err(|_| {
+            crate::model_check::identity::PackageProvisionBindingRefusal::ArtifactIdentity
+        })?;
+        if admitted_identity
+            .as_ref()
+            .is_some_and(|admitted| admitted != &identity)
+        {
+            return Err(
+                crate::model_check::identity::PackageProvisionBindingRefusal::ArtifactIdentity,
+            );
+        }
+        admitted_identity = Some(identity);
+    }
+    if admitted_identity.as_ref() == Some(offered) {
+        Ok(())
+    } else {
+        Err(crate::model_check::identity::PackageProvisionBindingRefusal::ArtifactIdentity)
+    }
 }
 
 fn source_key_code(error: &fsl_eval::simulation::model::ModelKeyError) -> Code {
@@ -834,8 +907,10 @@ impl<O> ZoneCertificateRefusal<O> {
             }
             Self::ObligationMismatch { .. }
             | Self::IdentityMismatch { .. }
-            | Self::RefinementMismatch { .. } => Code::StaleDependency,
+            | Self::RefinementMismatch { .. }
+            | Self::ProvisionBinding(_) => Code::StaleDependency,
             Self::Package(refusal) => refusal.code(),
+            Self::Provision(refusal) => refusal.code(),
             Self::SourceKey(error) => source_key_code(error),
             Self::UnsupportedItem => Code::UnsupportedConstruct,
             Self::Fault(_) => Code::RuntimeInvariant,
@@ -1016,7 +1091,7 @@ fn package_state_graph_identity(
     let Some(admitted) = input.admitted_package() else {
         return ItemIdentity::Other;
     };
-    let Ok(Ok(root)) = fsl_package::resolve_state_graph_root(admitted, occurrence) else {
+    let Ok(Ok(root)) = resolve_state_graph_root(admitted, occurrence) else {
         return ItemIdentity::Other;
     };
     let Some(form) = input.evaluator.package_state_graph_form(root.occurrence()) else {
@@ -1233,6 +1308,9 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     // FR-245 "Refinement form": both packages recompiled, the part's
     // identity compared before any system is opened.
     let opened;
+    let mut abstract_admitted;
+    let abstract_bare;
+    let abstract_model;
     let system;
     let (concrete, refined) = match request.item.clone() {
         CertifiedItem::Refinement {
@@ -1252,42 +1330,84 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                     recompiled: Box::new(recompiled),
                 });
             };
-            let emitted = |package: &CheckedPackage| {
-                fsl_package::emit(package, &fsl_package::EmitRequest::new(simulation.emit))
-                    .map(|emission| emission.package().clone())
-                    .map_err(|refusal| ZoneCertificateRefusal::Package(Box::new(refusal)))
+            let source_provision = request
+                .package_provision
+                .as_ref()
+                .ok_or(ZoneCertificateRefusal::UnsupportedItem)?;
+            let source_emission = match &source_provision.emission {
+                AnalysisEmission::Complete(emission) => emission,
+                AnalysisEmission::GraphOnly { refusal, .. }
+                | AnalysisEmission::Refused(refusal) => {
+                    return Err(ZoneCertificateRefusal::Package(Box::new(refusal.clone())))
+                }
             };
-            // When both roles name the exact same checked package object,
-            // its abstract-package identity is identical by construction.
-            // Avoid emitting it twice: multi-model timed packages can have
-            // a source map that the emitter cannot re-key independently.
-            if std::ptr::eq(abstract_package, source) {
-                if part.refinement_node != *occurrence.node() {
-                    return Ok(ZoneCertificateVerdict::Rejected(CertificateRejection {
-                        rule: CertificateRule::ShapeMismatch,
-                        at: CertificateLocus::CertificateMember(CertificateMember::Refinement),
-                    }));
-                }
-            } else {
-                let recompiled = RefinementIdentity {
-                    refinement_node: occurrence.node().clone(),
-                    abstract_package: emitted(abstract_package)?,
-                };
-                let listed = RefinementIdentity {
-                    refinement_node: part.refinement_node.clone(),
-                    abstract_package: emitted(source)?,
-                };
-                if listed != recompiled {
-                    return Err(ZoneCertificateRefusal::RefinementMismatch {
-                        certificate: Box::new(listed),
-                        recompiled: Box::new(recompiled),
-                    });
-                }
+            let source_bytes = source_emission.package();
+            let source_artifact =
+                crate::model_check::replay::identity::bind_package_provision(source, source_bytes)
+                    .map_err(ZoneCertificateRefusal::ProvisionBinding)?;
+            let source_name = LibraryName::new(source_bytes.name())
+                .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+            let mut source_admitted = AdmittedPackages::default();
+            read_import_view(
+                source_bytes,
+                source_artifact,
+                source_name,
+                simulation.packages,
+                &mut source_admitted,
+                simulation.emit.read_limits(),
+                &source_provision.closure,
+            )
+            .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))?;
+            let abstract_provision = match abstract_package {
+                Ok(provision) => provision,
+                Err(refusal) => return Err(ZoneCertificateRefusal::Package(Box::new(refusal))),
+            };
+            let listed = RefinementIdentity {
+                refinement_node: part.refinement_node.clone(),
+                abstract_package: source_bytes.clone(),
+            };
+            let recompiled = RefinementIdentity {
+                refinement_node: occurrence.node().clone(),
+                abstract_package: abstract_provision.package.clone(),
+            };
+            if listed != recompiled {
+                return Err(ZoneCertificateRefusal::RefinementMismatch {
+                    certificate: Box::new(listed),
+                    recompiled: Box::new(recompiled),
+                });
             }
+            let abstract_name = LibraryName::new(abstract_provision.package.name())
+                .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+            abstract_admitted = AdmittedPackages::default();
+            read_import_view(
+                &abstract_provision.package,
+                abstract_provision.artifact_identity.clone(),
+                abstract_name.clone(),
+                simulation.packages,
+                &mut abstract_admitted,
+                simulation.emit.read_limits(),
+                &source_provision.closure,
+            )
+            .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))?;
+            let abstract_checked = abstract_admitted
+                .package(&abstract_name)
+                .ok_or(ZoneCertificateRefusal::UnsupportedItem)?;
+            bind_refinement_artifact_identity(
+                abstract_checked,
+                &abstract_provision.artifact_identity,
+            )
+            .map_err(ZoneCertificateRefusal::ProvisionBinding)?;
+            abstract_bare = BarePackage::new(abstract_checked);
+            abstract_model = fsl_eval::simulation::model::PackageModelInput::of(
+                &abstract_bare,
+                simulation.packages,
+                simulation.normalization,
+            )
+            .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
             opened = open_systems(
                 &refinement,
                 &simulation,
-                abstract_package,
+                &abstract_model,
                 abstract_initial.to_vec(),
             )
             .map_err(subject_refusal)?;

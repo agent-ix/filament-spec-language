@@ -3,6 +3,8 @@
 
 use filament_exact::Cancel;
 use fsl_package::{CheckedPackage, EmitLimits, EmitRequest};
+use fsl_package_base::{AnalysisEmission, ClosureProvision, PackageProvision};
+use ix_trace_rs::implements;
 
 /// Emit `package`'s source with its clock selections. A package linked from a
 /// prepared source owner is an explicit independent operation: it supplies a
@@ -44,4 +46,34 @@ pub(crate) fn emit_selected_for_analysis(
         Err(refusal) => fsl_package_base::AnalysisEmission::Refused(refusal),
     };
     emission
+}
+
+/// Build the analysis bytes and dependency closure that a source-route replay
+/// checker reads independently. Emission remains on the producer side; the
+/// checker receives only this plain-data record.
+#[implements("FR-1051-AC-4")]
+pub(crate) fn package_provision_for_analysis(
+    package: &CheckedPackage,
+    selections: &[fsl_package_base::TemporalClockSelection],
+    cancel: &Cancel,
+    limits: EmitLimits,
+) -> Result<PackageProvision, fsl_package::ImportViewRefusal> {
+    let request = EmitRequest::new(limits)
+        .selections(selections)
+        .cancel(cancel);
+    let emission = if !package.has_original_source_operation() {
+        fsl_package::emit(package, &request.analysis())
+    } else {
+        let mut owner = fsl_package::UseEmissionBudget::new(limits, cancel);
+        match package.source_emission_operation(&mut owner) {
+            Ok(mut operation) => operation.emit(&request.analysis()),
+            Err(refusal) => AnalysisEmission::Refused(refusal),
+        }
+    };
+    let closure = if matches!(&emission, AnalysisEmission::Complete(_)) {
+        fsl_package::provide_closure(package, limits)?
+    } else {
+        ClosureProvision::default()
+    };
+    Ok(PackageProvision::new(emission, closure))
 }

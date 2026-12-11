@@ -48,6 +48,7 @@ use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::witness::ReplaySource;
 use crate::written_operation::OperationIdentities;
 use filament_exact::Cancel;
+use fsl_package_base::PackageProvision;
 use fsl_semantics::model::intake::ModelPackageInput;
 
 /// Replay a model-graph evidence request through FR-120's `ModelSystem`.
@@ -57,9 +58,17 @@ pub fn replay_model_graph(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
+    provision: &PackageProvision,
     replay_limits: ReplayLimits,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
-    replay_model_graph_with_temporal_selections(wire, packages, subject, &[], replay_limits)
+    replay_model_graph_with_temporal_selections(
+        wire,
+        packages,
+        subject,
+        &[],
+        provision,
+        replay_limits,
+    )
 }
 
 /// Replay a model-graph witness while recompiling with explicit temporal clock
@@ -69,6 +78,7 @@ pub fn replay_model_graph_with_temporal_selections(
     packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
     temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
+    provision: &PackageProvision,
     replay_limits: ReplayLimits,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
     replay_model_graph_with_cancel_and_temporal_selections(
@@ -76,6 +86,7 @@ pub fn replay_model_graph_with_temporal_selections(
         packages,
         subject,
         temporal_clock_selections,
+        provision,
         replay_limits,
         &Cancel::new(),
     )
@@ -91,6 +102,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
     temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
+    provision: &PackageProvision,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
@@ -146,12 +158,12 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     if let Some(claim) = claim {
         let confirmed = confirms_state_graph(
             package,
+            provision,
             &compiled.packages,
             claim,
             envelope.occurrence_key(),
-            temporal_clock_selections,
             cancel,
-            caller.spine.package.emit().with_read(caller.spine.imports),
+            caller.spine.imports,
         )
         .map_err(claim_root_refusal)?;
         if !confirmed {
@@ -162,12 +174,12 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     } else if let Some(clause) = hyper_clause {
         let confirmed = confirms_hyper(
             package,
+            provision,
             &compiled.packages,
             clause,
             envelope.occurrence_key(),
-            temporal_clock_selections,
             cancel,
-            caller.spine.package.emit().with_read(caller.spine.imports),
+            caller.spine.imports,
         )
         .map_err(claim_root_refusal)?;
         if !confirmed {
@@ -522,6 +534,7 @@ fn state_graph_truth<S>(
                     .ok_or(ReplayRefusal::ModelGraphMismatch {
                         member: "zone_subject",
                     })?,
+                package_provision: Some(provision.clone()),
                 model: &reading.model,
                 max_clocks: reading.max_clocks,
                 item: CertifiedItem::StateGraph {

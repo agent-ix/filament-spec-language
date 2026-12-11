@@ -285,7 +285,8 @@ fn run_with_accounting(
         if let Some(alter) = read.alter {
             alter(&mut evidence);
         }
-        replay_instance(read, evidence, None, false, output_owner).map_err(|refusal| *refusal)
+        replay_instance(read, evidence, None, false, cancel, output_owner)
+            .map_err(|refusal| *refusal)
     };
     let settled = match check_and_settle_state_graph_with_accounting(
         request, owner, cancel, replay, accounting,
@@ -679,7 +680,7 @@ fn run_digital(
             }
         };
         if let Some(evidence) = evidence.as_ref() {
-            match replay_instance(read, evidence.clone(), None, true, output_owner) {
+            match replay_instance(read, evidence.clone(), None, true, cancel, output_owner) {
                 Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
                 Err(refusal) => {
                     if super::is_replay_materialization_failure(refusal.as_ref()) {
@@ -1527,9 +1528,10 @@ fn run_timed(
         accounting::update(accounting, |record| {
             accounting::zone_checker(record, checker_limits)
         });
-        let check = fsl_replay::check_state_graph_certificate(
+        let certificate_request = match super::items::zone_certificate_with_provision(
             ZoneCertificateRequest {
                 subject,
+                package_provision: None,
                 model: &model,
                 max_clocks,
                 item: CertifiedItem::StateGraph {
@@ -1537,6 +1539,13 @@ fn run_timed(
                     over: over.as_ref(),
                 },
             },
+            cancel,
+        ) {
+            Ok(request) => request,
+            Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+        };
+        let check = fsl_replay::check_state_graph_certificate(
+            certificate_request,
             &obligation,
             &certificate,
             checker_limits,
@@ -1572,6 +1581,7 @@ fn run_timed(
                 evidence.clone(),
                 Some(&certificate),
                 false,
+                cancel,
                 output_owner,
             ) {
                 Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
@@ -2010,6 +2020,7 @@ fn replay_instance(
     evidence: GraphEvidence,
     certificate: Option<&fsl_replay::ZoneCertificate<ItemObligation<()>>>,
     digital: bool,
+    cancel: &Cancel,
     output_owner: &mut OutputAdmission,
 ) -> Result<GraphReplayResult, Box<ReplayRefusal>> {
     let fault =
@@ -2020,17 +2031,30 @@ fn replay_instance(
         .cloned()
         .ok_or_else(|| fault("graph-claim-occurrence"))?;
     let node = occurrence.node().clone();
-    let (bytes, dependencies, byte_provision) = match read.source {
+    let (bytes, dependencies, byte_provision, package_provision) = match read.source {
         Source::Checked { package, provision } => {
-            let emission = crate::provider::emit_selected(package, &[], read.limits.emit)
-                .map_err(|_| fault("package-emission"))?;
+            let package_provision = crate::provider::package_provision_for_analysis(
+                package,
+                &[],
+                cancel,
+                read.limits.emit,
+            )
+            .map_err(|_| fault("package-emission"))?;
+            let fsl_package_base::AnalysisEmission::Complete(emission) =
+                &package_provision.emission
+            else {
+                return Err(fault("package-emission"));
+            };
             (
                 emission.package().bytes().to_vec(),
                 super::request::dependency_wires(package),
                 provision.wire_entries(),
+                Some(package_provision),
             )
         }
-        Source::Bytes { package_bytes, .. } => (package_bytes.to_vec(), Vec::new(), Vec::new()),
+        Source::Bytes { package_bytes, .. } => {
+            (package_bytes.to_vec(), Vec::new(), Vec::new(), None)
+        }
     };
     let package = super::clause_item::read_package(&bytes, &read.limits).map_err(Box::new)?;
     let obligation = ObligationIdentity::new(node.clone(), None, 0);
@@ -2120,9 +2144,15 @@ fn replay_instance(
     };
     let packages = read.binding.packages;
     let replayed = match read.source {
-        Source::Checked { .. } => {
-            fsl_replay::replay_model_graph(wire, packages, &subject, read.limits.replay)
-        }
+        Source::Checked { .. } => fsl_replay::replay_model_graph(
+            wire,
+            packages,
+            &subject,
+            package_provision
+                .as_ref()
+                .expect("checked source builds a package provision"),
+            read.limits.replay,
+        ),
         Source::Bytes { supply, .. } => fsl_replay::replay_model_graph_from_package(
             wire,
             packages,

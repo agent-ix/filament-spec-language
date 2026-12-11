@@ -356,6 +356,10 @@ pub(crate) fn check_over(
         ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&simulation, Vec::new())
                 .expect("the zone subject names its package"),
+            package_provision: Some(crate::timed_world::package_provision(
+                &world.package,
+                simulation.emit,
+            )),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item,

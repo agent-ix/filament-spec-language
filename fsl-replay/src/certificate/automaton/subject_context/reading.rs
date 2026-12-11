@@ -5,17 +5,17 @@ use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_package::{
-    read_import_view, resolve_clause_root, AdmittedPackages, AnalysisEmission,
-    EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
+use fsl_package_base::{
+    AnalysisEmission, EmissionGraph, EmissionIdentityKind, EmitRefusal, PackageProvision,
+    TemporalClockSelection,
 };
-use fsl_package_base::EmissionGraph;
+use fsl_package_read::{resolve_clause_root, AdmittedPackages, ClauseRootUnresolved};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
 use crate::certificate::subject::{OwnClause, SubjectPackage};
 use crate::model_check::identity::ClauseRootRefusal;
-use crate::model_check::replay::identity::emit_owned_for_analysis;
+use crate::model_check::replay::identity::bind_package_provision;
 
 /// Resolve the original checked occurrence's raw `over` member, preserving
 /// the held-read, pending-reference and emission/read admission paths.
@@ -28,6 +28,7 @@ pub(crate) fn over_for_run(
     claim: &OccurrenceKey,
     selections: &[TemporalClockSelection],
     cancel: &Cancel,
+    provision: Option<&PackageProvision>,
 ) -> Result<(Option<NodeKey>, Vec<Option<NodeKey>>), ClauseRootRefusal> {
     let package = match package {
         SubjectPackage::Source { package, .. } => package,
@@ -69,12 +70,16 @@ pub(crate) fn over_for_run(
             .map(|root| (root.over().cloned(), root.captures().to_vec()))
             .map_err(Into::into);
     }
-    let emission = match emit_owned_for_analysis(package, selections, cancel, simulation.emit) {
+    let provision = provision.ok_or(ClauseRootRefusal::MissingProvision)?;
+    if let Some(cause) = cancel.poll().then(|| cancel.cause()).flatten() {
+        return Err(ClauseRootRefusal::Cancelled(cause));
+    }
+    let emission = match &provision.emission {
         AnalysisEmission::Complete(emission) => emission,
         AnalysisEmission::GraphOnly { graph, .. } => {
-            let identity = EmissionGraph::identity(&graph, EmissionIdentityKind::Temporal, claim)
+            let identity = EmissionGraph::identity(graph, EmissionIdentityKind::Temporal, claim)
                 .map_err(|error| ClauseRootRefusal::Package(error.to_string()))?
-                .ok_or_else(|| fsl_package::ClauseRootUnresolved {
+                .ok_or_else(|| ClauseRootUnresolved {
                     root: claim.clone(),
                 })?;
             return Ok((
@@ -88,26 +93,29 @@ pub(crate) fn over_for_run(
             ));
         }
         AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
-            return Err(ClauseRootRefusal::Cancelled(cause));
+            return Err(ClauseRootRefusal::Cancelled(cause.clone()));
         }
         AnalysisEmission::Refused(other) => {
             return Err(ClauseRootRefusal::Package(other.to_string()));
         }
     };
-    let library = LibraryName::new(emission.package().name())
+    let emitted = emission.package();
+    let artifact_identity =
+        bind_package_provision(package, emitted).map_err(ClauseRootRefusal::Provision)?;
+    let library = LibraryName::new(emitted.name())
         .map_err(|error| ClauseRootRefusal::Package(format!("{error:?}")))?;
     let mut admitted = AdmittedPackages::default();
-    read_import_view(
-        package,
-        &emission,
+    fsl_package_read::read_import_view(
+        emitted,
+        artifact_identity,
         library.clone(),
         simulation.packages,
         &mut admitted,
         simulation.emit.read_limits().with_storage(0),
-        simulation.emit,
+        &provision.closure,
     )
     .map_err(|error| match error {
-        ImportViewRefusal::Read { refusal, .. } => match *refusal {
+        fsl_package_read::ImportViewRefusal::Read { refusal, .. } => match *refusal {
             StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
                 ClauseRootRefusal::Limit(limit)
             }

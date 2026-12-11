@@ -147,10 +147,20 @@ pub(super) fn digital_clause_item<'a>(
                 else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
+                let package_provision = match crate::provider::package_provision_for_analysis(
+                    package,
+                    &[],
+                    cancel,
+                    limits.emit,
+                ) {
+                    Ok(provision) => provision,
+                    Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                };
                 let claim = fsl_replay::node_occurrence(node);
                 let certificate = CertificateRequest {
                     temporal_clock_selections: &[],
                     subject,
+                    package_provision: Some(package_provision),
                     item: fsl_replay::CheckItem::Clause { claim: &claim },
                     smt_encoding: form.smt_encoding.unwrap_or_default(),
                 };

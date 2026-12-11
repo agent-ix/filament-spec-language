@@ -222,9 +222,15 @@ facade. Every site in the Context table is cut before the writer is extracted:
      record) and the `ClosureProvision` of its dependencies.
      `SubjectPackage::Source` and the `read_back` inputs carry it in place of
      `EmitLimits`;
-   - for a zone refinement, the abstract package's `EmittedPackage`, or the
-     `EmitRefusal` the emitter gave, in the certified item in place of
-     `abstract_package: &CheckedPackage` (`zone_certificate.rs:622`).
+   - for a zone refinement, the abstract package's `EmittedPackage` and its
+     `RawSourceRef`, or the `EmitRefusal` the emitter gave, in the certified
+     item in place of `abstract_package: &CheckedPackage`
+     (`zone_certificate.rs:622`). The `RawSourceRef` is the sole extra field:
+     it is needed because canonical package bytes and `EmittedPackage`'s
+     `{name, lock}` identity omit source provenance, which the strict reader
+     needs for diagnostic loci. The producer supplies that source reference
+     as plain data; the checker binds it to the package's source-map identity
+     and refuses a mismatch before reading.
 
    `emit_owned_for_analysis` leaves checker code.
 2. **The checker reads with base and read only.** It calls the reader's
@@ -240,11 +246,16 @@ facade. Every site in the Context table is cut before the writer is extracted:
    emission's rows and the emitter's refusal record. They are plain data with
    no behaviour, and the checker admits the bytes through Contract IR's strict
    reader before it uses them, as it does today.
-4. **The provision is bound to the package judged.** Today the checker emits
-   its own package, so the binding holds by construction. After the cut the
-   checker compares the provision's package name and artifact identity
-   (`Emission::artifact_identity`) with its own checked package and source,
-   and refuses a mismatch. No current path reaches that refusal.
+4. **The provision is bound to the package judged.** The checker compares
+   the emitted package name with its checked package, derives the root
+   `RawSourceRef` from its own checked package, and gives both to the strict
+   reader. The reader binds that source identity against the admitted source
+   map before returning a view; mismatch is a typed refusal. Checker code
+   does not consume the producer's `Emission` or trust its artifact identity.
+   The zone refinement's abstract package has no checker-owned checked
+   package to derive its provenance from, so its provision carries one
+   `RawSourceRef` beside `EmittedPackage`; the reader must bind it against
+   that package's admitted source map before the checker uses the view.
 
 To agree on QSL-4425 before the rank-2 extraction:
 

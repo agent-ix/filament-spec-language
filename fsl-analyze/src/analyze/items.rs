@@ -27,7 +27,7 @@ use fsl_replay::{
 };
 use fsl_replay::{
     ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest,
-    SubjectIdentity,
+    SubjectIdentity, SubjectPackage, ZoneCertificateRefusal,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::request::{DerivedLimit, DerivedLimits, ItemKind, RequestItem, RequirementItem};
@@ -1025,6 +1025,26 @@ fn run_zone_item<'a, S: Clone + Eq + 'a>(
     )
 }
 
+/// Attach the producer's byte provision before the independent zone
+/// certificate checker runs. Package-route subjects already own admitted
+/// bytes and need no source emission.
+#[implements("FR-1051-AC-4")]
+pub(super) fn zone_certificate_with_provision<'a>(
+    mut request: ZoneCertificateRequest<'a>,
+    cancel: &Cancel,
+) -> Result<ZoneCertificateRequest<'a>, fsl_package::ImportViewRefusal> {
+    if let SubjectPackage::Source { package, .. } = request.subject.package {
+        let provision = crate::provider::package_provision_for_analysis(
+            package,
+            &[],
+            cancel,
+            request.subject.limits.emit,
+        )?;
+        request.package_provision = Some(provision);
+    }
+    Ok(request)
+}
+
 /// The EN-6 run of `item` and its settlement (FR-235): the zone search,
 /// FR-245's certificate check and the replay of a counterexample.
 #[implements("FR-940-AC-61")]
@@ -1069,6 +1089,13 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                     cancel,
                     |proof| {
                         checked.set(true);
+                        let certificate = match zone_certificate_with_provision(certificate, cancel)
+                        {
+                            Ok(certificate) => certificate,
+                            Err(refusal) => {
+                                return Err(ZoneCertificateRefusal::Provision(Box::new(refusal)))
+                            }
+                        };
                         check_zone_certificate(
                             certificate,
                             &obligation,
@@ -1757,6 +1784,13 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                     cancel,
                     |proof| {
                         checked.set(true);
+                        let certificate = match zone_certificate_with_provision(certificate, cancel)
+                        {
+                            Ok(certificate) => certificate,
+                            Err(refusal) => {
+                                return Err(ZoneCertificateRefusal::Provision(Box::new(refusal)))
+                            }
+                        };
                         check_zone_certificate(
                             certificate,
                             &obligation,

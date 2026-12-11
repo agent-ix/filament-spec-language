@@ -89,6 +89,7 @@ pub(super) fn invariant_item<'a>(
     let certificate = CertificateRequest {
         temporal_clock_selections: &[],
         subject: super::checked_model_subject(&subject(binding))?,
+        package_provision: None,
         item: fsl_replay::CheckItem::Invariant {
             node: clause.identity(),
             claim: clause.claim(),
@@ -263,6 +264,7 @@ impl<'a> PackageInvariantSubject<'a> {
                 proof_bounds: self.form.proof_bounds.clone(),
                 reference_budget: None,
             },
+            package_provision: None,
             item: fsl_replay::CheckItem::Invariant {
                 node: &self.clause.identity,
                 claim: &self.clause.claim,

@@ -23,8 +23,9 @@ use ix_trace_rs::trace;
 use crate::certificate_rejection_support::written_cause;
 use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::timed_refinement::{
-    certificate_request, dead_undo, dead_undo_with_idle, free_delay_world, obligation, refinement,
-    req, safety, safety_request, treq, undo_world, unit, CONTRACTS,
+    abstract_package_provision, certificate_request, dead_undo, dead_undo_with_idle,
+    free_delay_world, obligation, refinement, req, safety, safety_request, treq, undo_world, unit,
+    CONTRACTS,
 };
 use crate::timed_world::{document, refining, refining_from, renamed_package, Refining, DENSE};
 
@@ -582,7 +583,7 @@ fn a_meter_stop_is_no_rejection_and_another_package_is_stale() {
     };
     request.item = fsl_replay::CertifiedItem::Refinement {
         refinement,
-        abstract_package: &other.package,
+        abstract_package: Ok(abstract_package_provision(&other.package)),
         abstract_initial,
     };
     let refusal = check_with(&world, request, &certificate).expect_err("a stale certificate");

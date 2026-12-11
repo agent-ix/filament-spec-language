@@ -219,6 +219,7 @@ fn run(
         },
         certificate: ZoneCertificateRequest {
             subject: certificate_subject,
+            package_provision: None,
             model,
             max_clocks,
             item: CertifiedItem::Clause {
@@ -501,6 +502,7 @@ pub(super) fn zone_derived_item<'a>(
                     },
                     certificate: ZoneCertificateRequest {
                         subject: certificate_subject,
+                        package_provision: None,
                         model: &model,
                         max_clocks,
                         item: certified,

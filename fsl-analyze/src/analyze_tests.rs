@@ -2457,6 +2457,7 @@ mod tests {
                 capacities: Vec::new(),
                 memory: Default::default(),
             },
+            package_provision: None,
             temporal_clock_selections: &[],
             item: OwnedCheckItem::DeadlockFreedom,
             max_store_buffer: None,
