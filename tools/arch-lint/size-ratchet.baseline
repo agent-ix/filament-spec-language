@@ -403,7 +403,6 @@ baseline	file	fsl-replay/src/probability_certificate/document/timed/elapsed/elap
 baseline	file	fsl-replay/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/law_cell.rs	-	3632
 baseline	file	fsl-replay/src/probability_certificate/document/timed/window.rs	-	3603
 baseline	file	fsl-replay/src/proof_result.rs	-	7593
-baseline	file	fsl-replay/src/reference_codec.rs	-	4692
 baseline	file	fsl-replay/src/refinement/step.rs	-	3161
 baseline	file	fsl-replay/src/spine.rs	-	4981
 baseline	file	fsl-replay/src/spine/call/tests.rs	-	3738

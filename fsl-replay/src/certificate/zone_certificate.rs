@@ -150,8 +150,6 @@ mod obligation_tests;
 mod owned_operation_tests;
 #[cfg(test)]
 mod provision_identity_tests;
-#[cfg(test)]
-mod reference_resource_tests;
 
 type CandidateRow = (
     usize,

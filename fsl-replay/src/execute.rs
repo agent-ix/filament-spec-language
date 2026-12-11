@@ -2507,8 +2507,6 @@ pub(crate) fn charges(consumed: impl IntoIterator<Item = (LimitKind, u64)>) -> S
 
 #[cfg(test)]
 pub(crate) mod tests;
-#[cfg(test)]
-mod witness_funding_tests;
 
 #[cfg(test)]
 mod carried_quantity_tests {
