@@ -279,7 +279,11 @@ pub mod internal {
     pub mod test_support {
         #[cfg(feature = "test-support")]
         pub mod package_admission {
-            pub use crate::package_admission::{cause_spelling, CauseSpellingSerializer};
+            pub use crate::package_admission::{
+                admit_checked_package, admit_checked_package_with_budget,
+                admit_checked_package_with_dependencies, cause_spelling, CauseSpellingSerializer,
+                PackageDocumentSource,
+            };
         }
         #[cfg(feature = "test-support")]
         pub mod reader_fixtures {

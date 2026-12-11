@@ -47,6 +47,7 @@ it::no_binary	dev-cycle: needs xtask, which depends on the owning crate
 it::observation_model_header	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
 it::one_world_guard	repo-wide: scans repository sources, manifests or docs, not one crate
 it::package_model_native	cross-crate: drives fsl-command, fsl-package, fsl-replay, fsl-eval, fsl-semantics, fsl-foundation; no single owning crate
+it::package_facade	root-surface: pins the fsl-package facade's stable re-exports and cross-owner behavior
 it::package_run_route	cross-crate: drives fsl-command; no single owning crate
 it::parse_operation	cross-crate: drives fsl-cst, fsl-replay, fsl-foundation; no single owning crate
 it::port_role_identity	cross-crate: drives fsl-package, fsl-replay, fsl-foundation, fsl-model_intake; no single owning crate

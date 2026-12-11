@@ -5,7 +5,7 @@
 //! map ends or for a window binding.
 //!
 //! The export proof is the `compile_fail` doctests in the module
-//! documentation of `src/protocol_view.rs`, which `cargo test --doc` runs.
+//! documentation of `fsl-package-read/src/protocol_view.rs`, which `cargo test --doc` runs.
 //! These tests bind them: each fails when a doctest loses its pinned error
 //! code or its subject, so a doctest cannot be dropped or weakened without a
 //! failing test here.
@@ -43,7 +43,7 @@ fn module_doc_blocks(text: &str) -> Vec<(String, String)> {
 
 fn protocol_view_blocks() -> Vec<(String, String)> {
     module_doc_blocks(&read(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src/protocol_view.rs"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("fsl-package-read/src/protocol_view.rs"),
     ))
 }
 
@@ -88,7 +88,8 @@ fn the_ended_records_are_pinned_as_unresolved_imports() {
 #[test]
 fn a_window_binding_is_pinned_as_an_unresolved_import() {
     assert_eq!(unresolved_uses(&protocol_view_blocks(), "Window"), 1);
-    let source = read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/protocol_view.rs"));
+    let source =
+        read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("fsl-package-read/src/protocol_view.rs"));
     for declared in ["struct Window", "enum Window", "type Window"] {
         assert!(!source.contains(declared), "{declared}");
     }
@@ -114,9 +115,7 @@ fn production_sources() -> Vec<PathBuf> {
             }
         }
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("the workspace root");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut out = Vec::new();
     walk(&root.join("src"), &mut out);
     let mut crates: Vec<_> = std::fs::read_dir(root)
@@ -199,12 +198,9 @@ fn causal_relation_is_the_only_derivation_over_checked_package_nodes() {
             ("protocol_view.rs".to_owned(), "relation_over".to_owned()),
         ]
     );
-    let checker = read(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("the workspace root")
-            .join("fsl-semantics-check/src/check/protocol_clause/graph.rs"),
-    );
+    let checker = read(&Path::new(
+        env!("CARGO_MANIFEST_DIR").join("fsl-semantics-check/src/check/protocol_clause/graph.rs"),
+    ));
     assert!(
         checker.contains("CheckedControlTree"),
         "the checker starts from the control tree"

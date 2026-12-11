@@ -52,10 +52,10 @@ pub(crate) mod selected_rows;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod selected_rows;
-pub use clause_root::{clause_roots, resolve_clause_root, ClauseRoot, ClauseRootUnresolved};
 #[doc(hidden)]
 pub use clause_root::emitted_identity as emitted_clause_identity;
 pub(crate) use clause_root::resolve_clause_root_base;
+pub use clause_root::{clause_roots, resolve_clause_root, ClauseRoot, ClauseRootUnresolved};
 mod hybrid;
 #[cfg(all(test, not(feature = "test-support")))]
 pub(crate) use hybrid::value_type_of as hybrid_value_type_of;
@@ -256,12 +256,13 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
                 WitnessSupplyFailure::Fault
             }
         };
-        let rows = crate::source_read::identity_rows::identity_rows(&self.emission, admitted, budget)
-            .map_err(|refusal| match refusal {
-                crate::IdentityFileRefusal::Native(native) => exhausted(*native),
-                crate::IdentityFileRefusal::Rows(rows) => WitnessSupplyFailure::Rows(rows),
-                _ => WitnessSupplyFailure::Fault,
-            })?;
+        let rows =
+            crate::source_read::identity_rows::identity_rows(&self.emission, admitted, budget)
+                .map_err(|refusal| match refusal {
+                    crate::IdentityFileRefusal::Native(native) => exhausted(*native),
+                    crate::IdentityFileRefusal::Rows(rows) => WitnessSupplyFailure::Rows(rows),
+                    _ => WitnessSupplyFailure::Fault,
+                })?;
         let identities = rows
             .selected(admitted, budget)
             .map_err(|refusal| match refusal {

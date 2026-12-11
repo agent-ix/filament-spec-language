@@ -41,9 +41,15 @@ fn checked_package_source_does_not_use_the_legacy_numeric_profile() {
         }
     }
 
-    let source_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut found = Vec::new();
-    walk(&source_root, &mut found);
+    for source_root in [
+        "fsl-package-base/src",
+        "fsl-package-read/src",
+        "fsl-package-write/src",
+    ] {
+        walk(&workspace.join(source_root), &mut found);
+    }
     assert!(
         found.is_empty(),
         "checked-package source imports the legacy numeric profile: {found:?}"

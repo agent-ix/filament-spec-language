@@ -13,7 +13,7 @@ use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-#[path = "../../fsl-semantics/tests/support/tc1070.rs"]
+#[path = "../../../fsl-semantics/tests/support/tc1070.rs"]
 #[allow(dead_code)]
 mod tc1070;
 
@@ -473,7 +473,7 @@ fn protocol_owner_edges_follow_object_types_reached_through_subjects() {
     );
 }
 
-#[path = "../../fsl-semantics/tests/support/variant_fields.rs"]
+#[path = "../../../fsl-semantics/tests/support/variant_fields.rs"]
 #[allow(unused_imports)]
 mod variant_fields;
 
