@@ -7,6 +7,7 @@
 use super::*;
 
 use filament_exact::Cancel;
+use filament_semantic_value::location::ExpressionOwner as Origin;
 
 /// The unit `text`, assembled over the concrete and abstract models.
 fn assembled(text: &str) -> PackageDeclarations {
@@ -322,4 +323,103 @@ fn the_continuation_past_a_refused_state_clause_carries_no_state_clause() {
         held(&(BAD_INVARIANT.to_owned() + &rest)),
         (1, 0, solo, Vec::new(), 1, 2)
     );
+}
+
+/// A refused state clause the continuation policy keeps on the unit stays in
+/// the refusal list whichever later stage ends the check, ahead of that
+/// stage's own refusals.
+#[trace("TC-1298", "FR-503-AC-8")]
+#[test]
+fn a_later_stage_refusal_keeps_the_refused_state_clause() {
+    const INVALID: &str = "error IllTyped/non-boolean-root self.total";
+    const SECOND: &str = "error IllTyped/type-mismatch self.flag";
+    const ROW: &str =
+        "error IllTyped/operator-ineligible step M::Node::step -> A::Acc::add(self, 1);";
+    const LATE: &str = "error IllTyped/non-boolean-root 1";
+    const ABSENT: &str = "error MissingDeclaration/missing-name Absent";
+    const INDUCTION: &str = "induction I of Absent { base Absent; step Absent; order Absent; }\n";
+
+    let second =
+        BAD_INVARIANT.to_owned() + "invariant Other using v on M::Node at current { self.flag }\n";
+    let protocols = broken_fill() + SOLO;
+    let rows = refinement(&bad_rows());
+    // The unit's declarations after the header, then the refusals that
+    // follow the refused invariant.
+    let cases: [(&str, String, &[&str]); 5] = [
+        (
+            "a claim",
+            BAD_INVARIANT.to_owned() + &protocols + BAD_TEMPORAL,
+            &[INVALID, LATE],
+        ),
+        (
+            "a refinement over a protocol",
+            BAD_INVARIANT.to_owned() + &protocols + &rows,
+            &[INVALID, ROW],
+        ),
+        (
+            "a refinement and a claim",
+            BAD_INVARIANT.to_owned() + &protocols + &rows + BAD_TEMPORAL,
+            &[INVALID, ROW, LATE],
+        ),
+        (
+            "two refused state clauses",
+            second + &protocols + BAD_TEMPORAL,
+            &[INVALID, SECOND, LATE],
+        ),
+        (
+            "graph assembly",
+            BAD_INVARIANT.to_owned() + SOLO + INDUCTION,
+            &[INVALID, ABSENT],
+        ),
+    ];
+    for (stage, declarations, expected) in cases {
+        let text = header(true) + &declarations;
+        assert_eq!(reported(&text, Entry::Continuation), expected, "{stage}");
+    }
+}
+
+/// Every work budget that reaches the refused state clause keeps it first in
+/// the continuation's refusal list, whichever later stage the budget stops.
+#[trace("TC-1298", "FR-503-AC-8")]
+#[test]
+fn a_reached_work_budget_keeps_the_refused_state_clause() {
+    let text = header(true) + BAD_INVARIANT + &broken_fill() + SOLO + TEMPORAL;
+    let check = |entry: Entry, budget: u64| {
+        let package = assembled(&text);
+        let limits = CheckingLimits::default().with_work_budget(budget);
+        let evaluator = &crate::check::test_support::ZeroRewardEvaluator;
+        let (mode, cancel) = (CheckMode::Linked, Cancel::new());
+        match entry {
+            Entry::Continuation => package
+                .check_with_protocol_continuation_and_cancel(mode, limits, evaluator, &cancel),
+            _ => package.check_with_cancel(mode, limits, evaluator, &cancel),
+        }
+    };
+    let state_clause = |refusal: &SemanticCheckRefusal| {
+        matches!(refusal.location.origin, Origin::StateClause { .. })
+            && refusal.cause.cause() == Some("non-boolean-root")
+    };
+    let mut stopped_later = 0;
+    let mut dropped = Vec::new();
+    for budget in 0..=1_000 {
+        // The strict check ends at the state clause, so a budget it reports
+        // that refusal under is one the continuation reaches it under.
+        if !check(Entry::Strict, budget).is_err_and(|found| found.iter().any(state_clause)) {
+            continue;
+        }
+        match check(Entry::Continuation, budget) {
+            Err(found) => {
+                stopped_later += 1;
+                if !found.first().is_some_and(state_clause) {
+                    dropped.push(budget);
+                }
+            }
+            Ok(graph) => {
+                assert!(graph.unit_refusals().first().is_some_and(state_clause));
+                break;
+            }
+        }
+    }
+    assert!(stopped_later > 0, "no budget stopped a later stage");
+    assert_eq!(dropped, Vec::<u64>::new());
 }
