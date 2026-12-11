@@ -38,10 +38,15 @@ const MAX_COUNT: u64 = 9_007_199_254_740_991;
 /// The byte bound of one transition-identity text.
 const IDENTITY_LIMITS: Limits = Limits::new(1 << 20);
 
-impl TaskProductShapeRefusal {
+/// The certificate rejection of a [`TaskProductShapeRefusal`].
+pub trait TaskProductShapeRejection {
     /// The certificate rejection FSpec FR-418 gives it: `malformed` at the
     /// certificate member `{member: task_product}`.
-    pub fn rejection(&self) -> CertificateRejection {
+    fn rejection(&self) -> CertificateRejection;
+}
+
+impl TaskProductShapeRejection for TaskProductShapeRefusal {
+    fn rejection(&self) -> CertificateRejection {
         CertificateRejection {
             rule: CertificateRule::Malformed,
             at: CertificateLocus::CertificateMember(
@@ -220,30 +225,9 @@ pub(crate) fn source_transition_wire(
     crate::task_source_transition_wire(transition).map_err(|_| TaskProductWireError)
 }
 
-impl TaskTransitionTemplate {
-    /// Write both source arms with the original package-bound reference codec.
-    ///
-    /// # Errors
-    /// Preserves typed reference, resource and cancellation failures.
-    #[implements("FR-277-AC-14")]
-    pub fn to_wire_with_references(
-        &self,
-        references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
-    ) -> Result<Value, crate::ReferenceCodecError> {
-        references.encode_task_template(self)
-    }
-
-    /// Restore both source arms before constructing this native template.
-    ///
-    /// # Errors
-    /// Preserves malformed-wire, reference, resource and cancellation failures.
-    pub fn from_wire_with_references(
-        value: &Value,
-        references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
-    ) -> Result<Self, crate::ReferenceCodecError> {
-        references.restore_task_template(value)
-    }
-
+/// The context-free FR-331 wire of a [`TaskTransitionTemplate`], and the
+/// comparison of two templates by their wire spelling.
+pub trait TaskTransitionTemplateWire: Sized {
     /// Reads a `TaskTransitionTemplate` (FR-418-AC-11): the closed shape
     /// with `type` `task-transition-template`, and no occurrence,
     /// generation, demand, jitter or deadline.
@@ -251,61 +235,26 @@ impl TaskTransitionTemplate {
     /// # Errors
     ///
     /// [`TaskProductShapeRefusal`] naming the first offence.
-    pub fn from_wire(value: &Value) -> Result<Self, TaskProductShapeRefusal> {
-        Self::read(value, "")
-    }
-
-    pub(crate) fn read(value: &Value, pointer: &str) -> Result<Self, TaskProductShapeRefusal> {
-        let map = object(
-            value,
-            pointer,
-            &[
-                "type",
-                "action",
-                "taskset",
-                "task",
-                "job_rank",
-                "slot",
-                "release",
-                "source_transition",
-            ],
-            &["priority"],
-        )?;
-        if member(map, "type").as_str() != Some("task-transition-template") {
-            return refuse(
-                &child(pointer, "type"),
-                TaskProductShapeReason::UnknownVariant,
-            );
-        }
-        let source = match member(map, "source_transition") {
-            Value::Null => None,
-            value => Some(source_transition(
-                value,
-                &child(pointer, "source_transition"),
-            )?),
-        };
-        let priority = map
-            .get("priority")
-            .map(|value| count(value, &child(pointer, "priority")))
-            .transpose()?;
-        Ok(Self {
-            action: enumerated(member(map, "action"), &child(pointer, "action"), &ACTIONS)?,
-            task_set: text(member(map, "taskset"), &child(pointer, "taskset"))?,
-            task: text(member(map, "task"), &child(pointer, "task"))?,
-            job_rank: count(member(map, "job_rank"), &child(pointer, "job_rank"))?,
-            slot: count(member(map, "slot"), &child(pointer, "slot"))?,
-            release: source_transition(member(map, "release"), &child(pointer, "release"))?,
-            source_transition: source,
-            priority,
-        })
-    }
+    fn from_wire(value: &Value) -> Result<Self, TaskProductShapeRefusal>;
 
     /// The template's wire value, members in ascending order.
     ///
     /// # Errors
     ///
     /// [`TaskProductWireError`] when a source transition has no spelling.
-    pub fn to_wire(&self) -> Result<Value, TaskProductWireError> {
+    fn to_wire(&self) -> Result<Value, TaskProductWireError>;
+
+    /// Whether `other` names the same finite template, comparing source
+    /// transitions by their wire spelling.
+    fn same_identity(&self, other: &Self) -> bool;
+}
+
+impl TaskTransitionTemplateWire for TaskTransitionTemplate {
+    fn from_wire(value: &Value) -> Result<Self, TaskProductShapeRefusal> {
+        read_task_transition_template(value, "")
+    }
+
+    fn to_wire(&self) -> Result<Value, TaskProductWireError> {
         let mut map = Map::new();
         map.insert("action".to_owned(), json!(action_name(self.action)));
         map.insert("job_rank".to_owned(), json!(self.job_rank));
@@ -327,9 +276,7 @@ impl TaskTransitionTemplate {
         Ok(Value::Object(map))
     }
 
-    /// Whether `other` names the same finite template, comparing source
-    /// transitions by their wire spelling ([`same_source_transition`]).
-    pub fn same_identity(&self, other: &Self) -> bool {
+    fn same_identity(&self, other: &Self) -> bool {
         self.action == other.action
             && self.task_set == other.task_set
             && self.task == other.task
@@ -343,6 +290,55 @@ impl TaskTransitionTemplate {
                 _ => false,
             }
     }
+}
+
+/// [`TaskTransitionTemplateWire::from_wire`] at `pointer`.
+pub(crate) fn read_task_transition_template(
+    value: &Value,
+    pointer: &str,
+) -> Result<TaskTransitionTemplate, TaskProductShapeRefusal> {
+    let map = object(
+        value,
+        pointer,
+        &[
+            "type",
+            "action",
+            "taskset",
+            "task",
+            "job_rank",
+            "slot",
+            "release",
+            "source_transition",
+        ],
+        &["priority"],
+    )?;
+    if member(map, "type").as_str() != Some("task-transition-template") {
+        return refuse(
+            &child(pointer, "type"),
+            TaskProductShapeReason::UnknownVariant,
+        );
+    }
+    let source = match member(map, "source_transition") {
+        Value::Null => None,
+        value => Some(source_transition(
+            value,
+            &child(pointer, "source_transition"),
+        )?),
+    };
+    let priority = map
+        .get("priority")
+        .map(|value| count(value, &child(pointer, "priority")))
+        .transpose()?;
+    Ok(TaskTransitionTemplate {
+        action: enumerated(member(map, "action"), &child(pointer, "action"), &ACTIONS)?,
+        task_set: text(member(map, "taskset"), &child(pointer, "taskset"))?,
+        task: text(member(map, "task"), &child(pointer, "task"))?,
+        job_rank: count(member(map, "job_rank"), &child(pointer, "job_rank"))?,
+        slot: count(member(map, "slot"), &child(pointer, "slot"))?,
+        release: source_transition(member(map, "release"), &child(pointer, "release"))?,
+        source_transition: source,
+        priority,
+    })
 }
 
 const METHODS: [(&str, TaskClosureMethod); 2] = [
@@ -442,7 +438,7 @@ impl TaskProductCertificate {
         Self::read_with(
             value,
             &mut WireResources::legacy(Into::into),
-            |_, value, pointer| TaskTransitionTemplate::read(value, pointer),
+            |_, value, pointer| read_task_transition_template(value, pointer),
         )
     }
 

@@ -25,9 +25,13 @@ pub use key::{
 pub use replay::{replay_task_product_trace, TaskProductTraceReplayRefusal};
 pub(crate) use wire::same_source_transition;
 pub(crate) use wire::{
-    child, member, refuse, source_transition, source_transition_wire, WireResources,
+    child, member, read_task_transition_template, refuse, source_transition,
+    source_transition_wire, WireResources,
 };
-pub use wire::{TaskProductShapeReason, TaskProductShapeRefusal};
+pub use wire::{
+    TaskProductShapeReason, TaskProductShapeRefusal, TaskProductShapeRejection,
+    TaskTransitionTemplateWire,
+};
 
 // Certificate construction and checking stay in this module. The plain
 // FR-418 value vocabulary is owned by rank 0 in `vocabulary`.

@@ -868,6 +868,7 @@ use STEP_INDUCTION_DEPTH
 use SafetyOutcome
 use SafetyUndecided
 use ScalarAgreement
+use ScalarAgreementView
 use ScalarClaim
 use ScalarIdentityMismatch
 use ScalarLimits
@@ -999,6 +1000,7 @@ use TaskProductQuotient
 use TaskProductReferenceError
 use TaskProductShapeReason
 use TaskProductShapeRefusal
+use TaskProductShapeRejection
 use TaskProductWireError
 use TaskQueueBound
 use TaskReplayResourceRefusal
@@ -1009,6 +1011,7 @@ use TaskSetRefusal
 use TaskSubtraction
 use TaskTimeProgress
 use TaskTransitionTemplate
+use TaskTransitionTemplateWire
 use TemporalCertificateCheck
 use TemporalCounterexample
 use TemporalCounterexampleReadRefusal
@@ -1187,6 +1190,7 @@ use graph_evidence_wire_for_parameters
 use graph_undefined_occurrence
 use hybrid_locus_site
 use hybrid_locus_wire
+use hybrid_plugin_proof_record
 use hyper_counterexample_wire
 use incomplete_fields_json
 use is_digital_timed_key

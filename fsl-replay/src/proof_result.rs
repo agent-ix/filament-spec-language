@@ -56,7 +56,7 @@ pub(crate) mod hybrid_record;
 pub(crate) mod hybrid_trace;
 pub(crate) use basis_wire::serialize_bounded_solver;
 pub(crate) mod graph_replay_values;
-mod plugin;
+pub(crate) mod plugin;
 pub(crate) mod plugin_read;
 mod plugin_refusal;
 pub(crate) mod plugin_replay;
