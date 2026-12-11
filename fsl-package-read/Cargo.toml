@@ -1,0 +1,24 @@
+[package]
+name = "fsl-package-read"
+version = "0.1.0"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "ADR-043 rank 1: readers over admitted checked-package/v2 values."
+
+[features]
+default = ["std"]
+std = ["fsl-package-base/std"]
+
+[dependencies]
+filament-contract-model = { workspace = true }
+fsl-package-base = { workspace = true, default-features = false }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = "deny"

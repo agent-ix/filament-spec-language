@@ -468,11 +468,21 @@ exact_normal = [
 ]
 
 [[packages]]
+name = "fsl-package-read"
+layer = "4-read"
+core = true
+normal = ["filament-contract-model", "fsl-package-base"]
+dev = []
+build = []
+exact_normal = ["filament-contract-model", "fsl-package-base", "ix-trace-rs"]
+
+[[packages]]
 name = "fsl-package"
 layer = "4"
 core = true
 normal = [
     "fsl-package-base",
+    "fsl-package-read",
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
@@ -486,6 +496,7 @@ build = []
 exact_normal = [
     "filament-contract-model",
     "fsl-package-base",
+    "fsl-package-read",
     "filament-exact",
     "filament-semantic-value",
     "filament-walk",

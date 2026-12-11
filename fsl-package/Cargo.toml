@@ -18,6 +18,7 @@ std = [
     "dep:serde_json",
     "dep:thiserror",
     "fsl-package-base/std",
+    "fsl-package-read/std",
     "fsl-foundation/std",
     "thiserror/std",
 ]
@@ -48,6 +49,7 @@ fsl-semantics = { path = "../fsl-semantics" }
 # (ADR-013 O-07).
 filament-exact = { workspace = true }
 fsl-package-base = { workspace = true, default-features = false }
+fsl-package-read = { workspace = true, optional = true }
 # The v2 structural wire vocabulary and the I2 byte reader's IR model.
 filament-contract-model = { workspace = true, optional = true }
 # ADR-013 §2 (ADR-013:113): the one RFC 8785 implementation for

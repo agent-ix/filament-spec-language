@@ -47,9 +47,7 @@ mod reference_catalog;
 #[cfg(feature = "std")]
 pub use reference_catalog::{ReferenceCatalog, ReferenceCatalogError, ReferenceDeclaration};
 #[cfg(feature = "std")]
-mod semantic_reference;
-#[cfg(feature = "std")]
-pub use semantic_reference::{
+pub use fsl_package_read::{
     consume_semantic_reference, SemanticReferenceError, SemanticReferenceErrorCode,
     SemanticReferenceSupport,
 };
@@ -61,8 +59,6 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
 ];
 
-#[cfg(feature = "std")]
-mod abstraction_bindings;
 #[cfg(feature = "std")]
 mod analysis_emission;
 #[cfg(feature = "std")]
@@ -104,7 +100,7 @@ mod model_relation_form;
 #[cfg(feature = "std")]
 pub mod occurrence_source;
 #[cfg(feature = "std")]
-pub use abstraction_bindings::{AbstractionBindingRefusal, PackageAbstractionBindings};
+pub use fsl_package_read::{AbstractionBindingRefusal, PackageAbstractionBindings};
 #[cfg(feature = "std")]
 pub use analysis_view::{AnalysisView, ClaimOccurrence, DependencyClosure, ValueFunction};
 #[cfg(feature = "std")]
