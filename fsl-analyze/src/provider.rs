@@ -30,7 +30,6 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_package::wire_id::WireGraph;
 use fsl_package::{EmitLimits, EmittedPackage};
 use fsl_replay::planner::{interface_mismatch, InterfaceMismatch};
 use fsl_replay::value_check::{ValueCheckSelection, ValueTarget};
