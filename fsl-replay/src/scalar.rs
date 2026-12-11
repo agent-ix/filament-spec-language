@@ -21,7 +21,6 @@ use fsl_foundation::diagnostic::Code;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 
-use crate::composite::{CompositeIdentity, EqualityOutcome};
 use crate::execute::ReplayRefusal;
 use crate::proof_result::scalar_agreement::{AgreedScalar, ScalarAgreement};
 use crate::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue};
@@ -33,8 +32,13 @@ use fsl_package_base::ObligationIdentity;
 use ix_trace_rs::implements;
 
 pub(crate) mod operator;
+mod composite;
 
 pub use operator::ScalarOperator;
+pub use composite::{
+    CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome, FalsifiedParity,
+    NativeCause, NativeParityObservation, Refinement, VerifiedShadow,
+};
 
 /// The outcome of one scalar evaluation, FSL's exact one or the generated
 /// code's: a value, a result outside the declared result range, or an
