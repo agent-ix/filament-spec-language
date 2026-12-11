@@ -616,7 +616,8 @@ impl FamilyPayload for NoPayload {}
 
 // FR-116: the `ProtocolClause` family's own payload, a frame counterexample.
 mod frame;
-pub use frame::{ClaimedChange, FrameCounterexample, FrameOperation};
+pub use crate::target::FrameOperation;
+pub use frame::{ClaimedChange, FrameCounterexample};
 
 // FR-122: the state-clause family's own payload, a state-clause
 // counterexample.
