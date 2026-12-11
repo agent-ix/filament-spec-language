@@ -19,12 +19,14 @@ use ix_trace_rs::implements;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::call_requirements::{associate, package_name_of, CallRequirement, CallRequirements};
 use crate::compile::CompileUnit;
 use crate::identity::PackageId;
 use crate::limits::CallerLimits;
 use crate::proof_result::plugin_replay::{
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal, ReplayRunToken,
+};
+use crate::request::call_requirements::{
+    associate, package_name_of, CallRequirement, CallRequirements,
 };
 use crate::request::ReplayRequestWire;
 use crate::spine::{run_reading, Call, CallOutcome, DependencyInput, RunRefusal, RunRequest};
@@ -346,6 +348,7 @@ mod tests {
 
     use super::*;
     use crate::call_site::value_identity::callable_parameter_keys;
+    use crate::settle::plugin_counterexample_record;
     use crate::spine::{self, default_accounting, ParseRequest};
     use crate::witness::WitnessValue;
     use crate::ReplayLimits;
@@ -453,7 +456,7 @@ mod tests {
         )
         .expect("the call runs");
         let library_name = package_name_of("fixture").expect("library name");
-        let members = crate::call_requirements::associate(
+        let members = crate::request::call_requirements::associate(
             checked.package().checker_record().requirements(),
             checked.package().checker_record(),
             &call.function,
@@ -727,8 +730,7 @@ mod tests {
             }
         }
         let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
-        let settled =
-            TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed);
+        let settled = plugin_counterexample_record(RequestIndex::new(0), plugin(), replayed);
         assert!(matches!(
             settled.value(),
             TerminalValue::Inconclusive(crate::InconclusiveCause::ReplayParity(_))
@@ -789,8 +791,7 @@ mod tests {
         .unwrap();
         assert_eq!(wire.obligation_identity, expected);
         let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
-        let refuted =
-            TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed);
+        let refuted = plugin_counterexample_record(RequestIndex::new(0), plugin(), replayed);
         assert!(matches!(refuted.value(), TerminalValue::Refuted));
         assert_eq!(refuted.backend(), Some(&plugin()));
     }
@@ -933,7 +934,7 @@ mod tests {
         );
         assert!(matches!(undefined.outcome(), CallOutcome::Undefined { .. }));
         let settle = |wire| {
-            TerminalRecord::from_plugin_counterexample(
+            plugin_counterexample_record(
                 RequestIndex::new(0),
                 plugin(),
                 crate::replay_with_fixture_packages(wire, ReplayLimits::default()),

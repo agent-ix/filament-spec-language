@@ -15,7 +15,7 @@
 //!   [`ValueCheckVerdict`];
 //! * [`ValueTarget::replay`] re-evaluates a violating assignment and returns
 //!   a [`ReproducedViolation`] only when the same violation recurs. That
-//!   token is the only evidence [`crate::TerminalRecord::refuted_by_assignment`]
+//!   token is the only evidence `settle::value_check::refuted_by_assignment`
 //!   accepts, so an arm cannot report `refuted` for a candidate its native
 //!   replay did not reproduce (FR-483 "Counterexample and evidence kind").
 //!

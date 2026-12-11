@@ -35,7 +35,7 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 4
 sideways = 0
-scc_modules = 24
+scc_modules = 23
 items_upward = 102
 items_sideways = 0
 
@@ -134,8 +134,8 @@ paths = [
     # refinement's phase results; the builders and checkers stay above.
     "protocol_analysis::vocabulary", "spine::protocol_structure::vocabulary",
     "refinement::outcome::vocabulary",
-    # The plan data that holds no rule; the plan step and the rule interface
-    # stay at the planner rank.
+    # The plan domain and other data that hold no rule; the plan step and rule
+    # interface stay at the planner rank.
     "plan_certificate::types::vocabulary",
     # Plan-reader refusals are plain data; checked plan-reading behavior stays
     # at the planner rank.
@@ -164,6 +164,9 @@ paths = [
     # The probability document's ceilings, timed route and form, and workload
     # refusal causes; the codec and checker stay at the certificate rank.
     "probability_certificate::document::vocabulary",
+    # The activation phase, the digital product key's members and the monitor
+    # member they hold; the key codec and checker stay at certificate rank.
+    "probability_certificate::vocabulary", "probability_certificate::monitor_member",
 ]
 
 [[crates]]
@@ -172,9 +175,9 @@ package = "fsl-replay-spine"
 rank = 1
 paths = [
     "admitted", "application", "backends", "build_inventory",
-    "call_requirements", "call_site", "compile", "execute::scalar_site::walk",
+    "call_site", "compile", "execute::scalar_site::walk",
     "object_environment", "object_reference_witness", "replay_model_input", "request", "scalar::operator",
-    "source_inventory", "spine", "spine_eval_api",
+    "source_inventory", "spine", "spine_eval_api", "request::call_requirements",
 ]
 
 [[crates]]

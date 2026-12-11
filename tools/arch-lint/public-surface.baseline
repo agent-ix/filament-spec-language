@@ -37371,39 +37371,39 @@ baseline	fsl-replay	field	probability_certificate::ClaimBinding::instance
 origin	fsl-replay	field	probability_certificate::ClaimBinding::reference
 baseline	fsl-replay	field	probability_certificate::ClaimBinding::reference
 origin	fsl-replay	field	probability_certificate::DigitalClockKey::cap
-baseline	fsl-replay	field	probability_certificate::DigitalClockKey::cap
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalClockKey::cap	replaces	fsl-replay	field	probability_certificate::DigitalClockKey::cap
 origin	fsl-replay	field	probability_certificate::DigitalClockKey::identity
-baseline	fsl-replay	field	probability_certificate::DigitalClockKey::identity
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalClockKey::identity	replaces	fsl-replay	field	probability_certificate::DigitalClockKey::identity
 origin	fsl-replay	field	probability_certificate::DigitalClockKey::value
-baseline	fsl-replay	field	probability_certificate::DigitalClockKey::value
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalClockKey::value	replaces	fsl-replay	field	probability_certificate::DigitalClockKey::value
 origin	fsl-replay	field	probability_certificate::DigitalDeadlineKey::elapsed
-baseline	fsl-replay	field	probability_certificate::DigitalDeadlineKey::elapsed
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalDeadlineKey::elapsed	replaces	fsl-replay	field	probability_certificate::DigitalDeadlineKey::elapsed
 origin	fsl-replay	field	probability_certificate::DigitalDeadlineKey::limit
-baseline	fsl-replay	field	probability_certificate::DigitalDeadlineKey::limit
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalDeadlineKey::limit	replaces	fsl-replay	field	probability_certificate::DigitalDeadlineKey::limit
 origin	fsl-replay	field	probability_certificate::DigitalProductKeyInput::accumulator
-baseline	fsl-replay	field	probability_certificate::DigitalProductKeyInput::accumulator
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalProductKeyInput::accumulator	replaces	fsl-replay	field	probability_certificate::DigitalProductKeyInput::accumulator
 origin	fsl-replay	field	probability_certificate::DigitalProductKeyInput::binding
-baseline	fsl-replay	field	probability_certificate::DigitalProductKeyInput::binding
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalProductKeyInput::binding	replaces	fsl-replay	field	probability_certificate::DigitalProductKeyInput::binding
 origin	fsl-replay	field	probability_certificate::DigitalProductKeyInput::clocks
-baseline	fsl-replay	field	probability_certificate::DigitalProductKeyInput::clocks
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalProductKeyInput::clocks	replaces	fsl-replay	field	probability_certificate::DigitalProductKeyInput::clocks
 origin	fsl-replay	field	probability_certificate::DigitalProductKeyInput::deadline
-baseline	fsl-replay	field	probability_certificate::DigitalProductKeyInput::deadline
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalProductKeyInput::deadline	replaces	fsl-replay	field	probability_certificate::DigitalProductKeyInput::deadline
 origin	fsl-replay	field	probability_certificate::DigitalProductKeyInput::discrete
-baseline	fsl-replay	field	probability_certificate::DigitalProductKeyInput::discrete
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalProductKeyInput::discrete	replaces	fsl-replay	field	probability_certificate::DigitalProductKeyInput::discrete
 origin	fsl-replay	field	probability_certificate::DigitalProductKeyInput::elapsed
-baseline	fsl-replay	field	probability_certificate::DigitalProductKeyInput::elapsed
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalProductKeyInput::elapsed	replaces	fsl-replay	field	probability_certificate::DigitalProductKeyInput::elapsed
 origin	fsl-replay	field	probability_certificate::DigitalProductKeyInput::monitor
-baseline	fsl-replay	field	probability_certificate::DigitalProductKeyInput::monitor
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalProductKeyInput::monitor	replaces	fsl-replay	field	probability_certificate::DigitalProductKeyInput::monitor
 origin	fsl-replay	field	probability_certificate::DigitalProductKeyInput::pending
-baseline	fsl-replay	field	probability_certificate::DigitalProductKeyInput::pending
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalProductKeyInput::pending	replaces	fsl-replay	field	probability_certificate::DigitalProductKeyInput::pending
 origin	fsl-replay	field	probability_certificate::DigitalProductKeyInput::scale
-baseline	fsl-replay	field	probability_certificate::DigitalProductKeyInput::scale
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalProductKeyInput::scale	replaces	fsl-replay	field	probability_certificate::DigitalProductKeyInput::scale
 origin	fsl-replay	field	probability_certificate::DigitalProductKeyInput::tail
-baseline	fsl-replay	field	probability_certificate::DigitalProductKeyInput::tail
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalProductKeyInput::tail	replaces	fsl-replay	field	probability_certificate::DigitalProductKeyInput::tail
 origin	fsl-replay	field	probability_certificate::DigitalProductKeyInput::unit
-baseline	fsl-replay	field	probability_certificate::DigitalProductKeyInput::unit
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalProductKeyInput::unit	replaces	fsl-replay	field	probability_certificate::DigitalProductKeyInput::unit
 origin	fsl-replay	field	probability_certificate::DigitalProductKeyInput::window
-baseline	fsl-replay	field	probability_certificate::DigitalProductKeyInput::window
+baseline	fsl-replay	field	probability_certificate::vocabulary::DigitalProductKeyInput::window	replaces	fsl-replay	field	probability_certificate::DigitalProductKeyInput::window
 origin	fsl-replay	field	probability_certificate::ExactProbabilityCertificate::values
 baseline	fsl-replay	field	exact_probabilistic::ExactProbabilityCertificate::values	replaces	fsl-replay	field	probability_certificate::ExactProbabilityCertificate::values
 origin	fsl-replay	field	probability_certificate::ExactProbabilityValue::state
@@ -40357,6 +40357,7 @@ origin	fsl-replay	function	execute::state_clause::replay_state_clause
 baseline	fsl-replay	function	execute::state_clause::replay_state_clause
 origin	fsl-replay	function	execute::value_parity::replay_value_parity
 baseline	fsl-replay	function	execute::value_parity::replay_value_parity
+baseline	fsl-replay	function	hybrid::hybrid_plugin_proof_record	replaces	fsl-replay	method	proof_result::plugin::TerminalRecord::from_hybrid_plugin_proof
 origin	fsl-replay	function	hybrid::locus::hybrid_locus_site
 baseline	fsl-replay	function	hybrid::locus::hybrid_locus_site
 origin	fsl-replay	function	hybrid::locus::hybrid_locus_wire
@@ -40615,6 +40616,7 @@ origin	fsl-replay	function	probability_certificate::source::check_probability_ce
 baseline	fsl-replay	function	probability_certificate::source::check_probability_certificate_source
 origin	fsl-replay	function	probability_certificate_wire::check_probability_certificate
 baseline	fsl-replay	function	probability_certificate_wire::check_probability_certificate
+baseline	fsl-replay	function	proof_result::plugin::plugin_counterexample_record	replaces	fsl-replay	method	proof_result::plugin::TerminalRecord::from_plugin_counterexample
 origin	fsl-replay	function	proof_result::plugin::read_plugin_cause_kind
 baseline	fsl-replay	function	proof_result::plugin_refusal::read_plugin_cause_kind	replaces	fsl-replay	function	proof_result::plugin::read_plugin_cause_kind
 origin	fsl-replay	function	proof_result::plugin_read::read_assignment_counterexample
@@ -41225,17 +41227,11 @@ baseline	fsl-replay	method	certificate::task_product::wire::TaskProductCertifica
 origin	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::to_wire_with_references
 baseline	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::to_wire_with_references
 origin	fsl-replay	method	certificate::task_product::wire::TaskProductShapeRefusal::rejection
-baseline	fsl-replay	method	certificate::task_product::wire::TaskProductShapeRefusal::rejection
 origin	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::from_wire
-baseline	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::from_wire
 origin	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::from_wire_with_references
-baseline	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::from_wire_with_references
 origin	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::same_identity
-baseline	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::same_identity
 origin	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::to_wire
-baseline	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::to_wire
 origin	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::to_wire_with_references
-baseline	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::to_wire_with_references
 origin	fsl-replay	method	certificate::zone::Zone::alu_covered_by
 baseline	fsl-replay	method	certificate::zone::Zone::alu_covered_by
 origin	fsl-replay	method	certificate::zone::Zone::append_zero_clocks
@@ -41775,6 +41771,8 @@ baseline	fsl-replay	method	model_check::limits::ReachedLimit::from_wire
 origin	fsl-replay	method	model_check::outcome::ModelCheckOutcome::with_stats
 baseline	fsl-replay	method	model_check::outcome::ModelCheckOutcome::with_stats
 origin	fsl-replay	method	model_check::refinement_replay::RetainedRefinementReplayParity::cause
+baseline	fsl-replay	method	proof_result::plugin_refusal::TerminalRecord::from_plugin_inconclusive	replaces	fsl-replay	method	proof_result::plugin::TerminalRecord::from_plugin_inconclusive
+baseline	fsl-replay	method	proof_result::plugin_refusal::TerminalRecord::from_plugin_proof	replaces	fsl-replay	method	proof_result::plugin::TerminalRecord::from_plugin_proof
 baseline	fsl-replay	method	proof_result::refinement_values::RetainedRefinementReplayParity::cause	replaces	fsl-replay	method	model_check::refinement_replay::RetainedRefinementReplayParity::cause
 origin	fsl-replay	method	model_check::refinement_settle::RefinementRecord::liveness
 baseline	fsl-replay	method	model_check::refinement_settle::RefinementRecord::liveness
@@ -42648,9 +42646,9 @@ baseline	fsl-replay	method	planner::transfer::TransferPremiseValue::of
 origin	fsl-replay	method	planner::transfer::TransferSettlement::from_settled_facts
 baseline	fsl-replay	method	planner::transfer::TransferSettlement::from_settled_facts
 origin	fsl-replay	method	probability_certificate::ActivationPhase::tag
-baseline	fsl-replay	method	probability_certificate::ActivationPhase::tag
+baseline	fsl-replay	method	probability_certificate::vocabulary::ActivationPhase::tag	replaces	fsl-replay	method	probability_certificate::ActivationPhase::tag
 origin	fsl-replay	method	probability_certificate::DigitalProductKeyInput::read
-baseline	fsl-replay	method	probability_certificate::DigitalProductKeyInput::read
+baseline	fsl-replay	trait-item	probability_certificate::DigitalProductKeyRead::read	replaces	fsl-replay	method	probability_certificate::DigitalProductKeyInput::read
 origin	fsl-replay	method	probability_certificate::ExactProbabilityAcceptance::bound
 baseline	fsl-replay	method	probability_certificate::ExactProbabilityAcceptance::bound
 origin	fsl-replay	method	probability_certificate::ExactProbabilityAcceptance::certificate
@@ -43019,13 +43017,9 @@ baseline	fsl-replay	method	proof_result::cross_check_vocabulary::SmtCrossCheckTo
 baseline	fsl-replay	method	proof_result::hybrid_record::ExactCheck::number	replaces	fsl-replay	method	hybrid_replay::ExactCheck::number
 baseline	fsl-replay	method	proof_result::hybrid_record::StaticCheck::number	replaces	fsl-replay	method	hybrid_replay::StaticCheck::number
 origin	fsl-replay	method	proof_result::plugin::TerminalRecord::from_hybrid_plugin_proof
-baseline	fsl-replay	method	proof_result::plugin::TerminalRecord::from_hybrid_plugin_proof
 origin	fsl-replay	method	proof_result::plugin::TerminalRecord::from_plugin_counterexample
-baseline	fsl-replay	method	proof_result::plugin::TerminalRecord::from_plugin_counterexample
 origin	fsl-replay	method	proof_result::plugin::TerminalRecord::from_plugin_inconclusive
-baseline	fsl-replay	method	proof_result::plugin::TerminalRecord::from_plugin_inconclusive
 origin	fsl-replay	method	proof_result::plugin::TerminalRecord::from_plugin_proof
-baseline	fsl-replay	method	proof_result::plugin::TerminalRecord::from_plugin_proof
 origin	fsl-replay	method	proof_result::plugin_refusal::FslOnlyCause::as_str
 baseline	fsl-replay	method	proof_result::plugin_refusal::FslOnlyCause::as_str
 origin	fsl-replay	method	proof_result::plugin_refusal::PluginResultRefusal::catalog
@@ -43268,6 +43262,8 @@ origin	fsl-replay	method	reference_codec::ReferenceScope::restore_task_transitio
 baseline	fsl-replay	method	reference_codec::ReferenceScope::restore_task_transition
 origin	fsl-replay	method	reference_codec::ReferenceScope::restore_transition
 baseline	fsl-replay	method	reference_codec::ReferenceScope::restore_transition
+baseline	fsl-replay	method	reference_codec::TaskTransitionTemplate::from_wire_with_references	replaces	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::from_wire_with_references
+baseline	fsl-replay	method	reference_codec::TaskTransitionTemplate::to_wire_with_references	replaces	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::to_wire_with_references
 origin	fsl-replay	method	reference_codec::output::ReferenceOutput::form
 baseline	fsl-replay	method	reference_codec::output::ReferenceOutput::form
 origin	fsl-replay	method	reference_codec::output::ReferenceOutputError::cancellation
@@ -43662,9 +43658,7 @@ baseline	fsl-replay	method	scalar::OperatorParityReport::terminal_value
 origin	fsl-replay	method	scalar::OperatorParityResult::terminal_value
 baseline	fsl-replay	method	scalar::OperatorParityResult::terminal_value
 origin	fsl-replay	method	scalar::ScalarAgreement::claim
-baseline	fsl-replay	method	scalar::ScalarAgreement::claim
 origin	fsl-replay	method	scalar::ScalarAgreement::outcome
-baseline	fsl-replay	method	scalar::ScalarAgreement::outcome
 origin	fsl-replay	method	scalar::ScalarOperand::graph_child
 baseline	fsl-replay	method	scalar::ScalarOperand::graph_child
 origin	fsl-replay	method	scalar::ScalarOperand::literal
@@ -44545,7 +44539,6 @@ baseline	fsl-replay	reexport	ActivationAxis::Unavailable
 origin	fsl-replay	reexport	ActivationAxis::Unknown
 baseline	fsl-replay	reexport	ActivationAxis::Unknown
 origin	fsl-replay	reexport	ActivationPhase::tag
-baseline	fsl-replay	reexport	ActivationPhase::tag
 origin	fsl-replay	reexport	ActivationToken
 baseline	fsl-replay	reexport	ActivationToken
 origin	fsl-replay	reexport	ActivationToken::Each
@@ -45813,15 +45806,10 @@ baseline	fsl-replay	reexport	DiagnosticProjectionError
 origin	fsl-replay	reexport	DiagnosticReadError
 baseline	fsl-replay	reexport	DiagnosticReadError
 origin	fsl-replay	reexport	DigitalClockKey::cap
-baseline	fsl-replay	reexport	DigitalClockKey::cap
 origin	fsl-replay	reexport	DigitalClockKey::identity
-baseline	fsl-replay	reexport	DigitalClockKey::identity
 origin	fsl-replay	reexport	DigitalClockKey::value
-baseline	fsl-replay	reexport	DigitalClockKey::value
 origin	fsl-replay	reexport	DigitalDeadlineKey::elapsed
-baseline	fsl-replay	reexport	DigitalDeadlineKey::elapsed
 origin	fsl-replay	reexport	DigitalDeadlineKey::limit
-baseline	fsl-replay	reexport	DigitalDeadlineKey::limit
 origin	fsl-replay	reexport	DigitalGraphEdge
 baseline	fsl-replay	reexport	DigitalGraphEdge
 origin	fsl-replay	reexport	DigitalGraphEdge::from
@@ -45831,31 +45819,18 @@ baseline	fsl-replay	reexport	DigitalGraphEdge::to
 origin	fsl-replay	reexport	DigitalGraphEdge::transition
 baseline	fsl-replay	reexport	DigitalGraphEdge::transition
 origin	fsl-replay	reexport	DigitalProductKeyInput::accumulator
-baseline	fsl-replay	reexport	DigitalProductKeyInput::accumulator
 origin	fsl-replay	reexport	DigitalProductKeyInput::binding
-baseline	fsl-replay	reexport	DigitalProductKeyInput::binding
 origin	fsl-replay	reexport	DigitalProductKeyInput::clocks
-baseline	fsl-replay	reexport	DigitalProductKeyInput::clocks
 origin	fsl-replay	reexport	DigitalProductKeyInput::deadline
-baseline	fsl-replay	reexport	DigitalProductKeyInput::deadline
 origin	fsl-replay	reexport	DigitalProductKeyInput::discrete
-baseline	fsl-replay	reexport	DigitalProductKeyInput::discrete
 origin	fsl-replay	reexport	DigitalProductKeyInput::elapsed
-baseline	fsl-replay	reexport	DigitalProductKeyInput::elapsed
 origin	fsl-replay	reexport	DigitalProductKeyInput::monitor
-baseline	fsl-replay	reexport	DigitalProductKeyInput::monitor
 origin	fsl-replay	reexport	DigitalProductKeyInput::pending
-baseline	fsl-replay	reexport	DigitalProductKeyInput::pending
 origin	fsl-replay	reexport	DigitalProductKeyInput::read
-baseline	fsl-replay	reexport	DigitalProductKeyInput::read
 origin	fsl-replay	reexport	DigitalProductKeyInput::scale
-baseline	fsl-replay	reexport	DigitalProductKeyInput::scale
 origin	fsl-replay	reexport	DigitalProductKeyInput::tail
-baseline	fsl-replay	reexport	DigitalProductKeyInput::tail
 origin	fsl-replay	reexport	DigitalProductKeyInput::unit
-baseline	fsl-replay	reexport	DigitalProductKeyInput::unit
 origin	fsl-replay	reexport	DigitalProductKeyInput::window
-baseline	fsl-replay	reexport	DigitalProductKeyInput::window
 origin	fsl-replay	reexport	DigitalStateGraph::edges
 baseline	fsl-replay	reexport	DigitalStateGraph::edges
 origin	fsl-replay	reexport	DigitalStateGraph::initials
@@ -54202,6 +54177,7 @@ origin	fsl-replay	trait	refinement::read::StepMapping
 baseline	fsl-replay	trait	refinement::read::StepMapping
 origin	fsl-replay	trait	refinement::read::sealed::Sealed
 baseline	fsl-replay	trait	refinement::read::sealed::Sealed
+baseline	fsl-replay	trait	scalar::ScalarAgreementView	replaces	fsl-replay	reexport	ScalarAgreement::claim
 origin	fsl-replay	trait	spine::native_result::label::FormatMarker
 baseline	fsl-replay	trait	spine::native_result::label::FormatMarker
 origin	fsl-replay	trait	spine::native_result::label::Labelled
@@ -54213,6 +54189,9 @@ baseline	fsl-replay	trait-item	call_site::sealed::Locate::Site
 origin	fsl-replay	trait-item	call_site::sealed::Locate::locate
 baseline	fsl-replay	trait-item	call_site::sealed::Locate::locate
 baseline	fsl-replay	trait-item	certificate::product::ProductClosureRelationBytes::relation_bytes	replaces	fsl-replay	method	certificate::product::ProductClosureCertificate::relation_bytes
+baseline	fsl-replay	trait-item	certificate::task_product::wire::TaskTransitionTemplateWire::from_wire	replaces	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::from_wire
+baseline	fsl-replay	trait-item	certificate::task_product::wire::TaskTransitionTemplateWire::same_identity	replaces	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::same_identity
+baseline	fsl-replay	trait-item	certificate::task_product::wire::TaskTransitionTemplateWire::to_wire	replaces	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::to_wire
 origin	fsl-replay	trait-item	certificate::zone::Exact::even
 baseline	fsl-replay	trait-item	certificate::zone::Exact::even
 origin	fsl-replay	trait-item	certificate::zone::Exact::halved
@@ -54381,6 +54360,8 @@ origin	fsl-replay	trait-item	refinement::read::StepMapping::member_view
 baseline	fsl-replay	trait-item	refinement::read::StepMapping::member_view
 origin	fsl-replay	trait-item	refinement::read::StepMapping::target
 baseline	fsl-replay	trait-item	refinement::read::StepMapping::target
+baseline	fsl-replay	trait-item	scalar::ScalarAgreementView::claim	replaces	fsl-replay	method	scalar::ScalarAgreement::claim
+baseline	fsl-replay	trait-item	scalar::ScalarAgreementView::outcome	replaces	fsl-replay	method	scalar::ScalarAgreement::outcome
 origin	fsl-replay	trait-item	spine::native_result::label::FormatMarker::FORMAT
 baseline	fsl-replay	trait-item	spine::native_result::label::FormatMarker::FORMAT
 origin	fsl-replay	trait-item	spine::native_result::label::Labelled::FORMAT
@@ -73226,4 +73207,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x90b941f903a7a01a
+# active fingerprint: 0xe5f8d86747774ea4

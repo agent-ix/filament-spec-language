@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! ADR-029 PL-7: the plugin refusal types, the FSL-only cause kinds and the
-//! `invalid_result` cause spellings. Pure data, its spellings and the
-//! refusal of an FSL-only kind; the settlement lives in `plugin`.
+//! ADR-029 PL-7: the plugin refusal types, the FSL-only cause kinds, the
+//! `invalid_result` cause spellings, and the terminal records of a plugin's
+//! `proved` and `inconclusive` results. A `proved` settles as a `trusted`
+//! proof, and a result that claims an FSL-only cause is refused. The replayed
+//! counterexample arm lives in `plugin`.
 
 use super::{
-    InconclusiveCause, TerminalRecord, PREMISE_UNPROVED_KIND, PROOF_NOT_CERTIFIED_KIND,
-    PROVIDER_ANSWER_UNCONFIRMED_KIND, REPLAY_PARITY_KIND, REPLAY_REFUSED_KIND,
-    TRANSFER_NOT_PRESERVING_KIND,
+    Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue,
+    PREMISE_UNPROVED_KIND, PROOF_NOT_CERTIFIED_KIND, PROVIDER_ANSWER_UNCONFIRMED_KIND,
+    REPLAY_PARITY_KIND, REPLAY_REFUSED_KIND, TRANSFER_NOT_PRESERVING_KIND,
 };
 use crate::outcome::OutcomeDiagnostic;
 use fsl_foundation::{BackendId, RequestIndex};
+use ix_trace_rs::implements;
 
 /// A cause settled by FSL's own replay or Kani mapping, never by a provider
 /// (ADR-029 PL-7). The wire spells only the kind; the typed payload exists
@@ -257,5 +260,111 @@ impl PluginResultRefusal {
     /// document (`OutcomeDiagnostic::new`).
     pub fn record(self, request_index: RequestIndex, plugin: BackendId) -> TerminalRecord {
         TerminalRecord::failed(request_index, plugin)
+    }
+}
+
+impl TerminalRecord {
+    /// A plugin's `proved` result: `proved` with the basis the plugin
+    /// reports, the certification `trusted` and `plugin`'s identity
+    /// (ADR-029 PL-7, RU-4). The Kani check-count basis is refused, and so
+    /// is a `bounded-solver` basis, which only a hybrid claim's coverage can
+    /// admit ([`crate::hybrid_plugin_proof_record`], FR-250): it is
+    /// `Malformed` at `/basis/type`.
+    pub fn from_plugin_proof(
+        request_index: RequestIndex,
+        plugin: BackendId,
+        basis: ProofBasis,
+    ) -> Result<Self, PluginResultRefusal> {
+        if matches!(basis, ProofBasis::BoundedSolver { .. }) {
+            return Err(PluginResultRefusal::Malformed {
+                pointer: "/basis/type".to_owned(),
+                cause: ValueFault::InvalidValue,
+            });
+        }
+        Self::trusted_proof(request_index, plugin, basis)
+    }
+
+    pub(crate) fn trusted_proof(
+        request_index: RequestIndex,
+        plugin: BackendId,
+        basis: ProofBasis,
+    ) -> Result<Self, PluginResultRefusal> {
+        // Exhaustive on purpose: a new `ProofBasis` variant must be decided
+        // here. A basis whose certificate or evidence the core checks
+        // (ADR-018 §1, ADR-026, ADR-028) is never a plugin's to claim.
+        match basis {
+            ProofBasis::Checks { .. }
+            | ProofBasis::ClosedForm { .. }
+            | ProofBasis::ExactValue { .. }
+            | ProofBasis::ValueBounds { .. }
+            | ProofBasis::ZoneCertified
+            | ProofBasis::Witness { .. } => {
+                return Err(PluginResultRefusal::CoreOnlyBasis);
+            }
+            ProofBasis::Exhaustive
+            | ProofBasis::BoundedComplete { .. }
+            | ProofBasis::Inductive { .. }
+            | ProofBasis::BoundedSolver { .. }
+            | ProofBasis::InductiveSolver { .. }
+            | ProofBasis::Reduced { .. } => {}
+        }
+        Ok(Self::with_backend(
+            request_index,
+            plugin,
+            TerminalValue::Proved {
+                basis,
+                certification: Certification::Trusted,
+            },
+        ))
+    }
+
+    /// A plugin's `inconclusive` result with the typed cause the driver read
+    /// from the wire. `replay-parity` and `replay-refused` are FSL's own and
+    /// are refused (the cause `kani_vacuous_proof` has no
+    /// [`InconclusiveCause`] value; [`crate::read_plugin_cause_kind`] refuses its
+    /// spelling).
+    /// A refusal retains the complete original typed cause.
+    #[implements("FR-289-AC-12", "FR-1052-AC-4", "FSpec-FR-331-AC-87")]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Return the original native cause without another allocation"
+    )]
+    pub fn from_plugin_inconclusive(
+        request_index: RequestIndex,
+        plugin: BackendId,
+        cause: InconclusiveCause,
+    ) -> Result<Self, PluginInconclusiveRefused> {
+        let refused = match &cause {
+            InconclusiveCause::ReplayParity(_)
+            | InconclusiveCause::RetainedRefinementReplayParity(_) => {
+                Some(FslOnlyCause::ReplayParity)
+            }
+            InconclusiveCause::ReplayRefused(_)
+            | InconclusiveCause::ReplayRefusedAtBound { .. }
+            | InconclusiveCause::ReplayRefusedAtLimit { .. } => Some(FslOnlyCause::ReplayRefused),
+            InconclusiveCause::PremiseUnproved { .. } => Some(FslOnlyCause::PremiseUnproved),
+            InconclusiveCause::TransferNotPreserving { .. } => {
+                Some(FslOnlyCause::TransferNotPreserving)
+            }
+            InconclusiveCause::ProviderAnswerUnconfirmed { .. } => {
+                Some(FslOnlyCause::ProviderAnswerUnconfirmed)
+            }
+            InconclusiveCause::ProofNotCertified { .. }
+            | InconclusiveCause::RetainedProofNotCertified(_) => {
+                Some(FslOnlyCause::ProofNotCertified)
+            }
+            _ => None,
+        };
+        match refused {
+            Some(kind) => Err(PluginInconclusiveRefused {
+                refusal: PluginResultRefusal::FslOnlyCause(kind),
+                original: cause,
+            }),
+            None => Ok(Self::with_backend(
+                request_index,
+                plugin,
+                TerminalValue::Inconclusive(cause),
+            )),
+        }
     }
 }

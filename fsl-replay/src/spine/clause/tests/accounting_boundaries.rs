@@ -67,7 +67,7 @@ fn state_rule_accounting_cause_names_counter_bound_and_setting_like_call_and_tem
     temporal.disposition = ClauseDisposition::Temporal(TemporalVerdict::Incomplete(record));
     let temporal = item(&temporal);
 
-    let call_limit = &call["result"]["limit"];
+    let call_limit = &call["limit"];
     let temporal_cause = &temporal["cause"];
     let state_cause = &state["cause"];
     for member in ["counter", "bound", "setting"] {
