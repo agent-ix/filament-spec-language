@@ -128,11 +128,11 @@ use fsl_eval::simulation::model::{
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_package::{BarePackage, BareSupply, CheckedPackage, ReadIdentityRows};
-use fsl_package_base::{AnalysisEmission, EmitRefusal, EmittedPackage, PackageProvision};
-use fsl_package_read::{
-    read_import_view, resolve_state_graph_root, AdmittedPackages, ReadEqualityRows,
+use fsl_package::{
+    BarePackage, BareSupply, CheckedPackage, ReadEqualityRows, ReadIdentityRows,
 };
+use fsl_package_base::{AnalysisEmission, EmitRefusal, EmittedPackage, PackageProvision};
+use fsl_package_read::{read_import_view, resolve_state_graph_root, AdmittedPackages};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
@@ -160,6 +160,8 @@ mod obligation_tests;
 mod owned_operation_tests;
 #[cfg(test)]
 mod provision_identity_tests;
+#[cfg(test)]
+mod join_supply_tests;
 
 type CandidateRow = (
     usize,
@@ -1079,36 +1081,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             )
             .map_err(ZoneCertificateRefusal::ProvisionBinding)?;
             let mut join_budget = simulation.emit.read_limits().native_join_budget();
-            let identity_bytes = abstract_provision
-                .join_supply
-                .identities
-                .to_bytes(abstract_checked)
-                .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
-            let identities = ReadIdentityRows::read(
-                &identity_bytes,
+            abstract_bare = bare_from_abstract_model_join_supply(
                 abstract_checked,
+                &abstract_provision.join_supply,
                 &mut join_budget,
-            )
-            .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
-            let equality_bytes = abstract_provision
-                .join_supply
-                .equality
-                .to_bytes(abstract_checked)
-                .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
-            let equality = ReadEqualityRows::read(&equality_bytes, abstract_checked)
-                .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
-            abstract_bare = BarePackage::new(abstract_checked)
-                .with_supply(
-                    BareSupply {
-                        identities: &identities,
-                        equality: Some(&equality),
-                    },
-                    &mut join_budget,
-                )
-                .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
-            if !abstract_bare.has_complete_model_supply() {
-                return Err(ZoneCertificateRefusal::UnsupportedItem);
-            }
+            )?;
             abstract_model = fsl_eval::simulation::model::PackageModelInput::of(
                 &abstract_bare,
                 simulation.packages,
@@ -1344,6 +1321,39 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         Err(Halt::Verdict(verdict)) => Ok(verdict),
         Err(Halt::Refusal(refusal)) => Err(refusal),
     }
+}
+
+#[implements("FR-1051-AC-4")]
+fn bare_from_abstract_model_join_supply<'p, O>(
+    package: &'p filament_contract_model::CheckedPackageV2,
+    supply: &AbstractModelJoinSupply,
+    join_budget: &mut filament_contract_model::NativeJoinBudget,
+) -> Result<BarePackage<'p>, ZoneCertificateRefusal<O>> {
+    let identity_bytes = supply
+        .identities
+        .to_bytes(package)
+        .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+    let identities = ReadIdentityRows::read(&identity_bytes, package, join_budget)
+        .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+    let equality_bytes = supply
+        .equality
+        .to_bytes(package)
+        .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+    let equality = ReadEqualityRows::read(&equality_bytes, package)
+        .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+    let bare = BarePackage::new(package)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            join_budget,
+        )
+        .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+    if !bare.has_complete_model_supply() {
+        return Err(ZoneCertificateRefusal::UnsupportedItem);
+    }
+    Ok(bare)
 }
 
 /// A clause: its TT-1 atom, or `None` for a TT-2 clause its automaton
