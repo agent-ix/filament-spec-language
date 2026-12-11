@@ -36,7 +36,7 @@ items = "spec/architecture/replay-split-items.toml"
 upward = 4
 sideways = 0
 scc_modules = 22
-items_upward = 102
+items_upward = 101
 items_sideways = 0
 
 [[crates]]
