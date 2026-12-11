@@ -169,10 +169,11 @@ submodules except the parts the listed exception rows name; "type items"
 allows the module's structs, enums, type aliases and traits and only the
 functions the check's data records under that row, each a service or codec
 function that derives no member value. Text in parentheses describes a row
-and does not narrow it. Where a module row and a row for one of its submodules or files both
-apply, the most specific one governs that submodule's items (B-5 does not
-admit what S-8 or S-9 names in `fsl_eval::simulation::model` or
-`::protocol`). That a function recorded under B-9, B-11 or B-12
+and does not narrow it. Where a type-items row or module row is nested under a broader row, the
+most specific row governs its items. B-15 narrows B-1's whole-crate extent
+for `fsl_foundation::task_transition` to its three listed types; all other
+Foundation items retain B-1 coverage. B-5 similarly does not admit what S-8
+or S-9 names in `fsl_eval::simulation::model` or `::protocol`. That a function recorded under B-9, B-11 or B-12
 derives no member value is checked by the review of the change that records
 it, not by the arch-lint check; B-10 admits data items only, which the check
 tests (AC-8).
@@ -193,7 +194,7 @@ tests (AC-8).
 | B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::graph_evidence`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items |
 | B-13 | Plan certificate evaluation | `fsl_eval::automaton::policy`, `fsl_eval::semantic_incomplete`, `fsl_eval::value::collections`, `fsl_eval::value::expression` | the items the check's data records |
 | B-14 | Moved model StateKey | `fsl_eval_kernel` | the items the check's data records |
-| B-15 | Shared task-transition data | `fsl_foundation::task_transition` | type items |
+| B-15 | Shared task-transition data (narrows B-1) | `fsl_foundation::task_transition` | type items |
 
 B-11's recorded `request::ReplayRequest::decode_model_subject` admits the
 same request members as the source/package request readers and checks only

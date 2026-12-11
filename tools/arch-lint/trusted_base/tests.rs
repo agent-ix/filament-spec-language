@@ -7,8 +7,8 @@ use ix_trace_rs::trace;
 use tempfile::TempDir;
 
 use super::{
-    check, data, index::Index, spec, BaseRow, Classes, Entry, ExceptionRow, Extent, NamedFrom,
-    Outcome, Policy, Rule, Subject,
+    check, data, index::Index, spec, BaseRow, Check, Classes, Entry, ExceptionRow, Extent, Named,
+    NamedFrom, Outcome, Policy, Rule, Subject,
 };
 
 mod route_rules;
@@ -734,35 +734,58 @@ fn moved_probabilistic_types_are_admitted_without_admitting_kernel_logic() {
 #[trace("FR-1051-AC-1", "FR-1051-AC-8")]
 #[test]
 fn shared_task_transition_types_admit_data_but_not_methods() {
-    const TASK_TRANSITION_DATA: &[BaseRow] = &[BaseRow {
-        id: "B-15",
-        modules: &["fsl_foundation::task_transition"],
-        prefix: "",
-        extent: Extent::TypeItems,
-        except: &[],
-        recorded: &[],
-        type_items: &[
-            "fsl_foundation::task_transition::TaskProductTransition",
-            "fsl_foundation::task_transition::TaskTransitionAction",
-            "fsl_foundation::task_transition::TaskTransitionIdentity",
-        ],
-    }];
     let fixture = Fixture::new();
     fixture.write(
         "fsl-foundation/src/lib.rs",
         "pub mod task_transition {\n    pub struct TaskTransitionIdentity;\n    pub enum TaskTransitionAction { Activate }\n    impl TaskTransitionAction { pub fn validate() {} }\n    pub enum TaskProductTransition { TerminalStutter }\n}",
     );
-    fixture.checker(
-        "use fsl_foundation::task_transition::{TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity};\npub fn probe(_: (TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity)) {\n    TaskTransitionAction::validate();\n}\n",
-    );
-    let outcome = fixture.run(&Policy {
-        base: TASK_TRANSITION_DATA,
-        ..BARE
-    });
-    assert!(outcome.errors.is_empty(), "{}", outcome.report());
-    assert_eq!(
-        outcome.findings,
-        ["checker code names fsl_foundation::task_transition::TaskTransitionAction::validate outside the trusted base: fsl-replay/src/certificate.rs:3"]
+    let index = Index::load(fixture.0.path(), |_| true).unwrap();
+    let checker = Check {
+        policy: &data::FSL,
+        index,
+        items: std::collections::HashMap::new(),
+        entries: std::collections::BTreeSet::new(),
+        codec: std::collections::BTreeSet::new(),
+    };
+    for path in [
+        "fsl_foundation::task_transition::TaskProductTransition",
+        "fsl_foundation::task_transition::TaskTransitionAction",
+        "fsl_foundation::task_transition::TaskTransitionIdentity",
+    ] {
+        let item = checker
+            .index
+            .types
+            .iter()
+            .find(|item| item.item.path == path)
+            .expect("the actual policy's shared data type exists in the fixture")
+            .item
+            .clone();
+        assert!(
+            checker.in_base(&Named {
+                path: item.path.clone(),
+                kind: Some(item.kind),
+                item: Some(item),
+            }),
+            "the actual policy admits {path}"
+        );
+    }
+    let method = checker
+        .index
+        .values
+        .iter()
+        .find(|item| {
+            item.item.path == "fsl_foundation::task_transition::TaskTransitionAction::validate"
+        })
+        .expect("the fixture's behavior method exists")
+        .item
+        .clone();
+    assert!(
+        !checker.in_base(&Named {
+            path: method.path.clone(),
+            kind: Some(method.kind),
+            item: Some(method),
+        }),
+        "the actual policy rejects methods nested under B-15"
     );
 }
 
