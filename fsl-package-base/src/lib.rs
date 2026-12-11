@@ -66,10 +66,10 @@ pub use source_enum_error::{
 #[cfg(feature = "std")]
 mod term_scan;
 
-#[cfg(all(feature = "std", feature = "test-support"))]
+#[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod number;
-#[cfg(all(feature = "std", feature = "test-support"))]
+#[cfg(feature = "std")]
 pub use number::*;
 
 #[cfg(feature = "std")]

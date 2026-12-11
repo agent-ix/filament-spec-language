@@ -11,20 +11,11 @@ use ix_trace_rs::implements;
 pub struct EmitLimits {
     /// Inclusive canonical byte count of one package (`emit.output_bytes`),
     /// used as given, including zero.
-    #[cfg(feature = "test-support")]
     pub output_bytes: u64,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) output_bytes: u64,
     /// Work for one consuming-use metadata construction, across all roots.
-    #[cfg(feature = "test-support")]
     pub use_location_work_units: u64,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) use_location_work_units: u64,
     /// Logical ownership for that producer's rows, copies and scratch data.
-    #[cfg(feature = "test-support")]
     pub use_location_storage: u64,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) use_location_storage: u64,
     /// The caller's I2 read limits for a read-back of this emission
     /// (`i2.*`), when the caller states them; `None` reads back under the
     /// bounded defaults.
