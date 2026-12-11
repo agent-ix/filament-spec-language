@@ -28,13 +28,14 @@ use fsl_replay::spine::{
     assertion_json, assertion_of, authenticate_emission, authenticate_package_trace,
     incomplete_json, incomplete_of, pending_report, read_ledger, write_ledger, AdmittedPosition,
     AdmittedValue, CarriedClauseLimits, ClauseDisposition, ClauseMark, ClauseOpen, ClauseProgress,
-    ClauseRefusal, ClauseRunReport, ClauseState, ClauseTraceKind, ContradictedDimension,
-    LedgerBinding, PackageAuthentication, ProgressAssertion, ProgressClosure, ProgressCompleteness,
+    ClauseRefusal, ClauseState, ClauseTraceKind, ContradictedDimension, LedgerBinding,
+    PackageAuthentication, ProgressAssertion, ProgressClosure, ProgressCompleteness,
     ProgressContradiction, ProgressLedger, ProgressLimitReached, ProgressLowerBoundary,
     ProgressRefusal, ProgressValue, SpineLimits, TemporalVerdict, TimestampedCover,
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
     TraceBinding, TraceInput,
 };
+use fsl_replay::ClauseRunReport;
 
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{

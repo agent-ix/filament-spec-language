@@ -95,7 +95,10 @@ paths = [
 name = "clause"
 package = "fsl-replay-clause"
 rank = 4
-paths = ["clause_evaluation", "spine::clause"]
+paths = [
+    "clause_evaluation", "spine::clause", "spine::native_result::clause_report",
+    "spine::refinement::clause_report",
+]
 
 [[crates]]
 name = "settle"

@@ -382,7 +382,11 @@ fn tc_3121_unit() -> Unit {
     )
 }
 
-fn tc_3121_run(clause: &str, snapshot: Snapshot, self_key: &str) -> crate::spine::ClauseRunReport {
+fn tc_3121_run(
+    clause: &str,
+    snapshot: Snapshot,
+    self_key: &str,
+) -> crate::spine::clause::ClauseRunReport {
     let (selection, snapshots) = selection(clause, snapshot, self_key);
     let document = config_version_domain_document();
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
@@ -493,7 +497,7 @@ fn version_advances_clause_report(
     child_post: Option<i64>,
     self_key: &str,
     result: bool,
-) -> crate::spine::ClauseRunReport {
+) -> crate::spine::clause::ClauseRunReport {
     let (pre, pre_bytes) = document_ref_and_bytes("tc-3121-pre", |label| {
         let objects = version_objects(root_pre, child_pre);
         super::frame::snapshot(label, "pre", &objects)
@@ -663,12 +667,12 @@ pub(super) fn run(
     clause: &str,
     snapshot: Snapshot,
     self_key: &str,
-) -> crate::spine::ClauseRunReport {
+) -> crate::spine::clause::ClauseRunReport {
     run_clause(clause_request(clause, snapshot, self_key, 1_000_000))
         .expect("a well-formed request always reports")
 }
 
-fn outcome_item(clause: &str, report: &crate::spine::ClauseRunReport) -> serde_json::Value {
+fn outcome_item(clause: &str, report: &crate::spine::clause::ClauseRunReport) -> serde_json::Value {
     let document = crate::OutcomeDocument::from_clause_runs(None, [(clause, report)])
         .expect("the completed clause run becomes an outcome item");
     let bytes = document.to_bytes().expect("the outcome document encodes");
@@ -753,7 +757,7 @@ fn outcome_documents_keep_state_clause_witnesses_for_invariant_pre_and_post() {
 /// Run the witness unit after editing its current snapshot document.
 fn run_with_snapshot_edit(
     edit: impl FnOnce(&mut serde_json::Value),
-) -> crate::spine::ClauseRunReport {
+) -> crate::spine::clause::ClauseRunReport {
     let mut request = clause_request("AllBelow", Snapshot::Low, "child", 1_000_000);
     let (label, bytes) = request
         .snapshots
@@ -2582,7 +2586,7 @@ fn tc_741_corpus_and_function_reports_carry_their_basis() {
         &mut comparison_owner
     ));
     let assert_version_unchanged_record =
-        |report: crate::spine::ClauseRunReport, basis, truth, post_version, pre_version| {
+        |report: crate::spine::clause::ClauseRunReport, basis, truth, post_version, pre_version| {
             assert_eq!(report.basis, basis);
             assert_eq!(report.disposition.truth(), Some(truth));
             let record = report

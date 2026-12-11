@@ -5,7 +5,7 @@
 use super::temporal::{finite, item_json, lasso, report, Unit};
 use super::*;
 use crate::proof_result::SettlementBasis;
-use crate::spine::ClauseRunReport;
+use crate::spine::clause::ClauseRunReport;
 use fsl_semantics::check::Edge;
 
 #[trace("FR-286-AC-9")]

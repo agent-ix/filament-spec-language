@@ -6,6 +6,8 @@
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_exact::Cancel;
+use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::{Source, SourceIdentity};
 use fsl_monitor::monitor::{
     MonitorClause, MonitorLimits, MonitorRefusal, MonitorVerdict, DEFAULT_RETAINED_POSITIONS,
 };
@@ -13,8 +15,6 @@ use fsl_monitor::monitor_session::{
     MonitorObservation, MonitorOpen, MonitorPosition, MonitorSession, MonitorStamp, MonitorState,
     MonitorTraceKind,
 };
-use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
     self, run_package_temporal, ContradictedDimension, DependencyInput, PackageAuthentication,
@@ -245,7 +245,7 @@ impl World {
         )
     }
 
-    fn batch_report(&self, name: &str, levels: &[i64]) -> fsl_replay::spine::ClauseRunReport {
+    fn batch_report(&self, name: &str, levels: &[i64]) -> fsl_replay::ClauseRunReport {
         let trace = TraceInput::Finite(
             levels
                 .iter()
@@ -2057,9 +2057,9 @@ fn a_finite_session_ignores_a_non_matching_selection_list() {
 // clause state, so its own properties are tested here, over the unit above.
 
 use fsl_replay::spine::{
-    AdmittedPosition, AdmittedValue, CarriedClauseLimits, ClauseOpen, ClauseRunReport, ClauseState,
-    ClauseTraceKind,
+    AdmittedPosition, AdmittedValue, CarriedClauseLimits, ClauseOpen, ClauseState, ClauseTraceKind,
 };
+use fsl_replay::ClauseRunReport;
 
 fn clause_node<'a>(
     world: &'a World,

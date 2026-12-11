@@ -6,7 +6,8 @@
 use super::clause_set::{admit, documents, Documents};
 use super::frame_replay::{config_version_unit, unit_for, Unit};
 use super::*;
-use crate::spine::{CallOutcome, CallRefusal, ClauseRunReport};
+use crate::spine::clause::ClauseRunReport;
+use crate::spine::{CallOutcome, CallRefusal};
 use filament_semantic_value::value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };

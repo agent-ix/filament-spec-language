@@ -110,11 +110,12 @@ use crate::proof_result::{
 use crate::result::{DisagreementCause, ReplayResult};
 use crate::shared_wire::bound::verdict::Decision;
 use crate::shared_wire::{LocatedReason, StateLocus, TransitionIdentity};
+use crate::spine::clause::ClauseRunReport;
 use crate::spine::kernel_undefined_reason;
 use crate::spine::{
     classify_clause_run, item_record, CallIncomplete, CallOutcome, CallRefusal, CheckedUnit,
-    ClauseDisposition, ClauseRunReport, CompileRefusal, EmittedUnit, FrontEndFailure,
-    ParsedUnitSource, ReasonWire, RunRefusal, TemporalUndefinedCause, TemporalVerdict,
+    ClauseDisposition, CompileRefusal, EmittedUnit, FrontEndFailure, ParsedUnitSource, ReasonWire,
+    RunRefusal, TemporalUndefinedCause, TemporalVerdict,
 };
 use crate::statistical::verdict::StatisticalVerdict;
 use crate::statistical::{self};
