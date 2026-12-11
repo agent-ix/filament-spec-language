@@ -1393,7 +1393,7 @@ fn with_package_settlement<R>(
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.emit).0,
             },
         );
         let mut records = super::super::analyze_items_with_diagnostics(

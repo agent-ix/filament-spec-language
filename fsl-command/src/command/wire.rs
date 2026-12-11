@@ -1263,8 +1263,8 @@ pub(super) struct MonitorTargetWire {
     pub counter: String,
     pub unit: String,
     pub width_bits: u32,
-    pub uncertainty: fsl_package::number::ExactRational,
-    pub max_event_rate: Option<fsl_package::number::ExactRational>,
+    pub uncertainty: fsl_package_base::number::ExactRational,
+    pub max_event_rate: Option<fsl_package_base::number::ExactRational>,
     pub max_reading_gap: u64,
 }
 
@@ -1274,7 +1274,7 @@ struct MonitorTargetMembers {
     counter: String,
     unit: String,
     width_bits: u32,
-    uncertainty: fsl_package::number::ExactRational,
+    uncertainty: fsl_package_base::number::ExactRational,
     max_event_rate: Box<RawValue>,
     max_reading_gap: u64,
 }
@@ -1290,13 +1290,13 @@ impl<'de> serde::Deserialize<'de> for MonitorTargetWire {
             None
         } else {
             Some(
-                serde_json::from_str::<fsl_package::number::ExactRational>(
+                serde_json::from_str::<fsl_package_base::number::ExactRational>(
                     members.max_event_rate.get(),
                 )
                 .map_err(|_| D::Error::custom("invalid MonitorTarget"))?,
             )
         };
-        let zero = |value: fsl_package::number::ExactRational| value.numerator() == 0;
+        let zero = |value: fsl_package_base::number::ExactRational| value.numerator() == 0;
         let invalid = members.counter.is_empty()
             || members.unit.is_empty()
             || !(1..=64).contains(&members.width_bits)

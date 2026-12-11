@@ -752,9 +752,13 @@ pub(super) fn clock_selections(
     let mut selections = provision.temporal_selections().to_vec();
     for derived in model_selections(package) {
         if !selections.iter().any(|held| {
-            held.source == derived.source
-                && held.declaration_span == derived.declaration_span
-                && held.trace == derived.trace
+            let (_, _, held_source, held_span, held_trace) =
+                fsl_package_base::internal::temporal_clock_selection_fields(held);
+            let (_, _, derived_source, derived_span, derived_trace) =
+                fsl_package_base::internal::temporal_clock_selection_fields(&derived);
+            held_source == derived_source
+                && held_span == derived_span
+                && held_trace == derived_trace
         }) {
             selections.push(derived);
         }
@@ -2432,7 +2436,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         let clock = fsl_package::ClockConfiguration::EventPosition {
             sequence_authority: "caller-events".into(),
         };
-        let selection = fsl_package::TemporalClockSelection::new(
+        let selection = fsl_package::temporal_clock_selection(
             package.checker_record().source().clone(),
             package
                 .checker_record()
@@ -2458,7 +2462,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         let mut replay_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.emit).0,
             },
         );
         let output_owner = &mut replay_owner;

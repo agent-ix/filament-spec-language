@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! EN-6's FR-331 provider manifest (FR-280): the data the zone engine
 //! publishes so the registry can route items to it, converted by FR-288's
-//! conversion as EN-1's is ([`crate::model_check::manifest`]).
+//! conversion as EN-1's is ([`fsl_engine_kernel::model_check::manifest`]).
 //!
 //! EN-6 settles `temporal-satisfaction` over a `bounded` and an `unbounded`
 //! domain: the timed claims, deadlock-freedom and time-lock-freedom items it
@@ -54,7 +54,7 @@ pub const FAIRNESS_KINDS: [FairnessLabel<'static>; 2] =
 pub const REDUCTIONS: [&str; 1] = [ReductionKind::Symmetry.as_str()];
 
 /// The provider option that selects a timed route (FR-243, FR-632).
-pub const METHOD: &str = crate::engine_kernel::manifest_ids::METHOD;
+pub const METHOD: &str = fsl_engine_kernel::engine_kernel::manifest_ids::METHOD;
 
 /// EN-6's one `method` value, its default: zone search (FR-239).
 pub const METHOD_ZONES: &str = "zones";

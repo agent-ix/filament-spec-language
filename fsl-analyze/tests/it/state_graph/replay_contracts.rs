@@ -269,15 +269,17 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
     let record = transact(&mut instance, |native| {
         fsl_replay::settle_state_graph(
             native,
-            &fsl_replay::StateGraphMethod {
-                limits: no_samples(),
-                max_depth: None,
-                seed: DEFAULT_WITNESS_SEED,
-                state_constraint: false,
-            },
-            &world.subject(&["g"], UNLIMITED),
-            world.claim("CanStillWin"),
-            &crate::fill::tcb_01_event_position_selection(&world.package),
+            fsl_replay::StateGraphSettlementContext::new(
+                &fsl_replay::StateGraphMethod {
+                    limits: no_samples(),
+                    max_depth: None,
+                    seed: DEFAULT_WITNESS_SEED,
+                    state_constraint: false,
+                },
+                &world.subject(&["g"], UNLIMITED),
+                world.claim("CanStillWin"),
+                &crate::fill::tcb_01_event_position_selection(&world.package),
+            ),
             &mut graph_output_owner,
             &Cancel::new(),
             |offered, replay_owner| {

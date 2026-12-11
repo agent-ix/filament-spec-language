@@ -59,8 +59,7 @@ pub(crate) fn replay_model_trace_with_temporal_selections(
     fsl_replay::replay_model_trace_with_temporal_selections(
         wire,
         &packages,
-        subject,
-        envelope,
+        fsl_replay::ModelTraceEvidence { subject, envelope },
         None,
         selections,
         limits,

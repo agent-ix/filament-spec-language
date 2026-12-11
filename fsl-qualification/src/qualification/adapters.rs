@@ -1031,7 +1031,10 @@ fn run(
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: accounting.0.work_units,
-            output_bytes: limits.spine.package.emit().output_bytes,
+            output_bytes: fsl_package_base::internal::emit_limit_values(
+                &limits.spine.package.emit(),
+            )
+            .0,
         },
     );
     let mut result = spine::run(fsl_replay::RunRequest::new(

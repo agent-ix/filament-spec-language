@@ -20,8 +20,8 @@ use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::Span;
 use fsl_package as pkg;
 use fsl_package::{
-    clock_kind, is_model_binding_name, profile_clock_kind, ClockSelectionDeclaration,
-    ClockSelectionRefusal, EmitRefusal, TemporalClockSelection,
+    clock_kind, is_model_binding_name, profile_clock_kind, ClockSelectionRefusal, EmitRefusal,
+    TemporalClockSelection,
 };
 use fsl_package_base::ClockSelectionCause;
 use ix_trace_rs::implements;
@@ -248,13 +248,13 @@ impl RequestClocks {
             .find(|name| !used.contains(&(true, (*name).clone())))
         {
             return Err(emit_refusal(
-                ClockSelectionRefusal {
-                    cause: ClockSelectionCause::UnusedClockSelection,
-                    clock: name.clone(),
-                    declaration: None,
-                    supplied: None,
-                    unit: None,
-                },
+                fsl_package_base::internal::clock_selection_refusal(
+                    ClockSelectionCause::UnusedClockSelection,
+                    name.clone(),
+                    None,
+                    None,
+                    None,
+                ),
                 None,
             ));
         }
@@ -265,13 +265,13 @@ impl RequestClocks {
                 .find(|name| !used.contains(&(false, (*name).clone())))
             {
                 return Err(emit_refusal(
-                    ClockSelectionRefusal {
-                        cause: ClockSelectionCause::UnusedClockSelection,
-                        clock: name.clone(),
-                        declaration: None,
-                        supplied: None,
-                        unit: None,
-                    },
+                    fsl_package_base::internal::clock_selection_refusal(
+                        ClockSelectionCause::UnusedClockSelection,
+                        name.clone(),
+                        None,
+                        None,
+                        None,
+                    ),
                     None,
                 ));
             }
@@ -302,13 +302,17 @@ impl RequestClocks {
             };
             for (trace, clock) in derived_configurations(&declaration, traces)?.unwrap_or_default()
             {
-                let mut selection = fsl_package::temporal_clock_selection(
+                let selection = fsl_package::temporal_clock_selection(
                     declaration.source.clone(),
                     declaration.span,
                     clock,
                 );
-                selection.trace = trace.map(Into::into);
-                selections.push(selection);
+                selections.push(
+                    fsl_package_base::internal::temporal_clock_selection_with_trace(
+                        selection,
+                        trace.map(Into::into),
+                    ),
+                );
             }
         }
         Ok(selections)
@@ -349,13 +353,13 @@ impl RequestClocks {
             .find(|name| is_model_binding_name(name))
         {
             return Err(emit_refusal(
-                ClockSelectionRefusal {
-                    cause: ClockSelectionCause::ReservedClockName,
-                    clock: name.clone(),
-                    declaration: None,
-                    supplied: None,
-                    unit: None,
-                },
+                fsl_package_base::internal::clock_selection_refusal(
+                    ClockSelectionCause::ReservedClockName,
+                    name.clone(),
+                    None,
+                    None,
+                    None,
+                ),
                 None,
             ));
         }
@@ -374,9 +378,11 @@ impl RequestClocks {
             } else if is_model_binding_name(declaration.clock) {
                 continue;
             } else {
-                let at_fault = || ClockSelectionDeclaration {
-                    name: declaration.name.to_owned(),
-                    profile: declaration.profile,
+                let at_fault = || {
+                    fsl_package_base::internal::clock_selection_declaration(
+                        declaration.name.to_owned(),
+                        declaration.profile,
+                    )
                 };
                 let locus = region(
                     &declaration.source,
@@ -388,25 +394,25 @@ impl RequestClocks {
                         continue;
                     }
                     return Err(emit_refusal(
-                        ClockSelectionRefusal {
-                            cause: ClockSelectionCause::MissingClockSelection,
-                            clock: declaration.clock.to_owned(),
-                            declaration: Some(at_fault()),
-                            supplied: None,
-                            unit: None,
-                        },
+                        fsl_package_base::internal::clock_selection_refusal(
+                            ClockSelectionCause::MissingClockSelection,
+                            declaration.clock.to_owned(),
+                            Some(at_fault()),
+                            None,
+                            None,
+                        ),
                         locus,
                     ));
                 };
                 if clock_kind(clock) != expected {
                     return Err(emit_refusal(
-                        ClockSelectionRefusal {
-                            cause: ClockSelectionCause::ClockKindMismatch,
-                            clock: declaration.clock.to_owned(),
-                            declaration: Some(at_fault()),
-                            supplied: Some(clock_kind(clock)),
-                            unit: None,
-                        },
+                        fsl_package_base::internal::clock_selection_refusal(
+                            ClockSelectionCause::ClockKindMismatch,
+                            declaration.clock.to_owned(),
+                            Some(at_fault()),
+                            Some(clock_kind(clock)),
+                            None,
+                        ),
                         locus,
                     ));
                 }
@@ -417,13 +423,17 @@ impl RequestClocks {
                 vec![(None, clock.clone())]
             };
             for (trace, clock) in clocks {
-                let mut selection = fsl_package::temporal_clock_selection(
+                let selection = fsl_package::temporal_clock_selection(
                     declaration.source.clone(),
                     declaration.span,
                     clock,
                 );
-                selection.trace = trace.map(Into::into);
-                selections.push(selection);
+                selections.push(
+                    fsl_package_base::internal::temporal_clock_selection_with_trace(
+                        selection,
+                        trace.map(Into::into),
+                    ),
+                );
             }
         }
         Ok(selections)
@@ -847,16 +857,16 @@ pub(crate) fn check_clock_refusal(
         ),
     };
     Some(emit_refusal(
-        ClockSelectionRefusal {
+        fsl_package_base::internal::clock_selection_refusal(
             cause,
-            clock: clock.clone(),
-            declaration: Some(ClockSelectionDeclaration {
-                name: declaration.clone(),
-                profile: *profile,
-            }),
+            clock.clone(),
+            Some(fsl_package_base::internal::clock_selection_declaration(
+                declaration.clone(),
+                *profile,
+            )),
             supplied,
             unit,
-        },
+        ),
         regions.refusal_region(refusal),
     ))
 }

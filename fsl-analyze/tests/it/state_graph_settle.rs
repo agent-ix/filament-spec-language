@@ -34,8 +34,8 @@ use fsl_replay::{
     GraphWitness, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelPath,
     OpenCause, ProofBasis, ReachedLimit, ReplayResultVerdict, ResultLabel, RunEnd, SettlementBasis,
     StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome, StateGraphMethod,
-    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue, Truth, WitnessPath,
-    WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
+    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, StateGraphSettlementContext,
+    TerminalValue, Truth, WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -292,10 +292,12 @@ fn settle_with<I: InstanceTransaction>(
     let replay = &mut settling.replay;
     let settled = settle_state_graph(
         source,
-        &settling.method,
-        &subject,
-        world.claim(claim),
-        &crate::fill::tcb_01_event_position_selection(&world.package),
+        StateGraphSettlementContext::new(
+            &settling.method,
+            &subject,
+            world.claim(claim),
+            &crate::fill::tcb_01_event_position_selection(&world.package),
+        ),
         output_owner,
         &settling.cancel,
         |_, _replay_owner| {
@@ -2925,10 +2927,12 @@ fn a_claim_the_request_package_does_not_hold_settles_failed() {
     let record = transact(&mut instance, |native| {
         settle_state_graph(
             native,
-            &method(ModelCheckLimits::default()),
-            &foreign_subject,
-            world.claim("ReachesTwo"),
-            &[],
+            StateGraphSettlementContext::new(
+                &method(ModelCheckLimits::default()),
+                &foreign_subject,
+                world.claim("ReachesTwo"),
+                &[],
+            ),
             &mut graph_output_owner,
             &Cancel::new(),
             |_, _replay_owner| {
@@ -3160,10 +3164,12 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
         transact(&mut instance, |native| {
             settle_state_graph(
                 native,
-                &method(no_samples()),
-                &subject,
-                world.claim("ReachesTwo"),
-                &crate::fill::tcb_01_event_position_selection(&world.package),
+                StateGraphSettlementContext::new(
+                    &method(no_samples()),
+                    &subject,
+                    world.claim("ReachesTwo"),
+                    &crate::fill::tcb_01_event_position_selection(&world.package),
+                ),
                 &mut graph_output_owner,
                 &Cancel::new(),
                 |_, _replay_owner| {
