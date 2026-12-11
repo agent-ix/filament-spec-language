@@ -2065,7 +2065,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             return Ok(steps.clone());
         }
         let steps = self.timed(self.timed.guarded_expansion(state))?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let steps = fsl_engine_kernel::model_check::scripted::apply_guarded_for_test(state, steps);
         let mut steps = steps;
         if matches!(self.judged, Judged::StateGraph) {

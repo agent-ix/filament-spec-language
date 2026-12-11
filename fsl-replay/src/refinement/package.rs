@@ -20,7 +20,7 @@ use super::read::{
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
-mod vocabulary;
+pub(super) mod vocabulary;
 pub use vocabulary::{
     Expression, Field, Object, OpenArgumentRows, OperationTarget, PackageRefinement,
     PackageRefinementRefusal, Population, RefinementPackageStep, Target,

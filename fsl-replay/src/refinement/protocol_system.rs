@@ -10,7 +10,7 @@ use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolFairness, ProtocolFairnessError, ProtocolRefusal, ProtocolState,
-    ProtocolSystem, ProtocolTransition, Ra, ResolvedMemory, Sc, SubjectMemory, Tso,
+    ProtocolSystem, ProtocolTransition, ResolvedMemory, Sc, SubjectMemory,
 };
 use fsl_eval::simulation::{
     Cut, EncodingRefusal, Expansion, ExpansionStop, SubjectSystem, TransitionSystem,
@@ -18,6 +18,9 @@ use fsl_eval::simulation::{
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{Setting, SettingLimits};
 use ix_trace_rs::implements;
+
+mod vocabulary;
+pub use vocabulary::ProtocolSystemKind;
 
 use super::vocabulary::{ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness};
 use crate::certificate::protocol_fairness::{fairness_set, FairnessInputs};
@@ -106,16 +109,6 @@ impl Default for ReplayTransitions {
             retained: std::cell::RefCell::new(fresh_retained(None)),
         }
     }
-}
-
-/// The admitted protocol system's selected memory model.
-pub enum ProtocolSystemKind<'a> {
-    /// Sequential consistency.
-    Sc(ProtocolSystem<'a, Sc>),
-    /// Total store order.
-    Tso(ProtocolSystem<'a, Tso>),
-    /// Release-acquire.
-    Ra(ProtocolSystem<'a, Ra>),
 }
 
 /// A bounded expansion of a protocol candidate with its terminal class.
