@@ -10,7 +10,7 @@ mod retained_owner_tests {
     use crate::model::intake::NormalizedModel;
     use crate::model::observation::admit_current_snapshot_with_provenance;
     use crate::model::observation::{DocumentRef, ObservationLimits};
-    use crate::model::state::*;
+    use fsl_semantics_model::model::state::*;
     use filament_checked::model::domain_package::DomainPackageRef;
     use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind};
     use filament_semantic_value::declaration::TypeEnvironment;

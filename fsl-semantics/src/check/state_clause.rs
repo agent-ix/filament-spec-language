@@ -584,7 +584,8 @@ pub(crate) fn population_of(
             )
         })
         .collect();
-    crate::model::state::population_candidates(&tables, object, types).map(|candidate| {
+    fsl_semantics_model::model::state::population_candidates(&tables, object, types)
+        .map(|candidate| {
         candidate.map(|(member, ordinal, maximum)| {
             filament_checked::construct::population_domain(member, ordinal, maximum)
         })
@@ -609,7 +610,7 @@ pub(crate) fn populations_overlapping(
             )
         })
         .collect();
-    crate::model::state::overlapping_population_candidates(&tables, object, types)
+    fsl_semantics_model::model::state::overlapping_population_candidates(&tables, object, types)
         .into_iter()
         .map(|(member, ordinal, maximum)| {
             filament_checked::construct::population_domain(member, ordinal, maximum)

@@ -10,7 +10,7 @@ use ix_trace_rs::implements;
 
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::observation::{observation_admission, AdmissionFailure};
-use crate::model::state::{ModelDeclarationTable, StateModel, StateTypes};
+use fsl_semantics_model::model::state::{ModelDeclarationTable, StateModel, StateTypes};
 
 use super::{AssemblyRefusal, ModelTimeSource, TimedModelDraft};
 
