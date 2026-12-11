@@ -127,14 +127,9 @@ pub(super) fn assert_tuple_evaluator_parity(
         )
         .expect("supply joins");
     let source = compiled.checked();
-    let relation = &source.graph().step_relations()[0];
+    let relation = &source.checked().step_relations()[0];
     let descriptor =
-        ModelRelationDescriptor::of_source(
-        source,
-        relation,
-        &source.graph().step_relation_facts()[0],
-    )
-    .expect("source descriptor");
+        ModelRelationDescriptor::of_source(source, relation).expect("source descriptor");
     let form = bare
         .model_relation_form(&bare.claim_name(relation.name()).expect("claim"))
         .expect("package relation form");
@@ -166,7 +161,7 @@ pub(super) fn assert_tuple_evaluator_parity(
         .iter()
         .zip(descriptor.executions())
         .map(|(system, (_, operation))| {
-            let operation = fsl_semantics::check::operation_text(operation)
+            let operation = fsl_semantics::model::operation::operation_text(operation)
                 .expect("checked operation identity encodes");
             let operation = operation.as_str();
             system
@@ -886,7 +881,7 @@ fn assert_declaration_order_and_distinct_aliases(separate_models: bool) {
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let source_read = fsl_package::read_evaluation_package(
         compiled.checked(),
-        fsl_semantics::library::LibraryName::new(compiled.checked().graph().package_name())
+        fsl_semantics::library::LibraryName::new(compiled.checked().checked().package_name())
             .expect("package name"),
         &packages,
         limits,
@@ -925,7 +920,7 @@ fn assert_declaration_order_and_distinct_aliases(separate_models: bool) {
     );
     assert_eq!(
         package.span(),
-        compiled.checked().graph().step_relation_facts()[0].span()
+        compiled.checked().checker_record().step_relation_facts()[0].span()
     );
     assert_eq!(
         package
@@ -1249,7 +1244,9 @@ fn hp1_package_ambiguous_model_read_fails_only_its_item() {
 #[test]
 fn relation_emission_retains_exact_execution_clause_joins() {
     use filament_semantic_value::temporal::StateClauseKind;
-    use fsl_semantics::check::{AggregateTerm, BindingValue, BodyTerm, GroupMember, LeafTerm, MemberTerm};
+    use fsl_semantics::check::{
+        AggregateTerm, BindingValue, BodyTerm, GroupMember, LeafTerm, MemberTerm,
+    };
     use fsl_semantics::value::Member;
 
     fn binding<'a>(aggregate: &'a AggregateTerm, name: &str) -> &'a BindingValue {
@@ -1289,7 +1286,7 @@ fn relation_emission_retains_exact_execution_clause_joins() {
             )
             .expect("both models and their independent invariants check"),
     );
-    let graph = source.graph().semantic_graph();
+    let graph = source.checker_record().semantic_graph();
     let relation = graph
         .nodes()
         .find(|node| node.semantic_form() == "step_relation")

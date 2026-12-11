@@ -195,7 +195,7 @@ fn collect_time_unit_scales(
     source: Option<&SourceCheck<'_>>,
     bare: Option<&BarePackage<'_>>,
 ) -> BTreeMap<Box<str>, ClockScale> {
-    use fsl_semantics::source::TimeUnitCause;
+    use filament_checked::model::time_unit::TimeUnitScale;
     let mut scales = BTreeMap::new();
     for binding in &rows.bindings {
         let Some(unit) = clock_time_unit(&binding.clock) else {
@@ -203,11 +203,13 @@ fn collect_time_unit_scales(
         };
         let declared = || package_declares_unit(package, unit);
         let scale = match (source, bare) {
-            (Some(source), _) => match source.read.source().graph().time_unit_scale(unit) {
-                Ok(scale) => ClockScale::PerSecond(scale.clone()),
-                Err(TimeUnitCause::UnknownUnit { .. }) => ClockScale::Count,
-                Err(TimeUnitCause::NoTimeDimension { .. }) if !declared() => ClockScale::Count,
-                Err(_) => ClockScale::Unreadable,
+            (Some(source), _) => match source.read.source().checked().time_unit_scale(unit) {
+                TimeUnitScale::Scale(scale) => ClockScale::PerSecond(scale.clone()),
+                TimeUnitScale::Unknown => ClockScale::Count,
+                TimeUnitScale::NoTimeDimension if !declared() => ClockScale::Count,
+                TimeUnitScale::NoTimeDimension | TimeUnitScale::Unreadable => {
+                    ClockScale::Unreadable
+                }
             },
             (None, Some(bare)) => match bare.time_unit_scale(unit) {
                 Some(scale) => ClockScale::PerSecond(scale),
@@ -264,7 +266,7 @@ impl<'p> EvidencePackage<'p> {
     ) -> Result<Self, PackageMismatch> {
         let rows = PackageRows::of_read(read)?;
         let held = emission.temporal_rows();
-        let graph = read.source().graph();
+        let graph = read.source().checked();
         if !held.clauses().iter().all(|found| {
             let (declaration, occurrence) =
                 fsl_package_base::internal::temporal_clause_ref_fields(found);
@@ -313,7 +315,7 @@ impl<'p> EvidencePackage<'p> {
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, PackageMismatch> {
         let rows = PackageRows::of_read(read)?;
-        let graph = read.source().graph();
+        let graph = read.source().checked();
         let mut clauses: Vec<TemporalClauseRef> = Vec::new();
         for row in &rows.names {
             let mut named = graph
@@ -409,7 +411,6 @@ impl<'p> EvidencePackage<'p> {
         let identities = match source.as_ref().map(|held| {
             held.read
                 .source()
-                .graph()
                 .selected_rows()
                 .exact_identities(held.read.admitted(), budget)
         }) {
@@ -657,7 +658,7 @@ impl<'p> EvidencePackage<'p> {
             let node = source
                 .read
                 .source()
-                .graph()
+                .checked()
                 .temporal_clauses()
                 .get(fsl_package_base::internal::temporal_clause_ref_position(found))
                 .ok_or_else(unresolved)?;

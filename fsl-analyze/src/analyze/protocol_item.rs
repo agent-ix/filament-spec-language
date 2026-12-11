@@ -188,7 +188,7 @@ pub(super) fn has_non_atomic_access(
         return false;
     };
     let over = over_instance(binding, over);
-    let Some(checked) = package.graph().protocol(&protocol.protocol) else {
+    let Some(checked) = package.checked().protocol(&protocol.protocol) else {
         return false;
     };
     let Ok(memory) = ResolvedMemory::resolve(checked, &protocol.memory) else {
@@ -245,7 +245,7 @@ pub(super) fn protocol_clause_item<'a>(
     } else {
         match form.item_kind {
             ItemKind::Formula => {
-                Some(package.graph().temporal_clauses().iter().find(|node| {
+                Some(package.checked().temporal_clauses().iter().find(|node| {
                     node.identity() == claim.node() && node.claim() == claim.origin()
                 })?)
             }
@@ -258,12 +258,12 @@ pub(super) fn protocol_clause_item<'a>(
                 return None;
             }
             let repeat = package
-                .graph()
+                .checked()
                 .protocol_node_keys(&protocol.protocol)?
                 .nodes()
                 .iter()
                 .find_map(|(repeat, node)| (node == claim.node()).then_some(*repeat))?;
-            let checked = package.graph().protocol(&protocol.protocol)?;
+            let checked = package.checked().protocol(&protocol.protocol)?;
             checked
                 .slots()
                 .repeats()
@@ -500,7 +500,7 @@ fn replay_protocol(
         fsl_replay::CounterexampleKind::LoopProof(proof) => {
             let protocol_node = inputs
                 .package
-                .graph()
+                .checked()
                 .protocol_node_keys(protocol_name)
                 .and_then(|keys| keys.clause())
                 .ok_or_else(|| fault("loop-proof-protocol-identity"))?;
@@ -517,7 +517,7 @@ fn replay_protocol(
     let result = if matches!(payload.kind, fsl_replay::CounterexampleKind::LoopProof(_)) {
         let model_root = inputs
             .package
-            .graph()
+            .checker_record()
             .model_roots()
             .map(|(_, root)| root)
             .find(|root| {

@@ -298,8 +298,8 @@ fn build_configured(
         Plan::of(claim, limits.max_automaton_states, automaton_meter).map_err(|fault| {
             plan_refusal(
                 fault,
-                claim.facts().occurrence(),
-                fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
+                claim.claim().occurrence(),
+                fsl_semantics::check::timed_form_member_path(claim.claim()),
             )
         })?;
     let bindings = match &claim.over() {

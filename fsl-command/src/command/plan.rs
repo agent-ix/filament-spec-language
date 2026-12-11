@@ -196,7 +196,7 @@ pub(super) fn run_bytes(
             let non_plan_form = plan_request
                 .plan
                 .as_deref()
-                .and_then(|name| non_plan_declaration_form(package.graph(), name));
+                .and_then(|name| non_plan_declaration_form(package.checker_record(), name));
             let plan = select(&plans, plan_request.plan.as_deref(), non_plan_form)?;
             let mut provision =
                 SourceProvision::default().with_temporal_selections(selections.to_vec());
@@ -216,7 +216,7 @@ pub(super) fn run_bytes(
                 max_value_bits: plan_request.max_value_bits,
                 certification: super::analyze::certification_for_profile(
                     certification,
-                    package.graph().assurance_profile_selected(),
+                    package.checker_record().assurance_profile_selected(),
                 ),
             };
             // The native-run request carries no analysis limits or deadline member
@@ -274,8 +274,8 @@ pub(super) fn run_bytes(
                 let input = fsl_eval::simulation::model::ModelCheckInput::source(package);
                 fsl_semantics::model::observation::admit_current_snapshot(
                     fsl_semantics::model::observation::ModelSelections::new(
-                        package.graph().model_selections(),
-                        package.graph().source_packages(),
+                        package.checked().model_selections(),
+                        package.checker_record().source_packages(),
                     ),
                     input.types,
                     &packages,
@@ -356,7 +356,7 @@ pub(super) fn run_bytes(
                 .binding_with_source_packages(
                     &packages,
                     &documents,
-                    package.graph().source_packages(),
+                    package.checker_record().source_packages(),
                 )
                 .map_err(|ambiguity| {
                     refuse(
@@ -393,14 +393,14 @@ pub(super) fn run_bytes(
                 .map_err(plan_refusal)?
                 .into_value();
                 Some(
-                    outcome::dispositions(outcome, package.graph().package_name())
+                    outcome::dispositions(outcome, package.checked().package_name())
                         .map_err(RunCause::clause_output)?,
                 )
             } else {
                 None
             };
             let run = outcome::PlanRunOutcome {
-                package: package.graph().package_name().to_owned(),
+                package: package.checked().package_name().to_owned(),
                 plan: plan.plan.name.clone(),
                 document: if plan_request.emit {
                     Some(
@@ -520,18 +520,21 @@ fn select<'p>(
 /// resolves to a declaration that is not a verification plan.
 #[implements("FSpec-FR-824-AC-2")]
 fn non_plan_declaration_form(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     name: &str,
 ) -> Option<&'static str> {
     let is_claim = graph
+        .checked()
         .state_clauses()
         .iter()
         .any(|claim| claim.name() == name)
         || graph
+            .checked()
             .temporal_clauses()
             .iter()
             .any(|claim| claim.clause().name() == name)
         || graph
+            .checked()
             .state_graph_claims()
             .iter()
             .any(|claim| claim.name() == name)
@@ -540,16 +543,23 @@ fn non_plan_declaration_form(
             .iter()
             .any(|claim| claim.name == name)
         || graph
+            .checked()
             .hyper_clauses()
             .iter()
             .any(|claim| claim.name() == name)
         || graph
+            .checked()
             .task_sets()
             .claims()
             .iter()
             .any(|claim| claim.name() == name)
-        || graph.refinements().iter().any(|claim| claim.name() == name)
         || graph
+            .checked()
+            .refinements()
+            .iter()
+            .any(|claim| claim.name() == name)
+        || graph
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()

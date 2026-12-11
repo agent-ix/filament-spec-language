@@ -3568,7 +3568,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             Box::new(PackageHyperSubject::new(
                 input,
                 clause,
-                facts,
                 source,
                 self.binding.clone(),
                 self.limits,

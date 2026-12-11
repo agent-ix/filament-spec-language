@@ -2299,7 +2299,7 @@ mod tests {
         .expect("the package is inspectable")
         .into_value();
         let seven = package
-            .graph()
+            .checker_record()
             .semantic_graph()
             .nodes()
             .find(|node| {

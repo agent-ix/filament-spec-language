@@ -55,10 +55,10 @@ fn closed_source_and_package_publish_the_actual_finish_absence_witness_and_repla
                 observation["clocks"] = json!({"c":1});
             }
             let protocol = package
-                .graph()
+                .checked()
                 .protocol("Pay")
                 .expect("original checked protocol");
-            let finish = &package.graph().protocol_node_keys("Pay").unwrap().nodes()
+            let finish = &package.checked().protocol_node_keys("Pay").unwrap().nodes()
                 [&protocol.finish().as_ref().unwrap().0];
             let execution: fsl_foundation::WorkflowInstanceKey =
                 serde_json::from_value(recording["execution_instance"].clone()).unwrap();
@@ -162,8 +162,8 @@ fn source_and_package_raw_selected_key_refusal_names_its_first_actual_member() {
             );
             let actual: fsl_foundation::WorkflowInstanceKey =
                 serde_json::from_value(recording["execution_instance"].clone()).unwrap();
-            let protocol = package.graph().protocol("Pay").unwrap();
-            let finish = &package.graph().protocol_node_keys("Pay").unwrap().nodes()
+            let protocol = package.checked().protocol("Pay").unwrap();
+            let finish = &package.checked().protocol_node_keys("Pay").unwrap().nodes()
                 [&protocol.finish().as_ref().unwrap().0];
             let identity = fsl_foundation::WorkflowInstanceKey::try_new(
                 actual.authority().to_owned(),

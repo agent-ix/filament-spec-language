@@ -193,7 +193,7 @@ pub fn search_candidates<T, E>(
     source: &str,
     model: &HybridForm,
     checked_model: &CheckedHybridModel,
-    checked_graph: &fsl_semantics::CheckedGraph,
+    checked_graph: &fsl_semantics::check::SourceCheckedGraph,
     synthesis: &CheckedHybridSynthesis,
     minimum: u64,
     maximum: u64,
@@ -404,7 +404,7 @@ pub fn admit_candidate(
 /// final-mode hybrid-plan candidate.
 #[implements("FSpec-FR-819-AC-1")]
 pub fn validate_final_mode_candidate(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     package_bytes: &[u8],
     model_documents: &fsl_semantics::model::intake::ModelPackageInput,
     read_limits: fsl_package_base::V2ReadLimits,
@@ -625,7 +625,7 @@ pub fn execute_hybrid_plan(
             "the checked hybrid grammar has no model name",
         ))?;
     let model = package
-        .graph()
+        .checker_record()
         .hybrid_models()
         .iter()
         .find(|model| model.name.as_str() == model_name)
@@ -647,7 +647,8 @@ pub fn execute_hybrid_plan(
             reason: serde_json::json!({"type": "unsupported_construct", "construct": "hybrid-plan-goal"}),
         });
     };
-    let schedule = match one_step_schedule(package.graph(), model, goal_mode, grid, cancel) {
+    let schedule = match one_step_schedule(package.checker_record(), model, goal_mode, grid, cancel)
+    {
         Ok(schedule) => schedule,
         Err(ScheduleFailure::GridExhausted) => {
             return Ok(HybridPlanExecution::Plan {
@@ -677,7 +678,7 @@ pub fn execute_hybrid_plan(
         }
     };
     let provider_request = fsl_replay::HybridPlanSolveRequest {
-        graph: package.graph(),
+        graph: package.checker_record(),
         wire,
         model,
         synthesis: synthesis_node,
@@ -817,7 +818,7 @@ fn empty_plan_result(
 /// Derive a checked one-step candidate through the hybrid reference provider.
 #[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
 pub(crate) fn one_step_schedule(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     model: &fsl_semantics::check::CheckedHybridModel,
     goal: fsl_semantics::check::ModeIndex,
     grid: &Rational,

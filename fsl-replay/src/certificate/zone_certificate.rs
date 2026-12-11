@@ -1125,6 +1125,51 @@ pub fn check_state_graph_certificate<O: Clone + Eq + ZoneObligation>(
     Ok((verdict, decision))
 }
 
+/// `item` with each record it borrows replaced by `package`'s own record of
+/// the same occurrence, or `None` when the package holds no such record.
+fn own_item<'a>(package: &'a CheckedPackage, item: CertifiedItem<'a>) -> Option<CertifiedItem<'a>> {
+    Some(match item {
+        CertifiedItem::Refinement {
+            refinement,
+            abstract_package,
+            abstract_initial,
+        } => {
+            let graph = package.checker_record();
+            let occurrence = refinement.facts().requirement_occurrence()?;
+            let refinement = graph
+                .checked()
+                .refinements()
+                .iter()
+                .zip(graph.refinement_facts())
+                .find(|(_, own)| own.requirement_occurrence() == Some(occurrence))
+                .map(|(own, facts)| fsl_semantics::source::SourceRefinement::new(own, facts))?;
+            CertifiedItem::Refinement {
+                refinement,
+                abstract_package,
+                abstract_initial,
+            }
+        }
+        CertifiedItem::StateGraph { claim, over } => {
+            let claim = package
+                .checked()
+                .state_graph_claims()
+                .iter()
+                .find(|own| own.name() == claim.name())
+                .filter(|own| own.occurrence() == claim.occurrence())?;
+            CertifiedItem::StateGraph { claim, over }
+        }
+        CertifiedItem::Schedulability { claim } => {
+            let claim = package.checked().task_sets().claims().iter().find(|own| {
+                own.name() == claim.name()
+                    && fsl_semantics::source::schedule_claim_occurrence(own)
+                        == fsl_semantics::source::schedule_claim_occurrence(claim)
+            })?;
+            CertifiedItem::Schedulability { claim }
+        }
+        item => item,
+    })
+}
+
 #[implements("FR-125-AC-7")]
 #[implements("FR-245-AC-1", "FR-1051-AC-4")]
 fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
@@ -1158,54 +1203,9 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         recompiled: Box::new(ItemIdentity::Other),
     };
     let item = match request.subject.package {
-        super::subject::SubjectPackage::Source { package, .. } => match request.item.clone() {
-            CertifiedItem::Refinement {
-                refinement,
-                abstract_package,
-                abstract_initial,
-            } => {
-                let graph = package.graph();
-                let occurrence = refinement
-                    .facts()
-                    .requirement_occurrence()
-                    .ok_or_else(absent)?;
-                let refinement = graph
-                    .refinements()
-                    .iter()
-                    .zip(graph.refinement_facts())
-                    .find(|(_, own)| own.requirement_occurrence() == Some(occurrence))
-                    .map(|(own, facts)| fsl_semantics::source::SourceRefinement::new(own, facts))
-                    .ok_or_else(absent)?;
-                CertifiedItem::Refinement {
-                    refinement,
-                    abstract_package,
-                    abstract_initial,
-                }
-            }
-            CertifiedItem::StateGraph { claim, over } => {
-                let claim = package
-                    .graph()
-                    .state_graph_claim(claim.name())
-                    .filter(|own| own.occurrence() == claim.occurrence())
-                    .ok_or_else(absent)?;
-                CertifiedItem::StateGraph { claim, over }
-            }
-            CertifiedItem::Schedulability { claim } => {
-                let claim = package
-                    .graph()
-                    .task_sets()
-                    .claims()
-                    .iter()
-                    .find(|own| {
-                        own.name() == claim.name()
-                            && fsl_semantics::source::schedule_claim_occurrence(own)
-                                == fsl_semantics::source::schedule_claim_occurrence(claim)
-                    })
-                    .ok_or_else(absent)?;
-                CertifiedItem::Schedulability { claim }
-            }
-            item => item,
-        },
+        super::subject::SubjectPackage::Source { package, .. } => {
+            own_item(package, request.item.clone()).ok_or_else(absent)?
+        }
         super::subject::SubjectPackage::Package(_) => request.item.clone(),
     };
     let request = ZoneCertificateRequest { item, ..request };
@@ -4333,7 +4333,7 @@ impl<O> Checker<'_, '_, O> {
     fn predicate_values(
         &self,
         predicate: &filament_checked::model::state_graph::CheckedStatePredicate,
-        role: fsl_semantics::check::PredicateRole,
+        role: filament_checked::model::state_graph::PredicateRole,
         over: Option<&filament_exact::ObjectReference>,
     ) -> Step<Vec<bool>, O> {
         if predicate.is_constant_true() {

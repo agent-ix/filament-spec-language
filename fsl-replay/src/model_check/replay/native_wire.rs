@@ -57,7 +57,7 @@ impl<'a> CheckedItemSource<'a> {
         ModelTraceReplayResult {
             settlement,
             hints: Vec::new(),
-            terminals: self.package.graph().terminal_keys(),
+            terminals: self.package.checked().terminal_keys(),
         }
     }
 }
@@ -192,7 +192,7 @@ pub fn replay_model_wire(
     let mut shell = payload.clone();
     if undefined {
         let authored = package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .any(|candidate| candidate.identity() == item.node());
@@ -309,7 +309,7 @@ pub fn replay_model_wire(
         Ok(ModelTraceReplayResult {
             settlement,
             hints,
-            terminals: package.graph().terminal_keys(),
+            terminals: package.checked().terminal_keys(),
         })
     })();
     finish_own_letters(letters.as_ref(), original)

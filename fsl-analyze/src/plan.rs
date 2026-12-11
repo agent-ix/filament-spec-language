@@ -499,7 +499,7 @@ fn consumes_initial(package: &CheckedPackage, node: &VerificationPlanNode) -> bo
 fn selected_frame(package: &CheckedPackage, node: &VerificationPlanNode) -> bool {
     std::iter::once(package)
         .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
-        .flat_map(|candidate| candidate.graph().semantic_graph().nodes())
+        .flat_map(|candidate| candidate.checker_record().semantic_graph().nodes())
         .any(|selected| {
             node.claim
                 .node
@@ -539,7 +539,7 @@ fn claim(package: &CheckedPackage, node: &VerificationPlanNode) -> Option<Occurr
         .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
         .find_map(|candidate| {
             candidate
-                .graph()
+                .checker_record()
                 .occurrences()
                 .find_map(|(key, origin, _)| {
                     let structural = fsl_package_base::wire_id::structural_id(&key);
@@ -637,7 +637,7 @@ fn model_based_test(
         .parse::<u64>()
         .map_err(|_| plan_fault("invalid-method-bound"))?;
     let key = claim(package, node).ok_or_else(|| plan_fault("unknown-plan-claim"))?;
-    let graph = package.graph();
+    let graph = package.checker_record();
     // A Boolean value clause is named by its function's body; the FR-752
     // entry takes the function's identity.
     let clause = graph
@@ -834,13 +834,12 @@ impl Execution<'_> {
         if let Some(ItemForm::Probabilistic(probability)) = &mut form {
             if probability.evidence == EvidenceKind::Statistical
                 && package
-                    .graph()
+                    .checked()
                     .probabilistic_model()
                     .claims()
                     .iter()
-                    .zip(package.graph().probabilistic_facts().claims())
-                    .any(|(claim, facts)| {
-                        facts.occurrence() == Some(&key)
+                    .any(|claim| {
+                        claim.occurrence() == Some(&key)
                             && matches!(
                                 claim.form(),
                                 filament_checked::model::probabilistic::ProbForm::LongRunFraction { .. }
@@ -856,7 +855,7 @@ impl Execution<'_> {
             }
         }
         let fairness = package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|clause| clause.identity() == key.node() && clause.claim() == key.origin())
@@ -1211,7 +1210,7 @@ fn value_clause_consumes_bits(
     let Some(claim) = claim(package, node) else {
         return Err(plan_fault("unknown-plan-claim"));
     };
-    let graph = package.graph();
+    let graph = package.checker_record();
     for declared in graph
         .semantic_graph()
         .nodes()
@@ -1221,6 +1220,8 @@ fn value_clause_consumes_bits(
         let name = declared.as_str();
         if fsl_replay::value_check::ValueTarget::select(package, name, &claim).is_ok() {
             let callable = graph
+                .checked()
+                .functions()
                 .callable(name)
                 .ok_or_else(|| plan_fault("value-clause-callable"))?;
             return types_consume_value_bits(

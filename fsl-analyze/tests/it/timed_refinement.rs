@@ -114,7 +114,7 @@ pub(crate) fn unit(row: &str) -> Result<Refining, Vec<(String, String, String)>>
 #[test]
 fn s3_admits_a_timed_concrete_model_under_an_untimed_abstract_one() {
     let world = unit("self.inflight").unwrap_or_else(|refusals| panic!("{refusals:?}"));
-    assert_eq!(world.package.graph().refinements().len(), 1);
+    assert_eq!(world.package.checked().refinements().len(), 1);
 }
 
 /// FR-430-AC-1's routing half: the timed `TReq`'s refinement record is
@@ -133,8 +133,8 @@ fn the_timed_refinement_record_routes_to_en6_alone() {
     use fsl_route::request::ItemKind;
 
     let world = unit("self.inflight").unwrap_or_else(|refusals| panic!("{refusals:?}"));
-    let graph = world.package.graph();
-    let [refinement] = graph.refinements() else {
+    let graph = world.package.checker_record();
+    let [refinement] = graph.checked().refinements() else {
         panic!("one refinement");
     };
     let [facts] = graph.refinement_facts() else {
@@ -226,7 +226,7 @@ fn s3_admits_a_timed_abstract_model() {
         ),
     )
     .unwrap_or_else(|refusals| panic!("{refusals:?}"));
-    assert_eq!(world.package.graph().refinements().len(), 1);
+    assert_eq!(world.package.checked().refinements().len(), 1);
 }
 
 /// FR-900-AC-2: the abstract `y >= 1` guard rejects a concrete `send` at
@@ -1407,7 +1407,7 @@ fn both_timed(invariant: &str) -> Result<Refining, Vec<(String, String, String)>
 fn an_abstract_only_time_invariant_is_read_on_the_abstract_clock() {
     let world = both_timed("time invariant Bound when { true } { self.y <= 3 ms }")
         .unwrap_or_else(|refusals| panic!("the abstract invariant is admitted: {refusals:?}"));
-    let models = world.package.graph().timed_models();
+    let models = world.package.checked().timed_models();
     let abstract_model = models
         .iter()
         .find(|model| model.model() == "A")

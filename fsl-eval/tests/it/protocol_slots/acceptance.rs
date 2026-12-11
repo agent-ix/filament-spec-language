@@ -128,7 +128,7 @@ fn int(value: i64) -> Value {
 }
 
 fn record(package: &CheckedPackage, name: &str, fields: Vec<(&str, Value)>) -> Value {
-    let types = package.graph().scope().types();
+    let types = package.checked().scope().types();
     let key = types
         .composites()
         .find(|ty| ty.name() == format!("M::{name}"))
@@ -161,7 +161,7 @@ fn flag(package: &CheckedPackage, ready: bool) -> Value {
 
 fn binder(package: &CheckedPackage, protocol: &str, name: &str) -> NodeKey {
     package
-        .graph()
+        .checked()
         .protocol_node_keys(protocol)
         .unwrap()
         .binders()
@@ -179,8 +179,8 @@ fn slot(
     member: &str,
     index: Option<usize>,
 ) -> ProtocolSlot {
-    let keys = package.graph().protocol_node_keys(protocol).unwrap();
-    let checked = package.graph().protocol(protocol).unwrap();
+    let keys = package.checked().protocol_node_keys(protocol).unwrap();
+    let checked = package.checked().protocol(protocol).unwrap();
     let node = if owner == protocol {
         keys.clause().cloned().unwrap()
     } else if let Some(index) = checked
@@ -280,7 +280,7 @@ fn other_reference(
 }
 
 fn ep_receipt_and_bundle(package: &CheckedPackage, refs: [&ObjectReference; 4]) -> (Value, Value) {
-    let types = package.graph().scope().types();
+    let types = package.checked().scope().types();
     let other = || Value::Reference(refs[0].clone());
     let sequence_type = CollectionType::new(
         CollectionKind::Sequence,
@@ -378,7 +378,7 @@ fn ep_observation_state_through_view<'a>(
         extra_other_nodes,
     );
     evaluation_view.admit_protocol_observation(
-        &package.graph().model_selections()[0],
+        &package.checked().model_selections()[0],
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         &snapshots,
@@ -1168,7 +1168,7 @@ fn observation_with_document<'a>(
         .into_iter()
         .collect();
     let admission = evaluation_view.admit_protocol_observation(
-        &package.graph().model_selections()[0],
+        &package.checked().model_selections()[0],
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         &snapshots,
@@ -2069,7 +2069,7 @@ fn absent_members_and_each_index_defect_refuse_without_evaluating_a_neighbor() {
     }
     let terminal = ProtocolSlot {
         node: package
-            .graph()
+            .checked()
             .protocol_node_keys("Refunds")
             .unwrap()
             .terminal()
@@ -4383,7 +4383,7 @@ fn protocol_source_location_is_the_binders_first_occurrence() {
     assert!(!selected.sources().is_empty());
     for source in selected.sources() {
         let expected = package
-            .graph()
+            .checker_record()
             .occurrences()
             .find(|(key, _, _)| key == source.binder())
             .map(|(_, _, location)| location.clone())
@@ -4614,7 +4614,7 @@ fn recursive_required_populations_follow_walk_order_before_dangling_checks() {
         .into_iter()
         .collect();
         evaluation_view.admit_protocol_observation(
-            &package.graph().model_selections()[0],
+            &package.checked().model_selections()[0],
             &package_input,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
             &snapshots,
@@ -4876,7 +4876,7 @@ fn another_model_snapshot_returns_the_original_fsv_refusal() {
         .into_iter()
         .collect();
     let admission = package.evaluation_view().admit_protocol_observation(
-        &package.graph().model_selections()[0],
+        &package.checked().model_selections()[0],
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         &snapshots,

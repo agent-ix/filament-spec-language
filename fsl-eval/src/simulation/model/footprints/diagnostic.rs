@@ -193,7 +193,7 @@ impl ModelSystem<'_> {
             let symbolic = match route {
                 OperationFootprintRoute::Source(package) => {
                     fsl_semantics::model::footprint::derive_footprint_selecting_with_budget(
-                        package.graph(),
+                        package,
                         &self.model,
                         &self.fields,
                         operation,
@@ -371,9 +371,9 @@ impl ModelSystem<'_> {
                     }
                     let reads =
                         fsl_semantics::model::footprint::derive_node_reads_over_with_budget(
-                            package.graph().evaluator_scope().types(),
+                            package.checked().scope().types(),
                             &self.model,
-                            Some(package.graph()),
+                            Some(package),
                             name,
                             &parameters,
                             &[0],

@@ -24,7 +24,7 @@ pub(super) fn derive(
     if !graph.pending_nodes.is_empty() || graph.roots.is_empty() {
         return Err(unavailable());
     }
-    if timed.source().source != filament_checked::model::temporal::TimeSourceKind::Dense
+    if *timed.source().source() != filament_checked::model::temporal::TimeSourceKind::Dense
         || timed.tick_period().is_some()
     {
         return Ok(BTreeSet::new());
@@ -197,7 +197,7 @@ mod tests {
         let system = world.system();
         let original = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -258,7 +258,7 @@ mod tests {
             let system = world.system();
             let original = world
                 .package
-                .graph()
+                .checked()
                 .probabilistic_model()
                 .claims()
                 .iter()

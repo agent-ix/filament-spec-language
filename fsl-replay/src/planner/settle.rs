@@ -346,16 +346,16 @@ pub fn settle(
     budget: Budget,
     policy: CertificationPolicy,
 ) -> Result<PlannerResult, SettleRefusal> {
-    if request.package != package.graph().package_name() {
+    if request.package != package.checked().package_name() {
         return Err(SettleRefusal::Mismatch);
     }
     if !package
-        .graph()
+        .checker_record()
         .compositions()
         .iter()
         .any(|item| item.node() == &request.item.node)
         && !package
-            .graph()
+            .checker_record()
             .implementation_guarantees()
             .iter()
             .any(|item| item.node() == &request.item.node)

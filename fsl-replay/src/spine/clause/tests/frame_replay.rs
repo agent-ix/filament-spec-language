@@ -43,6 +43,17 @@ pub(super) struct Unit {
     pub(super) compiled: ComposedUnit,
 }
 
+impl Unit {
+    /// The state clause the unit declares as `name`.
+    pub(super) fn state_clause(
+        &self,
+        name: &str,
+    ) -> &filament_checked::model::state_clause::CheckedStateClause {
+        let checked = self.compiled.package.checked();
+        checked.state_clause(name).expect("the clause is declared")
+    }
+}
+
 pub(super) fn unit_for(unit: String, domain_document: Vec<u8>) -> Unit {
     let packages = fsl_model_intake::package_input([domain_document.as_slice()]).unwrap();
     let compiled = compose(
@@ -120,7 +131,7 @@ pub(super) fn wire(node: filament_exact::NodeKey) -> NodeKey {
 /// `attemptUpdate`'s anchor node, frame node and frame occurrence in
 /// `unit`'s compiled package.
 fn identities(unit: &Unit) -> (NodeKey, NodeKey, OccurrenceKey) {
-    let graph = unit.compiled.package.graph();
+    let graph = unit.compiled.package.checker_record();
     let selection = graph
         .resolve_operation(
             &identifier("Config"),

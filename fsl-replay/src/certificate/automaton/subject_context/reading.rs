@@ -43,12 +43,12 @@ pub(crate) fn over_for_run(
         });
     };
     let facts = package
-        .graph()
+        .checker_record()
         .temporal_clause_facts_of(node)
         .ok_or_else(|| ClauseRootRefusal::Undeclared {
             name: clause.clause().name().to_owned(),
         })?;
-    if has_reference_literal(package.graph(), node) {
+    if has_reference_literal(package.checker_record(), node) {
         return Ok((
             Some(node.over().clone()),
             facts
@@ -124,7 +124,7 @@ pub(crate) fn over_for_run(
 }
 
 fn node_has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     root: filament_checked::CheckedNode<'_>,
 ) -> bool {
     let mut visited = std::collections::BTreeSet::new();
@@ -132,7 +132,7 @@ fn node_has_reference_literal(
     while let Some(node) = pending.pop() {
         if let filament_checked::NodeKind::Call { function, .. } = node.kind() {
             if visited.insert(*function) {
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.checked().functions().function_state(*function) {
                     pending.push(function.body());
                 }
             }
@@ -149,7 +149,7 @@ fn node_has_reference_literal(
 }
 
 fn has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> bool {
     let clause = node.clause();

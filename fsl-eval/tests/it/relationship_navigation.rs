@@ -226,7 +226,7 @@ impl Orders {
 
     fn id(&self, name: &str) -> EffectiveId {
         self.package
-            .graph()
+            .checked()
             .scope()
             .types()
             .object_types()
@@ -291,7 +291,7 @@ impl Orders {
         extents: Vec<RelationshipExtent<DeclarationKey>>,
         rows: Vec<PopulationEntry<DeclarationKey>>,
     ) -> ObjectEnvironment {
-        let types = self.package.graph().scope().types();
+        let types = self.package.checked().scope().types();
         let navigation = vec![
             NavigationRelationship {
                 key: composition(),
@@ -379,7 +379,7 @@ impl Orders {
     ) -> (Evaluation, Meter) {
         let checked = self
             .package
-            .graph()
+            .checker_record()
             .check_expression(
                 vec![(
                     "r".to_owned(),
@@ -921,7 +921,7 @@ fn navigating_twice_gives_equal_results_and_leaves_the_observation_unchanged() {
         admitted_charge_points(&first_meter),
         admitted_charge_points(&second_meter)
     );
-    let types = orders.package.graph().scope().types();
+    let types = orders.package.checked().scope().types();
     let extents = |environment: &ObjectEnvironment| {
         let held = environment.extents().expect("extents");
         (

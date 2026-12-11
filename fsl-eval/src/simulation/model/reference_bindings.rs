@@ -15,8 +15,8 @@ use fsl_semantics::model::state::{StateModel, StatePopulation};
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
+use filament_checked::CheckedGraph;
 use filament_checked::CheckedNode;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::ModelSimState;
@@ -313,7 +313,7 @@ impl ReferenceBindings {
                     pending.extend(node.children().into_iter().map(|child| (child, indexed)));
                     if let NodeKind::Call { function, .. } = node.kind() {
                         if visited_functions.insert((*function, indexed)) {
-                            if let Some(function) = graph.function_state(*function) {
+                            if let Some(function) = graph.functions().function_state(*function) {
                                 pending.push((function.body(), indexed));
                             }
                         }
@@ -440,7 +440,7 @@ impl ReferenceBindings {
                 pending.extend(node.children().into_iter().map(|child| (child, indexed)));
                 if let NodeKind::Call { function, .. } = node.kind() {
                     if visited_functions.insert((*function, indexed)) {
-                        if let Some(function) = graph.function_state(*function) {
+                        if let Some(function) = graph.functions().function_state(*function) {
                             let mut function_literals = BTreeSet::new();
                             collect_literals(graph, function.body(), &mut function_literals);
                             if !indexed {
@@ -720,7 +720,7 @@ fn literal_refs<'a>(
                 budget.growth(&mut visited, 1)?;
                 visited.push(*function);
                 budget.work(1)?;
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.functions().function_state(*function) {
                     budget.growth(&mut pending, 1)?;
                     pending.push(function.body());
                 }
@@ -1055,7 +1055,7 @@ pub(super) fn collect_literals(
         pending.extend(node.children());
         if let NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.functions().function_state(*function) {
                     pending.push(function.body());
                 }
             }
@@ -1087,7 +1087,7 @@ pub(super) fn collect_hyper_literals(
         pending.extend(node.children());
         if let NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.functions().function_state(*function) {
                     collect_literals(graph, function.body(), literals);
                 }
             }

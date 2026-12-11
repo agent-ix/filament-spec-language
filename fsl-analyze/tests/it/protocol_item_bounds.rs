@@ -187,7 +187,7 @@ fn native_premise_presence_reaches_structural_keys() {
         &input.subject,
         Some(&selections),
         &registry,
-        &[package.graph().source().clone()],
+        &[package.checker_record().source().clone()],
         &binding,
         &limits,
     );

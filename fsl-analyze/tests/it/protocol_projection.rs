@@ -152,12 +152,17 @@ fn checked_dispatch(
     domain: &str,
     document: &[u8],
 ) -> CheckedPackageDispatchResult {
-    let graph = checked.graph();
+    let graph = checked.checker_record();
     let clock = fsl_package::ClockConfiguration::EventPosition {
         sequence_authority: "protocol-projection-events".into(),
     };
     let mut selections = Vec::new();
-    for (protocol, facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
+    for (protocol, facts) in graph
+        .checked()
+        .protocols()
+        .iter()
+        .zip(graph.protocol_facts())
+    {
         for (index, template) in protocol.obligations().compensations().iter().enumerate() {
             if matches!(
                 template.temporal_profile(),
@@ -196,6 +201,7 @@ fn checked_dispatch(
         }
     }
     for (temporal, temporal_facts) in graph
+        .checked()
         .temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
@@ -213,7 +219,12 @@ fn checked_dispatch(
             ));
         }
     }
-    for (hyper, hyper_facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
+    for (hyper, hyper_facts) in graph
+        .checked()
+        .hyper_clauses()
+        .iter()
+        .zip(graph.hyper_clause_facts())
+    {
         if matches!(
             hyper.profile(),
             filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension

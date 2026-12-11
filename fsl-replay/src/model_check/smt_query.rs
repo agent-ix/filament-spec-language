@@ -98,7 +98,7 @@ impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
                 let clause = match self.package {
                     SubjectPackage::Source { package, .. } => std::borrow::Cow::Borrowed(
                         package
-                            .graph()
+                            .checked()
                             .temporal_clauses()
                             .iter()
                             .find(|node| {

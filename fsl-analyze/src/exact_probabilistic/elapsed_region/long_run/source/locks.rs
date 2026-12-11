@@ -310,7 +310,7 @@ mod tests {
                 ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel)
                     .unwrap();
             let timed = TimedSystem::new(&system, "M").unwrap();
-            let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+            let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
             let reference = world.reference("c");
             let instance = system
                 .claim_bindings(&claim.over().unwrap().1)

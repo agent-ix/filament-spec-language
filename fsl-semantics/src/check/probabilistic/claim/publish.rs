@@ -303,6 +303,7 @@ impl ClaimDraft {
                 let node = over.node().cloned();
                 (over.name, over.value_type, node)
             }),
+            occurrence,
         );
         let facts = ClaimFacts {
             span,
@@ -311,7 +312,6 @@ impl ClaimDraft {
             normal_form,
             declared,
             content,
-            occurrence,
             time_unit,
             statement,
             guard_slot_names,
@@ -449,13 +449,13 @@ pub fn package_claim(
                 over_node,
             )
         }),
+        Some(occurrence),
     );
     let facts = ClaimFacts {
         span,
         profile: Some(profile),
         fairness_declaring,
         declared: declaration_index,
-        occurrence: Some(occurrence),
         time_unit,
         elapsed_spans,
         predicates: Vec::new(),

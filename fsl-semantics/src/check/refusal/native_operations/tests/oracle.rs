@@ -21,7 +21,7 @@ pub enum CheckCause {
     StateModel(Box<StateModelRefusal>),
     TypeInvariant(Box<TypeInvariantRefusal>),
     Probabilistic(Box<crate::check::probabilistic::ProbabilisticCause>),
-    RewardEvaluation(Box<crate::check::RewardEvaluationFailure>),
+    RewardEvaluation(Box<crate::model::reward::RewardEvaluationFailure>),
     Terminal(Box<TerminalRefusal>),
     TerminalWithoutObjectType {
         name: String,

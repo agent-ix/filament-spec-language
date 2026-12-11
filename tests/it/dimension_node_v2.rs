@@ -84,7 +84,7 @@ fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
     .into_value();
     let lowered: Vec<(Vec<String>, bool, usize)> = checked
         .package()
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .filter_map(|node| match node.nominal_payload() {

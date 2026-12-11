@@ -10,11 +10,11 @@ use filament_checked::model::state_graph::CheckedStatePredicate;
 use filament_checked::model::state_graph::StateGraphFormView;
 use std::collections::VecDeque;
 
+use filament_checked::model::state_graph::PredicateRole;
 use filament_exact::{Cancel, ObjectReference};
 use fsl_eval::simulation::model::{ModelSystem, PredicateReading, TimedSystem};
 use fsl_eval::simulation::ConstraintValue;
 use fsl_replay::{ModelPath, ModelStep};
-use fsl_semantics::check::{PredicateRole};
 use ix_trace_rs::implements;
 
 use super::search::{TimedStateGraph, ZoneCheckLimits, ZoneCheckRefusal};
@@ -101,9 +101,8 @@ pub fn decide_timed_state_graph(
     let system = timed.system();
     let mut zones = Zones::new(timed, graph, limits, cancel)?;
     let target = match claim.form().view() {
-        StateGraphFormView::Possible { target } | StateGraphFormView::AlwaysPossible { target, .. } => {
-            target
-        }
+        StateGraphFormView::Possible { target }
+        | StateGraphFormView::AlwaysPossible { target, .. } => target,
         StateGraphFormView::UniquePath { .. } => {
             return decide_unique_path(system, &mut zones, graph, claim, over, cancel);
         }

@@ -469,7 +469,7 @@ impl CompositionFront for Context<'_> {
             return Ok(GuaranteeResolution::Settled(resolved));
         };
         let owning_model = component
-            .graph()
+            .checker_record()
             .owning_model(claim.item.claim.node())
             .map(str::to_owned);
         Ok(GuaranteeResolution::Claim {
@@ -494,7 +494,7 @@ fn composition_named<'p>(
     name: &str,
 ) -> Option<&'p CheckedComposition> {
     package
-        .graph()
+        .checker_record()
         .compositions()
         .iter()
         .find(|composition| composition.name() == name)
@@ -506,7 +506,7 @@ pub(super) fn composition_at<'p>(
     node: &filament_exact::NodeKey,
 ) -> Option<&'p CheckedComposition> {
     package
-        .graph()
+        .checker_record()
         .compositions()
         .iter()
         .find(|composition| composition.node() == node)

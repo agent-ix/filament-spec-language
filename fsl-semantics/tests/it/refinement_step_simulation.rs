@@ -15,9 +15,9 @@ use filament_semantic_value::step_simulation::{StepObligation, StepRowRef, StepS
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::FiniteBoundKind;
 use fsl_foundation::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::StepSimulationEntry;
 use fsl_semantics::family::ClaimExtent;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -36,11 +36,11 @@ fn refinement_node(refinement: Refinement<'_>) -> filament_exact::NodeKey {
         .clone()
 }
 
-fn entries(graph: &CheckedGraph) -> Vec<StepSimulationEntry> {
+fn entries(graph: &SourceCheckedGraph) -> Vec<StepSimulationEntry> {
     only_refinement(graph).step_simulations().to_vec()
 }
 
-fn records(graph: &CheckedGraph) -> Vec<StepSimulationRecord> {
+fn records(graph: &SourceCheckedGraph) -> Vec<StepSimulationRecord> {
     entries(graph)
         .iter()
         .map(|entry| entry.record().clone())
@@ -54,7 +54,7 @@ fn checked_variant(
     types: Vec<Value>,
     populations: Vec<Value>,
     extra: &str,
-) -> CheckedGraph {
+) -> SourceCheckedGraph {
     let (spec, cas) = (
         counter_spec(),
         counter_cas_with(peek, &[], types, populations),
@@ -79,7 +79,7 @@ fn identifier(text: &str) -> Identifier {
 }
 
 /// The population domain `model::population` keys.
-fn population_key(graph: &CheckedGraph, model: &str, population: &str) -> DomainKey {
+fn population_key(graph: &SourceCheckedGraph, model: &str, population: &str) -> DomainKey {
     graph
         .population_domain(&identifier(model), &identifier(population))
         .expect("keyed")
@@ -88,7 +88,7 @@ fn population_key(graph: &CheckedGraph, model: &str, population: &str) -> Domain
 
 /// The unbounded domains of each record's requirement record, by the
 /// record's obligation.
-fn domains(graph: &CheckedGraph) -> Vec<(StepObligation, Vec<(DomainKey, DomainKind)>)> {
+fn domains(graph: &SourceCheckedGraph) -> Vec<(StepObligation, Vec<(DomainKey, DomainKind)>)> {
     entries(graph)
         .iter()
         .map(|entry| {
@@ -110,7 +110,7 @@ fn domains(graph: &CheckedGraph) -> Vec<(StepObligation, Vec<(DomainKey, DomainK
 
 /// The `StepRowRef` of each step row, its declaration position, by its
 /// concrete operation's name.
-fn row_refs_by_operation(graph: &CheckedGraph) -> BTreeMap<String, StepRowRef> {
+fn row_refs_by_operation(graph: &SourceCheckedGraph) -> BTreeMap<String, StepRowRef> {
     let refinement = only_refinement(graph);
     refinement
         .steps()
@@ -192,7 +192,7 @@ const ABS_INV: &str =
 #[test]
 fn a_concrete_invariant_is_a_hypothesis_of_every_record() {
     let graph = checked_counter(&format!("{}\n{CAS_INV}", cas_refines_counter()));
-    let [invariant] = graph.state_clauses() else {
+    let [invariant] = graph.checked().state_clauses() else {
         panic!("one invariant clause");
     };
     let found = records(&graph);
@@ -218,6 +218,7 @@ fn an_abstract_model_invariant_is_not_a_hypothesis_in_either_order() {
     let forward = checked_counter(&format!("{base}\n{CAS_INV}{ABS_INV}"));
     let backward = checked_counter(&format!("{base}\n{ABS_INV}{CAS_INV}"));
     let concrete = forward
+        .checked()
         .state_clauses()
         .iter()
         .find(|clause| clause.name() == "CasInv")
@@ -233,7 +234,7 @@ fn an_abstract_model_invariant_is_not_a_hypothesis_in_either_order() {
 /// FR-146-AC-9 and the first half of FR-146-AC-10: each record is keyed by
 /// its O-07 occurrence (the refinement node, role `generated`, ordinal 0
 /// for `Initial` and `i + 1` for `Step{row: i}`), and
-/// `CheckedGraph::requirements()` holds an `operation-contract` record there.
+/// `SourceCheckedGraph::requirements()` holds an `operation-contract` record there.
 #[trace("TC-551", "FR-146-AC-9")]
 #[test]
 fn each_record_has_its_generated_occurrence_key() {
@@ -398,7 +399,7 @@ fn a_receiver_two_populations_cover_refuses_at_its_row() {
 /// `Tag`s (population `tags`, a `next` edge), with a `Note` population
 /// `notes`. `peek`'s precondition walks `audits` by `reaches` and its
 /// postcondition names `notes` (FR-391); the state mapping walks `tags`.
-fn walked() -> CheckedGraph {
+fn walked() -> SourceCheckedGraph {
     let linked = |name: &str| object_type(CAS, name, &[("next", &node(CAS, name))], Vec::new());
     let cas = counter_cas_with(
         plain_peek(),

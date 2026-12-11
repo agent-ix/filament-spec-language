@@ -100,7 +100,7 @@ impl<'a> ClauseState<'a> {
         reference: &DocumentRef,
         bytes: &[u8],
     ) -> Result<ObjectEnvironment, AdmissionFailure> {
-        let graph = self.package.graph();
+        let graph = self.package.checker_record();
         let provision = DocumentProvision::from([(reference.clone(), bytes.to_vec())]);
         admit_trace_snapshot(
             graph.model_inputs(),

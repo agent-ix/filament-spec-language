@@ -17,7 +17,7 @@ fn a_two_model_event_position_hyper_clause_emits_rows_per_trace() {
          { always [0, 2] holds(d.l @ s != e.l @ n) }";
     let world = World::two_aliases(declaration, &crate::vault_world::SECURE);
     let clause = world.clause();
-    let graph = world.package().graph();
+    let graph = world.package().checker_record();
     let source = graph.source().clone();
     let selections: Vec<_> = clause
         .quantifiers()

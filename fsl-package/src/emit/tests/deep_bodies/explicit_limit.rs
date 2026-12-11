@@ -168,7 +168,13 @@ fn rss(family: Family, count: usize, stage: &str) {
 
 fn qualify(family: Family, count: usize, require_default_denial: bool) {
     let (text, package) = checked_family(family, count);
-    let body = package.graph().function_state(0).unwrap().body().body();
+    let body = package
+        .checked()
+        .functions()
+        .function_state(0)
+        .unwrap()
+        .body()
+        .body();
     let mut pending = vec![body.root()];
     let mut terms = Vec::with_capacity(count);
     let mut edges = 0;
@@ -231,7 +237,7 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
     let limits = ceilings(
         text.len(),
         body.len(),
-        package.graph().semantic_graph().nodes().count(),
+        package.checker_record().semantic_graph().nodes().count(),
         edges,
     );
     eprintln!(
@@ -561,7 +567,13 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
         .stack_size(STACK)
         .spawn(move || {
             let (text, package) = checked_family(family, count);
-            let body = package.graph().function_state(0).unwrap().body().body();
+            let body = package
+                .checked()
+                .functions()
+                .function_state(0)
+                .unwrap()
+                .body()
+                .body();
             let mut pending = vec![body.root()];
             let mut body_nodes = 0;
             let mut edges = 0;
@@ -574,7 +586,7 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
             let limits = ceilings(
                 text.len(),
                 body_nodes,
-                package.graph().semantic_graph().nodes().count(),
+                package.checker_record().semantic_graph().nodes().count(),
                 edges,
             );
             let emission = crate::emit(

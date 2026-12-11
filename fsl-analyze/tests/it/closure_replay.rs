@@ -261,7 +261,7 @@ fn the_native_admit_entry_refuses_a_closure_lasso_at_its_alphabet() {
     );
     let system = system(&fixture);
     let letters = system
-        .clause_letters(&fixture.package.graph().temporal_clauses()[0])
+        .clause_letters(&fixture.package.checked().temporal_clauses()[0])
         .expect("the clause's letters");
     let Err(ReplayRefusal::ModelTrace(refusal)) = fsl_replay::evaluate_model_trace(
         &system,

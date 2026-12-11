@@ -83,7 +83,7 @@ fn place_naming(
     population: &str,
     scope: Option<&str>,
 ) -> String {
-    let table = package.graph().clock_declaration_table();
+    let table = package.clock_declaration_table();
     let (template, _) = table
         .entries()
         .next()
@@ -161,8 +161,8 @@ fn source_route_admits_transported_clock_data_of_a_source_declared_population() 
     let place = place_of_c(&package, "o1");
     let snapshots = snapshot(&place);
     let model = StateModel::new(
-        package.graph().model_inputs(),
-        package.graph().scope().types(),
+        package.model_inputs(),
+        package.checked().scope().types(),
         &packages,
         ModelNormalizationLimits::default(),
     )
@@ -207,8 +207,8 @@ fn source_route_admits_transported_clock_data_of_a_source_declared_population() 
 fn a_source_scope_identity_naming_another_population_or_scope_is_an_invalid_value() {
     let (package, packages) = checked();
     let model = StateModel::new(
-        package.graph().model_inputs(),
-        package.graph().scope().types(),
+        package.model_inputs(),
+        package.checked().scope().types(),
         &packages,
         ModelNormalizationLimits::default(),
     )

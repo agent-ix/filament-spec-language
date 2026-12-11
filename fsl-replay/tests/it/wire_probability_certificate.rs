@@ -99,8 +99,8 @@ fn wire_and_item(
     .into_value();
     let item_node = checked
         .package()
-        .graph()
-        .probabilistic_facts()
+        .checked()
+        .probabilistic_model()
         .claims()
         .get(claim_index)
         .and_then(|claim| claim.occurrence())
@@ -112,7 +112,8 @@ fn wire_and_item(
         .expect("the target name is valid");
     let target_node = checked
         .package()
-        .graph()
+        .checked()
+        .functions()
         .callable("probeFunction")
         .expect("the target function is checked")
         .identity()
@@ -266,8 +267,8 @@ fn conflicting_identity_wire(
     .into_value();
     let item_node = checked
         .package()
-        .graph()
-        .probabilistic_facts()
+        .checked()
+        .probabilistic_model()
         .claims()
         .first()
         .and_then(|claim| claim.occurrence())
@@ -279,7 +280,8 @@ fn conflicting_identity_wire(
         .expect("the target name is valid");
     let target_node = checked
         .package()
-        .graph()
+        .checked()
+        .functions()
         .callable("probeFunction")
         .expect("the target is checked")
         .identity()

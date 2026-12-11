@@ -122,10 +122,10 @@ fn value_record_views_and_native_charges_equal_the_source() {
     .unwrap();
     assert_eq!(
         mixed.requirement_items().len(),
-        package.graph().requirements().len()
+        package.checker_record().requirements().len()
     );
     for ((claim, record), row) in package
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .zip(mixed.requirement_items())

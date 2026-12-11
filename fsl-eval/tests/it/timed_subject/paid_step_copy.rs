@@ -87,7 +87,7 @@ fn with_rich_step(
          taskset Pair { task a periodic 4 ms deadline 3 ms bcet 1 ms wcet 1 ms priority 1 lo; }\n\
          release Pair.a on M::Call::send;",
     ));
-    let [release] = world.package.graph().task_sets().releases() else {
+    let [release] = world.package.checked().task_sets().releases() else {
         panic!("one checked release");
     };
     let scope = WorkScope::new(METER);

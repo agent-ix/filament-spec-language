@@ -715,7 +715,7 @@ impl<'a> ModelSystem<'a> {
                 let select = |clause| selected.as_ref().is_none_or(|set| set.contains(&clause));
                 let selected = if let Some(package) = self.source_package() {
                     derive_selected_footprint_with_reference_literals(
-                        package.graph(),
+                        package,
                         &self.model,
                         receiver.object_type().clone(),
                         application.declaring.clone(),
@@ -739,7 +739,7 @@ impl<'a> ModelSystem<'a> {
                     Err(FootprintRefusal::UnsupportedForm { .. }) => {
                         if let Some(package) = self.source_package() {
                             derive_attempt_footprint_fallback_with_reference_literals(
-                                package.graph(),
+                                package,
                                 &self.model,
                                 receiver.object_type().clone(),
                                 application.declaring.clone(),
@@ -1096,10 +1096,10 @@ impl<'a> ModelSystem<'a> {
     pub fn state_graph_reads(
         &self,
         claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
-        role: fsl_semantics::source::PredicateRole,
+        role: filament_checked::model::state_graph::PredicateRole,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        use fsl_semantics::source::PredicateRole;
-        let (from, target) = fsl_semantics::source::node_predicates(claim.form());
+        use filament_checked::model::state_graph::PredicateRole;
+        let (from, target) = claim.form().node_predicates();
         let predicate = match role {
             PredicateRole::From => from,
             PredicateRole::Target => Some(target),

@@ -113,7 +113,7 @@ impl World {
         candidates: Vec<Candidate>,
         disposition: RouteDisposition,
     ) -> NegotiatedItem {
-        let site = &self.package.graph().hybrid_claim_sites()[position];
+        let site = &self.package.checker_record().hybrid_claim_sites()[position];
         NegotiatedItem {
             item: ClaimItem {
                 request_index: RequestIndex::new(0),
@@ -417,7 +417,7 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
     assert_eq!(cause.proved(), None);
     assert_eq!(cause.replayed(), None);
 
-    let checked_model = &world.package.graph().hybrid_models()[0];
+    let checked_model = &world.package.checker_record().hybrid_models()[0];
     let text = cause
         .to_json(Some(checked_model))
         .expect("a hybrid trace is encoded with its checked model");
@@ -470,7 +470,7 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
 
     let success = ReplayResultVerdict::from_category(Category::Success);
     let violation = ReplayResultVerdict::from_category(Category::Violation);
-    let claim_site = &world.package.graph().hybrid_claim_sites()[1];
+    let claim_site = &world.package.checker_record().hybrid_claim_sites()[1];
     let witness = SeparatingWitnessRecord {
         quantifier: Some(OccurrenceKey::new(
             claim_site.identity.clone(),
@@ -606,7 +606,7 @@ fn class_unit(i: &str, f: &str, g: &str) -> String {
 /// controls do not stand in for the separate actual-provider controls.
 fn class_gap(i: &str, f: &str, g: &str) -> Option<UnsupportedConstruct> {
     let world = world_of(&class_unit(i, f, g));
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let model = &graph.hybrid_models()[0];
     fsl_replay::polynomial_class_gap(
         graph,
@@ -702,7 +702,7 @@ fn flow_equations_are_walked_in_variable_declaration_order() {
          temporal Holds using p over (h: Order) clock \"model-time\" \
          on origin { always [0, 1] holds(h.v >= 0) }\n";
     let world = world_of(unit);
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let gap = fsl_replay::polynomial_class_gap(
         graph,
         &graph.hybrid_models()[0],

@@ -459,9 +459,14 @@ fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
                 // arena a deep expression nests in) and the lowered graph
                 // clone, compare equal to their clones and format; the whole
                 // package formats and drops.
-                let graph = package.graph();
-                let body: &CheckedBody =
-                    graph.function_state(0).expect("f is checked").body().body();
+                let graph = package.checker_record();
+                let body: &CheckedBody = graph
+                    .checked()
+                    .functions()
+                    .function_state(0)
+                    .expect("f is checked")
+                    .body()
+                    .body();
                 assert!(body.len() >= DEEP, "{label}: one checked node per level");
                 let body_clone = body.clone();
                 assert_eq!(&body_clone, body, "{label}: the body equals its clone");

@@ -104,14 +104,14 @@ fn selection_refusal(
 /// Resolve the models, refinement, and temporal claims for a transfer request.
 #[implements("FR-1031-AC-2", "FR-1031-AC-3", "FR-1031-AC-5")]
 pub(crate) fn select_transfer<'g>(
-    graph: &'g fsl_semantics::CheckedGraph,
+    graph: &'g fsl_semantics::check::SourceCheckedGraph,
     abstract_model: &str,
     concrete_model: &str,
     refinement_name: &str,
     clause_names: &[String],
 ) -> Result<SelectedTransfer<'g>, TransferSelectionRefusal> {
     for (side, model) in [("abstract", abstract_model), ("concrete", concrete_model)] {
-        if graph.model_package_identity(model).is_none() {
+        if graph.checked().model_package_identity(model).is_none() {
             return Err(selection_refusal(
                 format!("/refinement_transfer/{side}/model"),
                 "missing-name",
@@ -121,6 +121,7 @@ pub(crate) fn select_transfer<'g>(
         }
     }
     let refinement = graph
+        .checked()
         .refinements()
         .iter()
         .find(|refinement| refinement.name() == refinement_name)
@@ -146,6 +147,7 @@ pub(crate) fn select_transfer<'g>(
         .map(|(index, name)| {
             let pointer = format!("/refinement_transfer/clauses/{index}");
             match graph
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .find(|node| node.clause().name() == name)
@@ -237,12 +239,16 @@ pub(crate) fn select_transfer<'g>(
     })
 }
 
-fn declaration_kind(graph: &fsl_semantics::CheckedGraph, name: &str) -> Option<&'static str> {
-    if graph.state_clause(name).is_some() {
+fn declaration_kind(
+    graph: &fsl_semantics::check::SourceCheckedGraph,
+    name: &str,
+) -> Option<&'static str> {
+    if graph.checked().state_clause(name).is_some() {
         Some("state clause")
-    } else if graph.protocol(name).is_some() {
+    } else if graph.checked().protocol(name).is_some() {
         Some("protocol clause")
     } else if graph
+        .checked()
         .hyper_clauses()
         .iter()
         .any(|clause| clause.name() == name)
@@ -254,6 +260,7 @@ fn declaration_kind(graph: &fsl_semantics::CheckedGraph, name: &str) -> Option<&
         Some("hyper clause")
     } else {
         graph
+            .checked()
             .temporal_clauses()
             .iter()
             .any(|node| node.clause().name() == name)
@@ -837,7 +844,7 @@ pub fn execute_transfer(
     let empty_supplied_claims = std::collections::BTreeMap::new();
     let supplied_claims = supplied_claims.unwrap_or(&empty_supplied_claims);
     let package = checked.package();
-    let graph = package.graph();
+    let graph = package.checker_record();
     let selected = select_transfer(
         graph,
         abstract_model,
@@ -1139,7 +1146,11 @@ fn admit_transfer_snapshots(
         ("concrete", concrete_subject, concrete_model_identity),
     ] {
         let binding = subject
-            .binding_with_source_packages(packages, documents, package.graph().source_packages())
+            .binding_with_source_packages(
+                packages,
+                documents,
+                package.checker_record().source_packages(),
+            )
             .map_err(|ambiguity| {
                 let record = ambiguity.admission_record();
                 TransferExecutionFailure::Selection(TransferSelectionRefusal {

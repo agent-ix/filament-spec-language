@@ -43,7 +43,10 @@ impl World {
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         mode: filament_semantic_value::checking::CheckMode,
         unwritten_timed_members: bool,
-    ) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    ) -> Result<
+        fsl_semantics::check::SourceCheckedGraph,
+        Vec<fsl_semantics::check::SemanticCheckRefusal>,
+    > {
         let parsed = fsl_cst::parse(
             &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new(source.authority, source.identity),
@@ -91,7 +94,7 @@ impl World {
     /// The world of a checked `graph` over `packages`, with one initial
     /// snapshot `s0` holding `objects` in the population `population`.
     pub(crate) fn of_graph(
-        graph: fsl_semantics::CheckedGraph,
+        graph: fsl_semantics::check::SourceCheckedGraph,
         packages: fsl_semantics::model::intake::ModelPackageInput,
         package_identity: &str,
         population: &str,

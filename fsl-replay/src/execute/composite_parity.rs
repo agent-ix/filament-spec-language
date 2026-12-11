@@ -149,7 +149,7 @@ pub(super) fn parity_preimage(
     claim: &CompositeParityClaim,
 ) -> Result<ParityPreimage, ReplayRefusal> {
     let mismatch = |cause: ScalarIdentityMismatch| ReplayRefusal::ScalarIdentity(Box::new(cause));
-    let graph = compiled.checked.package().graph().semantic_graph();
+    let graph = compiled.checked.package().checker_record().semantic_graph();
     let node = graph
         .node(claim.node.clone())
         .ok_or_else(|| fault("claimed-node-is-in-the-graph"))?;
@@ -379,7 +379,7 @@ fn admit(prepared: &Prepared, operands: &[WitnessValue; 2]) -> Result<Admission,
         if let Err(failure) = run.admit(
             SuppliedPhase::Admission,
             index,
-            package.graph().scope().types(),
+            package.checked().scope().types(),
             operand.value_type(),
             &value,
         ) {

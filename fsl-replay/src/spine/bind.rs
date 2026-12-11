@@ -325,7 +325,7 @@ fn bind(
     let checked = package.checked;
     let selected = select(checked, &call.function)?;
     let arguments = bind_arguments(selected.parameters, &call.arguments)?;
-    let types = checked.graph().scope().types();
+    let types = checked.checked().scope().types();
     admit_model_arguments(
         package.models.models(),
         types,
@@ -420,10 +420,11 @@ fn locate(
     }
     let node = occurrence.application.clone();
     let not_a_node = || identity(BindIdentityCause::Node { node: node.clone() });
-    let graph = checked.graph().semantic_graph();
+    let graph = checked.checker_record().semantic_graph();
     let semantic = graph.node(node.clone()).ok_or_else(not_a_node)?;
     let callable = checked
-        .graph()
+        .checked()
+        .functions()
         .callable(&call.function)
         .ok_or_else(not_a_node)?;
     if !in_body(graph, callable.identity(), semantic.key()) {
@@ -445,8 +446,9 @@ fn locate(
     }
     let origin = occurrence.occurrence.origin();
     checked
-        .graph()
-        .occurrence(semantic.key(), origin)
+        .checked()
+        .occurrences()
+        .resolve(&semantic.key(), origin)
         .filter(|location| {
             matches!(&location.origin, BodyOrigin::Body { function, .. }
                 if *function == call.function)
@@ -489,7 +491,8 @@ impl<'a> Resolver<'a> {
     ) -> Result<Self, Box<RunRefusal>> {
         let checked = package.checked;
         let callable = checked
-            .graph()
+            .checked()
+            .functions()
             .callable(&call.function)
             .ok_or_else(|| fault("selected-function-is-callable"))?;
         let parameter_nodes = callable_parameter_keys(checked, &callable)

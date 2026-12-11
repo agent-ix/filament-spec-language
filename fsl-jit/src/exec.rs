@@ -25,8 +25,8 @@ use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::stop::Stop;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::invariant::JitInvariant;
@@ -89,7 +89,7 @@ impl<'a> EntryFrame<'a> {
     pub(crate) fn new(
         meter: &'a mut Meter,
         ops: &'a [Op],
-        graph: &'a CheckedGraph,
+        graph: &'a SourceCheckedGraph,
         environment: Option<&'a ObjectEnvironment>,
         initial_live_occurrences: u64,
     ) -> Self {

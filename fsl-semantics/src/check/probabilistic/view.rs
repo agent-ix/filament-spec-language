@@ -122,11 +122,8 @@ pub fn claim_interval_location(facts: &ClaimFacts, node: usize) -> Location {
 /// holds (`[form, measure]`, `[form, event, measure]`). `None` for a claim
 /// with no identity.
 #[must_use]
-pub fn timed_form_member_path(
-    claim: &CheckedProbabilisticClaim,
-    facts: &ClaimFacts,
-) -> Option<ClaimMemberPath> {
-    facts.occurrence()?;
+pub fn timed_form_member_path(claim: &CheckedProbabilisticClaim) -> Option<ClaimMemberPath> {
+    claim.occurrence()?;
     let body = match claim.form() {
         ProbForm::Probability {
             event: Event::Compare { .. },
@@ -155,8 +152,12 @@ pub fn timed_form_member_path(
 /// index first). `None` for a claim with no identity, no lowered formula or
 /// an index the formula does not hold.
 #[must_use]
-pub fn formula_member_path(facts: &ClaimFacts, chain: &[usize]) -> Option<ClaimMemberPath> {
-    facts.occurrence()?;
+pub fn formula_member_path(
+    claim: &CheckedProbabilisticClaim,
+    facts: &ClaimFacts,
+    chain: &[usize],
+) -> Option<ClaimMemberPath> {
+    claim.occurrence()?;
     let Statement::Aggregate(members) = facts.statement()? else {
         return None;
     };

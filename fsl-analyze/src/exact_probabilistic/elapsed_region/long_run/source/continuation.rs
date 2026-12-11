@@ -213,7 +213,7 @@ mod tests {
         let system = original
             .scoped_probability_worker(work.clone(), &cancel)
             .unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let mut limits = crate::exact_probabilistic::ExactProbLimits::default();
         limits.document.storage_bytes = 1 << 28;

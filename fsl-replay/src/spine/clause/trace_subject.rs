@@ -421,7 +421,7 @@ pub(super) fn run_subject_observing(
 ) -> ClauseRunReport {
     let package = run.package;
     let Some(node) = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == name)
@@ -432,7 +432,7 @@ pub(super) fn run_subject_observing(
     };
     let record_type = match subject {
         ValueType::Composite(key) => package
-            .graph()
+            .checked()
             .scope()
             .types()
             .composite(key.clone())
@@ -446,7 +446,7 @@ pub(super) fn run_subject_observing(
     }
     for sample in samples.admitted() {
         if !package
-            .graph()
+            .checked()
             .scope()
             .types()
             .admits(subject, sample)
@@ -499,7 +499,7 @@ pub(super) fn run_subject_observing(
         );
         report.disposition = super::temporal::refused_disposition(
             evaluation,
-            package.graph(),
+            package.checker_record(),
             run.sources,
             &mut meter,
         );
@@ -1650,7 +1650,7 @@ mod tests {
         )
         .expect("temporal records check")
         .into_value();
-        let types = checked.package().graph().scope().types();
+        let types = checked.package().checked().scope().types();
         let composite = |name: &str| {
             ValueType::Composite(
                 types
@@ -1716,7 +1716,7 @@ mod tests {
         .into_value();
         let subject = checked
             .package()
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause().name() == "ModelPlain")

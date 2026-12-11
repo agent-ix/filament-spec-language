@@ -501,7 +501,6 @@ fn ledger_operation_effects_read_back_with_selected_type_projection() {
     assert!(rows[1].effect().deletes_scoped.is_empty());
 
     let identities = checked
-        .graph()
         .selected_rows()
         .exact_identities(
             &admitted,

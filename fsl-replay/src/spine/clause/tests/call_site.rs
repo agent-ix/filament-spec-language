@@ -151,7 +151,7 @@ fn locate<S: crate::CallSiteSelection>(
 }
 
 /// The node keys of `graph`'s state clauses of `kind`, in graph order.
-fn clause_nodes_of(graph: &fsl_semantics::CheckedGraph, kind: &str) -> Vec<NodeKey> {
+fn clause_nodes_of(graph: &fsl_semantics::check::SourceCheckedGraph, kind: &str) -> Vec<NodeKey> {
     state_clause_nodes(graph)
         .into_iter()
         .filter(|(_, found)| *found == kind)
@@ -176,7 +176,7 @@ fn call_site_locates_an_operations_anchor_frame_and_clauses() {
         .expect("attemptUpdate is named by VersionUnchanged");
     let compiled = config_version_compiled();
 
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let operation = &site.site;
     let frame = wire(single_state_node_key(graph, "frame"));
     assert_eq!(
@@ -335,7 +335,7 @@ fn call_site_locates_a_state_clause_by_name() {
         SpineLimits::default(),
     )
     .expect("the two-operation unit compiles");
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let clause = |name: &str| -> CallSite<ClauseSite> {
         locate(&unit, &document, &ClauseName(identifier(name)))
             .unwrap_or_else(|refusal| panic!("{name} is declared: {refusal:?}"))
@@ -397,7 +397,10 @@ fn call_site_locates_a_state_clause_by_name() {
 /// The node keys of `graph`'s `function` nodes whose `declaration` is
 /// `name`, read by scanning the graph rather than through `callable`, the
 /// lookup `call_site` itself uses.
-fn function_nodes_declaring(graph: &fsl_semantics::CheckedGraph, name: &str) -> Vec<NodeKey> {
+fn function_nodes_declaring(
+    graph: &fsl_semantics::check::SourceCheckedGraph,
+    name: &str,
+) -> Vec<NodeKey> {
     graph
         .semantic_graph()
         .nodes()
@@ -445,7 +448,7 @@ fn function_site_names_its_function_node_and_declaration_occurrence() {
         SpineLimits::default(),
     )
     .expect("the unit compiles");
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
 
     let p = site(PQ, "p");
     let q = site(PQ, "q");
@@ -676,7 +679,7 @@ fn field(model: &str, object: &str, field: &str) -> crate::FieldName {
 fn call_site_keys_a_state_field_under_its_declaring_type_by_name_ordinal() {
     let (unit, packages) = sub_field_unit_and_packages();
     let compiled = compile_config_version_unit(&unit, &packages);
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let config_version = wire(config_version_node_key(graph));
     let sub_declaration = filament_checked::key::DeclarationKey {
         package: CONFIG_VERSION_PACKAGE_IDENTITY.to_owned(),
@@ -685,7 +688,7 @@ fn call_site_keys_a_state_field_under_its_declaring_type_by_name_ordinal() {
     let sub = graph
         .semantic_graph()
         .nodes()
-        .find(|node| graph.resolve_declaration(node.key()) == Some(&sub_declaration))
+        .find(|node| graph.checked().resolve_declaration(&node.key()) == Some(&sub_declaration))
         .map(|node| wire(node.key()))
         .expect("SubAlpha's context mints Sub's own object_type node");
     assert_ne!(sub, config_version);
@@ -800,7 +803,7 @@ fn call_site_keys_a_field_of_a_type_no_clause_names() {
     let compiled = compile_config_version_unit(&unit, &packages);
     let sub_node = compiled
         .package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .find(|node| wire(node.key()) == *sub)
@@ -817,7 +820,7 @@ fn call_site_keys_a_field_of_a_type_no_clause_names() {
 #[test]
 fn a_field_key_and_a_population_key_with_one_ordinal_are_distinct() {
     let compiled = config_version_compiled();
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let config_version = wire(config_version_node_key(graph));
     let population = crate::DomainKey::Population {
         member_type: config_version.clone(),
@@ -907,7 +910,7 @@ fn call_site_keys_a_population_as_its_requirement_records_do() {
         panic!("one supplied document");
     };
     let compiled = compile_config_version_unit(&unit, &packages);
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let recorded: BTreeSet<&crate::DomainKey> = graph
         .requirements()
         .values()

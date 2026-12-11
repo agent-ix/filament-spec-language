@@ -31,11 +31,12 @@ use crate::check::hybrid::{
 };
 use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue,
-    MemberTerm, NodeTag, Operation, OperationLaw, Operator, TupleMember, TupleTerm,
+    MemberTerm, NodeTag, Operation, OperationLaw, TupleMember, TupleTerm,
 };
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::check::Signature;
 use crate::value::member::{FairnessTarget, Member, TimedMember};
+use filament_checked::model::semantic_graph::Operator;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::CheckedUseLocationSlot as UseSlot;
 use filament_exact::{Identifier, Integer, NodeKey, ValueType};

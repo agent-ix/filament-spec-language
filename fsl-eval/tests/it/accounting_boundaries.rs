@@ -771,7 +771,7 @@ fn a_fixture_with_no_work_completes_at_zero_for_every_counter_but_work() {
 fn a_checked_constant_completes_with_every_counter_at_zero() {
     let package = package_of(UNIT);
     let expression = package
-        .graph()
+        .checker_record()
         .check_expression(
             Vec::new(),
             &Expression::boolean(true),
@@ -848,7 +848,7 @@ fn raising_work_units_above_the_default_completes_work_the_default_stops() {
 /// `CheckedPackageEvaluation::evaluate`.
 fn evaluate_link0(package: &CheckedPackage, meter: &mut Meter) -> Result<Evaluation, CallFailure> {
     let expression = package
-        .graph()
+        .checker_record()
         .check_expression(
             Vec::new(),
             &Expression::call("link0".to_owned(), vec![Expression::integer(1_i64)]),
@@ -1065,7 +1065,7 @@ fn a_hundred_thousand_record_deep_input_completes_on_a_512_kib_stack() {
     const DEPTH: usize = 100_000;
     let package = package_of(UNIT);
     on_small_stack(|| {
-        let types = package.graph().scope().types();
+        let types = package.checked().scope().types();
         let declaration = types
             .composites()
             .find(|composite| composite.name() == "Chain")

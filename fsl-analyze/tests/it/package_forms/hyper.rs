@@ -50,7 +50,7 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
         )
         .expect("the handoff supply joins");
     let source_package = handoff.compiled.checked();
-    let source = &source_package.graph().hyper_clauses()[0];
+    let source = &source_package.checked().hyper_clauses()[0];
     let form = bare
         .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("the package form");
@@ -163,7 +163,7 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
         )
         .expect("the handoff supply joins");
     let source_package = handoff.compiled.checked();
-    let source = &source_package.graph().hyper_clauses()[0];
+    let source = &source_package.checked().hyper_clauses()[0];
     let form = bare
         .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("package form");
@@ -252,7 +252,7 @@ fn package_hyper_atom_refuses_wrong_binding_shapes_without_charges() {
             &mut budget,
         )
         .expect("the handoff supply joins");
-    let source = &handoff.compiled.checked().graph().hyper_clauses()[0];
+    let source = &handoff.compiled.checked().checked().hyper_clauses()[0];
     let form = bare
         .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("package form");
@@ -333,7 +333,7 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                     &mut budget,
                 )
                 .expect("the supply joins");
-            let clause = &package.graph().hyper_clauses()[0];
+            let clause = &package.checked().hyper_clauses()[0];
             let form = bare
                 .hyper_clause_form(clause.occurrence().expect("claim occurrence"))
                 .expect("Linked package form");
@@ -372,8 +372,8 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                     serde_json::to_vec(&snapshot).expect("snapshot bytes"),
                 )]);
                 admit_trace_snapshot(
-                    package.graph().model_selections(),
-                    package.graph().scope().types(),
+                    package.checked().model_selections(),
+                    package.checked().scope().types(),
                     &packages,
                     ModelNormalizationLimits::default(),
                     &provisions,

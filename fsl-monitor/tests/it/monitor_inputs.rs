@@ -303,7 +303,7 @@ impl World {
     }
 
     fn reading(&self) -> ValueType {
-        let types = self.event.unit.package().graph().scope().types();
+        let types = self.event.unit.package().checked().scope().types();
         ValueType::Composite(
             types
                 .composites()
@@ -1226,7 +1226,7 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     let package = world.window.unit.package();
     assert!(
         package
-            .graph()
+            .checker_record()
             .model_roots()
             .any(|(selection, _)| selection.identity == "test/counter"),
         "the strict-read refusal control must select the real counter model root"

@@ -10,11 +10,11 @@
 use filament_checked::model::dispatch::DispatchOperation;
 use filament_checked::model::scope::CheckedScopeView as Scope;
 use filament_checked::node::RecordField;
+use filament_checked::CheckedGraph;
 use filament_exact::{EffectiveId, NodeKey};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use fsl_package::BareWorld;
-use fsl_semantics::CheckedGraph;
 
 /// The declarations one body evaluates against.
 #[derive(Clone, Copy)]
@@ -106,7 +106,7 @@ impl<'a> World<'a> {
     pub(crate) fn object_type_node(self, object_type: EffectiveId) -> Option<String> {
         match self {
             Self::Checked { graph, .. } => graph
-                .object_type_key(object_type)
+                .object_type_key(&object_type)
                 .map(|key| key.node.clone()),
             Self::Bytes(_) | Self::BytesWithTypes { .. } => None,
         }

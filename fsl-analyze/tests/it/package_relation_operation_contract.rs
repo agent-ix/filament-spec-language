@@ -207,8 +207,8 @@ fn generated_relation_operation_contract_is_equal_from_package_forms() {
     let (members, bytes) = package_selection(&ws, &request["request"]);
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("the source handoff compiles");
-    let graph = compiled.checked().graph();
-    let [relation] = graph.step_relations() else {
+    let graph = compiled.checked().checker_record();
+    let [relation] = graph.checked().step_relations() else {
         panic!("the checked source has one relation");
     };
     let occurrence = relation
@@ -348,8 +348,8 @@ fn unbound_relation_has_no_generated_operation_contract_item() {
     let (members, _) = package_selection(&ws, &request["request"]);
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("the source handoff compiles");
-    let graph = compiled.checked().graph();
-    let [relation] = graph.step_relations() else {
+    let graph = compiled.checked().checker_record();
+    let [relation] = graph.checked().step_relations() else {
         panic!("the checked source has one relation");
     };
     let occurrence = relation
@@ -400,8 +400,8 @@ fn unbound_relation_parameter_extent_matches_package_route() {
     let (members, _) = package_selection(&ws, &request["request"]);
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("the source handoff compiles");
-    let graph = compiled.checked().graph();
-    let [relation] = graph.step_relations() else {
+    let graph = compiled.checked().checker_record();
+    let [relation] = graph.checked().step_relations() else {
         panic!("the checked source has one relation");
     };
     let occurrence = relation

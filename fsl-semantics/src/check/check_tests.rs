@@ -39,19 +39,19 @@ mod tests {
         }
         let first = filament_checked::key::DeclarationKey::fixture("first_population");
         let second = filament_checked::key::DeclarationKey::fixture("second_population");
-        graph
-            .protocol_population_types
-            .insert(root.clone(), (first.clone(), Vec::new()));
-        graph
-            .protocol_population_types
-            .insert(leaf.clone(), (second.clone(), Vec::new()));
+        graph.checked = std::sync::Arc::new(graph_with_population_types(
+            std::collections::BTreeMap::from([
+                (root.clone(), (first.clone(), Vec::new())),
+                (leaf.clone(), (second.clone(), Vec::new())),
+            ]),
+        ));
         graph.model_roots.extend([root, leaf]);
         let text = format!("{graph:?}");
         let field = text
             .split("protocol_population_types: ")
             .nth(1)
             .unwrap()
-            .split(", model_roots: ")
+            .split(", state_clauses: ")
             .next()
             .unwrap();
         assert!(
@@ -66,6 +66,63 @@ mod tests {
         );
         assert_eq!(text.matches("population_scope:[").count(), 1_001);
         assert_eq!(text.matches("\"population_leaf\"").count(), 1);
+    }
+
+    /// A checked graph that holds `protocol_population_types` and nothing
+    /// else.
+    fn graph_with_population_types(
+        protocol_population_types: filament_checked::PopulationTypes,
+    ) -> filament_checked::CheckedGraph {
+        use filament_checked::construct;
+        construct::checked_graph(
+            construct::graph_identity(),
+            construct::CheckedGraphParts {
+                package_name: "population_scope".to_owned(),
+                scope: Default::default(),
+                functions: Default::default(),
+                dispatch_tables: Vec::new(),
+                occurrences: construct::occurrence_map(Vec::new()),
+                model_correspondence: construct::model_correspondence(),
+                type_nodes: Default::default(),
+                semantic_graph: construct::semantic_graph_projection(Vec::new()),
+                node_keys: construct::node_key_table(Vec::new()),
+                effective_limits: CheckingLimits::default(),
+                model_selections: Vec::new(),
+                protocol_population_types,
+                state_clauses: Vec::new(),
+                operation_clauses: Vec::new(),
+                type_invariants: Vec::new(),
+                terminals: Vec::new(),
+                timed_models: Vec::new(),
+                refinements: Vec::new(),
+                protocols: Vec::new(),
+                protocol_node_keys: Default::default(),
+                temporal_clauses: Vec::new(),
+                hyper_clauses: Vec::new(),
+                step_relations: Vec::new(),
+                state_graph_claims: Vec::new(),
+                probabilistic: Default::default(),
+                task_sets: Default::default(),
+                operation_frames: Vec::new(),
+                population_domains: Default::default(),
+                population_bounds: Vec::new(),
+                population_keys: Default::default(),
+                declaration_keys: Default::default(),
+                time_sources: Vec::new(),
+                time_units: construct::time_unit_table(
+                    false,
+                    Default::default(),
+                    Default::default(),
+                ),
+                model_packages: Default::default(),
+                model_objects: Default::default(),
+                model_owners: Default::default(),
+                owner_types: Default::default(),
+                object_types: Default::default(),
+                object_nodes: Default::default(),
+                claim_populations: Default::default(),
+            },
+        )
     }
 
     /// QSL-821: `type_admission` and `pending_refusal` keep the reached
@@ -165,7 +222,7 @@ mod tests {
             !called.get(),
             "the rejected transform never receives the causes"
         );
-        assert_eq!(graph.package_name(), "test-package");
+        assert_eq!(graph.checked().package_name(), "test-package");
         assert_eq!(graph.unit_refusals().len(), 2);
         assert!(std::ptr::eq(
             graph.unit_refusals()[0].cause.as_ref(),
@@ -237,7 +294,7 @@ mod tests {
         )
         .expect("one record declaration checks cleanly");
 
-        let nodes: Vec<&CheckedTypeNode> = graph.checked_type_nodes().collect();
+        let nodes: Vec<&CheckedTypeNode> = graph.checked().checked_type_nodes().collect();
         assert_eq!(nodes.len(), 1, "exactly the one declared composite");
         let node = nodes[0].node();
         assert_ne!(node, key, "the caller's handle is not a node id");
@@ -249,8 +306,8 @@ mod tests {
             declared.declaration().map(|name| name[0].as_str()),
             Some("Flagged")
         );
-        assert_eq!(graph.checked_type_node(node), Some(nodes[0]));
-        assert!(graph.checked_type_node(key.clone()).is_none());
+        assert_eq!(graph.checked().checked_type_node(&node), Some(nodes[0]));
+        assert!(graph.checked().checked_type_node(&key.clone()).is_none());
         assert_eq!(
             to_kernel_value_type(nodes[0]),
             filament_exact::ValueType::Composite(key)
@@ -300,7 +357,7 @@ mod tests {
         )
         .expect("a package-qualified declared name checks cleanly");
 
-        let nodes: Vec<&CheckedTypeNode> = graph.checked_type_nodes().collect();
+        let nodes: Vec<&CheckedTypeNode> = graph.checked().checked_type_nodes().collect();
         assert_eq!(
             nodes.len(),
             1,
@@ -426,7 +483,7 @@ mod tests {
             )
             .is_ok());
 
-        let nodes: Vec<&CheckedTypeNode> = graph.checked_type_nodes().collect();
+        let nodes: Vec<&CheckedTypeNode> = graph.checked().checked_type_nodes().collect();
         assert_eq!(nodes.len(), 1, "exactly the one declared enum");
         assert_eq!(
             nodes[0].node(),
@@ -434,7 +491,7 @@ mod tests {
             "the checked type node's id must be the declaration's own existing key"
         );
         assert_eq!(
-            graph.checked_type_node(declaration_key.clone()),
+            graph.checked().checked_type_node(&declaration_key.clone()),
             Some(nodes[0])
         );
 
@@ -513,11 +570,15 @@ mod tests {
         let first = Origin::new(Role::new("expression"), 0);
         let second = Origin::new(Role::new("expression"), 1);
         let first_location = graph
-            .occurrence(call_identity.clone(), &first)
+            .checked()
+            .occurrences()
+            .resolve(&call_identity.clone(), &first)
             .expect("the first call site was recorded")
             .clone();
         let second_location = graph
-            .occurrence(call_identity.clone(), &second)
+            .checked()
+            .occurrences()
+            .resolve(&call_identity.clone(), &second)
             .expect("the second call site was recorded")
             .clone();
 
@@ -529,7 +590,13 @@ mod tests {
             "two distinct source occurrences must not collapse to one location"
         );
         let third = Origin::new(Role::new("expression"), 2);
-        assert_eq!(graph.occurrence(call_identity.clone(), &third), None);
+        assert_eq!(
+            graph
+                .checked()
+                .occurrences()
+                .resolve(&call_identity.clone(), &third),
+            None
+        );
 
         // Step 5 (adverse, R-05): renaming both callers changes their
         // *diagnostic* location text (each `Location` names its own
@@ -550,15 +617,26 @@ mod tests {
         )
         .expect("renaming the callers changes no checking outcome");
         assert!(
-            renamed.occurrence(call_identity.clone(), &first).is_some(),
+            renamed
+                .checked()
+                .occurrences()
+                .resolve(&call_identity.clone(), &first)
+                .is_some(),
             "the same call identity and first occurrence key still resolve after renaming"
         );
         assert!(
-            renamed.occurrence(call_identity.clone(), &second).is_some(),
+            renamed
+                .checked()
+                .occurrences()
+                .resolve(&call_identity.clone(), &second)
+                .is_some(),
             "the same call identity and second occurrence key still resolve after renaming"
         );
         assert_ne!(
-            renamed.occurrence(call_identity, &first),
+            renamed
+                .checked()
+                .occurrences()
+                .resolve(&call_identity, &first),
             Some(&first_location),
             "the diagnostic location's own embedded function name is expected to change"
         );

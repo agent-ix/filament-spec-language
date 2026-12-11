@@ -247,7 +247,12 @@ impl Fixture {
     }
 
     fn decide(&self, request: RealizabilityRequest<'_>) -> RealizabilityOutcome {
-        self.decide_needing(request, AnalyzeLimits::published(DeadlineSupply::Unbounded).accounting.work_units)
+        self.decide_needing(
+            request,
+            AnalyzeLimits::published(DeadlineSupply::Unbounded)
+                .accounting
+                .work_units,
+        )
     }
 
     /// [`Self::decide`] under an output owner of `work_units`, for a case whose
@@ -273,8 +278,7 @@ impl Fixture {
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         limits.accounting.work_units = work_units;
         limits.emit.output_bytes = output_bytes;
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&limits);
+        let mut output_admission = crate::analyze_cli_support::output_admission_for_limits(&limits);
         realize(
             &self.admitted,
             request,
@@ -1962,7 +1966,11 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
         &[0],
     );
     let source_definition = fsl_eval::simulation::model::ProtocolDefinition::Source(
-        admission_fixture.checked.graph().protocol("Flow").unwrap(),
+        admission_fixture
+            .checked
+            .checked()
+            .protocol("Flow")
+            .unwrap(),
     );
     let package_definition = fsl_eval::simulation::model::ProtocolDefinition::Package(Box::new(
         fsl_package::protocol_view::protocol_execution_view(

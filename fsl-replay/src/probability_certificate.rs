@@ -1753,7 +1753,7 @@ pub(crate) fn check_claim_exact_reachability(
     if !claims_match_evaluator(system, claims) {
         return Err(ExactProbabilityGraphError::ClaimNotBound);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     // The instancing outcomes come before the claim form is admitted.
     if let Some(outcome) = instancing_outcome(system, claim)? {
         return Ok(outcome);
@@ -1809,17 +1809,6 @@ pub(crate) fn probabilistic_claim_identity(
     ))
 }
 
-/// The facts the checker keeps beside the source claims `system` evaluates,
-/// in claim order.
-pub(crate) fn claim_facts<'a>(
-    system: &'a ModelSystem<'_>,
-) -> &'a [fsl_semantics::source::ClaimFacts] {
-    system
-        .input()
-        .probabilistic_facts()
-        .map_or(&[], |facts| facts.claims())
-}
-
 /// The occurrence of source claim `claim` of `system`.
 pub(crate) fn claim_occurrence<'a>(
     system: &'a ModelSystem<'_>,
@@ -1830,25 +1819,23 @@ pub(crate) fn claim_occurrence<'a>(
         .source_probabilistic?
         .claims()
         .iter()
-        .zip(claim_facts(system))
-        .find(|(candidate, _)| *candidate == claim)
-        .and_then(|(_, facts)| facts.occurrence())
+        .find(|candidate| *candidate == claim)
+        .and_then(CheckedProbabilisticClaim::occurrence)
 }
 
 fn bind_claim<'a>(
     claims: &'a [CheckedProbabilisticClaim],
-    facts: &[fsl_semantics::source::ClaimFacts],
     item: &ObligationIdentity,
     cancel: &Cancel,
 ) -> Result<&'a CheckedProbabilisticClaim, ExactProbabilityGraphError> {
     poll_cancel(cancel)?;
     let mut bound_claim = None;
-    for (claim, facts) in claims.iter().zip(facts) {
+    for claim in claims {
         poll_cancel(cancel)?;
-        if facts
+        if claim
             .occurrence()
             .is_some_and(|key| key.node() == item.node())
-            && (&probabilistic_claim_identity(facts.occurrence())? != item
+            && (&probabilistic_claim_identity(claim.occurrence())? != item
                 || bound_claim.replace(claim).is_some())
         {
             return Err(ExactProbabilityGraphError::ClaimNotBound);

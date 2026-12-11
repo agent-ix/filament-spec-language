@@ -62,11 +62,10 @@ pub(super) fn hyper_item<'a>(
 ) -> Option<AnalyzeItem<'a>> {
     let clause = analysis
         .package
-        .graph()
+        .checked()
         .hyper_clauses()
         .iter()
         .find(|clause| clause.occurrence() == Some(key))?;
-    let facts = analysis.package.graph().hyper_clause_facts_of(clause)?;
     let package = analysis.package;
     let input = analysis.model.clone();
     let binding = binding.clone();
@@ -179,7 +178,6 @@ pub(super) fn hyper_item<'a>(
                                 .spill_memory_ceiling_bytes,
                             clause,
                             evaluator_clause,
-                            facts,
                             subjects: clause
                                 .identity()
                                 .aliases()
@@ -589,7 +587,7 @@ pub(super) fn relation_item<'a>(
     form: &TemporalItem,
     shared: Option<crate::provider::Shared<'_>>,
 ) -> Option<AnalyzeItem<'a>> {
-    let (checked, facts) = fsl_semantics::source::step_relation(analysis.package.graph(), key)?;
+    let checked = analysis.package.checked().step_relation(key)?;
     let relation = match shared {
         Some(shared) => (|| {
             use fsl_package::AnalysisView;
@@ -607,7 +605,6 @@ pub(super) fn relation_item<'a>(
             fsl_eval::simulation::model::ModelRelationDescriptor::of_source_form(
                 analysis.package,
                 checked,
-                facts,
                 &package_form,
             )
             .ok()
@@ -615,7 +612,6 @@ pub(super) fn relation_item<'a>(
         None => fsl_eval::simulation::model::ModelRelationDescriptor::of_source(
             analysis.package,
             checked,
-            facts,
         )
         .ok(),
     };
@@ -1058,7 +1054,7 @@ impl ReplayEnvelope<'_, '_> {
         let item = fsl_route::deadlock::ModelTemporalItem {
             occurrence: &occurrence,
             subject: &identity,
-            package: self.package.graph(),
+            package: self.package.checker_record(),
         }
         .obligation();
         let document =

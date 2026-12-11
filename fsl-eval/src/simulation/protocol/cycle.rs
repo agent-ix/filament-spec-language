@@ -68,6 +68,43 @@ impl CycleReads {
     }
 }
 
+/// The protocol control nodes a temporal clause reads an identity of, by
+/// field (FSpec FR-828).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ClauseStepReads {
+    /// Protocol declaration indices named by the reads. Node indices are
+    /// protocol-local, so this set is needed to distinguish equal control
+    /// ordinals in different protocols (FSpec FR-828-AC-6).
+    pub protocols: BTreeSet<usize>,
+    /// The `send` and `receive` nodes whose message identity is read.
+    pub message: BTreeSet<ProtocolNodeId>,
+    /// The `receive` nodes whose delivery identity is read.
+    pub delivery: BTreeSet<ProtocolNodeId>,
+    /// The `effect` nodes whose occurrence identity is read.
+    pub effect: BTreeSet<ProtocolNodeId>,
+}
+
+/// The protocol step identities the clause reads, by protocol control
+/// node and identity field (FSpec FR-828). A step read is legal only in a
+/// temporal clause's own expressions, so the clause's conditions,
+/// aggregate expressions, guard and capture initializers hold every one.
+#[implements("FR-205-AC-17", "FSpec-FR-828-AC-6")]
+pub fn clause_step_reads(
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+) -> ClauseStepReads {
+    let mut reads = ClauseStepReads::default();
+    for read in node.step_reads() {
+        reads.protocols.insert(read.protocol);
+        let set = match read.field {
+            filament_checked::node::StepIdentityField::Message => &mut reads.message,
+            filament_checked::node::StepIdentityField::Delivery => &mut reads.delivery,
+            filament_checked::node::StepIdentityField::Effect => &mut reads.effect,
+        };
+        set.insert(ProtocolNodeId::new(read.node.index()));
+    }
+    reads
+}
+
 /// The protocol step identities a checked item reads, as its letters report
 /// them, before they are resolved against the protocol system that keys its
 /// cycles (FR-205-AC-16, FR-205-AC-17, FSpec FR-828).
@@ -76,7 +113,7 @@ pub enum StepReads {
     /// The item reads no step identity.
     Unread,
     /// A source-route clause's reads, by protocol control node.
-    Source(fsl_semantics::source::ClauseStepReads),
+    Source(ClauseStepReads),
     /// A package-route clause's reads, by package node. `exact` is false when
     /// the package could not resolve every read, so the sets hold only the
     /// conservative fallback and every node counts as read.

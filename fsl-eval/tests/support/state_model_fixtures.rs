@@ -10,6 +10,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{EffectiveId, FieldValue, ObjectId, ObjectReference, Value, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::object_closure::ObjectClosure;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     checked_dispatch_operation, DispatchRoot, OperationClauses, PackageDeclarations,
 };
@@ -19,7 +20,6 @@ use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord};
 use fsl_semantics::model::intake::SelectedModel;
 use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::CheckedGraph;
 
 pub(crate) const A: &str = "ix://test/orders/A";
 pub(crate) const C: &str = "ix://test/orders/C";
@@ -261,7 +261,7 @@ pub(crate) fn simulation_package_over(
 }
 
 pub(crate) fn objects(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     view: &EffectiveView,
 ) -> (ObjectEnvironment, ObjectReference, ObjectReference) {
     let a = object_type(view);

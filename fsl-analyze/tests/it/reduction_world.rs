@@ -301,6 +301,7 @@ impl World {
         )
         .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
         let checked: Vec<CheckedTemporalClause> = graph
+            .checked()
             .temporal_clauses()
             .iter()
             .map(|node| node.clause().clone())
@@ -359,9 +360,9 @@ impl World {
                         name: "start".to_owned(),
                     },
                     self_object: Some(SelectedObject {
-                        population: fsl_semantics::model::key::PopulationKey::decode(
-                            ident("counters"),
-                        ),
+                        population: fsl_semantics::model::key::PopulationKey::decode(ident(
+                            "counters",
+                        )),
                         key: "a".to_owned(),
                     }),
                 },
@@ -643,7 +644,7 @@ pub(crate) struct ReplayUnit<'u> {
 /// The node and occurrence of `package`'s temporal clause `index`, as an
 /// envelope carries them.
 pub(crate) fn clause_identity(package: &CheckedPackage, index: usize) -> (NodeKey, OccurrenceKey) {
-    let node = &package.graph().temporal_clauses()[index];
+    let node = &package.checked().temporal_clauses()[index];
     let id = node.identity().clone();
     (id.clone(), OccurrenceKey::new(id, node.claim().clone()))
 }
@@ -671,7 +672,7 @@ pub(crate) fn replay_unit_result(
     clause: Option<(NodeKey, OccurrenceKey)>,
     cancel: &Cancel,
 ) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
-    let source = unit.checked.graph().source();
+    let source = unit.checked.checker_record().source();
     let byte_provision = vec![(
         source.authority().to_owned(),
         source.identity().to_owned(),
@@ -958,7 +959,7 @@ impl Letters {
         .to_vec();
         assert_eq!(holds.len(), atoms.len(), "one predicate per `holds` atom");
         let system = world.system();
-        let node = &world.package.graph().temporal_clauses()[index];
+        let node = &world.package.checked().temporal_clauses()[index];
         let reads = holds
             .iter()
             .map(|atom| {

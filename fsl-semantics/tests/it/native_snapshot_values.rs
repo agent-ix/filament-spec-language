@@ -18,6 +18,7 @@ use filament_semantic_value::temporal::StateClauseKind;
 use fsl_forms::build_unit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{
@@ -27,7 +28,6 @@ use fsl_semantics::model::observation::{
     FrameChange, FrameFacts, FrameVerdict, NativeKind, ObservationLimits, OperationFacts, PathStep,
     PostStateRange, Provisions, RawNativeKind, SelectedObject, SnapshotValue,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -89,7 +89,7 @@ fn identity_json(reference: &DocumentRef) -> Value {
 /// The fixture's package selected as model `Config`, checked.
 struct Replay {
     declarations: PackageDeclarations,
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     model: Value,
     /// The field values of `Item.i1` in the base snapshot.
@@ -429,7 +429,7 @@ impl Replay {
         let (reference, bytes) = snapshot(self, "current", "current", fields);
         let provision = BTreeMap::from([(reference.clone(), bytes)]);
         admit_current_snapshot(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &self.packages,
             ModelNormalizationLimits::default(),
@@ -445,7 +445,7 @@ impl Replay {
         let (reference, bytes) = snapshot(self, "current", "current", fields);
         let provision = BTreeMap::from([(reference.clone(), bytes)]);
         admit_current_snapshot(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &self.packages,
             ModelNormalizationLimits::default(),
@@ -462,7 +462,7 @@ impl Replay {
     fn slot(&self, closure: &ObjectClosure, field: &str) -> FieldValue {
         let item = self.item();
         let universe = population_universe_for(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             &self.packages,
             ModelNormalizationLimits::default(),
             item.clone(),
@@ -608,7 +608,7 @@ impl Replay {
             Selected::Precondition => StateClauseKind::Precondition,
         };
         admit_observations(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &ClauseFacts {
                 identity: fixture_key(7),
@@ -690,7 +690,7 @@ impl Replay {
             operation: self.operation(operation),
         };
         let admitted = admit_frame_invocation(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &facts,
             &self.packages,
@@ -1348,7 +1348,7 @@ fn any_scalar_sequence_admits_as_a_string_unchanged() {
     };
     let provision = BTreeMap::from([(reference.clone(), bytes)]);
     let (environment, _) = admit_current_snapshot(
-        replay.graph.model_selections(),
+        replay.graph.checked().model_selections(),
         replay.graph.scope().types(),
         &replay.packages,
         ModelNormalizationLimits::default(),
@@ -1664,7 +1664,7 @@ fn the_document_edge_refuses_before_any_value_is_read() {
     let admit_bytes = |bytes: Vec<u8>| {
         let provision = BTreeMap::from([(base.clone(), bytes)]);
         admit_current_snapshot(
-            replay.graph.model_selections(),
+            replay.graph.checked().model_selections(),
             replay.graph.scope().types(),
             &replay.packages,
             ModelNormalizationLimits::default(),
@@ -1885,7 +1885,7 @@ fn the_base_snapshot_admits_a_text() {
     let (plain, _) = snapshot(&replay, "current", "current", &replay.base);
     let provision = BTreeMap::from([(plain.clone(), spaced.into_bytes())]);
     let (environment, _) = admit_current_snapshot(
-        replay.graph.model_selections(),
+        replay.graph.checked().model_selections(),
         replay.graph.scope().types(),
         &replay.packages,
         ModelNormalizationLimits::default(),
@@ -2092,7 +2092,7 @@ fn the_document_edge_refuses_a_title_before_any_value_is_read() {
     let admit_bytes = |bytes: Vec<u8>| {
         let provision = BTreeMap::from([(base.clone(), bytes)]);
         admit_current_snapshot(
-            replay.graph.model_selections(),
+            replay.graph.checked().model_selections(),
             replay.graph.scope().types(),
             &replay.packages,
             ModelNormalizationLimits::default(),
@@ -2152,7 +2152,7 @@ fn an_eleven_byte_snapshot_refuses_at_an_input_byte_bound_of_ten() {
     let admit_bytes = |bytes: &[u8]| {
         let provision = BTreeMap::from([(base.clone(), bytes.to_vec())]);
         admit_current_snapshot(
-            replay.graph.model_selections(),
+            replay.graph.checked().model_selections(),
             replay.graph.scope().types(),
             &replay.packages,
             ModelNormalizationLimits::default(),
@@ -3573,7 +3573,7 @@ fn a_frame_run_argument_beyond_its_unit_bound_refuses() {
             ms(ratio("3", "1")),
         );
         admit_frame_invocation(
-            replay.graph.model_selections(),
+            replay.graph.checked().model_selections(),
             replay.graph.scope().types(),
             &facts,
             &replay.packages,
@@ -3611,7 +3611,7 @@ fn a_value_invariant_selection_refuses_an_argument_beyond_its_unit_bound() {
         let mut snapshots = invoked.snapshots.clone();
         snapshots.insert(current.clone(), current_bytes.clone());
         admit_value_invariant_selection(
-            replay.graph.model_selections(),
+            replay.graph.checked().model_selections(),
             replay.graph.scope().types(),
             replay.graph.scope().operations(),
             &replay.packages,
@@ -3844,7 +3844,7 @@ fn typed_nested_steps_are_identical_under_a_field_and_a_parameter() {
 fn an_initial_state_field_beyond_its_unit_bound_refuses() {
     let replay = bounded_quantity_replay();
     let model = fsl_semantics::model::state::StateModel::new(
-        replay.graph.model_selections(),
+        replay.graph.checked().model_selections(),
         replay.graph.scope().types(),
         &replay.packages,
         ModelNormalizationLimits::default(),

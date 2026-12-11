@@ -11,6 +11,7 @@
 use std::collections::BTreeSet;
 
 use super::identity_form;
+use filament_checked::model::scope::CheckedEnumBinding;
 use filament_exact::{
     CollectionKind, CollectionType, Decimal, EffectiveId, EnumMember, FieldValue, IeeeValue,
     IeeeWidth, Integer, JsonObject, MapType, Meter, NodeKey, ObjectId, ObjectReference,
@@ -20,7 +21,6 @@ use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_foundation::diagnostic::Code;
 use fsl_package::{EnumScope, SourceEnumCatalog, SourceEnumCatalogError};
-use fsl_semantics::check::EnumBinding;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::state::CompositeBounds;
 use ix_trace_rs::implements;
@@ -93,7 +93,7 @@ pub fn admit_canonical_value_form(
     form: &Json,
     declared: &ValueType,
     types: &TypeEnvironment,
-    enums: &[EnumBinding],
+    enums: &[CheckedEnumBinding],
     run: &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
 ) -> Result<Json, CanonicalValueReadError> {
     let forms = Forms::new(types, enums);
@@ -133,6 +133,15 @@ pub(crate) enum WriteStop {
 type CanonicalValueWriter<'a> = dyn Fn(&Value) -> Result<Json, WriteStop> + 'a;
 type ReferenceRestorer<'a> = dyn Fn(&Json, usize, u64) -> Result<ObjectReference, ReadStop> + 'a;
 
+/// The kernel `ValueType::Enum` shape of a checked enum binding (ADR-013
+/// O-14): its members are already in FR-141 canonical order.
+fn enum_shape(binding: &CheckedEnumBinding) -> filament_exact::EnumShape {
+    filament_exact::EnumShape::new(
+        binding.ordered(),
+        binding.members().iter().map(|member| member.variant()),
+    )
+}
+
 /// The declarations of one checked package a value form names.
 #[derive(Clone, Copy)]
 pub(crate) struct Forms<'a> {
@@ -147,7 +156,7 @@ pub(crate) struct Forms<'a> {
 
 #[derive(Clone, Copy)]
 enum EnumBacking<'a> {
-    Checked(&'a [EnumBinding]),
+    Checked(&'a [CheckedEnumBinding]),
     Admitted {
         catalog: &'a SourceEnumCatalog,
         budget: &'a std::cell::RefCell<Option<&'a mut filament_contract_model::NativeJoinBudget>>,
@@ -675,7 +684,7 @@ impl<'a> Forms<'a> {
             value,
         )
     }
-    pub(crate) fn new(types: &'a TypeEnvironment, enums: &'a [EnumBinding]) -> Self {
+    pub(crate) fn new(types: &'a TypeEnvironment, enums: &'a [CheckedEnumBinding]) -> Self {
         Self {
             types,
             enums: EnumBacking::Checked(enums),
@@ -1213,13 +1222,13 @@ impl<'a> Forms<'a> {
             EnumBacking::Checked(bindings) => Ok(bindings
                 .iter()
                 .find(|binding| match query {
-                    EnumQuery::Shape(shape) => binding.shape() == *shape,
+                    EnumQuery::Shape(shape) => enum_shape(binding) == *shape,
                     EnumQuery::Variant(variant) => binding
-                        .members
+                        .members()
                         .iter()
                         .any(|member| member.variant() == *variant),
                 })
-                .map(|binding| binding.name.as_str())),
+                .map(CheckedEnumBinding::name)),
             EnumBacking::Admitted { catalog, budget } => {
                 let mut borrowed = budget.borrow_mut();
                 let budget = borrowed.as_deref_mut().ok_or_else(|| {

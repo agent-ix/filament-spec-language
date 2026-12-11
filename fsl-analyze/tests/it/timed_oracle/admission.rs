@@ -121,7 +121,7 @@ fn settle(world: &World, claim: &str) -> (AnalyzeRecord, fsl_foundation::budget:
             simulation: world.request(),
             proof_bounds: Vec::new(),
         },
-        claim: crate::claims::claim_ref(world.package.graph(), claim),
+        claim: crate::claims::claim_ref(world.package.checker_record(), claim),
         limits: ExactProbLimits::default(),
     };
     let analysis_request = request;
@@ -145,7 +145,7 @@ fn settle(world: &World, claim: &str) -> (AnalyzeRecord, fsl_foundation::budget:
 
 fn checker(world: &World, claim: &str) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
     world.checker().timed_certificate_route(
-        crate::claims::claim_ref(world.package.graph(), claim).claim(),
+        crate::claims::claim_ref(world.package.checker_record(), claim).claim(),
         ProbabilityDocumentLimits {
             bytes: 1_000_000,
             storage_bytes: 16_000_000,
@@ -269,7 +269,7 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
                 simulation,
                 proof_bounds: Vec::new(),
             },
-            claim: crate::claims::claim_ref(world.package.graph(), "Overtake"),
+            claim: crate::claims::claim_ref(world.package.checker_record(), "Overtake"),
             limits: ExactProbLimits::default(),
         };
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -386,7 +386,7 @@ fn an_unbuilt_route_over_no_initial_state_settles_no_initial_state() {
     );
     // The positive control: with an initial state the route is not built.
     assert_region_not_built(&world, "FairLoop", RegionCause::Fairness);
-    let claim = crate::claims::claim_ref(world.package.graph(), "FairLoop");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "FairLoop");
     let mut simulation = world.request();
     simulation.initial.clear();
     let request = ProductRequest {
@@ -517,7 +517,7 @@ fn a_missing_universe_of_either_claim_type_precedes_the_other_types_outcome() {
             vec![universe("others"), universe("subs")],
         ),
     ] {
-        let claim = crate::claims::claim_ref(world.package.graph(), name);
+        let claim = crate::claims::claim_ref(world.package.checker_record(), name);
         let mut simulation = world.request();
         let mut input = world.subject_input();
         simulation.universes = universes.clone();
@@ -568,7 +568,7 @@ fn a_missing_universe_of_either_claim_type_precedes_the_other_types_outcome() {
         let item = claim_identity(claim).expect("the claim's identity");
         assert_eq!(
             checker.check_exact_reachability(
-                world.package.graph().probabilistic_model().claims(),
+                world.package.checked().probabilistic_model().claims(),
                 &item,
                 &ExactProbabilityCertificate { values: Vec::new() },
                 64,
@@ -595,7 +595,7 @@ fn an_unbuilt_on_each_route_settles_its_instancing_outcome_first() {
     );
     // The positive control: with an initial state the route is not built.
     assert_region_not_built(&world, "Each", RegionCause::Fairness);
-    let claim = crate::claims::claim_ref(world.package.graph(), "Each");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Each");
     let settle = |bounded: bool| {
         let mut simulation = world.request();
         simulation.initial.clear();

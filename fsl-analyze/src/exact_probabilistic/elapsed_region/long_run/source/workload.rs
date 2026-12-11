@@ -470,7 +470,7 @@ mod tests {
             .scoped_probability_worker(work.clone(), &cancel)
             .unwrap();
         let timed = TimedSystem::new(&system, "M").unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), name);
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), name);
         let limits = fsl_replay::ExactProbLimits::default();
         let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
         let mut meter = work.meter();
@@ -759,7 +759,7 @@ mod tests {
             .scoped_probability_worker(work.clone(), &cancel)
             .unwrap();
         let timed = TimedSystem::new(&system, "M").unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Lower");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Lower");
         let instance = system
             .claim_bindings(&claim.over().unwrap().1)
             .unwrap()

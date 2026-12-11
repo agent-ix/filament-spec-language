@@ -47,7 +47,7 @@ pub(crate) fn bounded_fixture_over_with_mode(
     );
     let package = crate::counter::package_from_text_with_mode(&doc, &text, mode);
     let clauses = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .map(|node| node.clause().clone())

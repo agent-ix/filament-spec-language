@@ -12,7 +12,7 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionOwner as Origin;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use super::location_paths::Paths;
@@ -109,7 +109,7 @@ fn references<'a>(
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-322-AC-540", "FSpec-FR-322-AC-541", "FSpec-FR-322-AC-543")]
 pub(super) fn checked_body_locations(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     nodes: &[CheckedSemanticNodeV2],
     source_keys: &super::SourceDeclarationKeys,
@@ -120,14 +120,14 @@ pub(super) fn checked_body_locations(
         .values()
         .filter(|node| {
             node.node_tag.as_ref() == "function"
-                && node.node_id.package.as_ref() == graph.package_name()
+                && node.node_id.package.as_ref() == graph.checked().package_name()
                 && body(node).is_some()
         })
         .map(|node| &node.node_id)
         .collect();
     let mut functions = Vec::new();
     let mut index = 0;
-    while let Some(state) = graph.function_state(index) {
+    while let Some(state) = graph.checked().functions().function_state(index) {
         if let Some(id) = graph
             .function_identity_at(index)
             .and_then(|identity| emitted_node_ids.get(&identity))
@@ -180,7 +180,7 @@ pub(super) fn checked_body_locations(
             // "body walk").
             let mut walk = match nodes.get(id).and_then(|node| body(node)) {
                 Some(root @ CheckedTerm::Reference { .. }) => {
-                    references(root, &nodes, graph.package_name())
+                    references(root, &nodes, graph.checked().package_name())
                 }
                 _ => Vec::new(),
             };
@@ -229,7 +229,7 @@ pub(super) fn checked_body_locations(
                     });
                 }
                 walk.extend(
-                    references(&node.body, &nodes, graph.package_name())
+                    references(&node.body, &nodes, graph.checked().package_name())
                         .into_iter()
                         .rev(),
                 );

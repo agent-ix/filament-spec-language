@@ -198,7 +198,7 @@ impl World {
 
     fn chain(&self, rule: &str, members: &str) -> Chain {
         let package = self.package(rule, members);
-        let node = package.graph().compositions()[0].node().clone();
+        let node = package.checker_record().compositions()[0].node().clone();
         Chain::of(package, &node).expect("the composition derives")
     }
 }
@@ -307,7 +307,7 @@ fn a_mutual_dependency_derives_no_planner_declaration_and_no_request_item() {
         "refinement-transfer",
     ] {
         let package = world.package(rule, &members);
-        let composition = &package.graph().compositions()[0];
+        let composition = &package.checker_record().compositions()[0];
         let [cycle] = composition.cycles() else {
             panic!("{rule}: one cycle");
         };
@@ -321,7 +321,7 @@ fn a_mutual_dependency_derives_no_planner_declaration_and_no_request_item() {
         }
         // route writes no item for the cyclic composition.
         assert!(RequestWriter::new()
-            .declaration_items(package.graph())
+            .declaration_items(package.checker_record())
             .is_empty());
     }
 }
@@ -397,7 +397,7 @@ fn an_absent_mismatch_is_reported_before_a_weaker_one_at_a_lower_slot() {
          depends Consumer::Done on Producer::Pings; ";
     let declaration = format!("compose Sys rule assume-guarantee {{ {COMPONENTS}{members}}}");
     let package = compile(&declaration, &[&producer, &consumer]).expect("the unit compiles");
-    let composition = &package.graph().compositions()[0];
+    let composition = &package.checker_record().compositions()[0];
     let found = interface_mismatch(composition).expect("a mismatch");
     // `Fenced` (slot 3) is weaker, `Pings` (slot 4) is absent.
     assert_eq!((found.premise, found.reason), (4, MismatchReason::Absent));
@@ -579,12 +579,12 @@ fn each_outcome_keeps_its_own_trust_basis_and_extent() {
     // item, and with no composition-capable backend registered its candidate
     // set is empty (FSpec FR-348-AC-4).
     let package = world.package("interface", CASE_ONE_MEMBERS);
-    let node = package.graph().compositions()[0].node().clone();
+    let node = package.checker_record().compositions()[0].node().clone();
     assert_eq!(
         PlannerDeclaration::from_package(&package, &node).err(),
         Some(DeclarationRefusal::NotPlannerLocal("interface"))
     );
-    let written = RequestWriter::new().declaration_items(package.graph());
+    let written = RequestWriter::new().declaration_items(package.checker_record());
     let own = written
         .iter()
         .find(|declared| declared.slot.is_none())
@@ -655,6 +655,6 @@ fn a_forged_or_reordered_slot_and_a_result_for_another_identity_are_refused() {
     assert_eq!(chain.refusal(&foreign), invalid("/slots/0/result"));
     // The unrelated route items of the package are unchanged by the
     // declaration: its component-guarantee items are the only ones written.
-    let written = RequestWriter::new().declaration_items(chain.package.graph());
+    let written = RequestWriter::new().declaration_items(chain.package.checker_record());
     assert_eq!(written.len(), 3);
 }

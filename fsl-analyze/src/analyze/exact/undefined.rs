@@ -2,6 +2,7 @@
 //! Materialize the builder's undefined path for independent checked replay.
 
 use super::*;
+use crate::engine_kernel::claim_identity::claim_identity;
 use crate::exact_probabilistic::{PredicateRole, UndefinedPath, UndefinedRead};
 use fsl_eval::automaton::{Monitor, PropertyAutomaton, QualifiedBoundedMonitor};
 use fsl_eval::simulation::model::{
@@ -103,7 +104,7 @@ pub(super) fn run(
                     bound
                 }
             };
-            let Some(occurrence) = claim.facts().occurrence() else {
+            let Some(occurrence) = claim.claim().occurrence() else {
                 return broken();
             };
             let wire = fsl_replay::probabilistic_undefined_wire(
@@ -213,8 +214,7 @@ fn materialize_inner(
 ) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProbabilityWitnessError> {
     let mut item_meter = work.meter().with_cancel(cancel.clone());
     charge_undefined_materialization(&mut item_meter, cancel)?;
-    let item = crate::engine_kernel::claim_identity::claim_identity(claim)
-        .map_err(|_| ProbabilityWitnessError::Refused)?;
+    let item = claim_identity(claim).map_err(|_| ProbabilityWitnessError::Refused)?;
     if path.initial_key.binding != path.binding
         || path.key.binding != path.binding
         || path.initial_key.activation_binding != path.key.activation_binding
@@ -232,10 +232,8 @@ fn materialize_inner(
         _ => return Err(ProbabilityWitnessError::Refused),
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
-    let instance = match (
-        claim.activation().value_type(),
-        &path.key.activation_binding,
-    ) {
+    let activation = claim.activation().value_type();
+    let instance = match (activation, &path.key.activation_binding) {
         (None, None) => None,
         (Some(value_type), Some(selected)) => {
             let filament_exact::ValueType::Reference(object) = value_type else {
@@ -984,7 +982,7 @@ mod receipt_tests {
                 long_run_fraction holds(quotient(1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}", crate::timed_world::DENSE),
             filament_semantic_value::checking::CheckMode::Kernel,
         );
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let cancel = Cancel::new();
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
         let ProbBuild::Undefined(path) = crate::exact_probabilistic::build_product(
@@ -1043,7 +1041,7 @@ mod receipt_tests {
             "a timed receipt cannot fall back to Identity(selected)"
         );
 
-        let every_claim = crate::test_claims::claim_ref(world.package.graph(), "EveryQ");
+        let every_claim = crate::test_claims::claim_ref(world.package.checker_record(), "EveryQ");
         let ProbBuild::Undefined(every_path) = crate::exact_probabilistic::build_product(
             ProductRequest {
                 subject: fsl_eval::model_subject::ModelSubject {

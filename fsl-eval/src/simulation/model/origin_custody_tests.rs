@@ -617,7 +617,7 @@ fn reference_operation_fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>
     let source = ModelSystem::new(request.clone()).expect("actual source setup");
     let read = fsl_package::read_evaluation_package(
         &world.package,
-        fsl_semantics::library::LibraryName::new(world.package.graph().package_name())
+        fsl_semantics::library::LibraryName::new(world.package.checked().package_name())
             .expect("library"),
         request.packages,
         V2ReadLimits::fixture(),

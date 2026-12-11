@@ -562,7 +562,7 @@ protocol Scoped using p over (c: M::Cell) on origin {
         let model = world.system();
         let protocol = world
             .package
-            .graph()
+            .checked()
             .protocol("Scoped")
             .expect("actual checked protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("original capacities");

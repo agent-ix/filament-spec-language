@@ -321,7 +321,7 @@ fn an_undefined_items_row_refutes_at_the_first_non_empty_queue() {
     );
     let (node, origin, _) = world
         .package()
-        .graph()
+        .checker_record()
         .occurrences()
         .next()
         .expect("the package holds an occurrence");

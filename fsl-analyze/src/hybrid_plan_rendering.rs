@@ -63,7 +63,7 @@ pub(crate) fn candidate_source(
     source: &str,
     model: &HybridForm,
     checked_model: &fsl_semantics::check::CheckedHybridModel,
-    checked_graph: &fsl_semantics::CheckedGraph,
+    checked_graph: &fsl_semantics::check::SourceCheckedGraph,
     synthesis: &SynthesisForm,
     schedule: &[ScheduledTransition],
     goal: &HybridPlanGoal,
@@ -364,7 +364,7 @@ fn initial_modes(model: &HybridForm) -> Option<Vec<usize>> {
 fn checked_term_text(
     term: &fsl_semantics::check::HybridTerm,
     model: &fsl_semantics::check::CheckedHybridModel,
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
 ) -> Option<String> {
     use fsl_semantics::check::{ArithmeticOp, CompareOp, HybridTerm, LogicOp};
 
@@ -427,7 +427,11 @@ fn checked_term_text(
             checked_term_text(no, model, graph)?,
         )),
         HybridTerm::Call(function, arguments) => {
-            let name = graph.function_state(function.get())?.name();
+            let name = graph
+                .checked()
+                .functions()
+                .function_state(function.get())?
+                .name();
             let arguments = arguments
                 .iter()
                 .map(|argument| checked_term_text(argument, model, graph))

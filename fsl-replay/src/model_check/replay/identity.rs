@@ -163,7 +163,7 @@ pub(crate) fn confirms_hyper(
         name: clause.name().to_owned(),
     };
     let assembled = package
-        .graph()
+        .checked()
         .hyper_clauses()
         .iter()
         .find(|candidate| {
@@ -173,7 +173,7 @@ pub(crate) fn confirms_hyper(
     // A pending reference literal stays in its checked representation, which
     // the I2 read-back cannot carry: the assembled occurrence is compared as
     // the package holds it.
-    if hyper_clause_has_reference_literal(package.graph(), clause) {
+    if hyper_clause_has_reference_literal(package.checker_record(), clause) {
         return Ok(assembled.occurrence() == Some(expected));
     }
     let read = read_back(
@@ -278,7 +278,7 @@ fn read_back(
 }
 
 fn node_has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     root: filament_checked::CheckedNode<'_>,
 ) -> bool {
     let mut visited_functions = std::collections::BTreeSet::new();
@@ -286,7 +286,7 @@ fn node_has_reference_literal(
     while let Some(node) = pending.pop() {
         if let filament_checked::NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.checked().functions().function_state(*function) {
                     pending.push(function.body());
                 }
             }
@@ -303,7 +303,7 @@ fn node_has_reference_literal(
 }
 
 fn hyper_clause_has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     clause: &CheckedHyperClause,
 ) -> bool {
     (0..clause.formula().nodes().len()).any(|index| {

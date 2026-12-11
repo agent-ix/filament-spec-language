@@ -157,7 +157,7 @@ impl<'a> NativeKeys<'a> {
                 &model,
                 &self.identities,
                 self.binding,
-                &timed.source().unit_node,
+                &timed.source().unit_node(),
                 self.identity_limits,
                 budget,
                 cancel,

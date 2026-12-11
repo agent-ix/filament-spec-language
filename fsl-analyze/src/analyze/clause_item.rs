@@ -210,7 +210,7 @@ impl<'a> ClauseSubject<'a> {
     ) -> Result<Self, ClauseItemRefusal> {
         let (package, input) = (analysis.package, &analysis.model);
         let node = package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.identity() == key.node() && node.claim() == key.origin())
@@ -459,7 +459,7 @@ impl<'a> ClauseSubject<'a> {
         };
         let envelope = match retained {
             Some(envelope) => envelope,
-            None if clause_has_reference_literal(self.package.graph(), self.node) => {
+            None if clause_has_reference_literal(self.package.checker_record(), self.node) => {
                 replay_wire(&inputs, shape, payload, output_owner)?.1
             }
             None => return replay_over(&inputs, shape, payload, output_owner),
@@ -484,7 +484,7 @@ pub(super) fn selects_stutter_closure(temporal: Option<&super::TemporalItem>) ->
 }
 
 fn clause_has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     node: &CheckedTemporalClauseNode,
 ) -> bool {
     let contains = |root: filament_checked::CheckedNode<'_>| {
@@ -493,7 +493,7 @@ fn clause_has_reference_literal(
         while let Some(node) = pending.pop() {
             if let filament_checked::NodeKind::Call { function, .. } = node.kind() {
                 if visited_functions.insert(*function) {
-                    if let Some(function) = graph.function_state(*function) {
+                    if let Some(function) = graph.checked().functions().function_state(*function) {
                         pending.push(function.body());
                     }
                 }
@@ -2425,7 +2425,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         .into_value();
         let package = checked.package();
         let protocol = package
-            .graph()
+            .checked()
             .protocol("Flow")
             .expect("the checked protocol");
         let awaited = &protocol.awaits()[0];
@@ -2433,18 +2433,20 @@ protocol Flow using p over (input: M::Widget) on origin {
             sequence_authority: "caller-events".into(),
         };
         let selection = fsl_package::TemporalClockSelection::new(
-            package.graph().source().clone(),
+            package.checker_record().source().clone(),
             package
-                .graph()
+                .checker_record()
                 .protocol_facts_of(protocol)
                 .expect("the protocol's facts")
                 .await_span(0)
                 .expect("the await's span"),
             clock.clone(),
         );
-        let provision =
-            super::super::SourceProvision::single(package.graph().source(), text.as_bytes())
-                .with_temporal_selections(vec![selection]);
+        let provision = super::super::SourceProvision::single(
+            package.checker_record().source(),
+            text.as_bytes(),
+        )
+        .with_temporal_selections(vec![selection]);
         let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
         let binding = SubjectBinding {
             packages: &packages,
@@ -2485,7 +2487,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             source_observation: Some(&source_observation),
         };
         let keys = package
-            .graph()
+            .checked()
             .protocol_node_keys("Flow")
             .expect("the checked protocol identities");
         let anchor = keys.clause().clone().expect("the protocol clause identity");

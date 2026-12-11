@@ -100,7 +100,7 @@ fn timestamped<R>(
         &fsl_eval::value::S6aRewardEvaluator,
     )
     .unwrap_or_else(|refusals| panic!("{body}: {refusals:?}"));
-    let [node] = graph.temporal_clauses() else {
+    let [node] = graph.checked().temporal_clauses() else {
         panic!("one clause");
     };
     inspect(node.clause())
@@ -562,7 +562,7 @@ fn event_clause<R>(
         &fsl_eval::value::S6aRewardEvaluator,
     )
     .unwrap_or_else(|refusals| panic!("{body}: {refusals:?}"));
-    let [node] = graph.temporal_clauses() else {
+    let [node] = graph.checked().temporal_clauses() else {
         panic!("one clause");
     };
     inspect(node.clause())
