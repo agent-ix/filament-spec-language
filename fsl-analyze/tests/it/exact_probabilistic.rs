@@ -23,7 +23,7 @@ use fsl_eval::simulation::model::ScheduledIdentity;
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_replay::{ModelCheckLimit, ModelCheckLimits};
+use fsl_replay::{DigitalProductKeyRead as _, ModelCheckLimit, ModelCheckLimits};
 use ix_trace_rs::trace;
 
 use crate::prob_world::{self, World};

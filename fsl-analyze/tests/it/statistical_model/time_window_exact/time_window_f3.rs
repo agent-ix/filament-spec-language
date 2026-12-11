@@ -2,6 +2,7 @@
 //! QSL-3683 F3: hand-derived D1 and D2 measures over a timed subject.
 
 use super::*;
+use fsl_replay::DigitalProductKeyRead as _;
 
 fn send(claim: &str) -> crate::timed_world::World {
     window_world(2, Some(10), COSTS, claim)
