@@ -340,6 +340,12 @@ held_by = ["#4555", "#4556", "#4939"]
 note = "envelopes -> settle"
 
 [[item]]
+item = "proof_result::plugin_replay::PluginReplayInvocation"
+class = "move-down"
+held_by = []
+note = "envelopes -> settle"
+
+[[item]]
 item = "proof_result::plugin_replay::PluginReplayRefusal"
 class = "move-down"
 held_by = ["#4555", "#4556", "#4939"]

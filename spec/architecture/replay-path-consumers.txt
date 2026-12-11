@@ -20,7 +20,7 @@ fsl-hybrid-reference/Cargo.toml
 fsl-inspect/Cargo.toml
 fsl-package/src/emit/tests.rs
 fsl-replay/Cargo.toml
-fsl-semantics/src/model/observation.rs
+fsl-semantics-model/src/model/observation.rs
 fsl-semantics/tests/it/state_clauses.rs
 Makefile
 spec/architecture/layering.toml
