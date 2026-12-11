@@ -8,6 +8,9 @@ use std::any::Any;
 use std::fmt;
 
 /// The agreed claim and outcome that a [`ScalarAgreement`] retains.
+///
+/// It requires no unwind safety: the claim and outcome types are neither
+/// `UnwindSafe` nor `RefUnwindSafe`.
 pub(crate) trait AgreedScalar: Any + fmt::Debug + Send + Sync {
     /// Bytes the agreement adds to an encoded record beyond its fixed size.
     fn measured_bytes(&self) -> usize;
