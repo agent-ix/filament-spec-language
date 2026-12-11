@@ -15,15 +15,23 @@
 //! `fsl_replay`. A record with its backend is a compiling control:
 //!
 //! ```
+//! # use ix_trace_rs::trace;
+//! # #[trace("FR-289-AC-3")]
+//! # fn control() {
 //! use fsl_foundation::BackendId;
 //! use fsl_replay::{RequestIndex, TerminalRecord};
 //!
 //! let _ = TerminalRecord::failed(RequestIndex::new(0), BackendId::new("backend"));
+//! # }
+//! # control();
 //! ```
 //!
 //! The record constructor is private to the crate:
 //!
 //! ```compile_fail,E0624
+//! # use ix_trace_rs::trace;
+//! # #[trace("FR-289-AC-3")]
+//! # fn constructor_is_private() {
 //! use fsl_foundation::BackendId;
 //! use fsl_replay::{RequestIndex, TerminalRecord, TerminalValue};
 //!
@@ -32,20 +40,30 @@
 //!     BackendId::new("backend"),
 //!     TerminalValue::Refuted,
 //! );
+//! # }
+//! # constructor_is_private();
 //! ```
 //!
 //! The kit is not at the facade's settle module:
 //!
 //! ```compile_fail,E0425
+//! # use ix_trace_rs::trace;
+//! # #[trace("FR-289-AC-3")]
+//! # fn kit_is_not_at_settle() {
 //! use fsl_foundation::BackendId;
 //! use fsl_replay::RequestIndex;
 //!
 //! let _ = fsl_replay::settle::refuted_record(RequestIndex::new(0), BackendId::new("backend"), None);
+//! # }
+//! # kit_is_not_at_settle();
 //! ```
 //!
 //! and its module is private:
 //!
 //! ```compile_fail,E0603
+//! # use ix_trace_rs::trace;
+//! # #[trace("FR-289-AC-3")]
+//! # fn kit_module_is_private() {
 //! use fsl_foundation::BackendId;
 //! use fsl_replay::RequestIndex;
 //!
@@ -54,6 +72,8 @@
 //!     BackendId::new("backend"),
 //!     None,
 //! );
+//! # }
+//! # kit_module_is_private();
 //! ```
 
 use super::{
