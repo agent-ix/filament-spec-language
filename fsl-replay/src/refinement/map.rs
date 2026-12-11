@@ -35,7 +35,7 @@ use ix_trace_rs::implements;
 
 use crate::refinement::history::HistoryValues;
 
-pub(super) mod vocabulary;
+mod vocabulary;
 pub use vocabulary::{HiddenSlot, Lifting, MappedState, MappingFailure};
 
 /// `invalid_runtime_input`/`wrong-role-mapping`: a system over another model
