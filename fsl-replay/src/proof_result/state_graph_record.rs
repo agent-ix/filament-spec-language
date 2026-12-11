@@ -65,7 +65,7 @@ impl RunEnd {
     }
 
     #[implements("FSpec-FR-331-AC-87")]
-    fn shared_stop_bytes() -> usize {
+    pub(crate) fn shared_stop_bytes() -> usize {
         std::alloc::Layout::new::<(
             std::sync::atomic::AtomicUsize,
             std::sync::atomic::AtomicUsize,
