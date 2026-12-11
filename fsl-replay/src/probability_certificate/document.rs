@@ -139,10 +139,11 @@ pub use value_bounds::{
     ValueBoundsMeasureCertificate, ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate,
     ValueBoundsProbabilityProofDocument,
 };
-mod vocabulary;
+pub(crate) mod vocabulary;
 pub use self::vocabulary::{
-    ProbabilityDocumentLimit, ProbabilityDocumentLimits, TimedProbabilityForm,
-    TimedProbabilityRoute, WorkloadFreeDelayRefusal,
+    ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
+    ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus, TimedProbabilityForm,
+    TimedProbabilityObjective, TimedProbabilityRoute, WorkloadFreeDelayRefusal,
 };
 mod writer;
 
@@ -220,22 +221,6 @@ pub struct ProbabilityCertificateDocument {
     pub policy: Option<Vec<(ProbabilityProductKey, Vec<u8>)>>,
 }
 
-/// FR-920's checker-compared timed objective metadata.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TimedProbabilityObjective {
-    /// The required digital or region semantics.
-    pub route: TimedProbabilityRoute,
-    /// The checked time unit's existing NodeId.
-    pub unit: filament_exact::NodeKey,
-    /// FR-204's least common denominator, before region subdivision.
-    pub scale: u64,
-    /// The timed formula shape.
-    pub form: TimedProbabilityForm,
-    /// The refuting chain of an expected-elapsed bound, for a refutation
-    /// document; absent for a value certificate.
-    pub chain: Option<TimedChain>,
-}
-
 /// FR-196's actual model-scoped reward identity and checked comparison unit.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProbabilityRewardObjective {
@@ -245,145 +230,6 @@ pub struct ProbabilityRewardObjective {
     pub name: filament_exact::Identifier,
     /// None for integer rewards; the admitted UnitId for quantities.
     pub unit: Option<filament_exact::UnitId>,
-}
-
-/// One segment of a probability-document JSON wire path.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProbabilityDocumentPathSegment {
-    /// An object member name.
-    Member(String),
-    /// An array element index.
-    Index(usize),
-}
-
-/// Exact structured path to an invalid or missing wire member.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProbabilityDocumentWireLocus {
-    /// Path segments from the document root to the member locus.
-    pub path: Vec<ProbabilityDocumentPathSegment>,
-}
-
-/// A document never becomes accepted evidence when one of these occurs.
-#[derive(Debug, thiserror::Error)]
-pub enum ProbabilityDocumentError {
-    /// Independent original-subject admission retained its native cause.
-    #[error("probability certificate subject admission stopped: {0:?}")]
-    Subject(Box<fsl_semantics::model::observation::AdmissionFailure>),
-    /// At least one covered state has infinite selected expected reward.
-    #[error("finite evidence cannot cover an infinite expected-reward state")]
-    MixedInfiniteCoverage,
-    /// Input is malformed or violates the closed wire contract.
-    #[error("invalid_runtime_input: malformed probability certificate")]
-    Malformed,
-    /// A required evidence member was omitted.
-    #[error("invalid_runtime_input: missing probability certificate member {0}")]
-    MissingMember(&'static str),
-    /// A required wire member is absent at the structured locus.
-    #[error("invalid_runtime_input: missing probability certificate member at {locus:?}")]
-    MissingMemberAt {
-        /// Exact structured path to the absent member.
-        locus: ProbabilityDocumentWireLocus,
-    },
-    /// A closed wire object contains an unrecognized member.
-    #[error("invalid_runtime_input: unknown probability certificate member at {locus:?}")]
-    UnknownMember {
-        /// Exact structured path to the unrecognized member.
-        locus: ProbabilityDocumentWireLocus,
-    },
-    /// A structurally invalid evidence row group.
-    #[error("invalid_runtime_input: malformed probability certificate member {0}")]
-    MalformedMember(&'static str),
-    /// Bytes are valid JSON but not their RFC 8785 encoding.
-    #[error("invalid_runtime_input: noncanonical probability certificate")]
-    Noncanonical,
-    /// The document selects a profile, optimization or kind outside this slice.
-    #[error("unsupported probability certificate profile")]
-    Unsupported,
-    /// A reachable bottom component has no positive named weight.
-    #[error("unsupported: ZeroWeightComponent")]
-    ZeroWeightComponent {
-        /// First complete key of the independently computed zero-weight component.
-        state: ProbabilityProductKey,
-    },
-    /// A workload state where FR-204's `WorkloadResolve` reading and ADR-026
-    /// SD-1 and SD-3 give different verdicts (see [`WorkloadFreeDelayRefusal`]).
-    #[error("unsupported: workload free delay race ({0:?})")]
-    WorkloadFreeDelays(WorkloadFreeDelayRefusal),
-    /// Structural identity differs from the requested checked claim.
-    #[error("conflicting_identity: probability certificate")]
-    IdentityMismatch,
-    /// Targets or optimization differ from the independently checked claim.
-    #[error("invalid_runtime_input: probability certificate objective mismatch")]
-    ObjectiveMismatch,
-    /// A timed document's optimization spelling is not the checker's own
-    /// (the route, unit, scale, form and targets stay `ObjectiveMismatch`).
-    #[error("invalid_runtime_input: probability certificate optimization mismatch")]
-    OptimizationMismatch,
-    /// A refuting chain failed the checker's own replay or solve.
-    #[error("probability certificate chain refused: {0:?}")]
-    Chain(ChainRefusal),
-    /// A caller byte, row or arithmetic ceiling was reached.
-    #[error("probability certificate limit reached: {} ({actual} > {bound})", limit.setting())]
-    Limit {
-        /// Exhausted setting.
-        limit: ProbabilityDocumentLimit,
-        /// Caller ceiling.
-        bound: u64,
-        /// Actual required amount, including the refused growth.
-        actual: u64,
-    },
-    /// Cancellation retains the caller's cause.
-    #[error("probability certificate cancelled: {0:?}")]
-    Cancelled(CancelCause),
-    /// Shared exact arithmetic exhausted a named accounting charge.
-    #[error("probability certificate arithmetic stopped: {0:?}")]
-    Accounting(Box<filament_exact::Incomplete>),
-    /// Decimal text proves that an integer exceeds the bit ceiling before parsing it.
-    #[error(
-        "exact_prob.max_rational_bits exhausted: {decimal_digits} decimal digits exceed the {bit_bound}-bit ceiling"
-    )]
-    IntegerText {
-        /// Configured numerator/denominator bit ceiling.
-        bit_bound: u64,
-        /// Offered canonical decimal digit count; no large integer was constructed.
-        decimal_digits: u64,
-    },
-    /// Independent subject admission or graph traversal stopped.
-    #[error("probability certificate graph stopped: {0:?}")]
-    Graph(ExactProbabilityGraphError),
-    /// Raw or full-product identity encoding retained its actual owner refusal.
-    #[error(transparent)]
-    KeyEncoding(fsl_eval::simulation::EncodingRefusal),
-    /// The owner could not represent a requested construction size.
-    #[error("resource_exhausted: model key construction size overflow")]
-    KeySizeOverflow,
-    /// A key budget denied admission without retaining its caller cause.
-    #[error("runtime_invariant: model key denial has no caller cause")]
-    KeyDenied,
-
-    /// The checked state predicate is undefined, with its original cause.
-    #[error("probability certificate predicate undefined: {0:?}")]
-    UndefinedPredicate(fsl_eval::temporal::UndefinedCause),
-    /// Subject expansion or predicate admission retained its actual stop cause.
-    #[error("probability certificate subject stopped: {0:?}")]
-    Build(Box<crate::ExactProbBuildIssue>),
-    /// The original build issue with spelling retained at its actual runtime.
-    #[error("probability product build refused: {issue:?}")]
-    BuildOutput {
-        /// The unmodified native build issue.
-        issue: Box<crate::ExactProbBuildIssue>,
-        /// Its complete backend transition carrier.
-        transition: crate::ReferenceOutput,
-    },
-    /// Reference conversion retained the original typed catalog/resource cause.
-    #[error(transparent)]
-    ReferenceOutput(Box<crate::ReferenceOutputError>),
-}
-
-impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityDocumentError {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
-        Self::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
-    }
 }
 
 impl ProbabilityDocumentError {
@@ -408,41 +254,6 @@ impl ProbabilityDocumentError {
                 Self::ReferenceOutput(Box::new(crate::ReferenceOutputError::Codec(cause)))
             }
             Err(cause) => Self::ReferenceOutput(Box::new(cause)),
-        }
-    }
-}
-
-impl From<ChainRefusal> for ProbabilityDocumentError {
-    fn from(refusal: ChainRefusal) -> Self {
-        Self::Chain(refusal)
-    }
-}
-
-impl From<fsl_eval::probabilistic::MeasureError> for ProbabilityDocumentError {
-    fn from(error: fsl_eval::probabilistic::MeasureError) -> Self {
-        match error {
-            fsl_eval::probabilistic::MeasureError::Undefined(cause) => {
-                Self::Build(Box::new(crate::ExactProbBuildIssue::Predicate(
-                    fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(*cause),
-                )))
-            }
-            fsl_eval::probabilistic::MeasureError::Accounting(error) => Self::Accounting(error),
-            fsl_eval::probabilistic::MeasureError::Broken(_) => Self::Malformed,
-        }
-    }
-}
-
-impl From<ExactProbabilityGraphError> for ProbabilityDocumentError {
-    fn from(error: ExactProbabilityGraphError) -> Self {
-        match error {
-            ExactProbabilityGraphError::Cancelled(cause) => Self::Cancelled(cause),
-            ExactProbabilityGraphError::ClaimNotBound => Self::IdentityMismatch,
-            ExactProbabilityGraphError::Cycle
-            | ExactProbabilityGraphError::UnsupportedDraw
-            | ExactProbabilityGraphError::UnsupportedInitial
-            | ExactProbabilityGraphError::UnsupportedBinding
-            | ExactProbabilityGraphError::UnsupportedClaimForm => Self::Unsupported,
-            other => Self::Graph(other),
         }
     }
 }
