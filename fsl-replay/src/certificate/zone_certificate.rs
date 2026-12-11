@@ -86,9 +86,9 @@ mod identity;
 mod retention;
 pub(crate) mod vocabulary;
 mod wire;
-pub use wire::ZoneCertificateWire;
 pub(crate) use crate::limits::CertificateCheckLimits;
 pub(crate) use crate::reference_codec::{ZoneCertificateReferenceError, ZoneCertificateWireError};
+pub use wire::ZoneCertificateWire;
 mod product;
 mod state_graph;
 pub use task_check::{

@@ -16,8 +16,8 @@ use fsl_replay::{
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 
-use ix_trace_rs::trace;
 use fsl_replay::ZoneCertificateWire as _;
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 const TIMED: &str = "profile tt = \"filament.temporal.timed/v1\";\n";

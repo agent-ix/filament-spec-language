@@ -27,8 +27,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::task_product_certificate::{
-    accounted_verdict, claim_of, no_release, over_utilised, preempting, rejected, releasable, solo,
-    tied, verdict, world_for, checked, Certificate, Stored,
+    accounted_verdict, checked, claim_of, no_release, over_utilised, preempting, rejected,
+    releasable, solo, tied, verdict, world_for, Certificate, Stored,
 };
 use crate::timed_world::{document, world, World, DENSE, METER};
 use crate::zone_search::TIMED;
@@ -374,7 +374,8 @@ fn a_tampered_no_reachable_release_producer_certificate_is_rejected() {
         .expect("certificate");
     let mut wire = checked(built.clone()).to_wire(json!({})).expect("wire");
     wire["task_product"]["queue_bounds"][0]["work_upper"]["numerator"] = json!("3");
-    let (read, _) = ZoneCertificate::from_wire(&wire, built.obligation.clone()).expect("shape reads");
+    let (read, _) =
+        ZoneCertificate::from_wire(&wire, built.obligation.clone()).expect("shape reads");
     assert_eq!(
         rejected(verdict(
             &world,
@@ -670,10 +671,13 @@ fn the_engine_certificate_is_accepted_by_the_checker_from_its_json() {
             ..CertificateCheckLimits::default()
         };
         crate::zone_certificate::assert_verdict(
-            &verdict(&world, claim, &checked(certificate.clone()), check_limits).expect("the check runs"),
+            &verdict(&world, claim, &checked(certificate.clone()), check_limits)
+                .expect("the check runs"),
             &ZoneCertificateVerdict::Accepted,
         );
-        let wire = checked(certificate.clone()).to_wire(json!({})).expect("a wire");
+        let wire = checked(certificate.clone())
+            .to_wire(json!({}))
+            .expect("a wire");
         let (read, _) =
             ZoneCertificate::<OccurrenceKey>::from_wire(&wire, certificate.obligation.clone())
                 .expect("the wire reads");
@@ -696,7 +700,10 @@ fn the_engine_certificate_wire_bytes_are_pinned() {
             let world = set(name);
             let (_, certificate) =
                 engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
-            let wire = checked(certificate.clone()).to_wire(json!({})).expect("a wire").to_string();
+            let wire = checked(certificate.clone())
+                .to_wire(json!({}))
+                .expect("a wire")
+                .to_string();
             let digest: String = Sha256::digest(wire.as_bytes())
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
@@ -731,7 +738,9 @@ fn tampered_with_limits(
     change: impl FnOnce(&mut Value),
 ) -> Result<ZoneCertificateVerdict, fsl_replay::ZoneCertificateRefusal<OccurrenceKey>> {
     let (_, certificate) = engine_graph(world, claim);
-    let mut wire = checked(certificate.clone()).to_wire(json!({})).expect("a wire");
+    let mut wire = checked(certificate.clone())
+        .to_wire(json!({}))
+        .expect("a wire");
     change(&mut wire);
     let (read, _) = ZoneCertificate::<OccurrenceKey>::from_wire(&wire, certificate.obligation)
         .expect("the tampered wire still reads");
@@ -869,7 +878,9 @@ fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
 fn a_null_receiver_object_type_is_not_read() {
     let world = preempting();
     let (_, certificate) = engine_graph(&world, "QFp");
-    let mut wire = checked(certificate.clone()).to_wire(json!({})).expect("a wire");
+    let mut wire = checked(certificate.clone())
+        .to_wire(json!({}))
+        .expect("a wire");
     let edge = wire["edges"]
         .as_array_mut()
         .expect("edges")

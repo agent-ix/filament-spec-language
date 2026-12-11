@@ -39,8 +39,8 @@ mod zone_search_fixtures;
 pub(crate) use zone_search_fixtures::{
     assert_edges_cover, check, claim, claim_occurrence, claim_with, deadlock, deadlock_result,
     deadlock_with, operation, operations, proved, request, rpc, rpc_claim, rpc_document,
-    rpc_document_with, rpc_model, rpc_variant, ticker, ticker_with, violated, Certificate, Checkable, Outcome,
-    INFINITE, SUBJECT, TIMED,
+    rpc_document_with, rpc_model, rpc_variant, ticker, ticker_with, violated, Certificate,
+    Checkable, Outcome, INFINITE, SUBJECT, TIMED,
 };
 
 /// `Rpc` over `document`, which declares at least its operations, with
@@ -849,7 +849,10 @@ fn a_locked_node_is_listed_with_its_edges() {
     };
     // `x <= 1` in scaled units: the upper bound of `x` is the scale.
     let one = Ok(Some((certificate.scale.clone(), false)));
-    assert_eq!(crate::timed_world::zone_of(&certificate.nodes[*b].zone).bound(1, 0), one);
+    assert_eq!(
+        crate::timed_world::zone_of(&certificate.nodes[*b].zone).bound(1, 0),
+        one
+    );
     // Everything `B` reaches.
     let mut reached = vec![*b];
     let mut at = 0;
