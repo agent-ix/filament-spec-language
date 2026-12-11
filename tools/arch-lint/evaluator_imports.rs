@@ -23,14 +23,14 @@ const SEMANTICS_CRATES: [&str; 2] = ["fsl_semantics", "fsl_semantics_check"];
 const WRONG_SNAPSHOT_CAUSE_PATH: [&str; 3] =
     ["filament_semantic_value", "call", "WrongSnapshotCause"];
 
-/// Why an entry may stand. Package admission is the only reason: the
-/// functions that build checked terms from a package, and their input, result
-/// and refusal types, stay in `check`.
+/// Why an entry may stand.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Class {
     /// A function that builds checked terms from a package, or a type of its
     /// signature.
     PackageAdmission,
+    /// A source metadata value paired with a checker-produced value.
+    PairedSourceMetadata,
 }
 
 /// A checker item the evaluator may still reach.
@@ -53,6 +53,16 @@ const fn admission(item: &'static str, sites: usize) -> Allowance {
     Allowance {
         item,
         class: Class::PackageAdmission,
+        owner: "QSL-4442",
+        sites,
+        expires: (2027, 3, 31),
+    }
+}
+
+const fn paired_source_metadata(item: &'static str, sites: usize) -> Allowance {
+    Allowance {
+        item,
+        class: Class::PairedSourceMetadata,
         owner: "QSL-4442",
         sites,
         expires: (2027, 3, 31),
@@ -86,7 +96,7 @@ const ALLOWED: [Allowance; 14] = [
         1,
     ),
     admission("check::temporal_clause::package::package_run_clause", 1),
-    admission("source::hyper_clause_metadata", 1),
+    paired_source_metadata("source::hyper_clause_metadata", 1),
 ];
 
 /// One shipped `fsl-eval` source violation of the FR-400-AC-2 import boundary.
@@ -933,11 +943,22 @@ mod tests {
 
     #[trace("FR-400-AC-80")]
     #[test]
-    fn the_allowance_list_is_package_admission_with_one_owner_and_expiry() {
+    fn the_allowance_list_has_thirteen_admission_rows_and_one_paired_metadata_row() {
         assert_eq!(ALLOWED.len(), 14);
         assert_eq!(ALLOWED.iter().map(|entry| entry.sites).sum::<usize>(), 17);
+        assert_eq!(
+            ALLOWED
+                .iter()
+                .filter(|entry| entry.class == Class::PackageAdmission)
+                .count(),
+            13
+        );
+        assert!(ALLOWED.iter().any(|entry| {
+            entry.item == "source::hyper_clause_metadata"
+                && entry.class == Class::PairedSourceMetadata
+                && entry.sites == 1
+        }));
         for entry in &ALLOWED {
-            assert_eq!(entry.class, Class::PackageAdmission, "{}", entry.item);
             assert_eq!(
                 (entry.owner, entry.expires),
                 ("QSL-4442", (2027, 3, 31)),
