@@ -35,8 +35,8 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 4
 sideways = 0
-scc_modules = 22
-items_upward = 102
+scc_modules = 21
+items_upward = 101
 items_sideways = 0
 
 [[crates]]
@@ -177,7 +177,7 @@ package = "fsl-replay-spine"
 rank = 1
 paths = [
     "admitted", "application", "backends", "build_inventory",
-    "compile", "execute::scalar_site::walk",
+    "execute::scalar_site::walk",
     "object_environment", "object_reference_witness", "replay_model_input", "request", "scalar::operator",
     "source_inventory", "spine", "spine_eval_api", "request::call_requirements", "request::call_site",
 ]

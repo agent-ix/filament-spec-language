@@ -128,7 +128,6 @@ mod call_replay_context;
 pub mod canonical_atom;
 mod certificate;
 mod clause_evaluation;
-mod compile;
 mod compile_entry;
 mod composite;
 pub mod contract_check;
@@ -392,7 +391,7 @@ pub use crate::proof_result::solver_basis::SolverStop;
 pub use request::call_site::value_identity::{
     value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
 };
-pub use compile::{CompileRequest, CompileUnit};
+pub use spine::compile::{CompileRequest, CompileUnit};
 pub use compile_entry::{
     acquire_checked_closure, acquire_checked_closure_with_integer_division, compile_admitted,
     compile_package,
