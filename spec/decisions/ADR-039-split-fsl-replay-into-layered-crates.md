@@ -323,6 +323,15 @@ data that holds no rule and stays FR-1051 producer code. `PlanStep`,
 `RetainedPlanSemanticIncomplete`, and `PlanView` and `RuleStop` which hold
 them, do not move: their constructors guard what they retain.
 
+**Value-check, instance and digitisation data below the engines.** The
+values of the FR-621 instance fold, the value-check domains, assignments and
+verdicts (with the owned operations of `ParameterDomain`), the
+`not_digitisable` member with its strict reading, and the task-product key are
+base data. The fold, record selection, target selection, `ReproducedViolation`
+and the digitisation rules stay above. `NotDigitisable::of_state_graph` is an
+inherent method on a base type; it becomes a free function when the crates are
+extracted.
+
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
 extraction (criterion 3); until then no visibility changes and no `widened`
