@@ -82,24 +82,6 @@ pub struct VerdictBound {
     pub level: Option<Rational>,
 }
 
-/// Caller-set settings for timed sampling (FR-254 Inputs).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TimedSampling {
-    /// The exponent `q` of the `2^-q` uniform delay grid.
-    pub q: u32,
-    /// Maximum transitions allowed in one sample before its horizon.
-    pub max_sample_steps: u64,
-}
-
-impl Default for TimedSampling {
-    fn default() -> Self {
-        Self {
-            q: 64,
-            max_sample_steps: 16_777_216,
-        }
-    }
-}
-
 /// How a request decides a claim from its samples (FR-189, FR-190;
 /// ADR-024 ST-4, ST-5, ST-7, ST-11). A request setting, outside the obligation
 /// identity (ST-8).

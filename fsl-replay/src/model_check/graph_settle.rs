@@ -24,7 +24,8 @@ use crate::certificate::state_graph::{
 };
 use crate::execute::ReplayRefusal;
 use crate::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
-use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
+use crate::limits::model_check_limits::ModelCheckLimits;
+use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::settle::{Execution, ResultLabel, Row, Truth};
 use crate::model_check::state_graph::{
     GraphUndefined, GraphWitness, OpenCause, RunEnd, StateGraphInstanceOutcome, StateGraphOutcome,

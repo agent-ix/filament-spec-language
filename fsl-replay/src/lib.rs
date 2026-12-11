@@ -363,7 +363,7 @@ pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};
 pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
 pub use limits::CertificateCheckLimits;
-pub use model_check::limits::ProbabilityDocumentIoLimits;
+pub use limits::model_check_limits::ProbabilityDocumentIoLimits;
 pub use proof_result::certificate_locus::{CertificateLocus, QueryPart};
 // FR-491: the state-clause evaluation entry and its typed result, at the root
 // so CG names them without naming `spine` (ADR-011 FB-05, T-12 rule (a)).
@@ -512,15 +512,16 @@ pub use model_check::item::{
     CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,
     ModelCheckItem, OwnedCheckItem, Translation,
 };
-pub use model_check::limits::{
-    meter_bound, ExactProbLimit, ExactProbLimits, ModelCheckLimit, ModelCheckLimits, ReachedLimit,
+pub use limits::model_check_limits::{
+    ExactProbLimit, ExactProbLimits, ModelCheckLimits,
     DEFAULT_EXACT_PROB_MAX_CLOCKS, DEFAULT_EXACT_PROB_MAX_CLOCK_CAP,
     DEFAULT_EXACT_PROB_MAX_CLOCK_SCALE, DEFAULT_EXACT_PROB_MAX_ITERATIONS,
     DEFAULT_EXACT_PROB_MAX_POLICY_ITERATIONS, DEFAULT_EXACT_PROB_MAX_PRECISION_BITS,
     DEFAULT_EXACT_PROB_MAX_RATIONAL_BITS, DEFAULT_EXACT_PROB_MAX_WITNESS_PATHS,
     DEFAULT_EXACT_PROB_PRECISION_BITS, DEFAULT_MAX_AUTOMATON_STATES, DEFAULT_MAX_RELATION_TUPLES,
-    DEFAULT_MAX_WALK_STEPS, DEFAULT_MAX_WITNESS_SET, DEFAULT_WITNESS_SAMPLES, DEFAULT_WITNESS_SEED,
+    DEFAULT_MAX_WALK_STEPS, DEFAULT_MAX_WITNESS_SET, DEFAULT_WITNESS_SAMPLES,
 };
+pub use model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit, DEFAULT_WITNESS_SEED};
 pub use model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
 };
