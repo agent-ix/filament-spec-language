@@ -74,3 +74,33 @@ pub struct PackageAtomAttributionFailure {
     /// The whole original evaluation when attribution itself refused.
     pub original_evaluation: Option<Box<filament_eval::Evaluation>>,
 }
+
+/// The model operation clause that failed during a `frame` run (FR-702).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OperationContractViolation {
+    /// The operation's checked declaration key.
+    pub operation: filament_checked::key::DeclarationKey,
+    /// The operation's authored name.
+    pub operation_name: String,
+    /// Whether the failed clause is a `requires` or an `ensures`.
+    pub kind: filament_semantic_value::location::OperationClauseKind,
+    /// The failed clause's zero-based position in its list.
+    pub position: usize,
+    /// The kept clause's source artifact id, when its origin names one.
+    pub artifact: Option<String>,
+    /// The kept clause's source span, when its origin carries one.
+    pub span: Option<fsl_foundation::source::LocatedSpan>,
+    /// The FR-103 model-operation-clause origin.
+    pub origin: filament_semantic_value::location::ExpressionOwner,
+    /// The authored operation member, such as `Operation.post[0]`.
+    pub member: fsl_semantics::model::refusal::MemberPath,
+}
+
+/// Trace-refusal reasons accepted by the evaluated-record form of the
+/// native result reader. Admission records retain their generic fields.
+pub(super) const TRACE_REFUSAL_REASONS: [&str; 4] = [
+    "trace-kind-mismatch",
+    "empty-finite-trace",
+    "empty-lasso-loop",
+    "ledger-without-progress",
+];
