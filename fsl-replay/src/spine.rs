@@ -59,7 +59,7 @@ use ix_trace_rs::implements;
 
 pub(crate) mod analysis_key;
 mod clocks;
-pub(crate) mod run_vocabulary;
+mod run_vocabulary;
 pub use run_vocabulary::{
     ClauseRunStage, OperationName, PackageAtomAttributionFailure, DEFAULT_MODEL_MAX_CANDIDATES,
     SAMPLE_AUTHORITY,
@@ -272,14 +272,14 @@ mod clause_request;
 pub use clause_request::{
     ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
 };
-pub(crate) mod evidence_ledger;
+mod evidence_ledger;
 pub use evidence_ledger::{
     read_evidence_ledger, CorrectionRefusal, EvidenceLedgerFile, EvidenceLedgerReadError,
     RunRelation, EVIDENCE_LEDGER_FORMAT,
 };
 mod ledger_wire;
 pub use ledger_wire::{read_ledger, write_ledger};
-pub(crate) mod progress;
+mod progress;
 pub use progress::{
     ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
     ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
@@ -287,12 +287,12 @@ pub use progress::{
 };
 mod native_failure;
 pub use native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};
-pub(crate) mod temporal_verdict;
+mod temporal_verdict;
 pub use temporal_verdict::{
     FiniteWindowAssessment, ProgressRefusal, TemporalIndeterminateReason, TemporalPositionRefusal,
     TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
 };
-pub(crate) mod trace_input;
+mod trace_input;
 pub use trace_input::{
     sample_position, LateInputs, OverObject, TimedObservation, TimestampedCover,
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,

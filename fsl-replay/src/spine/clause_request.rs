@@ -177,24 +177,24 @@ pub enum ClauseRunSource {
     /// `fsl_source::extract` returned. Its body, with the body's own
     /// identity and path, is the unit `compile` reads. Its declared fence language
     /// must be `ix:native`, or the run reports
-    /// [`ClauseDisposition::UnknownLanguage`](crate::spine::ClauseDisposition)
+    /// [`ClauseDisposition::UnknownLanguage`](crate::spine::ClauseDisposition::UnknownLanguage)
     /// at stage `compile`.
     #[cfg(feature = "filament-extraction")]
     Extracted(fsl_source::ExtractedSource),
 }
 
 /// The unit a [`ClauseRunSource`] compiles, borrowed from it.
-pub(crate) struct Unit<'a> {
-    pub(crate) identity: &'a SourceIdentity,
-    pub(crate) path: &'a str,
-    pub(crate) bytes: &'a [u8],
+pub(super) struct Unit<'a> {
+    pub(super) identity: &'a SourceIdentity,
+    pub(super) path: &'a str,
+    pub(super) bytes: &'a [u8],
     /// The I3 extracted clause's declared fence language; `None` for a
     /// program source, whose language is its own header's.
-    pub(crate) language: Option<&'a str>,
+    pub(super) language: Option<&'a str>,
 }
 
 impl ClauseRunSource {
-    pub(crate) fn unit(&self) -> Unit<'_> {
+    pub(super) fn unit(&self) -> Unit<'_> {
         match self {
             Self::Program {
                 identity,

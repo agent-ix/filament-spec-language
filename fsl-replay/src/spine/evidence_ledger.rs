@@ -10,7 +10,7 @@ pub const EVIDENCE_LEDGER_FORMAT: &str =
     fsl_foundation::wire_format::WireFormat::EvidenceLedger.as_str();
 
 /// The largest `lineage` the file form carries (FR-975).
-pub(crate) const LINEAGE_CEILING: u64 = 9_007_199_254_740_991;
+pub(super) const LINEAGE_CEILING: u64 = 9_007_199_254_740_991;
 
 /// The relation of a run's result to an earlier one (FR-526).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -56,8 +56,8 @@ impl RunRelation {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvidenceLedgerFile {
-    pub(crate) format: String,
-    pub(crate) results: Vec<LedgerResult>,
+    pub(super) format: String,
+    pub(super) results: Vec<LedgerResult>,
 }
 
 /// The obligation instance an evidence ledger entry is of (FR-975 `key`).
@@ -66,11 +66,11 @@ pub struct EvidenceLedgerFile {
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvidenceKey {
-    pub(crate) package: String,
-    pub(crate) clause: String,
-    pub(crate) occurrence: KeyOccurrence,
+    pub(super) package: String,
+    pub(super) clause: String,
+    pub(super) occurrence: KeyOccurrence,
     #[serde(deserialize_with = "nullable")]
-    pub(crate) trigger: Option<String>,
+    pub(super) trigger: Option<String>,
 }
 
 impl EvidenceKey {
@@ -90,22 +90,22 @@ impl EvidenceKey {
 /// The selected clause occurrence (FR-516 `occurrence`).
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct KeyOccurrence {
-    pub(crate) role: String,
-    pub(crate) ordinal: u64,
+pub(super) struct KeyOccurrence {
+    pub(super) role: String,
+    pub(super) ordinal: u64,
 }
 
 /// One obligation instance's latest result in the ledger.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct LedgerResult {
-    pub(crate) key: EvidenceKey,
-    pub(crate) result_identity: String,
-    pub(crate) input_identity: String,
+pub(super) struct LedgerResult {
+    pub(super) key: EvidenceKey,
+    pub(super) result_identity: String,
+    pub(super) input_identity: String,
     #[serde(deserialize_with = "nullable")]
-    pub(crate) correspondence: Option<serde_json::Value>,
-    pub(crate) lineage: u64,
-    pub(crate) superseded: Vec<String>,
+    pub(super) correspondence: Option<serde_json::Value>,
+    pub(super) lineage: u64,
+    pub(super) superseded: Vec<String>,
 }
 
 /// A member that must be present and may be `null`.
@@ -188,7 +188,7 @@ pub struct CorrectionRefusal {
 }
 
 impl CorrectionRefusal {
-    pub(crate) fn of(cause: &'static str, member: &'static str) -> Self {
+    pub(super) fn of(cause: &'static str, member: &'static str) -> Self {
         Self {
             cause,
             member,

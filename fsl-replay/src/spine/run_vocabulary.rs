@@ -98,7 +98,7 @@ pub struct OperationContractViolation {
 
 /// Trace-refusal reasons accepted by the evaluated-record form of the
 /// native result reader. Admission records retain their generic fields.
-pub(crate) const TRACE_REFUSAL_REASONS: [&str; 4] = [
+pub(super) const TRACE_REFUSAL_REASONS: [&str; 4] = [
     "trace-kind-mismatch",
     "empty-finite-trace",
     "empty-lasso-loop",

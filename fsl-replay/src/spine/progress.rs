@@ -173,12 +173,12 @@ impl ProgressLedgerEntry {
     }
 
     /// The covered positions as the evaluator's shared set (FR-820).
-    pub(crate) fn covered_list(&self) -> &eval::CoveredList {
+    pub(super) fn covered_list(&self) -> &eval::CoveredList {
         &self.covered
     }
 
     /// The retained assertion.
-    pub(crate) fn assertion(&self) -> ProgressAssertion {
+    pub(super) fn assertion(&self) -> ProgressAssertion {
         self.assertion
     }
 }
@@ -218,7 +218,7 @@ impl ProgressLedger {
 }
 
 /// Why admitting a request's progress returned no ledger.
-pub(crate) enum Refusal {
+pub(super) enum Refusal {
     Contradiction(Box<ProgressContradiction>),
     LimitReached(ProgressLimitReached),
 }
@@ -227,7 +227,7 @@ impl ProgressLedger {
     /// FR-502: the evaluator's ledger admits `assertion` under `binding` over
     /// `positions` against `capacity`; this ledger is handed to it as it is,
     /// each covered set shared, and is updated by its answer.
-    pub(crate) fn admit(
+    pub(super) fn admit(
         &self,
         binding: &LedgerBinding,
         assertion: ProgressAssertion,
@@ -246,7 +246,7 @@ impl ProgressLedger {
     /// trace's earlier positions already: `covered` is the retained entry's
     /// set with them added, and only `positions`, the ones after them, are
     /// checked and added (`eval::ProgressLedger::admit_continued`).
-    pub(crate) fn admit_continued(
+    pub(super) fn admit_continued(
         &self,
         binding: &LedgerBinding,
         assertion: ProgressAssertion,

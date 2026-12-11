@@ -129,7 +129,7 @@ impl TraceInput {
     /// Whether the trace carries a progress assertion a ledger can retain
     /// (FR-502 Inputs). A `Finite` trace and a `Lasso` carry none: a lasso is
     /// the whole infinite behavior and a finite trace is its own closure.
-    pub(crate) fn carries_progress(&self) -> bool {
+    pub(super) fn carries_progress(&self) -> bool {
         match self {
             Self::Progressed { .. } | Self::Timestamped { .. } => true,
             Self::Finite(_) | Self::Timed { .. } | Self::Lasso { .. } | Self::Model { .. } => false,
@@ -137,14 +137,14 @@ impl TraceInput {
     }
 
     /// The progress assertion and position identities carried by this trace.
-    pub(crate) fn progress(&self) -> Option<(ProgressAssertion, Vec<ObservedPosition>)> {
+    pub(super) fn progress(&self) -> Option<(ProgressAssertion, Vec<ObservedPosition>)> {
         self.progress_from(0)
     }
 
     /// The progress assertion, and the identities of the positions listed
     /// from index `from` on (FR-820: a carried state lists only the ones its
     /// ledger has not admitted).
-    pub(crate) fn progress_from(
+    pub(super) fn progress_from(
         &self,
         from: usize,
     ) -> Option<(ProgressAssertion, Vec<ObservedPosition>)> {
@@ -173,7 +173,7 @@ impl TraceInput {
 
     /// The identity and stamp of the position listed at `index` of a
     /// progress-carrying trace.
-    pub(crate) fn position_at(&self, index: usize) -> Option<ObservedPosition> {
+    pub(super) fn position_at(&self, index: usize) -> Option<ObservedPosition> {
         match self {
             Self::Progressed { trace, .. } => {
                 let document = trace.get(index)?;
@@ -196,7 +196,7 @@ impl TraceInput {
     }
 
     /// The number of positions a progress-carrying trace lists.
-    pub(crate) fn listed(&self) -> usize {
+    pub(super) fn listed(&self) -> usize {
         match self {
             Self::Progressed { trace, .. } => trace.len(),
             Self::Timestamped { observations, .. } => observations.len(),
@@ -241,7 +241,7 @@ impl TraceInput {
     }
 
     /// The trace's shape, or `None` when its length exceeds `u64`.
-    pub(crate) fn shape(&self) -> Option<TemporalTrace> {
+    pub(super) fn shape(&self) -> Option<TemporalTrace> {
         match self {
             Self::Finite(positions)
             | Self::Progressed {
@@ -290,7 +290,7 @@ pub fn sample_position(canonical: &str) -> DocumentRef {
 /// for its ledger entry: the run holds it after the index (`<index>#<fp>`),
 /// and every identity, citation and order reads the index alone
 /// ([`indexed_sample`]).
-pub(crate) fn sample_index(index: u64, fingerprint: Option<&str>) -> DocumentRef {
+pub(super) fn sample_index(index: u64, fingerprint: Option<&str>) -> DocumentRef {
     DocumentRef {
         authority: SAMPLE_AUTHORITY.to_owned(),
         identity: match fingerprint {
@@ -304,7 +304,7 @@ pub(crate) fn sample_index(index: u64, fingerprint: Option<&str>) -> DocumentRef
 /// fingerprint it carries, if any. `None` for a sample named by its text and
 /// for every other document.
 #[ix_trace_rs::string_edge]
-pub(crate) fn indexed_sample(document: &DocumentRef) -> Option<(u64, Option<&str>)> {
+pub(super) fn indexed_sample(document: &DocumentRef) -> Option<(u64, Option<&str>)> {
     if document.authority != SAMPLE_AUTHORITY {
         return None;
     }
@@ -318,7 +318,7 @@ pub(crate) fn indexed_sample(document: &DocumentRef) -> Option<(u64, Option<&str
 /// record sample named by its index, the index alone (FR-330, FR-993): the
 /// content fingerprint is the covered entry's own member, never part of the
 /// identity.
-pub(crate) fn document_identity(document: &DocumentRef) -> String {
+pub(super) fn document_identity(document: &DocumentRef) -> String {
     let index = indexed_sample(document).map(|(index, _)| index.to_string());
     let identity = index.as_deref().unwrap_or(document.identity.as_str());
     format!(
@@ -414,10 +414,10 @@ pub struct LateInputs {
 }
 
 /// The finite-window input as the evaluator reads it.
-pub(crate) struct Timestamped<'a> {
-    pub(crate) observations: &'a [TimestampedObservation],
-    pub(crate) progress: ProgressAssertion,
-    pub(crate) window: &'a TimestampedWindow,
+pub(super) struct Timestamped<'a> {
+    pub(super) observations: &'a [TimestampedObservation],
+    pub(super) progress: ProgressAssertion,
+    pub(super) window: &'a TimestampedWindow,
 }
 
 /// One timestamped observation in a progress-carrying trace.
@@ -436,7 +436,7 @@ pub struct TimestampedObservation {
 /// labels joined by NUL, which orders as the labels do field by field.
 /// A record sample named by its index (FR-330-AC-18) spells the index after
 /// its two-digit length, so the identities order as the indices do.
-pub(crate) fn observation_identity(document: &DocumentRef) -> String {
+pub(super) fn observation_identity(document: &DocumentRef) -> String {
     if let Some((index, _)) = indexed_sample(document) {
         // The index alone, after its length: the identities order as the
         // indices do, and the content fingerprint is no part of it (FR-993).
@@ -453,7 +453,7 @@ pub(crate) fn observation_identity(document: &DocumentRef) -> String {
 /// authority, then ascending observation identity. A total order over
 /// distinct observations: the listing order decides nothing. Each entry is
 /// the observation's index in `observations` and the observation.
-pub(crate) fn ordered_timestamped_positions<'a>(
+pub(super) fn ordered_timestamped_positions<'a>(
     input: &Timestamped<'a>,
 ) -> Vec<(usize, &'a TimestampedObservation)> {
     fn order(position: &TimestampedObservation) -> Option<(&str, i64)> {
@@ -514,7 +514,7 @@ pub enum TimestampedCover {
 }
 
 /// The cover a trace's stamps are read under, as the evaluator names it.
-pub(crate) fn eval_cover(cover: Option<TimestampedCover>) -> ClockCover {
+pub(super) fn eval_cover(cover: Option<TimestampedCover>) -> ClockCover {
     match cover.unwrap_or(TimestampedCover::Exact) {
         TimestampedCover::Exact => ClockCover::Exact,
         TimestampedCover::Counter { uncertainty } => ClockCover::Counter { uncertainty },
@@ -523,6 +523,6 @@ pub(crate) fn eval_cover(cover: Option<TimestampedCover>) -> ClockCover {
 }
 
 /// The interval stamp of the observation at input `position`, if any.
-pub(crate) fn interval_at(late: &LateInputs, position: usize) -> Option<StampInterval> {
+pub(super) fn interval_at(late: &LateInputs, position: usize) -> Option<StampInterval> {
     late.intervals.get(position).copied().flatten()
 }

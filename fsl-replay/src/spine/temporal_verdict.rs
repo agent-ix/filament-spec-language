@@ -400,7 +400,7 @@ pub struct SharedWindowEvaluation {
 }
 
 impl SharedWindowEvaluation {
-    pub(crate) fn from_arc(inner: std::sync::Arc<fsl_eval::temporal::WindowEvaluation>) -> Self {
+    pub(super) fn from_arc(inner: std::sync::Arc<fsl_eval::temporal::WindowEvaluation>) -> Self {
         Self {
             inner: std::sync::Arc::new(SharedWindowEvaluationStorage(inner)),
         }
@@ -460,7 +460,7 @@ impl SharedWindowEvaluation {
     }
 }
 
-pub(crate) fn window_basis(basis: fsl_eval::temporal::Basis) -> SettlementBasis {
+pub(super) fn window_basis(basis: fsl_eval::temporal::Basis) -> SettlementBasis {
     match basis {
         fsl_eval::temporal::Basis::ClosedScope => SettlementBasis::ClosedScope,
         fsl_eval::temporal::Basis::DecisiveWitness => SettlementBasis::DecisiveWitness,
@@ -474,7 +474,7 @@ pub(crate) fn window_basis(basis: fsl_eval::temporal::Basis) -> SettlementBasis 
 
 /// The spine's own form of the evaluator's outcome (FR-100-AC-8).
 #[implements("FR-100-AC-8", "FSpec-FR-331-AC-87")]
-pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
+pub(super) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
     match outcome {
         TemporalOutcome::Holds => TemporalVerdict::Holds,
         TemporalOutcome::Violated { at } => TemporalVerdict::Violated { at: at.index() },
@@ -523,7 +523,7 @@ pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
 
 /// The spine's own form of the evaluator's trace refusal (FR-100-AC-8).
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
-pub(crate) fn trace_refusal(refusal: TemporalRefusal) -> TemporalTraceRefusal {
+pub(super) fn trace_refusal(refusal: TemporalRefusal) -> TemporalTraceRefusal {
     match refusal {
         TemporalRefusal::NativeConstruction(outcome) => TemporalTraceRefusal::NativeConstruction(
             NativeConstructionFailure::from_outcome(*outcome),

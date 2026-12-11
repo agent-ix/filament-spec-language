@@ -14,8 +14,7 @@ use super::progress::{
 };
 
 /// The ledger document's `format` member.
-pub(crate) const LEDGER_FORMAT: &str =
-    fsl_foundation::wire_format::WireFormat::ProgressLedger.as_str();
+const LEDGER_FORMAT: &str = fsl_foundation::wire_format::WireFormat::ProgressLedger.as_str();
 
 fn invalid(member: impl Into<String>, reason: impl Into<String>) -> LocatedReason {
     LocatedReason::new(member, reason)
