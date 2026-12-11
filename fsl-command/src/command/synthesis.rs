@@ -707,7 +707,7 @@ impl Requested {
     #[implements("FSpec-FR-805-AC-13")]
     fn apply_i2_work_units(&self, spine: &mut fsl_replay::spine::SpineLimits) {
         if let Some(work) = self.i2_work_units {
-            spine.imports.work = work.get();
+            spine.imports = spine.imports.with_work(work.get());
         }
     }
 
@@ -958,14 +958,15 @@ pub(super) fn run_bytes(
         })
         .ok_or_else(|| missing_name("the declaration is not a checked synthesis"))?;
     if checked.plan().is_some() {
-        let wire =
-            fsl_package_base::wire_id::WireGraph::read_package_bytes(compiled.emitted.package().bytes())
-                .map_err(|_| {
-                    refused(
-                        "/request/synthesis",
-                        "the emitted hybrid package has no wire graph",
-                    )
-                })?;
+        let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(
+            compiled.emitted.package().bytes(),
+        )
+        .map_err(|_| {
+            refused(
+                "/request/synthesis",
+                "the emitted hybrid package has no wire graph",
+            )
+        })?;
         let selected_name = claim.name.as_ref();
         let synthesis_node = graph
             .synthesis_claims()

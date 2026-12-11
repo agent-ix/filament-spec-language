@@ -67,6 +67,7 @@ normal = [
     "fsl-jit",
     "fsl-model-intake",
     "fsl-package",
+    "fsl-package-base",
     "fsl-replay",
     "fsl-semantics",
     "filament-canonical",

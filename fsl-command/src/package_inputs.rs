@@ -743,13 +743,17 @@ pub(crate) fn clock_selections(
             // FR-640: one row per quantified trace, each with the one
             // clock its single model reads.
             for quantifier in hyper.quantifiers() {
-                let mut traced = fsl_package::temporal_clock_selection(
+                let traced = fsl_package::temporal_clock_selection(
                     checked.source().reference().clone(),
                     span,
                     selection.clock.clone(),
                 );
-                traced.trace = Some(quantifier.variable().into());
-                joined.push(traced);
+                joined.push(
+                    fsl_package_base::internal::temporal_clock_selection_with_trace(
+                        traced,
+                        Some(quantifier.variable().into()),
+                    ),
+                );
             }
             continue;
         }
@@ -774,13 +778,15 @@ pub(crate) fn clock_selections(
             pointer: None,
         }))
     })?;
-    let named: Vec<fsl_foundation::Span> =
-        joined.iter().map(|held| held.declaration_span).collect();
+    let named: Vec<fsl_foundation::Span> = joined
+        .iter()
+        .map(|held| fsl_package_base::internal::temporal_clock_selection_fields(held).3)
+        .collect();
     for selection in derived {
-        let hyper = hypers
-            .clone()
-            .any(|(_, facts)| facts.span() == selection.declaration_span);
-        if hyper && !named.contains(&selection.declaration_span) {
+        let (_, _, _, span, _) =
+            fsl_package_base::internal::temporal_clock_selection_fields(&selection);
+        let hyper = hypers.clone().any(|(_, facts)| facts.span() == span);
+        if hyper && !named.contains(&span) {
             joined.push(selection);
         }
     }
