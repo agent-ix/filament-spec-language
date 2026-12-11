@@ -398,6 +398,15 @@ and `ReproducedTimedChain` stay above. The new
 files fall under `statistical/**`, so the types that were in `statistical.rs`
 are now out of scope rather than producer code.
 
+**Protocol and refinement results below the engines (QSL-4419).** A protocol
+analysis's premise refusal, run limit and result, why its global structure was
+not built, and a refinement's safety and liveness results are base data.
+`SafetyUndecided::cause` stays at certificate rank and becomes a free function
+at extraction. `AbstractClass` does not move: the kernel producer calls its
+deciding methods. The new `protocol_analysis` file falls under
+`protocol_analysis/**`, so its types are out of scope rather than producer
+code.
+
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
 extraction (criterion 3); until then no visibility changes and no `widened`

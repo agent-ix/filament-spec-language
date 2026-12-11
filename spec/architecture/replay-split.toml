@@ -130,6 +130,10 @@ paths = [
     # the statistical run's results; codecs and checkers stay above.
     "probability_certificate::timed_chain::vocabulary",
     "statistical::vocabulary", "statistical::witness::vocabulary",
+    # A protocol analysis's results, why its structure was not built, and a
+    # refinement's phase results; the builders and checkers stay above.
+    "protocol_analysis::vocabulary", "spine::protocol_structure::vocabulary",
+    "refinement::outcome::vocabulary",
     # The plan data that holds no rule; the plan step and the rule interface
     # stay at the planner rank.
     "plan_certificate::types::vocabulary",
