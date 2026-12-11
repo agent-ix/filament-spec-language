@@ -6286,6 +6286,17 @@ fn the_event_path_places_the_clock_unit_in_the_owning_package() {
     event_path_forwards_clock_in(OTHER_LIBRARY);
 }
 
+/// The producer's half of a source-package closure check (ADR-043): the
+/// checker emits nothing itself and reads what the producer provides.
+fn source_provision(
+    package: &fsl_package::CheckedPackage,
+    selections: &[fsl_package_base::TemporalClockSelection],
+    limits: fsl_package_base::EmitLimits,
+) -> Result<Option<fsl_package_base::PackageProvision>, fsl_package::ImportViewRefusal> {
+    let cancel = filament_exact::Cancel::new();
+    fsl_package::provide_package(package, selections, limits, &cancel).map(Some)
+}
+
 /// The intrinsic model-steps clock needs no caller clock selection.
 /// Empty model states refuse before instancing and produce no proof.
 #[trace("FR-125-AC-13")]
@@ -6320,6 +6331,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
     let snapshots = BTreeMap::new();
     let simulation = reemit_subject(package, &packages, &snapshots).simulation;
     let claim = crate::model_check::identity::node_occurrence(node);
+    let package_provision = source_provision(package, &[], simulation.emit);
     let request = CertificateRequest {
         subject: CheckedSubject {
             reference_budget: None,
@@ -6348,7 +6360,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
             },
             proof_bounds: Vec::new(),
         },
-        package_provision: Ok(None),
+        package_provision,
         temporal_clock_selections: &[],
         item: CheckItem::Clause { claim: &claim },
         smt_encoding: fsl_eval::smt::SmtEncodingLimits::default(),
@@ -6367,9 +6379,10 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
 }
 
 /// QSL-1662, the certificate closure path (`check_closure`, `closure.rs`): the
-/// request's selections reach the clause-identity re-emit for a model clause
-/// beside a trace aggregate. Valid selections and an omitted unrelated clock
-/// reach the empty subject; an invalid selection refuses the package.
+/// clause identity of a model clause beside a trace aggregate is looked up in
+/// the emission made under the request's selections. Valid selections and an
+/// omitted unrelated clock reach the empty subject; an invalid selection
+/// refuses the package.
 fn closure_path_reemits_in(library: &str) {
     use crate::certificate::closure::{
         check_closure, CertificateRequest, ClosureCertificate, ClosureRefusal,
@@ -6434,7 +6447,7 @@ fn closure_path_reemits_in(library: &str) {
                 .reference_budget()
                 .map(|(budget, identity)| (std::sync::Arc::clone(budget), identity)),
         },
-        package_provision: Ok(None),
+        package_provision: source_provision(package, selections, simulation.emit),
         temporal_clock_selections: selections,
         item: CheckItem::Clause { claim: &claim },
         smt_encoding: fsl_eval::smt::SmtEncodingLimits::default(),
@@ -6460,7 +6473,7 @@ fn closure_path_reemits_in(library: &str) {
     let Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Package(message)))) =
         refused
     else {
-        panic!("a different duration unit reaches the re-emit and refuses it: {refused:?}");
+        panic!("a different duration unit reaches the emission and refuses it: {refused:?}");
     };
     assert!(
         message.ends_with("has an invalid timestamp_unit"),
