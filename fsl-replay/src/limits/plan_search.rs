@@ -88,11 +88,11 @@ impl PlanLimit {
 /// member for one request and leaves the others at their values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PlanSearchLimits {
-    max_states: u64,
-    max_work: u64,
-    max_certificate_entries: u64,
-    max_check_work: u64,
-    max_state_key_bytes: u64,
+    pub(crate) max_states: u64,
+    pub(crate) max_work: u64,
+    pub(crate) max_certificate_entries: u64,
+    pub(crate) max_check_work: u64,
+    pub(crate) max_state_key_bytes: u64,
 }
 
 impl Default for PlanSearchLimits {
