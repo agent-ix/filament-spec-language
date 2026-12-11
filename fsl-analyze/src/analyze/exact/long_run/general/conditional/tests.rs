@@ -42,13 +42,14 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
             )
             .unwrap();
             let (parts, document) = prepare(
-                &system,
-                &timed,
+                (&system, &timed),
                 original,
                 &grid,
-                &limits,
+                SolveControl {
+                    limits: &limits,
+                    cancel: &cancel,
+                },
                 document_limits,
-                &cancel,
                 &mut candidate,
                 &mut accounting,
             )

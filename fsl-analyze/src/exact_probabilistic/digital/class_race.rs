@@ -437,9 +437,7 @@ impl Builder<'_, '_, '_> {
                 } else if self.workload.is_some() {
                     let mass = self.copy_rational(&probability)?;
                     self.chain_edges(
-                        at,
-                        &reached,
-                        &original_ready,
+                        DueSource::new(at, &reached, &original_ready),
                         TieOrder {
                             identities: &tied,
                             factors: &[],
@@ -451,9 +449,7 @@ impl Builder<'_, '_, '_> {
                     )?;
                 } else if let [identity] = tied.as_slice() {
                     self.chain_edges(
-                        at,
-                        &reached,
-                        &[],
+                        DueSource::new(at, &reached, &[]),
                         TieOrder {
                             identities: std::slice::from_ref(identity),
                             factors: &[one()],

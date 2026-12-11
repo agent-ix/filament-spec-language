@@ -534,6 +534,66 @@ fn zero() -> Rational {
     Rational::from_integer(Integer::zero())
 }
 
+/// The race a due episode is expanded from: its node, source state and the
+/// Ready set the caller froze.
+#[derive(Clone, Copy)]
+struct DueSource<'a> {
+    at: usize,
+    start: &'a DState,
+    original_ready: &'a [ScheduledIdentity],
+}
+
+impl<'a> DueSource<'a> {
+    fn new(at: usize, start: &'a DState, original_ready: &'a [ScheduledIdentity]) -> Self {
+        Self {
+            at,
+            start,
+            original_ready,
+        }
+    }
+}
+
+/// The identity that represents a race and the choice it is taken under.
+#[derive(Clone, Copy)]
+struct RaceChoice<'a> {
+    representative: &'a ScheduledIdentity,
+    choice: Option<&'a ProductAction>,
+}
+
+impl<'a> RaceChoice<'a> {
+    fn new(representative: &'a ScheduledIdentity, choice: Option<&'a ProductAction>) -> Self {
+        Self {
+            representative,
+            choice,
+        }
+    }
+}
+
+/// The mass and delay a race enters its due episode with.
+struct RaceMass<'a> {
+    race_probability: &'a Rational,
+    probability: Rational,
+    elapsed_ticks: u64,
+}
+
+/// The masses and delay one due outcome is retained under.
+struct DueMass {
+    zero_delay: bool,
+    elapsed_ticks: u64,
+    mass: Rational,
+    trace_mass: Option<Rational>,
+    merge_automatic: bool,
+}
+
+/// How a due frontier reads the continuation it carries.
+struct FrontierView<C> {
+    state_of: fn(&C) -> &DState,
+    immediate: fn(&C) -> bool,
+}
+
+/// One given operation's key, scheduled identity and delay law.
+type GivenSupport<'a> = (Vec<u8>, &'a ScheduledIdentity, Vec<(u64, Rational)>);
+
 /// A timed interval of a window formula in the model's time unit.
 #[derive(Clone)]
 struct Bounds {
@@ -7512,9 +7572,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 let winner = winner.clone();
                 let order_factors = [one()];
                 self.chain_edges(
-                    at,
-                    &start,
-                    &[],
+                    DueSource::new(at, &start, &[]),
                     TieOrder {
                         identities: std::slice::from_ref(&winner),
                         factors: &order_factors,
@@ -7569,12 +7627,10 @@ impl<'c> Builder<'_, '_, 'c> {
         let choice = ProductAction::Identity(self.copy_schedule(&action.identity)?);
         self.picked_edges_scaled(
             at,
-            state,
-            action,
+            (state, action),
             share,
             &[],
-            &choice,
-            self.workload.is_none(),
+            (&choice, self.workload.is_none()),
             planned,
         )
     }
@@ -7592,7 +7648,7 @@ impl<'c> Builder<'_, '_, 'c> {
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
         let choice = ProductAction::Identity(self.copy_schedule(&action.identity)?);
-        self.picked_edges_scaled(at, state, action, one(), rest, &choice, true, planned)
+        self.picked_edges_scaled(at, (state, action), one(), rest, (&choice, true), planned)
     }
 
     /// The identities of `rest` still enabled at `state`, in order: a tie
@@ -7669,12 +7725,10 @@ impl<'c> Builder<'_, '_, 'c> {
     fn picked_edges_scaled(
         &mut self,
         at: usize,
-        state: &DState,
-        action: &Enabled<'_>,
+        (state, action): (&DState, &Enabled<'_>),
         share: Rational,
         rest: &[ScheduledIdentity],
-        choice: &ProductAction,
-        scheduler_owned: bool,
+        (choice, scheduler_owned): (&ProductAction, bool),
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
         let compare_rewards = if self.caller_admission.is_some() {
@@ -8309,7 +8363,14 @@ impl<'c> Builder<'_, '_, 'c> {
                 .ok_or_else(|| fault("workload-share"))?;
             let first = planned.len();
             let choice = resolve_choice(representative.as_ref(), action, 0);
-            self.picked_edges_scaled(at, state, action, share, &[], &choice, true, &mut planned)?;
+            self.picked_edges_scaled(
+                at,
+                (state, action),
+                share,
+                &[],
+                (&choice, true),
+                &mut planned,
+            )?;
             for edge in &mut planned[first..] {
                 edge.choice = resolve_choice(representative.as_ref(), action, 0);
             }
@@ -8484,14 +8545,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 if !self.given_censor(at, least, &probability, &representative, &mut planned)? {
                     let mut histories = self.source_buffer(0)?;
                     self.collect_observed_due(
-                        at,
-                        start,
-                        &original_ready,
+                        DueSource::new(at, start, &original_ready),
                         &tied,
-                        &probability,
-                        least,
-                        &representative,
-                        Some(&receipt),
+                        (&probability, least),
+                        RaceChoice::new(&representative, Some(&receipt)),
                         None,
                         &mut histories,
                     )?;
@@ -8500,10 +8557,8 @@ impl<'c> Builder<'_, '_, 'c> {
                         at,
                         trajectory,
                         &original_ready,
-                        &given,
-                        row_index,
-                        &receipt,
-                        &representative,
+                        (&given, row_index),
+                        (&receipt, &representative),
                         histories,
                     )?;
                     self.retain_merged_histories(
@@ -8720,14 +8775,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 .ok_or_else(|| fault("a-race-has-a-tied-identity"))?;
             let mut additional = self.source_buffer(0)?;
             self.collect_observed_due(
-                at,
-                start,
-                original_ready,
+                DueSource::new(at, start, original_ready),
                 &identities,
-                probability,
-                *delay,
-                due_representative,
-                None,
+                (probability, *delay),
+                RaceChoice::new(due_representative, None),
                 reference,
                 &mut additional,
             )?;
@@ -8771,13 +8822,10 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-204-AC-20", "FR-204-AC-21", "FR-196-AC-29", "FR-204-AC-45")]
     fn due_episode<C>(
         &mut self,
-        start: &DState,
-        original_ready: &[ScheduledIdentity],
-        order: TieOrder<'_>,
-        probability: Rational,
-        state_of: impl for<'state> Fn(&'state C) -> &'state DState,
+        (start, original_ready): (&DState, &[ScheduledIdentity]),
+        (order, probability): (TieOrder<'_>, Rational),
+        view: FrontierView<C>,
         mut absorbed: impl FnMut(&Self, &C) -> Step<bool>,
-        immediate: impl Fn(&C) -> bool,
         mut advance: impl FnMut(
             &mut Self,
             Option<&C>,
@@ -8794,6 +8842,10 @@ impl<'c> Builder<'_, '_, 'c> {
             identities,
             factors,
         } = order;
+        let FrontierView {
+            state_of,
+            immediate,
+        } = view;
         let mut frontier = self.source_buffer(1)?;
         frontier.push((
             probability,
@@ -8807,7 +8859,7 @@ impl<'c> Builder<'_, '_, 'c> {
             if let Some(last) = &last {
                 done |= absorbed(self, last)?;
             }
-            let current = last.as_ref().map_or(start, &state_of);
+            let current = last.as_ref().map_or(start, state_of);
             let local = if done {
                 None
             } else {
@@ -8946,16 +8998,19 @@ impl<'c> Builder<'_, '_, 'c> {
     ) -> Step<bool> {
         let mut fired = true;
         let complete = self.due_episode(
-            start,
-            original_ready,
-            TieOrder {
-                identities,
-                factors: &[],
+            (start, original_ready),
+            (
+                TieOrder {
+                    identities,
+                    factors: &[],
+                },
+                one(),
+            ),
+            FrontierView {
+                state_of: |state: &DState| state,
+                immediate: |_| false,
             },
-            one(),
-            |state: &DState| state,
             |_, _| Ok(false),
-            |_| false,
             |_, _, _, reached, _, _, _, _| Ok(reached),
             |_, _, last| {
                 fired &= last.is_some();
@@ -8971,9 +9026,7 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-196-AC-13", "FR-202-AC-25", "FR-204-AC-21", "FR-196-AC-30")]
     fn chain_edges(
         &mut self,
-        at: usize,
-        start: &DState,
-        original_ready: &[ScheduledIdentity],
+        due: DueSource<'_>,
         order: TieOrder<'_>,
         race_probability: &Rational,
         outcome: (Rational, bool, u64, &ScheduledIdentity),
@@ -8981,30 +9034,31 @@ impl<'c> Builder<'_, '_, 'c> {
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
         let (probability, zero_delay, elapsed_ticks, representative) = outcome;
+        let at = due.at;
         if self.given_censor(at, elapsed_ticks, &probability, representative, planned)? {
             return Ok(());
         }
         self.observed_due_episode(
-            at,
-            start,
-            original_ready,
+            due,
             order,
-            race_probability,
-            probability,
-            elapsed_ticks,
-            representative,
-            outer_choice,
+            RaceMass {
+                race_probability,
+                probability,
+                elapsed_ticks,
+            },
+            RaceChoice::new(representative, outer_choice),
             None,
             |builder, mass, last| {
                 builder.retain_due_outcome(
                     at,
-                    representative,
-                    outer_choice,
-                    zero_delay,
-                    elapsed_ticks,
-                    mass,
-                    None,
-                    false,
+                    RaceChoice::new(representative, outer_choice),
+                    DueMass {
+                        zero_delay,
+                        elapsed_ticks,
+                        mass,
+                        trace_mass: None,
+                        merge_automatic: false,
+                    },
                     last.ok_or_else(|| fault("original-due-race-has-an-enabled-winner"))?,
                     planned,
                 )
@@ -9047,13 +9101,14 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             self.retain_due_outcome(
                 at,
-                representative,
-                policy,
-                elapsed_ticks == 0,
-                elapsed_ticks,
-                mass,
-                Some(trace_mass),
-                policy.is_none(),
+                RaceChoice::new(representative, policy),
+                DueMass {
+                    zero_delay: elapsed_ticks == 0,
+                    elapsed_ticks,
+                    mass,
+                    trace_mass: Some(trace_mass),
+                    merge_automatic: policy.is_none(),
+                },
                 outcome,
                 planned,
             )?;
@@ -9066,16 +9121,22 @@ impl<'c> Builder<'_, '_, 'c> {
     fn retain_due_outcome(
         &mut self,
         at: usize,
-        representative: &ScheduledIdentity,
-        outer_choice: Option<&ProductAction>,
-        zero_delay: bool,
-        elapsed_ticks: u64,
-        mass: Rational,
-        trace_mass: Option<Rational>,
-        merge_automatic: bool,
+        race: RaceChoice<'_>,
+        due: DueMass,
         outcome: ObservedChain,
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
+        let RaceChoice {
+            representative,
+            choice: outer_choice,
+        } = race;
+        let DueMass {
+            zero_delay,
+            elapsed_ticks,
+            mass,
+            trace_mass,
+            merge_automatic,
+        } = due;
         let (observed, mut hops, first_draw, rewards, first) = outcome;
         let mut target = match observed {
             Ok(target) => target,
@@ -9220,28 +9281,38 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-204-AC-20", "FR-204-AC-21", "FR-196-AC-30", "FR-204-AC-45")]
     fn observed_due_episode(
         &mut self,
-        at: usize,
-        start: &DState,
-        original_ready: &[ScheduledIdentity],
+        due: DueSource<'_>,
         order: TieOrder<'_>,
-        race_probability: &Rational,
-        probability: Rational,
-        elapsed_ticks: u64,
-        representative: &ScheduledIdentity,
-        outer_choice: Option<&ProductAction>,
+        entry: RaceMass<'_>,
+        race: RaceChoice<'_>,
         prefix: Option<&[TraceHop]>,
         mut finish: impl FnMut(&mut Self, Rational, Option<ObservedChain>) -> Step<()>,
     ) -> Step<()> {
+        let DueSource {
+            at,
+            start,
+            original_ready,
+        } = due;
+        let RaceMass {
+            race_probability,
+            probability,
+            elapsed_ticks,
+        } = entry;
+        let RaceChoice {
+            representative,
+            choice: outer_choice,
+        } = race;
         let activation_frontier = self.activation_frontier;
         let elapsed_form = matches!(self.form, Form::Elapsed { .. });
         self.due_episode(
-            start,
-            original_ready,
-            order,
-            probability,
-            |chain: &ObservedChain| match &chain.0 {
-                Ok(target) => &target.state,
-                Err((state, _, _)) => state,
+            (start, original_ready),
+            (order, probability),
+            FrontierView {
+                state_of: |chain: &ObservedChain| match &chain.0 {
+                    Ok(target) => &target.state,
+                    Err((state, _, _)) => state,
+                },
+                immediate: |chain| chain.0.is_err(),
             },
             |builder, chain| {
                 if let Some(prefix) = prefix {
@@ -9260,7 +9331,6 @@ impl<'c> Builder<'_, '_, 'c> {
                     }
                 })
             },
-            |chain| chain.0.is_err(),
             |builder, last, _, reached, identity, draw, selected_mass, _| {
                 let first_hop = last.is_none();
                 let previous = match last {
@@ -9420,31 +9490,26 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-196-AC-13", "FR-202-AC-25", "FR-204-AC-20", "FR-204-AC-45")]
     fn collect_observed_due(
         &mut self,
-        at: usize,
-        start: &DState,
-        original_ready: &[ScheduledIdentity],
+        due: DueSource<'_>,
         identities: &[ScheduledIdentity],
-        probability: &Rational,
-        elapsed_ticks: u64,
-        representative: &ScheduledIdentity,
-        policy: Option<&ProductAction>,
+        (probability, elapsed_ticks): (&Rational, u64),
+        race: RaceChoice<'_>,
         prefix: Option<&[TraceHop]>,
         histories: &mut Vec<(Rational, ObservedChain)>,
     ) -> Step<()> {
         let mass = self.copy_rational(probability)?;
         self.observed_due_episode(
-            at,
-            start,
-            original_ready,
+            due,
             TieOrder {
                 identities,
                 factors: &[],
             },
-            probability,
-            mass,
-            elapsed_ticks,
-            representative,
-            policy,
+            RaceMass {
+                race_probability: probability,
+                probability: mass,
+                elapsed_ticks,
+            },
+            race,
             prefix,
             |builder, mass, last| {
                 let last = last.ok_or_else(|| fault("original-due-race-has-an-enabled-winner"))?;
@@ -9467,10 +9532,8 @@ impl<'c> Builder<'_, '_, 'c> {
         at: usize,
         trajectory: &Trajectory,
         original_ready: &[ScheduledIdentity],
-        given: &[(Vec<u8>, &ScheduledIdentity, Vec<(u64, Rational)>)],
-        observed_row: usize,
-        policy: &ProductAction,
-        representative: &ScheduledIdentity,
+        (given, observed_row): (&[GivenSupport<'_>], usize),
+        (policy, representative): (&ProductAction, &ScheduledIdentity),
         mut histories: Vec<(Rational, ObservedChain)>,
     ) -> Step<Vec<(Rational, ObservedChain)>> {
         let mut candidate = histories.iter().position(|(_, chain)| chain.0.is_err());
@@ -9533,14 +9596,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 .ok_or_else(|| fault("race-delay-is-reachable"))?;
             let mut additional = self.source_buffer(0)?;
             self.collect_observed_due(
-                at,
-                start,
-                original_ready,
+                DueSource::new(at, start, original_ready),
                 &tied,
-                &probability,
-                least,
-                representative,
-                Some(policy),
+                (&probability, least),
+                RaceChoice::new(representative, Some(policy)),
                 reference,
                 &mut additional,
             )?;

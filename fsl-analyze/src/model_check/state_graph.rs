@@ -821,8 +821,7 @@ fn check_state_graph_with_accounting(
                 request.deadlock_freedom,
                 halt,
                 seed,
-                false,
-                None,
+                (false, None),
                 output_owner,
             );
         }
@@ -864,8 +863,7 @@ fn check_state_graph_with_accounting(
             request.deadlock_freedom,
             halt,
             seed,
-            phase_zero_started,
-            Some(&sampled),
+            (phase_zero_started, Some(&sampled)),
             output_owner,
         );
     }
@@ -1369,8 +1367,7 @@ fn stopped_before_exploring(
     deadlock_freedom: bool,
     halt: Halt,
     seed: u64,
-    phase_zero_started: bool,
-    sampled: Option<&sample::Sampled>,
+    (phase_zero_started, sampled): (bool, Option<&sample::Sampled>),
     output_owner: &mut OutputAdmission,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
     let end = halt.into_end(output_owner)?;

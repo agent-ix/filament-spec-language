@@ -358,7 +358,7 @@ where
                 continue;
             }
             let (stepped, found) =
-                self.step_lane(node, binding, lane, base, read, position.as_ref(), scoped)?;
+                self.step_lane(node, (binding, lane), base, read, position.as_ref(), scoped)?;
             if let Some(found) = found {
                 return Ok((from, Some(found), None, false));
             }
@@ -450,8 +450,7 @@ where
         for lane in forks {
             let (stepped, found) = self.step_lane(
                 node,
-                binding,
-                &lane,
+                (binding, &lane),
                 activation_letter,
                 read,
                 position.as_ref(),
@@ -532,8 +531,7 @@ where
     fn step_lane(
         &mut self,
         node: &Node<S::State, S::TransitionId>,
-        binding: &ModelInstance,
-        lane: &Lane,
+        (binding, lane): (&ModelInstance, &Lane),
         base: Letter,
         read: &[FormulaNodeId],
         position: Option<&StepPosition>,

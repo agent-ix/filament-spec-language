@@ -5800,19 +5800,25 @@ const fn model_record_charge<T: fsl_eval::simulation::SubjectTransition>() -> us
     >()
 }
 
+/// A retained model terminal record beside the record it was settled from.
+type RetainedModelRecord<T> = (
+    TerminalRecord,
+    Box<ModelCheckRecord<T, ProtocolDiagnosticSource>>,
+);
+
+/// The cancellation an item obeys and the output allowance it spends.
+pub(crate) struct ItemControl<'a> {
+    pub(crate) cancel: &'a filament_exact::Cancel,
+    pub(crate) output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
+}
+
 #[implements("FR-226-AC-6", "FR-226-AC-16")]
 fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
     model: Box<ModelCheckRecord<T>>,
     index: RequestIndex,
     backend: BackendId,
     owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<
-    (
-        TerminalRecord,
-        Box<ModelCheckRecord<T, ProtocolDiagnosticSource>>,
-    ),
-    NativeModelRetention<T>,
-> {
+) -> Result<RetainedModelRecord<T>, NativeModelRetention<T>> {
     // Preserve the canonical evidence-validation precedence over materialization.
     if matches!(model.value.native_value(), TerminalValue::Refuted)
         && model.counterexample.is_none()
