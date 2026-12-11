@@ -54,6 +54,14 @@ pub(crate) fn world_for(set: &str, tasks: &[&str], declarations: &str) -> World 
 
 pub(crate) type Certificate = ZoneCertificate<OccurrenceKey>;
 
+/// A certificate as the producer stores it.
+pub(crate) type Stored = fsl_replay::StoredZoneCertificate<OccurrenceKey>;
+
+/// The checker's reading of a stored certificate.
+pub(crate) fn checked(stored: Stored) -> Certificate {
+    fsl_replay::read_stored_certificate(&stored).expect("a matrix")
+}
+
 pub(crate) fn claim_of<'a>(
     world: &'a World,
     name: &str,
@@ -284,7 +292,9 @@ fn build_with_expected_refusal(
     );
     let Some(expected) = expected_refusal else {
         return Built {
-            certificate: written.expect("the honest independent producer writes the certificate"),
+            certificate: checked(
+                written.expect("the honest independent producer writes the certificate"),
+            ),
             quotient,
             edges: BTreeMap::new(),
         };
@@ -1307,6 +1317,7 @@ fn no_release_certificate(world: &World, claim_name: &str) -> Certificate {
         &Cancel::new(),
     )
     .expect("the independent producer closes the source")
+    .map(checked)
     .expect("the honest no-release proof is available")
 }
 

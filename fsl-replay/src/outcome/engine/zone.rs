@@ -12,9 +12,10 @@ use fsl_semantics::family::ClassifyFailure;
 pub use super::zone_data::{
     TimedRefinementStop, ZoneCheckLimit, ZoneReduction, ZoneStats, ZoneStop, ZoneUndecided,
 };
+use crate::certificate::zone_certificate::vocabulary::StoredZoneCertificate;
 use crate::{
     AppliedReduction, CertificateRejection, NonZeno, SymmetryBrokenCause, SymmetryRefusal,
-    TemporalCounterexample, Undetermined, ZoneCertificate,
+    TemporalCounterexample, Undetermined,
 };
 use fsl_eval::automaton::AutomatonError;
 use fsl_route::deadlock::ItemObligation;
@@ -25,7 +26,7 @@ pub enum ZoneCheckOutcome<S> {
     /// No admitted violation is reachable, and an initial state has a time-divergent behaviour.
     Holds {
         /// FR-244's certificate, built from the retained graph.
-        certificate: Box<ZoneCertificate<ItemObligation<S>>>,
+        certificate: Box<StoredZoneCertificate<ItemObligation<S>>>,
         /// The run's counts.
         stats: ZoneStats,
     },
@@ -165,7 +166,7 @@ pub enum TimedSafetyOutcome<S> {
     /// Every reachable product state passed.
     Holds {
         /// FR-244's certificate in its refinement form.
-        certificate: Box<ZoneCertificate<ItemObligation<S>>>,
+        certificate: Box<StoredZoneCertificate<ItemObligation<S>>>,
         /// The run's counts.
         stats: ZoneStats,
     },

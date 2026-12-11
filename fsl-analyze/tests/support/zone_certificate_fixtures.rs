@@ -21,7 +21,7 @@ use fsl_route::deadlock::ObligationKind;
 
 pub(crate) fn verdict(
     world: &crate::timed_world::World,
-    certificate: &Certificate,
+    certificate: &impl crate::zone_search::Checkable,
 ) -> ZoneCertificateVerdict {
     check(world, certificate, CertificateCheckLimits::default()).expect("the check runs")
 }
@@ -110,8 +110,9 @@ pub(crate) fn claim_within(world: &World, max_clocks: std::num::NonZeroU64) -> O
 pub(crate) fn verdict_within(
     world: &World,
     max_clocks: std::num::NonZeroU64,
-    certificate: &Certificate,
+    certificate: &impl crate::zone_search::Checkable,
 ) -> ZoneCertificateVerdict {
+    let certificate = &certificate.checked();
     let node = &world.package.checked().temporal_clauses()[0];
     fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
