@@ -97,8 +97,9 @@ pub(crate) fn with_routes<'c>(
     ),
 ) {
     let source = subject();
-    let graph = checked.graph();
+    let graph = checked.checker_record();
     let clocks = graph
+        .checked()
         .protocols()
         .iter()
         .zip(graph.protocol_facts())
@@ -107,7 +108,7 @@ pub(crate) fn with_routes<'c>(
                 .map(move |index| facts.compensation_span(index))
         })
         .map(|span| {
-            fsl_package::TemporalClockSelection::new(
+            fsl_package::temporal_clock_selection(
                 graph.source().clone(),
                 span.expect("the checker keeps the span of each template"),
                 fsl_package::ClockConfiguration::Timed { unit: "s".into() },
@@ -139,12 +140,18 @@ pub(crate) fn with_routes<'c>(
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("the actual emitted package admits: {other:?}"),
     };
-    let identities = emission
-        .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("identity rows");
-    let equality = emission
-        .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("equality witness");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identity rows");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality witness");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -418,7 +425,7 @@ fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_
         };
         let body = crate::fill::protocol("Pay", &template, &run, "true") + authored;
         let checked = crate::fill::package_with(profiles, &body);
-        let protocol = checked.graph().protocol("Pay").expect("Pay");
+        let protocol = checked.checked().protocol("Pay").expect("Pay");
         let repeats = ["First", "Second"].map(|name| {
             protocol
                 .controls()
@@ -965,7 +972,7 @@ fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus
     let case = crate::protocol_system::Case::with_kernel_remainder(&body, &[0]);
     let repeat = case
         .checked
-        .graph()
+        .checked()
         .protocol("R")
         .expect("R")
         .controls()

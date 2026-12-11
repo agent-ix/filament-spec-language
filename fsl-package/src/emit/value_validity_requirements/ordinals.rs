@@ -23,7 +23,7 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionOwner;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{frames, EmitRefusal, Omitted};
@@ -145,7 +145,7 @@ impl Renumbering {
 /// The first and later uses of a node, to find the nodes the numbering can
 /// change: a node used from one place keeps the checker's numbering, since its
 /// uses are met in the order the walk visits them.
-fn multiply_used(graph: &CheckedGraph) -> HashSet<NodeKey> {
+fn multiply_used(graph: &SourceCheckedGraph) -> HashSet<NodeKey> {
     let mut first = HashMap::<NodeKey, Use>::new();
     let mut multiple = HashSet::new();
     for (key, origin, location) in graph.occurrences() {
@@ -183,7 +183,7 @@ fn use_of(owner: &ExpressionOwner) -> Use {
 #[implements("FSpec-FR-825-AC-11", "FSpec-FR-322-AC-490")]
 pub(in crate::emit) fn renumber(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut Vec<CheckedSourceMapEntry>,
     omitted: &Omitted,
@@ -192,7 +192,7 @@ pub(in crate::emit) fn renumber(
     // walk may enter a nested function body transitively. Walk every expression
     // node so those uses can be identified as well.
     let mut needed = multiply_used(graph);
-    let invariant = |_| EmitRefusal::SourceMapInvariant;
+    let invariant = |_| fsl_package_base::EmitRefusal::SourceMapInvariant;
     let mut function_index = HashMap::<NodeKey, usize>::new();
     let mut omitted_functions = HashSet::<usize>::new();
     let mut at = 0;
@@ -340,7 +340,7 @@ pub(in crate::emit) fn renumber(
                 } else {
                     None
                 }
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
                 let ordinal = slots.len() as u64;
                 slots.push(Slot::Synthetic { from, ordinal });
             }
@@ -424,7 +424,7 @@ fn apply(
                 .insert(entry.ordinal, entry.clone())
                 .is_some()
             {
-                return Err(EmitRefusal::SourceMapInvariant);
+                return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
             }
         }
     }
@@ -470,7 +470,7 @@ fn apply(
         .iter()
         .any(|(position, entries)| !entries.is_empty() && !inserted.contains(position))
     {
-        return Err(EmitRefusal::SourceMapInvariant);
+        return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     }
     *source_map = rebuilt;
     Ok(())
@@ -489,7 +489,7 @@ pub(in crate::emit) fn rewalk(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut Vec<CheckedSourceMapEntry>,
 ) -> Result<(BTreeMap<CheckedNodeId, Mapping>, Synthetics), EmitRefusal> {
-    let carry = |reason| EmitRefusal::RequirementRowCarry(reason);
+    let carry = |reason| fsl_package_base::EmitRefusal::RequirementRowCarry(reason);
     let finals = nodes
         .get(..base_nodes.len())
         .ok_or(carry("the writer's graph holds fewer nodes than the base"))?;
@@ -761,15 +761,15 @@ pub(in crate::emit) fn relabel_equality_rows(
         producers,
         by_id,
         synthetics,
-        |row| (&row.checked_node, &row.occurrence),
-        |row| &mut row.occurrence,
+        |row| (row.checked_node(), row.occurrence()),
+        fsl_package_base::internal::equality_producer_occurrence_mut,
     );
     relabel_occurrences(
         facts,
         by_id,
         synthetics,
-        |row| (&row.checked_application, &row.occurrence),
-        |row| &mut row.occurrence,
+        |row| (row.checked_application(), row.occurrence()),
+        fsl_package_base::internal::equality_fact_occurrence_mut,
     );
     let entries: BTreeMap<(&CheckedNodeId, u64), &CheckedSourceMapEntry> = source_map
         .iter()
@@ -778,25 +778,29 @@ pub(in crate::emit) fn relabel_equality_rows(
         .map(|entry| ((&entry.node_id, entry.ordinal), entry))
         .collect();
     for row in producers.iter_mut() {
-        if row.occurrence.role == CheckedOccurrenceRole::Expression {
-            if let Some(entry) = entries.get(&(&row.checked_node, row.occurrence.ordinal)) {
-                row.source_map_entry = (*entry).clone();
+        if row.occurrence().role == CheckedOccurrenceRole::Expression {
+            if let Some(entry) = entries.get(&(row.checked_node(), row.occurrence().ordinal)) {
+                *fsl_package_base::internal::equality_producer_source_map_entry_mut(row) =
+                    (*entry).clone();
             }
         }
-        if row.location.occurrence().ordinal() != row.occurrence.ordinal {
-            row.location = filament_exact::Location::new(
-                row.location.node().clone(),
-                filament_exact::Origin::new(
-                    row.location.occurrence().role().clone(),
-                    row.occurrence.ordinal,
-                ),
-            );
+        if row.location().occurrence().ordinal() != row.occurrence().ordinal {
+            *fsl_package_base::internal::equality_producer_location_mut(row) =
+                filament_exact::Location::new(
+                    row.location().node().clone(),
+                    filament_exact::Origin::new(
+                        row.location().occurrence().role().clone(),
+                        row.occurrence().ordinal,
+                    ),
+                );
         }
     }
     for row in facts.iter_mut() {
-        if row.occurrence.role == CheckedOccurrenceRole::Expression {
-            if let Some(entry) = entries.get(&(&row.checked_application, row.occurrence.ordinal)) {
-                row.source_map_entry = (*entry).clone();
+        if row.occurrence().role == CheckedOccurrenceRole::Expression {
+            if let Some(entry) = entries.get(&(row.checked_application(), row.occurrence().ordinal))
+            {
+                *fsl_package_base::internal::equality_fact_source_map_entry_mut(row) =
+                    (*entry).clone();
             }
         }
     }
@@ -921,7 +925,7 @@ fn relabel_term_data_inner(
             // The selected original record moves exactly once. Its root/visit,
             // region, semantic path and per-use ordinal are not rank-paired.
             if relabel(&row.application, &mut row.occurrence).is_none() {
-                return Err(EmitRefusal::UseLocationInvariant { locus: None });
+                return Err(fsl_package_base::EmitRefusal::UseLocationInvariant { locus: None });
             }
         }
     }
@@ -1273,7 +1277,7 @@ mod rewalk_tests {
         let removed = BTreeMap::from([(id("app"), vec![(1, None)])]);
         assert!(matches!(
             relabel_term_data(&removed, &Synthetics::new(), &mut data),
-            Err(super::EmitRefusal::UseLocationInvariant { .. })
+            Err(fsl_package_base::EmitRefusal::UseLocationInvariant { .. })
         ));
     }
 }

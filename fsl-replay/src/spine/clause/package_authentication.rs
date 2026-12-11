@@ -116,12 +116,12 @@ pub fn authenticate_emission(
             source_ref, span, ..
         } => AuthenticationFailure::MissingSelection {
             clause: package
-                .graph()
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .find(|node| {
                     package
-                        .graph()
+                        .checker_record()
                         .temporal_clause_facts_of(node)
                         .is_some_and(|facts| facts.span() == span)
                         && super::temporal::clause_source_ref(package, node).as_ref()

@@ -939,7 +939,7 @@ const NOT_EMITTED_BY_QSL: &[(CheckedNodeKind, &str)] = {
 /// the nodes of that family.
 fn families(package: &CheckedPackage) -> BTreeMap<CheckedNodeKind, Vec<CheckedNodeId>> {
     let mut families: BTreeMap<CheckedNodeKind, Vec<CheckedNodeId>> = BTreeMap::new();
-    for node in package.graph().semantic_graph().nodes() {
+    for node in package.checker_record().semantic_graph().nodes() {
         let kind = CheckedNodeKind::decode(ir_tag(node.node_tag()), node.semantic_form())
             .unwrap_or_else(|| {
                 panic!(
@@ -957,7 +957,7 @@ fn families(package: &CheckedPackage) -> BTreeMap<CheckedNodeKind, Vec<CheckedNo
 /// fixture's domain package documents as
 /// evidence.
 fn read(emitted: &Emitted) -> Result<V2Read, StageFailure<V2ReadRefusal>> {
-    read_bytes(emitted, emitted.emission.package.bytes())
+    read_bytes(emitted, emitted.emission.package().bytes())
 }
 
 /// [`read`] over `bytes` in place of the emitted package bytes.
@@ -994,7 +994,7 @@ fn config_version_with_a_hyphenated_population_emits_and_is_admitted() {
     );
     let package = modelled_with_documents(&unit, &documents, Vec::new());
     let emitted = Emitted::placed_owned(package, documents);
-    assert!(emitted.emission.omitted.is_empty());
+    assert!(emitted.emission.omitted().is_empty());
     let read = read(&emitted).expect("the strict reader admits the genuine source emission");
     let graph = read.admitted.resolved_graph();
     let mut roots = graph.nodes.iter().filter(|node| {
@@ -1081,10 +1081,7 @@ fn a_terminal_object_type_target_has_the_same_native_refusal_on_both_routes() {
             .as_ref()
             .is_some_and(|path| path.as_str() == pointer)
     }));
-    let identity = emitted.emission.package.identity().clone();
-    emitted.emission.package =
-        EmittedPackage::new(&identity.name, &identity.lock, |_| Ok::<_, ()>(bytes))
-            .expect("package");
+    emitted.emission = emitted.emission.with_package_bytes(bytes);
     let documents = fsl_model_intake::package_input(emitted.documents.iter().map(Vec::as_slice))
         .expect("the emitted package documents admit");
     let source = crate::read_evaluation_emission(
@@ -1124,7 +1121,7 @@ impl Outcome {
     fn node(&self, node: &CheckedNodeId) -> Option<&SemanticNode> {
         self.emitted
             .package
-            .graph()
+            .checker_record()
             .semantic_graph()
             .nodes()
             .find(|candidate| node_id(candidate.key()) == *node)
@@ -1186,7 +1183,7 @@ fn check_fixture(fixture: Fixture, rows: &[Row], outcomes: &[Outcome], failures:
             Ok(_) => {}
             Err(failure) => failures.push(format!("{fixture:?}: not admitted: {failure:?}")),
         }
-        for omission in &outcome.emitted.emission.omitted {
+        for omission in outcome.emitted.emission.omitted() {
             failures.push(format!("{fixture:?}: unexpected omission {omission:?}"));
         }
     }
@@ -1720,7 +1717,7 @@ fn emit_with_internals(
 ) -> BTreeMap<String, Value> {
     let package = package_with_internals(unit, documents, internals);
     let names: Vec<String> = package
-        .graph()
+        .checked()
         .refinements()
         .iter()
         .map(|refinement| refinement.name().to_owned())
@@ -1910,8 +1907,9 @@ fn a_protocol_refinement_writes_its_own_requirement_record() {
         &documents,
         Some(json!([{"refinement":"R","internal":["A::Local::Done"]}])),
     );
-    let graph = package.graph();
+    let graph = package.checker_record();
     let refinement = graph
+        .checked()
         .refinements()
         .iter()
         .find(|refinement| refinement.name() == "R")
@@ -1919,7 +1917,7 @@ fn a_protocol_refinement_writes_its_own_requirement_record() {
     let occurrence = graph
         .refinement_facts()
         .iter()
-        .zip(graph.refinements())
+        .zip(graph.checked().refinements())
         .find(|(_, found)| found.name() == refinement.name())
         .and_then(|(facts, _)| facts.requirement_occurrence())
         .expect("the emitted refinement has its declaration occurrence");
@@ -1946,7 +1944,7 @@ fn a_protocol_refinement_writes_its_own_requirement_record() {
             .count(),
         1
     );
-    assert!(graph.temporal_clauses().is_empty());
+    assert!(graph.checked().temporal_clauses().is_empty());
 }
 
 /// The package `test/protocol-dependency`, checked from one unit over its own
@@ -2163,7 +2161,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         importer,
     } = import_protocol_dependency(&dependency_unit, &documents[..1], &unit, &documents);
     assert!(dependency
-        .graph()
+        .checked()
         .protocol_node_keys("Twice")
         .and_then(|keys| keys.clause())
         .is_some());
@@ -2187,11 +2185,11 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     )
     .expect("dependency graph links");
     let checked = root
-        .graph()
+        .checked()
         .refinements()
         .first()
         .expect("checked refinement");
-    let checked_facts = &root.graph().refinement_facts()[0];
+    let checked_facts = &root.checker_record().refinement_facts()[0];
     let fsl_semantics::check::AbstractSide::Protocol {
         clause,
         dependency: Some(dependency_id),
@@ -2209,7 +2207,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     );
     assert_eq!(
         dependency
-            .graph()
+            .checked()
             .protocol("Twice")
             .expect("dependency protocol")
             .node()
@@ -2229,7 +2227,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .requirement_occurrence()
         .expect("dependency refinement has its own requirement occurrence");
     let requirement = root
-        .graph()
+        .checker_record()
         .requirements()
         .get(occurrence)
         .expect("dependency refinement requirement record");
@@ -2242,7 +2240,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         Some(filament_semantic_value::fairness::PropertyForm::Refinement { liveness: false })
     );
     assert_eq!(
-        root.graph()
+        root.checker_record()
             .requirements()
             .values()
             .filter(|record| {
@@ -2277,11 +2275,11 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .expect("the local protocol refinement checks"),
     );
     let local_checked = local
-        .graph()
+        .checked()
         .refinements()
         .first()
         .expect("local checked refinement");
-    let local_facts = &local.graph().refinement_facts()[0];
+    let local_facts = &local.checker_record().refinement_facts()[0];
     assert_eq!(
         local_facts.abstract_side(),
         &fsl_semantics::check::AbstractSide::Protocol {
@@ -2311,7 +2309,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .insert_domain_package_document(package_identity(&documents[0]), documents[0].clone())
         .expect("dependency domain evidence");
     let dependency_read = crate::read::read_checked_package_v2(
-        dependency_emission.package.bytes(),
+        dependency_emission.package().bytes(),
         library.clone(),
         crate::V2ReadLimits::fixture(),
         &dependency_evidence,
@@ -2329,7 +2327,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .insert_dependency_package(library.as_str(), dependency_read.clone())
         .expect("dependency package evidence");
     crate::read::read_checked_package_v2(
-        root_emission.package.bytes(),
+        root_emission.package().bytes(),
         fsl_semantics::library::LibraryName::new("test/root").unwrap(),
         crate::V2ReadLimits::fixture(),
         &root_evidence,
@@ -2355,7 +2353,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     let root_ids =
         crate::wire_id::WireGraph::of_package_value(&root_wire).expect("root structural ids");
     let external_model_root = dependency
-        .graph()
+        .checker_record()
         .model_roots()
         .find(|(selection, _)| {
             selection.identity == checked_facts.abstract_model_selection().identity
@@ -2398,7 +2396,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         })
     );
     let dependency_keys = dependency
-        .graph()
+        .checked()
         .protocol_node_keys("Twice")
         .expect("dependency node keys");
     let dependency_keys: Vec<_> = dependency_keys
@@ -2409,7 +2407,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .chain(dependency_keys.roles().values())
         .collect();
     let (finish_node, _) = dependency
-        .graph()
+        .checked()
         .protocol("Twice")
         .and_then(|protocol| protocol.finish().clone())
         .expect("dependency finish identity");
@@ -2417,7 +2415,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .iter()
         .find(|key| {
             dependency
-                .graph()
+                .checked()
                 .protocol_node_keys("Twice")
                 .and_then(|keys| keys.nodes().get(&finish_node))
                 == Some(*key)
@@ -2676,7 +2674,11 @@ fn assert_dependency_node_rows_check_the_receiver() {
         )
     };
     let graph = check(&unit("node Spec::Twice::a1(self)")).expect("the dependency node row checks");
-    let checked = graph.refinements().first().expect("one checked refinement");
+    let checked = graph
+        .checked()
+        .refinements()
+        .first()
+        .expect("one checked refinement");
     let nodes: Vec<_> = checked
         .steps()
         .iter()
@@ -2965,7 +2967,7 @@ fn every_emitted_body_of_the_corpus_is_in_the_stratified_grammar() {
                         .expect("the relation declaration name");
                     let source = emitted
                         .package
-                        .graph()
+                        .checked()
                         .step_relations()
                         .iter()
                         .find(|relation| relation.name() == name)
@@ -3716,7 +3718,7 @@ fn assert_field_row_reads_back(field: &str) {
         "reference"
     );
     assert!(
-        emitted.emission.omitted.is_empty(),
+        emitted.emission.omitted().is_empty(),
         "{field}: no omitted refinement"
     );
     let admitted = read(&emitted);
@@ -3799,7 +3801,7 @@ fn a_seq_row_with_a_foreign_identity_or_range_body_is_refused() {
          if size(seq(i in 0 .. 1: i)) = 2 then self.versionNumber else self.versionNumber; }";
     let (emitted, _) = emit_rows(rows, &[]);
     assert!(read(&emitted).is_ok(), "the unmutated package reads");
-    let original: Value = serde_json::from_slice(emitted.emission.package.bytes()).unwrap();
+    let original: Value = serde_json::from_slice(emitted.emission.package().bytes()).unwrap();
     let refused = |edit: &dyn Fn(&mut Value)| {
         let mut wire = original.clone();
         edit(&mut wire);
@@ -4382,7 +4384,7 @@ fn recursive_fixture_canonical_bytes_are_stable() {
     for (fixture, expected) in fixtures {
         let emitted = fixture.emit();
         assert_eq!(emitted.len(), 1, "{fixture:?} emits one package");
-        let actual = emitted[0].emission.package.bytes();
+        let actual = emitted[0].emission.package().bytes();
         let first_difference = actual
             .iter()
             .zip(expected)
@@ -4410,13 +4412,14 @@ fn a_refinement_or_step_relation_claim_writes_no_operation_contract_record() {
     let mut owned = 0;
     for fixture in [Fixture::RefinementV2Empty, Fixture::StepRelation] {
         for emitted in fixture.emit() {
-            let graph = emitted.package.graph();
+            let graph = emitted.package.checker_record();
             let relation_claims: Vec<_> = graph
                 .refinement_facts()
                 .iter()
                 .filter_map(|facts| facts.requirement_occurrence())
                 .chain(
                     graph
+                        .checked()
                         .step_relations()
                         .iter()
                         .filter_map(|relation| relation.occurrence()),

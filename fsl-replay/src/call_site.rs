@@ -28,9 +28,9 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{Code, PopulationRef, SourceIdentity};
 use fsl_package::CheckedPackage;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::proof_result::{DeclineCode, ProofRefusalCause, TerminalValue};
@@ -920,7 +920,8 @@ impl sealed::Locate for QualifiedName {
         };
         let callable = unit
             .package
-            .graph()
+            .checked()
+            .functions()
             .callable(segment.as_str())
             .ok_or_else(unknown)?;
         function_site(unit.package, &callable)
@@ -949,7 +950,8 @@ impl sealed::Locate for ImportedFunctionName {
             .get(&self.library)
             .ok_or_else(no_import)?;
         let callable = library
-            .graph()
+            .checked()
+            .functions()
             .callable(self.function.as_str())
             .ok_or_else(|| {
                 Box::new(CallSiteRefusal::UnknownImportedFunction {
@@ -1040,7 +1042,7 @@ impl sealed::Locate for OperationName {
         unit: &sealed::CompiledCallSiteUnit<'_>,
     ) -> Result<OperationSite, Box<CallSiteRefusal>> {
         let (package, package_name) = (unit.package, unit.package_name);
-        let graph = package.graph();
+        let graph = package.checker_record();
         let refuse = |build: fn(OperationName, LibraryName) -> CallSiteRefusal| {
             Box::new(build(self.clone(), package_name.clone()))
         };
@@ -1075,7 +1077,7 @@ impl sealed::Locate for ClauseName {
     ) -> Result<ClauseSite, Box<CallSiteRefusal>> {
         let (package, package_name) = (unit.package, unit.package_name);
         let clause = package
-            .graph()
+            .checked()
             .state_clause(self.0.as_str())
             .ok_or_else(|| {
                 Box::new(CallSiteRefusal::UnknownClause {
@@ -1097,7 +1099,7 @@ impl sealed::Locate for FieldName {
     ) -> Result<FieldSite, Box<CallSiteRefusal>> {
         let (package, package_name) = (unit.package, unit.package_name);
         package
-            .graph()
+            .checker_record()
             .field_domain(&self.model, &self.object, &self.field)
             .map_err(|fault| Box::new(CallSiteRefusal::Fault(fault)))?
             .map(|domain| FieldSite { domain })
@@ -1120,7 +1122,7 @@ impl sealed::Locate for PopulationRef {
     ) -> Result<PopulationSite, Box<CallSiteRefusal>> {
         let (package, package_name) = (unit.package, unit.package_name);
         package
-            .graph()
+            .checker_record()
             .population_domain(&self.model, &self.population)
             .map_err(|fault| Box::new(CallSiteRefusal::Fault(fault)))?
             .map(|domain| PopulationSite { domain })
@@ -1135,13 +1137,14 @@ impl sealed::Locate for PopulationRef {
 
 /// `frame`'s identities in `graph`, with every state clause whose operation
 /// is `frame`'s operation -- the same (declaring type, operation) identity
-/// [`CheckedGraph::operation_frame`] selects the frame by.
+/// [`SourceCheckedGraph::operation_frame`] selects the frame by.
 fn operation_site(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     model: &Identifier,
     frame: &CheckedOperationFrame,
 ) -> Result<OperationSite, Box<CallSiteRefusal>> {
     let clauses = graph
+        .checked()
         .state_clauses()
         .iter()
         .filter(|clause| clause.operation() == Some(frame.operation()))
@@ -1160,6 +1163,7 @@ fn operation_site(
     let object = QualifiedName::new(vec![model.clone(), object.clone()])
         .map_err(|_| fault("frame-operation-object-has-segments"))?;
     let model_identity = graph
+        .checked()
         .model_package_identity(model.as_str())
         .ok_or_else(|| fault("frame-model-has-a-package-selection"))?;
     let ordinal = u32::try_from(frame.frame_origin().ordinal())

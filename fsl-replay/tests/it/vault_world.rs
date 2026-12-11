@@ -318,7 +318,11 @@ fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
+        fsl_forms::parse_clause_text(
+            &qsl3309_parser_context,
+            text,
+            fsl_cst::SyntaxLimits::default(),
+        )
     })
     .expect("the operation clauses parse");
     let mut declarations = PackageDeclarations::assemble(
@@ -583,7 +587,7 @@ impl World {
         let keys = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect::<Vec<_>>();
         let temporal_occurrence = temporal_clause.as_ref().and_then(|clause| {
             package
-                .graph()
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .find(|node| node.clause() == clause)
@@ -612,7 +616,7 @@ impl World {
 
     /// The clause as the world's package assembled it.
     pub fn clause(&self) -> &CheckedHyperClause {
-        &self.package.graph().hyper_clauses()[0]
+        &self.package.checked().hyper_clauses()[0]
     }
 
     /// The package the subjects are over.
@@ -741,7 +745,7 @@ impl World {
 #[test]
 fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     use filament_exact::Cancel;
-    use fsl_replay::{ClauseIdentity, ClauseHyperIdentity};
+    use fsl_replay::{ClauseHyperIdentity, ClauseIdentity};
 
     let function = "function reference using v(): Reference<V::Vault> pure { V::Vault#\"v\" }";
     let temporal = "temporal Literal using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(reference() = reference()) }";
@@ -784,7 +788,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     let emit = fsl_package::EmitLimits::fixture();
     let read = fsl_package::read_evaluation_package(
         other.package(),
-        fsl_semantics::library::LibraryName::new(other.package().graph().package_name())
+        fsl_semantics::library::LibraryName::new(other.package().checked().package_name())
             .expect("the package name is a library name"),
         &other.packages,
         emit.read_limits(),
@@ -829,7 +833,7 @@ fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
     .expect("the package emits");
     let read = fsl_package::read_evaluation_package(
         world.package(),
-        fsl_semantics::library::LibraryName::new(world.package().graph().package_name())
+        fsl_semantics::library::LibraryName::new(world.package().checked().package_name())
             .expect("the package name is a library name"),
         &world.packages,
         emit.read_limits(),

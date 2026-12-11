@@ -21,7 +21,7 @@ fn replay_bounded(
     messages: Option<u64>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let unit = unit_text_with(case.profiles, &case.body).into_bytes();
-    let node = &case.checked.graph().temporal_clauses()[0];
+    let node = &case.checked.checked().temporal_clauses()[0];
     let clause = node.identity().clone();
     let occurrence = OccurrenceKey::new(clause.clone(), node.claim().clone());
     let mut subject = case.trace_subject(selection);

@@ -128,12 +128,14 @@ fn checked() -> ring_queue::Checked {
 fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
     let checked = checked();
     let package = CheckedPackage::link(checked.graph);
-    let graph = package.graph();
+    let graph = package.checked();
     let named = |name: &str| Identifier::new(name).expect("fixture identifier");
-    let selection = graph
+    let selection = package
+        .checker_record()
         .resolve_operation(&named("C"), &named("Call"), &named("keep"))
         .expect("actual operation");
-    let (context, frame) = graph
+    let (context, frame) = package
+        .checker_record()
         .operation_frame(&selection)
         .expect("actual declared empty frame");
     let facts = FrameFacts {
@@ -169,7 +171,7 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
         "created":[],"deleted":[]
     })).expect("actual invocation"))]);
     let admitted = admit_frame_invocation(
-        graph.model_inputs(),
+        package.model_inputs(),
         graph.scope().types(),
         &facts,
         &checked.packages,
@@ -204,13 +206,13 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
         ))
         .expect("actual admitted population members")
         .contains(&observations.self_reference));
-    assert!(graph
+    assert!(package
         .clock_declaration_table()
         .source_declarations()
         .declaration_scope_for_node(population)
         .is_none());
     assert!(
-        graph
+        package
             .clock_declaration_table()
             .source_declarations()
             .catalog_scope(provenance.declaration())
@@ -218,7 +220,7 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
         "real Model population scope uses the original admitted-declaration fallback"
     );
     assert!(
-        matches!(graph.clock_declaration_table().source_declarations()
+        matches!(package.clock_declaration_table().source_declarations()
         .scope(provenance.declaration()).expect("original admitted Model scope"),
         fsl_semantics::model::clock_reference::identity::DeclarationScope::Model {
             identity, declaration
@@ -333,7 +335,7 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
             assert_eq!(owned_meter.consumed(kind), borrowed_meter.consumed(kind));
         }
         assert!(
-            completed_true(&evaluate(clause, observations)),
+            completed_true(&evaluate(&clause, observations)),
             "original self/peer/result P reaches actual Clock contract"
         );
         let mut missing = observations.clone();
@@ -341,9 +343,9 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
             OperationClauseKind::Requires => missing.self_population = None,
             OperationClauseKind::Ensures => missing.value_origins.result = Default::default(),
         }
-        missing_origin(evaluate(clause, &missing));
+        missing_origin(evaluate(&clause, &missing));
         let mut missing = observations.clone();
         missing.value_origins.parameters.clear();
-        missing_origin(evaluate(clause, &missing));
+        missing_origin(evaluate(&clause, &missing));
     }
 }

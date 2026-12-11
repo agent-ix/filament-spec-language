@@ -55,11 +55,11 @@ impl<'a> OriginalRoots<'a> {
         budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
         count
             .checked_mul(std::mem::size_of::<(usize, Option<RootSeed<'a>>)>())
-            .ok_or(EmitRefusal::UseLocationSizeOverflow { locus })?;
+            .ok_or(fsl_package_base::EmitRefusal::UseLocationSizeOverflow { locus })?;
         budget.metadata_items(count, locus)?;
         let mut by_package = HashMap::new();
         by_package.try_reserve(count).map_err(|source| {
-            EmitRefusal::UseLocationEntryAllocation {
+            fsl_package_base::EmitRefusal::UseLocationEntryAllocation {
                 additional: count as u128,
                 source,
                 locus,
@@ -317,7 +317,7 @@ mod tests {
                 .native_use_charge()
                 .expect("original native owner denial");
             assert_eq!(native.kind, kind);
-            let EmitRefusal::UseLocationLimit { limit, .. } = error else {
+            let fsl_package_base::EmitRefusal::UseLocationLimit { limit, .. } = error else {
                 panic!("typed allowance refusal")
             };
             assert!(limit.actual() > u128::from(limit.configured_bound()));

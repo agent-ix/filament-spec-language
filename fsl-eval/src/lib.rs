@@ -97,7 +97,7 @@
 //! use fsl_eval::value::CheckedPackageEvaluation;
 //! use fsl_foundation::QualifiedName;
 //! use fsl_package::CheckedPackage;
-//! use fsl_semantics::ExpressionRecord;
+//! use filament_checked::model::expression::ExpressionRecord;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
 //! fn accepted(package: &CheckedPackage, name: &QualifiedName, expression: &ExpressionRecord,
@@ -347,5 +347,3 @@ pub(crate) mod test_native_clock_model;
 #[global_allocator]
 static TEST_ALLOCATOR: fsv_failing_allocator::FailingAllocator =
     fsv_failing_allocator::FailingAllocator;
-
-mod policy_budget;

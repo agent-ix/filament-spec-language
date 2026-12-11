@@ -58,7 +58,7 @@ pub(crate) fn check(
     let subject = world.checker();
     let item = claim_identity(world.claim(name)).expect("the claim has a checked identity");
     subject.check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &item,
         &serde_json::to_vec(document).expect("the document encodes"),
         limits(),

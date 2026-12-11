@@ -268,7 +268,7 @@ pub(super) fn item<'a>(
     claim: &'a OccurrenceKey,
     index: RequestIndex,
 ) -> Option<AnalyzeItem<'a>> {
-    let task_sets = analysis.package.graph().task_sets();
+    let task_sets = analysis.package.checked().task_sets();
     let checked_claim = task_sets.claims().iter().find(|checked| {
         matches!(checked.claim(), ScheduleClaim::Schedulable(_))
             && fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(claim)

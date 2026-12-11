@@ -27,7 +27,7 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 67
+upward = 66
 sideways = 5
 scc_modules = 34
 items_upward = 278
@@ -88,6 +88,7 @@ paths = [
     "refinement::failure", "refinement::history", "refinement::liveness", "refinement::map",
     "refinement::outcome", "refinement::package", "refinement::protocol_system",
     "refinement::read", "refinement::step", "refinement::subject",
+    "model_check::replay::identity",
 ]
 
 [[crates]]

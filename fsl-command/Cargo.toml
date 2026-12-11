@@ -36,6 +36,7 @@ fsl-inspect = { path = "../fsl-inspect" }
 fsl-route = { path = "../fsl-route" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-package = { path = "../fsl-package" }
+fsl-package-base = { workspace = true, features = ["std"] }
 fsl-source = { path = "../fsl-source", optional = true, features = ["filament-extraction"] }
 filament-contract-model = { workspace = true }
 filament-exact = { workspace = true }

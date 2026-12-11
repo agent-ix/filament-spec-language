@@ -12,8 +12,8 @@ use filament_contract_model::{
     CheckedScopedDeletion, CheckedSemanticNodeV2, OperationBody, OperationBodyRow,
 };
 use filament_exact::NodeKey;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{FrameDeclaredIn, FrameWrite, OperationFrameFact};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 /// The `operation_effects` member for `frames`, or `None` when a node a row
@@ -145,7 +145,7 @@ fn modification_key(entry: &CheckedFrameModification) -> (&CheckedNodeId, &str, 
 /// unavailable, as for [`operation_effect_rows`]; the rows are never partial.
 #[implements("FR-576-AC-4")]
 pub(crate) fn operation_body_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     nodes: &[CheckedSemanticNodeV2],
 ) -> Option<Vec<OperationBodyRow>> {

@@ -354,8 +354,9 @@ pub(crate) const PROTOCOL_PROFILE_P: &str = "profile p = \"filament.protocol.fin
 pub(crate) fn tcb_01_event_position_selection(
     package: &CheckedPackage,
 ) -> Vec<TemporalClockSelection> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let mut selections: Vec<_> = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
@@ -365,7 +366,7 @@ pub(crate) fn tcb_01_event_position_selection(
                 return None;
             }
             assert_eq!(clause.clock(), "model-steps");
-            Some(TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 graph.source().clone(),
                 facts.span(),
                 ClockConfiguration::EventPosition {
@@ -374,13 +375,13 @@ pub(crate) fn tcb_01_event_position_selection(
             ))
         })
         .collect();
-    for protocol in graph.protocols() {
+    for protocol in graph.checked().protocols() {
         for (at, awaited) in protocol.awaits().iter().enumerate() {
             if awaited.profile() != Some(TemporalProfile::EventPositionFalseExtension) {
                 continue;
             }
             assert_eq!(awaited.clock(), "model-steps");
-            selections.push(TemporalClockSelection::new(
+            selections.push(fsl_package::temporal_clock_selection(
                 graph.source().clone(),
                 crate::claims::protocol_facts(graph, protocol)
                     .await_span(at)
@@ -405,6 +406,19 @@ pub(crate) fn package_with_mode(profiles: &str, body: &str, mode: CheckMode) -> 
     let graph = declarations_over(document(), "package", profiles, body)
         .check(
             mode,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
+    CheckedPackage::link(graph)
+}
+
+/// The checked package of `body` that keeps each refused protocol's refusal
+/// beside the clean ones.
+pub(crate) fn package_with_protocol_results(body: &str) -> CheckedPackage {
+    let graph = declarations_over(document(), "package", "", body)
+        .check_with_protocol_results(
+            CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
         )
@@ -751,7 +765,7 @@ pub(crate) fn subject<'a>(
 /// each outermost `parallel` at its source default (FR-219).
 pub(crate) fn source_memory(package: &CheckedPackage, protocol: &str) -> ResolvedMemory {
     package
-        .graph()
+        .checked()
         .protocol(protocol)
         .map(|checked| ResolvedMemory::resolve(checked, &[]).expect("no selection resolves"))
         .unwrap_or_default()

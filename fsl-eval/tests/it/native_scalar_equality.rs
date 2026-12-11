@@ -209,7 +209,12 @@ fn event(fixture: &Fixture, id: &str, at: &str, label: &str) -> Value {
 }
 
 fn event_type(fixture: &Fixture) -> ValueType {
-    let callable = fixture.package.graph().callable("ft").expect("ft");
+    let callable = fixture
+        .package
+        .checked()
+        .functions()
+        .callable("ft")
+        .expect("ft");
     callable.parameters()[0].1.clone()
 }
 

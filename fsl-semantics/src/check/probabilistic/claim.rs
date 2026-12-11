@@ -61,7 +61,7 @@ use ix_trace_rs::implements;
 use super::super::check::{bind_parameters, NamedScope, Scope, StateContext, Typer};
 use super::super::facts::Definedness;
 use super::super::hyper_clause::{encode_event, encode_predicate, node_bytes};
-use crate::model::footprint::observations_of;
+use crate::check::observations_of;
 use super::super::profile::CLAUSE_PROFILE_AUTHORITY;
 use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal, TemporalCause};
 use super::super::temporal_clause::{

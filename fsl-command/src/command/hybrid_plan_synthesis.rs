@@ -362,7 +362,7 @@ fn provider_validates_final_mode_candidate(
     )
     .map_err(|_| super::RunCause::AnalyzeFault)?;
     adapter::validate_final_mode_candidate(
-        compiled.checked.package().graph(),
+        compiled.checked.package().checker_record(),
         compiled.emitted.package().bytes(),
         model_documents,
         spine.imports,
@@ -542,7 +542,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         .ok_or_else(|| refused("/request/synthesis", "plan length is not representable"))
         .map_err(super::synthesis::after_package_read)?;
     let model = synthesis.model_form();
-    let checked_graph = compiled.checked.package().graph();
+    let checked_graph = compiled.checked.package().checker_record();
     let Some(checked_model) = checked_graph.hybrid_models().get(synthesis.model().get()) else {
         return Err(super::RunCause::AnalyzeFault);
     };

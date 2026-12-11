@@ -56,12 +56,10 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         )
         .expect("admit producer bytes");
         let mut budget = V2ReadLimits::fixture().native_join_budget();
-        let identities = emission
-            .identity_rows(&admitted, &mut budget)
-            .expect("identities");
-        let equality = emission
-            .equality_witness(&admitted, &mut budget)
-            .expect("equality");
+        let identities =
+            fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identities");
+        let equality =
+            fsl_package::equality_witness(&emission, &admitted, &mut budget).expect("equality");
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {
@@ -101,13 +99,17 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 .is_ok(),
             "the existing trace-run form keeps its distinct legacy contract"
         );
-        let source = world.package.graph().temporal_clauses()[0].clause();
-        let source_facts = &world.package.graph().temporal_clause_facts()[0];
+        let source = world.package.checked().temporal_clauses()[0].clause();
+        let source_facts = &world.package.checker_record().temporal_clause_facts()[0];
         assert!(source_facts.time_binding().is_some());
         assert!(package_facts.timed());
         let source_binding = source_facts.time_binding().expect("source binding");
         let package_binding = package_facts.time_binding().expect("package binding");
-        assert_eq!(package_binding.source(), source_binding.source(), "{formula}");
+        assert_eq!(
+            package_binding.source(),
+            source_binding.source(),
+            "{formula}"
+        );
         assert_eq!(package_binding.unit(), source_binding.unit(), "{formula}");
         let filament_exact::ValueType::Reference(object) = &package.over().1 else {
             panic!("the timed clause has a model subject");
@@ -119,13 +121,13 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             .filter(|time| {
                 input
                     .refinement_model()
-                    .direct_dense_model_context(&time.model_node)
+                    .direct_dense_model_context(time.model_node())
                     .as_ref()
                     == Some(object)
             })
             .collect();
         assert_eq!(selected.len(), 1, "one authenticated declaring model");
-        assert_eq!(package_binding.model(), selected[0].model);
+        assert_eq!(package_binding.model(), selected[0].model());
         assert_eq!(
             package_facts.binding_unit(),
             source_facts.binding_unit(),
@@ -231,7 +233,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         }
         if formula == "always holds(c.phase = 0)" {
             use filament_checked::model::temporal::TemporalProfile;
-            use fsl_semantics::check::{PackageClauseRefusal};
+            use fsl_semantics::check::PackageClauseRefusal;
             let mut form = bare
                 .temporal_clause_run_form(&claim)
                 .expect("canonical form");
@@ -613,12 +615,10 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
     )
     .expect("admit real producer bytes");
     let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
-        .expect("identities");
-    let equality = emission
-        .equality_witness(&admitted, &mut budget)
-        .expect("equality");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identities");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, &mut budget).expect("equality");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -630,7 +630,7 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
         .expect("authentic supply");
     let input = PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default())
         .expect("direct dense input");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let selected = bare.claim_name("Claim").expect("named clause");
     let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         bare.node_key(&selected.declaration)

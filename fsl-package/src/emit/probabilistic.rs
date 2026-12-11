@@ -25,12 +25,12 @@ use filament_checked::model::probabilistic::{
 use filament_checked::model::task::Workload;
 use filament_exact::{NodeKey, Rational, UnitId, Value};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     claim_declaration_location, claim_reads, claim_reward_read, declaration_location,
     delay_node_key, random_parameter_node_key, reward_node_key, workload_model_node_key,
     workload_node_key, ClaimReadFault, ProbabilisticFeature, SchedulerRead, Statement,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use std::marker::PhantomData;
 
@@ -54,11 +54,11 @@ struct Pending {
 /// and the declaration's region.
 pub(super) fn append_probabilistic_nodes(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
 ) -> Result<(), EmitRefusal> {
-    let model = graph.probabilistic_model();
+    let model = graph.checked().probabilistic_model();
     let mut pending = Vec::new();
     for random in model.random_parameters() {
         pending.push(random_parameter_node(
@@ -91,19 +91,19 @@ pub(super) fn append_probabilistic_nodes(
 /// The refusal of a declaration of `feature` named `declaration`, located at
 /// `region`.
 fn refusal(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     feature: ProbabilisticFeature,
     declaration: String,
     location: &Location,
 ) -> EmitRefusal {
     match graph.region(location) {
-        Some(region) => EmitRefusal::ProbabilisticModelNotEmitted {
+        Some(region) => fsl_package_base::EmitRefusal::ProbabilisticModelNotEmitted {
             declaration,
             feature,
             profile: graph.header_layers().last().map(|layer| layer.identity()),
             region,
         },
-        None => EmitRefusal::SourceMapInvariant,
+        None => fsl_package_base::EmitRefusal::SourceMapInvariant,
     }
 }
 
@@ -164,14 +164,14 @@ fn model_node(
 /// when the graph holds none.
 fn scalar_type(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     scalar: BuiltinScalar,
     region: &CheckedSourceRegion,
 ) -> Result<CheckedNodeId, EmitRefusal> {
     let form = scalar.form();
-    let key = fsl_semantics::check::builtin_scalar_type_key(graph.package_name(), scalar)
+    let key = fsl_semantics::check::builtin_scalar_type_key(graph.checked().package_name(), scalar)
         .map_err(encoding)?;
     let id = node_id(ids, key);
     push_scalar_type(nodes, source_map, &id, form, region);
@@ -206,12 +206,12 @@ fn node(
 }
 
 fn region_of(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     location: &Location,
 ) -> Result<CheckedSourceRegion, EmitRefusal> {
     let region = graph
         .region(location)
-        .ok_or(EmitRefusal::SourceMapInvariant)?;
+        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
     Ok(CheckedSourceRegion {
         source: source_artifact(region.source()),
         start: region.start(),
@@ -221,7 +221,7 @@ fn region_of(
 
 fn random_parameter_node(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     random: &CheckedRandomParameter,
@@ -240,12 +240,13 @@ fn random_parameter_node(
     let region = region_of(graph, &location)?;
     let (_, declaring) = model_node(
         ids,
-        graph.package_name(),
+        graph.checked().package_name(),
         nodes,
         operation.declaring_key().ok_or_else(unwritable)?,
     )
     .ok_or_else(unwritable)?;
-    let key = random_parameter_node_key(random, graph.package_name()).ok_or_else(unwritable)?;
+    let key =
+        random_parameter_node_key(random, graph.checked().package_name()).ok_or_else(unwritable)?;
     let text = scalar_type(ids, graph, nodes, source_map, BuiltinScalar::Text, &region)?;
     let rational = scalar_type(
         ids,
@@ -321,7 +322,7 @@ fn random_parameter_node(
 #[implements("FR-740-AC-9")]
 fn workload_node(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     workload: &Workload,
@@ -346,17 +347,17 @@ fn workload_node(
         &region,
     )?;
     let model_key =
-        workload_model_node_key(workload, graph.package_name()).ok_or_else(unwritable)?;
+        workload_model_node_key(workload, graph.checked().package_name()).ok_or_else(unwritable)?;
     let model = node_id(ids, model_key);
     if !nodes.iter().any(|node| node.node_id == model) {
         return Err(unwritable());
     }
-    let key = workload_node_key(workload, graph.package_name()).ok_or_else(unwritable)?;
+    let key = workload_node_key(workload, graph.checked().package_name()).ok_or_else(unwritable)?;
     let mut weights = Vec::with_capacity(workload.operations().len());
     for (operation, weight) in workload.operations() {
         let (_, declaring) = model_node(
             ids,
-            graph.package_name(),
+            graph.checked().package_name(),
             nodes,
             operation.declaring_key().ok_or_else(unwritable)?,
         )
@@ -460,7 +461,7 @@ fn source_dense_unit(
 
 fn delay_node(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     delay: &CheckedDelay,
@@ -478,12 +479,12 @@ fn delay_node(
     let region = region_of(graph, &location)?;
     let (_, declaring) = model_node(
         ids,
-        graph.package_name(),
+        graph.checked().package_name(),
         nodes,
         operation.declaring_key().ok_or_else(unwritable)?,
     )
     .ok_or_else(unwritable)?;
-    let key = delay_node_key(delay, graph.package_name()).ok_or_else(unwritable)?;
+    let key = delay_node_key(delay, graph.checked().package_name()).ok_or_else(unwritable)?;
     // IR's reader admits a delay only on a model with a timed root whose
     // source is `dense`, and types every time by that source's unit.
     let unit = dense_unit(nodes, &declaring)
@@ -562,7 +563,7 @@ const REWARD_TYPE_FORMS: [(&str, &str); 6] = [
 /// the reader requires to be the reward's.
 fn reward_node(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     reward: &CheckedReward,
@@ -587,7 +588,7 @@ fn reward_node(
     // function computes (keyed by that expression's content), or a literal
     // body's text, because the function's own key holds no content. Changing
     // the expression changes the identity (FSpec FR-640-AC-3).
-    let key = reward_node_key(reward, graph.package_name()).ok_or_else(unwritable)?;
+    let key = reward_node_key(reward, graph.checked().package_name()).ok_or_else(unwritable)?;
     let function_key = reward.function().ok_or_else(unwritable)?;
     let function = node_id(ids, function_key);
     let function_node = nodes
@@ -730,13 +731,13 @@ impl<'t> Fold for StatementFold<'_, 't> {
 #[implements("FR-254-AC-14", "FR-940-AC-39")]
 pub(super) fn write_claim_bodies(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     renamed: &[(NodeKey, NodeKey)],
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
 ) -> Result<(), EmitRefusal> {
-    let model = graph.probabilistic_model();
-    let package = graph.package_name();
+    let model = graph.checked().probabilistic_model();
+    let package = graph.checked().package_name();
     let rewards: Vec<Option<NodeKey>> = model
         .rewards()
         .iter()
@@ -747,28 +748,30 @@ pub(super) fn write_claim_bodies(
         .iter()
         .zip(graph.probabilistic_facts().claims())
     {
-        let unkeyed = || EmitRefusal::UnkeyedProbabilisticClaim {
+        let unkeyed = || fsl_package_base::EmitRefusal::UnkeyedProbabilisticClaim {
             claim: claim.name().to_owned(),
         };
-        let claim_id = facts
+        let claim_id = claim
             .occurrence()
             .map(|occurrence| node_id(ids, super::current_key(renamed, occurrence.node())))
             .ok_or_else(unkeyed)?;
         let reads = claim_reads(claim, facts, package, model, &rewards);
         match &reads.fault {
             Some(ClaimReadFault::Workload(workload)) => {
-                return Err(EmitRefusal::UnresolvedClaimWorkload {
+                return Err(fsl_package_base::EmitRefusal::UnresolvedClaimWorkload {
                     claim: claim.name().to_owned(),
                     workload: workload.clone(),
                 });
             }
             Some(ClaimReadFault::Reward(reward)) => {
-                return Err(EmitRefusal::UnresolvedClaimReward {
+                return Err(fsl_package_base::EmitRefusal::UnresolvedClaimReward {
                     claim: claim.name().to_owned(),
                     reward: reward.clone(),
                 });
             }
-            Some(ClaimReadFault::Subject) => return Err(EmitRefusal::UnresolvedNodeReference),
+            Some(ClaimReadFault::Subject) => {
+                return Err(fsl_package_base::EmitRefusal::UnresolvedNodeReference)
+            }
             None => {}
         }
         let region = region_of(graph, &claim_declaration_location(facts))?;
@@ -783,7 +786,7 @@ pub(super) fn write_claim_bodies(
                 .map(|key| emitted(key).map(reference))
                 .collect::<Option<Vec<_>>>()
         };
-        let missing = || EmitRefusal::UnresolvedNodeReference;
+        let missing = || fsl_package_base::EmitRefusal::UnresolvedNodeReference;
         let subject = reads
             .subject
             .as_ref()
@@ -791,14 +794,15 @@ pub(super) fn write_claim_bodies(
             .ok_or_else(missing)?;
         let scheduler = match &reads.scheduler {
             Some(SchedulerRead::Workload(workload)) => {
-                let workload_id =
-                    emitted(workload).ok_or_else(|| EmitRefusal::UnresolvedClaimWorkload {
+                let workload_id = emitted(workload).ok_or_else(|| {
+                    fsl_package_base::EmitRefusal::UnresolvedClaimWorkload {
                         claim: claim.name().to_owned(),
                         workload: match claim.scheduler() {
                             ProbScheduler::Workload(name) => name.clone(),
                             ProbScheduler::Every => String::new(),
                         },
-                    })?;
+                    }
+                })?;
                 reference(workload_id)
             }
             Some(SchedulerRead::Every(fairness)) => {
@@ -816,11 +820,12 @@ pub(super) fn write_claim_bodies(
             }
             None => return Err(missing()),
         };
-        let read_rewards =
-            refs(&reads.rewards).ok_or_else(|| EmitRefusal::UnresolvedClaimReward {
+        let read_rewards = refs(&reads.rewards).ok_or_else(|| {
+            fsl_package_base::EmitRefusal::UnresolvedClaimReward {
                 claim: claim.name().to_owned(),
                 reward: claim_reward_read(claim).unwrap_or_default().to_owned(),
-            })?;
+            }
+        })?;
         let distributions = refs(&reads.distributions).ok_or_else(missing)?;
         let delays = refs(&reads.delays).ok_or_else(missing)?;
         let statement = facts.statement().ok_or_else(unkeyed)?;
@@ -828,7 +833,7 @@ pub(super) fn write_claim_bodies(
             members: stated, ..
         } = statement_term(ids, nodes, &text, renamed, statement).ok_or_else(missing)??
         else {
-            return Err(EmitRefusal::SourceMapInvariant);
+            return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         };
         let mut members = vec![
             claim_binding("subject", reference(subject)),
@@ -839,7 +844,9 @@ pub(super) fn write_claim_bodies(
         ];
         members.extend(stated);
         let temporal_profile = if matches!(claim.form(), ProbForm::LongRunFraction { .. }) {
-            let profile = facts.profile().ok_or(EmitRefusal::SourceMapInvariant)?;
+            let profile = facts
+                .profile()
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             Some(filament_contract_model::CheckedArtifactRef {
                 authority: profile.authority().into(),
                 identity: profile.identity().into(),

@@ -17,6 +17,7 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::diagnostic::category_of;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -28,7 +29,6 @@ use fsl_semantics::model::population::{
     admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
     PopulationMember,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 #[path = "../support/state_model_fixtures.rs"]
@@ -42,11 +42,15 @@ fn declarations(body: &str, guard: bool) -> (PackageDeclarations, EffectiveView,
     declarations_over(body, guard, false)
 }
 
-fn graph(body: &str, guard: bool) -> (CheckedGraph, EffectiveView) {
+fn graph(body: &str, guard: bool) -> (SourceCheckedGraph, EffectiveView) {
     graph_with_mode(body, guard, CheckMode::Linked)
 }
 
-fn graph_with_mode(body: &str, guard: bool, mode: CheckMode) -> (CheckedGraph, EffectiveView) {
+fn graph_with_mode(
+    body: &str,
+    guard: bool,
+    mode: CheckMode,
+) -> (SourceCheckedGraph, EffectiveView) {
     let (declarations, view, _) = declarations(body, guard);
     (
         declarations
@@ -60,9 +64,11 @@ fn graph_with_mode(body: &str, guard: bool, mode: CheckMode) -> (CheckedGraph, E
     )
 }
 
-fn function<'a>(graph: &'a CheckedGraph, name: &str) -> filament_checked::CheckedNode<'a> {
+fn function<'a>(graph: &'a SourceCheckedGraph, name: &str) -> filament_checked::CheckedNode<'a> {
     graph
-        .function_by_identity(graph.function_identity(name).unwrap())
+        .checked()
+        .functions()
+        .function_by_identity(&graph.function_identity(name).unwrap())
         .unwrap()
         .body()
 }
@@ -108,14 +114,14 @@ fn five_source_model_forms_have_the_declared_nodes_and_types() {
         "invariant F using v on M::A at current { reaches(self,self,next) }",
         true,
     );
-    let root = reaches.state_clause("F").unwrap().body().root();
+    let root = reaches.checked().state_clause("F").unwrap().body().root();
     assert_eq!(root.value_type(), &ValueType::Boolean);
     assert!(
-        matches!(root.kind(), NodeKind::Reaches { edge, .. } if edge == &FieldRef::new(object_type(&view), "next"))
+        matches!(root.kind(), NodeKind::Reaches { edge, .. } if *edge == FieldRef::new(object_type(&view), "next"))
     );
 
     let (dispatch, view) = graph("pre F using v on M::A::ready { self.ready() }", true);
-    let root = dispatch.state_clause("F").unwrap().body().root();
+    let root = dispatch.checked().state_clause("F").unwrap().body().root();
     assert_eq!(root.value_type(), &ValueType::Boolean);
     let NodeKind::Dispatch {
         operation, table, ..
@@ -127,11 +133,16 @@ fn five_source_model_forms_have_the_declared_nodes_and_types() {
     assert_eq!(selected.receiver_type, object_type(&view));
     assert_eq!(selected.member, "ready");
     assert_eq!(selected.table, *table);
-    let table = &dispatch.dispatch_tables()[*table];
+    let table = &dispatch.checked().dispatch_tables()[*table];
     assert_eq!(table.candidate_count(), 1);
     let candidate = table.linked_for(&object_type(&view)).unwrap();
     assert_eq!(
-        dispatch.function_state(candidate.body()).unwrap().name(),
+        dispatch
+            .checked()
+            .functions()
+            .function_state(candidate.body())
+            .unwrap()
+            .name(),
         READY
     );
 }
@@ -207,10 +218,10 @@ fn available_source_attribute_and_reaches_have_declared_nodes_and_types() {
         "invariant F using v on M::A at current { reaches(self,self,next) }",
         true,
     );
-    let root = reaches.state_clause("F").unwrap().body().root();
+    let root = reaches.checked().state_clause("F").unwrap().body().root();
     assert_eq!(root.value_type(), &ValueType::Boolean);
     assert!(matches!(root.kind(), NodeKind::Reaches { edge, .. }
-        if edge == &FieldRef::new(object_type(&view), "next")));
+        if *edge == FieldRef::new(object_type(&view), "next")));
 }
 
 /// Successful native source assembly followed by an owned S3 refusal.
@@ -631,7 +642,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
         population: fsl_semantics::model::key::PopulationKey::decode(POPULATION.to_owned()),
         key: "present".to_owned(),
     });
-    let admit = |graph: &CheckedGraph, name: &str, postcondition: bool| {
+    let admit = |graph: &SourceCheckedGraph, name: &str, postcondition: bool| {
         observations_for(
             graph,
             name,
@@ -939,7 +950,7 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
     }
 }
 
-fn observations(graph: &CheckedGraph, view: &EffectiveView) -> AdmittedObservations {
+fn observations(graph: &SourceCheckedGraph, view: &EffectiveView) -> AdmittedObservations {
     use fsl_semantics::model::observation::ClauseSelectionInput;
     let snapshot = DocumentRef {
         authority: "test".to_owned(),
@@ -983,7 +994,7 @@ fn snapshot_bytes(view: &EffectiveView, identity: &str, observation: &str) -> Ve
 }
 
 fn observations_for(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     name: &str,
     input: fsl_semantics::model::observation::ClauseSelectionInput,
     snapshots: &fsl_semantics::model::observation::DocumentProvision,
@@ -996,6 +1007,7 @@ fn observations_for(
     let model_bytes = model_document();
     let packages = fsl_model_intake::package_input([model_bytes.as_slice()]).unwrap();
     let clause = graph
+        .checked()
         .state_clause(name)
         .unwrap_or_else(|| panic!("the graph declares {name}"));
     let facts = ClauseFacts {
@@ -1014,7 +1026,7 @@ fn observations_for(
         input,
     };
     admit_observations(
-        graph.model_selections(),
+        graph.checked().model_selections(),
         graph.scope().types(),
         &facts,
         &packages,
@@ -1174,7 +1186,7 @@ fn a_population_binding_over_a_non_object_target_refuses_type_mismatch() {
 }
 
 /// The type node of the one parameter of function `F`.
-fn parameter_type_node(graph: &CheckedGraph) -> filament_exact::NodeKey {
+fn parameter_type_node(graph: &SourceCheckedGraph) -> filament_exact::NodeKey {
     let semantic = graph.semantic_graph();
     let parameters = semantic
         .node(graph.function_identity("F").expect("F is declared"))
@@ -1224,7 +1236,7 @@ fn an_unbounded_population_has_its_own_node_and_no_maximum() {
     );
     assert_ne!(bounded_key, set_key, "a bounded population is not a set");
 
-    let node = |graph: &CheckedGraph| {
+    let node = |graph: &SourceCheckedGraph| {
         let node = graph
             .semantic_graph()
             .node(parameter_type_node(graph))

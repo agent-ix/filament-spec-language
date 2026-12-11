@@ -8,7 +8,7 @@
 //! over the projection. No value of the source side (a `CheckedPackage`, a
 //! `CheckedBody`, a source graph) reaches any step.
 
-use fsl_semantics::ExpressionRecord;
+use filament_checked::model::expression::ExpressionRecord;
 use std::collections::BTreeMap;
 
 use filament_eval::{
@@ -2028,7 +2028,7 @@ pub(crate) fn evaluate_state_graph_predicate(
     package: &BarePackage<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
-    role: fsl_semantics::source::PredicateRole,
+    role: filament_checked::model::state_graph::PredicateRole,
     objects: &ObjectEnvironment,
     over: StateGraphOver,
     further: Vec<Value>,
@@ -3363,8 +3363,8 @@ mod tests {
             .expect("timed check"),
         );
         let state = fsl_semantics::model::state::StateModel::new(
-            source.graph().model_inputs(),
-            source.graph().evaluator_scope().types(),
+            source.model_inputs(),
+            source.checked().scope().types(),
             &models,
             ModelNormalizationLimits::default(),
         )
@@ -3378,7 +3378,7 @@ mod tests {
                 "c1",
             )
             .expect("actual declared owner identity");
-        let keys = source.graph().protocol_node_keys("Owners").expect("keys");
+        let keys = source.checked().protocol_node_keys("Owners").expect("keys");
         let binder = keys
             .binders()
             .iter()
@@ -3402,20 +3402,18 @@ mod tests {
             fsl_package::EmitLimits::fixture(),
         )
         .expect("read");
-        let rows = read
-            .emission()
-            .identity_rows(
-                read.admitted(),
-                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
-            )
-            .expect("rows");
-        let equality = read
-            .emission()
-            .equality_witness(
-                read.admitted(),
-                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
-            )
-            .expect("the actual emitted source-unit equality witness");
+        let rows = fsl_package::identity_rows(
+            &read.emission(),
+            read.admitted(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("rows");
+        let equality = fsl_package::equality_witness(
+            &read.emission(),
+            read.admitted(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("the actual emitted source-unit equality witness");
         let bare = BarePackage::new(read.admitted())
             .with_supply(
                 fsl_package::BareSupply {
@@ -3505,7 +3503,7 @@ mod tests {
         use fsl_foundation::diagnostic::{DiagnosticEvaluation, ProtocolFrame};
         use fsl_semantics::model::object_environment::{ReferenceOccurrence, ReferenceOrigins};
 
-        let protocol = source.graph().protocol("Owners").expect("protocol");
+        let protocol = source.checked().protocol("Owners").expect("protocol");
         let frame_for = |names: &[String], origins: &ReferenceOrigins, plain: Option<&Value>| {
             let mut frame = Vec::new();
             let mut roots = Vec::new();
@@ -3779,8 +3777,9 @@ mod tests {
                 let source_locus = sites[0].1.as_ref().expect("source occurrence");
                 assert_eq!(
                     source
-                        .graph()
-                        .occurrence(source_locus.node().clone(), source_locus.origin()),
+                        .checked()
+                        .occurrences()
+                        .resolve(&source_locus.node().clone(), source_locus.origin()),
                     sites[0].0.as_ref(),
                     "the source evaluator retains its original checked occurrence"
                 );
@@ -3883,9 +3882,7 @@ mod tests {
         .expect("the package emits and its bytes are admitted");
         let admitted = read.admitted();
         let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        let rows = read
-            .emission()
-            .identity_rows(admitted, &mut rows_budget)
+        let rows = fsl_package::identity_rows(&read.emission(), admitted, &mut rows_budget)
             .expect("identity rows join the package");
         let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
         let bare = BarePackage::new(admitted)
@@ -4003,10 +4000,9 @@ mod tests {
         )
         .expect("the checked package with nested-population type nodes admits");
         let mut rows_budget = limits.native_join_budget();
-        let rows = admitted
-            .emission()
-            .identity_rows(admitted.admitted(), &mut rows_budget)
-            .expect("identity rows join the admitted bytes");
+        let rows =
+            fsl_package::identity_rows(&admitted.emission(), admitted.admitted(), &mut rows_budget)
+                .expect("identity rows join the admitted bytes");
         let mut join_budget = limits.native_join_budget();
         let bare = BarePackage::new(admitted.admitted())
             .with_supply(
@@ -4100,10 +4096,9 @@ mod tests {
         )
         .expect("source package emits and is admitted");
         let mut rows_budget = limits.native_join_budget();
-        let rows = original
-            .emission()
-            .identity_rows(original.admitted(), &mut rows_budget)
-            .expect("identity rows join the package");
+        let rows =
+            fsl_package::identity_rows(&original.emission(), original.admitted(), &mut rows_budget)
+                .expect("identity rows join the package");
         let mut join_budget = limits.native_join_budget();
         let bare = BarePackage::new(original.admitted())
             .with_supply(

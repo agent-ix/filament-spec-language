@@ -7,7 +7,7 @@ use filament_exact::NodeKey;
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
-use super::{Observation, ObservationKind, RecordingRefusal};
+use super::{key_units, Observation, ObservationKind, RecordingRefusal};
 
 /// Original admitted recording fields moved from the raw assessor, before wire output.
 /// Closure and decided rows remain owned by the same RecordingAssessment.
@@ -161,7 +161,7 @@ pub(super) fn same_original_scope<M: fsl_eval::simulation::protocol::MemoryModel
                 .reference_source_owner()
                 .is_some_and(|owner| std::ptr::eq(*source, owner))
                 && source
-                    .graph()
+                    .checked()
                     .protocol(protocol)
                     .is_some_and(|selected| std::ptr::eq(selected, system.protocol()))
         }
@@ -1714,8 +1714,7 @@ fn inspect_origin<'p, M: MemoryModel>(
     protocol: &super::CheckedProtocol<'_>,
     document: &AdmittedRecording,
     closure: &super::RecordingClosure,
-    original_indices: &[usize],
-    original_count: usize,
+    (original_indices, original_count): (&[usize], usize),
     prepared: &PreparedLifecycle,
 ) -> Result<NativeAuthority, NativeProtocolPrefixRefusal> {
     if document.observations.len() != original_count || protocol.on_each {
@@ -1922,8 +1921,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                 prefix,
                 protocol,
                 instance,
-                document,
-                original_indices,
+                (document, original_indices),
                 prepared,
                 step,
             )?,
@@ -2104,12 +2102,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                         continue;
                     }
                     if let Some(label) = generation.registration_label {
-                        prefix.admit_work(super::key_units(
-                            document,
-                            label,
-                            position,
-                            "registration",
-                        ))?;
+                        prefix.admit_work(key_units(document, label, position, "registration"))?;
                         if document.observations[label].keys.get("registration")
                             != document.observations[position].keys.get("registration")
                         {
@@ -2197,12 +2190,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                         continue;
                     }
                     if let Some(label) = generation.registration_label {
-                        prefix.admit_work(super::key_units(
-                            document,
-                            label,
-                            position,
-                            "registration",
-                        ))?;
+                        prefix.admit_work(key_units(document, label, position, "registration"))?;
                         if document.observations[label].keys.get("registration")
                             != document.observations[position].keys.get("registration")
                         {
@@ -2395,7 +2383,7 @@ fn inspect_origin<'p, M: MemoryModel>(
             else {
                 continue;
             };
-            prefix.admit_work(super::key_units(document, a, b, "registration"))?;
+            prefix.admit_work(key_units(document, a, b, "registration"))?;
             if generation.registration.template_index() == other.registration.template_index()
                 && document.observations[a].keys.get("registration")
                     == document.observations[b].keys.get("registration")
@@ -2753,9 +2741,8 @@ fn inspect_on_each<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     protocol: &super::CheckedProtocol<'_>,
-    document: &AdmittedRecording,
+    (document, original_indices): (&AdmittedRecording, &[usize]),
     closure: &super::RecordingClosure,
-    original_indices: &[usize],
     prepared: &PreparedLifecycle,
     selected: Option<&super::RecordingWorkflowBindings>,
 ) -> Result<NativeAuthority, NativeProtocolPrefixRefusal> {
@@ -3329,15 +3316,18 @@ pub(super) fn original_definition_text<'a>(
 }
 
 fn prepare_native<M: MemoryModel>(
-    system: &ProtocolSystem<'_, M>,
-    original: &ReferenceBudget,
-    cancel: &Cancel,
-    locus: NativeJoinLocus,
+    native: super::NativeSubject<'_, '_, M>,
     bytes: &[u8],
     document: &mut AdmittedRecording,
     indices: &[usize],
     count: usize,
 ) -> Result<Option<PreparedLifecycle>, RecordingRefusal> {
+    let super::NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     let mut charge = |kind, amount| {
         fsl_replay::protocol_analysis::admit_native_protocol_charge(
             system, original, cancel, kind, amount, locus,
@@ -3762,17 +3752,12 @@ fn remap_assessment_to_original(
 /// Admission fields remain absent until their actual retained storage is paid.
 #[implements("FR-895-AC-58", "FR-895-AC-61", "FR-895-AC-5")]
 pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
-    input: &super::CheckedPackage<'a, '_>,
-    protocol: &super::CheckedProtocol<'a>,
+    (input, protocol): (&super::CheckedPackage<'a, '_>, &super::CheckedProtocol<'a>),
     mut assessment: super::RecordingAssessment,
     mut document: AdmittedRecording,
     original_indices: Option<(Vec<usize>, usize)>,
-    selected_execution: Option<&fsl_foundation::WorkflowInstanceKey>,
-    selected_carrier: Option<&super::RecordingWorkflowBindings>,
-    system: &ProtocolSystem<'a, M>,
-    original: &ReferenceBudget,
-    cancel: &Cancel,
-    locus: NativeJoinLocus,
+    selection: super::RecordingSelection<'_>,
+    native: super::NativeSubject<'_, 'a, M>,
     before_prefix: impl FnOnce(
         &super::RecordingAssessment,
         &AdmittedRecording,
@@ -3782,6 +3767,12 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         RecordingRefusal,
     >,
 ) -> Result<Arc<super::RecordingAssessment>, RecordingRefusal> {
+    let super::NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     if !same_original_scope(input, &document.protocol, system) {
         return Err(RecordingRefusal::fault(
             "recording-original-native-scope",
@@ -3860,8 +3851,8 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
             original,
             cancel,
             locus,
-            selected_execution,
-            selected_carrier,
+            selection.execution_instance,
+            selection.workflow_bindings,
             protocol.on_each,
         )?;
         if document.original_indices.is_none() {
@@ -3969,10 +3960,12 @@ pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
         closure,
         protocol,
         bytes,
-        system,
-        original,
-        cancel,
-        locus,
+        super::NativeSubject {
+            system,
+            original,
+            cancel,
+            locus,
+        },
         &mut document,
         &indices,
     );
@@ -3986,28 +3979,22 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
     closure: &super::RecordingClosure,
     protocol: &super::CheckedProtocol<'a>,
     bytes: &[u8],
-    system: &ProtocolSystem<'a, M>,
-    original: &ReferenceBudget,
-    cancel: &Cancel,
-    locus: NativeJoinLocus,
+    native: super::NativeSubject<'_, 'a, M>,
     document: &mut AdmittedRecording,
     indices: &[usize],
 ) -> Result<(), RecordingRefusal> {
+    let super::NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     // Full N/final L is the only authority scope. A cut folded step does not
     // become a new native step, nor expose a future observation relationship.
     if document.observations.len() != facts.original_count {
         return Ok(());
     }
-    let prepared = match prepare_native(
-        system,
-        original,
-        cancel,
-        locus,
-        bytes,
-        document,
-        indices,
-        facts.original_count,
-    ) {
+    let prepared = match prepare_native(native, bytes, document, indices, facts.original_count) {
         Ok(prepared) => prepared,
         Err(error) => {
             facts.authority = if error.is_lifecycle_evidence() {
@@ -4070,7 +4057,13 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
         |prefix| {
             if protocol.on_each {
                 inspect_on_each(
-                    system, &prefix, protocol, document, closure, indices, prepared, carrier,
+                    system,
+                    &prefix,
+                    protocol,
+                    (document, indices),
+                    closure,
+                    prepared,
+                    carrier,
                 )
             } else {
                 inspect_origin(
@@ -4079,8 +4072,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
                     protocol,
                     document,
                     closure,
-                    indices,
-                    facts.original_count,
+                    (indices, facts.original_count),
                     prepared,
                 )
             }
@@ -4234,8 +4226,7 @@ fn timeout_covered<M: MemoryModel>(
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     protocol: &super::CheckedProtocol<'_>,
     instance: u64,
-    document: &AdmittedRecording,
-    indices: &[usize],
+    (document, indices): (&AdmittedRecording, &[usize]),
     prepared: &PreparedLifecycle,
     step: usize,
 ) -> Result<bool, NativeProtocolPrefixRefusal> {

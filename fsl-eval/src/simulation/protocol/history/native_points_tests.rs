@@ -34,18 +34,18 @@ fn actual_native_first_read_precedes_later_ready_slot_denial_and_cancellation() 
             let owner = DiagnosticBudget::new(grant, LIMITS, &Cancel::new());
             let mut producers = Producers::new(&owner);
             let protocol = source
-                .graph()
+                .checked()
                 .protocol("Frames")
                 .expect("original checked protocol");
             let body = &protocol.obligations().captures()[2].initializer();
             let points =
-                prepare_source_points(source.graph(), &[body], &owner, &mut producers, SESSION)
+                prepare_source_points(source.checked(), &[body], &owner, &mut producers, SESSION)
                     .unwrap_or_else(|_| panic!("actual original prefrontier point preparation"));
             let observation = ObjectEnvironment::default();
             let native = Source {
                 evaluator: source,
                 keys: source
-                    .graph()
+                    .checked()
                     .protocol_node_keys("Frames")
                     .expect("original binder identities"),
                 observation: &observation,
@@ -190,18 +190,18 @@ fn native_source_point_port_accepts_original_and_rejects_equal_foreign_authoriti
             let owner = DiagnosticBudget::new(100_000_000, LIMITS, &request);
             let mut producers = Producers::new(&owner);
             let original_protocol = source
-                .graph()
+                .checked()
                 .protocol("Frames")
                 .expect("original protocol");
             let foreign_protocol = foreign
-                .graph()
+                .checked()
                 .protocol("Frames")
                 .expect("equal independently checked protocol");
             let body = &original_protocol.obligations().captures()[1].initializer();
             let foreign_body = &foreign_protocol.obligations().captures()[1].initializer();
             assert_eq!(body.root().location(), foreign_body.root().location());
             let points =
-                prepare_source_points(source.graph(), &[body], &owner, &mut producers, SESSION)
+                prepare_source_points(source.checked(), &[body], &owner, &mut producers, SESSION)
                     .unwrap_or_else(|_| panic!("same real source-point preparer and retainer"));
             let observation = ObjectEnvironment::default();
             let result = evaluate_actual_points(
@@ -285,7 +285,10 @@ fn native_source_point_refill_keeps_original_lazy_read_location_and_cause() {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(100_000_000, LIMITS, &request);
         let mut producers = Producers::new(&owner);
-        let protocol = source.graph().protocol("Frames").expect("actual protocol");
+        let protocol = source
+            .checked()
+            .protocol("Frames")
+            .expect("actual protocol");
         let bodies: Vec<_> = protocol
             .obligations()
             .captures()
@@ -293,7 +296,7 @@ fn native_source_point_refill_keeps_original_lazy_read_location_and_cause() {
             .map(|capture| capture.initializer())
             .collect();
         let points =
-            prepare_source_points(source.graph(), &bodies, &owner, &mut producers, SESSION)
+            prepare_source_points(source.checked(), &bodies, &owner, &mut producers, SESSION)
                 .unwrap_or_else(|_| panic!("actual original point table"));
         let over = producers
             .promote(Site::Over, Some(value), origins, &[])
@@ -302,7 +305,7 @@ fn native_source_point_refill_keeps_original_lazy_read_location_and_cause() {
         let native = Source {
             evaluator: source,
             keys: source
-                .graph()
+                .checked()
                 .protocol_node_keys("Frames")
                 .expect("actual binder identities"),
             observation: &observation,
@@ -377,7 +380,7 @@ fn native_source_point_refill_keeps_original_lazy_read_location_and_cause() {
 fn native_source_point_preparation_and_vm_share_exact_retained_and_work_bounds() {
     with_fixture(|source, _, _| {
         let body = &source
-            .graph()
+            .checked()
             .protocol("Frames")
             .expect("original protocol")
             .obligations()
@@ -396,7 +399,7 @@ fn native_source_point_preparation_and_vm_share_exact_retained_and_work_bounds()
             let mut producers = Producers::new(&owner);
             let observation = ObjectEnvironment::default();
             let result = match prepare_source_points(
-                source.graph(),
+                source.checked(),
                 &[body],
                 &owner,
                 &mut producers,
@@ -478,7 +481,10 @@ fn native_source_point_preparation_and_vm_share_exact_retained_and_work_bounds()
 #[test]
 fn native_local_reference_and_origin_copies_use_the_request_retainer_before_clone() {
     with_fixture(|source, value, origins| {
-        let protocol = source.graph().protocol("Frames").expect("actual protocol");
+        let protocol = source
+            .checked()
+            .protocol("Frames")
+            .expect("actual protocol");
         let body = &protocol.obligations().captures()[0].initializer();
         let original_population = origins.population().expect("actual selected origin");
         let run = |retained, work| {
@@ -497,7 +503,7 @@ fn native_local_reference_and_origin_copies_use_the_request_retainer_before_clon
             let mut producers = Producers::new(&owner);
             let result = (|| {
                 let points = prepare_source_points(
-                    source.graph(),
+                    source.checked(),
                     &[body],
                     &owner,
                     &mut producers,
@@ -510,7 +516,7 @@ fn native_local_reference_and_origin_copies_use_the_request_retainer_before_clon
                 let native = Source {
                     evaluator: source,
                     keys: source
-                        .graph()
+                        .checked()
                         .protocol_node_keys("Frames")
                         .expect("actual binders"),
                     observation: &observation,
@@ -601,7 +607,10 @@ fn native_clause_point_moves_across_later_true_and_is_discarded_after_native_fal
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(100_000_000, LIMITS, &request);
         let mut producers = Producers::new(&owner);
-        let protocol = source.graph().protocol("Frames").expect("actual protocol");
+        let protocol = source
+            .checked()
+            .protocol("Frames")
+            .expect("actual protocol");
         let bodies: Vec<_> = protocol
             .obligations()
             .captures()
@@ -609,7 +618,7 @@ fn native_clause_point_moves_across_later_true_and_is_discarded_after_native_fal
             .map(|entry| entry.initializer())
             .collect();
         let points =
-            prepare_source_points(source.graph(), &bodies, &owner, &mut producers, SESSION)
+            prepare_source_points(source.checked(), &bodies, &owner, &mut producers, SESSION)
                 .unwrap_or_else(|_| panic!("the actual native point preparer"));
         let over = producers
             .promote(Site::Over, Some(value), origins, &[])
@@ -618,7 +627,7 @@ fn native_clause_point_moves_across_later_true_and_is_discarded_after_native_fal
         let native = Source {
             evaluator: source,
             keys: source
-                .graph()
+                .checked()
                 .protocol_node_keys("Frames")
                 .expect("actual binder identities"),
             observation: &current,
@@ -770,15 +779,21 @@ fn native_join_point_port_keeps_original_function_authority_and_native_boolean()
     let mut producers = Producers::new(&owner);
     let function = world
         .package
-        .graph()
+        .checker_record()
         .function_identity("joined")
         .expect("actual checked function identity");
     producers
         .with_copy_inputs(|budget| budget.retain_node_input(&function))
         .unwrap_or_else(|_| panic!("same actual prepared function root"))
         .expect("original first owner preserved");
-    let points = prepare_source_points(world.package.graph(), &[], &owner, &mut producers, SESSION)
-        .unwrap_or_else(|_| panic!("same original function point preparer"));
+    let points = prepare_source_points(
+        world.package.checked(),
+        &[],
+        &owner,
+        &mut producers,
+        SESSION,
+    )
+    .unwrap_or_else(|_| panic!("same original function point preparer"));
     for (argument, expected) in [(false, true), (true, false)] {
         let result = producers
             .with_copy_inputs(|budget| {
@@ -846,16 +861,21 @@ fn native_join_point_stop_preserves_actual_owner_boundary_and_detecting_row() {
         let mut producers = Producers::new(&owner);
         let function = world
             .package
-            .graph()
+            .checker_record()
             .function_identity("joined")
             .expect("actual function");
         producers
             .with_copy_inputs(|budget| budget.retain_node_input(&function))
             .unwrap_or_else(|_| panic!("measured prefix admits actual native function"))
             .expect("same original owner");
-        let points =
-            prepare_source_points(world.package.graph(), &[], &owner, &mut producers, SESSION)
-                .unwrap_or_else(|_| panic!("measured prefix admits actual points"));
+        let points = prepare_source_points(
+            world.package.checked(),
+            &[],
+            &owner,
+            &mut producers,
+            SESSION,
+        )
+        .unwrap_or_else(|_| panic!("measured prefix admits actual points"));
         let result = producers
             .with_copy_inputs(|budget| {
                 world
@@ -945,15 +965,21 @@ protocol Named using p over (c: M::Cell) on origin {
     let mut producers = Producers::new(&owner);
     let function = world
         .package
-        .graph()
+        .checker_record()
         .function_identity("refers")
         .expect("actual original function");
     producers
         .with_copy_inputs(|budget| budget.retain_node_input(&function))
         .unwrap_or_else(|_| panic!("actual source metadata retained"))
         .expect("same constructor owner");
-    let points = prepare_source_points(world.package.graph(), &[], &owner, &mut producers, SESSION)
-        .unwrap_or_else(|_| panic!("actual original family source points"));
+    let points = prepare_source_points(
+        world.package.checked(),
+        &[],
+        &owner,
+        &mut producers,
+        SESSION,
+    )
+    .unwrap_or_else(|_| panic!("actual original family source points"));
     let result = producers
         .with_copy_inputs(|budget| {
             world
@@ -1094,15 +1120,20 @@ fn unavailable_sequence_request(
         };
         let function = world
             .package
-            .graph()
+            .checker_record()
             .function_identity("missing")
             .expect("actual checked source function");
         producers
             .with_copy_inputs(|budget| budget.retain_node_input(&function))
             .unwrap_or_else(|_| panic!("native function retention"))
             .expect("same actual owner");
-        let prepared =
-            prepare_source_points(world.package.graph(), &[], &owner, &mut producers, SESSION);
+        let prepared = prepare_source_points(
+            world.package.checked(),
+            &[],
+            &owner,
+            &mut producers,
+            SESSION,
+        );
         if expect_preparation_refusal {
             let Err(super::native::Stop::Projection(super::admission::ProjectionStop::Owned(
                 fsl_foundation::budget::BudgetStop::Accounting(original),

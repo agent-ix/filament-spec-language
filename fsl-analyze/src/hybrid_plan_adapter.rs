@@ -193,7 +193,7 @@ pub fn search_candidates<T, E>(
     source: &str,
     model: &HybridForm,
     checked_model: &CheckedHybridModel,
-    checked_graph: &fsl_semantics::CheckedGraph,
+    checked_graph: &fsl_semantics::check::SourceCheckedGraph,
     synthesis: &CheckedHybridSynthesis,
     minimum: u64,
     maximum: u64,
@@ -382,7 +382,7 @@ fn expand_candidate_paths(
 pub fn admit_candidate(
     package_bytes: &[u8],
     model_documents: &fsl_semantics::model::intake::ModelPackageInput,
-    read_limits: fsl_package::V2ReadLimits,
+    read_limits: fsl_package_base::V2ReadLimits,
 ) -> Result<(), HybridCandidateAdmissionFailure> {
     let evidence =
         fsl_package::checked_package_evidence(model_documents, &std::collections::BTreeMap::new())
@@ -404,10 +404,10 @@ pub fn admit_candidate(
 /// final-mode hybrid-plan candidate.
 #[implements("FSpec-FR-819-AC-1")]
 pub fn validate_final_mode_candidate(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     package_bytes: &[u8],
     model_documents: &fsl_semantics::model::intake::ModelPackageInput,
-    read_limits: fsl_package::V2ReadLimits,
+    read_limits: fsl_package_base::V2ReadLimits,
     synthesis: &fsl_semantics::check::CheckedHybridSynthesis,
     authored_model: &HybridForm,
     schedule: &[crate::hybrid_plan_rendering::ScheduledTransition],
@@ -469,7 +469,7 @@ pub fn validate_final_mode_candidate(
     else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
-    let Ok(wire) = fsl_package::wire_id::WireGraph::read_package_bytes(package_bytes) else {
+    let Ok(wire) = fsl_package_base::wire_id::WireGraph::read_package_bytes(package_bytes) else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
     let checked_schedule = fsl_replay::HybridPlanSchedule {
@@ -518,7 +518,7 @@ mod candidate_admission_tests {
         let failure = admit_candidate(
             b"not a checked package",
             &fsl_semantics::model::intake::ModelPackageInput::default(),
-            fsl_package::V2ReadLimits::fixture(),
+            fsl_package_base::V2ReadLimits::fixture(),
         )
         .expect_err("invalid bytes are rejected by checked-package admission");
 
@@ -611,7 +611,7 @@ pub fn execute_hybrid_plan(
     checked: &CheckedSynthesis,
     engines: &crate::analyze::Engines,
     cancel: &filament_exact::Cancel,
-    wire: &fsl_package::wire_id::WireGraph,
+    wire: &fsl_package_base::wire_id::WireGraph,
     synthesis_node: &filament_exact::NodeKey,
     grid: &Rational,
     deadline_ms: Option<u64>,
@@ -625,7 +625,7 @@ pub fn execute_hybrid_plan(
             "the checked hybrid grammar has no model name",
         ))?;
     let model = package
-        .graph()
+        .checker_record()
         .hybrid_models()
         .iter()
         .find(|model| model.name.as_str() == model_name)
@@ -647,7 +647,8 @@ pub fn execute_hybrid_plan(
             reason: serde_json::json!({"type": "unsupported_construct", "construct": "hybrid-plan-goal"}),
         });
     };
-    let schedule = match one_step_schedule(package.graph(), model, goal_mode, grid, cancel) {
+    let schedule = match one_step_schedule(package.checker_record(), model, goal_mode, grid, cancel)
+    {
         Ok(schedule) => schedule,
         Err(ScheduleFailure::GridExhausted) => {
             return Ok(HybridPlanExecution::Plan {
@@ -677,7 +678,7 @@ pub fn execute_hybrid_plan(
         }
     };
     let provider_request = fsl_replay::HybridPlanSolveRequest {
-        graph: package.graph(),
+        graph: package.checker_record(),
         wire,
         model,
         synthesis: synthesis_node,
@@ -817,7 +818,7 @@ fn empty_plan_result(
 /// Derive a checked one-step candidate through the hybrid reference provider.
 #[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
 pub(crate) fn one_step_schedule(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     model: &fsl_semantics::check::CheckedHybridModel,
     goal: fsl_semantics::check::ModeIndex,
     grid: &Rational,

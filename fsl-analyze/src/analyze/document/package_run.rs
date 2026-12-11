@@ -1555,18 +1555,20 @@ fn with_package_settlement<R>(
         )?)
     });
     Ok(visit(super::AdmittedAnalyze::new(
-        &registry,
-        None,
-        selected,
-        requests,
-        claim_names,
-        admitted_routes,
-        required,
-        Some((reference_budget, reference_identity)),
-        Some(cancel.clone()),
-        None,
-        Some(package),
-        certification,
+        super::AnalyzeSelection {
+            registry: &registry,
+            emission: None,
+            selected,
+            requests,
+            claim_names,
+            routes: admitted_routes,
+            required,
+            reference_budget: Some((reference_budget, reference_identity)),
+            cancel: Some(cancel.clone()),
+            source_owner: None,
+            admitted_owner: Some(package),
+            certification,
+        },
         execute,
     )))
 }
@@ -2700,7 +2702,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 )))
             }
             ClauseItemRefusal::Build(refusal) => PackageRunError::ClauseBuild {
-                node: fsl_package::wire_id::structural_id(claim.node()),
+                node: fsl_package_base::wire_id::structural_id(claim.node()),
                 refusal,
             },
             ClauseItemRefusal::Pending { fact, node } => {
@@ -3566,7 +3568,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             Box::new(PackageHyperSubject::new(
                 input,
                 clause,
-                facts,
                 source,
                 self.binding.clone(),
                 self.limits,
@@ -4970,7 +4971,7 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
     fn component_graph(
         &self,
         identity: &str,
-    ) -> Result<fsl_package::wire_id::WireGraph, super::composition_item::Unavailable> {
+    ) -> Result<fsl_package_base::wire_id::WireGraph, super::composition_item::Unavailable> {
         let artifact = self
             .dependencies
             .iter()

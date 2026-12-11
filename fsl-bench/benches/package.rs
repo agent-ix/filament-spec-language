@@ -34,7 +34,7 @@ fn package_axes(criterion: &mut Criterion) {
                 black_box(emit(
                     checked_package,
                     &fsl_package::EmitRequest::new(EmitLimits::new(1 << 32))
-                        .regions(&|location| checked_package.graph().region(location)),
+                        .regions(&|location| checked_package.checker_record().region(location)),
                 ))
             });
         });

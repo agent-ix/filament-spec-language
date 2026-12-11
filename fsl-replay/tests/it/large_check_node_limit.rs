@@ -167,7 +167,7 @@ fn a_100000_term_package_and_node_keys_match_on_512kib_and_8mib_stacks() {
                 .into_value();
                 let node_keys = checked
                     .package()
-                    .graph()
+                    .checker_record()
                     .semantic_graph()
                     .nodes()
                     .map(|node| node.key())

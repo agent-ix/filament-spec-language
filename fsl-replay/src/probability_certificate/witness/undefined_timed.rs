@@ -2,9 +2,9 @@
 //! Independent replay of a timed path ending at its first undefined read.
 
 use super::*;
+use filament_checked::model::probabilistic::Event;
 use filament_semantic_value::bound::TimedInterval;
 use fsl_eval::simulation::model::{TimedState, TimedSystem};
-use filament_checked::model::probabilistic::Event;
 
 pub(super) fn is_timed_key(key: &ProbabilityProductKey) -> bool {
     serde_json::from_slice::<serde_json::Value>(key.as_bytes())
@@ -136,10 +136,13 @@ pub(super) fn replay(
         activation.map(|reference| (reference, activated)),
         &evidence.initial_key,
         current,
-        crate::DigitalTail::Running,
-        elapsed_measure_monitor(elapsed_phase.as_deref()).or_else(|| monitor.clone()),
-        rational(0),
-        measure_started_at.as_ref(),
+        TimedWitnessPosition {
+            tail: crate::DigitalTail::Running,
+            monitor: elapsed_measure_monitor(elapsed_phase.as_deref())
+                .or_else(|| monitor.clone()),
+            elapsed: rational(0),
+            measure_started_at: measure_started_at.as_ref(),
+        },
     )? {
         return Ok(ProbabilityWitnessReplay::Parity);
     }
@@ -387,20 +390,23 @@ pub(super) fn replay(
             activation.map(|reference| (reference, activated)),
             &supplied.post_key,
             &current,
-            current_tail,
-            elapsed_measure_monitor(elapsed_phase.as_deref())
-                .or_else(|| monitor.clone())
-                .map(|mut value| {
-                    if elapsed_quantile.is_none() {
-                        if let Some(phase) = value.as_array_mut().and_then(|parts| parts.get_mut(2))
-                        {
-                            *phase = serde_json::Value::String(monitor_phase.clone());
+            TimedWitnessPosition {
+                tail: current_tail,
+                monitor: elapsed_measure_monitor(elapsed_phase.as_deref())
+                    .or_else(|| monitor.clone())
+                    .map(|mut value| {
+                        if elapsed_quantile.is_none() {
+                            if let Some(phase) =
+                                value.as_array_mut().and_then(|parts| parts.get_mut(2))
+                            {
+                                *phase = serde_json::Value::String(monitor_phase.clone());
+                            }
                         }
-                    }
-                    value
-                }),
-            elapsed_total.clone(),
-            measure_started_at.as_ref(),
+                        value
+                    }),
+                elapsed: elapsed_total.clone(),
+                measure_started_at: measure_started_at.as_ref(),
+            },
         )? {
             return Ok(ProbabilityWitnessReplay::Parity);
         }
@@ -439,20 +445,23 @@ pub(super) fn replay(
             activation.map(|reference| (reference, activated)),
             &witness.product_state,
             &current,
-            current_tail,
-            elapsed_measure_monitor(elapsed_phase.as_deref())
-                .or_else(|| monitor.clone())
-                .map(|mut value| {
-                    if elapsed_quantile.is_none() {
-                        if let Some(phase) = value.as_array_mut().and_then(|parts| parts.get_mut(2))
-                        {
-                            *phase = serde_json::Value::String(monitor_phase.clone());
+            TimedWitnessPosition {
+                tail: current_tail,
+                monitor: elapsed_measure_monitor(elapsed_phase.as_deref())
+                    .or_else(|| monitor.clone())
+                    .map(|mut value| {
+                        if elapsed_quantile.is_none() {
+                            if let Some(phase) =
+                                value.as_array_mut().and_then(|parts| parts.get_mut(2))
+                            {
+                                *phase = serde_json::Value::String(monitor_phase.clone());
+                            }
                         }
-                    }
-                    value
-                }),
-            elapsed_total.clone(),
-            measure_started_at.as_ref(),
+                        value
+                    }),
+                elapsed: elapsed_total.clone(),
+                measure_started_at: measure_started_at.as_ref(),
+            },
         )?
         || !locus_matches(&timed, claim, &current, witness, &guard, cancel)?
         || !final_control_undecided(claim, witness, &elapsed_total, elapsed_phase.as_deref())?
@@ -596,9 +605,7 @@ fn activation_instance<'a>(
             }
             Err(ProbabilityWitnessError::Refused)
         }
-        (None, Some(_)) | (Some(_), None) => {
-            Err(ProbabilityWitnessError::Refused)
-        }
+        (None, Some(_)) | (Some(_), None) => Err(ProbabilityWitnessError::Refused),
     }
 }
 
@@ -1259,6 +1266,13 @@ fn same_model_state(
             .0)
 }
 
+struct TimedWitnessPosition<'a> {
+    tail: crate::DigitalTail,
+    monitor: Option<serde_json::Value>,
+    elapsed: Rational,
+    measure_started_at: Option<&'a Rational>,
+}
+
 #[implements("FR-202-AC-24", "FR-202-AC-26")]
 #[ix_trace_rs::string_edge]
 fn key_matches_timed_state(
@@ -1267,11 +1281,14 @@ fn key_matches_timed_state(
     activation: Option<(&filament_exact::ObjectReference, bool)>,
     key: &ProbabilityProductKey,
     state: &TimedState,
-    tail: crate::DigitalTail,
-    monitor: Option<serde_json::Value>,
-    elapsed: Rational,
-    measure_started_at: Option<&Rational>,
+    position: TimedWitnessPosition<'_>,
 ) -> Result<bool, ProbabilityWitnessError> {
+    let TimedWitnessPosition {
+        tail,
+        monitor,
+        elapsed,
+        measure_started_at,
+    } = position;
     let root: serde_json::Value =
         serde_json::from_slice(key.as_bytes()).map_err(|_| ProbabilityWitnessError::Refused)?;
     let (raw, _) = system
@@ -1286,7 +1303,7 @@ fn key_matches_timed_state(
         .map_err(|_| ProbabilityWitnessError::Refused)?;
     let unit = serde_json::json!([
         "declared",
-        fsl_foundation::node_wire::node_key_to_json(&timed.source().unit_node)
+        fsl_foundation::node_wire::node_key_to_json(timed.source().unit_node())
             .map_err(|_| ProbabilityWitnessError::Refused)?
     ]);
     let binding = claim_binding(system, claim)?
@@ -1611,7 +1628,9 @@ fn undefined_read_matches(
     witness: &ProbabilityUndefinedWitness,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityWitnessError> {
-    if fsl_semantics::check::claim_bounded_measure(claim) && elapsed_quantile_predicates(claim).is_none() {
+    if fsl_semantics::check::claim_bounded_measure(claim)
+        && elapsed_quantile_predicates(claim).is_none()
+    {
         // The measure replay above verifies the exact undefined locus, cause,
         // and pre-read control without reading outside-window predicates.
         return Ok(true);
@@ -1655,14 +1674,16 @@ fn undefined_read_matches(
         ) => Some(until),
         (
             ProbForm::Quantile {
-                measure: filament_checked::model::probabilistic::BoundedMeasure::Elapsed { from, .. },
+                measure:
+                    filament_checked::model::probabilistic::BoundedMeasure::Elapsed { from, .. },
                 ..
             },
             crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::From),
         ) => Some(from.as_ref()),
         (
             ProbForm::Quantile {
-                measure: filament_checked::model::probabilistic::BoundedMeasure::Elapsed { until, .. },
+                measure:
+                    filament_checked::model::probabilistic::BoundedMeasure::Elapsed { until, .. },
                 ..
             },
             crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::Until),

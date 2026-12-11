@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::call_requirements::{associate, package_name_of, CallRequirement, CallRequirements};
 use crate::compile::CompileUnit;
 use crate::limits::CallerLimits;
-use crate::proof_result::{PluginReplayContext, PluginReplayRefusal};
+use crate::proof_result::{PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal};
 use crate::request::ReplayRequestWire;
 use crate::spine::{run_reading, Call, CallOutcome, DependencyInput, RunRefusal, RunRequest};
 use crate::witness::CanonicalAssignment;
@@ -39,7 +39,7 @@ pub struct PackageId {
 impl PackageId {
     #[implements("FR-404-AC-1", "FR-404-AC-5")]
     pub(crate) fn from_checked_package(package: &fsl_package::CheckedPackage) -> Self {
-        Self::from_identity(package.graph().package_name())
+        Self::from_identity(package.checked().package_name())
     }
 
     #[implements("FR-404-AC-1", "FR-404-AC-5")]
@@ -359,7 +359,7 @@ fn run_with_replay_context_using_allocator(
             cancel,
         ),
         move |checked, emitted, models| {
-            let graph = checked.package().graph();
+            let graph = checked.package().checker_record();
             let members = associate(graph.requirements(), graph, &call.function)
                 .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
             let package_id = PackageId::from_checked_package(checked.package());
@@ -368,10 +368,12 @@ fn run_with_replay_context_using_allocator(
                 emitted,
                 models,
                 limits,
-                source_invocation,
-                invocation,
-                observation,
-                source_documents,
+                PluginReplayInvocation::new(
+                    source_invocation,
+                    invocation,
+                    observation,
+                    source_documents,
+                ),
             );
             Ok((members, context, package_id))
         },
@@ -511,8 +513,8 @@ mod tests {
         .expect("the call runs");
         let library_name = package_name_of("fixture").expect("library name");
         let members = crate::call_requirements::associate(
-            checked.package().graph().requirements(),
-            checked.package().graph(),
+            checked.package().checker_record().requirements(),
+            checked.package().checker_record(),
             &call.function,
         )
         .expect("requirements associate with the call");
@@ -529,10 +531,12 @@ mod tests {
             emitted,
             models,
             limits,
-            source_invocation,
-            invocation,
-            observation,
-            source_documents,
+            PluginReplayInvocation::new(
+                source_invocation,
+                invocation,
+                observation,
+                source_documents,
+            ),
         );
         let package_id = PackageId::from_checked_package(checked.package());
         let run_token = PROCESS_RUN_TOKEN_ALLOCATOR
@@ -598,7 +602,8 @@ mod tests {
         .into_value();
         let callable = checked
             .package()
-            .graph()
+            .checked()
+            .functions()
             .callable(function)
             .expect("declared");
         let parameters =
@@ -639,7 +644,8 @@ mod tests {
         let callable = composed
             .checked
             .package()
-            .graph()
+            .checked()
+            .functions()
             .callable(function)
             .expect("declared");
         let parameters = callable_parameter_keys(composed.checked.package(), &callable)
@@ -897,10 +903,12 @@ mod tests {
             &composed.emitted_unit,
             &composed.models,
             CallerLimits::default(),
-            source_invocation,
-            invocation,
-            observation,
-            source_documents,
+            PluginReplayInvocation::new(
+                source_invocation,
+                invocation,
+                observation,
+                source_documents,
+            ),
         );
         let theirs = oracle
             .request(member.occurrence(), &bounds, &plugin(), input(parameter, x))

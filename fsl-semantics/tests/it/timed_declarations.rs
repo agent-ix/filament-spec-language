@@ -372,6 +372,55 @@ fn tick_source_resolves_its_operation_and_exact_period() {
     assert!(checked.time_sources()[0].tick_operation_span.is_some());
 }
 
+#[trace("FR-400-AC-74")]
+#[test]
+fn the_published_time_source_returns_what_it_was_built_from_and_no_span() {
+    let body = "dimension Time;\nunit ms : Time = rational(1, 1);\ntime Config tick ConfigVersion::attemptUpdate period rational(1,2) ms unit ms;\n";
+    let declarations = admit_and_assemble_with_profiles(
+        &document(),
+        "profile t = \"filament.temporal.complete/v1\";\n",
+        body,
+    )
+    .expect("S2 retains the tick form");
+    let checked = declarations
+        .check(
+            CheckMode::Linked,
+            filament_semantic_value::checking::CheckingLimits::default(),
+            &crate::reward_evaluator::ZeroRewardEvaluator,
+        )
+        .expect("the operation and positive period check");
+    let [held] = checked.time_sources() else {
+        panic!("one time source");
+    };
+    let [published] = checked.checked().time_sources() else {
+        panic!("one published time source");
+    };
+    assert_eq!(published.model(), "Config");
+    assert_eq!(published.model_node(), &held.model_node);
+    assert!(matches!(
+        published.source(),
+        filament_checked::model::temporal::TimeSourceKind::Tick { operation, period }
+            if operation == &config_version_identity("attemptUpdate")
+                && *period == filament_exact::Rational::new(1_i64.into(), 2_i64.into()).expect("half")
+    ));
+    assert!(published.tick_operation_key().is_some());
+    assert_eq!(
+        published.tick_operation_key(),
+        held.tick_operation_key.as_ref()
+    );
+    assert!(published.tick_operation_anchor().is_some());
+    assert_eq!(
+        published.tick_operation_anchor(),
+        held.tick_operation_anchor.as_ref()
+    );
+    assert_eq!(published.unit(), "ms");
+    assert_eq!(published.unit_node(), &held.unit_node);
+    assert_eq!(published.time_dimension(), &held.time_dimension);
+    // The record holds spans; the published reference prints none.
+    assert!(held.tick_operation_span.is_some());
+    assert!(!format!("{published:?}").contains("span"));
+}
+
 #[trace("TC-685", "FR-230-AC-38")]
 #[test]
 fn unqualified_tick_operation_resolves_to_its_declaration_identity() {
@@ -1004,7 +1053,8 @@ const SECONDS_AND_MILLISECONDS: &str =
 fn check_delays(
     timed: bool,
     declarations: &str,
-) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     check_delays_under(
         if timed {
             "time Config dense unit ms;\n"
@@ -1019,7 +1069,8 @@ fn check_delays(
 fn check_delays_under(
     time: &str,
     declarations: &str,
-) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     let body = format!("{SECONDS_AND_MILLISECONDS}{time}{declarations}\n");
     admit_and_assemble_with_profiles(
         &document(),
@@ -1072,7 +1123,7 @@ fn a_delay_is_recorded_exactly_in_the_models_unit_and_a_free_delay_is_none() {
         "delay ConfigVersion::attemptUpdate ~ uniform[1 s, 3 s];",
     )
     .expect("a delay on a dense model checks");
-    let model = checked.probabilistic_model();
+    let model = checked.checked().probabilistic_model();
     let [delay] = model.delays() else {
         panic!("one delay, got {:?}", model.delays());
     };
@@ -1089,7 +1140,7 @@ fn a_delay_is_recorded_exactly_in_the_models_unit_and_a_free_delay_is_none() {
         Some(delay.distribution())
     );
     let free = check_delays(true, "").expect("no delay checks");
-    assert!(free.probabilistic_model().delays().is_empty());
+    assert!(free.checked().probabilistic_model().delays().is_empty());
 }
 
 #[trace("TC-708", "FR-253-AC-3")]
@@ -1274,7 +1325,7 @@ fn boundary_and_recorded_delay_distributions_read_back_exactly() {
     let recorded = |declaration: &str| -> DelayDistribution {
         let checked = check_delays(true, &format!("{ATTEMPT} ~ {declaration};"))
             .unwrap_or_else(|refusals| panic!("{declaration} checks: {refusals:?}"));
-        let model = checked.probabilistic_model();
+        let model = checked.checked().probabilistic_model();
         let [delay] = model.delays() else {
             panic!("one delay, got {:?}", model.delays());
         };
@@ -1380,7 +1431,10 @@ fn check_selected(
     body: &str,
 ) -> (
     String,
-    Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
+    Result<
+        fsl_semantics::check::SourceCheckedGraph,
+        Vec<fsl_semantics::check::SemanticCheckRefusal>,
+    >,
 ) {
     let (text, assembled) = assemble_selected(packages, body);
     let checked = assembled
@@ -1410,7 +1464,10 @@ fn check_two(
     body: &str,
 ) -> (
     String,
-    Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
+    Result<
+        fsl_semantics::check::SourceCheckedGraph,
+        Vec<fsl_semantics::check::SemanticCheckRefusal>,
+    >,
 ) {
     check_selected(&[rpc(body), flow()], body)
 }

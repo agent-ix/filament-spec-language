@@ -428,9 +428,9 @@ fn insufficient_missing_and_equal_mass_are_parity_not_refutations() {
 }
 
 fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
-    use fsl_eval::automaton::QualifiedBoundedMonitor;
     use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
+    use filament_checked::model::probabilistic::ProbForm;
+    use fsl_eval::automaton::QualifiedBoundedMonitor;
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let claim = world.claim(name);
     let binding = claim_binding(&system, claim).unwrap();
@@ -840,9 +840,9 @@ fn interval_bounds_and_precision_budget_cannot_be_cast_into_bounded_refutations(
 #[trace("TC-637", "FR-202-AC-13")]
 #[test]
 fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
-    use fsl_eval::automaton::{ContextBinding, QualifiedBoundedMonitor};
     use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
+    use filament_checked::model::probabilistic::ProbForm;
+    use fsl_eval::automaton::{ContextBinding, QualifiedBoundedMonitor};
     let world = World::with_universe(&model(CLAIMS), &["m", "other"]);
     let mut request = world.request("Min", ModelCheckLimits::default());
     request.subject.simulation.universes[0]
@@ -1107,7 +1107,7 @@ fn check_document(
     );
     subject
         .check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             bytes,
             limits,

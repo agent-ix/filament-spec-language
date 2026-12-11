@@ -64,14 +64,14 @@ fn protocol_declarations_with_predicate(cyclic: bool, predicate: &str) -> String
     )
 }
 
-fn checked(text: &str) -> (fsl_semantics::CheckedGraph, String) {
+fn checked(text: &str) -> (fsl_semantics::check::SourceCheckedGraph, String) {
     checked_with_limits(text, CheckingLimits::default())
 }
 
 fn checked_with_limits(
     text: &str,
     limits: CheckingLimits,
-) -> (fsl_semantics::CheckedGraph, String) {
+) -> (fsl_semantics::check::SourceCheckedGraph, String) {
     let (graph, digest) =
         check_result(text, limits).unwrap_or_else(|refusals| panic!("unit checks: {refusals:?}"));
     (graph, digest)
@@ -80,8 +80,10 @@ fn checked_with_limits(
 fn check_result(
     text: &str,
     limits: CheckingLimits,
-) -> Result<(fsl_semantics::CheckedGraph, String), Vec<fsl_semantics::check::SemanticCheckRefusal>>
-{
+) -> Result<
+    (fsl_semantics::check::SourceCheckedGraph, String),
+    Vec<fsl_semantics::check::SemanticCheckRefusal>,
+> {
     let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
     let identity = package_identity(SPINE_MODEL_DOCUMENT);
@@ -160,14 +162,14 @@ fn a_cyclic_predicate_join_protocol_is_grouped_and_reads_back() {
     );
 
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let mut evidence = read_evidence(&emission);
     evidence
         .insert_domain_package_document(model_digest.as_str(), SPINE_MODEL_DOCUMENT)
         .expect("model evidence admitted");
     let read = read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -288,7 +290,7 @@ fn a_clause_that_is_its_groups_only_declaration_reads_back() {
     );
     let (graph, model_digest) = checked(&text);
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let members: Vec<_> = nodes(&wire)
         .iter()
@@ -316,7 +318,7 @@ fn a_clause_that_is_its_groups_only_declaration_reads_back() {
         .insert_domain_package_document(model_digest.as_str(), SPINE_MODEL_DOCUMENT)
         .expect("model evidence admitted");
     let read = read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -403,7 +405,7 @@ fn an_attempt_contract_state_clause_cycle_is_key_ordered_and_reads_back() {
         .all(|node| node.recursion().unwrap().anchor() == &group_anchor));
 
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let wire_nodes = nodes(&wire);
     let emitted_named = |tag: &str, form: Option<&str>, name: &[&str]| {
@@ -479,7 +481,7 @@ fn an_attempt_contract_state_clause_cycle_is_key_ordered_and_reads_back() {
         .insert_domain_package_document(model_digest.as_str(), document)
         .expect("model evidence admitted");
     let read = read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -514,7 +516,10 @@ fn mixed_cycle_text(checks: usize, protocol_first: bool) -> String {
     }
 }
 
-fn checked_large_text(text: &str, limits: CheckingLimits) -> (fsl_semantics::CheckedGraph, String) {
+fn checked_large_text(
+    text: &str,
+    limits: CheckingLimits,
+) -> (fsl_semantics::check::SourceCheckedGraph, String) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
@@ -556,7 +561,7 @@ fn checked_large_text(text: &str, limits: CheckingLimits) -> (fsl_semantics::Che
 }
 
 fn recursion_group(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
 ) -> Vec<&fsl_semantics::check::SemanticNode> {
     graph
         .semantic_graph()
@@ -610,7 +615,7 @@ fn mixed_protocol_cycle_work_is_linear_and_uses_the_exact_budget() {
 
     let (function_first, _) = checked(&mixed_cycle_text(128, false));
     let (protocol_first, _) = checked(&mixed_cycle_text(128, true));
-    let identity = |graph: &fsl_semantics::CheckedGraph| {
+    let identity = |graph: &fsl_semantics::check::SourceCheckedGraph| {
         recursion_group(graph)
             .iter()
             .map(|node| node.recursion().unwrap().anchor().clone())
@@ -687,7 +692,7 @@ fn emitted_100000_member_cycle() -> (Emission, String) {
         crate::EmitLimits::new(4_300_000_000),
     )
     .expect("package emits within its measured output limit");
-    assert!(emission.omitted.is_empty());
+    assert!(emission.omitted().is_empty());
     let wire = wire(&emission);
     let wire_group = nodes(&wire)
         .iter()
@@ -723,7 +728,12 @@ fn a_100000_member_function_protocol_cycle_reads_back_at_i2() {
         .with_edges(1_000_000)
         .with_occurrences(500_000)
         .with_work(50_000_000_000);
-    let read = read_v2(emission.package.bytes(), library(), read_limits, &evidence);
+    let read = read_v2(
+        emission.package().bytes(),
+        library(),
+        read_limits,
+        &evidence,
+    );
     assert!(matches!(read, Read::Verified { .. }), "I2 read: {read:?}");
 }
 
@@ -776,7 +786,7 @@ fn large_protocol_controls_observe_i2_node_limit_and_emit_at_depth() {
             .with_work_budget(2_000_000);
         let (graph, model_digest) = checked_large_text(text, limits);
         let emission = emit_checked(&CheckedPackage::link(graph)).expect("S4 emits the protocol");
-        assert!(emission.omitted.is_empty());
+        assert!(emission.omitted().is_empty());
         (emission, model_digest)
     };
 
@@ -787,7 +797,7 @@ fn large_protocol_controls_observe_i2_node_limit_and_emit_at_depth() {
         .insert_domain_package_document(model_digest.as_str(), SPINE_MODEL_DOCUMENT)
         .expect("model evidence admitted");
     let default_read = read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture().with_artifact_bytes(usize::MAX),
         &evidence,
@@ -804,7 +814,7 @@ fn large_protocol_controls_observe_i2_node_limit_and_emit_at_depth() {
         .with_artifact_bytes(usize::MAX)
         .with_nodes(100_000)
         .with_work(1 << 30);
-    let raised_read = read_v2(emission.package.bytes(), library(), raised, &evidence);
+    let raised_read = read_v2(emission.package().bytes(), library(), raised, &evidence);
     assert!(
         matches!(raised_read, Read::Verified { .. }),
         "{raised_read:?}"

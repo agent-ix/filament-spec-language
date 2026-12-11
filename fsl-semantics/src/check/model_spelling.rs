@@ -484,6 +484,28 @@ impl<V> PackageTable<V> {
         }
     }
 
+    /// Every entry, by alias and then by the package that binds it.
+    pub(crate) fn into_by_alias(self) -> BTreeMap<String, BTreeMap<String, V>> {
+        self.0
+    }
+
+    /// `read` of every entry, by alias and then by the package that binds it.
+    pub(crate) fn by_alias<T>(
+        &self,
+        read: impl Fn(&V) -> T,
+    ) -> BTreeMap<String, BTreeMap<String, T>> {
+        self.0
+            .iter()
+            .map(|(alias, packages)| {
+                let packages = packages
+                    .iter()
+                    .map(|(package, entry)| (package.clone(), read(entry)))
+                    .collect();
+                (alias.clone(), packages)
+            })
+            .collect()
+    }
+
     /// Whether some package binds `alias`.
     pub(crate) fn contains_alias(&self, alias: &str) -> bool {
         self.0.contains_key(alias)

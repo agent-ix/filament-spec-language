@@ -24,14 +24,14 @@ use fsl_analyze::model_check::{
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::ModelSimState;
+use fsl_eval::simulation::protocol::ClauseStepReads;
 use fsl_eval::simulation::protocol::StepReads;
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
 use fsl_semantics::model::object_environment::StepPosition;
-use fsl_semantics::source::ClauseStepReads;
 use ix_trace_rs::trace;
 
-use crate::fill::{contracts, protocol};
+use crate::fill::{contracts, package_with_protocol_results, protocol};
 use crate::protocol_counted_steps::{claim, Case};
 
 const CHANNEL: &str = "channel ch from w to w carries Boolean \
@@ -60,7 +60,9 @@ fn node_of(make: fn(&str) -> Case, kind: &str, node: &str) -> usize {
     let case = make(&format!(
         "always[0,1] holds(present({read}) or not present({read}))"
     ));
-    let reads = fsl_semantics::source::clause_step_reads(&case.checked.graph().temporal_clauses()[0]);
+    let reads = fsl_eval::simulation::protocol::clause_step_reads(
+        &case.checked.checked().temporal_clauses()[0],
+    );
     let ids = if kind == "message" {
         reads.message
     } else {
@@ -540,7 +542,7 @@ fn run_real(case: &Case, max_depth: Option<usize>) -> Checked {
     use fsl_eval::simulation::model::ModelSystem;
     let model =
         ModelSystem::new(case.subject("Chat").model.simulation).expect("the subject admits");
-    let node = &case.checked.graph().temporal_clauses()[0];
+    let node = &case.checked.checked().temporal_clauses()[0];
     let letters = model
         .clause_letters(node)
         .expect("the production letters build");
@@ -632,5 +634,38 @@ fn an_unknown_delivery_identity_read_returns_bounded_evidence() {
     assert!(
         matches!(outcome, ModelCheckOutcome::BoundReached { depth: 8, .. }),
         "fresh delivery indexes prevent an exhaustive proof: {outcome:?}"
+    );
+}
+
+/// A step read names a protocol by its declaration index, so a protocol
+/// refused ahead of `Chat` must not make `Chat`'s own reads unavailable. The
+/// check goes on to the item's emission, which refuses a unit that holds a
+/// refused protocol.
+#[trace("TC-1298", "FR-503-AC-7", "FSpec-FR-828-AC-6")]
+#[test]
+fn a_refused_protocol_keeps_a_later_protocols_step_reads_available() {
+    const BROKEN: &str = "protocol Broken using pp over (k: M::Cell) on origin {\n\
+         role w on M::Cell;\n\
+         run parallel Par { branch a sequence A { } branch b sequence B { } } join all [a, ghost];\n\
+         finish Done as (d: Boolean) { true };\n\
+         }\n";
+    let formula = format!("always[0,0] holds(not present({}))", read("message", "Tx"));
+    let body = contracts("self.v = 0")
+        + BROKEN
+        + &protocol("Chat", CHANNEL, RUN, "true")
+        + &claim(&formula);
+    let mut case = case();
+    case.checked = package_with_protocol_results(&body);
+    case.temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&case.checked);
+    case.body = body;
+    assert_eq!(case.checked.checker_record().protocol_order(), ["Broken", "Chat"]);
+    assert_eq!(case.checked.checked().protocols().len(), 1);
+    let refusal = match run_real(&case, None) {
+        Err(refusal @ ModelCheckRefusal::Item(_)) => format!("{refusal:?}"),
+        other => panic!("Chat's own read is available: {other:?}"),
+    };
+    assert!(
+        refusal.contains("require a protocol-results emission"),
+        "{refusal}"
     );
 }

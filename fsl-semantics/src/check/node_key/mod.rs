@@ -1640,131 +1640,76 @@ impl LiteralValue {
     }
 }
 
-/// The schema's closed application `operator` vocabulary.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum Operator {
-    /// `call`.
-    Call,
-    /// `unary`.
-    Unary,
-    /// `binary`.
-    Binary,
-    /// `conditional`.
-    Conditional,
-    /// `let`.
-    Let,
-    /// `quantify`.
-    Quantify,
-    /// `collection`.
-    Collection,
-    /// `query`.
-    Query,
-    /// `convert`.
-    Convert,
-    /// `pre`.
-    Pre,
-    /// `present`.
-    Present,
-    /// `value`.
-    Value,
-    /// `deref`.
-    Deref,
-    /// `place_ref`: a reference to a timed model's clock place.
-    PlaceRef,
-    /// `slots`: the domain of a clock collection's slots.
-    Slots,
-    /// `reaches`.
-    Reaches,
-    /// `temporal`: the body root of a `temporal`/`temporal_clause` node
-    /// (FSpec FR-370).
-    Temporal,
-    /// `temporal_formula`: the body root of a `temporal`/`formula` node
-    /// (FSpec FR-370).
-    TemporalFormula,
-    /// `temporal_fairness`: the body root of a `temporal`/`fairness` node
-    /// (FSpec FR-370).
-    TemporalFairness,
-    /// `protocol_control`.
-    ProtocolControl,
-    /// `state_transition`.
-    StateTransition,
-    /// `state_clause`.
-    StateClause,
-    /// `claim`.
-    Claim,
-    /// `case`: the body root of an `expression`/`case` node (FSpec FR-440).
-    Case,
+use filament_checked::model::semantic_graph::Operator;
+
+/// The operator class's schema spelling (`application.operator`).
+#[implements("FR-400-AC-77")]
+pub(crate) fn wire_name(operator: Operator) -> &'static str {
+    match operator {
+        Operator::Call => "call",
+        Operator::Unary => "unary",
+        Operator::Binary => "binary",
+        Operator::Conditional => "conditional",
+        Operator::Let => "let",
+        Operator::Quantify => "quantify",
+        Operator::Collection => "collection",
+        Operator::Query => "query",
+        Operator::Convert => "convert",
+        Operator::Pre => "pre",
+        Operator::Present => "present",
+        Operator::Value => "value",
+        Operator::Deref => "deref",
+        Operator::PlaceRef => "place_ref",
+        Operator::Slots => "slots",
+        Operator::Reaches => "reaches",
+        Operator::Temporal => "temporal",
+        Operator::TemporalFormula => "temporal_formula",
+        Operator::TemporalFairness => "temporal_fairness",
+        Operator::ProtocolControl => "protocol_control",
+        Operator::StateTransition => "state_transition",
+        Operator::StateClause => "state_clause",
+        Operator::Claim => "claim",
+        Operator::Case => "case",
+    }
 }
 
-impl Operator {
-    /// The operator class's schema spelling (`application.operator`).
-    pub(crate) fn wire_name(self) -> &'static str {
-        match self {
-            Self::Call => "call",
-            Self::Unary => "unary",
-            Self::Binary => "binary",
-            Self::Conditional => "conditional",
-            Self::Let => "let",
-            Self::Quantify => "quantify",
-            Self::Collection => "collection",
-            Self::Query => "query",
-            Self::Convert => "convert",
-            Self::Pre => "pre",
-            Self::Present => "present",
-            Self::Value => "value",
-            Self::Deref => "deref",
-            Self::PlaceRef => "place_ref",
-            Self::Slots => "slots",
-            Self::Reaches => "reaches",
-            Self::Temporal => "temporal",
-            Self::TemporalFormula => "temporal_formula",
-            Self::TemporalFairness => "temporal_fairness",
-            Self::ProtocolControl => "protocol_control",
-            Self::StateTransition => "state_transition",
-            Self::StateClause => "state_clause",
-            Self::Claim => "claim",
-            Self::Case => "case",
-        }
-    }
-
-    /// The `semantic_form` an application node rooted at this operator class
-    /// carries (FR-093 "One node per checked expression").
-    pub(crate) fn semantic_form(self) -> &'static str {
-        match self {
-            Self::Call => "call",
-            Self::Unary => "unary",
-            Self::Binary => "binary",
-            Self::Conditional => "conditional",
-            Self::Let => "let",
-            Self::Quantify => "quantify",
-            Self::Collection => "collection",
-            Self::Query => "query",
-            Self::Convert => "conversion",
-            Self::Pre => "pre_read",
-            Self::Present => "presence_read",
-            Self::Value => "value_read",
-            Self::Deref => "deref",
-            Self::PlaceRef => "place_reference",
-            Self::Slots => "presence_read",
-            Self::Reaches => "reachability",
-            Self::Temporal => "temporal_clause",
-            Self::TemporalFormula => "formula",
-            Self::TemporalFairness => "fairness",
-            Self::ProtocolControl => "protocol_control",
-            Self::StateTransition => "state_transition",
-            // Never reached today: a `state_clause` node is inserted
-            // directly with its own explicit `NodeTag::State`/
-            // `"state_clause"` (`Lowering::state_clause`, `check/lowering/
-            // state.rs`), not through the generic expression-application
-            // pipeline this function serves. The arm exists because
-            // `Operator` is one closed enum matched exhaustively here
-            // (FR-088-AC-4's own pattern): a variant added to it fails to
-            // compile until every match over it, including this one, names
-            // its own case.
-            Self::StateClause => "state_clause",
-            Self::Claim => "claim",
-            Self::Case => "case",
-        }
+/// The `semantic_form` an application node rooted at this operator class
+/// carries (FR-093 "One node per checked expression").
+pub(crate) fn semantic_form(operator: Operator) -> &'static str {
+    match operator {
+        Operator::Call => "call",
+        Operator::Unary => "unary",
+        Operator::Binary => "binary",
+        Operator::Conditional => "conditional",
+        Operator::Let => "let",
+        Operator::Quantify => "quantify",
+        Operator::Collection => "collection",
+        Operator::Query => "query",
+        Operator::Convert => "conversion",
+        Operator::Pre => "pre_read",
+        Operator::Present => "presence_read",
+        Operator::Value => "value_read",
+        Operator::Deref => "deref",
+        Operator::PlaceRef => "place_reference",
+        Operator::Slots => "presence_read",
+        Operator::Reaches => "reachability",
+        Operator::Temporal => "temporal_clause",
+        Operator::TemporalFormula => "formula",
+        Operator::TemporalFairness => "fairness",
+        Operator::ProtocolControl => "protocol_control",
+        Operator::StateTransition => "state_transition",
+        // Never reached today: a `state_clause` node is inserted
+        // directly with its own explicit `NodeTag::State`/
+        // `"state_clause"` (`Lowering::state_clause`, `check/lowering/
+        // state.rs`), not through the generic expression-application
+        // pipeline this function serves. The arm exists because
+        // `Operator` is one closed enum matched exhaustively here
+        // (FR-088-AC-4's own pattern): a variant added to it fails to
+        // compile until every match over it, including this one, names
+        // its own case.
+        Operator::StateClause => "state_clause",
+        Operator::Claim => "claim",
+        Operator::Case => "case",
     }
 }
 

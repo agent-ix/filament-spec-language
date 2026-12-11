@@ -1839,8 +1839,10 @@ fn equal_literals_are_one_node_with_one_occurrence_each() {
     let occurrences: Vec<Location> = (0..3)
         .map(|ordinal| {
             graph
-                .occurrence(
-                    literal.clone(),
+                .checked()
+                .occurrences()
+                .resolve(
+                    &literal.clone(),
                     &filament_exact::Origin::new(filament_exact::Role::new("expression"), ordinal),
                 )
                 .expect("an expression occurrence")
@@ -1853,8 +1855,10 @@ fn equal_literals_are_one_node_with_one_occurrence_each() {
         .collect();
     assert_eq!(paths, vec![vec![0], vec![1], vec![2]], "source order");
     assert!(graph
-        .occurrence(
-            literal,
+        .checked()
+        .occurrences()
+        .resolve(
+            &literal,
             &filament_exact::Origin::new(filament_exact::Role::new("expression"), 3)
         )
         .is_none());

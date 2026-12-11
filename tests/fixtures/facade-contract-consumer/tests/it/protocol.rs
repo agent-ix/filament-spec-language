@@ -47,7 +47,7 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
         unit: "ticks".into(),
     };
     let selections = graph
-            .protocols()
+            .checked().protocols()
             .iter()
             .zip(graph.protocol_facts())
             .flat_map(|(protocol, facts)| {
@@ -85,7 +85,7 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
                 compensations.chain(awaits).collect::<Vec<_>>()
             })
             .map(|span| {
-                fsl_package::TemporalClockSelection::new(source.clone(), span, clock.clone())
+                fsl_package::temporal_clock_selection(source.clone(), span, clock.clone())
             })
             .collect::<Vec<_>>();
     let package = fsl_package::CheckedPackage::link(graph);

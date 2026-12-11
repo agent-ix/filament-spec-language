@@ -74,7 +74,11 @@ fn node(key: filament_exact::NodeKey) -> progress::NodeIdentity {
 }
 
 pub(crate) fn row(root: &PlanRoot) -> progress::AssociationRow {
-    let source = &root.checked_unit().package().graph().time_sources()[0];
+    let source = &root
+        .checked_unit()
+        .package()
+        .checker_record()
+        .time_sources()[0];
     let claim = root.plan().subject();
     progress::AssociationRow {
         model: source.model.clone(),
@@ -151,7 +155,7 @@ fn genuine_tick_authority_retains_complete_original_values_and_same_emission() {
         .root()
         .checked_unit()
         .package()
-        .graph()
+        .checker_record()
         .time_sources()
         .iter()
         .any(|source| std::ptr::eq(source, context.checked_time_source())));
@@ -270,8 +274,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
 
     let emission = context.root().emission();
     let package = context.admitted_package();
-    let identity_rows = emission
-        .identity_rows(package, &mut budget)
+    let identity_rows = fsl_package::identity_rows(&emission, package, &mut budget)
         .expect("the final emission supplies its original identity rows");
     assert_eq!(
         identity_rows.declarations(),
@@ -306,21 +309,21 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
     }
 
     let mut type_budget = budget;
-    let equality = emission
-        .equality_witness(package, &mut type_budget)
+    let equality = fsl_package::equality_witness(&emission, package, &mut type_budget)
         .expect("the same emission supplies its equality rows");
-    let source_enums = emission
-        .selected_source_enum_rows(&mut type_budget)
-        .expect("the same emission supplies source enum rows");
-    let model_shapes = emission
-        .selected_ir_model_enum_shape_rows(&mut type_budget)
-        .expect("the same emission supplies model enum shapes");
+    let source_enums =
+        fsl_package::test_support::selected_source_enum_rows(&emission, &mut type_budget)
+            .expect("the same emission supplies source enum rows");
+    let model_shapes =
+        fsl_package::test_support::selected_ir_model_enum_shape_rows(&emission, &mut type_budget)
+            .expect("the same emission supplies model enum shapes");
     let collections = emission
         .selected_source_collection_rows()
         .iter()
         .enumerate()
         .map(|(index, row)| {
-            row.to_ir(
+            fsl_package::test_support::selected_source_collection_row_to_ir(
+                row,
                 &mut type_budget,
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::AdapterRow(index),
@@ -951,7 +954,10 @@ fn changing_only_the_independent_checked_claim_node_role_or_ordinal_refuses_clai
         let source = root.checked_unit().source().identity().clone();
         let original = root.plan().subject();
         let selected_node = if control == 0 {
-            root.checked_unit().package().graph().time_sources()[0]
+            root.checked_unit()
+                .package()
+                .checker_record()
+                .time_sources()[0]
                 .model_node
                 .clone()
         } else {
@@ -1170,7 +1176,7 @@ fn dense_authority_borrows_original_time_source_without_tick_period() {
         .root()
         .checked_unit()
         .package()
-        .graph()
+        .checker_record()
         .time_sources()
         .iter()
         .any(|source| std::ptr::eq(source, context.checked_time_source())));

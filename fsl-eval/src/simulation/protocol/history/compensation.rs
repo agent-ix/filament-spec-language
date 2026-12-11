@@ -518,7 +518,7 @@ protocol Undoable using p over (c: M::Cell) on origin {
         let model = world.system();
         let protocol = world
             .package
-            .graph()
+            .checked()
             .protocol("Undoable")
             .expect("checked protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("native capacities");
@@ -569,7 +569,7 @@ protocol Undoable using p over (c: M::Cell) on origin {
         let model = world.system();
         let protocol = world
             .package
-            .graph()
+            .checked()
             .protocol("Undoable")
             .expect("checked protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("native capacities");
@@ -694,7 +694,7 @@ protocol Undoable using p over (c: M::Cell) on origin {
         let model = world.system();
         let protocol = world
             .package
-            .graph()
+            .checked()
             .protocol("Undoable")
             .expect("actual checked protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("original capacities");

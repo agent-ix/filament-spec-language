@@ -115,27 +115,25 @@ protocol Flow using p over (input: Boolean) on origin {
             );
             let read = fsl_package::read_evaluation_package(
                 source,
-                fsl_semantics::library::LibraryName::new(source.graph().package_name())
+                fsl_semantics::library::LibraryName::new(source.checked().package_name())
                     .expect("library"),
                 &packages,
                 V2ReadLimits::fixture(),
                 fsl_package::EmitLimits::fixture(),
             )
             .expect("checked package emits and strictly reads");
-            let identities = read
-                .emission()
-                .identity_rows(
-                    read.admitted(),
-                    &mut V2ReadLimits::fixture().native_join_budget(),
-                )
-                .expect("original identities");
-            let equality = read
-                .emission()
-                .equality_witness(
-                    read.admitted(),
-                    &mut V2ReadLimits::fixture().native_join_budget(),
-                )
-                .expect("original equality witness");
+            let identities = fsl_package::identity_rows(
+                &read.emission(),
+                read.admitted(),
+                &mut V2ReadLimits::fixture().native_join_budget(),
+            )
+            .expect("original identities");
+            let equality = fsl_package::equality_witness(
+                &read.emission(),
+                read.admitted(),
+                &mut V2ReadLimits::fixture().native_join_budget(),
+            )
+            .expect("original equality witness");
             let bare = BarePackage::new(read.admitted())
                 .with_supply(
                     BareSupply {

@@ -12,7 +12,7 @@ use super::{
     ambiguous_population_model, assemble, assemble_against, changed, checked, edit,
     obligation_causes, only, other, refusals, BASE,
 };
-use crate::check::{CheckCause, SourceCheckedGraph, ObligationCause, ProtocolAnchorCause};
+use crate::check::{CheckCause, ObligationCause, ProtocolAnchorCause, SourceCheckedGraph};
 use filament_checked::model::protocol::CaptureOwner;
 use filament_checked::model::protocol::CaptureStage;
 use filament_checked::model::protocol::ProtocolNodeId;
@@ -42,7 +42,7 @@ fn node(declarations: &str, name: &str, kind: ProtocolNodeKind) -> ProtocolNodeI
 #[test]
 fn the_refund_template_checks_and_records_every_stage() {
     let graph = checked(BASE);
-    let protocol = &graph.protocols()[0];
+    let protocol = &graph.checked().protocols()[0];
     let obligations = &protocol.obligations();
     let CheckedActivation::OnEach { binder, guard, .. } = &obligations.activation() else {
         panic!("an OnEach activation: {:?}", obligations.activation());
@@ -100,7 +100,7 @@ fn frame_records(graph: &SourceCheckedGraph, frame: &filament_exact::NodeKey) ->
 #[test]
 fn a_template_shares_the_operations_anchor_and_frame() {
     let graph = checked(BASE);
-    let protocol = &graph.protocols()[0];
+    let protocol = &graph.checked().protocols()[0];
     let [compensation] = protocol.obligations().compensations() else {
         panic!("one compensation");
     };
@@ -130,7 +130,7 @@ fn a_template_shares_the_operations_anchor_and_frame() {
         "by Service on M::Node::undo using e",
     );
     let graph = checked(&source);
-    let protocol = &graph.protocols()[0];
+    let protocol = &graph.checked().protocols()[0];
     let [attempt] = protocol.attempts() else {
         panic!("one attempt");
     };
@@ -155,7 +155,7 @@ fn two_templates_register_twice_and_a_wrong_target_refuses() {
         &format!("{}run sequence Main", other("")),
     );
     let graph = checked(&two);
-    let compensations = &graph.protocols()[0].obligations().compensations();
+    let compensations = &graph.checked().protocols()[0].obligations().compensations();
     let effect = node(&two, "Applied", ProtocolNodeKind::Effect);
     let names: Vec<(&str, ProtocolNodeId)> = compensations
         .iter()
@@ -282,7 +282,7 @@ fn a_template_for_a_send_refuses_at_its_target() {
 fn the_attempt_count_is_recorded_exactly() {
     for count in [1, u64::MAX] {
         let graph = checked(&changed("attempts 3 of", &format!("attempts {count} of")));
-        let [compensation] = graph.protocols()[0].obligations().compensations() else {
+        let [compensation] = graph.checked().protocols()[0].obligations().compensations() else {
             panic!("one compensation");
         };
         assert_eq!(compensation.maximum_attempts(), count);
@@ -335,7 +335,7 @@ fn joined(join: &str) -> String {
 #[test]
 fn a_commit_that_dominates_its_effect_refuses() {
     let graph = checked(BASE);
-    let [compensation] = graph.protocols()[0].obligations().compensations() else {
+    let [compensation] = graph.checked().protocols()[0].obligations().compensations() else {
         panic!("one compensation");
     };
     assert_eq!(
@@ -345,7 +345,7 @@ fn a_commit_that_dominates_its_effect_refuses() {
     let never = changed("commit Main::Committed;", "commit never;");
     let graph = checked(&never);
     assert_eq!(
-        graph.protocols()[0].obligations().compensations()[0].commit(),
+        graph.checked().protocols()[0].obligations().compensations()[0].commit(),
         CheckedCommit::Never
     );
 
@@ -497,7 +497,7 @@ fn a_commit_ordered_across_branches_is_admitted() {
     );
     let graph = checked(&source);
     assert_eq!(
-        graph.protocols()[0].obligations().compensations()[0].commit(),
+        graph.checked().protocols()[0].obligations().compensations()[0].commit(),
         CheckedCommit::Node(node(&source, "C", ProtocolNodeKind::Commit))
     );
 }
@@ -522,7 +522,7 @@ fn a_full_and_a_partial_recovery_are_two_compensations() {
         &format!("{partial}run sequence Main"),
     );
     let graph = checked(&source);
-    let obligations = &graph.protocols()[0].obligations();
+    let obligations = &graph.checked().protocols()[0].obligations();
     let committed = node(&source, "Committed", ProtocolNodeKind::Commit);
     let summary: Vec<(&str, u64, CheckedCommit, usize)> = obligations
         .compensations()

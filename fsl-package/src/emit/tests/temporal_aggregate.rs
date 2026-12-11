@@ -288,10 +288,11 @@ fn a_duration_window_outside_the_clock_unit_node_refuses() {
     )
     .expect("source preparation is admitted");
     let selections: Vec<_> = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .map(|temporal| {
-            crate::emit::TemporalClockSelection::new(
+            crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 crate::emit::tests::temporal_span(&graph, temporal),
                 clock_in("s"),
@@ -398,7 +399,7 @@ pub(super) fn emit_with_clock(
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("the clause checks without a clock: {refusals:?}"));
-    let [temporal] = probe.temporal_clauses() else {
+    let [temporal] = probe.checked().temporal_clauses() else {
         panic!("one clause");
     };
     let span = crate::emit::tests::temporal_span(&probe, temporal);
@@ -423,7 +424,7 @@ pub(super) fn emit_with_clock(
                 panic!("fixture source preparation is funded: {refusal:?}")
             }
         })?;
-    let selections = [crate::emit::TemporalClockSelection::new(
+    let selections = [crate::emit::temporal_clock_selection(
         graph.source().clone(),
         span,
         clock_in(timestamp_unit),

@@ -5,8 +5,9 @@ pub mod automaton;
 mod encoding;
 pub mod fairness;
 mod key;
+pub mod policy_budget;
 pub mod probabilistic;
-pub mod timed;
+pub(crate) mod timed;
 
 pub use encoding::{
     encode_node_identity, sort_admitted, take_children, Canonicalizer, DeclarationRecord, Enc,

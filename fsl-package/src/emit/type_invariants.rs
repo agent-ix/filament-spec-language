@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use filament_contract_model::{CheckedNodeId, TypeInvariantFormRow};
 use filament_exact::NodeKey;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use super::EmitRefusal;
@@ -26,20 +26,20 @@ use super::EmitRefusal;
 /// was checked and none is eligible.
 #[implements("FR-366-AC-7")]
 pub(super) fn rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     ids: &HashMap<NodeKey, CheckedNodeId>,
 ) -> Result<Option<Vec<TypeInvariantFormRow>>, EmitRefusal> {
     if graph.model_roots().next().is_none() {
         return Ok(None);
     }
     let mut keyed = Vec::new();
-    for invariant in graph.type_invariants() {
+    for invariant in graph.checked().type_invariants() {
         let Some(lowered) = graph.type_invariant_lowered(invariant) else {
             continue;
         };
         let clause = graph
             .type_invariant_clause_id(invariant)
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let id = |key: &NodeKey| ids.get(key).cloned();
         let (Some(owner), Some(body), Some(self_parameter)) = (
             id(lowered.owner()),

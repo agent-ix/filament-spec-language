@@ -15,14 +15,13 @@
 //! label is a `String` there, `stutter` and a label constant are `String`
 //! literals.
 
-use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
 use filament_checked::node::NodeKind;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::check::{bind_parameters, HyperTyping, NamedScope, Scope, StateContext, Typer};
 use crate::check::facts::Definedness;
-use crate::model::footprint::observations_of;
+use crate::check::observations_of;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::{AdmittedModel, Signatures};
 use crate::family::CheckContext;
@@ -44,8 +43,7 @@ use filament_checked::model::hyper::{AtomSlot, StepRead};
 
 use super::{step_slot_name as read_slot_name, step_slot_type};
 
-/// The text a `String` label holds at a stutter step, and `stutter` lowers to.
-pub use crate::evaluator::STUTTER_TEXT;
+use crate::model::operation::operation_text;
 
 /// A slot no local carries: a condition has no `self`.
 const NO_SLOT: usize = usize::MAX;
@@ -68,21 +66,6 @@ pub(crate) fn step_slot_name(trace: &str, label: &StepLabelForm) -> String {
 /// the component of `trace`. It holds an `@`, which no identifier does.
 fn atom_slot_name(parameter: &str, trace: &str) -> String {
     format!("{parameter}@{trace}")
-}
-
-/// The operation text a transition of `operation` carries
-/// (`ModelTransition::operation`): the RFC 8785 text of the identity of the
-/// operation declaration, which `node` of its declaring type extends with the
-/// operation's name.
-pub fn operation_text(operation: &OperationKey) -> Result<String, filament_canonical::Error> {
-    crate::model::key::declaration_identity_text(&DeclarationKey {
-        package: operation.declaring.package.clone(),
-        node: format!(
-            "{}/{}",
-            operation.declaring.node,
-            operation.operation.as_str()
-        ),
-    })
 }
 
 #[implements("FR-172-AC-5")]

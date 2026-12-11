@@ -19,16 +19,16 @@
 use std::collections::HashSet;
 use std::ops::Not;
 
+use filament_checked::model::observation::Observation;
 use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::CheckedNode;
 use filament_exact::Integer;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_package::PackageTerminalDeclaration;
-use filament_checked::model::observation::Observation;
-use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_checked::CheckedNode;
 
 use crate::automaton::{bounded_shape, closure_shape, invariant_atom, BoundedKind};
 use crate::model_subject::ModelSubject;
@@ -138,9 +138,12 @@ impl Atoms<'_, '_> {
         instance: usize,
         copy: &StateCopy,
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
-        let (condition, _): (CheckedNode<'_>, usize) =
-            self.node.conditions().get(&atom.index()).map(|(body, slots)| (body.root(), *slots))
-                .ok_or(SmtEncodingRefusal::fault("an atom with no condition"))?;
+        let (condition, _): (CheckedNode<'_>, usize) = self
+            .node
+            .conditions()
+            .get(&atom.index())
+            .map(|(body, slots)| (body.root(), *slots))
+            .ok_or(SmtEncodingRefusal::fault("an atom with no condition"))?;
         let views = Views::of(StateRef::Copy(copy.clone()));
         Reader::new(
             self.layout,
@@ -499,7 +502,7 @@ pub fn encode_smt_query(
         node = Some(
             symbolic
                 .package
-                .graph()
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .find(|node| node.clause() == clause)

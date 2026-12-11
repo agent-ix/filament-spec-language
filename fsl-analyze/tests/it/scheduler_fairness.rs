@@ -9,9 +9,9 @@
 //! of `k.flag = 1` and the TP-1 claim `k.v <= 1` in place of `k.flag <= 1`.
 //! Its branches, channel premises and nodes are FR-212's.
 
-use filament_checked::model::temporal::CheckedTemporalClause;
 use crate::fill::CellStarts as _;
 use crate::shared_world::ModelDocuments;
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
 use fsl_package::EmitLimits;
 use std::collections::BTreeSet;
@@ -41,10 +41,10 @@ use fsl_replay::{
     ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
 
+use filament_checked::model::protocol::CheckedProtocolTarget;
 use fsl_semantics::check::{
     CheckCause, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal, TemporalCause,
 };
-use filament_checked::model::protocol::CheckedProtocolTarget;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::DocumentRef;
@@ -188,7 +188,7 @@ impl Chatter {
     }
 
     fn clause(&self) -> &CheckedTemporalClause {
-        self.checked.graph().temporal_clauses()[self.clause_index].clause()
+        self.checked.checked().temporal_clauses()[self.clause_index].clause()
     }
 
     fn item(&self) -> ModelCheckItem<'_> {
@@ -236,7 +236,7 @@ impl Chatter {
             + std::borrow::Borrow<TemporalCounterexample<ProtocolTransition>>,
     {
         let unit = unit_text(&self.body).into_bytes();
-        let node = &self.checked.graph().temporal_clauses()[self.clause_index];
+        let node = &self.checked.checked().temporal_clauses()[self.clause_index];
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         let subject = self.subject();
@@ -347,11 +347,9 @@ fn package_clause_fairness(
         V2ReadLimits::fixture(),
     )
     .expect("the emitted package strictly admits");
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
-        .expect("identity rows join");
-    let equality = emission
-        .equality_witness(&admitted, &mut budget)
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identity rows join");
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
         .expect("equality rows join");
     let bare = BarePackage::new(&admitted)
         .with_supply(
@@ -468,13 +466,13 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
     let fair = Chatter::with_prefix(BOUNDED, "", EVENTUALLY, &IS_ONE);
     let adversarial_package = adversarial
         .checked
-        .graph()
+        .checked()
         .protocol_node_keys("Chatter")
         .and_then(|keys| keys.clause().clone())
         .expect("emitted protocol clause");
     let fair_package = fair
         .checked
-        .graph()
+        .checked()
         .protocol_node_keys("Chatter")
         .and_then(|keys| keys.clause().clone())
         .expect("emitted protocol clause");
@@ -482,8 +480,8 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
         adversarial_package, fair_package,
         "distinct package identities"
     );
-    let adversarial_node = &adversarial.checked.graph().temporal_clauses()[0];
-    let fair_node = &fair.checked.graph().temporal_clauses()[1];
+    let adversarial_node = &adversarial.checked.checked().temporal_clauses()[0];
+    let fair_node = &fair.checked.checked().temporal_clauses()[1];
     assert_ne!(adversarial_node.identity(), fair_node.identity());
     assert_ne!(
         OccurrenceKey::new(
@@ -745,7 +743,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
     let branch = paired("fair weak whole Chatter::Both::s;");
     let protocol = branch
         .checked
-        .graph()
+        .checked()
         .protocol("Chatter")
         .expect("protocol");
     let parallel = protocol
@@ -765,10 +763,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
     );
     assert_eq!(
         package_clause_fairness(&branch),
-        branch
-            .clause()
-            .protocol_fairness()
-            .to_vec(),
+        branch.clause().protocol_fairness().to_vec(),
         "strict package read retains branch target identity"
     );
     assert!(branch.fairness().iter().any(|member| matches!(
@@ -790,7 +785,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
     let attempt = paired("fair weak each Chatter::Done;");
     let protocol = attempt
         .checked
-        .graph()
+        .checked()
         .protocol("Chatter")
         .expect("protocol");
     let done = protocol
@@ -810,10 +805,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
     );
     assert_eq!(
         package_clause_fairness(&attempt),
-        attempt
-            .clause()
-            .protocol_fairness()
-            .to_vec(),
+        attempt.clause().protocol_fairness().to_vec(),
         "strict package read retains attempt target identity"
     );
     assert!(attempt.fairness().iter().any(|member| matches!(
@@ -837,10 +829,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
     );
     assert_eq!(
         package_clause_fairness(&ordered),
-        ordered
-            .clause()
-            .protocol_fairness()
-            .to_vec(),
+        ordered.clause().protocol_fairness().to_vec(),
         "package reader preserves first-occurrence order across target classes"
     );
     let missing = check_refusal(&with_constraint("", "fair weak Missing;"));
@@ -934,8 +923,7 @@ fn interleaved_operation_and_protocol_fairness_preserves_source_order() {
     .expect("mixed fairness emits with its selected TCB-01 clock");
     // The resolved form: a node's ids name graph positions, not operand slots.
     let wire: Value =
-        fsl_package::wire_id::resolved_package_value(emitted.package().bytes())
-            .expect("wire JSON");
+        fsl_package::wire_id::resolved_package_value(emitted.package().bytes()).expect("wire JSON");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic graph nodes");
@@ -986,13 +974,13 @@ fn a_compensation_uses_its_finite_temporal_profile() {
     let pay_subject = subject(&checked, &documents, initial.clone(), "Pay", "c");
     let system = sc_system(&pay_subject);
     let mut selections = tcb_01_event_position_selection(&checked);
-    let source = checked.graph().source();
+    let source = checked.checker_record().source();
     selections.extend(
         checked
-            .graph()
+            .checked()
             .protocols()
             .iter()
-            .zip(checked.graph().protocol_facts())
+            .zip(checked.checker_record().protocol_facts())
             .flat_map(|(protocol, facts)| {
                 protocol
                     .obligations()
@@ -1004,7 +992,7 @@ fn a_compensation_uses_its_finite_temporal_profile() {
                             == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
                     })
                     .map(move |(index, _)| {
-                        TemporalClockSelection::new(
+                        fsl_package::temporal_clock_selection(
                             source.clone(),
                             facts
                                 .compensation_span(index)
@@ -1132,11 +1120,9 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
             V2ReadLimits::fixture(),
         )
         .expect("the emitted package admits");
-        let identities = emission
-            .identity_rows(&admitted, &mut budget)
+        let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
             .expect("identity rows join");
-        let equality = emission
-            .equality_witness(&admitted, &mut budget)
+        let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
             .expect("equality rows join");
         let bare = BarePackage::new(&admitted)
             .with_supply(
@@ -1155,10 +1141,8 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
         let package_form = bare
             .temporal_clause_form(&occurrence)
             .expect("package form retains compensation fairness");
-        let source_clause = checked.graph().temporal_clauses()[0].clause();
-        let expected: Vec<_> = source_clause
-            .protocol_fairness()
-            .to_vec();
+        let source_clause = checked.checked().temporal_clauses()[0].clause();
+        let expected: Vec<_> = source_clause.protocol_fairness().to_vec();
         let actual: Vec<_> = package_form
             .protocol_fairness
             .iter()
@@ -1256,7 +1240,7 @@ fn liveness_over_an_ra_parallel_is_decided_under_visibility_fairness() {
     let mut subject = chatter.subject();
     let checked = chatter
         .checked
-        .graph()
+        .checked()
         .protocol("Chatter")
         .expect("the protocol");
     subject.memory = ResolvedMemory::resolve(
@@ -1308,7 +1292,6 @@ pub(crate) fn chatter_without_clause_and_its_authored_target() -> (
     );
     let target = with_target
         .clause()
-        
         .protocol_fairness()
         .first()
         .expect("the clause carries one protocol target")
@@ -1333,11 +1316,7 @@ fn component_checker_accepts_proof_under(fairness: &str) {
                 "d",
             );
         let chatter = Chatter::with_body("package", body, 0, &IS_ONE);
-        assert_eq!(
-            chatter.clause().protocol_fairness().len(),
-            1,
-            "{fairness}"
-        );
+        assert_eq!(chatter.clause().protocol_fairness().len(), 1, "{fairness}");
         let selections = tcb_01_event_position_selection(&chatter.checked);
         let outcome = check_protocol(
             ProtocolCheckRequest {
@@ -1419,10 +1398,7 @@ fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
     let chatter = Chatter::with_body("package", body, 0, &IS_ONE);
     assert_eq!(
         package_clause_fairness(&chatter),
-        chatter
-            .clause()
-            .protocol_fairness()
-            .to_vec(),
+        chatter.clause().protocol_fairness().to_vec(),
         "strict package read retains the root target identity"
     );
     let selections = tcb_01_event_position_selection(&chatter.checked);
@@ -1435,8 +1411,7 @@ fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
     )
     .expect("the root fairness target emits through the package route");
     let wire: Value =
-        fsl_package::wire_id::resolved_package_value(emitted.package().bytes())
-            .expect("wire JSON");
+        fsl_package::wire_id::resolved_package_value(emitted.package().bytes()).expect("wire JSON");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic graph nodes");
@@ -1521,11 +1496,9 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
     )
     .expect("the emitted package admits");
     let mut join_budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = emitted
-        .identity_rows(&admitted, &mut join_budget)
+    let identities = fsl_package::identity_rows(&emitted, &admitted, &mut join_budget)
         .expect("the package identity rows join");
-    let equality = emitted
-        .equality_witness(&admitted, &mut join_budget)
+    let equality = fsl_package::equality_witness(&emitted, &admitted, &mut join_budget)
         .expect("the package equality witness joins");
     let bare = BarePackage::new(&admitted)
         .with_supply(

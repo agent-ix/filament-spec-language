@@ -256,7 +256,7 @@ fn generated_operation_contract_record_count(
     use filament_checked::model::capability::Capability;
 
     package
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .filter(|(occurrence, record)| {
@@ -273,7 +273,7 @@ fn generated_operation_contract_ordinals(
 ) -> Vec<u64> {
     let mut ordinals: Vec<_> = world
         .package()
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .filter(|(occurrence, record)| {
@@ -749,8 +749,7 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
         }),
         "the admitted package input contains the Unmapped invariant"
     );
-    let unmapped_population = model
-        .covering_population(unmapped_identity)
+    let unmapped_population = fsl_semantics::check::covering_population(&model, unmapped_identity)
         .expect("one population covers the unmapped type")
         .expect("the open population covers the unmapped type");
     let unmapped_domain = model

@@ -1053,7 +1053,7 @@ fn a_checked_result_records_its_effective_limits() {
         (100_000, 16_777_216, 16_777_216)
     );
     let checked = eq_over_node(defaults).expect("eq over Node checks");
-    assert_eq!(checked.effective_limits(), defaults);
+    assert_eq!(checked.checked().effective_limits(), defaults);
 
     let raised = CheckingLimits::new(u64::MAX)
         .with_input_bytes(u64::MAX)
@@ -1063,7 +1063,7 @@ fn a_checked_result_records_its_effective_limits() {
         .with_input_bytes(4_096);
     for limits in [raised, lowered] {
         let checked = eq_over_node(limits).expect("eq over Node checks");
-        assert_eq!(checked.effective_limits(), limits);
+        assert_eq!(checked.checked().effective_limits(), limits);
         let expression = checked
             .check_expression(
                 vec![("x".to_owned(), ValueType::Boolean)],

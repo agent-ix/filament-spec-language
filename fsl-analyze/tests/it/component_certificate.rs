@@ -147,7 +147,7 @@ fn check(
 
 /// The claim occurrence of `world`'s first clause.
 fn first_claim(world: &World) -> filament_semantic_value::provenance::OccurrenceKey {
-    fsl_replay::node_occurrence(&world.package.graph().temporal_clauses()[0])
+    fsl_replay::node_occurrence(&world.package.checked().temporal_clauses()[0])
 }
 
 /// The ConfigVersion example unit's request: `world`'s first clause, named
@@ -1105,7 +1105,7 @@ impl<'p> Production<'p> {
 
 fn with_production_letters<T>(world: &World, run: impl for<'p> FnOnce(&Production<'p>) -> T) -> T {
     let system = ModelSystem::new(world.unlimited().simulation).expect("the subject admits");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("the clause has letters");
     let claim = fsl_replay::node_occurrence(node);
     run(&Production {

@@ -96,12 +96,12 @@ fn serialized_identities(source: &str, objects: usize) -> Value {
         &fsl_package::EmitRequest::new(EmitLimits::new(10_000_000)),
     )
     .expect("the package emits");
-    let rows = emission
-        .identity_rows(
-            &checked_package,
-            &mut NativeJoinBudget::new(10_000_000, 10_000_000),
-        )
-        .expect("identity rows join");
+    let rows = fsl_package::identity_rows(
+        &emission,
+        &checked_package,
+        &mut NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("identity rows join");
     let member_facts: Vec<Vec<SourceObjectMemberFacts>> = emission
         .source_object_member_facts()
         .iter()

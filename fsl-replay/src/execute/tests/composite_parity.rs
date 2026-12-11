@@ -173,15 +173,24 @@ fn outcome(equal: bool, pair_count: u64) -> EqualityOutcome {
 impl Unit {
     fn parameter(&self, function: &str, index: usize) -> NodeKey {
         let package = self.compiled.checked.package();
-        let callable = package.graph().callable(function).expect("declared");
+        let callable = package
+            .checked()
+            .functions()
+            .callable(function)
+            .expect("declared");
         let keys = callable_parameter_keys(package, &callable).unwrap();
         keys[index].clone()
     }
 
     /// The claimed equality node in `function`'s body.
     fn node(&self, function: &str) -> NodeKey {
-        let graph = self.compiled.checked.package().graph();
-        let identity = graph.callable(function).expect("declared").identity();
+        let graph = self.compiled.checked.package().checker_record();
+        let identity = graph
+            .checked()
+            .functions()
+            .callable(function)
+            .expect("declared")
+            .identity();
         let semantic = graph.semantic_graph();
         let found = semantic
             .nodes()
@@ -195,8 +204,13 @@ impl Unit {
     /// The `index`th occurrence (in the package's own order) of `function`'s
     /// equality node in the function's body.
     fn occurrence_n(&self, function: &str, index: usize) -> filament_exact::Origin {
-        let graph = self.compiled.checked.package().graph();
-        let identity = graph.callable(function).expect("declared").identity();
+        let graph = self.compiled.checked.package().checker_record();
+        let identity = graph
+            .checked()
+            .functions()
+            .callable(function)
+            .expect("declared")
+            .identity();
         let semantic = graph.semantic_graph();
         let key = semantic
             .nodes()
@@ -219,7 +233,7 @@ impl Unit {
     }
 
     fn record_id(&self, name: &str) -> NodeKey {
-        let types = self.compiled.checked.package().graph().scope().types();
+        let types = self.compiled.checked.package().checked().scope().types();
         let record = types
             .composites()
             .find(|declaration| declaration.name() == name)
@@ -927,7 +941,7 @@ fn text_leaf_is_tested(
         .compiled
         .checked
         .package()
-        .graph()
+        .checked()
         .scope()
         .types()
         .composites()

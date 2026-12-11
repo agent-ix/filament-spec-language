@@ -80,7 +80,7 @@ A crate may refer only to crates of a lower rank.
 
 | Rank | Crate | Holds | Lines today |
 | --- | --- | --- | --- |
-| 0 | `fsl-semantics-value` | `value` without `model_query`; the node identity vocabulary from `check` (`node_path.rs`, and from `node_key/mod.rs` `NodeTag`, `NodeRef` unless QSL-4412 moves it to `filament-checked` (FR-400), `PlaceholderId`, `SourceOwner`, `InvalidSourceOwner`, `Owner`, `ModelOwner`, `ModelRootOwner`); the unlimited scalar-limit constant; the primitive fault constructor | about 4,500 |
+| 0 | `fsl-semantics-value` | `value` without `model_query`; the node identity vocabulary from `check` (`node_path.rs`, and from `node_key/mod.rs` `NodeTag`, `NodeRef`, `PlaceholderId`, `SourceOwner`, `InvalidSourceOwner`, `Owner`, `ModelOwner`, `ModelRootOwner`); the unlimited scalar-limit constant; the primitive fault constructor | about 4,500 |
 | 1 | `fsl-semantics-model` | `model`, `value::model_query`, and the items moved down by cuts C-1 to C-5 and C-6a | about 68,500 |
 | 2 | `fsl-semantics-library` | `library` | 2,776 |
 | 3 | `fsl-semantics-check` | `check`, `family`, `source.rs`, the check-side fault builders, the checked integer-division admission functions (`admit_integer_division`, `admit_integer_division_with`, FR-226-AC-13), and the items moved up by cuts C-6b and C-7 | about 201,000 before QSL-4412 |
@@ -105,7 +105,13 @@ fsl-eval, fsl-package, fsl-analyze, fsl-replay, driver, codegen
 Each lower crate keeps the external dependencies it uses today and no more.
 `filament-checked` with `construct` stays on the check crate only (FB-14);
 the value crate reads the admitted division term used by `divide` without
-enabling construction. The model crate likewise depends on
+enabling construction. `observations_of` and its check-only callers, plus the
+checked `PopulationDomain` constructors and the two check-side population
+queries, stay in the existing `fsl-semantics` check module until the rank-3
+check crate is extracted. The population queries temporarily take a model and
+an `EffectiveId`, because the selected domain depends on that evaluation-time
+argument; follow-up work adds a read-side API in `filament-checked` and removes
+the two check queries. The model crate likewise depends on
 `filament-checked` without `construct`, as FR-400 allows for layer-3 `model`.
 This record names no temporal-logic owner: none of the four member crates
 takes `tl-syntax`, `tl-mltl` or `filament-mltl`, so TL lowering does not
@@ -123,7 +129,7 @@ is left behind.
 | C-1 | `FootprintBudget` trait (`check/footprint.rs`) | 17 via `crate::source::footprint`, in `model/{clock_reference, clock_reference/membership, observation, observation/initial, observation/initial/origins, observation/initial/provision, observation/relationships, object_environment/overlay, state}` | Move down, trait and derivation. FR-400 ("Two `check` modules are runtime analyses") requires the footprint derivation (`check/footprint.rs` and `footprint/read_node.rs`, 4,528 lines) in `model`, reading checked terms from `filament-checked`. After QSL-4412 moves `check::ir` there, its other `check` reference is `observation::location_equal_with_work` (4 refs), a work-charged equality over the SV `Location`, which moves down with it. `fsl-eval` reaches the derivation through the model crate, not through `check` |
 | C-2 | `record_node_key`, `model_declaration_key`, `record_form` (`check/lowering/model.rs`); `node_path::source_object_node_key` (`check/node_path.rs`); `clock_reference_target`, `clock_reference_type` (`check/mod.rs`) | 7 + 1 + 3, in `model/{state, observation/encode, observation/document, key, clock_reference, intake}` | Move down. `node_path` goes to the value crate with the identity vocabulary; the record key functions go to `model::key`. They read only `DomainPackageRecord` and `filament-exact` |
 | C-3 | `PlaceStep`, `CollectionShape`, `PlaceRow` (`check/lowering/model.rs`); `ClockField` (`check/timed_model.rs`) | 8, in `model/clock_reference/{path, normalization}` | Use the `filament-checked` types; define none in FSL. `filament_checked::model::timed::ClockPlaceStep` and `ClockCollectionShape` have the same variants and fields as `PlaceStep` and `CollectionShape`, and `CheckedClockField` holds `ClockField`'s owner, field, path, name and presence bit. `model` only reads these (matches and field reads, `model/clock_reference/path.rs`), so it uses their accessors without `construct`. The check-side copies are replaced in QSL-4412 or in this cut; `ClockField`'s `aliases` stay a check-side read. `PlaceRow`, which `filament-checked` does not hold (strings and keys only), moves down to `model::clock_reference` |
-| C-4 | `SourceOwner`, `Owner` (`check/node_key/mod.rs`) | 3, in `model/clock_reference/normalization` | Move down with the identity vocabulary (rank 0). `node_path` and `NodeRef` are what `value` names (3 refs). FR-400 lists `NodeRef` among the identities that move to `filament-checked`: if QSL-4412 has moved it, `value` names the `filament-checked` item and it is not moved to rank 0. `NodeTag` and the owner types go to rank 0 and keep no `check` reference, so FR-400's later graph step can move them to `filament-checked` as a path change |
+| C-4 | `SourceOwner`, `Owner` (`check/node_key/mod.rs`) | 3, in `model/clock_reference/normalization` | Move down with the identity vocabulary (rank 0). `node_path` and `NodeRef` are what `value` names (3 refs). `NodeTag`, `NodeRef` and the owner types go to rank 0, keep no `check` reference and stay there: FR-400's graph step does not move them to `filament-checked`, whose semantic-graph projection carries none of them |
 | C-5 | `variant_type_declarations`, `VariantTypeFault` (`check/assemble.rs`); `VariantTypeDeclaration`, `VariantCaseDeclaration` (`check/check.rs`); `UNBOUNDED_SCALAR_LIMITS` (`check/family.rs` `SCALAR_LIMITS_UNLIMITED`) | 4 + 3, in `model/observation/{encode, document}` | Move down. The function reads one `EffectiveView` and C-2's key function; the constant is a `ScalarLimits` literal and goes to rank 0 |
 | C-6a | The population and model-identity reads of `StateModel` (`model/state.rs`): `covering_population`, `population_domain_key`, `overlapping_populations`, `direct_dense_model_context` | 11, naming `lowering::AdmittedModel::from_view` and its accessors `object_types`, `object_type_model_node_keys`, `model_node_key`, `population_domains`, `populations_of`, `populations_overlapping` (`check/lowering/model.rs`); `PopulationDomain`, `state_clause::{population_of, populations_overlapping}` (`check/state_clause.rs`) | Move down; the methods stay on `StateModel`. These are data reads, see "C-6 in detail" |
 | C-6b | The S3 assembly methods of `StateModel`: `read_dense_data_types`, `read_state_object_types`, `require_object_attributes`, `direct_dense_model`, `operation_table`, and `StateObjectTypesFailure` | 19, naming `AssemblyRefusal`, `AssemblyError`, `AssemblyCause`, `ModelTimeSource`, `AdmittedModel`, `dense_model_data_environment`, `state_object_environment`, `model_operation_table`, `TimedModel::direct_dense` | The caller runs the assembly: the methods move up into the check crate, and `fsl-package`, which already calls the checker, runs them and hands `fsl-eval` the results. See "C-6 in detail" |
@@ -215,8 +221,9 @@ it:
 
 After C-6, `fsl-eval` names neither `AssemblyRefusal` nor
 `StateObjectTypesFailure`. Its other `fsl_semantics::source` refusal types
-(`PackageClauseRefusal`, `PackageProbabilisticRefusal`) are in the FB-14
-re-export gap that QSL-4446 closes (the T12-H extension moved there from QSL-4412). This record adds none.
+(`PackageClauseRefusal`, `PackageProbabilisticRefusal`) are on the FR-060
+T12-H package-admission allowlist, which QSL-4417 owns. This record adds
+none.
 
 ### Visibility
 
@@ -235,7 +242,10 @@ items that cross a new crate boundary widen from `pub(crate)` to `pub`
 inside the member crates, and the facade surface does not widen.
 `spec/architecture/semantics-root-surface.txt`, the public paths of
 `fsl_semantics` measured before the first cut, does not change in any PR
-of this record.
+of this record. FR-400's graph step (QSL-4446) is not a PR of this record: it
+removes the facade's `CheckedGraph` and `ExpressionRecord` paths and moves
+`RewardEvaluator` and `RewardEvaluationFailure` to `model::reward`, and
+updates that file with the change.
 
 ### Facade
 
@@ -294,7 +304,7 @@ Within this record:
 | Facade surface | `spec/architecture/semantics-root-surface.txt`: the public paths of `fsl_semantics` before the first cut. `arch-lint crate-split` fails when the facade differs, and the facade's explicit item lists are checked against it | QSL-4438 |
 | Ranks, after extraction | Cargo refuses a cycle between crates. One `layering.toml` row per member crate with an exact normal list: value names no other member; model names value; library names model and value; check names library, model and value; the facade names the four members and nothing else | QSL-4417 |
 | Producer and checker | `arch-lint trusted-base` (FR-1051) fails on a workspace crate in no class; the four member crates join the trusted-base row that names `fsl-semantics` today | QSL-4417 |
-| Evaluator reaches no checker internals | FB-14 / T12-H. QSL-4412 adds the `one_checked_type` guard (no second checked type, no partial re-export, expiring allowlist); extending T12-H to follow re-exports moves to QSL-4446. After C-6 `fsl-eval` names no `check` item through this split; after QSL-4417 the guard names the check crate's paths | QSL-4412 (guard), QSL-4446 (T12-H), then QSL-4417 |
+| Evaluator reaches no checker internals | FB-14 / T12-H. QSL-4412 adds the `one_checked_type` guard (no second checked type, no partial re-export, expiring allowlist); QSL-4446 extends T12-H to follow re-exports (FR-060). After C-6 `fsl-eval` names no `check` item through this split; after QSL-4417 the guard names the check crate's paths | QSL-4412 (guard), QSL-4446 (T12-H), then QSL-4417 |
 
 The tool's known limits, as ADR-039 records them, apply: function bodies,
 macro bodies and glob re-exports are not followed, so each cut reads the

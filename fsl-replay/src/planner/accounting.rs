@@ -9,15 +9,18 @@ use fsl_eval::simulation::model::ReferenceBudget;
 
 use super::RequestRefusal;
 
+/// The original operation's cumulative accounting and cancellation context
+/// for a bound settlement request.
 #[derive(Clone, Debug)]
-pub(super) struct Context {
+pub struct AccountingContext {
     pub(super) original: ReferenceBudget,
     pub(super) cancel: Cancel,
 }
 
-impl Context {
+impl AccountingContext {
+    /// Retain the original operation's accounting ledger and cancellation handle.
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
-    pub(super) fn new(original: &ReferenceBudget, cancel: &Cancel) -> Self {
+    pub fn new(original: &ReferenceBudget, cancel: &Cancel) -> Self {
         Self {
             original: original.clone(),
             cancel: cancel.clone(),
@@ -90,7 +93,7 @@ impl Context {
         form: &'static str,
     ) -> Result<(), RequestRefusal> {
         struct Meter<'a> {
-            context: &'a Context,
+            context: &'a AccountingContext,
             form: &'static str,
             bytes: u64,
             failure: Option<RequestRefusal>,
@@ -127,15 +130,15 @@ impl Context {
     }
 }
 
-impl Context {
+impl AccountingContext {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn graph_error(
-        error: fsl_package::wire_id::WireGraphError,
+        error: fsl_package_base::wire_id::WireGraphError,
         native: &filament_contract_model::NativeJoinBudget,
         pointer: &str,
         identity_limit: u64,
     ) -> RequestRefusal {
-        use fsl_package::wire_id::{StructuralKeyMaterializationError, WireGraphError};
+        use fsl_package_base::wire_id::{StructuralKeyMaterializationError, WireGraphError};
         match error {
             WireGraphError::Cancelled(cause) => RequestRefusal::Cancelled(cause),
             WireGraphError::IdentityLimit(_) => RequestRefusal::IdentityLimit {
@@ -165,14 +168,14 @@ impl Context {
     pub(super) fn graph(
         &self,
         bytes: &[u8],
-    ) -> Result<fsl_package::wire_id::WireGraph, RequestRefusal> {
+    ) -> Result<fsl_package_base::wire_id::WireGraph, RequestRefusal> {
         self.poll()?;
         let mut native = self
             .original
             .0
             .lock()
             .map_err(|_| RequestRefusal::BudgetPoisoned)?;
-        fsl_package::wire_id::WireGraph::read_package_bytes_accounted(
+        fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
             bytes,
             &mut native,
             self.original.1,
@@ -186,7 +189,7 @@ impl Context {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn structural_value(
         &self,
-        graph: &fsl_package::wire_id::WireGraph,
+        graph: &fsl_package_base::wire_id::WireGraph,
         value: &serde_json::Value,
         pointer: &str,
     ) -> Result<serde_json::Value, RequestRefusal> {
@@ -204,11 +207,11 @@ impl Context {
     }
 }
 
-impl Context {
+impl AccountingContext {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn component_key(
         &self,
-        graph: &fsl_package::wire_id::WireGraph,
+        graph: &fsl_package_base::wire_id::WireGraph,
         package: Option<&str>,
         value: &serde_json::Value,
         assumptions: &[usize],
@@ -220,7 +223,7 @@ impl Context {
             .0
             .lock()
             .map_err(|_| RequestRefusal::BudgetPoisoned)?;
-        fsl_package::wire_id::component_key_structural_accounted(
+        fsl_package_base::wire_id::component_key_structural_accounted(
             graph,
             package,
             value,

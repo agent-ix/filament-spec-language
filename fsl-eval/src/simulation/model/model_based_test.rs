@@ -23,6 +23,9 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::source::AbstractionKey;
 use serde::{Deserialize, Serialize};
 
+mod graph_reads;
+use graph_reads::{frame_by_anchor, function_name, operation_anchor, state_clause_of};
+
 use crate::simulation::order::Expanded;
 use crate::simulation::{
     expansion::{ExpansionLimit, ExpansionStop},
@@ -690,12 +693,12 @@ pub fn run_model_based_test(
     {
         let (declaring, name) = &contract.operation;
         contract.claim = package
-            .graph()
+            .checked()
             .state_clauses()
             .iter()
             .find(|clause| Some(clause.identity()) == clause_node.as_ref())
             .map(|clause| clause.claim().clone());
-        contract.operation_anchor = package.graph().operation_anchor_of(declaring.clone(), name);
+        contract.operation_anchor = operation_anchor(package.checked(), declaring, name);
     }
     Ok(record)
 }
@@ -727,24 +730,17 @@ fn run_selected_clause(
         .clone()
         .find_map(|declaring| {
             declaring
-                .graph()
-                .operation_frame_by_identity(identity.clone())
-                .or_else(|| {
-                    declaring
-                        .graph()
-                        .operation_frame_by_anchor(identity.clone())
-                })
+                .checked()
+                .operation_frame_by_identity(identity)
+                .or_else(|| frame_by_anchor(declaring.checked(), identity))
         })
         .map(|frame| frame.operation())
         .filter(|operation| !operation.declaration().effect().is_empty());
     let is_state = frame.is_some()
         || declaring_packages.clone().any(|declaring| {
-            declaring
-                .graph()
-                .state_clause_by_identity(identity.clone())
-                .is_some()
+            state_clause_of(declaring.checked(), identity).is_some()
                 || declaring
-                    .graph()
+                    .checked()
                     .temporal_clauses()
                     .iter()
                     .any(|clause| *clause.identity() == *identity)
@@ -755,8 +751,8 @@ fn run_selected_clause(
         .chain(package.dependencies().values().map(|library| &**library))
         .find(|declaring| {
             declaring
-                .graph()
-                .evaluator_functions()
+                .checked()
+                .functions()
                 .callable_by_identity(identity)
                 .is_some()
         });
@@ -922,8 +918,8 @@ fn bound_operation(
         return false;
     };
     package
-        .graph()
-        .object_type_key(declaring)
+        .checked()
+        .object_type_key(&declaring)
         .cloned()
         .zip(Identifier::new(name).ok())
         .is_some_and(|(declaring, operation)| {
@@ -1146,7 +1142,7 @@ pub fn run_model_based_state_invariant_with_value_bits(
     let _value_bits = install_value_bits(system, max_value_bits, &[], true)?;
     let valid_invariant = system
         .source_package()
-        .and_then(|package| package.graph().state_clause(clause))
+        .and_then(|package| package.checked().state_clause(clause))
         .is_some_and(|checked| checked.is_invariant());
     if !valid_invariant {
         return Err(ModelBasedTestError::InvalidClause {
@@ -1352,9 +1348,8 @@ fn scalar_limit(limits: &filament_exact::ScalarLimits, kind: filament_exact::Lim
 
 /// The checked name of the clause or value function `identity` selects.
 fn clause_name(system: &ModelSystem<'_>, identity: &NodeKey) -> Option<String> {
-    let graph = system.source_package()?.graph();
-    graph
-        .state_clause_by_identity(identity.clone())
+    let graph = system.source_package()?.checked();
+    state_clause_of(graph, identity)
         .map(|clause| clause.name().to_owned())
         .or_else(|| {
             graph
@@ -1365,7 +1360,8 @@ fn clause_name(system: &ModelSystem<'_>, identity: &NodeKey) -> Option<String> {
         })
         .or_else(|| {
             graph
-                .function_by_identity(identity.clone())
+                .functions()
+                .function_by_identity(identity)
                 .map(|function| function.name().to_owned())
         })
 }
@@ -1392,8 +1388,8 @@ fn dispatch_model_based_test(
         .ok_or_else(|| ModelBasedTestError::InvalidClause {
             clause: format!("{identity:?}"),
         })?;
-    let graph = package.graph();
-    if let Some(checked) = graph.state_clause_by_identity(identity.clone()) {
+    let graph = package.checked();
+    if let Some(checked) = state_clause_of(graph, identity) {
         validate_limits(max_cases, max_trace_length)?;
         if checked.is_invariant() {
             return run_model_based_state_invariant_with_value_bits(
@@ -1449,7 +1445,7 @@ fn dispatch_model_based_test(
             step_cut,
         );
     }
-    if let Some(function) = graph.evaluator_functions().callable_by_identity(identity) {
+    if let Some(function) = graph.functions().callable_by_identity(identity) {
         validate_case_limit(max_cases)?;
         let parameter_types: Vec<ValueType> = function
             .parameters()
@@ -1851,17 +1847,14 @@ fn run_model_based_value_function_entry(
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     validate_case_limit(max_cases)?;
     let function = package
-        .graph()
-        .evaluator_functions()
+        .checked()
+        .functions()
         .callable_by_identity(identity)
         .ok_or_else(|| ModelBasedTestError::InvalidClause {
             clause: format!("{identity:?}"),
         })?;
-    let name = package
-        .graph()
-        .function_by_identity(identity.clone())
-        .map(|function| function.name().to_owned())
-        .ok_or_else(|| ModelBasedTestError::InvalidClause {
+    let name =
+        function_name(package, identity).ok_or_else(|| ModelBasedTestError::InvalidClause {
             clause: format!("{identity:?}"),
         })?;
     let requires_value_bits = function
@@ -1967,11 +1960,8 @@ fn run_model_based_value_function(
     run_limits: ModelBasedRunLimits,
     admission: &dyn RootAdmission,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
-    let name = package
-        .graph()
-        .function_by_identity(identity.clone())
-        .map(|function| function.name().to_owned())
-        .ok_or_else(|| ModelBasedTestError::InvalidClause {
+    let name =
+        function_name(package, identity).ok_or_else(|| ModelBasedTestError::InvalidClause {
             clause: format!("{identity:?}"),
         })?;
     let qualified_name = QualifiedName::unqualified(name.clone()).map_err(|_| {
@@ -1981,7 +1971,7 @@ fn run_model_based_value_function(
     })?;
     let mut domains = Vec::with_capacity(function.parameters().len());
     let mut text_cache = super::domain::TextCache::default();
-    let types = package.graph().scope().types();
+    let types = package.checked().scope().types();
     let orders = BTreeMap::new();
     let mut partitions = Vec::new();
     for (index, (parameter, value_type)) in function.parameters().iter().enumerate() {
@@ -2490,17 +2480,18 @@ fn typed_assignment(
     values: &[Value],
 ) -> Result<Vec<ModelBasedAssignedValue>, ModelBasedTestError> {
     let parameters = package
-        .graph()
+        .checked()
         .semantic_graph()
-        .node(identity.clone())
+        .node(identity)
         .and_then(|node| node.function_parameters())
         .ok_or(ModelBasedTestError::Unspelled)?;
     if parameters.len() != values.len() {
         return Err(ModelBasedTestError::Unspelled);
     }
-    let types = package.graph().scope().types();
+    let types = package.checked().scope().types();
     parameters
-        .into_iter()
+        .iter()
+        .cloned()
         .zip(values)
         .map(|(parameter, value)| {
             Ok(ModelBasedAssignedValue {
@@ -3229,7 +3220,7 @@ fn add_trace_checks(
     let Some(identity) = identity else {
         let invariant = system
             .source_package()
-            .and_then(|package| package.graph().state_clause(clause))
+            .and_then(|package| package.checked().state_clause(clause))
             .is_some_and(|clause| clause.is_invariant());
         checks.evaluated += if invariant {
             u64::try_from(trace.trace.steps.len())

@@ -163,6 +163,7 @@ pub(crate) fn checked_with_mode(
         )
         .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
     let clauses = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .map(|node| node.clause().clone())

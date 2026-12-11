@@ -15,8 +15,8 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_semantics::check::RequirementMap;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -59,7 +59,7 @@ pub struct CallRequirements {
     function: String,
     arguments: Vec<CallArgument>,
     members: Vec<CallRequirement>,
-    temporal_selections: Arc<[fsl_package::TemporalClockSelection]>,
+    temporal_selections: Arc<[fsl_package_base::TemporalClockSelection]>,
 }
 
 impl CallRequirements {
@@ -76,7 +76,7 @@ impl CallRequirements {
     #[implements("FR-621-AC-31")]
     pub(crate) fn with_temporal_selections(
         mut self,
-        selections: Arc<[fsl_package::TemporalClockSelection]>,
+        selections: Arc<[fsl_package_base::TemporalClockSelection]>,
     ) -> Self {
         self.temporal_selections = selections;
         self
@@ -84,7 +84,7 @@ impl CallRequirements {
 
     /// The genuine clock selections retained by this call's compilation.
     #[implements("FR-621-AC-31")]
-    pub fn temporal_selections(&self) -> &[fsl_package::TemporalClockSelection] {
+    pub fn temporal_selections(&self) -> &[fsl_package_base::TemporalClockSelection] {
         &self.temporal_selections
     }
 
@@ -201,7 +201,7 @@ pub fn run_with_requirements<T>(
         request,
         crate::spine::CallEmissionPolicy::Requirements,
         |checked, _, _, selections| {
-            let graph = checked.package().graph();
+            let graph = checked.package().checker_record();
             let members = associate(graph.requirements(), graph, &call.function)
                 .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
             let requirements = CallRequirements::new(call, members)
@@ -227,7 +227,7 @@ pub fn call_requirements_for(
     checked: &crate::spine::CheckedUnit,
     call: &crate::spine::Call,
 ) -> Result<CallRequirements, Box<RunRefusal>> {
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let members = associate(graph.requirements(), graph, &call.function)
         .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
     Ok(CallRequirements::new(call, members))
@@ -250,7 +250,7 @@ pub(crate) fn package_name_of(name: &str) -> Result<LibraryName, Box<RunRefusal>
 /// `graph`, a function synthesized from a clause included; otherwise no member list is returned.
 pub(crate) fn associate(
     records: &RequirementMap,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     function: &str,
 ) -> Result<Vec<CallRequirement>, InternalFault> {
     let mut members = Vec::new();
@@ -286,7 +286,7 @@ mod tests {
         function inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n\
         function sq using v(x: Int[0, 9]): Integer pure { (x + 1) * (x + 1) }\n";
 
-    fn checked(test: impl FnOnce(&CheckedGraph)) {
+    fn checked(test: impl FnOnce(&SourceCheckedGraph)) {
         let source = SourceIdentity::new("a", "u");
         let limits = SpineLimits::default();
         let cancel = Cancel::new();
@@ -321,7 +321,7 @@ mod tests {
         )
         .expect("checks")
         .into_value();
-        test(unit.package().graph());
+        test(unit.package().checker_record());
     }
 
     /// FR-395-AC-10: a `value-validity` record with no owner, or with an

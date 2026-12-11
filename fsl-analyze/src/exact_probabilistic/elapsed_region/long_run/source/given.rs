@@ -521,11 +521,11 @@ where
 mod eligible_map_tests {
     use super::super::{key, Source};
     use super::*;
+    use filament_checked::model::probabilistic::ProbForm;
     use filament_exact::{Cancel, WorkScope};
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
     use fsl_replay::{ProbabilityDocumentLimits, ProbabilityKeyAdmission};
-    use filament_checked::model::probabilistic::ProbForm;
     use ix_trace_rs::trace;
 
     fn exercise(maximum: u64, all_ineligible: bool) {
@@ -551,7 +551,7 @@ mod eligible_map_tests {
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
         let timed = TimedSystem::new(&system, "M").unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("native delay fraction")
         };
@@ -599,8 +599,7 @@ mod eligible_map_tests {
         .unwrap();
         let keys = key::NativeKeys::new(
             &timed,
-            &grid.caps,
-            grid.scale,
+            (&grid.caps, grid.scale),
             Some(&reference),
             None,
             IdentityLimits::default(),

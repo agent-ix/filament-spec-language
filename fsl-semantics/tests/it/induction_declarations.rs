@@ -4,8 +4,8 @@
 
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{AbstractionRefusal, CheckCause, InductionName, InductionRefusal};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -27,7 +27,7 @@ fn raw_source(body: &str) -> String {
     )
 }
 
-fn check(declaration: &str) -> Result<CheckedGraph, Vec<InductionRefusal>> {
+fn check(declaration: &str) -> Result<SourceCheckedGraph, Vec<InductionRefusal>> {
     let document = config_version_document(
         attempt_update_modifies_version_number(),
         Vec::new(),

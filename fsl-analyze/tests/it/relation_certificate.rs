@@ -55,12 +55,7 @@ impl Fixture {
 
     /// The package's one checked model relation.
     fn relation(&self) -> &CheckedModelRelation {
-        &self.package.graph().step_relations()[0]
-    }
-
-    /// The source facts the graph keeps beside that relation.
-    fn relation_facts(&self) -> &fsl_semantics::source::RelationFacts {
-        &self.package.graph().step_relation_facts()[0]
+        &self.package.checked().step_relations()[0]
     }
 
     fn from_parts(package: CheckedPackage, document: Vec<u8>) -> Self {
@@ -122,7 +117,7 @@ impl Fixture {
                         .expect("the subject retains its checked owner")
                 })
                 .collect(),
-            claim: self.package.graph().step_relations()[0]
+            claim: self.package.checked().step_relations()[0]
                 .occurrence()
                 .expect("the authored relation occurrence")
                 .clone(),
@@ -173,9 +168,11 @@ impl Fixture {
 
     fn initial_keys(&self) -> Vec<StateKey> {
         let subjects = self.subjects();
-        let system =
-            ModelSystem::for_alias(subjects[0].simulation.clone(), &self.relation().aliases()[0])
-                .expect("model admits");
+        let system = ModelSystem::for_alias(
+            subjects[0].simulation.clone(),
+            &self.relation().aliases()[0],
+        )
+        .expect("model admits");
         let mut keys: Vec<_> = system
             .try_initial()
             .expect("the fixture native initial domain constructs")
@@ -1059,11 +1056,7 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
         "relation Det using v over (x: V::Vault::step, y: V::Vault::step) { 1 mod x.i >= y.i }",
     ] {
         let fixture = Fixture::new(Vault::Secure, text);
-        let relation = ModelRelationDescriptor::of_source(
-            &fixture.package,
-            fixture.relation(),
-            fixture.relation_facts(),
-        )
+        let relation = ModelRelationDescriptor::of_source(&fixture.package, fixture.relation())
             .expect("the package owns the checked relation");
         assert_eq!(relation.aliases(), fixture.relation().aliases());
         let executions: Vec<_> = fixture

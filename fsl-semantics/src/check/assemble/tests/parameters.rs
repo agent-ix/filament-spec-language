@@ -4,8 +4,13 @@
 use super::*;
 
 /// The object type `function`'s first parameter names, in `checked`.
-pub(super) fn first_parameter(checked: &crate::check::SourceCheckedGraph, function: &str) -> ValueType {
+pub(super) fn first_parameter(
+    checked: &crate::check::SourceCheckedGraph,
+    function: &str,
+) -> ValueType {
     checked
+        .checked()
+        .functions()
         .callable(function)
         .unwrap_or_else(|| panic!("{function} is checked"))
         .parameters()[0]
@@ -14,9 +19,13 @@ pub(super) fn first_parameter(checked: &crate::check::SourceCheckedGraph, functi
 }
 
 /// The object type the invariant `clause` is over, in `checked`.
-pub(super) fn clause_context(checked: &crate::check::SourceCheckedGraph, clause: &str) -> ValueType {
+pub(super) fn clause_context(
+    checked: &crate::check::SourceCheckedGraph,
+    clause: &str,
+) -> ValueType {
     ValueType::Reference(
         checked
+            .checked()
             .state_clauses()
             .iter()
             .find(|checked| checked.name() == clause)
@@ -24,4 +33,12 @@ pub(super) fn clause_context(checked: &crate::check::SourceCheckedGraph, clause:
             .context()
             .clone(),
     )
+}
+
+/// The callable function `name` of `graph`.
+pub(super) fn callable_of<'g>(
+    graph: &'g crate::check::SourceCheckedGraph,
+    name: &str,
+) -> Option<filament_checked::model::function::CallableFunction<'g>> {
+    graph.checked().functions().callable(name)
 }

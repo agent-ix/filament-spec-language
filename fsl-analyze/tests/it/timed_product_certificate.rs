@@ -207,7 +207,7 @@ pub(crate) fn request<'a>(world: &'a World, claim: &str) -> ProductRequest<'a> {
             simulation: world.request(),
             proof_bounds: Vec::new(),
         },
-        claim: crate::claims::claim_ref(world.package.graph(), claim),
+        claim: crate::claims::claim_ref(world.package.checker_record(), claim),
         limits: ExactProbLimits::default(),
     }
 }
@@ -324,7 +324,7 @@ pub(crate) fn check(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     check_over(
         world,
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         claim,
         document,
     )
@@ -348,9 +348,10 @@ fn check_over_with_accounting(
     document: &Value,
     accounting: filament_exact::ScalarLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let identity = claim_identity(
-        crate::claims::claim_ref(world.package.graph(), claim),
-    )
+    let identity = claim_identity(crate::claims::claim_ref(
+        world.package.checker_record(),
+        claim,
+    ))
     .expect("an identity");
     world.checker().check_document(
         claims,
@@ -376,7 +377,7 @@ fn check_in_timed_scope(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     check_over_with_accounting(
         world,
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         claim,
         document,
         timed_world::METER,
@@ -469,7 +470,7 @@ fn a_timed_value_certificate_over_a_foreign_claim_list_is_refused() {
     let foreign = retx(GUARD, true, "", &every_deadlines());
     let doc = document(&settle(&world, "Deadline"));
     assert!(accepted(&world, "Deadline", &doc));
-    let claims = foreign.package.graph().probabilistic_model().claims();
+    let claims = foreign.package.checked().probabilistic_model().claims();
     assert!(matches!(
         check_over(&world, claims, "Deadline", &doc),
         Err(ProbabilityDocumentError::IdentityMismatch)
@@ -896,7 +897,8 @@ fn workload_infinite_mean_checker_keeps_mixed_shapes_on_the_region_route() {
         let mut typed =
             fsl_replay::read_probability_certificate(source_bytes, limits(), &Cancel::new())
                 .expect("source certificate parses");
-        let target_claim = crate::claims::claim_ref(target_world.package.graph(), "MeanTime");
+        let target_claim =
+            crate::claims::claim_ref(target_world.package.checker_record(), "MeanTime");
         typed.identity = claim_identity(target_claim).expect("target identity");
         typed.targets.clear();
         let doc: Value = serde_json::from_slice(
@@ -1464,7 +1466,7 @@ fn a_timed_digital_key_retains_every_clock_and_the_deadline_fact() {
     );
     let doc = document(&settle(&world, "Deadline"));
     assert_eq!(doc["objective"]["timed"]["route"], "digital");
-    let claim = crate::claims::claim_ref(world.package.graph(), "Deadline");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Deadline");
     let system = world.system();
     let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject().alias)
         .expect("a timed subject");
@@ -2963,9 +2965,10 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
         max_rational_bits: 4,
         ..ExactProbLimits::default()
     };
-    let identity = claim_identity(
-        crate::claims::claim_ref(world.package.graph(), "Lax"),
-    )
+    let identity = claim_identity(crate::claims::claim_ref(
+        world.package.checker_record(),
+        "Lax",
+    ))
     .expect("an identity");
     let subject = world.checker();
     for (bytes, role) in [
@@ -2979,7 +2982,7 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
         ),
     ] {
         let checked = subject.check_document_as(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &identity,
             bytes.expect("the record carries the document"),
             role,
@@ -3336,12 +3339,13 @@ fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
 fn a_given_draw_product_over_the_edge_limit_is_refused() {
     let world = three_given([1, 3, 2], ">= 0.75625");
     let doc = document(&settle(&world, "Late"));
-    let identity = claim_identity(
-        crate::claims::claim_ref(world.package.graph(), "Late"),
-    )
+    let identity = claim_identity(crate::claims::claim_ref(
+        world.package.checker_record(),
+        "Late",
+    ))
     .expect("an identity");
     let refused = world.checker().check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &identity,
         &serde_json::to_vec(&doc).expect("serializes"),
         fsl_replay::ProbabilityDocumentLimits {
@@ -4396,7 +4400,7 @@ fn certificate_route(
     claim: &str,
 ) -> Result<fsl_replay::TimedProbabilityRoute, ProbabilityDocumentError> {
     world.checker().timed_certificate_route(
-        crate::claims::claim_ref(world.package.graph(), claim).claim(),
+        crate::claims::claim_ref(world.package.checker_record(), claim).claim(),
         fsl_replay::ProbabilityDocumentLimits {
             bytes: 1_000_000,
             storage_bytes: 16_000_000,

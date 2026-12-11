@@ -36,8 +36,6 @@ use crate::simulation::{
     EncodingRefusal, ExpansionStop, Permutation, SymmetryClass, SymmetryGroup,
 };
 
-pub use fsl_semantics::evaluator::fairness_preserving_copy_group;
-
 /// The population whose "keys" are a clause's trace variables.
 pub fn copy_population() -> DeclarationKey {
     DeclarationKey {

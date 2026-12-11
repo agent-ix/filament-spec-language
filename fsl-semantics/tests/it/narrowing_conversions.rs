@@ -2,12 +2,12 @@
 //! Explicit conversion classes use declared bounds; guards prove obligations.
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{Code, SourceIdentity};
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::intake::SelectedModels;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
-fn check(source: &str, mode: CheckMode) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(source: &str, mode: CheckMode) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{source}");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -33,7 +33,7 @@ fn check(source: &str, mode: CheckMode) -> Result<CheckedGraph, Vec<SemanticChec
     )
 }
 
-fn assert_operation(source: &str, identity: &str, mode: CheckMode) -> CheckedGraph {
+fn assert_operation(source: &str, identity: &str, mode: CheckMode) -> SourceCheckedGraph {
     let graph = check(source, mode).unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
     let operations: Vec<_> = graph
         .semantic_graph()
@@ -68,7 +68,7 @@ fn assert_operation(source: &str, identity: &str, mode: CheckMode) -> CheckedGra
     graph
 }
 
-fn assert_parameter_narrow(graph: &CheckedGraph) {
+fn assert_parameter_narrow(graph: &SourceCheckedGraph) {
     use fsl_semantics::check::{BodyTerm, LeafTerm, MemberTerm};
     let parameter = graph
         .semantic_graph()

@@ -740,11 +740,9 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
     )
     .expect("the emitted package admits");
     let mut join_budget = package_limits.native_join_limits().budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut join_budget)
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut join_budget)
         .expect("identity rows join");
-    let equality = emission
-        .equality_witness(&admitted, &mut join_budget)
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut join_budget)
         .expect("the equality witness joins");
     let bare = BarePackage::new(&admitted)
         .with_supply(
@@ -2372,7 +2370,7 @@ fn avail2_every_scheduler_long_run_refutations_replay_their_induced_chains() {
     let item = claim_identity(world.claim("Proof")).unwrap();
     assert!(matches!(
         subject.check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             proof_bytes,
             limits(),

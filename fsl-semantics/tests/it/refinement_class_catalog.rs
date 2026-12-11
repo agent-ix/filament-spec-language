@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 
 use crate::refinement_declarations::{refinements, Refinement};
 use filament_exact::ValueType;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{KeyedCatalogClass, RefinementCatalogClass, RefinementCatalogNode};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use filament_semantic_value::checking::CheckingLimits;
@@ -49,7 +49,7 @@ const DIAMOND_ROWS: &str = "refinement R using inf abstract Spec concrete Impl {
      step Impl::Base2::op -> stutter;\n\
      }\n";
 
-fn checked(concrete: (&str, &[u8]), body: &str) -> CheckedGraph {
+fn checked(concrete: (&str, &[u8]), body: &str) -> SourceCheckedGraph {
     let spec = counter_spec();
     check_with(
         PROFILES,
@@ -59,10 +59,10 @@ fn checked(concrete: (&str, &[u8]), body: &str) -> CheckedGraph {
     .unwrap_or_else(|refusals| panic!("{body}: {refusals:?}"))
 }
 
-fn the_refinement(graph: &CheckedGraph) -> Refinement<'_> {
+fn the_refinement(graph: &SourceCheckedGraph) -> Refinement<'_> {
     let all = refinements(&graph);
     let [refinement] = all[..] else {
-        panic!("one refinement: {:?}", graph.refinements());
+        panic!("one refinement: {:?}", graph.checked().refinements());
     };
     refinement
 }

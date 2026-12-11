@@ -263,7 +263,7 @@ mod tests {
     #[trace("FR-487-AC-4")]
     fn own_match_reads_real_checked_conjuncts_and_skips_ended_traces() {
         let unit = fixture("a.step.op = b.step.op");
-        let clause = &unit.package.graph().hyper_clauses()[0];
+        let clause = &unit.package.checked().hyper_clauses()[0];
         let package = SubjectPackage::Source {
             package: &unit.package,
             read: None,
@@ -313,7 +313,7 @@ mod tests {
             "a.step.op != b.step.op and a.step.op = b.step.op",
         ] {
             let unit = fixture(condition);
-            let clause = &unit.package.graph().hyper_clauses()[0];
+            let clause = &unit.package.checked().hyper_clauses()[0];
             let package = SubjectPackage::Source {
                 package: &unit.package,
                 read: None,
@@ -349,13 +349,13 @@ mod tests {
     #[trace("FR-487-AC-4")]
     fn own_package_match_evaluates_its_conjunct_and_refuses_malformed_label_arity() {
         let unit = fixture("a.step.op = b.step.op");
-        let clause = &unit.package.graph().hyper_clauses()[0];
+        let clause = &unit.package.checked().hyper_clauses()[0];
         let packages = fsl_model_intake::package_input([
             crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
         ])
         .expect("the original domain admits");
         let read_limits =
-            fsl_package::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
+            fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
         let mut joins = read_limits.native_join_budget();
         let evidence =
             fsl_package::checked_package_evidence(&packages, &std::collections::BTreeMap::new())
@@ -368,16 +368,12 @@ mod tests {
             &mut joins,
         )
         .expect("the genuine emission admits");
-        let identities = unit
-            .emitted_unit
-            .emission()
-            .identity_rows(&admitted, &mut joins)
-            .expect("the emission identity rows join");
-        let equality = unit
-            .emitted_unit
-            .emission()
-            .equality_witness(&admitted, &mut joins)
-            .expect("the emission equality witness joins");
+        let identities =
+            fsl_package::identity_rows(&unit.emitted_unit.emission(), &admitted, &mut joins)
+                .expect("the emission identity rows join");
+        let equality =
+            fsl_package::equality_witness(&unit.emitted_unit.emission(), &admitted, &mut joins)
+                .expect("the emission equality witness joins");
         let bare = fsl_package::BarePackage::new(&admitted)
             .with_canonical_bytes(unit.emitted.bytes())
             .with_supply(

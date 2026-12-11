@@ -71,8 +71,8 @@ fn malformed_deep_enum_and_quantity_members_keep_delayed_kind_refusals() {
             b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nenum Color { RED, GREEN }\ndimension Time;\nunit s : Time = rational(1, 1);\nfunction color using v(c: Color): Color pure { c }\nfunction amount using v(q: Quantity<s>): Quantity<s> pure { q }\n",
             &packages, &crate::spine::DependencyInput::default(), crate::spine::SpineLimits::default(),
         ).expect("the actual enum and unit declarations check");
-        let scope = compiled.package.graph().scope();
-        let forms = Forms::new(scope.types(), scope.enums()).in_world(compiled.package.graph().package_name(), None);
+        let scope = compiled.package.checker_record().scope();
+        let forms = Forms::new(scope.types(), compiled.package.checked().scope().enums()).in_world(compiled.package.checked().package_name(), None);
         let shape = scope.enums()[0].shape();
         let owner = shape.variants().next().expect("enum has members").owner().clone();
         let name = declaration_form(&owner).expect("enum declaration has a canonical name");

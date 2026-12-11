@@ -4,6 +4,7 @@
 //! so candidate protocol states keep the selected memory component and
 //! canonical protocol identity during refinement exploration and replay.
 
+use filament_checked::model::protocol::CheckedProtocol;
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_eval::model_subject::ProtocolSubject;
@@ -17,7 +18,6 @@ use fsl_eval::simulation::{
 };
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{Setting, SettingLimits};
-use filament_checked::model::protocol::CheckedProtocol;
 use ix_trace_rs::implements;
 
 use crate::certificate::protocol_fairness::{fairness_set, FairnessInputs};
@@ -208,7 +208,11 @@ impl<'a> AbstractProtocolSystem<'a> {
             ))?;
         let mut required_temporal_fairness = Vec::new();
         for requirement in checked_protocol.requirements() {
-            let Some(clause) = package.graph().temporal_clauses().get(requirement.temporal()) else {
+            let Some(clause) = package
+                .checked()
+                .temporal_clauses()
+                .get(requirement.temporal())
+            else {
                 return Err(ProtocolRefusal::Fault(
                     filament_semantic_value::catalog::InternalFault::new(
                         "protocol-refinement",

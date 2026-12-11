@@ -847,7 +847,7 @@ fn subject(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cx.cancel)?;
+    let claim = bind_claim(claims, item, cx.cancel)?;
     let ProbForm::LongRunFraction {
         bound,
         predicate,

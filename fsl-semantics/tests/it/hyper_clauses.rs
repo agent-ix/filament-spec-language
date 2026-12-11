@@ -9,31 +9,31 @@
 use filament_checked::model::capability::Capability;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::hyper::HyperUnsupported;
-use filament_checked::model::temporal::TemporalProfile;
-use filament_checked::node::{CheckedNode, NodeKind};
-use filament_exact::{NodeKey, PathSegment};
-use filament_semantic_value::checking::CheckMode;
-use filament_semantic_value::checking::CheckingLimits;
-use fsl_foundation::diagnostic::{Code, StageFailure};
-use fsl_foundation::Span;
-use fsl_semantics::check::{
-    check_hyper_clauses, claim_requirements, relation_code_claim, CheckCause, CheckedHyper, HyperCause,
-    PackageDeclarations, SemanticCheckRefusal, TemporalCause,
-};
 use filament_checked::model::hyper::{
     AtomSlot, CheckedAtomCondition, CheckedHyperClause, CheckedModelRelation, CheckedQuantifier,
     CheckedStepPredicate, CopyGroup, HyperIdentity, ObjectParameter, QuantifierKind, StepRead,
 };
 use filament_checked::model::operation::OperationKey;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::{CheckedFormula, FormulaNode, FormulaNodeId};
+use filament_checked::node::{CheckedNode, NodeKind};
+use filament_exact::{NodeKey, PathSegment};
+use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::ExpressionLocation;
-use std::collections::BTreeMap;
-use fsl_semantics::source::{HyperClauseFacts, RelationFacts};
+use fsl_foundation::diagnostic::{Code, StageFailure};
+use fsl_foundation::Span;
+use fsl_semantics::check::{
+    check_hyper_clauses, claim_requirements, relation_code_claim, CheckCause, CheckedHyper,
+    HyperCause, PackageDeclarations, SemanticCheckRefusal, TemporalCause,
+};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
+use fsl_semantics::source::{HyperClauseFacts, RelationFacts};
 use ix_trace_rs::trace;
 use serde_json::json;
+use std::collections::BTreeMap;
 
 use crate::model_operations::{
     config_version_document_with_operations, empty_frame, operation, operation_parameter,
@@ -387,10 +387,7 @@ fn the_adr_clauses_bind_their_aliases_parameters_and_match_conjuncts() {
     let [parameter] = noninterference.parameters() else {
         panic!("one object parameter");
     };
-    assert_eq!(
-        (parameter.name(), parameter.alias()),
-        ("v", "V")
-    );
+    assert_eq!((parameter.name(), parameter.alias()), ("v", "V"));
     assert_eq!(noninterference.mu_universal().len(), 2);
     assert!(noninterference.mu_existential().is_empty());
     let reads: Vec<_> = noninterference.mu_universal()[1]
@@ -906,10 +903,11 @@ fn a_symmetric_clause_has_a_copy_group_and_an_asymmetric_one_has_none() {
 #[test]
 fn a_copy_group_carries_the_exchange_of_the_body_s_atoms() {
     use filament_checked::construct::copy_generator;
-    let generator =
-        |first, second, atoms: &[usize]| copy_generator(first, second, atoms.to_vec());
+    let generator = |first, second, atoms: &[usize]| copy_generator(first, second, atoms.to_vec());
     assert_eq!(
-        clause(&["V"], &non_interference()).copy_group().generators(),
+        clause(&["V"], &non_interference())
+            .copy_group()
+            .generators(),
         [generator(0, 1, &[0])]
     );
     let each = "hyper H using inf over behaviours (v: V::ConfigVersion) \
@@ -942,6 +940,70 @@ fn a_copy_group_carries_the_exchange_of_the_body_s_atoms() {
          forall trace a of V forall trace b of V \
          { always holds(v.versionNumber @ a = 0) }";
     assert!(clause(&["V"], one).copy_group().generators().is_empty());
+}
+
+/// FR-400-AC-70 (source route): the fairness-preserving copy group of each
+/// clause is the one recorded before the group was stored on the clause.
+#[trace("FR-400-AC-70")]
+#[test]
+fn each_clause_has_the_recorded_fairness_preserving_copy_group() {
+    const FAIR: &str = "fair weak V::ConfigVersion::step;";
+    let header = "hyper H using inf over behaviours (v: V::ConfigVersion)";
+    let pair = |a: &str, b: &str| {
+        format!(
+            "{header} forall trace a of V {a} forall trace b of V {b} {STEP_INPUT_MATCH} \
+             {{ {READ_A_B} }}"
+        )
+    };
+    let two_classes = |a: &str, c: &str| {
+        format!(
+            "{header} forall trace a of V {a} forall trace b of V {a} \
+             forall trace c of V {c} forall trace d of V {c} \
+             {{ always (holds(v.versionNumber @ a = v.versionNumber @ b) \
+             and holds(v.versionNumber @ c = v.versionNumber @ d)) }}"
+        )
+    };
+    let three = format!(
+        "{header} forall trace a of V forall trace b of V forall trace c of V \
+         {{ always (holds(v.versionNumber @ a = v.versionNumber @ b) \
+         and holds(v.versionNumber @ b = v.versionNumber @ c) \
+         and holds(v.versionNumber @ a = v.versionNumber @ c)) }}"
+    );
+    let corpus = [
+        ("non-interference", non_interference()),
+        ("fair on one", pair(FAIR, "")),
+        ("fair on both", pair(FAIR, FAIR)),
+        ("three", three),
+        ("two classes", two_classes("", "")),
+        ("first class fair", two_classes(FAIR, "")),
+        ("second class fair", two_classes("", FAIR)),
+        ("opaque", OPAQUE.to_owned()),
+    ];
+    let mut out = String::new();
+    for (name, declaration) in corpus {
+        let checked = clause(&["V"], &declaration);
+        let render = |group: &CopyGroup| {
+            let generators: Vec<_> = group
+                .generators()
+                .iter()
+                .map(|generator| {
+                    (
+                        generator.first(),
+                        generator.second(),
+                        generator.atoms().to_vec(),
+                    )
+                })
+                .collect();
+            format!("{:?} {generators:?}", group.classes())
+        };
+        let kept = checked.0.fairness_preserving_copy_group();
+        out.push_str(&format!(
+            "{name}: all {} kept {}\n",
+            render(checked.copy_group()),
+            render(kept)
+        ));
+    }
+    assert_eq!(out, include_str!("fr400_copy_groups.expected"), "{out}");
 }
 
 /// TC-605: a bound relation exposes an operation-contract claim, while an
@@ -980,8 +1042,8 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
     let bound = graph
         .check_abstraction(&[binding])
         .expect("the binding checks");
-    let code = relation_code_claim(det.0.executions(), &det.1, &bound)
-        .expect("every operation is bound");
+    let code =
+        relation_code_claim(det.0.executions(), &det.1, &bound).expect("every operation is bound");
     assert_eq!(code.kind(), Capability::OperationContract);
     assert_ne!(code.kind(), det.0.claim().kind());
     assert_eq!(det.0.claim().kind(), Capability::TemporalSatisfaction);
@@ -1000,7 +1062,7 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
             &crate::reward_evaluator::ZeroRewardEvaluator,
         )
         .expect("bound relation checks");
-    let [relation] = checked.step_relations() else {
+    let [relation] = checked.checked().step_relations() else {
         panic!("one checked relation");
     };
     let occurrence = relation.occurrence().expect("claim occurrence");
@@ -1022,7 +1084,7 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
         .check_abstraction(&[])
         .expect("the empty relation checks");
     assert!(relation_code_claim(det.0.executions(), &det.1, &unbound).is_none());
-    let [unbound_relation] = graph.step_relations() else {
+    let [unbound_relation] = graph.checked().step_relations() else {
         panic!("one unbound relation");
     };
     let occurrence = unbound_relation
@@ -2220,8 +2282,8 @@ fn a_step_relations_executions_are_its_own_units_packages_operations() {
             &crate::reward_evaluator::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("b's relation checks: {refusals:?}"));
-    let [relation] = graph.step_relations() else {
-        panic!("one relation: {:?}", graph.step_relations());
+    let [relation] = graph.checked().step_relations() else {
+        panic!("one relation: {:?}", graph.checked().step_relations());
     };
     let packages: Vec<&str> = relation
         .executions()

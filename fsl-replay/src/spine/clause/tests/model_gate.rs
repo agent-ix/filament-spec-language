@@ -10,7 +10,11 @@ use std::collections::BTreeSet;
 use super::*;
 use crate::spine::{CompileRefusal, SuppliedLibrary};
 use filament_checked::model::operation::OperationKey;
-use fsl_semantics::check::{AbstractionKey, AbstractionRefusal, AssemblyCause, AssemblyError, AuthoredBinding, CheckCause, FrameBinding, MalformedEntry, ModelFamily, ObjectBinding, OwnerKind, PopulationBinding, ProfileCause, RustField, RustPath, RustReceiver};
+use fsl_semantics::check::{
+    AbstractionKey, AbstractionRefusal, AssemblyCause, AssemblyError, AuthoredBinding, CheckCause,
+    FrameBinding, MalformedEntry, ModelFamily, ObjectBinding, OwnerKind, PopulationBinding,
+    ProfileCause, RustField, RustPath, RustReceiver,
+};
 use fsl_semantics::value::{
     always_roles, DefinitionRole, HeaderLayer, LayerForm, ModelRole, TemporalRole,
 };
@@ -155,7 +159,7 @@ fn an_operation_body_needs_the_model_profile() {
     let with_call = format!("{BODY}\n{CALL}");
     let (_, compiled) = compile(&[("v", MODEL)], &with_call);
     let compiled = compiled.expect("the model profile admits the body");
-    let tables = compiled.package.graph().dispatch_tables();
+    let tables = compiled.package.checked().dispatch_tables();
     assert_eq!(tables.len(), 1);
     assert_eq!(tables[0].candidate_count(), 1, "the operation has a body");
 }
@@ -200,7 +204,7 @@ fn a_dispatched_call_and_a_lookup_need_the_model_profile() {
 
     let (_, compiled) = compile(&[("v", MODEL)], &format!("{BODY}\n{CALL}"));
     let compiled = compiled.expect("the model profile admits the call");
-    let tables = compiled.package.graph().dispatch_tables();
+    let tables = compiled.package.checked().dispatch_tables();
     assert_eq!(tables.len(), 1, "the call resolves to size's table");
     assert_eq!(tables[0].candidate_count(), 1);
     compile(&[("v", MODEL)], LOOKUP)
@@ -403,7 +407,7 @@ fn the_temporal_layer_admits_model_constructs_through_its_closure() {
     let declarations = format!("{LOOKUP}\n{ABSTRACTION}\n{BODY}\n{CALL}");
     let (_, compiled) = compile(&[("v", TEMPORAL)], &declarations);
     let compiled = compiled.expect("the temporal layer includes the model layer");
-    assert_eq!(compiled.package.graph().dispatch_tables().len(), 1);
+    assert_eq!(compiled.package.checked().dispatch_tables().len(), 1);
 
     let wire: serde_json::Value = serde_json::from_slice(compiled.emitted.bytes()).unwrap();
     let selected: BTreeSet<&str> = wire["lock"]["definition_selections"]
@@ -634,7 +638,7 @@ fn an_abstraction_declaration_needs_the_model_profile() {
     ];
     let expected = compiled
         .package
-        .graph()
+        .checker_record()
         .check_abstraction(&authored)
         .expect("the bindings check")
         .with_sites(relation.sites().to_vec());

@@ -52,7 +52,7 @@ fn closed_and_protocol_bodies_observe_arguments_and_kernel_charges() {
     let package = package_with("function keep using v(x: Integer): Integer pure { x }")
         .expect("the real source package checks");
     let expression = package
-        .graph()
+        .checker_record()
         .check_expression(
             vec![
                 ("a".to_owned(), ValueType::Integer),
@@ -148,7 +148,7 @@ fn checked_expression_argument_refusals_leave_the_evaluation_meter_unchanged() {
     let package = package_with("function keep using v(x: Integer): Integer pure { x }")
         .expect("the source package checks");
     let expression = package
-        .graph()
+        .checker_record()
         .check_expression(
             vec![("x".to_owned(), ValueType::Integer)],
             &Expression::binary(

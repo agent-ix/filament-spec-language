@@ -400,7 +400,7 @@ fn a_checked_protocol_retains_its_channels_and_control_topology() {
     );
     let checked = spine_check_over(&unit, &widget_with_touch())
         .unwrap_or_else(|refusal| panic!("the protocol checks on the spine: {refusal}"));
-    let [protocol] = checked.package().graph().protocols() else {
+    let [protocol] = checked.package().checked().protocols() else {
         panic!("one checked protocol");
     };
 

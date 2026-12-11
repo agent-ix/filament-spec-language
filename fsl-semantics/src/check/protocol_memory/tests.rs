@@ -10,7 +10,7 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use crate::check::{
-    CheckCause, SourceCheckedGraph, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal,
+    CheckCause, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal, SourceCheckedGraph,
 };
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{
@@ -124,6 +124,7 @@ fn located<'t>(text: &'t str, cause: &ProtocolAnchorCause) -> &'t str {
 
 fn models(graph: &SourceCheckedGraph) -> Vec<MemoryModelName> {
     graph
+        .checked()
         .protocol("Flow")
         .expect("the checked protocol")
         .memory()
@@ -328,7 +329,7 @@ fn each_fence_ordering_is_recorded() {
         let graph = checks(&protocol(&format!(
             "sequence Main {{ fence Barrier ordering {written}; }}"
         )));
-        let memory = &graph.protocol("Flow").expect("checked").memory();
+        let memory = &graph.checked().protocol("Flow").expect("checked").memory();
         let [fence] = &memory.fences()[..] else {
             panic!("one fence: {memory:?}");
         };
@@ -531,7 +532,10 @@ fn classes(source: &str) -> Vec<(String, Option<AccessClass>, Option<AccessOrder
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
-    let checked = graph.protocol("Flow").expect("the checked protocol");
+    let checked = graph
+        .checked()
+        .protocol("Flow")
+        .expect("the checked protocol");
     checked
         .memory()
         .accesses()
@@ -665,6 +669,7 @@ fn store_buffering_checks_under_every_memory_model() {
             .expect("checks");
         assert!(
             graph
+                .checked()
                 .protocol("Flow")
                 .expect("checked")
                 .memory()
@@ -675,6 +680,7 @@ fn store_buffering_checks_under_every_memory_model() {
         );
         assert_eq!(
             graph
+                .checked()
                 .protocol("Flow")
                 .expect("checked")
                 .memory()
@@ -866,7 +872,10 @@ fn atomicity_follows_the_written_ordering() {
                 &crate::check::test_support::ZeroRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
-        let checked = graph.protocol("Flow").expect("the checked protocol");
+        let checked = graph
+            .checked()
+            .protocol("Flow")
+            .expect("the checked protocol");
         checked
             .memory()
             .accesses()
@@ -911,4 +920,58 @@ fn atomicity_follows_the_written_ordering() {
         &[("Sy", "Y", STORE, "")],
     ));
     assert_eq!((local[0].1, local[0].2), (false, Some(AccessClass::Local)));
+}
+
+/// A protocol refused at S3, declared ahead of the clean ones, changes no
+/// clean protocol's access records.
+#[trace("TC-1298", "FR-503-AC-7")]
+#[test]
+fn a_refused_protocol_leaves_later_protocols_access_records() {
+    const BROKEN: &str = "protocol Broken using pp over (input: M::Actor) on origin {\n\
+         role X on M::Cell;\n\
+         run parallel P { branch a sequence A { } branch b sequence B { } } join all [a, ghost];\n\
+         finish End as (outcome: Boolean) { true };\n\
+         }\n";
+    type Records = Vec<(String, Option<AccessClass>, Option<AccessOrdering>)>;
+    let first = sb("", "ordering release", "ordering acquire");
+    let (clauses, flow) = first.split_at(first.find("protocol Flow").expect("Flow"));
+    let second = sb("", "ordering seq_cst", "ordering relaxed");
+    let other = second[clauses.len()..].replace("protocol Flow", "protocol Other");
+    let records = |source: &str, name: &str| -> (Records, Vec<String>) {
+        let (_, assembled) = assemble_model(source, store_buffering_model());
+        let graph = assembled
+            .check_with_protocol_results(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &crate::check::test_support::ZeroRewardEvaluator,
+            )
+            .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
+        let checked = graph.checked().protocol(name).expect("the checked protocol");
+        let records = checked
+            .memory()
+            .accesses()
+            .iter()
+            .map(|access| {
+                let control = checked
+                    .controls()
+                    .control(access.node())
+                    .expect("in the tree");
+                (control.name().to_owned(), access.class(), access.ordering())
+            })
+            .collect();
+        let refused = graph
+            .protocol_refusals()
+            .iter()
+            .map(|refusal| refusal.declaration.clone())
+            .collect();
+        (records, refused)
+    };
+    let unit = format!("{clauses}{BROKEN}{flow}\n{other}");
+    for (name, body) in [("Flow", flow), ("Other", other.as_str())] {
+        let (alone, _) = records(&format!("{clauses}{body}"), name);
+        assert_eq!(alone.len(), 4, "{name} records its four attempts");
+        let (combined, refused) = records(&unit, name);
+        assert_eq!(refused, ["Broken"]);
+        assert_eq!(combined, alone, "{name}");
+    }
 }

@@ -15,7 +15,7 @@
 //! reads no clock.
 //!
 //! [`CheckedUnit`] and [`EmittedUnit`] hold the stage outputs
-//! `fsl_package::CheckedPackage` and `fsl_package::EmittedPackage` with the
+//! `fsl_package::CheckedPackage` and `fsl_package_base::EmittedPackage` with the
 //! sources the unit was compiled from, which the package's replay needs and
 //! the stage types do not carry.
 //!
@@ -94,6 +94,7 @@ use fsl_semantics::check::capability_wire;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use filament_checked::model::correspondence::CorrespondenceConflict;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::semantic_node::IdentityRefusal;
@@ -110,9 +111,8 @@ use fsl_foundation::{Code, SourceIdentity};
 use fsl_package as pkg;
 use fsl_package::{read_import_view, AdmittedPackages, Emission, Import, ImportViewRefusal};
 use fsl_semantics::check::{
-    resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause,
-    CorrespondenceConflict, KeyFault, Obligation, OperandText, PackageDeclarations,
-    SemanticCheckRefusal,
+    resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause, KeyFault,
+    Obligation, OperandText, PackageDeclarations, SemanticCheckRefusal,
 };
 use fsl_semantics::library::extension::{CoreVocabulary, HeldExtensions};
 use fsl_semantics::library::{ImportView, LibraryName};
@@ -1151,7 +1151,10 @@ pub enum ObligationState {
 }
 
 #[implements("FR-514-AC-1")]
-fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> TypeReport {
+fn type_report(
+    graph: &fsl_semantics::check::SourceCheckedGraph,
+    source: &RawSourceRef,
+) -> TypeReport {
     use fsl_semantics::check::Owner;
 
     let owner = fsl_semantics::check::SourceOwner::from(source);
@@ -1163,7 +1166,10 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
     let occurrence_span = |key: &filament_exact::NodeKey,
                            origin: &filament_exact::Origin|
      -> Option<fsl_foundation::Span> {
-        let location = graph.occurrence(key.clone(), origin)?;
+        let location = graph
+            .checked()
+            .occurrences()
+            .resolve(&key.clone(), origin)?;
         let region = regions(location)?;
         if region.source() != source {
             return None;
@@ -1207,8 +1213,13 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
             })
         })
         .collect();
-    for (protocol, facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
-        if let Some(keys) = graph.protocol_node_keys(protocol.name()) {
+    for (protocol, facts) in graph
+        .checked()
+        .protocols()
+        .iter()
+        .zip(graph.protocol_facts())
+    {
+        if let Some(keys) = graph.checked().protocol_node_keys(protocol.name()) {
             for control in protocol.controls().controls().iter().filter(|control| {
                 control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
             }) {
@@ -1253,7 +1264,11 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
             let Some(span) = facts.requirement_span(index) else {
                 continue;
             };
-            let Some(temporal) = graph.temporal_clauses().get(requirement.temporal()) else {
+            let Some(temporal) = graph
+                .checked()
+                .temporal_clauses()
+                .get(requirement.temporal())
+            else {
                 continue;
             };
             let key = temporal.identity();
@@ -1297,7 +1312,7 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
 
 fn protocol_check_sites(
     parsed: &ParsedUnitSource,
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     report: &TypeReport,
 ) -> Vec<ProtocolCheckSite> {
     parsed
@@ -1308,8 +1323,8 @@ fn protocol_check_sites(
             let fsl_forms::DeclarationForm::Protocol(protocol_form) = form.form() else {
                 return None;
             };
-            let protocol = graph.protocol(&protocol_form.name.name)?;
-            let keys = graph.protocol_node_keys(protocol.name())?;
+            let protocol = graph.checked().protocol(&protocol_form.name.name)?;
+            let keys = graph.checked().protocol_node_keys(protocol.name())?;
             Some(
                 protocol
                     .controls()
@@ -1699,7 +1714,7 @@ fn parse_operation(
                 })
                 .ok_or_else(|| {
                     Box::new(CompileRefusal::Emit(
-                        fsl_package::EmitRefusal::ProtocolResultInvariant,
+                        fsl_package_base::EmitRefusal::ProtocolResultInvariant,
                         None,
                     ))
                 })?;
@@ -1809,7 +1824,7 @@ pub struct UnitCheckOptions<'a> {
     /// The clock selections S3 reads
     /// ([`super::RequestClocks::check_selections`]). Selections are
     /// partitioned by exact source reference before package emission.
-    pub temporal_selections: &'a [fsl_package::TemporalClockSelection],
+    pub temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
     /// The request's `clocks` member (FR-640), which serves the library
     /// units the check compiles; `None` when the caller selects by locus.
     pub clocks: Option<&'a super::RequestClocks>,
@@ -2118,7 +2133,7 @@ pub(crate) fn check_units_controlled(
             .zip(unit_library_data)
         {
             let (protocol_results, protocol_failure) =
-                protocol_check_outcome(parsed, package.graph());
+                protocol_check_outcome(parsed, package.checker_record());
             if !controls.continue_protocol_refusals {
                 if let Some(refusal) = protocol_failure.as_ref() {
                     return Err(StageError::with_protocol_results(
@@ -2136,7 +2151,7 @@ pub(crate) fn check_units_controlled(
                     )
                 });
             let static_subject =
-                if has_protocol_refusal || !package.graph().unit_refusals().is_empty() {
+                if has_protocol_refusal || !package.checker_record().unit_refusals().is_empty() {
                     Err(SubjectUnavailable::RefusedCheck)
                 } else {
                     StaticSubject::from_check(StaticSubjectInput {
@@ -2149,15 +2164,16 @@ pub(crate) fn check_units_controlled(
                         selected_models: &models.models,
                         package_input: &models.packages,
                         resolved_libraries: &resolved_libraries,
-                        graph: package.graph(),
+                        graph: package.checker_record(),
                     })
                 };
             let build_provenance = BuildProvenance {
                 limits,
                 usage: resolution.work,
             };
-            let type_report = type_report(package.graph(), source.reference());
-            let protocol_check_sites = protocol_check_sites(parsed, package.graph(), &type_report);
+            let type_report = type_report(package.checker_record(), source.reference());
+            let protocol_check_sites =
+                protocol_check_sites(parsed, package.checker_record(), &type_report);
             checked_units.push(CheckedUnit {
                 package: Arc::clone(&package),
                 type_report,
@@ -2291,7 +2307,8 @@ pub(crate) fn check_controlled(
             library_names.push(name);
             libraries.extend(library.sources.iter().cloned());
         }
-        let (protocol_results, protocol_failure) = protocol_check_outcome(parsed, package.graph());
+        let (protocol_results, protocol_failure) =
+            protocol_check_outcome(parsed, package.checker_record());
         if !continue_protocol_refusals {
             if let Some(refusal) = protocol_failure.as_ref() {
                 return Err(StageError::with_protocol_results(
@@ -2301,7 +2318,7 @@ pub(crate) fn check_controlled(
             }
         }
         let package = Arc::new(package);
-        let type_report = type_report(package.graph(), parsed.source().reference());
+        let type_report = type_report(package.checker_record(), parsed.source().reference());
         let resolved_libraries: Vec<_> = library_names
             .iter()
             .map(|identity| identity.as_str().to_owned())
@@ -2314,28 +2331,29 @@ pub(crate) fn check_controlled(
                         | super::ProtocolResult::Incomplete { .. }
                 )
             });
-        let static_subject = if has_protocol_refusal || !package.graph().unit_refusals().is_empty()
-        {
-            Err(SubjectUnavailable::RefusedCheck)
-        } else {
-            StaticSubject::from_check(StaticSubjectInput {
-                source: parsed.source(),
-                libraries: &libraries,
-                edition: parsed.unit().edition(),
-                selected_profiles: &parsed.unit().selections().profiles,
-                model_selections: &parsed.unit().selections().models,
-                forms: parsed.unit().forms(),
-                selected_models: &models.models,
-                package_input: &models.packages,
-                resolved_libraries: &resolved_libraries,
-                graph: package.graph(),
-            })
-        };
+        let static_subject =
+            if has_protocol_refusal || !package.checker_record().unit_refusals().is_empty() {
+                Err(SubjectUnavailable::RefusedCheck)
+            } else {
+                StaticSubject::from_check(StaticSubjectInput {
+                    source: parsed.source(),
+                    libraries: &libraries,
+                    edition: parsed.unit().edition(),
+                    selected_profiles: &parsed.unit().selections().profiles,
+                    model_selections: &parsed.unit().selections().models,
+                    forms: parsed.unit().forms(),
+                    selected_models: &models.models,
+                    package_input: &models.packages,
+                    resolved_libraries: &resolved_libraries,
+                    graph: package.checker_record(),
+                })
+            };
         let build_provenance = BuildProvenance {
             limits,
             usage: *work,
         };
-        let protocol_check_sites = protocol_check_sites(parsed, package.graph(), &type_report);
+        let protocol_check_sites =
+            protocol_check_sites(parsed, package.checker_record(), &type_report);
         let checked = CheckedUnit {
             package,
             source: parsed.source().clone(),
@@ -2370,7 +2388,7 @@ pub fn package(
 /// declaration, keyed by its checked source and exact locus.
 pub fn package_with_temporal_selections(
     checked: &CheckedUnit,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     limits: PackageEmissionLimits,
     cancel: &Cancel,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
@@ -2389,7 +2407,7 @@ pub fn package_with_temporal_selections(
 #[doc(hidden)]
 pub fn package_with_temporal_selections_and_probe(
     checked: &CheckedUnit,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     limits: PackageEmissionLimits,
     cancel: &Cancel,
     probe: &mut dyn fsl_package::test_support::EmitProbe,
@@ -2399,7 +2417,7 @@ pub fn package_with_temporal_selections_and_probe(
 
 fn package_with_temporal_selections_impl(
     checked: &CheckedUnit,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     limits: PackageEmissionLimits,
     cancel: &Cancel,
     #[cfg(feature = "test-support")] probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
@@ -2419,7 +2437,7 @@ fn package_with_temporal_selections_impl(
                         .any(|source| selection.source == *source.reference());
                 if !source_is_compiled {
                     return Err(Box::new(CompileRefusal::Emit(
-                        fsl_package::EmitRefusal::SurplusTemporalClockSelection {
+                        fsl_package_base::EmitRefusal::SurplusTemporalClockSelection {
                             source_ref: selection.source.clone(),
                             span: selection.declaration_span,
                         },
@@ -2471,7 +2489,7 @@ fn package_with_temporal_selections_impl(
                         let refusal = checked.protocol_failure.as_ref().map_or_else(
                             || {
                                 Box::new(CompileRefusal::Emit(
-                                    fsl_package::EmitRefusal::ProtocolResultInvariant,
+                                    fsl_package_base::EmitRefusal::ProtocolResultInvariant,
                                     None,
                                 ))
                             },
@@ -2481,7 +2499,7 @@ fn package_with_temporal_selections_impl(
                     }
                     protocol_emission.emission().ok_or_else(|| {
                         Box::new(CompileRefusal::Emit(
-                            fsl_package::EmitRefusal::NothingToEmit {
+                            fsl_package_base::EmitRefusal::NothingToEmit {
                                 omitted: Vec::new(),
                             },
                             None,
@@ -2494,13 +2512,13 @@ fn package_with_temporal_selections_impl(
                             Box::new(check_failure(
                                 checked
                                     .package
-                                    .graph()
+                                    .checker_record()
                                     .protocol_refusals()
                                     .iter()
                                     .flat_map(|refused| {
                                         checked
                                             .package
-                                            .graph()
+                                            .checker_record()
                                             .retained_protocol_refusals(&refused.declaration)
                                     })
                                     .map(|refusal| (refusal, None)),
@@ -2996,7 +3014,7 @@ fn forms_protocol_results(
 #[implements("FR-503-AC-6")]
 fn protocol_check_outcome(
     parsed: &ParsedUnitSource,
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
 ) -> (Vec<super::ProtocolResult>, Option<ProtocolFailure>) {
     use fsl_cst::Production;
     let declarations: Vec<_> = parsed
@@ -3204,7 +3222,7 @@ fn check_failure<R: Into<fsl_semantics::check::RetainedCheckRefusal>>(
     located: impl IntoIterator<Item = (R, Option<SourceRegion>)>,
 ) -> CompileRefusal {
     CheckRefusals::new(located).map_or(
-        CompileRefusal::Emit(fsl_package::EmitRefusal::ProtocolResultInvariant, None),
+        CompileRefusal::Emit(fsl_package_base::EmitRefusal::ProtocolResultInvariant, None),
         |refusals| CompileRefusal::Check { refusals },
     )
 }
@@ -3333,17 +3351,17 @@ fn parse_operation_clauses(
 
 /// The compile refusal for an emit refusal; a reached `emit.output_bytes`
 /// ceiling is the stage limit outcome (FR-264 Behavior 5).
-fn emit_refusal(refusal: fsl_package::EmitRefusal) -> Box<CompileRefusal> {
+fn emit_refusal(refusal: fsl_package_base::EmitRefusal) -> Box<CompileRefusal> {
     Box::new(match refusal {
-        fsl_package::EmitRefusal::OutputLimit(limit) => CompileRefusal::Limit(limit),
-        fsl_package::EmitRefusal::MissingTemporalClockSelection {
+        fsl_package_base::EmitRefusal::OutputLimit(limit) => CompileRefusal::Limit(limit),
+        fsl_package_base::EmitRefusal::MissingTemporalClockSelection {
             source_ref,
             span,
             declaration,
         } => {
             let locus = region(&source_ref, span);
             CompileRefusal::Emit(
-                fsl_package::EmitRefusal::MissingTemporalClockSelection {
+                fsl_package_base::EmitRefusal::MissingTemporalClockSelection {
                     source_ref,
                     span,
                     declaration,
@@ -3351,13 +3369,13 @@ fn emit_refusal(refusal: fsl_package::EmitRefusal) -> Box<CompileRefusal> {
                 locus,
             )
         }
-        fsl_package::EmitRefusal::ProbabilisticModelNotEmitted {
+        fsl_package_base::EmitRefusal::ProbabilisticModelNotEmitted {
             declaration,
             feature,
             profile,
             region,
         } => CompileRefusal::Emit(
-            fsl_package::EmitRefusal::ProbabilisticModelNotEmitted {
+            fsl_package_base::EmitRefusal::ProbabilisticModelNotEmitted {
                 declaration,
                 feature,
                 profile,
@@ -3374,7 +3392,7 @@ fn emit_refusal(refusal: fsl_package::EmitRefusal) -> Box<CompileRefusal> {
 /// never writes (ADR-011 §2.3).
 fn emit_unit(
     package: &pkg::CheckedPackage,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     cancel: &Cancel,
     limits: PackageEmissionLimits,
 ) -> Result<Emission, Box<CompileRefusal>> {
@@ -3398,9 +3416,9 @@ fn emit_unit(
 }
 
 fn temporal_selections_for_source(
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     source: &RawSourceRef,
-) -> Vec<fsl_package::TemporalClockSelection> {
+) -> Vec<fsl_package_base::TemporalClockSelection> {
     selections
         .iter()
         .filter(|selection| selection.source == *source)
@@ -3412,7 +3430,7 @@ fn temporal_selections_for_source(
 /// conversion (FR-337 "Aggregate formula emission") and a role-clock timed
 /// clause's binding unit (FR-933).
 fn clock_units(
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
 ) -> Vec<fsl_semantics::check::ClockUnitSelection> {
     selections
         .iter()
@@ -3591,9 +3609,9 @@ thread_local! {
 fn record_declarations(package: &pkg::CheckedPackage) {
     use filament_exact::{Origin, Role};
     use filament_semantic_value::provenance::OccurrenceKey;
-    let graph = package.graph();
-    for state in (0..).map_while(|index| graph.function_state(index)) {
-        if let Some(callable) = graph.callable(state.name()) {
+    let graph = package.checker_record();
+    for state in (0..).map_while(|index| graph.checked().functions().function_state(index)) {
+        if let Some(callable) = graph.checked().functions().callable(state.name()) {
             let key = OccurrenceKey::new(
                 callable.identity().clone(),
                 Origin::new(Role::new("declaration"), 0),
@@ -3674,7 +3692,7 @@ struct Resolution<'a> {
     function_modes: Option<&'a BTreeMap<String, CheckMode>>,
     limits: SpineLimits,
     cancel: &'a Cancel,
-    temporal_selections: &'a [fsl_package::TemporalClockSelection],
+    temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
     /// The request's `clocks` member (FR-640), which serves a library unit
     /// no explicit selection names.
     clocks: Option<&'a super::RequestClocks>,
@@ -4392,14 +4410,14 @@ impl<'a> Resolution<'a> {
     fn temporal_selections_for(
         &self,
         source: &RawSourceRef,
-    ) -> Vec<fsl_package::TemporalClockSelection> {
+    ) -> Vec<fsl_package_base::TemporalClockSelection> {
         temporal_selections_for_source(self.temporal_selections, source)
     }
 
     /// The selections S3 reads for `frame`: the explicit ones of its source,
     /// or, when there are none, those the request's `clocks` names
     /// ([`super::RequestClocks::check_selections`]).
-    fn check_selections_for(&self, frame: &Frame) -> Vec<fsl_package::TemporalClockSelection> {
+    fn check_selections_for(&self, frame: &Frame) -> Vec<fsl_package_base::TemporalClockSelection> {
         let explicit = self.temporal_selections_for(&frame.raw);
         match self.clocks {
             Some(clocks) if explicit.is_empty() => frame

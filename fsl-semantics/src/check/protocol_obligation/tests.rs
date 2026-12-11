@@ -21,7 +21,7 @@ use super::{
 };
 use crate::check::refusal::{ObservationReason, SlotKind};
 use crate::check::{
-    CheckCause, SourceCheckedGraph, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal,
+    CheckCause, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal, SourceCheckedGraph,
 };
 use filament_checked::model::protocol::CaptureOwner;
 use filament_checked::model::protocol::CaptureStage;
@@ -326,7 +326,7 @@ fn the_base_protocol_gives_no_obligation_refusal() {
 fn the_activation_is_checked_and_recorded() {
     let graph = checked(&plain(TICK, "capture order: M::Total = view.total;"));
     let CheckedActivation::OnEach { binder, guard, .. } =
-        &graph.protocols()[0].obligations().activation()
+        &graph.checked().protocols()[0].obligations().activation()
     else {
         panic!("an `on each` activation");
     };
@@ -335,12 +335,13 @@ fn the_activation_is_checked_and_recorded() {
 
     let graph = checked(&plain("on origin", "capture order: M::Total = view.total;"));
     assert_eq!(
-        graph.protocols()[0].obligations().activation(),
+        graph.checked().protocols()[0].obligations().activation(),
         &CheckedActivation::Origin
     );
 
     let graph = checked(&plain("on each (opened: M::Tick)", ""));
-    let CheckedActivation::OnEach { guard, .. } = &graph.protocols()[0].obligations().activation()
+    let CheckedActivation::OnEach { guard, .. } =
+        &graph.checked().protocols()[0].obligations().activation()
     else {
         panic!("an `on each` activation");
     };
@@ -407,7 +408,7 @@ fn protocol_captures_are_recorded_in_source_order() {
         TICK,
         "capture order: M::Total = view.total;\ncapture again: M::Total = order;",
     ));
-    let captures = &graph.protocols()[0].obligations().captures();
+    let captures = &graph.checked().protocols()[0].obligations().captures();
     let names: Vec<&str> = captures.iter().map(|capture| capture.name()).collect();
     assert_eq!(names, ["order", "again"]);
     for capture in *captures {
@@ -1234,7 +1235,7 @@ fn a_compensation_with_each_guard_and_capture_checks_as_a_template() {
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .expect("the compensation and its protocol check");
-    let protocol = &graph.protocols()[0];
+    let protocol = &graph.checked().protocols()[0];
     assert_eq!(protocol.name(), "Refunds");
     assert_eq!(protocol.obligations().compensations().len(), 1);
     assert_eq!(protocol.obligations().compensations()[0].name(), "Refund");

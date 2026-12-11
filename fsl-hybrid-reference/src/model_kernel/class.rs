@@ -8,11 +8,13 @@
 use super::resources::{poll_handles, Resources, Stop};
 use super::source::Source;
 use filament_checked::node::{Arithmetic, NodeKind};
+use filament_checked::CheckedNode;
 use filament_exact::{ArithmeticOperator, Cancel, Value, ValueType};
 use fsl_replay::{ExpansionGap, ExpressionSite, TermLocus, UnsupportedConstruct};
-use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex};
-use filament_checked::CheckedNode;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{
+    ArithmeticOp, CheckedFunctionRef, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex,
+};
 use ix_trace_rs::implements;
 use std::time::Instant;
 
@@ -109,7 +111,7 @@ enum Task<'t, 'g> {
 }
 
 struct Classifier<'g> {
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     source: Source<'g>,
 }
 
@@ -305,10 +307,14 @@ impl<'g> Classifier<'g> {
                     let arguments = values.split_off(start);
                     let state = self
                         .graph
+                        .checked()
+                        .functions()
                         .function_state(function.get())
                         .ok_or(ExpansionGap::UnreachableFunction(function))?;
                     let signature = self
                         .graph
+                        .checked()
+                        .functions()
                         .callable(state.name())
                         .ok_or(ExpansionGap::UnreachableFunction(function))?;
                     if signature.parameters().len() != arguments.len() {
@@ -525,7 +531,7 @@ fn scan<'t>(
 /// substitution, preserving the request's original expansion resources.
 #[implements("FR-1019-AC-3", "FR-1019-AC-14", "FR-1019-AC-15")]
 pub(crate) fn polynomial_class_gap(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,
     resources: &mut Resources<'_>,
 ) -> Result<Option<UnsupportedConstruct>, Stop> {

@@ -628,7 +628,7 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
             .map(|state| world.extra.domain.integer(state, "c", "value"))
             .collect();
         assert_eq!(values, [0, 1, 2, 3]);
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("the clause has letters");
         let mut recorded = RecordedLetters {
             letters: &letters,
@@ -727,7 +727,7 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
     let keys = ["c", "d", "z"];
     let system =
         ModelSystem::new(world.subject(&keys, UNLIMITED).simulation).expect("the subject admits");
-    let [node] = world.package.graph().temporal_clauses() else {
+    let [node] = world.package.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
     let clause = node.clause();
@@ -809,7 +809,7 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     let keys = ["c", "d", "z"];
     let system =
         ModelSystem::new(world.subject(&keys, UNLIMITED).simulation).expect("the subject admits");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let (transition, _) = system
         .successors(
             &system
@@ -891,7 +891,9 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     ));
 }
 
-fn occurrence(node: &filament_checked::model::temporal::CheckedTemporalClauseNode) -> OccurrenceKey {
+fn occurrence(
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+) -> OccurrenceKey {
     OccurrenceKey::new(node.identity().clone(), node.claim().clone())
 }
 
@@ -1245,7 +1247,7 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
         );
         let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation)
             .expect("the subject admits");
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("the clause has letters");
         let instance = ModelInstance {
             population: world.extra.domain.key(world.extra.domain.population),
@@ -1329,7 +1331,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
         );
         let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation)
             .expect("the subject admits");
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let letters = system
             .clause_letters(node)
             .expect("the production letters build");
@@ -1399,7 +1401,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
     );
     let system = ModelSystem::new(por_world.subject(&["c"], UNLIMITED).simulation)
         .expect("the subject admits");
-    let node = &por_world.package.graph().temporal_clauses()[0];
+    let node = &por_world.package.checked().temporal_clauses()[0];
     let letters = system
         .clause_letters(node)
         .expect("the production letters build");
@@ -1999,7 +2001,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
         &start,
     );
     let keys = ["c", "d"];
-    let node = &built.package.graph().temporal_clauses()[0];
+    let node = &built.package.checked().temporal_clauses()[0];
     let system =
         ModelSystem::new(built.subject(&keys, UNLIMITED).simulation).expect("the subject admits");
     let letters = system.clause_letters(node).expect("the clause has letters");

@@ -354,7 +354,7 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
         .expect("one engine");
     let claim = filament_semantic_value::provenance::OccurrenceKey::generated(
         package
-            .graph()
+            .checker_record()
             .semantic_graph()
             .nodes()
             .next()
@@ -380,7 +380,7 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
     let request = AnalyzeRequest {
         binding,
         provision: fsl_analyze::analyze::SourceProvision::single(
-            package.graph().source(),
+            package.checker_record().source(),
             source.as_bytes(),
         ),
         items,
@@ -737,7 +737,7 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         .kind = CounterexampleKind::UndefinedEvaluation(evaluation.clone());
     let (node, origin, _) = case
         .checked()
-        .graph()
+        .checker_record()
         .occurrences()
         .next()
         .expect("the package holds an occurrence");
@@ -809,7 +809,7 @@ fn an_undefined_step_evaluation_settles_refuted_with_its_successor_and_transitio
     assert_eq!(counterexample.kind, expected.kind);
     let (node, origin, _) = case
         .checked()
-        .graph()
+        .checker_record()
         .occurrences()
         .next()
         .expect("the package holds an occurrence");
@@ -900,7 +900,12 @@ pub(crate) fn routed_service_item(world: &crate::prob_world::World) -> Negotiate
     NegotiatedItem {
         item: ClaimItem {
             request_index: index(0),
-            claim: request.claim.facts().occurrence().expect("authored claim").clone(),
+            claim: request
+                .claim
+                .claim()
+                .occurrence()
+                .expect("authored claim")
+                .clone(),
             kind: Capability::ProbabilisticSatisfaction,
             extent: ExtentClassification::Unbounded {
                 finite_bound_available: true,

@@ -62,7 +62,7 @@ fn check(
     let subject = world.checker();
     let item = claim_identity(world.claim("Cost")).unwrap();
     subject.check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &item,
         bytes,
         limits,
@@ -364,7 +364,7 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
         assert!(matches!(
             subject
                 .check_cyclic_reward_observing(
-                    world.package.graph().probabilistic_model().claims(),
+                    world.package.checked().probabilistic_model().claims(),
                     &item,
                     &bytes,
                     limits(),
@@ -379,7 +379,7 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
             let cancel = Cancel::new();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             let result = subject.check_cyclic_reward_observing(
-                world.package.graph().probabilistic_model().claims(),
+                world.package.checked().probabilistic_model().claims(),
                 &item,
                 &bytes,
                 limits(),
@@ -578,7 +578,7 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
         })
     );
     let subject = world.checker();
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(world.claim("Cost")).unwrap();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();

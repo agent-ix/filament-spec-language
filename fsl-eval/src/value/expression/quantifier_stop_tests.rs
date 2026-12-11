@@ -30,7 +30,7 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
     let source_observations = observations(
         clause,
         &package,
-        package.graph().scope().types(),
+        package.checked().scope().types(),
         &checked.packages,
         &snapshots,
     );
@@ -45,27 +45,25 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
 
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.graph().package_name())
+        fsl_semantics::library::LibraryName::new(package.checked().package_name())
             .expect("actual library name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
     .expect("the package reads");
-    let identities = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("identity rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality witness");
+    let identities = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identity rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -108,7 +106,7 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
         operations: input.operations.clone(),
         named_populations: fsl_semantics::source::state_clause_named_reads(
             package
-                .graph()
+                .checked()
                 .state_clause(clause)
                 .expect("checked clause"),
         ),
@@ -137,7 +135,7 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
     );
 
     let mut pending = vec![package
-        .graph()
+        .checked()
         .state_clause(clause)
         .expect("checked clause")
         .body()

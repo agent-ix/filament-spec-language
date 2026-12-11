@@ -37,7 +37,7 @@ pub fn source_declarations_from_graph_with_composites<'a>(
             owner: owner.clone(),
             node: node.key(),
             name: name.to_vec(),
-            original: graph.resolve_declaration(node.key()).cloned(),
+            original: graph.checked().resolve_declaration(&node.key()).cloned(),
         });
     }
     for declaration in &composites {

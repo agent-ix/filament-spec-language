@@ -9,8 +9,8 @@
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, SemanticCheckRefusal, TemporalCause, TimedConstruct};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -41,7 +41,7 @@ fn unit_text(declarations: &str) -> String {
     format!("{SET}{declarations}\n")
 }
 
-fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(declarations: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     admit_and_assemble_with_profiles(&document(), PROFILES, &unit_text(declarations))
         .expect("S2 keeps the release declarations")
         .check(
@@ -51,7 +51,7 @@ fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> 
         )
 }
 
-fn checked(declarations: &str) -> CheckedGraph {
+fn checked(declarations: &str) -> SourceCheckedGraph {
     check(declarations).unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"))
 }
 
@@ -82,7 +82,7 @@ fn a_release_is_recorded_on_its_operation_and_a_second_task_is_allowed() {
         "release Ctl.a on ConfigVersion::attemptUpdate;\n
          release Ctl.b on ConfigVersion::attemptUpdate;",
     );
-    let sets = graph.task_sets();
+    let sets = graph.checked().task_sets();
     let [first, second] = sets.releases() else {
         panic!("two releases: {:?}", sets.releases());
     };
@@ -104,8 +104,11 @@ fn a_mode_switch_is_checked_in_source_order_and_requires_a_release_to_back_a_cla
         "mode Ctl hi on ConfigVersion::attemptUpdate;\n\
          mode Ctl hi on ConfigVersion::command;",
     );
-    let [first, second] = graph.task_sets().mode_switches() else {
-        panic!("two mode switches: {:?}", graph.task_sets().mode_switches());
+    let [first, second] = graph.checked().task_sets().mode_switches() else {
+        panic!(
+            "two mode switches: {:?}",
+            graph.checked().task_sets().mode_switches()
+        );
     };
     assert_eq!(first.task_set(), "Ctl");
     assert_eq!(first.operation().name(), "attemptUpdate");
@@ -140,6 +143,7 @@ fn a_mode_switch_is_checked_in_source_order_and_requires_a_release_to_back_a_cla
          schedulable CtlFp on Ctl under fixed_priority;",
     );
     let claim = unbacked
+        .checked()
         .task_sets()
         .claims()
         .iter()
@@ -160,6 +164,7 @@ fn only_a_task_set_with_a_checked_release_requires_a_task_product() {
          release Ctl.a on ConfigVersion::attemptUpdate;",
     );
     let release_claim = released
+        .checked()
         .task_sets()
         .claims()
         .iter()
@@ -173,6 +178,7 @@ fn only_a_task_set_with_a_checked_release_requires_a_task_product() {
 
     let unreleased = checked("schedulable CtlFp on Ctl under fixed_priority;");
     let unbacked_claim = unreleased
+        .checked()
         .task_sets()
         .claims()
         .iter()
@@ -191,21 +197,22 @@ fn only_a_task_set_with_a_checked_release_requires_a_task_product() {
 #[test]
 fn an_operation_that_releases_nothing_records_no_release() {
     let graph = checked("release Ctl.a on ConfigVersion::attemptUpdate;");
-    let [release] = graph.task_sets().releases() else {
+    let [release] = graph.checked().task_sets().releases() else {
         panic!("one release");
     };
     let other = check("release Ctl.a on ConfigVersion::command;")
         .expect("command releases a")
+        .checked()
         .task_sets()
         .releases()
         .first()
         .map(|release| release.operation().key().clone())
         .expect("a release");
     assert_ne!(&other, release.operation().key());
-    assert_eq!(graph.task_sets().released_by(&other).count(), 0);
+    assert_eq!(graph.checked().task_sets().released_by(&other).count(), 0);
     // A unit with a task set and no release records none.
     let bare = check("").expect("a unit with a task set and no release checks");
-    assert!(bare.task_sets().releases().is_empty());
+    assert!(bare.checked().task_sets().releases().is_empty());
 }
 
 #[trace("TC-704", "FR-249-AC-6")]
@@ -318,7 +325,7 @@ fn releases_check_over_a_time_dense_model() {
          release Ctl.a on ConfigVersion::attemptUpdate;\n
          release Ctl.b on ConfigVersion::command;",
     );
-    assert_eq!(graph.task_sets().releases().len(), 2);
+    assert_eq!(graph.checked().task_sets().releases().len(), 2);
 }
 
 /// `Both` inherits `dup` from two unrelated types, so `Both::dup` names no one
@@ -379,7 +386,7 @@ fn mode_switches_are_recorded_in_source_order_beside_the_releases() {
          mode Ctl hi on ConfigVersion::command;\n
          mode Ctl hi on ConfigVersion::attemptUpdate;",
     );
-    let sets = graph.task_sets();
+    let sets = graph.checked().task_sets();
     assert_eq!(sets.releases().len(), 1);
     let [first, second] = sets.mode_switches() else {
         panic!("two mode switches: {:?}", sets.mode_switches());
@@ -398,7 +405,7 @@ fn mode_switches_are_recorded_in_source_order_beside_the_releases() {
             < facts.mode_switch_span(1).expect("a span").start
     );
     // A unit with no `mode` declaration records none.
-    assert!(checked("").task_sets().mode_switches().is_empty());
+    assert!(checked("").checked().task_sets().mode_switches().is_empty());
 }
 
 #[trace("TC-704", "FR-249-AC-13")]

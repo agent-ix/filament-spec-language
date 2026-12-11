@@ -1040,19 +1040,23 @@ fn a_prefix_through_a_compensation_replays() {
         .input
         .source
         .expect("a source-route subject")
-        .graph();
-    let pay = graph.protocol("Pay").expect("the checked protocol");
+        .checker_record();
+    let pay = graph
+        .checked()
+        .protocol("Pay")
+        .expect("the checked protocol");
     let [_refund] = pay.obligations().compensations() else {
         panic!("one Refund template");
     };
     let pay_facts = graph
+        .checked()
         .protocols()
         .iter()
         .zip(graph.protocol_facts())
         .find(|(protocol, _)| protocol.name() == "Pay")
         .map(|(_, facts)| facts)
         .expect("the checked protocol has facts");
-    let selection = TemporalClockSelection::new(
+    let selection = fsl_package::temporal_clock_selection(
         graph.source().clone(),
         pay_facts
             .compensation_span(0)
@@ -1933,7 +1937,7 @@ fn an_attempt_type_is_bound_at_its_own_templates_node() {
         &run,
     );
     let checked = package_with(PROTOCOL_PROFILE, &body);
-    let protocol = checked.graph().protocol("Pay").expect("the Pay protocol");
+    let protocol = checked.checked().protocol("Pay").expect("the Pay protocol");
     let declared: Vec<&str> = protocol
         .obligations()
         .compensations()
@@ -1942,13 +1946,13 @@ fn an_attempt_type_is_bound_at_its_own_templates_node() {
         .collect();
     assert_eq!(declared, ["Zeta", "Alpha"], "source declaration order");
     let alpha = checked
-        .graph()
+        .checked()
         .protocol_node_keys("Pay")
         .and_then(|keys| keys.compensations().get(&1))
         .expect("Alpha's compensation node")
         .clone();
     let zeta = checked
-        .graph()
+        .checked()
         .protocol_node_keys("Pay")
         .and_then(|keys| keys.compensations().get(&0))
         .expect("Zeta's compensation node")

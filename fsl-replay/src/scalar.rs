@@ -29,7 +29,7 @@ use crate::request::ReplayRequestWire;
 use crate::result::{same_element, value_bytes};
 use crate::witness::ReplaySource;
 use fsl_foundation::QualifiedName;
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 use ix_trace_rs::implements;
 
 pub(crate) mod operator;

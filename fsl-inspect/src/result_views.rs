@@ -9,6 +9,7 @@ use fsl_foundation::{
     diagnostic::{StageFailure, Staged},
     source::provenance::SourceRegion,
 };
+use fsl_package_base::Emission;
 
 use crate::{check_cancel, EntryBudget, InspectCause, InspectLimits, View};
 
@@ -25,7 +26,7 @@ pub struct OutcomeView<'a> {
 pub fn inspect_outcome<'a>(
     document: &'a fsl_replay::OutcomeDocument,
     occurrence_keys: &[Option<OccurrenceKey>],
-    emission: Option<&'a fsl_package::Emission>,
+    emission: Option<&'a fsl_package_base::Emission>,
     limits: InspectLimits,
     cancel: &Cancel,
 ) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
@@ -62,7 +63,7 @@ pub fn inspect_outcome<'a>(
                         selector: alloc::format!("{}", key),
                     }));
                 };
-                match emission.source_map().regions(key) {
+                match Emission::source_map(emission).regions(key) {
                     Some(regions) => regions.to_vec(),
                     None => {
                         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {

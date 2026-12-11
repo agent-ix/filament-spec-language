@@ -134,7 +134,7 @@ fn check_with(
     let subject = world.checker();
     let item = claim_identity(world.claim(name)).unwrap();
     subject.check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &item,
         bytes,
         bound,
@@ -854,7 +854,7 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
         let bytes = produce(&world, "Likely", ModelCheckLimits::default());
         let subject = world.checker();
         let item = claim_identity(world.claim("Likely")).unwrap();
-        let claims = world.package.graph().probabilistic_model().claims();
+        let claims = world.package.checked().probabilistic_model().claims();
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
@@ -1889,7 +1889,7 @@ fn run_with(
     let item = claim_identity(world.claim("Ge")).unwrap();
     let mut probe = PhaseProbe::watching();
     let result = subject.check_cyclic_mdp_observing(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &item,
         bytes,
         bound,
@@ -2120,7 +2120,7 @@ fn a_timed_subject_issues_no_proof_in_the_cyclic_state_predicate_profiles() {
         );
         let world = crate::timed_world::world(&document, profiles, &body);
         let system = world.system();
-        let graph = world.package.graph();
+        let graph = world.package.checker_record();
         let item = claim_identity(crate::claims::claim_ref(graph, "V")).unwrap();
         let result = fsl_analyze::analyze::probability_proof_document(
             &system,

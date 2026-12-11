@@ -59,7 +59,7 @@ pub(crate) fn claim_of<'a>(
 ) -> &'a filament_checked::model::task::CheckedScheduleClaim {
     world
         .package
-        .graph()
+        .checked()
         .task_sets()
         .claims()
         .iter()
@@ -1251,7 +1251,9 @@ fn a_mixed_criticality_set_is_certificate_unchecked() {
          schedulable DFp on D under fixed_priority;\n",
     );
     let mut certificate = build(&solo(), "SFp").certificate;
-    certificate.obligation = fsl_semantics::source::schedule_claim_occurrence(claim_of(&world, "DFp")).expect("occurrence");
+    certificate.obligation =
+        fsl_semantics::source::schedule_claim_occurrence(claim_of(&world, "DFp"))
+            .expect("occurrence");
     assert_task_verdict(
         verdict(
             &world,

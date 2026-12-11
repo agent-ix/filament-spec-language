@@ -26,7 +26,7 @@ pub(super) fn test_output_owner(
 
 pub(super) fn replay_with_temporal_selections(
     wire: ReplayRequestWire,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
@@ -54,7 +54,7 @@ pub(super) fn replay_with_cancel(
 
 pub(super) fn replay_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     limits: ReplayLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {

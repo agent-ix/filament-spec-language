@@ -65,8 +65,8 @@ fn a_100000_node_cycle_emits_and_reads_back_under_supplied_limits() {
     assert_eq!(group_size, 100_000, "the graph holds the full cyclic group");
 
     let package = CheckedPackage::link(checked);
-    let emission = emit_under(&package, package.graph().source());
-    assert!(emission.omitted.is_empty());
+    let emission = emit_under(&package, package.checker_record().source());
+    assert!(emission.omitted().is_empty());
     let wire = wire(&emission);
     let limits = V2ReadLimits::fixture()
         .with_artifact_bytes(usize::MAX)
@@ -75,7 +75,7 @@ fn a_100000_node_cycle_emits_and_reads_back_under_supplied_limits() {
         .with_occurrences(500_000)
         .with_work(u64::MAX);
     let read = read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         limits,
         &read_evidence(&emission),

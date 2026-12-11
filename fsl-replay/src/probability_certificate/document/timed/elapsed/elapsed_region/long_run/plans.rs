@@ -489,11 +489,12 @@ pub(super) fn laws_at_fire(
         for cell in given::ordered_trees_with(
             cell,
             ready,
-            Some(&fire),
-            None,
+            given::OrderedTreeObservation::Actual {
+                point: &fire,
+                choices: &actual,
+            },
             &ages,
             due,
-            Some(&actual),
             source,
             budget,
         )? {
@@ -576,7 +577,7 @@ mod tests {
         );
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
-        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
@@ -695,7 +696,7 @@ mod tests {
         );
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
-        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
@@ -818,7 +819,7 @@ mod tests {
                 &body,
             );
             let system = world.system();
-            let claim = &world.package.graph().probabilistic_model().claims()[0];
+            let claim = &world.package.checked().probabilistic_model().claims()[0];
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
@@ -914,7 +915,7 @@ mod tests {
         );
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
-        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
@@ -955,11 +956,9 @@ mod tests {
                 assert!(given::ordered_trees_at_ready(
                     forged,
                     &frame,
-                    &actual,
+                    (&actual, &inventory, claim.scheduler()),
                     &ages,
                     &due,
-                    &inventory,
-                    claim.scheduler(),
                     &source,
                     budget
                 )?
@@ -967,11 +966,9 @@ mod tests {
                 completions.extend(given::ordered_trees_at_ready(
                     cell,
                     &frame,
-                    &actual,
+                    (&actual, &inventory, claim.scheduler()),
                     &ages,
                     &due,
-                    &inventory,
-                    claim.scheduler(),
                     &source,
                     budget,
                 )?);
@@ -1042,7 +1039,7 @@ mod tests {
                 &body,
             );
             let system = world.system();
-            let claim = &world.package.graph().probabilistic_model().claims()[0];
+            let claim = &world.package.checked().probabilistic_model().claims()[0];
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
@@ -1079,11 +1076,9 @@ mod tests {
             let every = given::ordered_trees_at_ready(
                 cell.fork(&mut budget).unwrap(),
                 &frame,
-                &initial,
+                (&initial, &inventory, claim.scheduler()),
                 &ages,
                 &due,
-                &inventory,
-                claim.scheduler(),
                 &source,
                 &mut budget,
             )
@@ -1093,11 +1088,13 @@ mod tests {
             let workload = given::ordered_trees_at_ready(
                 cell.fork(&mut budget).unwrap(),
                 &frame,
-                &initial,
+                (
+                    &initial,
+                    &inventory,
+                    &filament_checked::model::probabilistic::ProbScheduler::Workload("W".into()),
+                ),
                 &ages,
                 &due,
-                &inventory,
-                &filament_checked::model::probabilistic::ProbScheduler::Workload("W".into()),
                 &source,
                 &mut budget,
             );
@@ -1140,11 +1137,9 @@ mod tests {
                 given::ordered_trees_at_ready(
                     cell,
                     &frame,
-                    &initial,
+                    (&initial, &inventory, claim.scheduler()),
                     &ages,
                     &due,
-                    &inventory,
-                    claim.scheduler(),
                     &source,
                     &mut budget
                 ),
@@ -1170,7 +1165,7 @@ mod tests {
         let system = world.system();
         let claim = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -1222,11 +1217,9 @@ mod tests {
                 given::ordered_trees_at_ready(
                     cell,
                     &ready,
-                    &initial,
+                    (&initial, &inventory, claim.scheduler()),
                     &ages,
                     &due,
-                    &inventory,
-                    claim.scheduler(),
                     &source,
                     &mut budget,
                 )
@@ -1268,7 +1261,7 @@ mod tests {
         );
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
-        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
@@ -1332,7 +1325,7 @@ mod tests {
         for reset in [false, true] {
             let world = later_mixed_draw_world(reset);
             let system = world.system();
-            let claim = &world.package.graph().probabilistic_model().claims()[0];
+            let claim = &world.package.checked().probabilistic_model().claims()[0];
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
@@ -1444,11 +1437,9 @@ mod tests {
                 let completed = given::ordered_trees_at_ready(
                     cell,
                     &ready,
-                    &initial,
+                    (&initial, &inventory, claim.scheduler()),
                     &ages,
                     &due,
-                    &inventory,
-                    claim.scheduler(),
                     &source,
                     &mut budget,
                 );
@@ -1481,7 +1472,7 @@ mod tests {
         for reset in [false, true] {
             let world = later_mixed_draw_world(reset);
             let system = world.system();
-            let claim = &world.package.graph().probabilistic_model().claims()[0];
+            let claim = &world.package.checked().probabilistic_model().claims()[0];
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();

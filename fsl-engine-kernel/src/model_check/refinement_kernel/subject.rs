@@ -178,7 +178,7 @@ pub(super) fn open_protocol_systems_with_initial_limit<'a>(
     let protocol = abstract_package
         .source_package()
         .ok_or(SubjectRefusal::ProtocolAbstractSide)?
-        .graph()
+        .checked()
         .protocol(clause)
         .ok_or(SubjectRefusal::ProtocolAbstractSide)?;
     let roles = protocol

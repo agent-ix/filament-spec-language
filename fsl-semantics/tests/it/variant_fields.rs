@@ -13,13 +13,13 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_forms::{build_unit, BinaryOperator, BinderQuery, Expression};
 use fsl_foundation::SourceIdentity;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     AssemblyLimits, CheckCause, PackageDeclarations, SemanticCheckRefusal, VariantTypeDeclaration,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ValueTypeRef};
 use fsl_semantics::model::intake::{admit_unit, admit_units_with_cancel};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -501,6 +501,8 @@ fn a_second_alias_names_the_same_variant_record_and_object_types() {
         .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     let signature = |name: &str| {
         let callable = checked
+            .checked()
+            .functions()
             .callable(name)
             .unwrap_or_else(|| panic!("{name} is checked"));
         let parameters: Vec<ValueType> = callable
@@ -623,6 +625,8 @@ fn two_units_name_the_same_variant_record_and_object_types_through_their_own_ali
         .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
     let callable = |name: &str| {
         checked
+            .checked()
+            .functions()
             .callable(name)
             .unwrap_or_else(|| panic!("{name} is checked"))
     };
@@ -697,7 +701,7 @@ fn a_variant_case_through_another_units_alias_refuses_missing_name() {
 /// The checked graph of `declarations` over the FR-360 package, and the
 /// types a check below needs.
 struct Checked {
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
     tier: ValueType,
     level: ValueType,
     settings: ValueType,
@@ -1309,7 +1313,7 @@ fn document_ref(label: &str) -> DocumentRef {
 /// graph of a unit that names no variant type.
 struct Replay {
     declarations: PackageDeclarations,
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     model: serde_json::Value,
 }
@@ -1377,7 +1381,7 @@ impl Replay {
         let reference = document_ref("current");
         let provision = BTreeMap::from([(reference.clone(), bytes)]);
         admit_current_snapshot(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &self.packages,
             ModelNormalizationLimits::default(),
@@ -1402,7 +1406,7 @@ impl Replay {
             .expect("Account is declared")
             .key();
         let universe = population_universe_for(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             &self.packages,
             ModelNormalizationLimits::default(),
             account.clone(),
@@ -1492,7 +1496,7 @@ fn a_variant_form_is_admitted_at_a_field_a_payload_and_an_element() {
 fn a_variant_form_names_a_non_identifier_case_by_its_exact_bytes() {
     let replay = replay_over(fixture::with_odd_grade(&ODD_CASES));
     let encoder = ValueEncoder::over(
-        replay.graph.model_selections(),
+        replay.graph.checked().model_selections(),
         replay.graph.scope().types(),
         &replay.packages,
         ModelNormalizationLimits::default(),
@@ -1919,7 +1923,7 @@ impl Replay {
         let snapshots = BTreeMap::from([(pre.clone(), pre_bytes), (post.clone(), post_bytes)]);
         let invocations = BTreeMap::from([(invocation.clone(), invocation_bytes)]);
         admit_observations(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &self.promote_facts(filament_semantic_value::temporal::StateClauseKind::Postcondition),
             &self.packages,
@@ -2119,7 +2123,7 @@ fn fixture_key(tag: u8) -> filament_exact::NodeKey {
 fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
     let replay = replay();
     let encoder = ValueEncoder::over(
-        replay.graph.model_selections(),
+        replay.graph.checked().model_selections(),
         replay.graph.scope().types(),
         &replay.packages,
         ModelNormalizationLimits::default(),
@@ -2375,7 +2379,7 @@ fn equality_is_allowed_and_ordering_is_refused_over_non_identifier_cases() {
 fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
     let replay = replay();
     let encoder = ValueEncoder::over(
-        replay.graph.model_selections(),
+        replay.graph.checked().model_selections(),
         replay.graph.scope().types(),
         &replay.packages,
         ModelNormalizationLimits::default(),

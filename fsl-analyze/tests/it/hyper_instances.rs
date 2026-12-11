@@ -5,9 +5,9 @@
 //! over several claim instances"). Every expected value is read from those
 //! requirements and worked by hand over the fixtures here.
 
-use filament_checked::model::hyper::CheckedHyperClause;
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
+use filament_checked::model::hyper::CheckedHyperClause;
 use std::collections::BTreeSet;
 
 use filament_exact::{Cancel, ValueType};
@@ -238,7 +238,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
             )
             .unwrap_or_else(|refusals| panic!("{declaration}: {refusals:?}"));
         let package = CheckedPackage::link(graph);
-        let [clause] = package.graph().hyper_clauses() else {
+        let [clause] = package.checked().hyper_clauses() else {
             panic!("one hyper clause");
         };
         let both = || universes(&[("pets", &["l", "m"])]);
@@ -334,7 +334,9 @@ fn the_single_existential_instances_are_the_admitted_keys() {
         ));
         assert_eq!(
             system
-                .excluded_keys(&ValueType::Reference(clause.parameters()[0].object().clone()))
+                .excluded_keys(&ValueType::Reference(
+                    clause.parameters()[0].object().clone()
+                ))
                 .expect("excluded keys"),
             ["m"]
         );
@@ -889,7 +891,7 @@ fn run_universal(
     package: &CheckedPackage,
     listed: &[(&str, &[&str])],
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
-    let [clause] = package.graph().hyper_clauses() else {
+    let [clause] = package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
     let subject = || held.subject(package, universes(listed));
@@ -904,11 +906,6 @@ fn run_universal(
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause,
-            facts: package
-                .graph()
-                .hyper_clause_facts()
-                .first()
-                .expect("the clause has facts"),
             evaluator_clause: &evaluator_clause,
             subjects: vec![subject()],
             letters: &letters,
@@ -931,7 +928,7 @@ fn run_single(
     listed: &[(&str, &[&str])],
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-    let [clause] = package.graph().hyper_clauses() else {
+    let [clause] = package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
     let subject = || held.subject(package, universes(listed));
@@ -1069,7 +1066,7 @@ fn lamp_members(
     package: &CheckedPackage,
     certificate: &ProductClosureCertificate,
 ) -> Vec<Json> {
-    let [clause] = package.graph().hyper_clauses() else {
+    let [clause] = package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
     let subject = held.subject(package, universes(&[("pets", &["l", "m"])]));
@@ -1294,13 +1291,13 @@ fn a_parameter_holds_every_overlapping_population() {
         "hyper H using t0 over behaviours (v: M::Thing, l: M::Lamp, s: M::Switch) \
          exists trace a of M { always holds((v = v) @ a) }\n",
     );
-    let [clause] = package.graph().hyper_clauses() else {
+    let [clause] = package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
     let [thing, lamp, switch] = clause.parameters() else {
         panic!("three parameters");
     };
-    let populations = package.graph().hyper_clause_facts()[0].parameter_populations(0);
+    let populations = package.checker_record().hyper_clause_facts()[0].parameter_populations(0);
     let members: BTreeSet<_> = populations
         .iter()
         .map(|population| population.object())
@@ -1379,7 +1376,7 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
     let package = crate::counter::package(&document, &format!("{MAKE_UNIT}{existential}"));
     let mut documents = ModelDocuments::new(document);
     let start = documents.start("start", &[("c", 0), ("d", 0)]);
-    let [clause] = package.graph().hyper_clauses() else {
+    let [clause] = package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
     let subject = || {
@@ -1610,7 +1607,7 @@ fn counter_with_idle(claim: &str) -> crate::graph_world::World {
 #[test]
 fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_instance() {
     let world = counter_with_idle(&counter_universal(1));
-    let [clause] = world.package.graph().hyper_clauses() else {
+    let [clause] = world.package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
     let subject = || world.subject(&["p", "q"], UNLIMITED);
@@ -1626,12 +1623,6 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause,
-            facts: world
-                .package
-                .graph()
-                .hyper_clause_facts()
-                .first()
-                .expect("the clause has facts"),
             evaluator_clause: &evaluator_clause,
             subjects: vec![subject()],
             letters: &letters,
@@ -1701,7 +1692,9 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
                 panic!("one binding: {:?}", counterexample.instance);
             };
             let bound = system
-                .instances(&ValueType::Reference(clause.parameters()[0].object().clone()))
+                .instances(&ValueType::Reference(
+                    clause.parameters()[0].object().clone(),
+                ))
                 .expect("instances")
                 .into_iter()
                 .find(|instance| &instance.key == key)
@@ -1855,7 +1848,7 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
         ],
         "the engine's tuples"
     );
-    let [clause] = package.graph().hyper_clauses() else {
+    let [clause] = package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
     let subjects = [held.subject(&package, universes(listed))];
@@ -1960,7 +1953,7 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
          forall trace a of M forall trace b of M { always holds((v = v) @ a) }\n",
     );
     let mut outcome = run_universal(&held, &package, listed).expect("the run is not refused");
-    let [clause] = package.graph().hyper_clauses() else {
+    let [clause] = package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
     let subjects = [held.subject(&package, universes(listed))];

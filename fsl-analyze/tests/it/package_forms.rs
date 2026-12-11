@@ -602,7 +602,7 @@ fn handoff_of(
 /// The current snapshot holding counter `a` at `value`, admitted over the
 /// source package's selections and types.
 fn objects(handoff: &Handoff, value: i64) -> ObjectEnvironment {
-    let graph = handoff.compiled.checked().graph();
+    let graph = handoff.compiled.checked().checker_record();
     let selected = DocumentRef {
         authority: "test".to_owned(),
         identity: "start".to_owned(),
@@ -610,7 +610,7 @@ fn objects(handoff: &Handoff, value: i64) -> ObjectEnvironment {
     let provision: BTreeMap<DocumentRef, Vec<u8>> =
         BTreeMap::from([(selected.clone(), counter_snapshot(&[("a", value)]))]);
     admit_trace_snapshot(
-        graph.model_selections(),
+        graph.checked().model_selections(),
         graph.scope().types(),
         handoff.compiled.packages(),
         ModelNormalizationLimits::default(),
@@ -636,7 +636,7 @@ fn clause(handoff: &Handoff, index: usize) -> &CheckedTemporalClauseNode {
     handoff
         .compiled
         .checked()
-        .graph()
+        .checked()
         .temporal_clauses()
         .get(index)
         .expect("the declared clause")
@@ -776,7 +776,7 @@ fn bounded_step_interval_atoms_preserve_expression_charges() {
         )
         .expect("the handoff supply joins");
     let source = handoff.compiled.checked();
-    assert_eq!(source.graph().temporal_clauses().len(), 4);
+    assert_eq!(source.checked().temporal_clauses().len(), 4);
     for index in 0..4 {
         let atoms = holds_atoms(clause(&handoff, index));
         assert_eq!(atoms.len(), 1, "clause {index}");
@@ -834,8 +834,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
     let admitted = fsl_package::admit_checked_package(emission.package().bytes(), &domain, limits)
         .expect("the emitted timed bytes admit");
     let mut budget = limits.native_join_limits().budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
         .expect("the emission's identity rows join");
     let bare = BarePackage::new(&admitted)
         .with_supply(
@@ -848,7 +847,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
         .expect("the timed identity supply joins");
     let source_clause = world
         .package
-        .graph()
+        .checked()
         .temporal_clauses()
         .first()
         .expect("the source declares its timed clause");
@@ -1028,7 +1027,7 @@ fn package_frame_equals_source_frame() {
         )
         .expect("the handoff's supply joins the package");
     let source = handoff.compiled.checked();
-    let graph = source.graph();
+    let graph = source.checker_record();
     let name = |text: &str| Identifier::new(text).expect("an identifier");
     let operations = package_operations(&bare, &handoff);
     assert_eq!(&operations, graph.scope().operations());
@@ -1235,14 +1234,11 @@ fn package_holds_equals_source_holds_where_undefined() {
     )
     .expect("the strict reader admits the Kernel package's emission");
     let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let rows = read
-        .emission()
-        .identity_rows(read.admitted(), &mut rows_budget)
+    let rows = fsl_package::identity_rows(&read.emission(), read.admitted(), &mut rows_budget)
         .expect("identity rows join the package");
-    let equality = read
-        .emission()
-        .equality_witness(read.admitted(), &mut rows_budget)
-        .expect("the emission writes its equality witness");
+    let equality =
+        fsl_package::equality_witness(&read.emission(), read.admitted(), &mut rows_budget)
+            .expect("the emission writes its equality witness");
     let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let bare = BarePackage::new(read.admitted())
         .with_supply(
@@ -1253,8 +1249,8 @@ fn package_holds_equals_source_holds_where_undefined() {
             &mut budget,
         )
         .expect("the bytes view admits its supply");
-    let graph = source.graph();
-    let [clause] = graph.temporal_clauses() else {
+    let graph = source.checker_record();
+    let [clause] = graph.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
     let [atom] = holds_atoms(clause).try_into().expect("one holds atom");
@@ -1333,7 +1329,7 @@ fn package_holds_equals_source_holds_where_undefined() {
 
 /// [`objects`] over any checked graph and domain package input.
 fn admitted_objects(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     value: i64,
 ) -> ObjectEnvironment {
@@ -1341,7 +1337,7 @@ fn admitted_objects(
     let provision: BTreeMap<DocumentRef, Vec<u8>> =
         BTreeMap::from([(selected.clone(), counter_snapshot(&[("a", value)]))]);
     admit_trace_snapshot(
-        graph.model_selections(),
+        graph.checked().model_selections(),
         graph.scope().types(),
         packages,
         ModelNormalizationLimits::default(),
@@ -1367,8 +1363,8 @@ fn admit_clause(
     use fsl_semantics::model::observation::{
         admit_observations, ClauseFacts, ClauseSelection, OperationFacts, Provisions,
     };
-    let graph = handoff.compiled.checked().graph();
-    let clause = graph.state_clause(name).expect("the clause");
+    let graph = handoff.compiled.checked().checker_record();
+    let clause = graph.checked().state_clause(name).expect("the clause");
     let facts = ClauseFacts {
         identity: clause.identity().clone(),
         kind: clause.kind(),
@@ -1381,7 +1377,7 @@ fn admit_clause(
         named_populations: fsl_semantics::source::state_clause_named_reads(clause),
     };
     admit_observations(
-        graph.model_selections(),
+        graph.checked().model_selections(),
         graph.scope().types(),
         &facts,
         handoff.compiled.packages(),
@@ -1596,7 +1592,7 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
         ModelNormalizationLimits::default(),
     )
     .expect("the supplied domain package admits");
-    let clauses = handoff.compiled.checked().graph().temporal_clauses();
+    let clauses = handoff.compiled.checked().checked().temporal_clauses();
     assert_eq!(clauses.len(), 4);
     for source in clauses {
         let mut form = bare
@@ -1606,7 +1602,7 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
             ))
             .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", source.clause().name()));
         if let filament_exact::ValueType::Reference(object) = &form.over.1 {
-            form.populations = model.overlapping_populations(object.clone());
+            form.populations = fsl_semantics::check::overlapping_populations(&model, object.clone());
         }
         let (package, package_facts) = fsl_semantics::source::package_clause(
             form,
@@ -1619,7 +1615,8 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
         // source form's (FR-850-AC-8).
         assert_eq!(
             package_facts.span(),
-            crate::fixture_ids::temporal_facts(handoff.compiled.checked().graph(), source).span()
+            crate::fixture_ids::temporal_facts(handoff.compiled.checked().checker_record(), source)
+                .span()
         );
         assert_eq!(
             format!("{package:?}"),
@@ -1643,7 +1640,6 @@ const STATE_GRAPH_CLAIMS: &str = "\
 fn graph_predicates(
     form: &filament_checked::model::state_graph::StateGraphForm,
 ) -> Vec<&filament_checked::model::state_graph::CheckedStatePredicate> {
-
     match form.view() {
         StateGraphFormView::Possible { target } => vec![target],
         StateGraphFormView::AlwaysPossible { from, target } => vec![from, target],
@@ -1671,7 +1667,7 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
         )
         .expect("the handoff's supply joins the package");
     let world = bare.world().expect("the package's declarations read");
-    let sources = handoff.compiled.checked().graph().state_graph_claims();
+    let sources = handoff.compiled.checked().checked().state_graph_claims();
     assert_eq!(sources.len(), 4);
     for source in sources {
         let occurrence = source.occurrence().expect("an assembled claim").clone();
@@ -1688,15 +1684,24 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
         assert_eq!(package.name(), name);
         assert_eq!(
             package_facts.span(),
-            crate::fixture_ids::state_graph_span(handoff.compiled.checked().graph(), source),
+            crate::fixture_ids::state_graph_span(
+                handoff.compiled.checked().checker_record(),
+                source
+            ),
             "{name}"
         );
         assert_eq!(package.over(), source.over(), "{name}");
         assert_eq!(package.occurrence(), source.occurrence(), "{name}");
         assert_eq!(package.claim().kind(), source.claim().kind(), "{name}");
         assert_eq!(
-            fsl_semantics::source::state_graph_requirements(package.claim(), occurrence.node().clone()),
-            fsl_semantics::source::state_graph_requirements(source.claim(), occurrence.node().clone()),
+            fsl_semantics::source::state_graph_requirements(
+                package.claim(),
+                occurrence.node().clone()
+            ),
+            fsl_semantics::source::state_graph_requirements(
+                source.claim(),
+                occurrence.node().clone()
+            ),
             "{name}"
         );
         assert_eq!(
@@ -1731,8 +1736,8 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
 #[trace("TC-3034", "FR-940-AC-11")]
 #[test]
 fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
+    use filament_checked::model::state_graph::PredicateRole;
     use fsl_eval::simulation::model::ModelEvaluator;
-    use fsl_semantics::check::PredicateRole;
     let (_ws, handoff, mut budget) = handoff_of("package-forms-port-roles", STATE_GRAPH_CLAIMS);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
@@ -1755,7 +1760,7 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
     let source: &dyn ModelEvaluator = handoff.compiled.checked();
     let package: &dyn ModelEvaluator = &bare;
     let mut compared = 0;
-    for claim in handoff.compiled.checked().graph().state_graph_claims() {
+    for claim in handoff.compiled.checked().checked().state_graph_claims() {
         let name = claim.name();
         let occurrence = claim.occurrence().expect("an assembled claim");
         let (from, target) = fsl_semantics::source::node_predicates(claim.form());
@@ -1821,8 +1826,8 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
 #[trace("TC-3034", "FR-940-AC-11")]
 #[test]
 fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
+    use filament_checked::model::state_graph::PredicateRole;
     use fsl_eval::simulation::model::ModelEvaluator;
-    use fsl_semantics::check::PredicateRole;
     let (_ws, handoff, mut budget) = handoff_of(
         "package-forms-false-literal",
         "possible NeverHolds using v over (c: M::Counter) { false }\n\
@@ -1844,7 +1849,7 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
         let claim = handoff
             .compiled
             .checked()
-            .graph()
+            .checked()
             .state_graph_claims()
             .iter()
             .find(|claim| claim.name() == name)
@@ -1968,10 +1973,10 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
     );
     assert!(package.constraint_reads(&model, "Missing").is_none());
 
-    let graph = handoff.compiled.checked().graph();
+    let graph = handoff.compiled.checked().checker_record();
     let mut atoms = 0;
     let mut guards = 0;
-    for clause in graph.temporal_clauses() {
+    for clause in graph.checked().temporal_clauses() {
         let key = clause.identity();
         let holds = clause
             .clause()
@@ -1991,8 +1996,9 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
                 .conditions()
                 .get(&source_id.index())
                 .expect("a holds atom has a condition");
-            let expected = derive_atom_reads(graph, &model, clause.clause().over(), condition.root())
-                .expect("the source atom reads");
+            let expected =
+                derive_atom_reads(graph, &model, clause.clause().over(), condition.root())
+                    .expect("the source atom reads");
             let read = package
                 .holds_reads(&model, &key, atom.position)
                 .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", clause.clause().name()));
@@ -2007,8 +2013,8 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
                 .map(|(name, value_type)| (name.to_owned(), value_type.clone())),
         );
         if let Some((guard, _)) = clause.guard() {
-            let expected =
-                derive_guard_reads(graph, &model, &binders, guard.root()).expect("the source guard reads");
+            let expected = derive_guard_reads(graph, &model, &binders, guard.root())
+                .expect("the source guard reads");
             let read = package
                 .activation_guard_reads(&model, &key)
                 .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", clause.clause().name()))

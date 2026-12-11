@@ -635,7 +635,7 @@ fn probability_candidate_then_claim_predicate_and_reward_use_the_same_allowance(
         ..
     } = &world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .claims()
         .iter()
@@ -985,7 +985,7 @@ fn caller_cancellation_enters_qualified_contract_and_state_predicate_meters() {
     let start = initial(&system);
     let claim = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .claims()
         .iter()
@@ -2119,7 +2119,7 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
 #[test]
 fn service_checks_and_emits_its_records_and_rebuilds_its_random_parameters() {
     let world = World::new(&world::service(""));
-    let model = world.package.graph().probabilistic_model();
+    let model = world.package.checked().probabilistic_model();
     assert_eq!(model.random_parameters().len(), 2);
     assert_eq!(model.rewards().len(), 1);
     assert_eq!(model.workloads().len(), 1);
@@ -2134,7 +2134,7 @@ fn service_checks_and_emits_its_records_and_rebuilds_its_random_parameters() {
         assert_eq!(read.workloads[0].name, "Steady");
         assert_eq!(read.workloads[0].weights.len(), 3);
     });
-    let evaluator_model = world.package.graph().probabilistic_model();
+    let evaluator_model = world.package.checked().probabilistic_model();
     through_the_wire(&world, |input| {
         for expected in evaluator_model.random_parameters() {
             let found = input
@@ -2582,9 +2582,7 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
     let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let rows = read
-        .emission()
-        .identity_rows(admitted, &mut rows_budget)
+    let rows = fsl_package::identity_rows(&read.emission(), admitted, &mut rows_budget)
         .expect("the identity rows join the package");
     let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let bare = fsl_package::BarePackage::new(admitted)
@@ -2603,7 +2601,7 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
     )
     .unwrap_or_else(|pending| panic!("the package route builds its input: {pending}"));
     let rebuilt = input.input().probabilistic;
-    let evaluator_model = world.package.graph().probabilistic_model();
+    let evaluator_model = world.package.checked().probabilistic_model();
     assert_eq!(rebuilt.random_parameters().len(), 1);
     for expected in evaluator_model.random_parameters() {
         let found = rebuilt
@@ -2685,14 +2683,11 @@ fn with_bare_witnesses<T>(
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
     let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let rows = read
-        .emission()
-        .identity_rows(admitted, &mut rows_budget)
+    let rows = fsl_package::identity_rows(&read.emission(), admitted, &mut rows_budget)
         .expect("the identity rows join the package");
     let equality = matches!(equality_supply, EqualitySupply::Emitted).then(|| {
         let mut equality_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        read.emission()
-            .equality_witness(admitted, &mut equality_budget)
+        fsl_package::equality_witness(&read.emission(), admitted, &mut equality_budget)
             .expect("the emitted equality witness joins the package")
     });
     let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
@@ -2863,7 +2858,7 @@ fn a_reward_whose_function_is_missing_does_not_project() {
             .expect("the package retains the reward");
         let source_reward = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .rewards()
             .first()

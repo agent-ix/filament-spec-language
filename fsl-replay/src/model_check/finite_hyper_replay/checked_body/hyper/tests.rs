@@ -62,7 +62,7 @@ fn limits() -> ScalarLimits {
 }
 
 fn clause(unit: &ComposedUnit) -> &CheckedHyperClause {
-    &unit.package.graph().hyper_clauses()[0]
+    &unit.package.checked().hyper_clauses()[0]
 }
 fn atom(clause: &CheckedHyperClause) -> FormulaNodeId {
     let index = clause
@@ -77,8 +77,8 @@ fn reference(unit: &ComposedUnit, clause: &CheckedHyperClause) -> ObjectReferenc
     let object_type = clause.parameters()[0].object().clone();
     let key = unit
         .package
-        .graph()
-        .object_type_key(object_type.clone())
+        .checked()
+        .object_type_key(&object_type.clone())
         .expect("the actual checked object type resolves");
     let universe = fsl_semantics::model::key::object_type_node_key(key)
         .expect("the domain declaration has its structural universe key");
@@ -91,7 +91,7 @@ fn reference(unit: &ComposedUnit, clause: &CheckedHyperClause) -> ObjectReferenc
 fn environment(unit: &ComposedUnit, key: &ObjectReference, version: i64) -> ObjectEnvironment {
     ObjectEnvironment::new(
         ObjectClosure::new(
-            unit.package.graph().evaluator_scope().types(),
+            unit.package.checked().scope().types(),
             [(
                 key.clone(),
                 vec![(
@@ -216,7 +216,7 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
     let reference = reference(&unit, source_clause);
     let zero = environment(&unit, &reference, 0);
     let one = environment(&unit, &reference, 1);
-    let read_limits = fsl_package::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
+    let read_limits = fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
     let mut joins = read_limits.native_join_budget();
     let evidence =
         fsl_package::checked_package_evidence(&packages, &std::collections::BTreeMap::new())
@@ -229,16 +229,12 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
         &mut joins,
     )
     .expect("the genuine emitted package admits");
-    let identities = unit
-        .emitted_unit
-        .emission()
-        .identity_rows(&admitted, &mut joins)
-        .expect("the actual emission identity rows join");
-    let equality = unit
-        .emitted_unit
-        .emission()
-        .equality_witness(&admitted, &mut joins)
-        .expect("the actual equality witness joins");
+    let identities =
+        fsl_package::identity_rows(&unit.emitted_unit.emission(), &admitted, &mut joins)
+            .expect("the actual emission identity rows join");
+    let equality =
+        fsl_package::equality_witness(&unit.emitted_unit.emission(), &admitted, &mut joins)
+            .expect("the actual equality witness joins");
     let bare = BarePackage::new(&admitted)
         .with_canonical_bytes(unit.emitted.bytes())
         .with_supply(
@@ -330,7 +326,7 @@ fn a_node_naming_no_component_faults_with_two_environments_and_reads_the_only_on
     );
     let reference_fault = context.reference(
         node,
-        World::Source(unit.package.graph()),
+        World::Source(unit.package.checker_record()),
         reference.object_type(),
         b"v",
     );

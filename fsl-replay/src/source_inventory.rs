@@ -22,7 +22,7 @@ use filament_contract_model::source_obligation::{
 use filament_contract_model::SourceIdentity;
 use fsl_foundation::diagnostic::{LimitExceeded, LimitKind, Locus, StageFailure, Staged};
 use fsl_foundation::Span;
-use fsl_package::wire_id::structural_id;
+use fsl_package_base::wire_id::structural_id;
 
 use crate::spine::{CheckedUnit, FrontEndFailure, ParsedUnitSource, PendingObligation};
 
@@ -433,7 +433,7 @@ mod tests {
         assert_eq!(reference.identity(), "unit:main");
         assert_eq!(reference, parsed.source().reference());
 
-        let graph = unit.package().graph();
+        let graph = unit.package().checker_record();
         assert_eq!(graph.source(), reference, "the graph's source");
         assert_eq!(graph.sources(), vec![reference], "the graph's only source");
 
@@ -848,7 +848,7 @@ mod tests {
         )
         .expect("both units check")
         .into_value();
-        let package_records = units[0].package().graph().requirements().len();
+        let package_records = units[0].package().checker_record().requirements().len();
         let expected: Vec<_> = units
             .iter()
             .zip([&a, &b])

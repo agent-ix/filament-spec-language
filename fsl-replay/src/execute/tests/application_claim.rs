@@ -36,13 +36,16 @@ fn record(
     needle: &str,
     nth: usize,
 ) -> OccurrenceKey {
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let mut found: Vec<(u64, OccurrenceKey)> = graph
         .requirements()
         .iter()
         .filter(|(_, record)| record.owner() == Some(owner))
         .filter_map(|(key, _)| {
-            let location = graph.occurrence(key.node().clone(), key.origin())?;
+            let location = graph
+                .checked()
+                .occurrences()
+                .resolve(&key.node().clone(), key.origin())?;
             let region = graph.region(location)?;
             let text = &source
                 [usize::try_from(region.start()).ok()?..usize::try_from(region.end()).ok()?];
@@ -60,7 +63,8 @@ fn record(
 fn declaration(compiled: &ComposedUnit, function: &str) -> OccurrenceKey {
     let identity = compiled
         .package
-        .graph()
+        .checked()
+        .functions()
         .callable(function)
         .expect("declared")
         .identity();
@@ -396,7 +400,7 @@ fn tc_444_binder_bodies_are_observed_and_unread_parameters_are_filled() {
 /// The node of `function`'s first `forall` binder: the node of a
 /// quantifier's bound variable, which is no parameter.
 fn record_binder_node(compiled: &ComposedUnit, function: &str) -> NodeKey {
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let record = graph
         .requirements()
         .values()
@@ -427,7 +431,7 @@ fn tc_444_a_key_selecting_no_claim_of_the_function_refuses() {
     );
     // The narrow that wraps `inc`'s `x + 1` is located with the application
     // but holds no record.
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let inc_application = record(&compiled, &source, "inc", "x + 1", 0);
     let narrows: Vec<OccurrenceKey> = graph
         .occurrences()

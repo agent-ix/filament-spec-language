@@ -20,7 +20,7 @@ fn some_emits_an_identity_bound_option_value_and_reads_back() {
         Expression::call("Some".to_owned(), vec![name("x")]),
     );
     let emission = emit(&package(vec![present]));
-    assert_eq!(emission.omitted, [], "nothing is omitted");
+    assert_eq!(emission.omitted(), [], "nothing is omitted");
     let wire = wire(&emission);
     let options: Vec<_> = nodes(&wire)
         .iter()

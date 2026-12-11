@@ -171,8 +171,7 @@ fn evaluator_identity_rows_accept_maximum_and_report_zero_work_refusal() {
     let admitted = read.admitted();
 
     let mut maximum = fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX);
-    emission
-        .identity_rows(admitted, &mut maximum)
+    fsl_package::identity_rows(&emission, admitted, &mut maximum)
         .expect("u64::MAX work and storage admit the evaluator identity join");
     let needed = maximum.consumed();
     assert!(
@@ -185,13 +184,12 @@ fn evaluator_identity_rows_accept_maximum_and_report_zero_work_refusal() {
     );
 
     let mut exact = fsl_package::NativeJoinBudget::new(needed.work, needed.storage);
-    emission
-        .identity_rows(admitted, &mut exact)
+    fsl_package::identity_rows(&emission, admitted, &mut exact)
         .expect("the evaluator's measured W/S join allowance admits");
     assert_eq!(exact.consumed(), needed);
 
     let mut zero_work = fsl_package::NativeJoinBudget::new(0, u64::MAX);
-    let error = match emission.identity_rows(admitted, &mut zero_work) {
+    let error = match fsl_package::identity_rows(&emission, admitted, &mut zero_work) {
         Err(fsl_package::IdentityFileRefusal::Rows(error)) => error,
         Err(other) => panic!("zero work returned the wrong refusal: {other:?}"),
         Ok(_) => panic!("zero work admitted a positive I2 identity join charge"),
@@ -251,11 +249,9 @@ fn package_routes(
     .expect("the reader admits the package");
     let v2 = read.admitted();
     let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(v2, &mut budget())
+    let identities = fsl_package::identity_rows(&emission, v2, &mut budget())
         .expect("the identity rows materialize");
-    let equality = emission
-        .equality_witness(v2, &mut budget())
+    let equality = fsl_package::equality_witness(&emission, v2, &mut budget())
         .expect("the equality witness materializes");
     let bare = fsl_package::BarePackage::new(v2)
         .with_supply(
@@ -846,7 +842,7 @@ fn a_source_models_clause_function_is_named_alike_on_both_routes() {
         .unwrap_or_else(|refusal| panic!("{refusal:?}"));
     let mut source_names = Vec::new();
     let mut index = 0;
-    while let Some(state) = graph.function_state(index) {
+    while let Some(state) = graph.checked().functions().function_state(index) {
         if state.name().ends_with("/Order/measure.precondition") {
             source_names.push(state.name().to_owned());
         }
@@ -938,7 +934,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
     );
 
     let source_clause = package
-        .graph()
+        .checked()
         .state_clause("sqrtPre")
         .expect("the authored operation precondition is checked");
     let reference = ObjectReference::new(
@@ -950,7 +946,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         .operation()
         .expect("a precondition names its operation");
     let source_anchor = package
-        .graph()
+        .checker_record()
         .operation_anchor_of(
             source_operation.declaring().clone(),
             source_operation.declaration().name(),
@@ -958,7 +954,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         .expect("the checked size operation has an anchor");
     let source_objects = ObjectEnvironment::new(
         ObjectClosure::new(
-            package.graph().scope().types(),
+            package.checked().scope().types(),
             [(
                 reference.clone(),
                 vec![(
@@ -1004,8 +1000,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
     .expect("the bytes-only reader admits the emitted package");
     let admitted = read.admitted();
     let mut supply_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(admitted, &mut supply_budget)
+    let identities = fsl_package::identity_rows(&emission, admitted, &mut supply_budget)
         .expect("the source identity rows materialize");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
@@ -1288,14 +1283,14 @@ fn probe_a_source_field_read_on_both_routes() {
     )
     .expect("S4 emits the source-object package");
     let source_clause = package
-        .graph()
+        .checked()
         .state_clause("versioned")
         .expect("the field-read precondition is checked");
     let source_operation = source_clause
         .operation()
         .expect("the precondition names its source operation");
     let anchor = package
-        .graph()
+        .checker_record()
         .operation_anchor_of(
             source_operation.declaring().clone(),
             source_operation.declaration().name(),
@@ -1309,7 +1304,7 @@ fn probe_a_source_field_read_on_both_routes() {
     );
     let objects = ObjectEnvironment::new(
         ObjectClosure::new(
-            package.graph().scope().types(),
+            package.checked().scope().types(),
             [(
                 reference.clone(),
                 vec![(
@@ -1355,8 +1350,7 @@ fn probe_a_source_field_read_on_both_routes() {
     .expect("the strict reader admits the emitted package");
     let admitted = read.admitted();
     let mut native_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(admitted, &mut native_budget)
+    let identities = fsl_package::identity_rows(&emission, admitted, &mut native_budget)
         .expect("source-object identity rows materialize");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
@@ -1465,8 +1459,7 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
     .expect("the checked bytes are admitted");
     let admitted = read.admitted();
     let mut supply_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(admitted, &mut supply_budget)
+    let identities = fsl_package::identity_rows(&emission, admitted, &mut supply_budget)
         .expect("the source identity rows materialize");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
@@ -1517,8 +1510,8 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
         Some(0)
     );
 
-    let intake = include_str!("../../../fsl-semantics/src/model/intake.rs");
-    let selected_models = include_str!("../../../fsl-semantics/src/model/intake/unit.rs");
+    let intake = include_str!("../../../fsl-semantics-model/src/model/intake.rs");
+    let selected_models = include_str!("../../../fsl-semantics-model/src/model/intake/unit.rs");
     let package_source = include_str!("../../../fsl-package/src/bare.rs");
     let evidence = include_str!("../../../fsl-eval/src/temporal/evidence/package.rs");
     let evaluator = include_str!("../../../fsl-eval/src/value/expression/bare.rs");

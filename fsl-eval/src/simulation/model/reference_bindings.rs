@@ -15,8 +15,8 @@ use fsl_semantics::model::state::{StateModel, StatePopulation};
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
+use filament_checked::CheckedGraph;
 use filament_checked::CheckedNode;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::ModelSimState;
@@ -313,7 +313,7 @@ impl ReferenceBindings {
                     pending.extend(node.children().into_iter().map(|child| (child, indexed)));
                     if let NodeKind::Call { function, .. } = node.kind() {
                         if visited_functions.insert((*function, indexed)) {
-                            if let Some(function) = graph.function_state(*function) {
+                            if let Some(function) = graph.functions().function_state(*function) {
                                 pending.push((function.body(), indexed));
                             }
                         }
@@ -440,7 +440,7 @@ impl ReferenceBindings {
                 pending.extend(node.children().into_iter().map(|child| (child, indexed)));
                 if let NodeKind::Call { function, .. } = node.kind() {
                     if visited_functions.insert((*function, indexed)) {
-                        if let Some(function) = graph.function_state(*function) {
+                        if let Some(function) = graph.functions().function_state(*function) {
                             let mut function_literals = BTreeSet::new();
                             collect_literals(graph, function.body(), &mut function_literals);
                             if !indexed {
@@ -487,7 +487,7 @@ impl ReferenceBindings {
         &self,
         graph: &CheckedGraph,
         clause: &CheckedTemporalClauseNode,
-        budget: &crate::policy_budget::Budget<'_>,
+        budget: &fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>,
     ) -> Result<bool, crate::automaton::PolicyStateError> {
         let mut complete = true;
         temporal_roots(clause, &mut || budget.work(1), &mut |root| {
@@ -528,7 +528,7 @@ impl ReferenceBindings {
         populations: &[StatePopulation],
         universes: &BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
         initial: &[ModelSimState],
-        budget: &crate::policy_budget::Budget<'_>,
+        budget: &fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>,
     ) -> Result<Self, super::letters::LettersPreparationError> {
         // ModelSystem stores a base admission; per-clause overlays never replace it.
         debug_assert!(self.additional.is_empty());
@@ -692,7 +692,7 @@ fn temporal_roots<'a, E>(
 fn literal_refs<'a>(
     graph: &'a CheckedGraph,
     root: CheckedNode<'a>,
-    budget: &crate::policy_budget::Budget<'_>,
+    budget: &fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>,
 ) -> Result<Vec<(&'a EffectiveId, &'a [u8])>, crate::automaton::PolicyStateError> {
     let mut visited = Vec::new();
     let mut pending = Vec::new();
@@ -720,7 +720,7 @@ fn literal_refs<'a>(
                 budget.growth(&mut visited, 1)?;
                 visited.push(*function);
                 budget.work(1)?;
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.functions().function_state(*function) {
                     budget.growth(&mut pending, 1)?;
                     pending.push(function.body());
                 }
@@ -773,7 +773,9 @@ fn resolve_literals(
     Ok(bindings)
 }
 
-struct Preparation<'b, 'm>(Option<&'b crate::policy_budget::Budget<'m>>);
+struct Preparation<'b, 'm>(
+    Option<&'b fsl_eval_kernel::policy_budget::Budget<'m, crate::automaton::PolicyStateError>>,
+);
 impl Preparation<'_, '_> {
     fn work_units(&self, units: u64) -> Result<(), crate::automaton::PolicyStateError> {
         self.work(usize::try_from(units).map_err(|_| crate::automaton::PolicyStateError::Invalid)?)
@@ -880,7 +882,7 @@ fn resolve_literal(
     populations: &[StatePopulation],
     universes: &BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
     initial: &[ModelSimState],
-    budget: Option<&crate::policy_budget::Budget<'_>>,
+    budget: Option<&fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>>,
 ) -> Result<ReferenceBinding, super::letters::LettersPreparationError> {
     let prep = Preparation(budget);
     prep.work(literal.identity.len())?;
@@ -1053,7 +1055,7 @@ pub(super) fn collect_literals(
         pending.extend(node.children());
         if let NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.functions().function_state(*function) {
                     pending.push(function.body());
                 }
             }
@@ -1085,7 +1087,7 @@ pub(super) fn collect_hyper_literals(
         pending.extend(node.children());
         if let NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.functions().function_state(*function) {
                     collect_literals(graph, function.body(), literals);
                 }
             }

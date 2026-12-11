@@ -14,13 +14,13 @@
 //! abstraction-relation binding it also has a second requirement, the code
 //! claim.
 
+use super::source_facts::{HyperClauseFacts, MatchConjunctFacts, RelationFacts};
 use crate::check::Edge;
 use filament_checked::model::hyper::{
     self as provider, ArgumentRead, AtomSlot, CheckedAtomCondition, CheckedHyperClause,
-    CheckedModelRelation, CheckedQuantifier, CheckedStepPredicate, CopyGenerator, CopyGroup, HyperForm,
-    HyperIdentity, HyperUnsupported, ObjectParameter, StepRead,
+    CheckedModelRelation, CheckedQuantifier, CheckedStepPredicate, CopyGenerator, CopyGroup,
+    HyperForm, HyperIdentity, HyperUnsupported, ObjectParameter, StepRead,
 };
-use super::source_facts::{HyperClauseFacts, MatchConjunctFacts, RelationFacts};
 use filament_checked::model::operation::OperationKey;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -52,10 +52,9 @@ use super::check::{HyperTyping, Signatures, Typer};
 use super::refusal::{CheckCause, Obligation, SemanticCheckRefusal, TemporalCause};
 use super::state_clause::populations_overlapping;
 use super::temporal_clause::{
-    self, build_formula, checked_constraint, checked_operators, in_safety_fragment, CheckedOperator,
-    IntervalReading, TemporalDeclarations,
+    self, build_formula, checked_constraint, checked_operators, in_safety_fragment,
+    CheckedOperator, IntervalReading, TemporalDeclarations,
 };
-use filament_checked::model::temporal::{CheckedFormula, TemporalClaim};
 use super::AdmittedModel;
 use super::Scope;
 use crate::family::requirements::{classify_domains, ClaimExtent, ClassifyFailure, Requirements};
@@ -66,6 +65,7 @@ use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::population::PopulationDomain;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::{CheckedFormula, TemporalClaim};
 use filament_checked::CheckedBody;
 use filament_checked::CheckedNode;
 
@@ -73,9 +73,8 @@ mod draft;
 pub(crate) mod emission;
 pub(crate) mod lowering;
 
-pub use crate::evaluator::decodable_argument;
 pub(crate) use draft::{AtomData, ConjunctData, HyperClauseDraft, RelationDraft};
-pub use lowering::{operation_text, STUTTER_TEXT};
+use filament_checked::model::hyper::decodable_argument;
 
 /// The stage name this module's faults report.
 const STAGE: &str = "check.hyper";
@@ -306,7 +305,8 @@ impl PackageHyperForm {
     #[implements("FR-172-AC-10")]
     pub fn bind_populations(&mut self, model: &StateModel) {
         for parameter in &mut self.parameters {
-            parameter.populations = model.overlapping_populations(parameter.object.clone());
+            parameter.populations =
+                crate::check::overlapping_populations(model, parameter.object.clone());
         }
     }
 }
@@ -789,9 +789,9 @@ pub fn package_hyper_clause(
             form.profile == TemporalProfile::InfiniteTrace,
             true,
         ),
+        subject_models: Some(form.subject_models),
         facts: HyperClauseFacts {
             span: form.span,
-            subject_models: Some(form.subject_models),
             populations,
             match_expression: None,
             universal: Vec::new(),
@@ -807,7 +807,6 @@ pub fn package_hyper_clause(
     Ok(draft.publish(Some(form.occurrence)))
 }
 
-
 /// Which part of a `match` block a conjunct belongs to (FR-172, ADR-023
 /// HM-3).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -817,7 +816,6 @@ pub enum MatchPart {
     /// `mu_E`: the conjuncts that read an existential variable.
     Existential,
 }
-
 
 /// The `operation-contract` requirement of a step relation's code claim
 /// (FR-180 "Hand-over"), before the checked nodes it is keyed by exist.
@@ -1827,9 +1825,9 @@ fn check_behaviours<'a>(
             profile == TemporalProfile::InfiniteTrace,
             true,
         ),
+        subject_models: None,
         facts: HyperClauseFacts {
             span: form.span,
-            subject_models: None,
             populations,
             match_expression,
             universal: universal.facts,
@@ -2046,7 +2044,10 @@ fn resolve_operation<'s>(
 fn distinct_aliases(quantifiers: &[CheckedQuantifier]) -> Vec<String> {
     let mut aliases: Vec<String> = Vec::new();
     for quantifier in quantifiers {
-        if !aliases.iter().any(|alias| alias == quantifier.model_alias()) {
+        if !aliases
+            .iter()
+            .any(|alias| alias == quantifier.model_alias())
+        {
             aliases.push(quantifier.model_alias().to_owned());
         }
     }
@@ -3965,9 +3966,9 @@ fn check_relation(
         parameters: body_parameters,
         component_reads,
         claim: temporal_clause::view::claim_of(BTreeMap::new(), true, true),
+        execution_aliases,
         facts: RelationFacts {
             span: form.span,
-            execution_aliases,
             body: form.body.expression.clone(),
             body_spans: form.body.spans.clone(),
             code_domains,
@@ -3988,7 +3989,7 @@ fn relation_component_reads(
         .enumerate()
         .map(|(index, execution)| (execution.variable.name.as_str(), index))
         .collect();
-    let observations = crate::model::footprint::observations_of(
+    let observations = crate::check::observations_of(
         typed_body.root(),
         Observation::Current,
         parameter_count,

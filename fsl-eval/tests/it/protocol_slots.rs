@@ -2,6 +2,7 @@
 //! FR-390: evaluate a checked expression selected from an emitted protocol node.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::dispatch::DispatchTable;
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallFailure, FamilyOutcome};
 use filament_exact::{Meter, Outcome, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
@@ -17,8 +18,9 @@ use fsl_foundation::diagnostic::{Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{checked_dispatch_operation, DispatchRoot, NodeTag, OperationClauses, PackageDeclarations};
-use filament_checked::model::dispatch::DispatchTable;
+use fsl_semantics::check::{
+    checked_dispatch_operation, DispatchRoot, NodeTag, OperationClauses, PackageDeclarations,
+};
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -78,6 +80,18 @@ fn package() -> CheckedPackage {
 }
 
 fn package_from_source(source: &str) -> CheckedPackage {
+    CheckedPackage::link(
+        declarations(source)
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
+            .expect("the package checks"),
+    )
+}
+
+fn declarations(source: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -95,22 +109,49 @@ fn package_from_source(source: &str) -> CheckedPackage {
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect("I1 admits the model");
-    CheckedPackage::link(
-        PackageDeclarations::assemble(
-            parsed.source().reference().clone(),
-            "fixture".to_owned(),
-            unit,
-            models,
-            Vec::new(),
-        )
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .expect("the package checks"),
+    PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        unit,
+        models,
+        Vec::new(),
     )
+    .expect("the unit assembles")
+}
+
+/// A step read names a protocol by its declaration index, so a protocol
+/// refused ahead of it must not move its step positions.
+#[test]
+#[trace("TC-1298", "FR-503-AC-7", "FSpec-FR-828-AC-3")]
+fn a_refused_protocol_keeps_a_later_protocols_step_position() {
+    let source = unit().replace(
+        "protocol P ",
+        "protocol Broken using p over (input: M::Gadget) on origin {\n\
+           role R on M::Gadget;\n\
+           run parallel Par { branch a sequence A { } branch b sequence B { } } join all [a, ghost];\n\
+           finish End as (outcome: Boolean) { true };\n\
+         }\n\
+         protocol P ",
+    );
+    let package = CheckedPackage::link(
+        declarations(&source)
+            .check_with_protocol_results(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
+            .expect("the unit keeps its clean protocol"),
+    );
+    assert_eq!(package.checker_record().protocol_order(), ["Broken", "P"]);
+    assert_eq!(package.checked().protocols().len(), 1);
+    let position = fsl_eval::simulation::protocol::protocol_step_position(
+        &fsl_eval::simulation::model::ModelCheckInput::source(&package),
+        "P",
+        None,
+        1024,
+    )
+    .expect("P has step positions");
+    assert_eq!(position.protocol(), 1);
 }
 
 /// FR-400-AC-8's fixture package: `source` declares the `Reprice` body that
@@ -225,9 +266,16 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
             let candidate = filament_checked::construct::dispatch_candidate(
                 original.body() + offset,
                 original.precondition().map(|index| index + offset),
-                original.precondition_clauses().iter().map(|index| index + offset).collect(),
+                original
+                    .precondition_clauses()
+                    .iter()
+                    .map(|index| index + offset)
+                    .collect(),
             );
-            filament_checked::construct::dispatch_table(vec![(gadget.clone(), candidate)], table.candidate_count())
+            filament_checked::construct::dispatch_table(
+                vec![(gadget.clone(), candidate)],
+                table.candidate_count(),
+            )
         })
         .collect();
 
@@ -319,11 +367,14 @@ fn fr400_ac8_region(region: Option<&SourceRegion>) -> String {
 /// Facts for the fixture forms required by FR-400-AC-8. The values here are
 /// normalized into stable scalar fields before they enter the baseline file.
 fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
-    let graph = package.graph();
+    let graph = package.checked();
     let mut facts = String::new();
     use std::fmt::Write as _;
 
-    let function = graph.function_state(0).expect("the fixture function");
+    let function = graph
+        .functions()
+        .function_state(0)
+        .expect("the fixture function");
     assert_eq!(function.name(), "narrow", "fixture function selection");
     writeln!(
         facts,
@@ -455,7 +506,7 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
 /// Every checked identity and its recorded `DeclarationKey`, including keys
 /// present only in the occurrence map.
 fn fr400_ac8_correspondence(package: &CheckedPackage) -> String {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let keys = graph
         .semantic_graph()
         .nodes()
@@ -466,7 +517,7 @@ fn fr400_ac8_correspondence(package: &CheckedPackage) -> String {
     use std::fmt::Write as _;
 
     for key in keys {
-        let declaration = graph.resolve_declaration(key.clone()).map_or_else(
+        let declaration = graph.checked().resolve_declaration(&key).map_or_else(
             || "none".to_owned(),
             |declaration| format!("{}|{}", declaration.package, declaration.node),
         );
@@ -483,7 +534,7 @@ fn fr400_ac8_correspondence(package: &CheckedPackage) -> String {
 /// Every recorded occurrence's `Location` and the exact source region it
 /// resolves to on the pre-migration checker graph.
 fn fr400_ac8_locations(package: &CheckedPackage) -> String {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let mut facts = String::new();
     use std::fmt::Write as _;
 
@@ -512,7 +563,7 @@ fn fr400_ac8_locus(locus: Option<&Locus>, package: &CheckedPackage) -> String {
             fr400_ac8_occurrence_location(location),
             fr400_ac8_region(
                 package
-                    .graph()
+                    .checker_record()
                     .occurrence_region(location.node().clone(), location.occurrence())
                     .as_ref(),
             ),
@@ -599,7 +650,7 @@ fn evaluator_checked_ownership_preserves_package_facts_and_refusal() {
         );
     };
     let refusal_record =
-        fsl_eval::value::refusal_record(&evaluation, |at| package.graph().region(at))
+        fsl_eval::value::refusal_record(&evaluation, |at| package.checker_record().region(at))
             .expect("the refusal has its code, cause, and source locus");
     let refusal = fr400_ac8_refusal(&refusal_record, &package);
 
@@ -705,7 +756,7 @@ fn compensation_package() -> CheckedPackage {
 }
 
 fn money(package: &CheckedPackage, amount: i64) -> Value {
-    let types = package.graph().scope().types();
+    let types = package.checked().scope().types();
     let declaration = types
         .composites()
         .find(|composite| composite.name() == "M::Money")
@@ -734,10 +785,10 @@ fn money(package: &CheckedPackage, amount: i64) -> Value {
 fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
     let package = package();
     let keys = package
-        .graph()
+        .checked()
         .protocol_node_keys("P")
         .expect("the protocol's emitted identity map");
-    let checked_protocol = package.graph().protocol("P").expect("checked protocol");
+    let checked_protocol = package.checked().protocol("P").expect("checked protocol");
     let check = checked_protocol
         .controls()
         .controls()
@@ -845,7 +896,7 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
         (
             ProtocolSlot {
                 node: package
-                    .graph()
+                    .checker_record()
                     .semantic_graph()
                     .nodes()
                     .find(|node| node.node_tag() != NodeTag::Protocol)
@@ -856,7 +907,7 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
             },
             CallAdmissionLocus::Node(
                 package
-                    .graph()
+                    .checker_record()
                     .semantic_graph()
                     .nodes()
                     .find(|node| node.node_tag() != NodeTag::Protocol)
@@ -1034,7 +1085,7 @@ fn an_unavailable_protocol_binder_is_not_observed_after_a_false_short_circuit() 
     let source = unit().replace("(1 + 2 = 3) and opened", "(1 + 2 = 4) and opened");
     let package = package_from_source(&source);
     let keys = package
-        .graph()
+        .checked()
         .protocol_node_keys("P")
         .expect("the protocol's emitted identity map");
     let slot = ProtocolSlot {
@@ -1088,7 +1139,7 @@ fn an_unavailable_protocol_binder_is_not_observed_after_a_false_short_circuit() 
 fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes() {
     let package = compensation_package();
     let keys = package
-        .graph()
+        .checked()
         .protocol_node_keys("P")
         .expect("the protocol's emitted identity map");
     let binder = |name: &str| {
@@ -1289,7 +1340,7 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
 fn protocol_slot_calls_share_meter_usage_and_obey_work_boundaries() {
     let package = package();
     let keys = package
-        .graph()
+        .checked()
         .protocol_node_keys("P")
         .expect("the protocol's emitted identity map");
     let opened = keys
@@ -1425,11 +1476,11 @@ fn protocol_slot_calls_share_meter_usage_and_obey_work_boundaries() {
 /// the binder keys of the protocol.
 fn check_condition(package: &CheckedPackage) -> (ProtocolSlot, filament_exact::NodeKey) {
     let keys = package
-        .graph()
+        .checked()
         .protocol_node_keys("P")
         .expect("the protocol's emitted identity map");
     let check = package
-        .graph()
+        .checked()
         .protocol("P")
         .expect("checked protocol")
         .controls()
@@ -1542,7 +1593,7 @@ fn gated_package(precondition: bool) -> CheckedPackage {
 fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
     let package = gated_package(precondition);
     let keys = package
-        .graph()
+        .checked()
         .protocol_node_keys("Refunds")
         .expect("the protocol's emitted identity map");
     let view = keys
@@ -1553,7 +1604,7 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
         .node()
         .clone();
     let model_view = crate::state_model_family::view();
-    let (_, present, _) = crate::state_model_family::objects(package.graph(), &model_view);
+    let (_, present, _) = crate::state_model_family::objects(package.checker_record(), &model_view);
     let selected = fsl_semantics::model::observation::DocumentRef {
         authority: "test".to_owned(),
         identity: "now".to_owned(),
@@ -1586,7 +1637,7 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
         .into_iter()
         .collect();
     let observation = package.evaluation_view().admit_protocol_observation(
-        &package.graph().model_selections()[0],
+        &package.checked().model_selections()[0],
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         &snapshots,
@@ -1677,7 +1728,7 @@ fn a_dispatched_call_charges_its_body_to_the_binder_of_its_receiver() {
     };
     let package = gated_package(true);
     let keys = package
-        .graph()
+        .checked()
         .protocol_node_keys("Refunds")
         .expect("the protocol's emitted identity map");
     let view = keys

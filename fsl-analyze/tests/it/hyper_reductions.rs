@@ -648,12 +648,6 @@ fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
             spill_memory_ceiling_bytes: None,
             clause: &world.extra.clause,
             evaluator_clause: &evaluator_clause,
-            facts: world
-                .package
-                .graph()
-                .hyper_clause_facts()
-                .first()
-                .expect("the clause has facts"),
             subjects: vec![world.subject()],
             letters: &seams,
             matcher: &seams,
@@ -701,12 +695,6 @@ fn finite_with_limits(
             spill_memory_ceiling_bytes: None,
             clause: &world.extra.clause,
             evaluator_clause: &evaluator_clause,
-            facts: world
-                .package
-                .graph()
-                .hyper_clause_facts()
-                .first()
-                .expect("the clause has facts"),
             subjects: (0..world.extra.clause.identity().aliases().len())
                 .map(|_| world.subject())
                 .collect(),
@@ -1176,12 +1164,6 @@ fn a_finite_joint_walk_retains_inflight_cancellation_as_a_typed_stop() {
             spill_memory_ceiling_bytes: None,
             clause: &world.extra.clause,
             evaluator_clause: &evaluator_clause,
-            facts: world
-                .package
-                .graph()
-                .hyper_clause_facts()
-                .first()
-                .expect("the clause has facts"),
             subjects: vec![world.subject()],
             letters: &seams,
             matcher: &matcher,

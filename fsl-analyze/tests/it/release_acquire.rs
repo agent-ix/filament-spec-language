@@ -1531,7 +1531,7 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
         + "temporal Safe using t0 over (k: M::Core) clock \"model-steps\" on origin { always holds(true) }\n";
     let case = Case::new(&unit);
     let selection = ra_main();
-    let clause = case.checked.graph().temporal_clauses()[0].clause();
+    let clause = case.checked.checked().temporal_clauses()[0].clause();
     let outcome = case.check_bounded(
         &selection,
         ModelCheckItem::Clause {
@@ -1661,11 +1661,9 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
     )
     .expect("strict byte admission");
     let mut admission = V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut admission)
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut admission)
         .expect("native identity rows");
-    let equality = emission
-        .equality_witness(&admitted, &mut admission)
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut admission)
         .expect("native equality witness");
     let bare = BarePackage::new(&admitted)
         .with_supply(
@@ -1773,7 +1771,7 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                         } else {
                             fsl_eval::simulation::protocol::classify_accesses(
                                 retained,
-                                case.checked().graph().protocol("SB").expect("SB"),
+                                case.checked().checked().protocol("SB").expect("SB"),
                                 &subject.memory,
                                 &subject.over,
                                 &subject.capacities,

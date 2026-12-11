@@ -10,7 +10,7 @@ use ix_trace_rs::implements;
 #[implements("FR-920-AC-6", "FR-920-AC-7", "FR-920-AC-8")]
 #[implements("FR-920-AC-10")]
 pub(super) fn document(
-    item: fsl_package::ObligationIdentity,
+    item: fsl_package_base::ObligationIdentity,
     bound: &Bound,
     source: &Source,
     parts: &[Part],

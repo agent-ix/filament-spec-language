@@ -295,7 +295,7 @@ fn bounded_rational_tuple_position_and_variant_payload_keep_the_range_node() {
     use filament_exact::{Integer, IntegerInterval, RationalDomain, ValueType};
 
     let (checked, emission, _document) = emit_with_bounded_rational_tuple_and_union();
-    let semantic = checked.graph().semantic_graph();
+    let semantic = checked.checker_record().semantic_graph();
     let tuple_node = semantic
         .nodes()
         .find(|node| {
@@ -305,7 +305,7 @@ fn bounded_rational_tuple_position_and_variant_payload_keep_the_range_node() {
         })
         .expect("the selected P tuple is a model node");
     let tuple_type = checked
-        .graph()
+        .checker_record()
         .scope()
         .types()
         .composite(tuple_node.key())
@@ -447,7 +447,6 @@ fn selected_tuple_row_projects_the_admitted_type_and_missing_row_refuses() {
     .expect("IR admits the producer rows' package");
     let admitted = read.into_value().admitted;
     let identities = checked
-        .graph()
         .selected_rows()
         .exact_identities(
             &admitted,
@@ -508,8 +507,7 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
     .expect("the emitted package admits");
     let admitted = read_package.into_value().admitted;
     let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
-    let rows = emission
-        .identity_rows(&admitted, &mut budget())
+    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget())
         .expect("the writer includes complete selected-model witnesses");
     let bytes = rows.to_bytes(&admitted).expect("identities/7 writes");
     let value: Value = serde_json::from_slice(&bytes).expect("the identity file is JSON");

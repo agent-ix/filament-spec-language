@@ -17,12 +17,12 @@ fn actual_native_unavailable_slot_resolves_without_post_stop_work_or_key_search(
             let owner = DiagnosticBudget::new(100_000_000, LIMITS, &Cancel::new());
             let mut producers = Producers::new(&owner);
             let protocol = source
-                .graph()
+                .checked()
                 .protocol("Frames")
                 .expect("actual source protocol");
             let body = &protocol.obligations().captures()[2].initializer();
             let keys = source
-                .graph()
+                .checked()
                 .protocol_node_keys("Frames")
                 .expect("actual native keys");
             let expression = keys
@@ -36,7 +36,7 @@ fn actual_native_unavailable_slot_resolves_without_post_stop_work_or_key_search(
                 .find(|binder| binder.level() == 2)
                 .expect("native flag local slot");
             let points =
-                prepare_source_points(source.graph(), &[body], &owner, &mut producers, SESSION)
+                prepare_source_points(source.checked(), &[body], &owner, &mut producers, SESSION)
                     .unwrap_or_else(|_| panic!("real source point preparation"));
             producers
                 .retain_node(flag.node())
@@ -137,20 +137,18 @@ protocol Lazy using p over (input: Boolean) on origin {
                 fsl_package::EmitLimits::fixture(),
             )
             .expect("actual checked emission strictly reads");
-            let identities = read
-                .emission()
-                .identity_rows(
-                    read.admitted(),
-                    &mut V2ReadLimits::fixture().native_join_budget(),
-                )
-                .expect("native identities");
-            let equality = read
-                .emission()
-                .equality_witness(
-                    read.admitted(),
-                    &mut V2ReadLimits::fixture().native_join_budget(),
-                )
-                .expect("native equality witness");
+            let identities = fsl_package::identity_rows(
+                &read.emission(),
+                read.admitted(),
+                &mut V2ReadLimits::fixture().native_join_budget(),
+            )
+            .expect("native identities");
+            let equality = fsl_package::equality_witness(
+                &read.emission(),
+                read.admitted(),
+                &mut V2ReadLimits::fixture().native_join_budget(),
+            )
+            .expect("native equality witness");
             let bare = BarePackage::new(read.admitted())
                 .with_supply(
                     BareSupply {
@@ -161,7 +159,7 @@ protocol Lazy using p over (input: Boolean) on origin {
                 )
                 .expect("actual strict Bare supply");
             let keys = source
-                .graph()
+                .checked()
                 .protocol_node_keys("Lazy")
                 .expect("original native keys");
             let input = &keys
@@ -170,7 +168,7 @@ protocol Lazy using p over (input: Boolean) on origin {
                 .find(|binder| binder.name() == "input")
                 .expect("original input source")
                 .node();
-            let protocol = source.graph().protocol("Lazy").expect("actual protocol");
+            let protocol = source.checked().protocol("Lazy").expect("actual protocol");
             for (index, expected_read) in [(0, false), (1, true)] {
                 let slot = ProtocolSlot {
                     node: keys.clause().cloned().expect("actual protocol owner"),
@@ -231,9 +229,14 @@ protocol Lazy using p over (input: Boolean) on origin {
                 let owner = DiagnosticBudget::new(100_000_000, LIMITS, &Cancel::new());
                 let mut producers = Producers::new(&owner);
                 let body = &protocol.obligations().captures()[index].initializer();
-                let points =
-                    prepare_source_points(source.graph(), &[body], &owner, &mut producers, SESSION)
-                        .unwrap_or_else(|_| panic!("same original point preparation"));
+                let points = prepare_source_points(
+                    source.checked(),
+                    &[body],
+                    &owner,
+                    &mut producers,
+                    SESSION,
+                )
+                .unwrap_or_else(|_| panic!("same original point preparation"));
                 let observation = ObjectEnvironment::default();
                 let native = Source {
                     evaluator: source,

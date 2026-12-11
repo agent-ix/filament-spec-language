@@ -33,14 +33,14 @@ fn emitted(clause: &str) -> (Emission, Vec<u8>) {
     )
     .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     let selections: Vec<_> = graph
-        .temporal_clauses()
+        .checked().temporal_clauses()
         .iter()
         .filter(|temporal| {
             temporal.clause().profile()
                 == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
         .map(|temporal| {
-            crate::emit::TemporalClockSelection::new(
+            crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 crate::emit::tests::temporal_span(&graph, temporal),
                 filament_contract_model::ClockConfiguration::EventPosition {
@@ -48,7 +48,7 @@ fn emitted(clause: &str) -> (Emission, Vec<u8>) {
                 },
             )
         })
-        .chain(graph.protocols().iter().zip(graph.protocol_facts()).flat_map(|(protocol, facts)| {
+        .chain(graph.checked().protocols().iter().zip(graph.protocol_facts()).flat_map(|(protocol, facts)| {
             protocol
                 .obligations()
                 .compensations()
@@ -59,7 +59,7 @@ fn emitted(clause: &str) -> (Emission, Vec<u8>) {
                         == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
                 })
                 .map(|(index, _)| {
-                    crate::emit::TemporalClockSelection::new(
+                    crate::emit::temporal_clock_selection(
                         graph.source().clone(),
                         facts.compensation_span(index).expect("a template span"),
                         filament_contract_model::ClockConfiguration::EventPosition {
@@ -74,7 +74,7 @@ fn emitted(clause: &str) -> (Emission, Vec<u8>) {
     let emission =
         super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
             .expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     (emission, document)
 }
 
@@ -91,14 +91,14 @@ fn identities_of(clause: &str, admit: bool) -> Vec<String> {
     };
     let rows = emission.equality_producer_identity_rows();
     for row in rows.iter().filter(|_| admit) {
-        emission
-            .admitted_equality(
-                &admitted,
-                row.checked_node(),
-                row.occurrence(),
-                &mut NativeJoinBudget::new(10_000_000, 10_000_000),
-            )
-            .expect("the equality is admitted");
+        crate::emit::equality_reader::admitted_equality(
+            &emission,
+            &admitted,
+            row.checked_node(),
+            row.occurrence(),
+            &mut NativeJoinBudget::new(10_000_000, 10_000_000),
+        )
+        .expect("the equality is admitted");
     }
     let mut identities: Vec<String> = rows
         .iter()
@@ -451,11 +451,9 @@ fn with_projected_atom(clause: &str, inspect: impl FnOnce(&crate::ReaderProtocol
         panic!("identity fixture admitted");
     };
     let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
+    let identities = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget)
         .expect("identity rows");
-    let witness = emission
-        .equality_witness(&admitted, &mut budget)
+    let witness = crate::emit::equality_reader::equality_witness(&emission, &admitted, &mut budget)
         .expect("equality witness");
     let bytes = witness.to_bytes(&admitted).expect("equality bytes");
     let equality = crate::ReadEqualityRows::read(&bytes, &admitted).expect("read equality rows");

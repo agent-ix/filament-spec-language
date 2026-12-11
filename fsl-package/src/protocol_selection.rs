@@ -155,15 +155,15 @@ fn identify<'a>(
     member: &str,
     index: Option<usize>,
 ) -> Result<(&'a CheckedProtocol, Node<'a>), SlotSelectionFailure> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let Some(wire) = graph.semantic_graph().node(key.clone()) else {
         return Err(missing_node(key));
     };
     if wire.node_tag() != fsl_semantics::check::NodeTag::Protocol {
         return Err(malformed_node(key));
     }
-    for protocol in graph.protocols() {
-        let Some(keys) = graph.protocol_node_keys(protocol.name()) else {
+    for protocol in graph.checked().protocols() {
+        let Some(keys) = graph.checked().protocol_node_keys(protocol.name()) else {
             continue;
         };
         if keys.clause() == Some(&key) {
@@ -783,7 +783,7 @@ pub(crate) fn select<'a>(
         }
     };
     let mut frame = frame;
-    if let Some(keys) = package.graph().protocol_node_keys(protocol.name()) {
+    if let Some(keys) = package.checked().protocol_node_keys(protocol.name()) {
         let location = body.root().location();
         let expression = keys
             .expressions()
@@ -832,12 +832,12 @@ pub(crate) fn root_node(package: &CheckedPackage, body: &CheckedBody) -> Option<
         _ => None,
     };
     package
-        .graph()
+        .checker_record()
         .occurrences()
         .find_map(|(key, origin, location)| {
             let form_matches = required_form.is_none_or(|required| {
                 package
-                    .graph()
+                    .checker_record()
                     .semantic_graph()
                     .node(key.clone())
                     .is_some_and(|node| node.semantic_form() == required.as_wire())

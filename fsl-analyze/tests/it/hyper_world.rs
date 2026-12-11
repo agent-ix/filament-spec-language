@@ -789,7 +789,7 @@ impl World {
             )
             .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
         let package = CheckedPackage::link(graph);
-        let [clause] = package.graph().hyper_clauses() else {
+        let [clause] = package.checked().hyper_clauses() else {
             panic!("{declaration}: one checked hyper clause");
         };
         let clause = clause.clone();
@@ -877,7 +877,8 @@ impl World {
             systems: self
                 .extra
                 .clause
-                .identity().aliases()
+                .identity()
+                .aliases()
                 .iter()
                 .enumerate()
                 .map(|(index, alias)| {
@@ -923,12 +924,6 @@ impl World {
                 spill_memory_ceiling_bytes,
                 clause: &self.extra.clause,
                 evaluator_clause: &self.extra.evaluator_clause,
-                facts: self
-                    .package
-                    .graph()
-                    .hyper_clause_facts()
-                    .first()
-                    .expect("the clause has facts"),
                 subjects: (0..self.extra.clause.identity().aliases().len())
                     .map(|_| self.subject())
                     .collect(),
@@ -957,12 +952,6 @@ impl World {
                 spill_memory_ceiling_bytes: None,
                 clause: &self.extra.clause,
                 evaluator_clause: &self.extra.evaluator_clause,
-                facts: self
-                    .package
-                    .graph()
-                    .hyper_clause_facts()
-                    .first()
-                    .expect("the clause has facts"),
                 subjects: (0..self.extra.clause.identity().aliases().len())
                     .map(|_| self.subject())
                     .collect(),
@@ -1076,12 +1065,6 @@ impl World {
                 spill_memory_ceiling_bytes: None,
                 clause: &self.extra.clause,
                 evaluator_clause: &self.extra.evaluator_clause,
-                facts: self
-                    .package
-                    .graph()
-                    .hyper_clause_facts()
-                    .first()
-                    .expect("the clause has facts"),
                 subjects: vec![self.subject()],
                 letters: &seams,
                 matcher: &seams,
@@ -1110,12 +1093,6 @@ impl World {
                 spill_memory_ceiling_bytes: None,
                 clause: &self.extra.clause,
                 evaluator_clause: &self.extra.evaluator_clause,
-                facts: self
-                    .package
-                    .graph()
-                    .hyper_clause_facts()
-                    .first()
-                    .expect("the clause has facts"),
                 subjects: vec![self.subject()],
                 letters,
                 matcher,
@@ -1140,7 +1117,7 @@ impl World {
         );
         let span = self
             .package
-            .graph()
+            .checker_record()
             .hyper_clause_facts()
             .first()
             .expect("the clause has facts")
@@ -1177,7 +1154,8 @@ pub(crate) fn per_trace<'s, 'w>(
         .iter()
         .map(|quantifier| {
             let slot = clause
-                .identity().aliases()
+                .identity()
+                .aliases()
                 .iter()
                 .position(|alias| alias.as_str() == quantifier.model_alias())
                 .expect("a quantifier names an alias of the clause");
@@ -1367,7 +1345,8 @@ impl World {
                 subjects: self
                     .extra
                     .clause
-                    .identity().aliases()
+                    .identity()
+                    .aliases()
                     .iter()
                     .map(|_| {
                         let subject = self.subject();

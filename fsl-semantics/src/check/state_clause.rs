@@ -44,7 +44,7 @@ use crate::family::{
     FamilyContract, Requirements,
 };
 use crate::model::domain_package::DomainPackageRecord;
-use crate::model::footprint::observations_of;
+use crate::check::observations_of;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::dispatch::DispatchTable;
@@ -387,7 +387,7 @@ fn reads_object_through_calls(
                     index,
                 },
             ) if std::ptr::eq(graph, target_graph) && package == target_package => {
-                let Some(function) = graph.function_state(index) else {
+                let Some(function) = graph.checked().functions().function_state(index) else {
                     return true;
                 };
                 ((Some(package), function.name().to_owned()), function.body())
@@ -584,7 +584,12 @@ pub(crate) fn population_of(
             )
         })
         .collect();
-    crate::model::state::population_of(&tables, object, types)
+    fsl_semantics_model::model::state::population_candidates(&tables, object, types)
+        .map(|candidate| {
+        candidate.map(|(member, ordinal, maximum)| {
+            filament_checked::construct::population_domain(member, ordinal, maximum)
+        })
+    })
 }
 
 /// Every population whose member type overlaps `object` by subtyping, in
@@ -605,7 +610,12 @@ pub(crate) fn populations_overlapping(
             )
         })
         .collect();
-    crate::model::state::populations_overlapping(&tables, object, types)
+    fsl_semantics_model::model::state::overlapping_population_candidates(&tables, object, types)
+        .into_iter()
+        .map(|(member, ordinal, maximum)| {
+            filament_checked::construct::population_domain(member, ordinal, maximum)
+        })
+        .collect()
 }
 
 /// The object a reachability `node` walks, when it is one: a field edge's
@@ -1375,7 +1385,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::check::identity::ModelCorrespondence;
+    use filament_checked::construct::{model_correspondence, record_correspondence};
     use filament_checked::model::domain_package::OperationEffect;
 
     fn node_key(fill: u8) -> NodeKey {
@@ -1402,7 +1412,7 @@ mod tests {
     ///
     /// - A [`CheckedOperationFrame`]'s own identity node (its `anchor`)
     ///   resolves to a `DeclarationKey` only by reading the recorded
-    ///   [`ModelCorrespondence`] -- never re-derived by name or by any other
+    ///   `ModelCorrespondence` -- never re-derived by name or by any other
     ///   means -- and a node absent from that correspondence resolves to
     ///   `None` rather than falling back to a search (R-05).
     /// - The frame's declared subjects ([`OperationEffect`]'s `modifies`/
@@ -1449,23 +1459,30 @@ mod tests {
 
         // Step 3: the frame's own anchor node resolves to its
         // DeclarationKey only by reading the recorded correspondence.
-        let mut correspondence = ModelCorrespondence::default();
+        let mut correspondence = model_correspondence();
         assert_eq!(
-            correspondence.record(frame.anchor(), context_decl.clone()),
+            record_correspondence(
+                &mut correspondence,
+                frame.anchor().clone(),
+                context_decl.clone()
+            ),
             Ok(())
         );
-        assert_eq!(correspondence.resolve(frame.anchor()), Some(&context_decl));
+        assert_eq!(correspondence.resolve(&frame.anchor()), Some(&context_decl));
 
         // Step 4 (adverse): a correspondence rebuilt without that entry
         // (simulating a stale/incomplete correspondence) resolves the same
         // node to `None`; `resolve` has no other source to fall back to.
-        let stale = ModelCorrespondence::default();
-        assert_eq!(stale.resolve(frame.anchor()), None);
+        let stale = model_correspondence();
+        assert_eq!(stale.resolve(&frame.anchor()), None);
 
         // Step 5: a freshly rebuilt correspondence with the entry
         // reproduces exactly step 3's resolution.
-        let mut rebuilt = ModelCorrespondence::default();
-        assert_eq!(rebuilt.record(frame.anchor(), context_decl.clone()), Ok(()));
-        assert_eq!(rebuilt.resolve(frame.anchor()), Some(&context_decl));
+        let mut rebuilt = model_correspondence();
+        assert_eq!(
+            record_correspondence(&mut rebuilt, frame.anchor().clone(), context_decl.clone()),
+            Ok(())
+        );
+        assert_eq!(rebuilt.resolve(&frame.anchor()), Some(&context_decl));
     }
 }

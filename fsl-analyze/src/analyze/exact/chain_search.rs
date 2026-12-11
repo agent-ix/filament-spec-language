@@ -754,7 +754,7 @@ pub(super) struct Refutation<'r, 's, 'a> {
     pub(super) timed: &'r TimedSystem<'s, 'a>,
     pub(super) claim: fsl_replay::ClaimRef<'r>,
     /// The claim's identity, as the caller derived it.
-    pub(super) identity: &'r fsl_package::ObligationIdentity,
+    pub(super) identity: &'r fsl_package_base::ObligationIdentity,
     /// The reference the claim's `over` parameter binds, if it has one.
     pub(super) binding: Option<&'r filament_exact::ObjectReference>,
     pub(super) route: TimedProbabilityRoute,
@@ -834,7 +834,7 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
         },
         timed: Some(TimedProbabilityObjective {
             route: request.route,
-            unit: request.timed.source().unit_node.clone(),
+            unit: request.timed.source().unit_node().clone(),
             scale,
             form: TimedProbabilityForm::ExpectedElapsed,
             chain: Some(chain),

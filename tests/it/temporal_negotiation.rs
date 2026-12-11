@@ -18,12 +18,12 @@ use fsl_route::request::{
 };
 use fsl_route::{BackendDescriptor, Candidate, CandidateOutcome, Mode, ProviderOrigin, Registry};
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::trace;
 
 /// ADR-018 §6's `Reaches`: `eventually holds(c.versionNumber = 2)` under the
 /// infinite-trace profile.
-fn reaches() -> CheckedGraph {
+fn reaches() -> SourceCheckedGraph {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
     let packages = fsl_model_intake::package_input([document]).unwrap();
     let text = String::from(
@@ -85,7 +85,7 @@ fn registry_of(descriptors: impl IntoIterator<Item = BackendDescriptor>) -> Regi
 }
 
 /// The candidates the one `Reaches` item gets from `registry`.
-fn candidates_of(graph: &CheckedGraph, registry: &Registry) -> (Capability, Vec<Candidate>) {
+fn candidates_of(graph: &SourceCheckedGraph, registry: &Registry) -> (Capability, Vec<Candidate>) {
     let items = items_from_requirements(graph.requirements(), registry, None);
     let [item] = items.as_slice() else {
         panic!("one temporal item: {items:#?}");

@@ -120,7 +120,7 @@ pub struct MonitorOpen<'a> {
     /// The sources the package was checked from.
     pub sources: &'a [fsl_foundation::source::Source],
     /// The FR-050 clock configurations a clock-bearing kind needs.
-    pub temporal_selections: &'a [fsl_package::TemporalClockSelection],
+    pub temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
 }
 
 /// One observation's position.
@@ -568,7 +568,7 @@ impl<'a> MonitorSession<'a> {
 
     fn node_in(package: &'a CheckedPackage, name: &str) -> Option<&'a CheckedTemporalClauseNode> {
         package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause().name() == name)
@@ -585,9 +585,14 @@ impl<'a> MonitorSession<'a> {
         message: String,
         position: Option<u64>,
     ) -> Failure {
-        let graph = self.package.graph();
+        let graph = self.package.checker_record();
         let locus = Self::node_in(self.package, &self.request.clauses[0].name)
-            .and_then(|node| graph.occurrence(node.identity().clone(), node.claim()))
+            .and_then(|node| {
+                graph
+                    .checked()
+                    .occurrences()
+                    .resolve(&node.identity().clone(), node.claim())
+            })
             .and_then(|location| graph.region(location));
         StageFailure::Refused(MonitorRefusal::Trace(Box::new(
             fsl_replay::spine::TraceRefusal {
@@ -831,7 +836,7 @@ impl<'a> MonitorSession<'a> {
                     })
                     .ok_or_else(|| state_fault("sample-clause-has-a-record-subject"))?;
                 let sample: Value = admit_record_sample(
-                    self.package.graph().scope().types(),
+                    self.package.checked().scope().types(),
                     &record,
                     text.as_bytes(),
                 )
@@ -1530,7 +1535,7 @@ impl<'a> MonitorSession<'a> {
             .collect();
         let clauses = self
             .package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .map(|node| {

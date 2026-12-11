@@ -293,16 +293,18 @@ fn the_continuation_past_a_refused_state_clause_carries_no_state_clause() {
             graph.unit_refusals().len(),
             graph.protocol_refusals().len(),
             graph
+                .checked()
                 .protocols()
                 .iter()
                 .map(|protocol| protocol.name().to_owned())
                 .collect::<Vec<_>>(),
             graph
+                .checked()
                 .state_clauses()
                 .iter()
                 .map(|clause| clause.name().to_owned())
                 .collect::<Vec<_>>(),
-            graph.temporal_clauses().len(),
+            graph.checked().temporal_clauses().len(),
             graph.requirements().len(),
         )
     };

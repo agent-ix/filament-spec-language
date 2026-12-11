@@ -115,7 +115,7 @@ impl ReplayDerivation {
             .binding_with_source_packages(
                 &self.packages,
                 snapshots,
-                package.graph().source_packages(),
+                package.checker_record().source_packages(),
             )
             .ok()?;
         Some(ModelSimulationRequest {

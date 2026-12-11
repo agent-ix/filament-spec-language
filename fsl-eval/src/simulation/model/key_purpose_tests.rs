@@ -143,26 +143,24 @@ fn fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>)) {
     let source = ModelSystem::new(request.clone()).expect("original checked Source model");
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.graph().package_name()).unwrap(),
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).unwrap(),
         &packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
     .expect("strict admission of the same checked emission");
-    let identities = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("actual identity rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("actual equality witness");
+    let identities = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual identity rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {

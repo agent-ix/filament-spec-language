@@ -29,7 +29,7 @@ fn solve(world: &World, cancel: &Cancel) -> HybridAnswer {
     .expect("the original checked fixture emits");
     let wire = fsl_package::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
         .expect("the emitted original package has wire identities");
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let claim = &graph.hybrid_claims()[0];
     let model = &graph.hybrid_models()[claim.model.get()];
     let request = HybridSolveRequest {
@@ -169,7 +169,7 @@ fn reference_provider_uses_the_original_variable_declaration_order_in_both_direc
         );
         assert!(gap.term.body.is_empty());
         assert_eq!(
-            world.package.graph().hybrid_models()[0].variables[0]
+            world.package.checker_record().hybrid_models()[0].variables[0]
                 .name
                 .as_str(),
             variable
@@ -250,7 +250,8 @@ fn reference_provider_names_the_recursive_call_in_the_original_drag_body() {
     let drag = CheckedFunctionRef::new(2);
     let body_call = world
         .package
-        .graph()
+        .checked()
+        .functions()
         .function_state(drag.get())
         .expect("half, slow, drag occur in that source order")
         .body()
