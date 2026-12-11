@@ -40,6 +40,7 @@ filament-observation = { git = "https://github.com/agent-ix/filament-observation
 agent-ix-extraction-frontend = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
 agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
 fsl-export = { path = "fsl-export" }
+fsl-package-base = { path = "fsl-package-base", default-features = false }
 
 [package]
 name = "filament-spec-language"
