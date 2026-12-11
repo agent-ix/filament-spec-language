@@ -407,6 +407,19 @@ pub(crate) fn package_with_mode(profiles: &str, body: &str, mode: CheckMode) -> 
     CheckedPackage::link(graph)
 }
 
+/// The checked package of `body` that keeps each refused protocol's refusal
+/// beside the clean ones.
+pub(crate) fn package_with_protocol_results(body: &str) -> CheckedPackage {
+    let graph = declarations_over(document(), "package", "", body)
+        .check_with_protocol_results(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
+    CheckedPackage::link(graph)
+}
+
 /// [`package_with`] with a distinct package identity.
 pub(crate) fn package_with_name(package_name: &str, profiles: &str, body: &str) -> CheckedPackage {
     package_over(document(), package_name, profiles, body)

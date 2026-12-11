@@ -13,7 +13,7 @@ use crate::simulation::model::{ModelCheckInput, ProtocolDefinition};
 /// Resolve the protocol position for a transition using this input's checked
 /// protocol and control tables. Identity bytes use the canonical encodings of
 /// the transition's admitted effect, message or delivery identity.
-#[implements("FSpec-FR-828-AC-3", "FR-338-AC-27")]
+#[implements("FSpec-FR-828-AC-3", "FR-338-AC-27", "FR-503-AC-7")]
 pub fn protocol_step_position(
     input: &ModelCheckInput<'_>,
     protocol_name: &str,
@@ -22,12 +22,14 @@ pub fn protocol_step_position(
 ) -> Option<StepPosition> {
     let definition = input.protocol_definition(protocol_name)?;
     let protocol_index = match &definition {
+        // A step read names a protocol by its declaration index, which
+        // counts the refused declarations `protocols()` leaves out.
         ProtocolDefinition::Source(_) => input
             .source_package()?
             .graph()
-            .protocols()
+            .protocol_order()
             .iter()
-            .position(|protocol| protocol.name == protocol_name)?,
+            .position(|name| name == protocol_name)?,
         ProtocolDefinition::Package(_) => {
             fsl_package::protocol_view::protocol_index(input.admitted_package()?, protocol_name)?
         }

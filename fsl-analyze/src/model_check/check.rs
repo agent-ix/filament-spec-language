@@ -314,7 +314,7 @@ fn read_system<'a>(request: &ModelCheckRequest<'a>) -> Result<ModelSystem<'a>, A
         .with_proof_bounds(&request.subject.proof_bounds))
 }
 
-#[implements("FSpec-FR-828-AC-6")]
+#[implements("FSpec-FR-828-AC-6", "FR-503-AC-7")]
 fn unavailable_protocol_step_read(
     reads: &StepReads,
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
@@ -334,12 +334,14 @@ fn unavailable_protocol_step_read(
                     return Some(format!("{reads:?}"))
                 }
             };
+            // `reads.protocols` holds declaration indices, which count the
+            // refused declarations `protocols()` leaves out.
             let selected_protocol = input
                 .source_package()?
                 .graph()
-                .protocols()
+                .protocol_order()
                 .iter()
-                .position(|candidate| candidate.name == protocol)?;
+                .position(|name| name == protocol)?;
             reads
                 .protocols
                 .iter()
