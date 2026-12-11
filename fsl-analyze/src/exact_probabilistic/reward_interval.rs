@@ -25,17 +25,18 @@ pub enum ExpectedRewardOutcome {
         /// Bellman sweeps performed across all precision levels.
         sweeps: u64,
     },
-    /// The interval still straddles the threshold at the precision limit.
+    /// Some initial state's interval still straddles the threshold at the
+    /// precision limit.
     PrecisionBudget {
-        /// Lower endpoint at the initial state.
-        lower: Dyadic,
-        /// Upper endpoint at the initial state.
-        upper: Dyadic,
+        /// Lower endpoints in product-state order.
+        lower: Vec<Dyadic>,
+        /// Upper endpoints in product-state order.
+        upper: Vec<Dyadic>,
     },
 }
 
 /// Use monotone Bellman iteration to bound an expected total reward.
-#[implements("FR-198-AC-10")]
+#[implements("FR-198-AC-10", "FR-203-AC-24")]
 pub fn decide_expected_reward_threshold(
     product: &ProbProduct,
     target: &[bool],
@@ -68,12 +69,12 @@ pub fn decide_expected_reward_threshold(
     } else {
         vec![false; count]
     };
-    let initial = product
+    let initials = product
         .initial
-        .first()
+        .iter()
         .map(|(_, _, state)| state.index())
-        .unwrap_or(0);
-    if initial >= count {
+        .collect::<Vec<_>>();
+    if initials.is_empty() || initials.iter().any(|initial| *initial >= count) {
         return Err(UnboundedError::InvalidState);
     }
     if infinite.iter().any(|is_infinite| *is_infinite) {
@@ -173,7 +174,9 @@ pub fn decide_expected_reward_threshold(
             lower = next_lower;
             upper = next_upper;
             total_sweeps = total_sweeps.saturating_add(1);
-            let decided = lower[initial] > *threshold || upper[initial] < *threshold;
+            let decided = initials
+                .iter()
+                .all(|&initial| lower[initial] > *threshold || upper[initial] < *threshold);
             if decided {
                 return Ok(ExpectedRewardOutcome::Bounds {
                     lower: lower
@@ -191,8 +194,14 @@ pub fn decide_expected_reward_threshold(
         }
         if precision >= limits.max_precision_bits {
             return Ok(ExpectedRewardOutcome::PrecisionBudget {
-                lower: dyadic(&lower[initial], precision, false),
-                upper: dyadic(&upper[initial], precision, true),
+                lower: lower
+                    .iter()
+                    .map(|value| dyadic(value, precision, false))
+                    .collect(),
+                upper: upper
+                    .iter()
+                    .map(|value| dyadic(value, precision, true))
+                    .collect(),
             });
         }
         precision = precision.saturating_mul(2).min(limits.max_precision_bits);
@@ -440,7 +449,87 @@ mod tests {
         let ExpectedRewardOutcome::PrecisionBudget { lower, upper } = maximum else {
             panic!("the maximum threshold is exact, so its interval cannot separate it");
         };
-        assert!(lower.rational() <= rational(6, 5));
-        assert!(rational(6, 5) <= upper.rational());
+        assert!(lower[0].rational() <= rational(6, 5));
+        assert!(rational(6, 5) <= upper[0].rational());
+    }
+
+    /// Two retry loops into state 2, costing 2 expected from state 0 and 40
+    /// from state 1. A threshold one of them equals never separates, so the
+    /// interval runs to the precision limit; one both clear stops only when
+    /// both have separated, in either initial order.
+    #[trace("FR-203-AC-24", "FR-198-AC-10")]
+    #[test]
+    fn expected_reward_interval_stops_and_budgets_over_every_initial_state() {
+        let reward = filament_exact::Identifier::new("cost").unwrap();
+        let edge = |from, to, probability, cost: i64| ProbEdge {
+            from: ProbStateId(from),
+            choice: ProductAction::TerminalStutter,
+            action: None,
+            draw: None,
+            to: ProbStateId(to),
+            probability,
+            elapsed: rational(0, 1),
+            rewards: vec![(reward.clone(), Value::Integer(Integer::from(cost)))],
+        };
+        for order in [[0, 1], [1, 0]] {
+            let product = ProbProduct {
+                states: (0..3)
+                    .map(|state| ProbKey {
+                        binding: None,
+                        activation_binding: None,
+                        model: vec![state],
+                        monitor: None,
+                        accumulator: None,
+                        pending: None,
+                        certificate_state: None,
+                    })
+                    .collect(),
+                kind: ProductKind::Dtmc,
+                edges: vec![
+                    edge(0, 0, rational(1, 2), 1),
+                    edge(0, 2, rational(1, 2), 1),
+                    edge(1, 1, rational(9, 10), 4),
+                    edge(1, 2, rational(1, 10), 4),
+                ],
+                initial: order
+                    .iter()
+                    .enumerate()
+                    .map(|(index, state)| (index as u32, None, ProbStateId(*state)))
+                    .collect(),
+                decided: Vec::new(),
+                labels: Vec::new(),
+                fairness_operations: Vec::new(),
+                fairness: Vec::new(),
+            };
+            let limits = ExactProbLimits {
+                precision_bits: 8,
+                max_precision_bits: 8,
+                max_iterations: 400,
+                ..ExactProbLimits::default()
+            };
+            let decide = |threshold| {
+                decide_expected_reward_threshold(
+                    &product,
+                    &[false, false, true],
+                    "cost",
+                    UnboundedObjective::Min,
+                    &threshold,
+                    &limits,
+                    &Cancel::new(),
+                )
+                .unwrap()
+            };
+            let ExpectedRewardOutcome::Bounds { lower, upper, .. } = decide(rational(1, 1)) else {
+                panic!("both initial states clear 1: {order:?}");
+            };
+            assert!(lower[0].rational() > rational(1, 1));
+            assert!(lower[1].rational() > rational(1, 1) && upper[1].rational() >= rational(40, 1));
+            let ExpectedRewardOutcome::PrecisionBudget { lower, upper } = decide(rational(2, 1))
+            else {
+                panic!("state 0 equals the threshold: {order:?}");
+            };
+            assert!(lower[0].rational() <= rational(2, 1) && upper[0].rational() >= rational(2, 1));
+            assert!(lower[1].rational() > rational(2, 1) && upper[1].rational() >= rational(40, 1));
+        }
     }
 }

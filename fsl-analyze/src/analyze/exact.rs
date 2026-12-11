@@ -4448,8 +4448,8 @@ fn solve_cyclic_interval(
                     upper,
                 }) => Ok(
                     crate::exact_probabilistic::UnboundedOutcome::PrecisionBudget {
-                        lower: complement_dyadic(&upper),
-                        upper: complement_dyadic(&lower),
+                        lower: upper.iter().map(complement_dyadic).collect(),
+                        upper: lower.iter().map(complement_dyadic).collect(),
                     },
                 ),
                 result
@@ -4528,11 +4528,10 @@ fn solve_cyclic_interval(
             }
         }
         Ok(crate::exact_probabilistic::UnboundedOutcome::PrecisionBudget { lower, upper }) => {
-            return stop(precision_budget(
-                lower.rational(),
-                upper.rational(),
-                subject,
-            ))
+            let Some((lower, upper)) = claim_ends(bound, &prep.starts, &lower, &upper) else {
+                return stop(broken());
+            };
+            return stop(precision_budget(lower, upper, subject));
         }
         Ok(crate::exact_probabilistic::UnboundedOutcome::Stopped(limit)) => {
             let (limit, value) = match limit {
@@ -4564,6 +4563,30 @@ fn solve_cyclic_interval(
         Err(error) => return stop(unbounded_failure(error, &limits, subject)),
     };
     Ok(solved)
+}
+
+/// The claim's interval over every initial product state: the least ends under
+/// `>=` and the greatest under `<=`. `None` with no initial state or an end
+/// missing.
+#[implements("FR-203-AC-23", "FR-203-AC-24")]
+fn claim_ends(
+    bound: &Bound,
+    starts: &[crate::exact_probabilistic::ProbStateId],
+    lower: &[crate::exact_probabilistic::Dyadic],
+    upper: &[crate::exact_probabilistic::Dyadic],
+) -> Option<(Rational, Rational)> {
+    let extremum = |ends: &[crate::exact_probabilistic::Dyadic]| {
+        starts
+            .iter()
+            .map(|start| ends.get(start.index()).map(|end| end.rational()))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .reduce(|left, right| match bound {
+                Bound::AtLeast(_) => left.min(right),
+                Bound::AtMost(_) => left.max(right),
+            })
+    };
+    Some((extremum(lower)?, extremum(upper)?))
 }
 
 /// The root the verdict is read at and whether the claim's bound holds there.
@@ -4609,28 +4632,9 @@ fn verdict(
     start = start_value;
     let holds = match (&aggregate, bound) {
         _ if interval.is_some() => {
-            let ends = interval.as_ref().and_then(|interval| {
-                Some((
-                    starts
-                        .iter()
-                        .map(|start| interval.lower.get(start.index()).map(|v| v.rational()))
-                        .collect::<Option<Vec<_>>>()?
-                        .into_iter()
-                        .reduce(|a, b| match bound {
-                            Bound::AtLeast(_) => a.min(b),
-                            Bound::AtMost(_) => a.max(b),
-                        })?,
-                    starts
-                        .iter()
-                        .map(|start| interval.upper.get(start.index()).map(|v| v.rational()))
-                        .collect::<Option<Vec<_>>>()?
-                        .into_iter()
-                        .reduce(|a, b| match bound {
-                            Bound::AtLeast(_) => a.min(b),
-                            Bound::AtMost(_) => a.max(b),
-                        })?,
-                ))
-            });
+            let ends = interval
+                .as_ref()
+                .and_then(|interval| claim_ends(bound, starts, &interval.lower, &interval.upper));
             let Some((lower, upper)) = ends else {
                 return stop(broken());
             };

@@ -205,12 +205,13 @@ pub enum UnboundedOutcome {
         /// row as in [`UnboundedResult::policy`].
         policy: Vec<Option<usize>>,
     },
-    /// The interval straddled the threshold at maximum precision.
+    /// Some initial state's interval straddled the threshold at maximum
+    /// precision.
     PrecisionBudget {
-        /// Lower endpoint for the least-favorable initial state.
-        lower: super::Dyadic,
-        /// Upper endpoint for the least-favorable initial state.
-        upper: super::Dyadic,
+        /// Lower endpoint for each product state.
+        lower: Vec<super::Dyadic>,
+        /// Upper endpoint for each product state.
+        upper: Vec<super::Dyadic>,
     },
     /// Exact policy iteration stopped at a configured limit.
     Stopped(fsl_replay::ExactProbLimit),
@@ -790,9 +791,13 @@ fn decide_reachability_threshold_with_blocked(
                 sweeps,
                 policy,
             },
-            outcome @ (UnboundedOutcome::PrecisionBudget { .. } | UnboundedOutcome::Stopped(_)) => {
-                outcome
+            UnboundedOutcome::PrecisionBudget { lower, upper } => {
+                UnboundedOutcome::PrecisionBudget {
+                    lower: evaluation.restrict(lower),
+                    upper: evaluation.restrict(upper),
+                }
             }
+            stopped @ UnboundedOutcome::Stopped(_) => stopped,
         },
     )
 }
@@ -904,14 +909,15 @@ fn reachability_threshold(
                     precision = precision.saturating_mul(2).min(limits.max_precision_bits);
                     continue;
                 }
-                let index = product
-                    .initial
-                    .first()
-                    .map(|(_, _, state)| state.index())
-                    .unwrap_or(0);
                 return Ok(UnboundedOutcome::PrecisionBudget {
-                    lower: round_dyadic(lower.get(index).unwrap_or(&zero()), precision, false),
-                    upper: round_dyadic(upper.get(index).unwrap_or(&one()), precision, true),
+                    lower: lower
+                        .iter()
+                        .map(|value| round_dyadic(value, precision, false))
+                        .collect(),
+                    upper: upper
+                        .iter()
+                        .map(|value| round_dyadic(value, precision, true))
+                        .collect(),
                 });
             }
             Err(error) => return Err(error),
