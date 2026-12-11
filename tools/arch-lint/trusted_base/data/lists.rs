@@ -192,9 +192,6 @@ pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_eval::simulation::model::task_product::TaskProductStateKeyRefusal",
     "fsl_eval::simulation::model::task_product::TaskProductTask",
     "fsl_eval::simulation::model::task_product::TaskProductTrace",
-    "fsl_foundation::task_transition::TaskProductTransition",
-    "fsl_foundation::task_transition::TaskTransitionAction",
-    "fsl_foundation::task_transition::TaskTransitionIdentity",
     "fsl_eval::value::collections::ValueCollectionHalt",
     "fsl_eval::value::collections::Shape",
     "fsl_eval::value::collections::Spec",
@@ -223,6 +220,12 @@ pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_replay::plan_certificate_transport::PlanCertificateEntry",
     "fsl_replay::plan_certificate_transport::PlanCertificateCheckConfig",
     "fsl_replay::plan_certificate_transport::PlanCertificateTransport",
+];
+
+pub(super) const B15_TYPE_ITEMS: &[&str] = &[
+    "fsl_foundation::task_transition::TaskProductTransition",
+    "fsl_foundation::task_transition::TaskTransitionAction",
+    "fsl_foundation::task_transition::TaskTransitionIdentity",
 ];
 
 pub(super) const B12: &[&str] = &[

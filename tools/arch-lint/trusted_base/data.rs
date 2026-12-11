@@ -547,6 +547,15 @@ const BASE: &[BaseRow] = &[
         recorded: lists::B14,
         type_items: lists::B14_TYPE_ITEMS,
     },
+    BaseRow {
+        id: "B-15",
+        modules: &["fsl_foundation::task_transition"],
+        prefix: "",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: lists::B15_TYPE_ITEMS,
+    },
 ];
 
 const fn row(
