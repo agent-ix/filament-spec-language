@@ -2310,6 +2310,7 @@ struct AbstractCall<'a> {
 /// evaluated at the pre-state over the concrete step's receiver and
 /// arguments (FR-141 "Abstract-operation evaluation"), with the history
 /// values the pre-state holds.
+#[implements("FR-141-AC-13")]
 fn evaluate_arguments(
     refinement: &dyn RefinementRead,
     (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),

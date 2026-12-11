@@ -317,6 +317,7 @@ fn unmapped(concrete_type: &DeclarationKey, at: ObjectKey) -> MappingFailure {
     clippy::result_large_err,
     reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
 )]
+#[implements("FR-140-AC-3", "FR-140-AC-5", "FR-140-AC-13")]
 fn map_object(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
