@@ -5,7 +5,7 @@ use super::*;
 use fsl_package::number::ExactRational;
 use fsl_replay::spine::TimedObservation;
 
-#[path = "../../support/timed_world.rs"]
+#[path = "../../../../fsl-analyze/tests/support/timed_world.rs"]
 mod timed_world;
 
 const SOURCE: &str = r#"language "ix:native" edition "1-draft";
@@ -38,7 +38,7 @@ fn feed(
     req: bool,
     ack: bool,
     stamp: ExactRational,
-) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+) -> Result<fsl_monitor::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
     let text = sample(req, ack);
     session.step(
         MonitorObservation {

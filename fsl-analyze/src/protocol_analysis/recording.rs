@@ -5033,12 +5033,12 @@ fn requirement_obligations(
             let packages = fsl_semantics::model::intake::ModelPackageInput::new();
             let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
             let sources = [];
-            let request = crate::monitor::MonitorRequest {
-                clauses: vec![crate::monitor::MonitorClause {
+            let request = fsl_monitor::monitor::MonitorRequest {
+                clauses: vec![fsl_monitor::monitor::MonitorClause {
                     name: clause.clause().name().to_owned(),
                     over: None,
                 }],
-                trace: crate::monitor::MonitorTrace::Samples {
+                trace: fsl_monitor::monitor::MonitorTrace::Samples {
                     subject,
                     samples: &samples,
                 },
@@ -5047,7 +5047,7 @@ fn requirement_obligations(
                 sources: &sources,
                 temporal_selections: &[],
             };
-            let limits = crate::monitor::MonitorLimits {
+            let limits = fsl_monitor::monitor::MonitorLimits {
                 observation: fsl_semantics::model::observation::ObservationLimits::default(),
                 normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(
                 ),
@@ -5064,25 +5064,32 @@ fn requirement_obligations(
                     result_units: u64::MAX,
                     projection_bytes: u64::MAX,
                 },
-                max_window_values: crate::monitor::DEFAULT_MAX_WINDOW_VALUES,
-                retained_positions: crate::monitor::DEFAULT_RETAINED_POSITIONS,
-                retained_identities: crate::monitor::DEFAULT_RETAINED_IDENTITIES,
+                max_window_values: fsl_monitor::monitor::DEFAULT_MAX_WINDOW_VALUES,
+                retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
+                retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
             };
             let outcome =
-                crate::monitor::monitor(package, &request, &limits, &filament_exact::Cancel::new())
+                fsl_monitor::monitor::monitor(
+                    package,
+                    &request,
+                    &limits,
+                    &filament_exact::Cancel::new(),
+                )
                     .ok()?
                     .into_value();
             outcome.records.first().map(|record| record.verdict)
         });
         let (verdict, cause) = match result {
-            Some(crate::monitor::MonitorVerdict::Tested) => (RecordingVerdict::Satisfied, None),
+            Some(fsl_monitor::monitor::MonitorVerdict::Tested) => {
+                (RecordingVerdict::Satisfied, None)
+            }
             Some(
-                crate::monitor::MonitorVerdict::Violated
-                | crate::monitor::MonitorVerdict::Undefined,
+                fsl_monitor::monitor::MonitorVerdict::Violated
+                | fsl_monitor::monitor::MonitorVerdict::Undefined,
             ) => (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
             // False guards create no obligation: a closed recording has no
             // continuation that could activate one, an open recording may.
-            Some(crate::monitor::MonitorVerdict::Inactive) => {
+            Some(fsl_monitor::monitor::MonitorVerdict::Inactive) => {
                 if document.closure.state == "closed" {
                     (RecordingVerdict::Satisfied, None)
                 } else {

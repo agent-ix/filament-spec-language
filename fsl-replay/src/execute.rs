@@ -1654,10 +1654,8 @@ fn replay_from_checked_package(
         |references| {
             object_environment::admit_from_projection(
                 &request,
-                fsl_semantics::model::observation::ModelSelections::from(selections.as_slice()),
                 world.types(),
-                packages,
-                caller.spine.model,
+                &model,
                 call.identity.clone(),
                 references,
                 &caller,

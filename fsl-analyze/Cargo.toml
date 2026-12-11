@@ -22,6 +22,8 @@ fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-engine-kernel = { path = "../fsl-engine-kernel" }
 # ADR-040 D-2/D-10: FR-650 engine implementation; this crate keeps facade modules.
 fsl-engine-plan = { path = "../fsl-engine-plan" }
+# ADR-040 D-2/D-10: runtime monitors live in the rank-A1 producer crate.
+fsl-monitor = { path = "../fsl-monitor" }
 fsl-cst = { path = "../fsl-cst" }
 # ADR-011 §6.1 layer H: the reference hybrid provider (FR-1019) this crate
 # registers as `Engine::hybrid_reference`.

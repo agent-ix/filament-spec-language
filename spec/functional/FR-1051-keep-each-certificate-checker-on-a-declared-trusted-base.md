@@ -270,16 +270,16 @@ interface data definition:
 - `fsl_eval::simulation::protocol::fairness::ProtocolFairness`
 - `fsl_eval::simulation::protocol::fairness::ProtocolFairnessError`
 - `fsl_eval::simulation::protocol::fairness::ProtocolTarget`
-- `fsl_eval::fairness::constraint::Constraint`
-- `fsl_eval::fairness::constraint::Obligation`
-- `fsl_eval::fairness::constraint::Strength`
-- `fsl_eval::fairness::error::FairnessError`
-- `fsl_eval::fairness::graph::Edge`
-- `fsl_eval::fairness::graph::EdgeLabel`
-- `fsl_eval::fairness::graph::Identity`
-- `fsl_eval::fairness::graph::Vertex`
-- `fsl_eval::fairness::lasso::LassoFairness`
-- `fsl_eval::fairness::lasso::LoopStep`
+- `fsl_eval_kernel::fairness::constraint::Constraint`
+- `fsl_eval_kernel::fairness::constraint::Obligation`
+- `fsl_eval_kernel::fairness::constraint::Strength`
+- `fsl_eval_kernel::fairness::error::FairnessError`
+- `fsl_eval_kernel::fairness::graph::Edge`
+- `fsl_eval_kernel::fairness::graph::EdgeLabel`
+- `fsl_eval_kernel::fairness::graph::Identity`
+- `fsl_eval_kernel::fairness::graph::Vertex`
+- `fsl_eval_kernel::fairness::lasso::LassoFairness`
+- `fsl_eval_kernel::fairness::lasso::LoopStep`
 - `fsl_eval::hyper::closed::ClosedVerdict`
 - `fsl_eval::hyper::finite::FiniteFalseTuple`
 - `fsl_eval::hyper::product::Property`
@@ -451,12 +451,12 @@ data. They admit neither `TaskAutomaton` nor `TaskProductSystem`, nor task
 selection, plan construction, scheduling, rank, lowering, transition, key or
 replay methods. Producer and checker derive those rules independently over
 the same native storage.
-The exact fairness constructor `fsl_eval::fairness::graph::Vertex::new` is
+The exact fairness constructor `fsl_eval_kernel::fairness::graph::Vertex::new` is
 C-2 supplied-member assembly: its body only stores the caller's index in the
 native `Vertex`. It derives no graph membership, edge, fairness constraint or
 judgement. No other `Vertex` or `Graph` method is admitted by this recording.
-The exact functions `fsl_eval::fairness::graph::Identity::new` and
-`fsl_eval::fairness::lasso::LoopStep::new` are also C-2 supplied-member
+The exact functions `fsl_eval_kernel::fairness::graph::Identity::new` and
+`fsl_eval_kernel::fairness::lasso::LoopStep::new` are also C-2 supplied-member
 assembly. The former stores the supplied scalar; the latter stores the
 supplied label and collects the supplied identities as a set. Neither derives
 enabledness, a transition identity, an obligation or a fairness judgment.
