@@ -183,6 +183,7 @@ mod tests {
     use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue, UnavailabilityCause};
     use ix_trace_rs::trace;
 
+    #[trace("TC-638", "FR-203-AC-3", "FR-203-AC-6")]
     #[test]
     fn value_undecided_and_parity_settle_inconclusive_without_a_counterexample() {
         use filament_semantic_value::catalog::Category;
