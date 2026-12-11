@@ -47,7 +47,7 @@ pub(super) struct Allowed {
     pub(super) expires: Option<(i64, u32, u32)>,
 }
 
-pub(super) const ALLOWED: [Allowed; 35] = [
+pub(super) const ALLOWED: [Allowed; 36] = [
     Allowed {
         file: "fsl-engine-zone/src/zone_check.rs",
         name: "Bound",
