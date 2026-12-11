@@ -119,3 +119,41 @@ pub(crate) fn test_invocation_ref() -> InvocationDocumentRef {
         revision: "test-revision-1".to_owned(),
     }
 }
+
+/// The recording result entry fixture and its refusal assertion.
+#[cfg(test)]
+pub(crate) mod recording {
+    use crate::outcome::{read_recording_result_entry, OutcomeReadError, RecordingResultCause};
+    use serde_json::{json, Value};
+
+    pub(crate) fn entry() -> Value {
+        json!({
+            "recording":{"authority":"test","identity":"recording"},
+            "closure":{"state":"closed","producer":"recording","premises":[]},
+            "global":{"label":"refuted","basis":"recording","complete":false},
+            "obligations":[{
+                "obligation":{"kind":"compensation","node":"P::Effect"},
+                "verdict":"violated","cause":"missing","basis":"observed",
+                "witness":[0,1,2,3],
+                "attempt_outcomes":[{"observation":1,"outcome":"failed"},{"observation":3,"outcome":"successful"}]
+            }],
+            "instance_recovery":[{"instance":{"authority":"runtime","kind":"workflow-instance","identity":[0,255,128]},"outcome":"pending"}],
+            "unrelated_extension":{"open":true}
+        })
+    }
+
+    pub(crate) fn refusal(entry: &Value, cause: RecordingResultCause, pointer: &str) {
+        match read_recording_result_entry(entry).expect_err("mutated recording result must refuse")
+        {
+            OutcomeReadError::Recording {
+                cause: actual,
+                pointer: actual_pointer,
+                ..
+            } => {
+                assert_eq!(actual, cause);
+                assert_eq!(actual_pointer, pointer);
+            }
+            error => panic!("expected typed recording contract error, got {error}"),
+        }
+    }
+}
