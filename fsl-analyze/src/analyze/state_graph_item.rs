@@ -1511,7 +1511,7 @@ fn run_timed(
             kind: ObligationKind::StateGraphAuthored(occurrence.clone()),
             reductions: ObligationReductions::default(),
         };
-        let certificate = match crate::zone_check::state_graph_certificate(
+        let stored = match crate::zone_check::state_graph_certificate(
             &timed,
             &graph,
             obligation.clone(),
@@ -1520,6 +1520,9 @@ fn run_timed(
         ) {
             Ok(certificate) => certificate,
             Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+        };
+        let Ok(certificate) = fsl_replay::read_stored_certificate(&stored) else {
+            return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
         };
         let Some(subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {
             return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
@@ -1579,7 +1582,7 @@ fn run_timed(
             match replay_instance(
                 read,
                 evidence.clone(),
-                Some(&certificate),
+                Some(&stored),
                 false,
                 cancel,
                 output_owner,
@@ -2018,7 +2021,7 @@ fn evidence_wire(
 fn replay_instance(
     read: &Run<'_, '_>,
     evidence: GraphEvidence,
-    certificate: Option<&fsl_replay::ZoneCertificate<ItemObligation<()>>>,
+    certificate: Option<&fsl_replay::StoredZoneCertificate<ItemObligation<()>>>,
     digital: bool,
     cancel: &Cancel,
     output_owner: &mut OutputAdmission,

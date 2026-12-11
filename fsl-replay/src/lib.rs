@@ -350,13 +350,14 @@ pub use certificate::zone_certificate::retention::ZoneCertificateScope;
 pub use certificate::zone_certificate::AbstractPackageProvision;
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
-    check_zone_certificate_accounted, AcceptanceSet, CertEdge, CertNode, CertifiedItem,
-    CheckerFault, ComponentReason, Components, DivergenceWitness, DivergentTarget, EdgeEffect,
-    FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
+    check_zone_certificate_accounted, read_stored_certificate, AcceptanceSet, CertEdge, CertNode,
+    CertifiedItem, CheckerFault, ComponentReason, Components, DivergenceWitness, DivergentTarget,
+    EdgeEffect, FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
     QuotientInitial, QuotientStop, QuotientVertex, RefinementIdentity, RefinementPart, SilentMove,
-    StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphPart, TaskProductQuotient,
-    TaskReplayResourceRefusal, TaskReplayResources, ZoneCertificate, ZoneCertificateRefusal,
-    ZoneCertificateRequest, ZoneCertificateVerdict, ZoneObligation, UNDEFINED_POSITION_STATE,
+    StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphPart, StoredCertNode,
+    StoredZone, StoredZoneCertificate, TaskProductQuotient, TaskReplayResourceRefusal,
+    TaskReplayResources, ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateRequest,
+    ZoneCertificateVerdict, ZoneCertificateWire, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateMember, CertificateRule};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
@@ -818,11 +819,11 @@ pub use fsl_foundation::SourceIdentity;
 pub use filament_exact::{Cancel, CancelCause};
 pub use fsl_semantics::library::LibraryName;
 pub use fsl_semantics::model::object_environment::ObjectEnvironment;
+pub use spine::clause::ClauseRunReport;
 pub use spine::{
     Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal, CallValue,
     ClauseRunStage, CompileRefusal, NestedRefusal, RunRefusal, RunRequest, SpineLimits,
 };
-pub use spine::clause::ClauseRunReport;
 // FR-535: the bounded `native-run-result/2` consumer boundary, so CG reads and
 // writes the exact result bytes without naming `spine` (ADR-011 FB-05).
 pub use spine::{

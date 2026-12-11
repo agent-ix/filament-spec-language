@@ -969,6 +969,9 @@ use StepSimulationSettlement
 use StepSite
 use StepVerdict
 use StepViewRefusal
+use StoredCertNode
+use StoredZone
+use StoredZoneCertificate
 use StrongFairnessHint
 use SubformulaId
 use SubjectBinding
@@ -1116,6 +1119,7 @@ use ZoneCertificateRefusal
 use ZoneCertificateRequest
 use ZoneCertificateScope
 use ZoneCertificateVerdict
+use ZoneCertificateWire
 use ZoneCertificateWireError
 use ZoneError
 use ZoneObligation
@@ -1254,6 +1258,7 @@ use read_recording_result_entry
 use read_reset_long_run_probability_certificate
 use read_result_entry
 use read_settlement_request
+use read_stored_certificate
 use read_supplied_limits
 use read_task_temporal_counterexample
 use read_task_temporal_document
