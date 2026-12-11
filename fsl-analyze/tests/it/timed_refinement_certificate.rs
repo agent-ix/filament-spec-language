@@ -52,7 +52,7 @@ fn check_with(
     check_zone_certificate(
         request,
         &obligation(world),
-        &fsl_replay::read_stored_certificate(certificate.clone()).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
         CertificateCheckLimits::default(),
         &Cancel::new(),
     )
@@ -182,14 +182,14 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_certificate_bytes
     let certificate = certified(&world);
     let second_run_certificate = certified(&world);
     let certificate_bytes = serde_json::to_vec(
-        &fsl_replay::read_stored_certificate(certificate.clone())
+        &fsl_replay::read_stored_certificate(&certificate)
             .expect("a matrix")
             .to_wire(serde_json::json!({"obligation": "same"}))
             .expect("the certificate writes"),
     )
     .expect("the wire value serializes");
     let second_run_bytes = serde_json::to_vec(
-        &fsl_replay::read_stored_certificate(second_run_certificate)
+        &fsl_replay::read_stored_certificate(&second_run_certificate)
             .expect("a matrix")
             .to_wire(serde_json::json!({"obligation": "same"}))
             .expect("the independent certificate writes"),
@@ -324,7 +324,7 @@ fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
         other => panic!("the guard always holds: {other:?}"),
     };
     assert_eq!(certificate.nodes[0].zone.dim(), 2);
-    let certificate = fsl_replay::read_stored_certificate(certificate).expect("a matrix");
+    let certificate = fsl_replay::read_stored_certificate(&certificate).expect("a matrix");
     let checked = check_free_delay_zone_certificate(
         certificate_request(&world),
         &obligation(&world),

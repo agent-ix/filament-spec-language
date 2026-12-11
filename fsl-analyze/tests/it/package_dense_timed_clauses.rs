@@ -320,7 +320,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                         item: fsl_replay::CertifiedItem::Clause { claim },
                     },
                     &certificate.obligation,
-                    &fsl_replay::read_stored_certificate(certificate.clone()).expect("a matrix"),
+                    &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
                     check_limits,
                     &cancel,
                 )

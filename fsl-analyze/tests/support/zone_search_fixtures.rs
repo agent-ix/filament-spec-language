@@ -336,7 +336,7 @@ pub(crate) trait Checkable {
 
 impl Checkable for Certificate {
     fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<&'static str>> {
-        fsl_replay::read_stored_certificate(self.clone()).expect("a matrix")
+        fsl_replay::read_stored_certificate(&self).expect("a matrix")
     }
 }
 

@@ -114,7 +114,7 @@ fn checked(world: &Refining, certificate: &Certificate) -> ZoneCertificateVerdic
     check_zone_certificate(
         request(world),
         &obligation(world),
-        &fsl_replay::read_stored_certificate(certificate.clone()).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
         CertificateCheckLimits::default(),
         &Cancel::new(),
     )

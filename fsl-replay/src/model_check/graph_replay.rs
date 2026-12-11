@@ -524,7 +524,7 @@ fn state_graph_truth<S>(
     cancel: &Cancel,
 ) -> Result<Option<Result<bool, ReachedLimit>>, ReplayRefusal> {
     Ok(if let Some(stored) = envelope.zone_certificate() {
-        let certificate = read_stored_certificate(stored.clone()).map_err(|_| {
+        let certificate = read_stored_certificate(&stored).map_err(|_| {
             ReplayRefusal::ModelGraphMismatch {
                 member: "zone_certificate",
             }

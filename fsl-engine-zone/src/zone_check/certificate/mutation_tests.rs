@@ -182,7 +182,7 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         &ef_nodes,
     )
     .expect("the typed zone certificate is built");
-    let certificate = fsl_replay::read_stored_certificate(certificate).expect("a matrix");
+    let certificate = fsl_replay::read_stored_certificate(&certificate).expect("a matrix");
     let identity = fsl_replay::certificate_identity_wire(&occurrence, "M")
         .expect("the certificate identity is encoded");
     let fixture = AdapterCertificate {

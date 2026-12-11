@@ -248,7 +248,7 @@ fn r30_a_free_delay_certificate_forged_for_a_guard_that_fails_at_delay_zero_is_r
     let checked = check_free_delay_zone_certificate(
         certificate_request(&false_world),
         &obligation(&false_world),
-        &fsl_replay::read_stored_certificate(certificate.clone()).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
         CertificateCheckLimits::default(),
         &Cancel::new(),
     )

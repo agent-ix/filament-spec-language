@@ -16,8 +16,8 @@ use crate::model_check::state_graph::GraphEvidenceEnvelope;
 
 /// Two nodes over a strict, a non-strict, an infinite and a many-limb bound,
 /// and one edge.
-fn certificate<O>(obligation: O) -> ZoneCertificate<O> {
-    read_stored_certificate(stored(obligation)).expect("four bounds")
+fn certificate<O: Clone>(obligation: O) -> ZoneCertificate<O> {
+    read_stored_certificate(&stored(obligation)).expect("four bounds")
 }
 
 /// The same certificate as an engine stores it.
