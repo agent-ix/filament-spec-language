@@ -262,7 +262,7 @@ mod tests {
     #[trace("FR-356-AC-14")]
     fn owned_extraction_keeps_fault_admission_and_original_progress_payloads() {
         use crate::spine::ProgressRefusal;
-        use crate::spine::{ContradictedDimension, ProgressContradiction};
+        use fsl_foundation::progress::{ContradictedDimension, ProgressContradiction};
         use filament_semantic_value::catalog::InternalFault;
         use fsl_semantics::model::observation::AdmissionFailure;
 

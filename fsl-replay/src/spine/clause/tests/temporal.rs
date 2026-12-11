@@ -3091,7 +3091,7 @@ fn timestamped_report_gives_basis_and_decision_support() {
 #[test]
 fn timestamped_report_keeps_four_independent_dimensions() {
     use crate::spine::FiniteWindowAssessment as Assessment;
-    use crate::spine::{ProgressClosure as Closure, ProgressCompleteness as Completeness};
+    use fsl_foundation::progress::{ProgressClosure as Closure, ProgressCompleteness as Completeness};
     let base = || {
         timestamped_with(
             Unit::TimestampedAlwaysFive,

@@ -363,7 +363,8 @@ fn limit_values_read_decimal_strings_and_refuse_other_encodings() {
 #[trace("FSpec-TC-1485", "FSpec-FR-352-AC-16", "FSpec-FR-352-AC-17")]
 #[test]
 fn progress_contradictions_read_exact_refusals() {
-    use crate::spine::{ContradictedDimension, ProgressContradiction, ProgressRefusal};
+    use crate::spine::ProgressRefusal;
+    use fsl_foundation::progress::{ContradictedDimension, ProgressContradiction};
 
     let contradiction = ProgressContradiction {
         dimension: ContradictedDimension::Watermark,

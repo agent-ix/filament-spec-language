@@ -12,8 +12,9 @@
 
 use super::*;
 use crate::spine::{
-    FiniteWindowSupport, ProgressCompleteness, TemporalIndeterminateReason, TemporalTraceRefusal,
+    FiniteWindowSupport, TemporalIndeterminateReason, TemporalTraceRefusal,
 };
+use fsl_foundation::progress::ProgressCompleteness;
 
 const STAMPS: [u64; 3] = [0, 2, 5];
 const ATOM: &str = "holds(c.value = 2)";
