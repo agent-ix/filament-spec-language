@@ -71,6 +71,17 @@ pub struct CrossCheck {
     pub verdict: CrossCheckVerdict,
 }
 
+/// A cross-check [`TerminalRecord::with_cross_check`] refused, with the
+/// record it was offered beside, unchanged.
+#[derive(Debug, thiserror::Error)]
+#[error("{refusal}")]
+pub struct CrossCheckRefused {
+    /// Why the cross-check could not be settled.
+    pub refusal: CrossCheckRefusal,
+    /// The record as it was before the refusal.
+    pub record: TerminalRecord,
+}
+
 /// What the SMT backend reports about its cross-check.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CrossCheckRun {
