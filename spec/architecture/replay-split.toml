@@ -18,7 +18,9 @@
 # the certificate checker owns; the hybrid counterexample modules
 # `hybrid_replay::{counterexample, locus, poly, real, trace}`, which result and
 # witness types hold, are owned by the envelopes; `request` by the
-# spine; the spine protocol modules by the engine. The result-side module
+# spine; `spine::protocol_premises` and `spine::protocol_structure` by the
+# engine (`spine::protocol_proof` names nothing above the spine and stays
+# there). The result-side module
 # `refinement_query`, which only lib.rs re-exports, is owned by the engine.
 # `outcome::accounting` and `outcome::engine` are owned by the envelopes
 # (ADR-040), except `outcome::engine::zone`, which the engine owns.
@@ -31,10 +33,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 5
+upward = 4
 sideways = 0
 scc_modules = 26
-items_upward = 112
+items_upward = 102
 items_sideways = 0
 
 [[crates]]
@@ -139,7 +141,7 @@ paths = [
     "compile_entry", "composite", "execute", "instance_records", "outcome::engine::zone",
     "model_check", "monitor_plan", "protocol_analysis",
     "scalar", "scalar_smt", "statistical", "value_check",
-    "spine::protocol_premises", "spine::protocol_proof", "spine::protocol_structure",
+    "spine::protocol_premises", "spine::protocol_structure",
 ]
 
 [[crates]]

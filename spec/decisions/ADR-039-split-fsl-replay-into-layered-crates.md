@@ -156,6 +156,12 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
 3. The certified item carries the emitted package, so that
    `zone_certificate.rs` stops calling `emit_checked` (QSL-4442, QSL-4425).
 
+The `pub use clause::{..}` and `pub use protocol_structure::{..}` statements
+of `spine.rs` are treated like the two `refinement.rs` lines of cut 1: they are
+facade re-exports, still counted, until the `fsl-replay-spine` extraction
+(QSL-4421, slice F). In that change they are removed or become the crate's real
+root items. The count does not rise and no new name appears before slice F.
+
 ### Criteria for placing a boundary
 
 1. A reference from a lower crate to a higher or equal one is a violation. A
