@@ -652,11 +652,12 @@ pub fn replay_protocol_analysis(
 /// # Errors
 ///
 /// [`ViewRefusal`] when a protocol read refuses.
+#[implements("FR-571-AC-4", "FR-578-AC-7")]
 pub fn arena_names(
     package: &CheckedPackageV2,
     protocol: &CheckedNodeId,
     premises: &crate::protocol_analysis::ProtocolPremises,
-) -> Result<crate::protocol_analysis::arena::ArenaNames, ViewRefusal> {
+) -> Result<crate::protocol_analysis::arena::vocabulary::ArenaNames, ViewRefusal> {
     let view = protocol_view(package, protocol)?;
     let graph = package.resolved_graph();
     let named = |ids: &[&CheckedNodeId]| {
@@ -672,7 +673,7 @@ pub fn arena_names(
             })
             .collect()
     };
-    Ok(crate::protocol_analysis::arena::ArenaNames::from_parts(
+    Ok(crate::protocol_analysis::arena::arena_names_from_parts(
         named(view.controls()),
         named(view.channels()),
         view.roles().iter().map(|id| (*id).clone()).collect(),

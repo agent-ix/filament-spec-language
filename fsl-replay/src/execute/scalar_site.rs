@@ -135,7 +135,7 @@ pub(crate) fn equality_operator(node: &SemanticNode) -> Option<EqualityOperator>
 /// FR-358: the identity of each argument of the application `node`, in
 /// position order: a reference is a `GraphChild`, an inline integer literal
 /// an `InlineLiteral`. The composite arm names exactly two operands.
-pub(super) fn operand_identities(
+pub(crate) fn operand_identities(
     node: &SemanticNode,
     application: &NodeKey,
 ) -> Result<Vec<OperandIdentity>, ScalarIdentityMismatch> {
