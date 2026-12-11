@@ -459,10 +459,8 @@ normal = [
 dev = [
     "filament-specification-qualification",
     "fsl-cst",
-    "fsl-engine-kernel",
     "fsl-forms",
     "fsl-model-intake",
-    "fsl-package",
     "fsl-semantics",
 ]
 build = []
