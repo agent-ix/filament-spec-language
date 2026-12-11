@@ -108,6 +108,7 @@ normal = [
     "fsl-qualification",
     "fsl-jit",
     "fsl-package",
+    "fsl-package-base",
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
