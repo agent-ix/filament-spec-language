@@ -17,13 +17,14 @@ pub use fsl_engine_explicit::model_check::{
     FingerprintBits, FingerprintOptions, FingerprintSeed, GraphEdge, GraphExploration, GraphNode,
     GraphStats, HyperCheckRequest, HyperRefusal, InstanceGroup, LivenessRefusal, ModelCheckRefusal,
     ModelCheckRequest, ModelCheckRequestIdentity, ModelRelationCheckRequest, ModelRelationInput,
-    ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats, NodeIndex, Por, PredicateLabel,
-    Product, ProductFinding, ProductKey, ProductReconstruction, ProductState, ProductStateId,
+    ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats, Por, PredicateLabel, Product,
+    ProductFinding, ProductKey, ProductReconstruction, ProductState, ProductStateId,
     ProductTransition, PropertyComponent, ProtocolCheckRequest, RefinementCheckRequest,
     RequestRefusal, RetainError, RetainedEdge, RetainedGraph, RetainedState,
     RetainedTransitionSystem, SettledStateGraphRun, SingleExistentialRequest, SingleExistentialRun,
-    SpillStorageError, StateGraphItem, StateGraphPipelineRefusal, StateGraphRequest, StateGraphRun,
-    StateRebuildError, SubjectContext, SubjectIdentity, TableForm,
+    SpillStorageError, StateGraphItem, StateGraphNodeIndex, StateGraphPipelineRefusal,
+    StateGraphRequest, StateGraphRun, StateRebuildError, SubjectContext, SubjectIdentity,
+    TableForm,
 };
 pub(crate) use fsl_engine_explicit::model_check::{
     check_hyper_capturing_reductions, check_model_relation_input_with_accounting,

@@ -3503,7 +3503,7 @@ baseline	fsl-analyze	method	model_check::state_graph::ExploredStateGraph::transi
 origin	fsl-analyze	method	model_check::state_graph::ExploredStateGraph::transitions
 baseline	fsl-analyze	method	model_check::state_graph::ExploredStateGraph::transitions
 origin	fsl-analyze	method	model_check::state_graph::NodeIndex::index
-baseline	fsl-analyze	method	model_check::state_graph::NodeIndex::index
+baseline	fsl-analyze	method	model_check::state_graph::StateGraphNodeIndex::index
 origin	fsl-analyze	method	model_check::state_graph::StateGraphItem::for_binding
 baseline	fsl-analyze	method	model_check::state_graph::StateGraphItem::for_binding
 origin	fsl-analyze	method	model_check::state_graph::StateGraphItem::new
@@ -4849,7 +4849,7 @@ baseline	fsl-analyze	struct	model_check::state_graph::GraphNode
 origin	fsl-analyze	struct	model_check::state_graph::GraphStats
 baseline	fsl-analyze	struct	model_check::state_graph::GraphStats
 origin	fsl-analyze	struct	model_check::state_graph::NodeIndex
-baseline	fsl-analyze	struct	model_check::state_graph::NodeIndex
+baseline	fsl-analyze	struct	model_check::state_graph::StateGraphNodeIndex
 origin	fsl-analyze	struct	model_check::state_graph::PredicateLabel
 baseline	fsl-analyze	struct	model_check::state_graph::PredicateLabel
 origin	fsl-analyze	struct	model_check::state_graph::SettledStateGraphRun

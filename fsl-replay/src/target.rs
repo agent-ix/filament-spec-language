@@ -10,12 +10,31 @@
 
 use std::fmt;
 
-use crate::witness::FrameOperation;
-use filament_exact::NodeKey;
+use filament_exact::{Identifier, NodeKey};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::QualifiedName;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
+
+/// The operation a frame counterexample refutes, FSpec FR-323's
+/// `frame_operation` replay target: its declaring object type's `QualifiedName`
+/// (`M::T`, the model alias then the type) and the operation's name.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FrameOperation {
+    /// The declaring object type, `M::T`.
+    pub object: QualifiedName,
+    /// The operation's name.
+    pub operation: Identifier,
+}
+
+impl fmt::Display for FrameOperation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for segment in self.object.segments() {
+            write!(f, "{}::", segment.as_str())?;
+        }
+        f.write_str(self.operation.as_str())
+    }
+}
 
 /// One of FSpec FR-323's replay target members, in FR-323's order.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

@@ -33,6 +33,7 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_checked::model::task::ScheduleClaim;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::task_transition::TaskProductTransition;
 use fsl_foundation::budget::{Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::RequestIndex;
 use fsl_foundation::Setting;
@@ -254,7 +255,7 @@ pub struct TaskProductReport {
     pub(crate) backend_task_search: Option<fsl_replay::ReferenceOutput>,
     pub(crate) backend_certificate: Option<fsl_replay::ReferenceOutput>,
     pub(crate) temporal_counterexample:
-        Option<Box<fsl_replay::TemporalCounterexample<fsl_replay::TaskProductTransition>>>,
+        Option<Box<fsl_replay::TemporalCounterexample<TaskProductTransition>>>,
 }
 
 /// Build EN-6's task-product item when `claim` names a release-backed
@@ -547,10 +548,9 @@ fn task_counterexample(
     trace: &fsl_eval::simulation::model::TaskProductTrace,
     claim: &OccurrenceKey,
 ) -> Option<(
-    fsl_replay::TemporalCounterexample<fsl_replay::TaskProductTransition>,
+    fsl_replay::TemporalCounterexample<TaskProductTransition>,
     serde_json::Value,
 )> {
-    use fsl_replay::TaskProductTransition;
     use fsl_replay::{CounterexampleKind, Lasso, ModelStep, TemporalCounterexample};
 
     // A finite missed-deadline prefix is useful search evidence, but FR-249
@@ -561,7 +561,7 @@ fn task_counterexample(
     let terminal_stutter_delay = trace.steps.last().and_then(|step| {
         matches!(
             &step.transition,
-            fsl_eval::simulation::model::TaskProductTransition::TerminalStutter
+            TaskProductTransition::TerminalStutter
         )
         .then(|| step.delay.clone())
     });
@@ -635,7 +635,7 @@ fn readmit_task_counterexample(
     subject: &fsl_replay::CheckedSubject<'_>,
     claim: &OccurrenceKey,
     max_clocks: std::num::NonZeroU64,
-    counterexample: &fsl_replay::TemporalCounterexample<fsl_replay::TaskProductTransition>,
+    counterexample: &fsl_replay::TemporalCounterexample<TaskProductTransition>,
 ) -> Result<bool, fsl_replay::TemporalCounterexampleReadRefusal> {
     match fsl_replay::replay_task_product_counterexample(subject, claim, max_clocks, counterexample)
     {
@@ -732,7 +732,7 @@ fn task_search_evidence(
             let depth = u64::try_from(index + 1).ok()?;
             // The path ends at the open node, which is not expanded.
             let next = add(states.get(index + 1)?, depth, index + 1 < total)?;
-            let transition: fsl_replay::TaskProductTransition = step.transition.clone().into();
+            let transition: TaskProductTransition = step.transition.clone().into();
             let transition = fsl_replay::task_product_transition_wire(&transition).ok()?;
             let edge = json!({"node": previous, "transition": transition, "target": next});
             // Frontier paths share prefixes; each edge is written once.

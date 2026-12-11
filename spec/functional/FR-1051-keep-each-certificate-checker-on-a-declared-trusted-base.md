@@ -367,9 +367,9 @@ interface data definition:
 - `fsl_eval::simulation::model::task_product::TaskProductStateKeyRefusal`
 - `fsl_eval::simulation::model::task_product::TaskProductTask`
 - `fsl_eval::simulation::model::task_product::TaskProductTrace`
-- `fsl_eval::simulation::model::task_product::TaskProductTransition`
-- `fsl_eval::simulation::model::task_product::TaskTransitionAction`
-- `fsl_eval::simulation::model::task_product::TaskTransitionIdentity`
+- `fsl_foundation::task_transition::TaskProductTransition`
+- `fsl_foundation::task_transition::TaskTransitionAction`
+- `fsl_foundation::task_transition::TaskTransitionIdentity`
 - `fsl_eval::value::collections::ValueCollectionHalt`
 - `fsl_eval::value::collections::Shape`
 - `fsl_eval::value::collections::Spec`

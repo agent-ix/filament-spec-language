@@ -29,7 +29,7 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 29
 sideways = 0
-scc_modules = 34
+scc_modules = 33
 items_upward = 148
 items_sideways = 0
 
@@ -37,6 +37,7 @@ items_sideways = 0
 name = "envelopes"
 package = "fsl-replay-base"
 rank = 0
+# FrameOperation is target-owned; witness re-exports its existing public path.
 paths = [
     "axes", "bounds", "canonical_atom", "fault", "heavy_test", "id_text", "identity",
     "limits", "proof_result", "reference_budget", "result", "written_operation",
