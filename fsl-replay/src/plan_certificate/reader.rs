@@ -169,6 +169,29 @@ impl<'a> CheckedPlanReader<'a> {
         policies: Vec<&'a CheckedTemporalClauseNode>,
         limits: ScalarLimits,
     ) -> Result<Self, PlanReaderError> {
+        Self::build(package, synthesis, system, policies, limits, true)
+    }
+
+    /// The rules of `synthesis` over `system` without restarting its active
+    /// evaluation meter. Used when checking a certificate from the same search.
+    pub(crate) fn with_shared_meter(
+        package: &'a CheckedPackage,
+        synthesis: &'a CheckedSynthesis,
+        system: &'a ModelSystem<'a>,
+        policies: Vec<&'a CheckedTemporalClauseNode>,
+        limits: ScalarLimits,
+    ) -> Result<Self, PlanReaderError> {
+        Self::build(package, synthesis, system, policies, limits, false)
+    }
+
+    fn build(
+        package: &'a CheckedPackage,
+        synthesis: &'a CheckedSynthesis,
+        system: &'a ModelSystem<'a>,
+        policies: Vec<&'a CheckedTemporalClauseNode>,
+        limits: ScalarLimits,
+        start_meter: bool,
+    ) -> Result<Self, PlanReaderError> {
         let plan = synthesis
             .plan()
             .ok_or_else(|| PlanReaderError::NotAPlan(synthesis.name().to_owned()))?;
@@ -192,7 +215,9 @@ impl<'a> CheckedPlanReader<'a> {
                 location: synthesis.satisfies().root().location().clone(),
             });
         }
-        system.share_evaluation_meter(limits);
+        if start_meter {
+            system.share_evaluation_meter(limits);
+        }
         let shape = plan.shape();
         let mut operations = BTreeMap::new();
         for (declaring, name, text) in system.operations() {

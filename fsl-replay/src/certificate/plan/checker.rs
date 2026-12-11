@@ -258,9 +258,14 @@ pub fn check_plan_certificate(
     } = request;
     system.cancel_plan_with(cancel);
     let scalar_limits = system.meter_limits();
-    let mut rules =
-        super::reader::CheckedPlanReader::new(package, synthesis, system, policies, scalar_limits)
-            .map_err(|error| native_failure(PlanSearchError::CheckerInput(error.to_string())))?;
+    let mut rules = super::reader::CheckedPlanReader::with_shared_meter(
+        package,
+        synthesis,
+        system,
+        policies,
+        scalar_limits,
+    )
+    .map_err(|error| native_failure(PlanSearchError::CheckerInput(error.to_string())))?;
     check_with_rules(system, &mut rules, transport, budget, cancel, plan_value)
 }
 
