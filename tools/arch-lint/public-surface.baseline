@@ -27855,7 +27855,6 @@ baseline	fsl-model-intake	reexport	ModelPackageDocument
 origin	fsl-model-intake	reexport	ModelPackageInput
 baseline	fsl-model-intake	reexport	ModelPackageInput
 origin	fsl-model-intake	reexport	ModelRefusal
-baseline	fsl-model-intake	reexport	ModelRefusal
 origin	fsl-model-intake	reexport	ModelRefusalCause
 baseline	fsl-model-intake	reexport	ModelRefusalCause
 origin	fsl-model-intake	reexport	compile_model_unit
@@ -64229,7 +64228,7 @@ baseline	fsl-semantics	method	check::check::Scope::enum_member_index
 origin	fsl-semantics	method	check::check::Scope::enums
 baseline	fsl-semantics	method	check::check::Scope::enums
 origin	fsl-semantics	method	check::check::Scope::evaluator_view
-baseline	fsl-semantics	method	check::check::Scope::evaluator_view
+baseline	fsl-semantics	method	check::check::Scope::scope_view	replaces	fsl-semantics	method	check::check::Scope::evaluator_view
 origin	fsl-semantics	method	check::check::Scope::ieee_profile
 baseline	fsl-semantics	method	check::check::Scope::ieee_profile
 origin	fsl-semantics	method	check::check::Scope::ieee_profile_selection

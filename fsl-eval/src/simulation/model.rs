@@ -348,7 +348,7 @@ pub use reference_bindings::ReferenceBindings;
 pub use reference_bindings::ReferenceLiteralKey;
 pub use walk::{rows_of, Row as ModelRow};
 mod hyper_letters;
-pub use fsl_eval_kernel::{ClockOp, PlaceConstraint};
+pub use fsl_eval_kernel::PlaceConstraint;
 pub use hyper_letters::CheckedHyperLetters;
 pub use letters::{
     ClauseLetters, DecisiveObservation, LettersPreparationError, LettersRefusal,
@@ -384,7 +384,6 @@ pub use timed::admission::{
     DelayClass, FreeSubject, ReadFrom, RegionCause, RouteChoice, RouteConditions, SearchItem,
     EN1_DIGITAL, EN5_DIGITAL, STRICT_GRID_WALK,
 };
-pub use timed::evaluator_clock_op;
 pub use timed::{
     advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, AtOrigin,
     BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, DelaySet,

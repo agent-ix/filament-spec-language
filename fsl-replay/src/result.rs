@@ -24,7 +24,11 @@ use filament_semantic_value::value_path::{
 use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
 use fsl_eval::value::StopReport;
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::value_wire::{
+    decode_element, encode_element, validate_element_shape, ValueWireContext,
+};
 use fsl_foundation::witness::SeparationStep;
+use fsl_package::CheckedPackage;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::hybrid_replay::HybridCounterexample;
@@ -41,7 +45,26 @@ use fsl_foundation::expression_location_wire::ExpressionLocationWire;
 use fsl_foundation::runtime_value_path_wire::{path_identity_count, path_output_work};
 use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
-pub(crate) use wire::{decode_state_value, encode_state_value, ProtocolWitnessWire, RecordWire};
+pub(crate) use wire::{ProtocolWitnessWire, RecordWire};
+
+/// FR-269's element encoding of `value`, as the canonical JSON text a carried
+/// clause state writes a capture in (FR-820 "Bytes"); `None` when a
+/// `filament-canonical` limit or number bound refuses it.
+pub(crate) fn encode_state_value(value: &Value) -> Option<String> {
+    encode_element(value).ok().map(|raw| raw.get().to_owned())
+}
+
+/// The value [`encode_state_value`] wrote, read against `package`'s admitted
+/// declarations; `None` for text that is not one closed element form.
+pub(crate) fn decode_state_value(package: &CheckedPackage, text: &str) -> Option<Value> {
+    let document = filament_canonical::read(text.as_bytes(), u64::MAX).ok()?;
+    validate_element_shape(document.root()).ok()?;
+    decode_element(
+        document.root(),
+        ValueWireContext::new(package.checked().scope().types()),
+    )
+    .ok()
+}
 
 /// Serialize the canonical runtime value path for value-invariant items and
 /// semantic-incomplete outcomes.
@@ -855,8 +878,9 @@ impl SeparatingWitnessRecord {
                 ValuePathStep::Field(name) | ValuePathStep::Member(name) => name.len(),
                 ValuePathStep::Index(_) => 8,
                 ValuePathStep::OptionValue => 1,
-                ValuePathStep::MapKey(value) => crate::result::wire::encode_state_value(value)
-                    .map_or(usize::MAX, |text| text.len()),
+                ValuePathStep::MapKey(value) => {
+                    encode_state_value(value).map_or(usize::MAX, |text| text.len())
+                }
                 ValuePathStep::Reference(object) => 64 + object.object().as_str().len(),
             })
             .sum();

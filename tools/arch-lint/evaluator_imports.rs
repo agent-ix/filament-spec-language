@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-400-AC-2's source guard for the evaluator's checker dependency. A path
-//! is judged by the module that defines the item it reaches
+//! FR-060 T12-H and FR-400-AC-2: the source guard for the evaluator's checker
+//! dependency. A path is judged by the module that defines the item it reaches
 //! ([`crate::reexports`]), so a re-export or an alias does not hide a checker
 //! item.
 
@@ -14,14 +14,29 @@ use crate::expiry;
 use crate::reexports::{Form, Reference, Segments, Workspace};
 
 const ALLOWED_CHECK_ITEMS: [&str; 2] = ["ValueFunctionFamily", "ProtocolClauseFamily"];
+/// The checker-side record, and the accessor that hands it out.
+const RECORD: &str = "SourceCheckedGraph";
+const RECORD_ACCESSOR: &str = "checker_record";
 const WRONG_SNAPSHOT_CAUSE_PATH: [&str; 3] =
     ["filament_semantic_value", "call", "WrongSnapshotCause"];
+
+/// Why an entry may stand. Package admission is the only reason: the
+/// functions that build checked terms from a package, and their input, result
+/// and refusal types, stay in `check`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Class {
+    /// A function that builds checked terms from a package, or a type of its
+    /// signature.
+    PackageAdmission,
+}
 
 /// A checker item the evaluator may still reach.
 #[derive(Clone, Copy, Debug)]
 pub struct Allowance {
     /// The defining path under `fsl_semantics`; it covers what is under it.
     pub item: &'static str,
+    /// Why it may stand.
+    pub class: Class,
     /// The ticket that removes the reference.
     pub owner: &'static str,
     /// Exactly how many references reach it.
@@ -30,83 +45,51 @@ pub struct Allowance {
     pub expires: (i64, u32, u32),
 }
 
-const fn allow(item: &'static str, owner: &'static str, sites: usize) -> Allowance {
+/// QSL-4417 gives `check` a named admission module, and the rule then allows
+/// that module instead of these items.
+const fn admission(item: &'static str, sites: usize) -> Allowance {
     Allowance {
         item,
-        owner,
+        class: Class::PackageAdmission,
+        owner: "QSL-4417",
         sites,
         expires: (2027, 3, 31),
     }
 }
 
-/// The checker items shipped `fsl-eval` reaches today, by the ticket that
-/// removes each: QSL-4446 moves the data to `filament-checked`, and QSL-4417
-/// gives the package-admission functions their own module.
+/// The package-admission items shipped `fsl-eval` reaches (FR-060 T12-H).
 const ALLOWED: [Allowance; 16] = [
-    allow("check::abstraction::AbstractionKey", "QSL-4446", 2),
-    allow(
-        "check::source_facts::hyper::HyperClauseFacts",
-        "QSL-4446",
+    admission("check::assemble::refusal::AssemblyRefusal", 1),
+    admission("check::hyper_clause::package_hyper_clause", 2),
+    admission(
+        "check::probabilistic::model::package::PackageProbabilistic",
         1,
     ),
-    allow(
+    admission(
+        "check::probabilistic::model::package::PackageProbabilisticRefusal",
+        1,
+    ),
+    admission(
+        "check::probabilistic::model::package::package_probabilistic_model",
+        1,
+    ),
+    admission("check::source_facts::hyper::HyperClauseFacts", 1),
+    admission(
         "check::source_facts::probabilistic::ProbabilisticModelFacts",
-        "QSL-4446",
         3,
     ),
-    allow("check::assemble::refusal::AssemblyRefusal", "QSL-4417", 1),
-    allow("check::hyper_clause::package_hyper_clause", "QSL-4417", 2),
-    allow(
-        "check::probabilistic::model::package::PackageProbabilistic",
-        "QSL-4417",
-        1,
-    ),
-    allow(
-        "check::probabilistic::model::package::PackageProbabilisticRefusal",
-        "QSL-4417",
-        1,
-    ),
-    allow(
-        "check::probabilistic::model::package::package_probabilistic_model",
-        "QSL-4417",
-        1,
-    ),
-    allow(
-        "check::state_graph_claim::PackageStateGraphForm",
-        "QSL-4417",
-        2,
-    ),
-    allow(
-        "check::state_graph_claim::package_state_graph_claim",
-        "QSL-4417",
-        1,
-    ),
-    allow("check::temporal_clause::ClauseCheck", "QSL-4417", 2),
-    allow(
-        "check::temporal_clause::PackageClauseRefusal",
-        "QSL-4417",
-        1,
-    ),
-    allow(
-        "check::temporal_clause::package::model_time_binding",
-        "QSL-4417",
-        1,
-    ),
-    allow(
-        "check::temporal_clause::package::package_clause",
-        "QSL-4417",
-        1,
-    ),
-    allow(
+    admission("check::state_graph_claim::PackageStateGraphForm", 2),
+    admission("check::state_graph_claim::package_state_graph_claim", 1),
+    admission("check::temporal_clause::ClauseCheck", 2),
+    admission("check::temporal_clause::PackageClauseRefusal", 1),
+    admission("check::temporal_clause::package::model_time_binding", 1),
+    admission("check::temporal_clause::package::package_clause", 1),
+    admission(
         "check::temporal_clause::package::package_model_time_clause",
-        "QSL-4417",
         1,
     ),
-    allow(
-        "check::temporal_clause::package::package_run_clause",
-        "QSL-4417",
-        1,
-    ),
+    admission("check::temporal_clause::package::package_run_clause", 1),
+    admission("source::hyper_clause_metadata", 1),
 ];
 
 /// One shipped `fsl-eval` source violation of the FR-400-AC-2 import boundary.
@@ -118,7 +101,8 @@ pub struct Finding {
     pub line: Option<usize>,
     /// The path or missing import that violates the boundary.
     pub item: String,
-    /// For a checker item, its defining path under `fsl_semantics`.
+    /// For a finding an allowance may cover, the defining path under
+    /// `fsl_semantics`.
     pub defined: Option<String>,
 }
 
@@ -141,18 +125,66 @@ fn finding(reference: &Reference, item: String, defined: Option<String>) -> Find
     }
 }
 
+fn is_check(path: &[String]) -> bool {
+    matches!(path, [krate, module, ..] if krate == "fsl_semantics" && module == "check")
+}
+
+fn is_marker(path: &[String]) -> bool {
+    path.iter()
+        .any(|item| ALLOWED_CHECK_ITEMS.contains(&item.as_str()))
+}
+
+/// The checker item that the public signature of the item at `path`, defined
+/// in `fsl-semantics` outside `check`, names.
+#[implements("FR-060-AC-14")]
+#[ix_trace_rs::string_edge]
+fn signature_names_checker(workspace: &Workspace, path: &[String]) -> Option<(Segments, Segments)> {
+    if path.first().is_none_or(|krate| krate != "fsl_semantics") || is_check(path) {
+        return None;
+    }
+    // `path` may carry associated segments after the item.
+    (2..=path.len()).find_map(|length| {
+        let item = &path[..length];
+        let named = workspace
+            .signature_definitions(item)
+            .into_iter()
+            .find(|named| is_check(named) && !is_marker(named))?;
+        Some((item.to_vec(), named))
+    })
+}
+
 /// What the definitions `reference` reaches break.
-#[implements("FR-400-AC-2", "FR-400-AC-79")]
+#[implements("FR-060-AC-14", "FR-060-AC-16", "FR-400-AC-2", "FR-400-AC-79")]
 #[ix_trace_rs::string_edge]
 fn judge(workspace: &Workspace, reference: &Reference, out: &mut Vec<Finding>) {
+    let mut written = reference.written.join("::");
+    if reference.form == Form::Glob {
+        written.push_str("::*");
+    }
+    // No allowance covers the checker record or its accessor.
+    let record = |what: &str| finding(reference, format!("{what}: `{written}`"), None);
+    if reference.form == Form::Method {
+        if reference.written.iter().any(|name| name == RECORD_ACCESSOR) {
+            out.push(record("call of the checker record accessor"));
+        }
+        return;
+    }
+    if reference.written.iter().any(|name| name == RECORD) {
+        out.push(record("names the checker record"));
+        return;
+    }
     // A one-segment path names something a `use` brought in, and that `use`
     // is judged itself.
     if reference.form == Form::Path && reference.written.len() < 2 {
         return;
     }
-    let mut written = reference.written.join("::");
-    if reference.form == Form::Glob {
-        written.push_str("::*");
+    if reference
+        .written
+        .last()
+        .is_some_and(|name| name == RECORD_ACCESSOR)
+    {
+        out.push(record("names the checker record accessor"));
+        return;
     }
     let mut reached: Vec<Segments> = Vec::new();
     for candidate in workspace.from_module(&reference.module, &reference.written) {
@@ -175,33 +207,69 @@ fn judge(workspace: &Workspace, reference: &Reference, out: &mut Vec<Finding>) {
                 format!("{what}: `{written}` is defined at `{defined}`")
             }
         };
-        match path.as_slice() {
-            [krate, ..] if krate == "fsl_forms" => {
+        if path.first().is_some_and(|krate| krate == "fsl_forms") {
+            out.push(finding(
+                reference,
+                through("forbidden fsl_forms path"),
+                None,
+            ));
+        } else if path.last().is_some_and(|name| name == RECORD) {
+            out.push(finding(
+                reference,
+                through("names the checker record"),
+                None,
+            ));
+        } else if is_check(&path) {
+            if !is_marker(&path) {
                 out.push(finding(
                     reference,
-                    through("forbidden fsl_forms path"),
-                    None,
+                    through("forbidden fsl_semantics::check path"),
+                    Some(path[1..].join("::")),
                 ));
             }
-            [krate, module, rest @ ..] if krate == "fsl_semantics" && module == "check" => {
-                let marker = rest
-                    .iter()
-                    .any(|item| ALLOWED_CHECK_ITEMS.contains(&item.as_str()));
-                if !marker {
-                    out.push(finding(
-                        reference,
-                        through("forbidden fsl_semantics::check path"),
-                        Some(path[1..].join("::")),
-                    ));
-                }
-            }
-            _ => {}
+        } else if let Some((item, named)) = signature_names_checker(workspace, &path) {
+            out.push(finding(
+                reference,
+                format!(
+                    "{} whose signature names `{}`",
+                    through("item outside check"),
+                    named.join("::")
+                ),
+                Some(item[1..].join("::")),
+            ));
         }
     }
 }
 
-/// Every violation in the shipped `fsl-eval` code under `root`, before any
-/// allowance.
+/// Each non-private glob re-export of `check` that `fsl-semantics` writes
+/// outside `check`, whether or not the evaluator uses it.
+#[implements("FR-060-AC-15")]
+#[ix_trace_rs::string_edge]
+fn exported_checker_globs(workspace: &Workspace) -> impl Iterator<Item = Finding> + '_ {
+    workspace
+        .references("fsl_semantics")
+        .filter(|reference| {
+            reference.form == Form::Glob && reference.exported && !is_check(&reference.module)
+        })
+        .filter(|reference| {
+            workspace
+                .from_module(&reference.module, &reference.written)
+                .iter()
+                .flat_map(|candidate| workspace.definitions(candidate))
+                .any(|target| is_check(&target))
+        })
+        .map(|reference| {
+            let written = reference.written.join("::");
+            finding(
+                reference,
+                format!("glob re-export of fsl_semantics::check: `{written}::*`"),
+                None,
+            )
+        })
+}
+
+/// Every violation in the shipped `fsl-eval` code under `root`, and every
+/// glob re-export of `check` in `fsl-semantics`, before any allowance.
 #[implements("FR-400-AC-2", "FR-400-AC-79")]
 #[ix_trace_rs::string_edge]
 pub fn violations(root: &Path) -> Result<Vec<Finding>> {
@@ -211,9 +279,10 @@ pub fn violations(root: &Path) -> Result<Vec<Finding>> {
     for reference in workspace.references("fsl_eval") {
         judge(&workspace, reference, &mut findings);
         let written = &reference.written;
-        if written
-            .last()
-            .is_some_and(|segment| segment == "WrongSnapshotCause")
+        if reference.form != Form::Method
+            && written
+                .last()
+                .is_some_and(|segment| segment == "WrongSnapshotCause")
         {
             if written
                 .iter()
@@ -233,6 +302,7 @@ pub fn violations(root: &Path) -> Result<Vec<Finding>> {
             }
         }
     }
+    findings.extend(exported_checker_globs(&workspace));
     if !wrong_snapshot_cause_is_well_owned {
         findings.push(Finding {
             file: "fsl-eval/src".to_owned(),
@@ -368,6 +438,10 @@ mod tests {
         planted_with("", &[], planted)
     }
 
+    /// The fixture's own `globbed` module re-exports `check` by glob.
+    const GLOB: &str =
+        "fsl-semantics/src/globbed.rs:1: glob re-export of fsl_semantics::check: `super::check::*`";
+
     /// [`planted`], with `root_items` at the `fsl-eval` crate root and `extra`
     /// files in the tree.
     fn planted_with(root_items: &str, extra: &[(&str, &str)], planted: &str) -> Vec<String> {
@@ -411,6 +485,7 @@ mod tests {
             .expect("scan the fixture")
             .iter()
             .map(ToString::to_string)
+            .filter(|found| found != GLOB)
             .collect()
     }
 
@@ -626,6 +701,7 @@ mod tests {
         };
         let entry = Allowance {
             item: "check::footprint",
+            class: Class::PackageAdmission,
             owner: "QSL-1",
             sites: 2,
             expires: (2027, 1, 31),
@@ -688,6 +764,138 @@ mod tests {
                 reported(2, "s::Graph", "Graph"),
             ]
         );
+    }
+
+    /// The fake FSL tree of the FR-060 T12-H criteria: `eval` is the one
+    /// shipped `fsl-eval` module, `source` the facade of `fsl-semantics`.
+    fn t12h(source: &str, eval: &str) -> Vec<String> {
+        let lib = format!("{CAUSE}mod planted;\n");
+        let root = tree(&[
+            (
+                "fsl-semantics/src/lib.rs",
+                "pub mod check;\n\
+                 pub mod source;\n\
+                 pub use check::Bar as Baz;\n",
+            ),
+            (
+                "fsl-semantics/src/check.rs",
+                "pub struct Foo;\n\
+                 pub struct Bar;\n\
+                 pub struct Graph;\n\
+                 pub struct SourceCheckedGraph;\n\
+                 pub struct ValueFunctionFamily;\n",
+            ),
+            ("fsl-semantics/src/source.rs", source),
+            ("fsl-eval/src/lib.rs", &lib),
+            ("fsl-eval/src/planted.rs", eval),
+        ]);
+        violations(root.path())
+            .expect("scan the fixture")
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[trace("FR-060-AC-14", "FR-400-AC-79")]
+    #[test]
+    fn re_exports_and_signatures_that_reach_check_are_findings() {
+        let source = "pub use crate::check::Foo;\n\
+             pub use crate::check::ValueFunctionFamily;\n\
+             use crate::check::Graph;\n\
+             pub fn read(_: &Graph) {}\n\
+             pub struct Wrapper;\n\
+             impl Wrapper { pub fn graph(&self) -> Option<&crate::check::Graph> { None } }\n\
+             pub struct Hidden { graph: Graph }\n\
+             pub fn marked(_: &crate::check::ValueFunctionFamily) {}\n";
+        let eval = "use fsl_semantics::source::Foo;\n\
+             use fsl_semantics::Baz;\n\
+             use fsl_semantics::source::read;\n\
+             use fsl_semantics::source::Wrapper;\n\
+             use fsl_semantics::source::{Hidden, marked, ValueFunctionFamily};\n\
+             #[cfg(test)]\n\
+             mod tests { use fsl_semantics::source::Foo; }\n";
+        let found = |line: usize, rest: &str| format!("fsl-eval/src/planted.rs:{line}: {rest}");
+        let check = |line: usize, written: &str, defined: &str| {
+            found(
+                line,
+                &format!(
+                    "forbidden fsl_semantics::check path: `{written}` is defined at \
+                     `fsl_semantics::check::{defined}`"
+                ),
+            )
+        };
+        let signature = |line: usize, written: &str| {
+            found(
+                line,
+                &format!(
+                    "item outside check: `{written}` whose signature names \
+                     `fsl_semantics::check::Graph`"
+                ),
+            )
+        };
+        assert_eq!(
+            t12h(source, eval),
+            vec![
+                check(1, "fsl_semantics::source::Foo", "Foo"),
+                check(2, "fsl_semantics::Baz", "Bar"),
+                signature(3, "fsl_semantics::source::read"),
+                signature(4, "fsl_semantics::source::Wrapper"),
+            ]
+        );
+    }
+
+    #[trace("FR-060-AC-15")]
+    #[test]
+    fn a_public_glob_re_export_of_check_is_one_finding() {
+        let finding = "fsl-semantics/src/source.rs:1: glob re-export of fsl_semantics::check: \
+                       `crate::check::*`";
+        for visibility in ["pub", "pub(crate)"] {
+            assert_eq!(
+                t12h(&format!("{visibility} use crate::check::*;\n"), ""),
+                vec![finding],
+                "{visibility}"
+            );
+        }
+        assert!(t12h("use crate::check::*;\n", "").is_empty());
+    }
+
+    #[trace("FR-060-AC-16")]
+    #[test]
+    fn the_checker_record_and_its_accessor_are_findings() {
+        let found = t12h(
+            "",
+            "fn call(p: &P) { p.checker_record(); }\n\
+             fn name(_: &other::SourceCheckedGraph) {}\n\
+             fn value() { let _ = P::checker_record; }\n\
+             fn mac(p: &P) { assert!(p.checker_record().is_ok()); }\n\
+             fn field(p: &P) { let _ = p.checker_record; }\n\
+             #[cfg(test)]\n\
+             fn test_only(p: &P) { p.checker_record(); }\n",
+        );
+        let at = |line: usize, rest: &str| format!("fsl-eval/src/planted.rs:{line}: {rest}");
+        assert_eq!(
+            found,
+            vec![
+                at(1, "call of the checker record accessor: `checker_record`"),
+                at(2, "names the checker record: `other::SourceCheckedGraph`"),
+                at(3, "names the checker record accessor: `P::checker_record`"),
+                at(4, "call of the checker record accessor: `checker_record`"),
+            ]
+        );
+    }
+
+    #[trace("FR-400-AC-80")]
+    #[test]
+    fn the_allowance_list_is_package_admission_with_one_owner_and_expiry() {
+        for entry in &ALLOWED {
+            assert_eq!(entry.class, Class::PackageAdmission, "{}", entry.item);
+            assert_eq!(
+                (entry.owner, entry.expires),
+                ("QSL-4417", (2027, 3, 31)),
+                "{}",
+                entry.item
+            );
+        }
     }
 
     #[trace("FR-400-AC-2")]

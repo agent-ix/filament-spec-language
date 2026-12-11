@@ -354,7 +354,7 @@ impl<'a> ModelCheckInput<'a> {
             enum_members: None,
             operations: scope.operations(),
             model_selections: graph.model_selections(),
-            source_packages: package.source_packages(),
+            source_packages: CheckedPackage::source_packages(package),
             timed_models: graph.timed_models(),
             clock_declarations: Some(package.clock_declaration_table()),
             time_sources: graph.time_sources(),

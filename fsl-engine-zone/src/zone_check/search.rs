@@ -41,7 +41,6 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
 use filament_exact::{Cancel, Integer, Meter, Rational};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
-use fsl_eval::simulation::model::ClockOp as EvaluatorClockOp;
 use fsl_eval::simulation::model::{
     admitted_refutation, admitted_start, claim_start, states_non_zeno, GuardedStep, ModelSimState,
     NoClaimInstances, PlaceConstraint, TerminalClass, TimedStop, TimedSystem, TimedVacuity,
@@ -2553,11 +2552,11 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 .find(|(place, _)| *place == bound.place())
             {
                 let holds = match bound.op() {
-                    EvaluatorClockOp::Less => value < bound.bound(),
-                    EvaluatorClockOp::LessOrEqual => value <= bound.bound(),
-                    EvaluatorClockOp::Equal => value == bound.bound(),
-                    EvaluatorClockOp::GreaterOrEqual => value >= bound.bound(),
-                    EvaluatorClockOp::Greater => value > bound.bound(),
+                    ClockOp::Less => value < bound.bound(),
+                    ClockOp::LessOrEqual => value <= bound.bound(),
+                    ClockOp::Equal => value == bound.bound(),
+                    ClockOp::GreaterOrEqual => value >= bound.bound(),
+                    ClockOp::Greater => value > bound.bound(),
                 };
                 if !holds {
                     return Ok(Vec::new());
@@ -3078,14 +3077,14 @@ pub(super) fn constrain_at(
         let clock = constraint.place() + 1;
         let bound = scaled(constraint.bound(), factor);
         match constraint.op() {
-            EvaluatorClockOp::Less => zone.constrain(clock, 0, Bound::lt(bound))?,
-            EvaluatorClockOp::LessOrEqual => zone.constrain(clock, 0, Bound::le(bound))?,
-            EvaluatorClockOp::Equal => {
+            ClockOp::Less => zone.constrain(clock, 0, Bound::lt(bound))?,
+            ClockOp::LessOrEqual => zone.constrain(clock, 0, Bound::le(bound))?,
+            ClockOp::Equal => {
                 zone.constrain(clock, 0, Bound::le(bound.clone()))?;
                 zone.constrain(0, clock, Bound::le(-bound))?;
             }
-            EvaluatorClockOp::GreaterOrEqual => zone.constrain(0, clock, Bound::le(-bound))?,
-            EvaluatorClockOp::Greater => zone.constrain(0, clock, Bound::lt(-bound))?,
+            ClockOp::GreaterOrEqual => zone.constrain(0, clock, Bound::le(-bound))?,
+            ClockOp::Greater => zone.constrain(0, clock, Bound::lt(-bound))?,
         }
     }
     Ok(())

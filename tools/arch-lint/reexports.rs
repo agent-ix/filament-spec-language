@@ -18,7 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ix_trace_rs::implements;
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
@@ -42,6 +42,8 @@ pub enum Form {
     /// A path in an item, an expression, a type, a pattern or a macro's
     /// arguments.
     Path,
+    /// The name of a method call, `receiver.name(..)`; one segment.
+    Method,
 }
 
 /// One path written in shipped code.
@@ -57,6 +59,8 @@ pub struct Reference {
     pub written: Segments,
     /// How it is written.
     pub form: Form,
+    /// A `use` other modules can name: any visibility but private.
+    pub exported: bool,
 }
 
 /// A name a `use` or a `type` alias binds in a module.
@@ -90,6 +94,11 @@ pub struct Workspace {
     /// For each crate, the other names it knows crates by: its manifest's
     /// `package =` dependencies and its root's `extern crate .. as`.
     renames: BTreeMap<String, BTreeMap<String, String>>,
+    /// The paths written in the public signatures of each module's items, as
+    /// (module, item or `impl` self type as written, path as written).
+    signature_paths: Vec<(Segments, Segments, Segments)>,
+    /// `signature_paths`, by the item's defining path.
+    signatures: BTreeMap<Segments, Vec<(Segments, Segments)>>,
 }
 
 /// One module body still to read.
@@ -240,6 +249,7 @@ impl Workspace {
             )?;
         }
         workspace.absolutize();
+        workspace.index_signatures();
         Ok(workspace)
     }
 
@@ -324,6 +334,34 @@ impl Workspace {
         Ok(())
     }
 
+    /// Key each recorded signature path by the item it belongs to.
+    fn index_signatures(&mut self) {
+        let mut signatures: BTreeMap<Segments, Vec<(Segments, Segments)>> = BTreeMap::new();
+        for (module, item, written) in &self.signature_paths {
+            for candidate in self.from_module(module, item) {
+                for defined in self.definitions(&candidate) {
+                    let entry = signatures.entry(defined).or_default();
+                    entry.push((module.clone(), written.clone()));
+                }
+            }
+        }
+        self.signatures = signatures;
+    }
+
+    /// The definitions that the public signature of the item defined at
+    /// `defined` names: a function's types and bounds; a type's public
+    /// fields, variants, trait items and public inherent methods.
+    #[implements("FR-060-AC-14")]
+    pub fn signature_definitions(&self, defined: &[String]) -> BTreeSet<Segments> {
+        let mut names = BTreeSet::new();
+        for (module, written) in self.signatures.get(defined).into_iter().flatten() {
+            for candidate in self.from_module(module, written) {
+                names.extend(self.definitions(&candidate));
+            }
+        }
+        names
+    }
+
     fn define(&mut self, module: &[String], ident: &syn::Ident, vis: &syn::Visibility) {
         let public = matches!(vis, syn::Visibility::Public(_));
         let defines = &mut self.modules.entry(module.to_vec()).or_default().defines;
@@ -358,6 +396,12 @@ impl Workspace {
             },
             syn::Item::ExternCrate(item) => self.extern_crate(module, item),
             _ => {}
+        }
+        if let Some((owner, paths)) = signature_of(item) {
+            let written = paths
+                .into_iter()
+                .map(|path| (module.to_vec(), owner.clone(), path));
+            self.signature_paths.extend(written);
         }
         let mut collector = Collector {
             workspace: self,
@@ -612,6 +656,99 @@ impl Workspace {
     }
 }
 
+/// The paths of the types in the signatures and fields visited.
+#[derive(Default)]
+struct TypePaths(Vec<Segments>);
+
+impl<'ast> Visit<'ast> for TypePaths {
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        self.0.push(segments_of(path));
+        syn::visit::visit_path(self, path);
+    }
+
+    // An array length is a value, not part of the named types.
+    fn visit_expr(&mut self, _: &'ast syn::Expr) {}
+
+    fn visit_vis_restricted(&mut self, _: &'ast syn::VisRestricted) {}
+}
+
+/// The item whose public signature `item` states, as its name or `impl` self
+/// type is written, and the paths that signature names. `None` for an item
+/// that is private or states none. A trait `impl` adds nothing: its signatures
+/// are the trait's.
+fn signature_of(item: &syn::Item) -> Option<(Segments, Vec<Segments>)> {
+    let public = |vis: &syn::Visibility| matches!(vis, syn::Visibility::Public(_));
+    let mut found = TypePaths::default();
+    let name = match item {
+        syn::Item::Fn(item) if public(&item.vis) => {
+            found.visit_signature(&item.sig);
+            &item.sig.ident
+        }
+        syn::Item::Const(item) if public(&item.vis) => {
+            found.visit_type(&item.ty);
+            &item.ident
+        }
+        syn::Item::Static(item) if public(&item.vis) => {
+            found.visit_type(&item.ty);
+            &item.ident
+        }
+        // An alias of a path is resolved as a re-export instead.
+        syn::Item::Type(item) if public(&item.vis) => {
+            found.visit_type(&item.ty);
+            &item.ident
+        }
+        syn::Item::Struct(item) if public(&item.vis) => {
+            found.visit_generics(&item.generics);
+            for field in item.fields.iter().filter(|field| public(&field.vis)) {
+                found.visit_type(&field.ty);
+            }
+            &item.ident
+        }
+        syn::Item::Enum(item) if public(&item.vis) => {
+            found.visit_generics(&item.generics);
+            for field in item.variants.iter().flat_map(|variant| &variant.fields) {
+                found.visit_type(&field.ty);
+            }
+            &item.ident
+        }
+        syn::Item::Trait(item) if public(&item.vis) => {
+            found.visit_generics(&item.generics);
+            for bound in &item.supertraits {
+                found.visit_type_param_bound(bound);
+            }
+            for member in &item.items {
+                match member {
+                    syn::TraitItem::Fn(member) => found.visit_signature(&member.sig),
+                    syn::TraitItem::Const(member) => found.visit_type(&member.ty),
+                    _ => {}
+                }
+            }
+            &item.ident
+        }
+        syn::Item::Impl(item) if item.trait_.is_none() => {
+            let syn::Type::Path(own) = &*item.self_ty else {
+                return None;
+            };
+            for member in &item.items {
+                match member {
+                    syn::ImplItem::Fn(member)
+                        if public(&member.vis) && !test_only(&member.attrs) =>
+                    {
+                        found.visit_signature(&member.sig);
+                    }
+                    syn::ImplItem::Const(member) if public(&member.vis) => {
+                        found.visit_type(&member.ty);
+                    }
+                    _ => {}
+                }
+            }
+            return Some((segments_of(&own.path), found.0));
+        }
+        _ => return None,
+    };
+    Some((vec![name.to_string()], found.0))
+}
+
 fn segments_of(path: &syn::Path) -> Segments {
     path.segments
         .iter()
@@ -630,12 +767,17 @@ struct Collector<'a> {
 
 impl Collector<'_> {
     fn reference(&mut self, line: usize, written: Segments, form: Form) {
+        self.exportable_reference(line, written, form, false);
+    }
+
+    fn exportable_reference(&mut self, line: usize, written: Segments, form: Form, exported: bool) {
         self.workspace.references.push(Reference {
             file: self.file.clone(),
             line,
             module: self.module.to_vec(),
             written,
             form,
+            exported,
         });
     }
 }
@@ -708,8 +850,15 @@ impl<'ast> Visit<'ast> for Collector<'_> {
                     Form::Use
                 }
             };
-            self.reference(span.start().line, written, form);
+            let exported = !matches!(item.vis, syn::Visibility::Inherited);
+            self.exportable_reference(span.start().line, written, form, exported);
         }
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        let line = call.method.span().start().line;
+        self.reference(line, vec![call.method.to_string()], Form::Method);
+        syn::visit::visit_expr_method_call(self, call);
     }
 
     fn visit_vis_restricted(&mut self, _: &'ast syn::VisRestricted) {}
@@ -720,16 +869,17 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        for (line, written) in token_paths(mac.tokens.clone()) {
-            self.reference(line, written, Form::Path);
+        for (line, written, form) in token_paths(mac.tokens.clone()) {
+            self.reference(line, written, form);
         }
         syn::visit::visit_macro(self, mac);
     }
 }
 
-/// Every `a::b` run in a macro's arguments, which `syn` does not parse.
+/// Every `a::b` run and `.name(..)` call in a macro's arguments, which `syn`
+/// does not parse.
 #[implements("FR-356-AC-10")]
-fn token_paths(stream: TokenStream) -> Vec<(usize, Segments)> {
+fn token_paths(stream: TokenStream) -> Vec<(usize, Segments, Form)> {
     let mut paths = Vec::new();
     let mut streams = vec![stream];
     while let Some(stream) = streams.pop() {
@@ -749,8 +899,13 @@ fn token_paths(stream: TokenStream) -> Vec<(usize, Segments)> {
                         segments.push(next.to_string());
                         index += 3;
                     }
+                    let dotted = index >= 2
+                        && matches!(trees.get(index - 2), Some(TokenTree::Punct(punct)) if punct.as_char() == '.');
+                    let called = matches!(trees.get(index), Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Parenthesis);
                     if segments.len() > 1 {
-                        paths.push((first.span().start().line, segments));
+                        paths.push((first.span().start().line, segments, Form::Path));
+                    } else if dotted && called {
+                        paths.push((first.span().start().line, segments, Form::Method));
                     }
                 }
                 _ => {}

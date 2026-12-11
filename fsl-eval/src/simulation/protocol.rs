@@ -89,12 +89,13 @@ use fsl_semantics::model::observation::Observation;
 pub use step_position::protocol_step_position;
 use steps::ProtocolExpansion;
 
+pub use self::cycle::clause_step_reads;
 pub use access::{
     AccessShape, AttemptInstance, InstanceAccess, LoadBufferingShape, WeakAccessFailure,
     WeakAccessShape, WeakAccesses, WeakAttempt,
 };
 pub use capacity::{capacity_value, Capacities, CapacityRefusal, UnboundCapacity};
-pub use cycle::{clause_step_reads, ClauseStepReads, CycleReads, EffectReads, StepReads};
+pub use cycle::{ClauseStepReads, CycleReads, EffectReads, StepReads};
 pub use fairness::{
     protocol_constraints, FairnessOrigin, ProtocolClass, ProtocolFairness, ProtocolFairnessError,
     ProtocolTarget,

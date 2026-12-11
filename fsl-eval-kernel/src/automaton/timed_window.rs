@@ -40,7 +40,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
 
-use crate::{ClockOp, PlaceConstraint};
+use crate::PlaceConstraint;
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId, UnaryTemporal,
 };
