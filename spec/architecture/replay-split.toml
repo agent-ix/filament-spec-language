@@ -33,7 +33,7 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 5
 sideways = 0
-scc_modules = 28
+scc_modules = 27
 items_upward = 112
 items_sideways = 0
 
@@ -63,6 +63,9 @@ paths = [
     "outcome::unspelled", "outcome::wire_values",
     "outcome::accounting", "outcome::attempt_outcome", "outcome::engine",
     "outcome::recording_vocabulary",
+    # Plain subject records shared with engines; checker builders remain at
+    # certificate rank.
+    "certificate::subject::vocabulary",
     # The `outcome` re-exports of those modules: a `Type::member` path written
     # through the re-export is matched by name.
     "outcome::CounterexampleWireError", "outcome::ItemLabel", "outcome::OutcomeDiagnostic",
