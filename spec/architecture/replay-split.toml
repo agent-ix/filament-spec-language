@@ -164,7 +164,7 @@ name = "clause"
 package = "fsl-replay-clause"
 rank = 4
 paths = [
-    "canonical_atom", "clause_evaluation", "spine::clause", "spine::native_result::clause_report",
+    "canonical_atom", "clause_evaluation", "spine::clause", "spine::clause_impl", "spine::native_result::clause_report",
     "spine::refinement::clause_report",
 ]
 
