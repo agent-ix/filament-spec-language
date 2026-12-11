@@ -353,11 +353,19 @@ impl Counter {
     }
 
     fn request(&self) -> CertificateRequest<'_> {
+        let subject = checked_model_subject(&self.subject()).expect("the subject names its package");
+        let package_provision = fsl_package::provide_package(
+            &self.package,
+            &[],
+            subject.limits.emit,
+            &Cancel::new(),
+        )
+        .map(Some);
         CertificateRequest {
             temporal_clock_selections: &[],
-            subject: checked_model_subject(&self.subject()).expect("the subject names its package"),
+            subject,
             item: CheckItem::Clause { claim: &self.claim },
-            package_provision: Ok(None),
+            package_provision,
             smt_encoding: Default::default(),
         }
     }
