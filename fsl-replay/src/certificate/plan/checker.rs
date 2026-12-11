@@ -461,9 +461,19 @@ fn check_with_rules<R: PlanRules>(
                 "plan certificate limits must be positive".to_owned(),
             ))
         })?;
-    let mut limits = PlanSearchLimits::default();
-    limits.set(PlanLimit::StateKeyBytes, max_state_key_bytes);
-    limits.set(PlanLimit::CheckWork, max_check_work);
+    let mut limits = PlanSearchLimits {
+        max_states: Setting::PlanSearchMaxStates.default_bound().unwrap_or(0),
+        max_work: Setting::PlanSearchMaxWork.default_bound().unwrap_or(0),
+        max_certificate_entries: Setting::PlanSearchMaxCertificateEntries
+            .default_bound()
+            .unwrap_or(0),
+        max_check_work: Setting::PlanSearchMaxCheckWork.default_bound().unwrap_or(0),
+        max_state_key_bytes: Setting::PlanSearchMaxStateKeyBytes
+            .default_bound()
+            .unwrap_or(0),
+    };
+    limits.max_state_key_bytes = max_state_key_bytes.get();
+    limits.max_check_work = max_check_work.get();
     let certificate = Certificate::from_transport(transport);
     super::algorithm::check(super::algorithm::CheckRequest {
         system,
@@ -502,6 +512,20 @@ mod tests {
         CertificateKind, CertificateNodeKey, CertificateObjective, PlanCertificateCheckConfig,
         PlanCertificateEntry, PlanCertificateTransport,
     };
+
+    fn default_checker_limits() -> PlanSearchLimits {
+        PlanSearchLimits {
+            max_states: Setting::PlanSearchMaxStates.default_bound().unwrap_or(0),
+            max_work: Setting::PlanSearchMaxWork.default_bound().unwrap_or(0),
+            max_certificate_entries: Setting::PlanSearchMaxCertificateEntries
+                .default_bound()
+                .unwrap_or(0),
+            max_check_work: Setting::PlanSearchMaxCheckWork.default_bound().unwrap_or(0),
+            max_state_key_bytes: Setting::PlanSearchMaxStateKeyBytes
+                .default_bound()
+                .unwrap_or(0),
+        }
+    }
 
     struct EmptyRules {
         operations: std::sync::Arc<[(filament_exact::EffectiveId, String)]>,
@@ -819,7 +843,7 @@ mod tests {
             |system, initial| {
                 let mut input = transport(vec![entry(system, initial, 0, None)]);
                 input.entries[0].successors.clear();
-                let limits = PlanSearchLimits::default();
+                let limits = default_checker_limits();
                 let cancel = Cancel::new();
                 let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
                 let mut rules = make_rules(system);
@@ -839,7 +863,7 @@ mod tests {
     fn omitted_enabled_successor_is_rejected_by_checker_local_rules() {
         with_system("", |system, initial| {
             let input = transport(vec![entry(system, initial, 0, None)]);
-            let limits = PlanSearchLimits::default();
+            let limits = default_checker_limits();
             let cancel = Cancel::new();
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system);
@@ -861,7 +885,7 @@ mod tests {
         with_system("", |system, initial| {
             let mut input = transport(vec![entry(system, initial, 0, None)]);
             input.config.max_check_work = 0;
-            let limits = PlanSearchLimits::default();
+            let limits = default_checker_limits();
             let cancel = Cancel::new();
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system);
@@ -882,7 +906,7 @@ mod tests {
     #[trace("TC-2105", "FR-755-AC-2")]
     fn transported_tampering_is_rejected_by_the_independent_checker() {
         with_system("", |system, initial| {
-            let limits = PlanSearchLimits::default();
+            let limits = default_checker_limits();
             let cancel = Cancel::new();
 
             let mut dropped = two_entry_transport(system, initial.clone());
