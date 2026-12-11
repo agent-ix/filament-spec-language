@@ -1068,4 +1068,49 @@ mod conversion_tests {
         let expected = serde_json::from_str::<serde_json::Value>(text).unwrap();
         assert_eq!(value_from_json(&parsed(text)).unwrap(), expected);
     }
+
+    #[trace("FR-056-AC-19")]
+    #[test]
+    fn a_semantic_ir_pointer_maps_to_its_member_path() {
+        for (pointer, spelling) in [
+            ("/ir/types/3/fields/0", "TypeDefinition.fields[0]"),
+            (
+                "/ir/populations/1/members/0",
+                "PopulationDefinition.members[0]",
+            ),
+            ("/ir/package/identity", "$.package.identity"),
+            ("/ir/unmapped", "$.unmapped"),
+            ("/ir", "$"),
+        ] {
+            assert_eq!(
+                super::fcd_member_path(pointer),
+                spelling.parse().expect("a well-formed member path"),
+                "{pointer}"
+            );
+        }
+    }
+
+    #[trace("FR-056-AC-19")]
+    #[test]
+    fn a_member_pointer_resolves_to_the_deepest_identified_node() {
+        let document = parsed(
+            r#"{"types":[{"identity":"ix://acme/orders/T","fields":[{"identity":"ix://acme/orders/T/f"}],"operations":[{"identity":"ix://acme/orders/T/op","params":[{"identity":"ix://acme/orders/T/op/p"}]}]}]}"#,
+        );
+        let owner = |path: &str| {
+            let tokens: Vec<String> = path.split('/').map(str::to_owned).collect();
+            super::fcd_diagnostic_context(&document, &tokens).0
+        };
+        assert_eq!(
+            owner("types/0/fields/0/typeRef").as_deref(),
+            Some("ix://acme/orders/T/f")
+        );
+        assert_eq!(
+            owner("types/0/operations/0/params/0/typeRef").as_deref(),
+            Some("ix://acme/orders/T/op/p")
+        );
+        assert_eq!(
+            owner("types/0/operations").as_deref(),
+            Some("ix://acme/orders/T")
+        );
+    }
 }
