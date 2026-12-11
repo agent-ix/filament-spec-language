@@ -905,6 +905,14 @@ pub struct ModelTraceReplayResult {
     pub terminals: TerminalKeys,
 }
 
+/// The subject and witness envelope that identify one model trace replay.
+pub struct ModelTraceEvidence<'a, P: FamilyPayload> {
+    /// The model state and universe being replayed.
+    pub subject: &'a ModelTraceSubject,
+    /// The admitted witness being checked against that subject.
+    pub envelope: &'a WitnessEnvelope<P>,
+}
+
 /// The disagreement of a replay that reads `replayed` where a model
 /// counterexample refutes its item: the proved verdict is `violation`.
 pub(super) fn disagreement(replayed: Category) -> DisagreementCause {
@@ -972,8 +980,7 @@ pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     replay_model_trace_with_temporal_selections(
         wire,
         packages,
-        subject,
-        envelope,
+        ModelTraceEvidence { subject, envelope },
         reference_budget,
         &[],
         replay_limits,
@@ -1734,8 +1741,7 @@ pub fn replay_model_trace_with_temporal_selections<
 >(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
-    subject: &ModelTraceSubject,
-    envelope: &WitnessEnvelope<P>,
+    evidence: ModelTraceEvidence<'_, P>,
     reference_budget: Option<ReferenceBudget>,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
@@ -1745,8 +1751,8 @@ pub fn replay_model_trace_with_temporal_selections<
         wire,
         packages,
         None,
-        subject,
-        envelope,
+        evidence.subject,
+        evidence.envelope,
         reference_budget,
         temporal_selections,
         replay_limits,

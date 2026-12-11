@@ -651,16 +651,18 @@ pub(super) fn replay_over(
     replay_model_trace_with_temporal_selections(
         wire,
         inputs.binding.packages,
-        &ModelTraceSubject {
-            timed: inputs.timed.clone(),
-            initial: inputs.binding.initial.clone(),
-            universes: inputs.binding.universes.clone(),
-            expansion: ExpansionLimits {
-                max_candidates: inputs.max_candidates,
+        fsl_replay::ModelTraceEvidence {
+            subject: &ModelTraceSubject {
+                timed: inputs.timed.clone(),
+                initial: inputs.binding.initial.clone(),
+                universes: inputs.binding.universes.clone(),
+                expansion: ExpansionLimits {
+                    max_candidates: inputs.max_candidates,
+                },
+                stutter_closure: inputs.stutter_closure,
             },
-            stutter_closure: inputs.stutter_closure,
+            envelope: &envelope,
         },
-        &envelope,
         inputs.reference_budget.clone(),
         &clock_selections(inputs.package, inputs.provision),
         inputs.limits.replay,
