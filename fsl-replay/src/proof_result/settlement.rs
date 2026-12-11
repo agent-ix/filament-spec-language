@@ -304,16 +304,6 @@ impl TerminalRecord {
         Some(record)
     }
 
-    /// FSpec FR-483: a `refuted` record whose violating assignment the
-    /// native replay reproduced. The token is the only evidence accepted.
-    pub(crate) fn refuted_by_assignment(
-        request_index: RequestIndex,
-        backend: BackendId,
-        _reproduced: &crate::value_check::ReproducedViolation,
-    ) -> Self {
-        Self::with_backend(request_index, backend, TerminalValue::Refuted)
-    }
-
     /// FR-202: settle only a probabilistic refutation reproduced by the core.
     /// The token owns its matching checked claim, binding and evidence.
     pub fn refuted_by_probability_witness(
