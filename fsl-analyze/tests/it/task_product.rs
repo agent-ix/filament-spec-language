@@ -7,8 +7,10 @@ use fsl_analyze::zone_check::{
     TaskProductSearchOutcome, TaskProductSearchStop,
 };
 use fsl_eval::simulation::model::{
-    TaskProductSystem, TaskProductTrace, TaskProductTraceStep, TaskProductTransition,
-    TaskTransitionAction, TimedSystem,
+    TaskProductSystem, TaskProductTrace, TaskProductTraceStep, TimedSystem,
+};
+use fsl_foundation::task_transition::{
+    TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
 use fsl_replay::{
     task_temporal_wire, CounterexampleKind, Lasso, ModelStep, TaskQueueBound,
@@ -614,7 +616,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         )
     }));
 
-    let typed_counterexample = TemporalCounterexample::<fsl_replay::TaskProductTransition> {
+    let typed_counterexample = TemporalCounterexample::<TaskProductTransition> {
         initial_state: refutation.trace.initial_state,
         prefix: refutation
             .trace
@@ -1197,7 +1199,7 @@ fn task_product_key_quotients_source_clocks_above_checked_bounds() {
                     .transitions()
                     .into_iter()
                     .map(|mut transition| {
-                        if let fsl_eval::simulation::model::TaskProductTransition::Task(identity) =
+                        if let TaskProductTransition::Task(identity) =
                             &mut transition
                         {
                             // Absolute deadlines are retained in replay
@@ -1339,7 +1341,7 @@ fn tick_world(release_order: &[&str]) -> crate::timed_world::World {
 /// terminal-stutter step is carried only by its lasso, never in the prefix.
 fn refutation_of(
     product: &TaskProductSystem<'_, '_>,
-) -> TemporalCounterexample<fsl_replay::TaskProductTransition> {
+) -> TemporalCounterexample<TaskProductTransition> {
     let TaskProductSearchOutcome::Refuted(refutation) =
         check_task_product(product, TaskProductSearchLimits { max_work: 4096 })
             .expect("task-product search is admitted")
@@ -1383,7 +1385,7 @@ fn refutation_of(
 
 fn refusal_pointer(
     world: &crate::timed_world::World,
-    counterexample: &TemporalCounterexample<fsl_replay::TaskProductTransition>,
+    counterexample: &TemporalCounterexample<TaskProductTransition>,
 ) -> (String, String, String) {
     let (subject, claim) = replay_inputs(world);
     match fsl_replay::replay_task_product_trace(
@@ -1402,11 +1404,11 @@ fn refusal_pointer(
 }
 
 fn task_step(
-    counterexample: &mut TemporalCounterexample<fsl_replay::TaskProductTransition>,
+    counterexample: &mut TemporalCounterexample<TaskProductTransition>,
     index: usize,
-) -> &mut fsl_replay::TaskTransitionIdentity {
+) -> &mut TaskTransitionIdentity {
     match &mut counterexample.prefix[index].transition {
-        fsl_replay::TaskProductTransition::Task(identity) => identity,
+        TaskProductTransition::Task(identity) => identity,
         other => panic!("step {index} is not a task step: {other:?}"),
     }
 }
@@ -1431,7 +1433,7 @@ fn reversed_release_declarations_write_the_same_synchronized_steps() {
         .iter()
         .take(2)
         .map(|step| match &step.transition {
-            fsl_replay::TaskProductTransition::Task(identity) => {
+            TaskProductTransition::Task(identity) => {
                 (identity.action, identity.task.clone())
             }
             other => panic!("the move is written as activations: {other:?}"),
@@ -1440,8 +1442,8 @@ fn reversed_release_declarations_write_the_same_synchronized_steps() {
     assert_eq!(
         tasks,
         [
-            (fsl_replay::TaskTransitionAction::Activate, "a".to_owned()),
-            (fsl_replay::TaskTransitionAction::Activate, "b".to_owned())
+            (TaskTransitionAction::Activate, "a".to_owned()),
+            (TaskTransitionAction::Activate, "b".to_owned())
         ]
     );
     assert_eq!(declared.prefix.len(), reversed.prefix.len());
@@ -1449,8 +1451,8 @@ fn reversed_release_declarations_write_the_same_synchronized_steps() {
         assert_eq!(left.delay, right.delay);
         match (&left.transition, &right.transition) {
             (
-                fsl_replay::TaskProductTransition::Task(left),
-                fsl_replay::TaskProductTransition::Task(right),
+                TaskProductTransition::Task(left),
+                TaskProductTransition::Task(right),
             ) => {
                 assert_eq!(
                     (
@@ -1489,7 +1491,7 @@ fn tampered_task_steps_refuse_at_their_member() {
     assert!(original
         .prefix
         .iter()
-        .all(|step| step.transition != fsl_replay::TaskProductTransition::TerminalStutter));
+        .all(|step| step.transition != TaskProductTransition::TerminalStutter));
     let (subject, claim) = replay_inputs(&world);
     fsl_replay::replay_task_product_trace(
         &subject,
@@ -1505,13 +1507,13 @@ fn tampered_task_steps_refuse_at_their_member() {
         .position(|step| {
             matches!(
                 &step.transition,
-                fsl_replay::TaskProductTransition::Task(identity)
-                    if identity.action == fsl_replay::TaskTransitionAction::DeadlineMiss
+                TaskProductTransition::Task(identity)
+                    if identity.action == TaskTransitionAction::DeadlineMiss
             )
         })
         .expect("the miss step");
     let member =
-        |mutate: &dyn Fn(&mut TemporalCounterexample<fsl_replay::TaskProductTransition>)| {
+        |mutate: &dyn Fn(&mut TemporalCounterexample<TaskProductTransition>)| {
             let mut tampered = original.clone();
             mutate(&mut tampered);
             refusal_pointer(&world, &tampered)
@@ -1582,7 +1584,7 @@ fn tampered_task_steps_refuse_at_their_member() {
     assert_eq!(
         member(&|found| {
             found.prefix[0].transition =
-                fsl_replay::TaskProductTransition::Source(tick.source.transition().clone());
+                TaskProductTransition::Source(tick.source.transition().clone());
         })
         .0,
         "/prefix/0/transition/type"

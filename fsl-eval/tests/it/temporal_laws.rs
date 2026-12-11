@@ -274,11 +274,11 @@ mod operator_laws {
     use filament_exact::Meter;
     use fsl_eval::temporal::{
         evaluate, evaluate_at, evaluate_finite_window_at, AtomReading, CaptureReading, ClockCover,
-        LetterStop, LowerBoundary, ProgressClosure, ProgressCompleteness, TemporalLetters,
-        TemporalOutcome, TemporalPosition, TemporalRefusal, TemporalTrace, TimestampedObservation,
-        TimestampedTrace, Watermark, WindowCharge, WindowClock, WindowProgress, WindowUnit,
-        WindowVerdict,
+        LetterStop, LowerBoundary, TemporalLetters, TemporalOutcome, TemporalPosition,
+        TemporalRefusal, TemporalTrace, TimestampedObservation, TimestampedTrace, Watermark,
+        WindowCharge, WindowClock, WindowProgress, WindowUnit, WindowVerdict,
     };
+    use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
     use fsl_proptest_policy as prop;
     use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
     use ix_trace_rs::trace;

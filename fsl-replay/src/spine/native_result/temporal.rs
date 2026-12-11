@@ -22,10 +22,12 @@ use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::result::CauseCodecError;
 use crate::spine::{
+    ProgressLimitReached, ProgressRefusal, TemporalIndeterminateReason, TemporalPositionRefusal,
+    TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
+};
+use fsl_foundation::progress::{
     ContradictedDimension, ObservedPosition, ProgressClosure, ProgressCompleteness,
-    ProgressContradiction, ProgressLimitReached, ProgressRefusal, ProgressValue,
-    TemporalIndeterminateReason, TemporalPositionRefusal, TemporalTraceRefusal,
-    TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
+    ProgressContradiction,
 };
 use fsl_eval::temporal::ObservedLocus;
 use fsl_eval::temporal::TemporalOutcome;
@@ -443,27 +445,35 @@ fn closure(value: ProgressClosure) -> &'static str {
     }
 }
 
-fn progress_value_wire(value: &ProgressValue) -> ProgressValueWire {
+fn progress_value_wire(value: &fsl_foundation::progress::ProgressValue) -> ProgressValueWire {
     match value {
-        ProgressValue::Watermark(watermark) => ProgressValueWire::Watermark {
-            watermark: *watermark,
-        },
-        ProgressValue::Completeness(ProgressCompleteness::Complete { through }) => {
-            ProgressValueWire::Complete { through: *through }
+        fsl_foundation::progress::ProgressValue::Watermark(watermark) => {
+            ProgressValueWire::Watermark {
+                watermark: *watermark,
+            }
         }
-        ProgressValue::Completeness(ProgressCompleteness::Incomplete) => {
+        fsl_foundation::progress::ProgressValue::Completeness(ProgressCompleteness::Complete {
+            through,
+        }) => ProgressValueWire::Complete { through: *through },
+        fsl_foundation::progress::ProgressValue::Completeness(ProgressCompleteness::Incomplete) => {
             ProgressValueWire::Incomplete
         }
-        ProgressValue::DecisionScope(value) => ProgressValueWire::DecisionScope {
-            closure: closure(*value),
-        },
-        ProgressValue::SurroundingExecution(value) => ProgressValueWire::SurroundingExecution {
-            closure: closure(*value),
-        },
-        ProgressValue::Position(position) => ProgressValueWire::Position {
-            identity: position.identity.clone(),
-            stamp: position.stamp,
-        },
+        fsl_foundation::progress::ProgressValue::DecisionScope(value) => {
+            ProgressValueWire::DecisionScope {
+                closure: closure(*value),
+            }
+        }
+        fsl_foundation::progress::ProgressValue::SurroundingExecution(value) => {
+            ProgressValueWire::SurroundingExecution {
+                closure: closure(*value),
+            }
+        }
+        fsl_foundation::progress::ProgressValue::Position(position) => {
+            ProgressValueWire::Position {
+                identity: position.identity.clone(),
+                stamp: position.stamp,
+            }
+        }
     }
 }
 
@@ -1175,22 +1185,30 @@ impl ClosureRead {
 }
 
 impl ProgressValueRead {
-    fn typed(&self) -> ProgressValue {
+    fn typed(&self) -> fsl_foundation::progress::ProgressValue {
         match self {
-            Self::Watermark { watermark } => ProgressValue::Watermark(*watermark),
-            Self::Complete { through } => {
-                ProgressValue::Completeness(ProgressCompleteness::Complete { through: *through })
+            Self::Watermark { watermark } => {
+                fsl_foundation::progress::ProgressValue::Watermark(*watermark)
             }
-            Self::Incomplete {} => ProgressValue::Completeness(ProgressCompleteness::Incomplete),
-            Self::DecisionScope { closure } => ProgressValue::DecisionScope(closure.typed()),
+            Self::Complete { through } => fsl_foundation::progress::ProgressValue::Completeness(
+                ProgressCompleteness::Complete { through: *through },
+            ),
+            Self::Incomplete {} => fsl_foundation::progress::ProgressValue::Completeness(
+                ProgressCompleteness::Incomplete,
+            ),
+            Self::DecisionScope { closure } => {
+                fsl_foundation::progress::ProgressValue::DecisionScope(closure.typed())
+            }
             Self::SurroundingExecution { closure } => {
-                ProgressValue::SurroundingExecution(closure.typed())
+                fsl_foundation::progress::ProgressValue::SurroundingExecution(closure.typed())
             }
-            Self::Position { identity, stamp } => ProgressValue::Position(ObservedPosition {
-                identity: identity.clone(),
-                stamp: *stamp,
-                fingerprint: None,
-            }),
+            Self::Position { identity, stamp } => {
+                fsl_foundation::progress::ProgressValue::Position(Box::new(ObservedPosition {
+                    identity: identity.clone(),
+                    stamp: *stamp,
+                    fingerprint: None,
+                }))
+            }
         }
     }
 }

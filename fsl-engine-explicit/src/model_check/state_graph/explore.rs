@@ -56,7 +56,7 @@ use fsl_replay::{
 use super::super::ample::Por;
 use super::{
     cancelled, expansion_stop, stopped, Budgets, ExploredStateGraph, GraphEdge, GraphNode,
-    GraphStats, Halt, InstanceView, NodeIndex, ParentLink, PredicateLabel,
+    GraphStats, Halt, InstanceView, StateGraphNodeIndex, ParentLink, PredicateLabel,
 };
 use crate::model_check::check::{widen, EN1_STATE_OVERHEAD_BYTES};
 use crate::model_check::fingerprint::fingerprint;
@@ -304,7 +304,7 @@ impl StateReplay {
         &self,
         system: &ModelSystem<'_>,
         graph: &ExploredStateGraph,
-        node: NodeIndex,
+        node: StateGraphNodeIndex,
     ) -> Result<StateKey, ModelCheckRefusal> {
         let Some(_) = graph
             .nodes
@@ -388,12 +388,12 @@ impl Walk {
             if self.states[node].is_some() {
                 self.graph
                     .open
-                    .insert(NodeIndex(node), OpenCause::NotExpanded);
+                    .insert(StateGraphNodeIndex(node), OpenCause::NotExpanded);
             }
         }
         self.graph
             .open
-            .insert(NodeIndex(at), OpenCause::NotExpanded);
+            .insert(StateGraphNodeIndex(at), OpenCause::NotExpanded);
     }
 
     /// Keep `at` as the node where one of the subject's expressions is
@@ -409,7 +409,7 @@ impl Walk {
     ) {
         self.graph.subject_undefined.get_or_insert_with(|| {
             (
-                NodeIndex(at),
+                StateGraphNodeIndex(at),
                 GraphUndefined {
                     predicate: None,
                     transition,
@@ -567,7 +567,7 @@ impl Exploration<'_, '_, '_> {
                 known
                     .get(&identity)
                     .map_err(ModelCheckRefusal::SpillStorage)?
-                    .map(NodeIndex)
+                    .map(StateGraphNodeIndex)
                     .ok_or_else(|| fault("every-initial-state-has-a-node"))
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -656,13 +656,13 @@ impl Exploration<'_, '_, '_> {
                 Ok(ConstraintValue::Boundary) => {
                     walk.graph
                         .open
-                        .insert(NodeIndex(at), OpenCause::ConstraintBoundary);
+                        .insert(StateGraphNodeIndex(at), OpenCause::ConstraintBoundary);
                     return Ok(Ok(()));
                 }
                 Ok(ConstraintValue::Undefined { cause, .. }) => {
                     walk.graph
                         .open
-                        .insert(NodeIndex(at), OpenCause::UndecidedSuccessor);
+                        .insert(StateGraphNodeIndex(at), OpenCause::UndecidedSuccessor);
                     walk.subject_undefined(
                         at,
                         state_key.clone(),
@@ -707,7 +707,7 @@ impl Exploration<'_, '_, '_> {
         if undefined.is_some() || undecided {
             walk.graph
                 .open
-                .insert(NodeIndex(at), OpenCause::UndecidedSuccessor);
+                .insert(StateGraphNodeIndex(at), OpenCause::UndecidedSuccessor);
         }
         // An undefined conjunction, a guard or a postcondition, is no
         // disabled transition: it refutes (ADR-018 UE-6).
@@ -738,7 +738,7 @@ impl Exploration<'_, '_, '_> {
             Some(TerminalClass::Undecided { .. }) => {
                 walk.graph
                     .open
-                    .insert(NodeIndex(at), OpenCause::UndecidedSuccessor);
+                    .insert(StateGraphNodeIndex(at), OpenCause::UndecidedSuccessor);
             }
             Some(TerminalClass::Undefined { model, cause }) => {
                 let locus = self.system.terminal_locus(model);
@@ -755,7 +755,7 @@ impl Exploration<'_, '_, '_> {
                 walk.horizon_cut = true;
                 walk.graph
                     .open
-                    .entry(NodeIndex(at))
+                    .entry(StateGraphNodeIndex(at))
                     .or_insert(OpenCause::MaxDepth);
             }
             return Ok(Ok(()));
@@ -876,7 +876,7 @@ impl Exploration<'_, '_, '_> {
                     }
                     let parent = if walk.path_only {
                         ParentLink::Path {
-                            source: NodeIndex(at),
+                            source: StateGraphNodeIndex(at),
                             transition: transition_id.expect("new path node has a transition"),
                         }
                     } else {
@@ -909,9 +909,9 @@ impl Exploration<'_, '_, '_> {
             walk.transitions += 1;
             if !walk.path_only {
                 walk.graph.edges.push(GraphEdge {
-                    source: NodeIndex(at),
+                    source: StateGraphNodeIndex(at),
                     transition: transition_id.expect("retained edge has a transition"),
-                    target: NodeIndex(target),
+                    target: StateGraphNodeIndex(target),
                     permutation: (!self.symmetry.is_trivial()).then_some(permutation),
                 });
                 walk.graph.outgoing[at].push(edge);
@@ -1090,7 +1090,7 @@ impl Exploration<'_, '_, '_> {
             Some(DeadlockEvent::Violated(kind, at)) => ModelCheckOutcome::Violated {
                 counterexample: Box::new(TemporalCounterexample {
                     initial_state: graph.root[*at],
-                    prefix: graph.path_to_with(NodeIndex(*at), |node| {
+                    prefix: graph.path_to_with(StateGraphNodeIndex(*at), |node| {
                         if let Some(replay) = replay {
                             replay.key_at(self.system, graph, node)
                         } else {
@@ -1256,8 +1256,8 @@ impl ExploredStateGraph {
     )]
     pub(super) fn path_to_with(
         &self,
-        node: NodeIndex,
-        mut key_at: impl FnMut(NodeIndex) -> Result<StateKey, ModelCheckRefusal>,
+        node: StateGraphNodeIndex,
+        mut key_at: impl FnMut(StateGraphNodeIndex) -> Result<StateKey, ModelCheckRefusal>,
     ) -> Result<Vec<ModelStep>, ModelCheckRefusal> {
         let mut steps = Vec::new();
         let mut cursor = node.0;
@@ -1280,7 +1280,7 @@ impl ExploredStateGraph {
             };
             steps.push(ModelStep {
                 transition,
-                post_state: key_at(NodeIndex(cursor))?,
+                post_state: key_at(StateGraphNodeIndex(cursor))?,
                 delay: None,
             });
             cursor = source.0;
@@ -1301,7 +1301,7 @@ impl ExploredStateGraph {
     }
 
     /// The initial-state index of `node`'s breadth-first tree root.
-    pub(super) fn root_of(&self, node: NodeIndex) -> usize {
+    pub(super) fn root_of(&self, node: StateGraphNodeIndex) -> usize {
         self.root.get(node.0).copied().unwrap_or(0)
     }
 }

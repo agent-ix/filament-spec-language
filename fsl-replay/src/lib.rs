@@ -152,12 +152,13 @@ mod scalar_smt;
 mod solver_status;
 pub use solver_status::SolverStatus;
 mod task_transition;
+use fsl_foundation::task_transition::{
+    TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
+};
 pub use model_check::digital_state_graph::{
     explore_digital_state_graph, DigitalGraphEdge, DigitalGraphLimit, DigitalStateGraph,
 };
-pub use task_transition::{
-    TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity, TaskTransitionTemplate,
-};
+pub use task_transition::TaskTransitionTemplate;
 mod monitor_plan;
 mod not_digitisable;
 mod object_environment;

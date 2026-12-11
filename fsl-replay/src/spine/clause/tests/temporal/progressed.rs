@@ -9,8 +9,10 @@
 
 use super::*;
 use crate::spine::{
-    ContradictedDimension, FiniteWindowReport, ProgressAssertion, ProgressClosure,
-    ProgressCompleteness, ProgressLedger, ProgressLowerBoundary, TemporalIndeterminateReason,
+    FiniteWindowReport, ProgressLedger, ProgressLowerBoundary, TemporalIndeterminateReason,
+};
+use fsl_foundation::progress::{
+    ContradictedDimension, ProgressAssertion, ProgressClosure, ProgressCompleteness,
 };
 
 const OPEN: ProgressClosure = ProgressClosure::Open;

@@ -616,14 +616,16 @@ fn timestamped_named(
                         order_key: None,
                     })
                     .collect(),
-                progress: crate::spine::ProgressAssertion {
+                progress: fsl_foundation::progress::ProgressAssertion {
                     watermark,
-                    completeness: complete_through
-                        .map_or(crate::spine::ProgressCompleteness::Incomplete, |through| {
-                            crate::spine::ProgressCompleteness::Complete { through }
-                        }),
-                    scope: crate::spine::ProgressClosure::Closed,
-                    execution: crate::spine::ProgressClosure::Closed,
+                    completeness: complete_through.map_or(
+                        fsl_foundation::progress::ProgressCompleteness::Incomplete,
+                        |through| fsl_foundation::progress::ProgressCompleteness::Complete {
+                            through,
+                        },
+                    ),
+                    scope: fsl_foundation::progress::ProgressClosure::Closed,
+                    execution: fsl_foundation::progress::ProgressClosure::Closed,
                 },
                 window: Box::new(crate::spine::TimestampedWindow {
                     binding: Some(finite_window_binding()),
@@ -2244,14 +2246,16 @@ fn timestamped_profile_and_trace_shape_must_match() {
                         order_key: None,
                     })
                     .collect(),
-                progress: crate::spine::ProgressAssertion {
+                progress: fsl_foundation::progress::ProgressAssertion {
                     watermark: 0,
-                    completeness: Some(0)
-                        .map_or(crate::spine::ProgressCompleteness::Incomplete, |through| {
-                            crate::spine::ProgressCompleteness::Complete { through }
-                        }),
-                    scope: crate::spine::ProgressClosure::Closed,
-                    execution: crate::spine::ProgressClosure::Closed,
+                    completeness: Some(0).map_or(
+                        fsl_foundation::progress::ProgressCompleteness::Incomplete,
+                        |through| fsl_foundation::progress::ProgressCompleteness::Complete {
+                            through,
+                        },
+                    ),
+                    scope: fsl_foundation::progress::ProgressClosure::Closed,
+                    execution: fsl_foundation::progress::ProgressClosure::Closed,
                 },
                 window: Box::new(crate::spine::TimestampedWindow {
                     binding: Some(finite_window_binding()),
@@ -2525,8 +2529,8 @@ fn timestamped_equal_readings_at_one_stamp_are_not_a_conflict() {
 #[trace("TC-1295", "FR-501-AC-25")]
 #[test]
 fn timestamped_cover_and_execution_come_from_the_trace_input() {
-    use crate::spine::ProgressClosure as Closure;
     use fsl_eval::temporal::ClockCover;
+    use fsl_foundation::progress::ProgressClosure as Closure;
     let handshake = |ack: u64, watermark: u64, through: u64, cover: Option<ClockCover>| {
         let request = with_clause_body(
             timestamped(&[0, ack], &[1, 2], watermark, Some(through)),
@@ -2579,7 +2583,7 @@ fn timestamped_cover_and_execution_come_from_the_trace_input() {
     let closed = report(timestamped(&[0, 2, 5], &[0, 1, 0], 5, Some(5)));
     let open = report(timestamped_changed(
         timestamped(&[0, 2, 5], &[0, 1, 0], 5, Some(5)),
-        |trace| trace.progress.execution = crate::spine::ProgressClosure::Open,
+        |trace| trace.progress.execution = fsl_foundation::progress::ProgressClosure::Open,
     ));
     assert_temporal_metadata(outcome(&open), outcome(&closed));
     assert_eq!(window_report(&closed).premises.execution, Closure::Closed);
@@ -2845,7 +2849,7 @@ fn spine_cover(cover: fsl_eval::temporal::ClockCover) -> crate::spine::Timestamp
 /// The parts of a request's timestamped trace a test changes.
 struct TsMut<'a> {
     positions: &'a mut Vec<crate::spine::TimestampedObservation>,
-    progress: &'a mut crate::spine::ProgressAssertion,
+    progress: &'a mut fsl_foundation::progress::ProgressAssertion,
     window: &'a mut crate::spine::TimestampedWindow,
 }
 
@@ -2870,11 +2874,11 @@ fn timestamped_trace_mut(request: &mut ClauseRunRequest) -> TsMut<'_> {
     }
 }
 
-fn closure(closed: bool) -> crate::spine::ProgressClosure {
+fn closure(closed: bool) -> fsl_foundation::progress::ProgressClosure {
     if closed {
-        crate::spine::ProgressClosure::Closed
+        fsl_foundation::progress::ProgressClosure::Closed
     } else {
-        crate::spine::ProgressClosure::Open
+        fsl_foundation::progress::ProgressClosure::Open
     }
 }
 
@@ -3087,7 +3091,7 @@ fn timestamped_report_gives_basis_and_decision_support() {
 #[test]
 fn timestamped_report_keeps_four_independent_dimensions() {
     use crate::spine::FiniteWindowAssessment as Assessment;
-    use crate::spine::{ProgressClosure as Closure, ProgressCompleteness as Completeness};
+    use fsl_foundation::progress::{ProgressClosure as Closure, ProgressCompleteness as Completeness};
     let base = || {
         timestamped_with(
             Unit::TimestampedAlwaysFive,
@@ -3099,7 +3103,7 @@ fn timestamped_report_keeps_four_independent_dimensions() {
     };
     let closed = report(base());
     let open = report(timestamped_changed(base(), |trace| {
-        trace.progress.scope = crate::spine::ProgressClosure::Open
+        trace.progress.scope = fsl_foundation::progress::ProgressClosure::Open
     }));
     assert_temporal_metadata(outcome(&open), outcome(&closed));
     assert_eq!(window_report(&open).support, window_report(&closed).support);
@@ -3115,7 +3119,7 @@ fn timestamped_report_keeps_four_independent_dimensions() {
     );
 
     let moved = report(timestamped_changed(base(), |trace| {
-        trace.progress.execution = crate::spine::ProgressClosure::Open;
+        trace.progress.execution = fsl_foundation::progress::ProgressClosure::Open;
     }));
     assert_eq!(window_report(&moved).premises.execution, Closure::Open);
     assert_eq!(window_report(&moved).premises.scope, Closure::Closed);
@@ -3185,7 +3189,7 @@ fn clause_run_document_carries_four_independent_axes() {
     };
     let closed = written(&report(base()));
     let open = written(&report(timestamped_changed(base(), |trace| {
-        trace.progress.scope = crate::spine::ProgressClosure::Open
+        trace.progress.scope = fsl_foundation::progress::ProgressClosure::Open
     })));
     let axes = &closed["axes"];
     for member in ["activation", "execution", "truth", "settlement"] {
@@ -3671,11 +3675,11 @@ fn progressed_sample(unit: Unit, binding: crate::spine::TraceBinding) -> ClauseR
     };
     *trace = TraceInput::Progressed {
         trace: documents,
-        progress: crate::spine::ProgressAssertion {
+        progress: fsl_foundation::progress::ProgressAssertion {
             watermark: 100,
-            completeness: crate::spine::ProgressCompleteness::Complete { through: 100 },
-            scope: crate::spine::ProgressClosure::Open,
-            execution: crate::spine::ProgressClosure::Open,
+            completeness: fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
+            scope: fsl_foundation::progress::ProgressClosure::Open,
+            execution: fsl_foundation::progress::ProgressClosure::Open,
         },
         lower_boundary: crate::spine::ProgressLowerBoundary::AuthoritativeOrigin,
         binding,
@@ -4076,7 +4080,7 @@ fn timestamped_watermark_at_the_deadline_settles() {
 fn with_progress(
     mut request: ClauseRunRequest,
     watermark: u64,
-    completeness: crate::spine::ProgressCompleteness,
+    completeness: fsl_foundation::progress::ProgressCompleteness,
     carried: &crate::spine::ProgressLedger,
 ) -> ClauseRunRequest {
     let ClauseRunSelection::Temporal { trace, ledger, .. } = &mut request.selection else {
@@ -4088,11 +4092,11 @@ fn with_progress(
     };
     *trace = TraceInput::Progressed {
         trace: documents,
-        progress: crate::spine::ProgressAssertion {
+        progress: fsl_foundation::progress::ProgressAssertion {
             watermark,
             completeness,
-            scope: crate::spine::ProgressClosure::Open,
-            execution: crate::spine::ProgressClosure::Open,
+            scope: fsl_foundation::progress::ProgressClosure::Open,
+            execution: fsl_foundation::progress::ProgressClosure::Open,
         },
         lower_boundary: crate::spine::ProgressLowerBoundary::AuthoritativeOrigin,
         binding: progressed_binding(Unit::Bounded),
@@ -4102,11 +4106,14 @@ fn with_progress(
 }
 
 /// A ledger returned by an accepted `run_clause` progress request.
-fn retained_ledger() -> (crate::spine::LedgerBinding, crate::spine::ProgressLedger) {
+fn retained_ledger() -> (
+    fsl_foundation::progress::LedgerBinding,
+    crate::spine::ProgressLedger,
+) {
     let report = report(with_progress(
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
-        crate::spine::ProgressCompleteness::Complete { through: 100 },
+        fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
         &crate::spine::ProgressLedger::new(),
     ));
     let ledger = report
@@ -4209,7 +4216,7 @@ fn run_clause_returns_the_updated_ledger_and_preserves_it_on_regression() {
     let first = report(with_progress(
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
-        crate::spine::ProgressCompleteness::Complete { through: 100 },
+        fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
         &crate::spine::ProgressLedger::new(),
     ));
     // FR-330-AC-10: a progressed event-position request evaluates (FR-504)
@@ -4237,7 +4244,7 @@ fn run_clause_returns_the_updated_ledger_and_preserves_it_on_regression() {
     let second = report(with_progress(
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         60,
-        crate::spine::ProgressCompleteness::Complete { through: 100 },
+        fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
         &ledger,
     ));
     assert_eq!(second.disposition.stage(), ClauseRunStage::Evaluate);
@@ -4266,18 +4273,18 @@ fn run_clause_returns_the_updated_ledger_and_preserves_it_on_regression() {
 #[test]
 fn covered_positions_over_the_setting_report_incomplete_with_the_limit_fields() {
     let binding = retained_ledger().0;
-    let positions: Vec<crate::spine::ObservedPosition> = (0..4)
-        .map(|stamp| crate::spine::ObservedPosition {
+    let positions: Vec<fsl_foundation::progress::ObservedPosition> = (0..4)
+        .map(|stamp| fsl_foundation::progress::ObservedPosition {
             identity: format!("p{stamp}"),
             stamp,
             fingerprint: None,
         })
         .collect();
-    let assertion = crate::spine::ProgressAssertion {
+    let assertion = fsl_foundation::progress::ProgressAssertion {
         watermark: 3,
-        completeness: crate::spine::ProgressCompleteness::Incomplete,
-        scope: crate::spine::ProgressClosure::Open,
-        execution: crate::spine::ProgressClosure::Open,
+        completeness: fsl_foundation::progress::ProgressCompleteness::Incomplete,
+        scope: fsl_foundation::progress::ProgressClosure::Open,
+        execution: fsl_foundation::progress::ProgressClosure::Open,
     };
     let disposition = crate::spine::admit_progress(
         &crate::spine::ProgressLedger::new(),
@@ -4301,18 +4308,18 @@ fn covered_positions_over_the_setting_report_incomplete_with_the_limit_fields() 
 /// A progress assertion that retains `watermark` with the given completeness.
 fn assertion(
     watermark: u64,
-    completeness: crate::spine::ProgressCompleteness,
-) -> crate::spine::ProgressAssertion {
-    crate::spine::ProgressAssertion {
+    completeness: fsl_foundation::progress::ProgressCompleteness,
+) -> fsl_foundation::progress::ProgressAssertion {
+    fsl_foundation::progress::ProgressAssertion {
         watermark,
         completeness,
-        scope: crate::spine::ProgressClosure::Open,
-        execution: crate::spine::ProgressClosure::Open,
+        scope: fsl_foundation::progress::ProgressClosure::Open,
+        execution: fsl_foundation::progress::ProgressClosure::Open,
     }
 }
 
-fn observed(identity: &str, stamp: u64) -> crate::spine::ObservedPosition {
-    crate::spine::ObservedPosition {
+fn observed(identity: &str, stamp: u64) -> fsl_foundation::progress::ObservedPosition {
+    fsl_foundation::progress::ObservedPosition {
         identity: identity.to_owned(),
         stamp,
         fingerprint: None,
@@ -4328,11 +4335,16 @@ fn observed(identity: &str, stamp: u64) -> crate::spine::ObservedPosition {
 #[test]
 fn the_covered_positions_capacity_counts_every_binding_of_the_ledger() {
     let first = retained_ledger().0;
-    let second = crate::spine::LedgerBinding {
+    let second = fsl_foundation::progress::LedgerBinding {
         occurrence: first.occurrence + 1,
         ..first.clone()
     };
-    let incomplete = || assertion(3, crate::spine::ProgressCompleteness::Incomplete);
+    let incomplete = || {
+        assertion(
+            3,
+            fsl_foundation::progress::ProgressCompleteness::Incomplete,
+        )
+    };
     let held = crate::spine::admit_progress(
         &crate::spine::ProgressLedger::new(),
         &first,
@@ -4379,7 +4391,7 @@ fn a_position_of_another_identity_inside_the_retained_extent_is_refused() {
     let complete = || {
         assertion(
             100,
-            crate::spine::ProgressCompleteness::Complete { through: 100 },
+            fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
         )
     };
     let held = crate::spine::admit_progress(
@@ -4422,7 +4434,7 @@ fn a_refused_request_returns_the_ledger_it_supplied() {
     let regressed = report(with_progress(
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         50,
-        crate::spine::ProgressCompleteness::Complete { through: 100 },
+        fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
         &ledger,
     ));
     let ClauseDisposition::ProgressContradiction(_) = &regressed.disposition else {
@@ -4437,7 +4449,7 @@ fn a_refused_request_returns_the_ledger_it_supplied() {
     let mut request = with_progress(
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
-        crate::spine::ProgressCompleteness::Complete { through: 100 },
+        fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
         &empty,
     );
     request.limits.progress.covered_positions = 2;
@@ -4478,7 +4490,7 @@ fn a_finite_trace_and_a_lasso_report_no_authenticated_selection() {
     let progressed = report(with_progress(
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
-        crate::spine::ProgressCompleteness::Complete { through: 100 },
+        fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
         &crate::spine::ProgressLedger::new(),
     ));
     assert!(progressed.authenticated_temporal_selection.is_some());
@@ -4695,7 +4707,7 @@ fn two_clauses_with_one_body_keep_separate_progress_bindings() {
     let report = report(with_progress(
         finite(Unit::Bounded, "Twin", &[0, 1, 2]),
         50,
-        crate::spine::ProgressCompleteness::Complete { through: 50 },
+        fsl_foundation::progress::ProgressCompleteness::Complete { through: 50 },
         &ledger,
     ));
     let updated = report
@@ -4727,7 +4739,7 @@ fn two_clauses_with_one_body_keep_separate_progress_bindings() {
     let renamed = self::report(with_progress(
         finite(Unit::RenamedTwin, "Twin2", &[0, 1, 2]),
         50,
-        crate::spine::ProgressCompleteness::Complete { through: 50 },
+        fsl_foundation::progress::ProgressCompleteness::Complete { through: 50 },
         &updated,
     ));
     let after = renamed.ledger.expect("the renamed clause is accepted");
@@ -4741,7 +4753,7 @@ fn report_of_progress(ledger: &crate::spine::ProgressLedger) -> ClauseRunReport 
     let report = report(with_progress(
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         60,
-        crate::spine::ProgressCompleteness::Complete { through: 60 },
+        fsl_foundation::progress::ProgressCompleteness::Complete { through: 60 },
         ledger,
     ));
     let ClauseDisposition::ProgressContradiction(refusal) = &report.disposition else {
@@ -5474,7 +5486,7 @@ fn every_trace_shape_reads_decisive_information_at_its_decisive_observation() {
     let progressed = report(with_progress(
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
-        crate::spine::ProgressCompleteness::Complete { through: 100 },
+        fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
         &crate::spine::ProgressLedger::new(),
     ));
     match outcome(&progressed) {
@@ -5488,7 +5500,7 @@ fn every_trace_shape_reads_decisive_information_at_its_decisive_observation() {
     let progressed_each = report(with_progress(
         finite(Unit::DescentBounded, "Each", &[0, 1, 2]),
         100,
-        crate::spine::ProgressCompleteness::Complete { through: 100 },
+        fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
         &crate::spine::ProgressLedger::new(),
     ));
     match outcome(&progressed_each) {
@@ -6181,11 +6193,13 @@ fn event_path_forwards_clock_in(library: &str) {
                         order_key: None,
                     })
                     .collect(),
-                progress: crate::spine::ProgressAssertion {
+                progress: fsl_foundation::progress::ProgressAssertion {
                     watermark: 3,
-                    completeness: crate::spine::ProgressCompleteness::Complete { through: 3 },
-                    scope: crate::spine::ProgressClosure::Closed,
-                    execution: crate::spine::ProgressClosure::Closed,
+                    completeness: fsl_foundation::progress::ProgressCompleteness::Complete {
+                        through: 3,
+                    },
+                    scope: fsl_foundation::progress::ProgressClosure::Closed,
+                    execution: fsl_foundation::progress::ProgressClosure::Closed,
                 },
                 window: Box::new(crate::spine::TimestampedWindow {
                     binding: Some(crate::spine::TraceBinding {

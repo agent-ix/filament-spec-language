@@ -16,11 +16,12 @@ use fsl_semantics::model::observation::AdmissionRecord;
 use ix_trace_rs::implements;
 
 use super::native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};
-use super::progress::{
-    ContradictedDimension, ProgressClosure, ProgressCompleteness, ProgressContradiction,
-    ProgressLimitReached, ProgressValue,
-};
+use super::progress::ProgressLimitReached;
 use crate::proof_result::SettlementBasis;
+use fsl_foundation::progress::{
+    ContradictedDimension, ProgressClosure, ProgressCompleteness, ProgressContradiction,
+    ProgressValue,
+};
 
 /// The settlement of a temporal clause on one trace (FR-327 "Outputs"), as
 /// the spine reports it (FR-100-AC-8: the spine's public surface owns its
@@ -618,8 +619,12 @@ fn progress_field(value: &ProgressValue) -> String {
             format!("Complete{{through: {through}}}")
         }
         ProgressValue::Completeness(ProgressCompleteness::Incomplete) => "Incomplete".to_owned(),
-        ProgressValue::DecisionScope(value) => format!("scope {}", closure(value)),
-        ProgressValue::SurroundingExecution(value) => format!("execution {}", closure(value)),
+        ProgressValue::DecisionScope(value) => {
+            format!("scope {}", closure(value))
+        }
+        ProgressValue::SurroundingExecution(value) => {
+            format!("execution {}", closure(value))
+        }
         ProgressValue::Position(position) => {
             format!("position {} stamped {}", position.identity, position.stamp)
         }

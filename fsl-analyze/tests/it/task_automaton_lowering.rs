@@ -8,8 +8,9 @@
 //! task.
 
 use fsl_eval::simulation::model::{
-    TaskProductState, TaskProductSystem, TaskTransitionAction, TimedSystem,
+    TaskProductState, TaskProductSystem, TimedSystem,
 };
+use fsl_foundation::task_transition::TaskTransitionAction;
 use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

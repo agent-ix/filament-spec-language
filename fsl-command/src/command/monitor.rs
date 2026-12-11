@@ -424,7 +424,7 @@ fn severity_exit(codes: impl Iterator<Item = u8>) -> u8 {
 /// One record of the stream, read.
 enum Record {
     Observation(Box<Observed>),
-    Progress(fsl_replay::spine::ProgressAssertion),
+    Progress(fsl_foundation::progress::ProgressAssertion),
     Through(fsl_package_base::number::ExactRational),
     Checkpoint(String),
     End,

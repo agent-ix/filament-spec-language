@@ -262,7 +262,7 @@ mod tests {
     #[trace("FR-356-AC-14")]
     fn owned_extraction_keeps_fault_admission_and_original_progress_payloads() {
         use crate::spine::ProgressRefusal;
-        use crate::spine::{ContradictedDimension, ProgressContradiction, ProgressValue};
+        use fsl_foundation::progress::{ContradictedDimension, ProgressContradiction};
         use filament_semantic_value::catalog::InternalFault;
         use fsl_semantics::model::observation::AdmissionFailure;
 
@@ -278,8 +278,8 @@ mod tests {
         let refusal = Box::new(ProgressRefusal::from(ProgressContradiction {
             dimension: ContradictedDimension::Watermark,
             clock: "original-clock".into(),
-            retained: ProgressValue::Watermark(17),
-            asserted: ProgressValue::Watermark(16),
+            retained: fsl_foundation::progress::ProgressValue::Watermark(17),
+            asserted: fsl_foundation::progress::ProgressValue::Watermark(16),
         }));
         let address = refusal.as_ref() as *const ProgressRefusal;
         let expected = refusal.contradiction.clone();

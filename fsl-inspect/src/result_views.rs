@@ -313,7 +313,7 @@ pub struct ModelCheckStateGraphView<'a> {
     pub transition_identities: &'a [ModelTransition],
     /// Open nodes and their reasons, preserving the producer's partial frontier.
     pub open: &'a alloc::collections::BTreeMap<
-        fsl_analyze::model_check::NodeIndex,
+        fsl_analyze::model_check::StateGraphNodeIndex,
         fsl_replay::OpenCause,
     >,
     /// The producer's original completion status.

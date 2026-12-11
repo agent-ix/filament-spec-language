@@ -260,6 +260,7 @@ fn inspect(root: &Path) -> Result<Findings> {
     let mut files = Vec::new();
     for crate_name in [
         "fsl-package",
+        "fsl-package-read",
         "fsl-replay",
         "fsl-eval",
         "fsl-command",
@@ -326,6 +327,7 @@ fn is_source_semantic_form_reader(path: &str) -> bool {
         "fsl-command/src/command/model_based_test.rs"
             | "fsl-package/src/protocol_activation.rs"
             | "fsl-package/src/source_operation.rs"
+            | "fsl-package-read/src/source_operation.rs"
     )
 }
 
@@ -422,9 +424,9 @@ mod tests {
         assert!(!checked_occurrence_role_reader_calls_match(&producer_call));
 
         let mut moved_call = expected;
-        moved_call.remove("fsl-package/src/checked_v2/clause_root.rs::resolve_clause_root_base");
+        moved_call.remove("fsl-package-read/src/read/hyper_root.rs::resolve_hyper_root");
         moved_call.insert(
-            "fsl-package/src/checked_v2/clause_root.rs::read_clause_root".to_owned(),
+            "fsl-package/src/read/hyper_root.rs::resolve_hyper_root".to_owned(),
             1,
         );
         assert!(!checked_occurrence_role_reader_calls_match(&moved_call));

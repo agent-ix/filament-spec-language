@@ -285,9 +285,7 @@ mod ledger_wire;
 pub use ledger_wire::{read_ledger, write_ledger};
 mod progress;
 pub use progress::{
-    ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
-    ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
-    ProgressLimitReached, ProgressLowerBoundary, ProgressValue,
+    ProgressLedger, ProgressLedgerEntry, ProgressLimitReached, ProgressLowerBoundary, ProgressValue,
 };
 mod native_failure;
 pub use native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};

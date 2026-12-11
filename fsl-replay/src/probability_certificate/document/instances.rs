@@ -1310,6 +1310,7 @@ pub enum OnEachOutcome {
 /// `on each`, a population that has no universe or does not expand, or the
 /// supplied cancellation.
 /// What an `on each` claim's instances are (FR-125 "Instancing").
+/// This checker-owned result is derived independently under FR-1051.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OnEachInstances {
     /// The subject has an initial state and the claim has an instance.
