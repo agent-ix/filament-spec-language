@@ -54,9 +54,9 @@ fn matrix(
     requests.push(("false".to_owned(), falsified));
     let mut pending = base.clone();
     pending.decision_progress = Some(0);
-    pending.decision_closure = Some(fsl_eval::temporal::ProgressClosure::Open);
+    pending.decision_closure = Some(fsl_foundation::progress::ProgressClosure::Open);
     pending.surrounding_progress = Some(0);
-    pending.surrounding_closure = Some(fsl_eval::temporal::ProgressClosure::Open);
+    pending.surrounding_closure = Some(fsl_foundation::progress::ProgressClosure::Open);
     pending.positions.truncate(1);
     requests.push(("pending".to_owned(), pending));
     let mut inactive = base.clone();

@@ -6,13 +6,14 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
+use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
+use fsl_foundation::source::provenance::SourceRegion;
+use fsl_foundation::{Source, SourceIdentity};
 use fsl_monitor::monitor::{
     monitor, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal, MonitorRequest,
     MonitorTrace, MonitorVerdict,
 };
-use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::source::provenance::SourceRegion;
-use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
     self, ClauseDisposition, DependencyInput, ParseRequest, SpineLimits,
@@ -534,11 +535,11 @@ fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
             stamp: 0,
             order_key: None,
         }],
-        progress: spine::ProgressAssertion {
+        progress: ProgressAssertion {
             watermark: 0,
-            completeness: spine::ProgressCompleteness::Complete { through: 0 },
-            scope: spine::ProgressClosure::Closed,
-            execution: spine::ProgressClosure::Closed,
+            completeness: ProgressCompleteness::Complete { through: 0 },
+            scope: ProgressClosure::Closed,
+            execution: ProgressClosure::Closed,
         },
         window: Box::new(spine::TimestampedWindow {
             binding: Some(spine::TraceBinding {

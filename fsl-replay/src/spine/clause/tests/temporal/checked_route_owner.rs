@@ -12,8 +12,9 @@
 
 use super::*;
 use crate::spine::{
-    FiniteWindowSupport, ProgressCompleteness, TemporalIndeterminateReason, TemporalTraceRefusal,
+    FiniteWindowSupport, TemporalIndeterminateReason, TemporalTraceRefusal,
 };
+use fsl_foundation::progress::ProgressCompleteness;
 
 const STAMPS: [u64; 3] = [0, 2, 5];
 const ATOM: &str = "holds(c.value = 2)";
@@ -29,7 +30,7 @@ fn window_over(values: &[i64], watermark: u64, complete_through: Option<u64>) ->
     )
 }
 
-fn set_scope(request: &mut ClauseRunRequest, scope: crate::spine::ProgressClosure) {
+fn set_scope(request: &mut ClauseRunRequest, scope: fsl_foundation::progress::ProgressClosure) {
     let ClauseRunSelection::Temporal { trace, .. } = &mut request.selection else {
         panic!("a temporal selection");
     };
@@ -108,7 +109,10 @@ fn the_finite_window_profile_is_evaluated_with_its_basis_and_support() {
 #[test]
 fn an_open_scope_settles_on_a_decisive_witness() {
     let mut request = window_over(&[0, 1, 2], 5, Some(5));
-    set_scope(&mut request, crate::spine::ProgressClosure::Open);
+    set_scope(
+        &mut request,
+        fsl_foundation::progress::ProgressClosure::Open,
+    );
     let open = report(request);
     assert!(matches!(outcome(&open), TemporalVerdict::Holds));
     assert_eq!(window_report(&open).basis, SettlementBasis::DecisiveWitness);
@@ -213,11 +217,11 @@ fn a_trace_of_the_wrong_shape_for_the_profile_is_refused_at_admit() {
                         order_key: None,
                     })
                     .collect(),
-                progress: crate::spine::ProgressAssertion {
+                progress: fsl_foundation::progress::ProgressAssertion {
                     watermark: 5,
                     completeness: ProgressCompleteness::Complete { through: 5 },
-                    scope: crate::spine::ProgressClosure::Closed,
-                    execution: crate::spine::ProgressClosure::Closed,
+                    scope: fsl_foundation::progress::ProgressClosure::Closed,
+                    execution: fsl_foundation::progress::ProgressClosure::Closed,
                 },
                 window: Box::new(crate::spine::TimestampedWindow {
                     binding: Some(finite_window_binding()),
@@ -356,7 +360,7 @@ fn the_ledger_refuses_a_contradiction_and_a_foreign_binding_settles_nothing() {
     };
     assert_eq!(
         refusal.contradiction.dimension,
-        crate::spine::ContradictedDimension::Watermark
+        fsl_foundation::progress::ContradictedDimension::Watermark
     );
     assert_eq!(regressed.ledger, Some(retained.clone()));
 
@@ -369,7 +373,7 @@ fn the_ledger_refuses_a_contradiction_and_a_foreign_binding_settles_nothing() {
     };
     assert_eq!(
         refusal.contradiction.dimension,
-        crate::spine::ContradictedDimension::Completeness
+        fsl_foundation::progress::ContradictedDimension::Completeness
     );
     assert_eq!(retreated.ledger, Some(retained.clone()));
 

@@ -25,9 +25,8 @@ use fsl_eval::temporal::evidence::{
     TriggerEvidence, TriggerRecord, TriggerScope, Truth,
 };
 use fsl_eval::temporal::evidence::{CallMeter, ClauseFacts, ClauseShape, TraceBinding};
-use fsl_eval::temporal::{
-    ClockCover, LedgerBinding, ProgressClosure, ProgressCompleteness, Valuation,
-};
+use fsl_eval::temporal::{ClockCover, Valuation};
+use fsl_foundation::progress::{LedgerBinding, ProgressClosure, ProgressCompleteness};
 use fsl_package::{CheckedNodeId, CheckedSelection, ClockConfiguration, TemporalBinding};
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
@@ -251,9 +250,11 @@ impl Env {
             .enumerate()
             .position(|(index, node)| {
                 matches!(node, FormulaNode::Holds)
-                    && self.fixture.facts.atom_span(index).is_some_and(|span| {
-                        self.fixture.text[span.start..span.end] == want
-                    })
+                    && self
+                        .fixture
+                        .facts
+                        .atom_span(index)
+                        .is_some_and(|span| self.fixture.text[span.start..span.end] == want)
             })
             .map(|index| index as u64)
             .expect("the clause reads the atom")

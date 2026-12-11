@@ -368,7 +368,7 @@ fn two_occurrences_of_one_body_keep_separate_instances_results_and_progress() {
     other.progress_ledger = r1.result().progress_ledger.clone();
     other.decision_progress = Some(50);
     other.completeness = other.completeness.map(|mut record| {
-        record.state = fsl_eval::temporal::ProgressCompleteness::Complete { through: 50 };
+        record.state = fsl_foundation::progress::ProgressCompleteness::Complete { through: 50 };
         record
     });
     let r2 = run(&second, &other).expect("a separate occurrence is accepted");
@@ -636,7 +636,7 @@ fn the_requests_valuations_alone_decide_an_always_clause() {
         asked.origins = vec![origin("o1", "a")];
         asked.trigger = Some(id("o1"));
         asked.completeness.as_mut().expect("a record").state =
-            fsl_eval::temporal::ProgressCompleteness::Complete { through: 1 };
+            fsl_foundation::progress::ProgressCompleteness::Complete { through: 1 };
         evaluate_temporal_evidence(
             &crate::temporal_activation::producer(),
             &subject,
