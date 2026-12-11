@@ -85,6 +85,7 @@ use fsl_foundation::budget::{Budget, DiagnosticBudget, DiagnosticGrant};
 use fsl_foundation::diagnostic::exit_category_of;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::CheckedPackage;
+use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::statistical::StatisticalRecord;
 use fsl_replay::CertificationPolicy;
 use fsl_replay::{
@@ -3477,7 +3478,7 @@ pub(crate) enum Refusal {
     /// The original product reconstruction failure with physical allocation evidence.
     NativeProduct(fsl_replay::ProductClosureRefusal),
     /// The original physical predicate-construction source returned by statistical settlement.
-    NativeStatistical(fsl_replay::statistical::UnsettledRefusal),
+    NativeStatistical(fsl_replay::settle::UnsettledRefusal),
     /// A physical graph construction refusal and its original failing native instance.
     NativeGraphConstruction {
         original: fsl_replay::StateGraphInstanceOutcome,
@@ -6066,9 +6067,13 @@ fn settle(
             unreachable!("consuming-use reports are unwrapped before settlement")
         }
         EngineReport::Hyper(hyper, wire) => fallible_arm(|| {
-            let (terminal_record, hyper) =
-                TerminalRecord::of_hyper(index, backend, hyper, output_admission)
-                    .map_err(AnalyzeRefusal::HyperTerminalRetention)?;
+            let (terminal_record, hyper) = <TerminalRecord as TerminalRecordSettlement>::of_hyper(
+                index,
+                backend,
+                hyper,
+                output_admission,
+            )
+            .map_err(AnalyzeRefusal::HyperTerminalRetention)?;
             Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
                 hyper_check: Some(hyper),
                 backend_counterexample: wire,
@@ -6324,8 +6329,13 @@ fn settle(
             // A refuted value without its replayed counterexample is an
             // engine fault, never a verdict.
             let settlement = terminal(
-                TerminalRecord::of_hybrid(index, backend.clone(), value, counterexample.as_deref())
-                    .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
+                <TerminalRecord as TerminalRecordSettlement>::of_hybrid(
+                    index,
+                    backend.clone(),
+                    value,
+                    counterexample.as_deref(),
+                )
+                .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
             );
             AnalyzeRecord {
                 hybrid_counterexample: counterexample.map(|found| Spelled { found, wire }),

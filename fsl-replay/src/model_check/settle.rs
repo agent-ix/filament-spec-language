@@ -47,6 +47,10 @@ use crate::model_check::replay::{
     StrongFairnessHint,
 };
 use crate::proof_result::proof_certificate::ProofCertificate;
+use crate::proof_result::settling::{
+    attach_warnings, record_provenance, refuted_record, settled_record, RetainedProvenance,
+    SettledEvidence,
+};
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
     MemoryBoundMember, ProofBasis, RecordWarning, RecordWarnings, SettlementBasis,
@@ -276,6 +280,20 @@ impl<T: SubjectTransition, D> SettlementProduct<T, D> {
     }
 }
 
+/// The record of `value`. A `refuted` value comes only from a record whose
+/// counterexample the replay reproduced; the callers hold that gate.
+fn record_of_value(
+    request_index: RequestIndex,
+    backend: BackendId,
+    value: TerminalValue,
+) -> TerminalRecord {
+    if matches!(value.native_value(), TerminalValue::Refuted) {
+        refuted_record(request_index, backend, None)
+    } else {
+        settled_record(request_index, backend, value, SettledEvidence::default())
+    }
+}
+
 impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
     /// Consume a settlement when only its terminal value remains relevant.
     pub(crate) fn into_value(self) -> TerminalValue {
@@ -438,18 +456,19 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
         backend: BackendId,
         source: filament_exact::CancelCause,
     ) -> TerminalRecord {
-        let mut terminal = TerminalRecord::incomplete(
+        let terminal = TerminalRecord::incomplete(
             request_index,
             backend,
             IncompleteCause::Cancelled { source },
         );
-        if let Some(snapshot) = self.verdict_cancellation {
-            terminal = terminal.with_verdict_cancellation(snapshot);
-        }
-        if let Some(stream) = self.load_buffering_diagnostics {
-            terminal = terminal.with_load_buffering_diagnostics(stream);
-        }
-        terminal
+        record_provenance(
+            terminal,
+            RetainedProvenance {
+                warnings: None,
+                verdict_cancellation: self.verdict_cancellation,
+                load_buffering_diagnostics: self.load_buffering_diagnostics,
+            },
+        )
     }
 
     /// Split the terminal's value from this source record under `output_owner`.
@@ -524,17 +543,15 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
             checker,
         } = self;
 
-        let terminal = TerminalRecord::with_backend(request_index, backend, terminal_value);
-        let mut terminal = match retained_warnings {
-            Some(source) => terminal.with_retained_warnings(source),
-            None => terminal,
-        };
-        if let Some(snapshot) = &verdict_cancellation {
-            terminal = terminal.with_verdict_cancellation(*snapshot);
-        }
-        if let Some(stream) = load_buffering_diagnostics {
-            terminal = terminal.with_load_buffering_diagnostics(stream);
-        }
+        let terminal = record_of_value(request_index, backend, terminal_value);
+        let terminal = record_provenance(
+            terminal,
+            RetainedProvenance {
+                warnings: retained_warnings,
+                verdict_cancellation,
+                load_buffering_diagnostics,
+            },
+        );
 
         Ok((
             terminal,
@@ -593,15 +610,15 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
             value,
             counterexample.as_deref(),
         )?;
-        let terminal = warnings.attach_to_terminal(terminal);
-        let terminal = match verdict_cancellation {
-            Some(snapshot) => terminal.with_verdict_cancellation(snapshot),
-            None => terminal,
-        };
-        if let Some(stream) = load_buffering_diagnostics {
-            return Ok(terminal.with_load_buffering_diagnostics(stream));
-        }
-        Ok(terminal)
+        let terminal = attach_warnings(warnings, terminal);
+        Ok(record_provenance(
+            terminal,
+            RetainedProvenance {
+                warnings: None,
+                verdict_cancellation,
+                load_buffering_diagnostics,
+            },
+        ))
     }
 }
 
@@ -627,11 +644,15 @@ impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
             }
         };
         self.value = record_value;
-        let mut terminal = TerminalRecord::with_backend(request_index, backend, terminal_value);
-        if let Some(snapshot) = self.verdict_cancellation {
-            terminal = terminal.with_verdict_cancellation(snapshot);
-        }
-        Ok(terminal)
+        let terminal = record_of_value(request_index, backend, terminal_value);
+        Ok(record_provenance(
+            terminal,
+            RetainedProvenance {
+                warnings: None,
+                verdict_cancellation: self.verdict_cancellation,
+                load_buffering_diagnostics: None,
+            },
+        ))
     }
 }
 
@@ -2474,6 +2495,7 @@ mod shared_stop_outcome_tests {
 #[cfg(test)]
 mod retained_terminal_tests {
     use super::*;
+    use crate::proof_result::settling::storage_value;
     use crate::ExactRational;
     use filament_exact::{CancelCause, Integer, Rational};
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
@@ -2523,7 +2545,7 @@ mod retained_terminal_tests {
                 |_| None::<()>,
             )
             .expect("the owner admits one shared source");
-        let crate::TerminalValue::IncompleteShared(terminal_cause) = terminal.storage_value()
+        let crate::TerminalValue::IncompleteShared(terminal_cause) = storage_value(&terminal)
         else {
             panic!("the terminal keeps its funded shared native cause")
         };

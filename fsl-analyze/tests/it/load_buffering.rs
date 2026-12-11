@@ -7,6 +7,7 @@ use filament_semantic_value::memory::MemoryModelName::{self, Ra, Sc, Tso};
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_eval::simulation::protocol::MemorySelection;
 use fsl_foundation::budget::OutputAdmission;
+use fsl_replay::settle::TerminalRecordCrossCheck;
 use fsl_replay::{
     Execution, InconclusiveCause, MemoryCause, ModelCheckItem, ModelCheckOutcome, ModelCheckRecord,
     RecordWarning, ResultLabel, SettlementBasis, TerminalValue, Truth,

@@ -20,6 +20,7 @@ use super::{
     StatisticalStop, StatisticalUnsupported, UndecidedCause,
 };
 use crate::model_check::limits::{meter_bound, ModelCheckLimit};
+use crate::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
 use crate::proof_result::{
     IncompleteCause, InconclusiveCause, StatisticalRequestRefusal, TerminalRecord, TerminalValue,
     UnavailabilityCause,
@@ -79,7 +80,17 @@ impl StatisticalRecord {
     /// This record as the FR-331 terminal record of the item at
     /// `request_index`, produced by `backend`, with its diagnostic.
     pub fn into_terminal(self, request_index: RequestIndex, backend: BackendId) -> TerminalRecord {
-        let record = TerminalRecord::with_backend(request_index, backend, self.value);
+        let record = if matches!(self.value.native_value(), TerminalValue::Refuted) {
+            // A hand-built `refuted` value keeps the record it always had.
+            refuted_record(request_index, backend, None)
+        } else {
+            settled_record(
+                request_index,
+                backend,
+                self.value,
+                SettledEvidence::default(),
+            )
+        };
         let diagnostic = self.diagnostic.or(record.diagnostic());
         record.with_diagnostic(diagnostic)
     }

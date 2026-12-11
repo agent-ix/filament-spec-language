@@ -26,6 +26,7 @@ use crate::hybrid_replay::{
     HybridTrace, ProofCoverage, ReplayRecord,
 };
 use crate::model_check::limits::ModelCheckLimit;
+use crate::proof_result::settling::{settled_record, trusted_proof, SettledEvidence};
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, PluginResultRefusal, ProofBasis,
     SettlementBasis, SharedCertificateLocus, TerminalRecord, TerminalValue, UnavailabilityCause,
@@ -127,7 +128,7 @@ pub fn hybrid_plugin_proof_record(
         };
         if !covers(&coverage, &claim) {
             // The core derives this cause from coverage; the plugin did not claim it.
-            return Ok(TerminalRecord::with_backend(
+            return Ok(settled_record(
                 request_index,
                 plugin,
                 TerminalValue::Inconclusive(InconclusiveCause::InsufficientHorizon {
@@ -135,10 +136,11 @@ pub fn hybrid_plugin_proof_record(
                     jumps: *jumps,
                     exhaustive: exhaustive.clone(),
                 }),
+                SettledEvidence::default(),
             ));
         }
     }
-    TerminalRecord::trusted_proof(request_index, plugin, basis)
+    trusted_proof(request_index, plugin, basis)
 }
 
 /// A provider's result (FR-250 Inputs).

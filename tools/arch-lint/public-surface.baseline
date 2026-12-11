@@ -37865,9 +37865,9 @@ baseline	fsl-replay	field	proof_result::closed_form_outcome::TaskFixpoint::task	
 origin	fsl-replay	field	proof_result::cross_check::CrossCheck::tool
 origin	fsl-replay	field	proof_result::cross_check::CrossCheck::verdict
 origin	fsl-replay	field	proof_result::cross_check::CrossCheckRefused::record
-baseline	fsl-replay	field	proof_result::cross_check::CrossCheckRefused::record
+baseline	fsl-replay	field	proof_result::cross_check_vocabulary::CrossCheckRefused::record	replaces	fsl-replay	field	proof_result::cross_check::CrossCheckRefused::record
 origin	fsl-replay	field	proof_result::cross_check::CrossCheckRefused::refusal
-baseline	fsl-replay	field	proof_result::cross_check::CrossCheckRefused::refusal
+baseline	fsl-replay	field	proof_result::cross_check_vocabulary::CrossCheckRefused::refusal	replaces	fsl-replay	field	proof_result::cross_check::CrossCheckRefused::refusal
 baseline	fsl-replay	field	proof_result::cross_check_vocabulary::CrossCheck::tool	replaces	fsl-replay	field	proof_result::cross_check::CrossCheck::tool
 baseline	fsl-replay	field	proof_result::cross_check_vocabulary::CrossCheck::verdict	replaces	fsl-replay	field	proof_result::cross_check::CrossCheck::verdict
 baseline	fsl-replay	field	proof_result::hybrid_record::ReplayRecord::exact	replaces	fsl-replay	field	hybrid_replay::ReplayRecord::exact
@@ -42934,7 +42934,7 @@ baseline	fsl-replay	method	proof_result::TerminalRecord::protocol_analysis_key
 origin	fsl-replay	method	proof_result::TerminalRecord::protocol_analysis_root
 baseline	fsl-replay	method	proof_result::TerminalRecord::protocol_analysis_root
 origin	fsl-replay	method	proof_result::TerminalRecord::proved_by_smt_proof
-baseline	fsl-replay	method	proof_result::cross_check::TerminalRecord::proved_by_smt_proof	replaces	fsl-replay	method	proof_result::TerminalRecord::proved_by_smt_proof
+baseline	fsl-replay	trait-item	proof_result::cross_check::TerminalRecordCrossCheck::proved_by_smt_proof	replaces	fsl-replay	method	proof_result::TerminalRecord::proved_by_smt_proof
 origin	fsl-replay	method	proof_result::TerminalRecord::recording_acquisition_disposition
 baseline	fsl-replay	method	proof_result::TerminalRecord::recording_acquisition_disposition
 origin	fsl-replay	method	proof_result::TerminalRecord::recording_diagnostic
@@ -43013,9 +43013,7 @@ baseline	fsl-replay	method	proof_result::cross_check_vocabulary::TerminalRecord:
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check_warning
 baseline	fsl-replay	method	proof_result::recorded_warning::TerminalRecord::cross_check_warning	replaces	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check_warning
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::from_smt_settlement
-baseline	fsl-replay	method	proof_result::cross_check::TerminalRecord::from_smt_settlement
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::with_cross_check
-baseline	fsl-replay	method	proof_result::cross_check::TerminalRecord::with_cross_check
 baseline	fsl-replay	method	proof_result::cross_check_vocabulary::SmtCrossCheckTool::name	replaces	fsl-replay	method	proof_result::cross_check::SmtCrossCheckTool::name
 baseline	fsl-replay	method	proof_result::hybrid_record::ExactCheck::number	replaces	fsl-replay	method	hybrid_replay::ExactCheck::number
 baseline	fsl-replay	method	proof_result::hybrid_record::StaticCheck::number	replaces	fsl-replay	method	hybrid_replay::StaticCheck::number
@@ -49632,6 +49630,7 @@ baseline	fsl-replay	reexport	TerminalRecord::protocol_analysis_key
 origin	fsl-replay	reexport	TerminalRecord::protocol_analysis_root
 baseline	fsl-replay	reexport	TerminalRecord::protocol_analysis_root
 origin	fsl-replay	reexport	TerminalRecord::proved_by_smt_proof
+baseline	fsl-replay	reexport	settle::TerminalRecordCrossCheck::proved_by_smt_proof	replaces	fsl-replay	reexport	TerminalRecord::proved_by_smt_proof
 origin	fsl-replay	reexport	TerminalRecord::recording_acquisition_disposition
 baseline	fsl-replay	reexport	TerminalRecord::recording_acquisition_disposition
 origin	fsl-replay	reexport	TerminalRecord::recording_diagnostic
@@ -53444,7 +53443,7 @@ baseline	fsl-replay	struct	proof_result::WeakAccessFailure
 baseline	fsl-replay	struct	proof_result::certificate_refusals::TaskProductWireError	replaces	fsl-replay	struct	certificate::task_product::wire::TaskProductWireError
 origin	fsl-replay	struct	proof_result::cross_check::CrossCheck
 origin	fsl-replay	struct	proof_result::cross_check::CrossCheckRefused
-baseline	fsl-replay	struct	proof_result::cross_check::CrossCheckRefused
+baseline	fsl-replay	struct	proof_result::cross_check_vocabulary::CrossCheckRefused	replaces	fsl-replay	struct	proof_result::cross_check::CrossCheckRefused
 baseline	fsl-replay	struct	proof_result::hybrid_record::ReplayRecord	replaces	fsl-replay	struct	hybrid_replay::ReplayRecord
 origin	fsl-replay	struct	proof_result::plugin_refusal::PluginInconclusiveRefused
 baseline	fsl-replay	struct	proof_result::plugin_refusal::PluginInconclusiveRefused
@@ -73178,4 +73177,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x0a1d93e268ad4b6c4
+# active fingerprint: 0xc450730be38d98c8

@@ -9,6 +9,7 @@ use fsl_analyze::model_check::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_package::CheckedPackage;
+use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::{
     check_product_closure, settle_hyper_check, CertificateLocus, CertificateRule, Certification,
     HyperOutcome, HyperSubjectClosure, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
