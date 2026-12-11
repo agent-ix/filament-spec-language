@@ -271,7 +271,7 @@ fn separate_comparison(
             "separation-check-resolves-state-clause",
         )));
     };
-    let derived = crate::witness::derive_separating_witness(
+    let derived = crate::model_check::derive_separating_witness(
         package.checker_record(),
         declaration,
         &evaluation,

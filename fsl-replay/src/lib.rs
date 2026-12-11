@@ -778,12 +778,13 @@ pub use proof_result::plugin_read::{
 };
 pub use proof_result::scalar_agreement::ScalarAgreement;
 pub use proof_result::warning_retention::RecordWarning;
+pub use proof_result::settlement::HyperTerminalRetentionError;
 pub use proof_result::{
     read_backend_provider_envelope, read_backend_provider_envelope_with_diagnostics,
     read_plugin_cause_kind, AppliedReduction, BackendProviderSource, BoundsExploration,
     BoundsMethod, Certification, CertificationPolicy, CrossCheckRefused, DeclineCode,
     EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
-    FslOnlyCause, HyperTerminalRetentionError, IncompleteCause, InconclusiveCause, InstanceBound,
+    FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound,
     MemoryBound, MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused,
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal, PluginResultRefusal,
     PremiseOutcome, ProofBasis,

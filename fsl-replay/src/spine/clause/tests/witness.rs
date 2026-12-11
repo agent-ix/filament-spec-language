@@ -14,9 +14,9 @@ use super::frame_replay::{
 };
 use super::*;
 use crate::execute::{separate, settle_separation, stopped_reason, SeparationOutcome};
+use crate::model_check::{derive_separating_witness, Derived};
 use crate::proof_result::SettlementBasis;
 use crate::result::{DecidingElement, SeparatingWitnessRecord};
-use crate::witness::{derive_separating_witness, Derived};
 use crate::{
     CauseCodecError::ValueWire, DisagreementCause, InputSettlement, ObservationIdentity,
     ReplayRefusal, ReplayResult, ReplayResultVerdict, ReplaySource, RuntimeValuePath,

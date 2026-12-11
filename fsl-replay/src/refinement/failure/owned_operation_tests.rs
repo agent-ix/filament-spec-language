@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual protocol-path payloads, derived formatting and shared-owner release.
 
-use super::{ProtocolCandidate, ProtocolClassKey, ProtocolPathNode, ProtocolTransition};
+use super::{ProtocolCandidate, ProtocolPathNode, ProtocolTransition};
+use crate::proof_result::assumption_witness::ProtocolClassKey;
 use fsl_eval::simulation::protocol::ThreadPath;
 use ix_trace_rs::trace;
 use std::fmt::{self, Write};

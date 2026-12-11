@@ -98,9 +98,9 @@ use super::{
 use super::{
     ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
 };
+use crate::model_check::derive_separating_witness;
 use crate::proof_result::SettlementBasis;
 use crate::result::SeparatingWitnessRecord;
-use crate::witness::derive_separating_witness;
 pub use fsl_foundation::consequent::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
     ConsequentState,
@@ -3464,7 +3464,7 @@ fn state_clause_failure(failure: filament_eval::CallFailure) -> ClauseDispositio
 
 /// What a state-clause evaluation derived beside its disposition.
 struct StateClauseSettlement<'a> {
-    derived: Option<crate::witness::Derived>,
+    derived: Option<crate::model_check::Derived>,
     consequent_source_events: ConsequentSourceEvents,
     selection: &'a ClauseSelection,
     meter: &'a Meter,
