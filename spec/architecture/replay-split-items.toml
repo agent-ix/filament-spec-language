@@ -633,8 +633,3 @@ class = "move-down"
 held_by = []
 note = "spine -> engine; re-export, leaves with the facade at extraction"
 
-[[item]]
-item = "spine::protocol_structure::StructureError"
-class = "move-down"
-held_by = []
-note = "spine -> engine; re-export, leaves with the facade at extraction"
