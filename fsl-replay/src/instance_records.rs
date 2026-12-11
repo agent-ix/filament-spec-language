@@ -6,7 +6,8 @@ use std::num::NonZeroUsize;
 use filament_exact::Rational;
 use ix_trace_rs::implements;
 
-use crate::{Certification, ProofBasis, StateGraphRecord, TerminalRecord, TerminalValue};
+use crate::proof_result::state_graph_record::StateGraphRecord;
+use crate::{Certification, ProofBasis, TerminalRecord, TerminalValue};
 
 /// A record whose terminal value participates in FR-621 instance selection.
 pub trait InstanceRecord {

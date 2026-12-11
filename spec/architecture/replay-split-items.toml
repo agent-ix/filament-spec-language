@@ -130,10 +130,10 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "model_check::graph_settle::StateGraphRecord"
+item = "proof_result::state_graph_record::StateGraphRecord"
 class = "invert"
 held_by = ["#4555", "#4939"]
-note = "engine -> settle, envelopes -> settle"
+note = "Base-owned terminal payload; InstanceRecord implementation stays in engine. Compatibility re-export remains at model_check::graph_settle."
 
 [[item]]
 item = "model_check::hyper_settle::HyperRecord"
@@ -178,22 +178,22 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> settle"
 
 [[item]]
-item = "model_check::settle::Execution"
+item = "proof_result::verdict_label::Execution"
 class = "move-down"
 held_by = ["#4555"]
-note = "engine -> settle"
+note = "Base-owned verdict vocabulary; compatibility re-export remains at model_check::settle."
 
 [[item]]
-item = "model_check::settle::ResultLabel"
+item = "proof_result::verdict_label::ResultLabel"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "engine -> settle, envelopes -> settle"
+note = "Base-owned verdict vocabulary; compatibility re-export remains at model_check::settle. The #5467-protected spine/native_result/protocol.rs:293 reference still emits model_check::settle::ResultLabel::Proved and is intentionally unchanged."
 
 [[item]]
-item = "model_check::settle::Truth"
+item = "proof_result::verdict_label::Truth"
 class = "move-down"
 held_by = ["#4555"]
-note = "engine -> settle"
+note = "Base-owned verdict vocabulary; compatibility re-export remains at model_check::settle."
 
 [[item]]
 item = "outcome::accounting::AccountingError"
