@@ -348,6 +348,7 @@ mod tests {
 
     use super::*;
     use crate::request::call_site::value_identity::callable_parameter_keys;
+    use crate::settle::plugin_counterexample_record;
     use crate::spine::{self, default_accounting, ParseRequest};
     use crate::witness::WitnessValue;
     use crate::ReplayLimits;
@@ -729,8 +730,7 @@ mod tests {
             }
         }
         let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
-        let settled =
-            TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed);
+        let settled = plugin_counterexample_record(RequestIndex::new(0), plugin(), replayed);
         assert!(matches!(
             settled.value(),
             TerminalValue::Inconclusive(crate::InconclusiveCause::ReplayParity(_))
@@ -791,8 +791,7 @@ mod tests {
         .unwrap();
         assert_eq!(wire.obligation_identity, expected);
         let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
-        let refuted =
-            TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed);
+        let refuted = plugin_counterexample_record(RequestIndex::new(0), plugin(), replayed);
         assert!(matches!(refuted.value(), TerminalValue::Refuted));
         assert_eq!(refuted.backend(), Some(&plugin()));
     }
@@ -935,7 +934,7 @@ mod tests {
         );
         assert!(matches!(undefined.outcome(), CallOutcome::Undefined { .. }));
         let settle = |wire| {
-            TerminalRecord::from_plugin_counterexample(
+            plugin_counterexample_record(
                 RequestIndex::new(0),
                 plugin(),
                 crate::replay_with_fixture_packages(wire, ReplayLimits::default()),

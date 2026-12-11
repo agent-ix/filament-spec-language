@@ -21,6 +21,7 @@ fn fixture_node(fill: u8) -> NodeKey {
 
 use filament_exact::Cancel;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
+use fsl_replay::settle::plugin_counterexample_record;
 use fsl_replay::spine::{self, default_accounting, ParseRequest};
 use fsl_replay::{
     call_site, compile_package, run_with_replay_context, run_with_requirements, BackendId, Call,
@@ -409,7 +410,7 @@ fn member_request(
 
 fn settle(wire: ReplayRequestWire) -> TerminalRecord {
     let replayed = crate::replay_with_model_input(wire, ReplayLimits::default());
-    TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed)
+    plugin_counterexample_record(RequestIndex::new(0), plugin(), replayed)
 }
 
 /// FR-290-AC-2: a provider counterexample that reproduces the function

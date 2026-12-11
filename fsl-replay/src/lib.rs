@@ -343,7 +343,7 @@ pub use certificate::task_product::{
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskJobPhase, TaskLiveJob,
     TaskPendingBudgetChange, TaskProductCertificate, TaskProductShapeReason,
     TaskProductShapeRefusal, TaskQueueBound, TaskSchedulerControl, TaskSubtraction,
-    TaskTimeProgress,
+    TaskTimeProgress, TaskTransitionTemplateWire,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
 #[cfg(feature = "test-support")]
@@ -419,13 +419,14 @@ pub use execute::{
 pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use hybrid::{
     check_exact_hybrid_plan_certificate, hybrid_locus_site, hybrid_locus_wire,
-    settle_hybrid_candidates, AdmittedHybridProcessItem, AdmittedHybridProcessRequest,
-    BudgetRefusal, CertificateRecord, CertificateStatus, HybridAnswer, HybridEntryRefusal,
-    HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule, HybridPlanSolveRequest,
-    HybridPlanVerdict, HybridProcessDependency, HybridProcessDependencyPackage, HybridProcessItem,
-    HybridProcessPackageContext, HybridProcessRequest, HybridProcessRequestRefusal,
-    HybridProcessStage, HybridProvider, HybridSettlement, HybridSolveRequest, HybridVerdict,
-    OptionRefusal, SolverBudget, SolverResult, UnsupportedConstruct, HYBRID_CERTIFICATE_CHECKER,
+    hybrid_plugin_proof_record, settle_hybrid_candidates, AdmittedHybridProcessItem,
+    AdmittedHybridProcessRequest, BudgetRefusal, CertificateRecord, CertificateStatus,
+    HybridAnswer, HybridEntryRefusal, HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule,
+    HybridPlanSolveRequest, HybridPlanVerdict, HybridProcessDependency,
+    HybridProcessDependencyPackage, HybridProcessItem, HybridProcessPackageContext,
+    HybridProcessRequest, HybridProcessRequestRefusal, HybridProcessStage, HybridProvider,
+    HybridSettlement, HybridSolveRequest, HybridVerdict, OptionRefusal, SolverBudget, SolverResult,
+    UnsupportedConstruct, HYBRID_CERTIFICATE_CHECKER,
 };
 pub use hybrid_replay::{
     admit as admit_hybrid_trace, check_certificate as check_hybrid_certificate, exact_replay,
@@ -888,8 +889,8 @@ pub use fsl_foundation::node_wire::NodeWireError;
 pub use fsl_foundation::witness::SeparationStep;
 pub use scalar::{
     GeneratedFault, NativeOutcome, OperandIdentity, OperandRefusal, OperatorClaim,
-    OperatorIdentity, OperatorParityReport, OperatorParityResult, ScalarClaim, ScalarOperand,
-    ScalarOperation, ScalarOperator, ScalarOutcome, ValueClaim, ValueIdentity,
+    OperatorIdentity, OperatorParityReport, OperatorParityResult, ScalarAgreementView, ScalarClaim,
+    ScalarOperand, ScalarOperation, ScalarOperator, ScalarOutcome, ValueClaim, ValueIdentity,
 };
 pub use spine::clause::{
     derive_state_clause_witness, replay_frame, replay_state_clause, DerivationRefusal,
