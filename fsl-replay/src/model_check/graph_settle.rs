@@ -209,8 +209,10 @@ fn settle_shared_state_graph(
         None => return Ok(record_of(Row::failed(), walks_stopped, method, None, None)),
         Some(package) => {
             let held = package
-                .graph()
-                .state_graph_claim(claim.name())
+                .checked()
+                .state_graph_claims()
+                .iter()
+                .find(|own| own.name() == claim.name())
                 .is_some_and(|own| own.occurrence() == claim.occurrence());
             if !held {
                 return Ok(record_of(Row::failed(), walks_stopped, method, None, None));

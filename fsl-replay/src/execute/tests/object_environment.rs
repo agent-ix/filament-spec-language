@@ -210,7 +210,8 @@ impl Graph {
         let callable = self
             .compiled
             .package
-            .graph()
+            .checked()
+            .functions()
             .callable(function)
             .expect("declared");
         let ValueType::Reference(object_type) = &callable.parameters()[0].1 else {
@@ -220,9 +221,9 @@ impl Graph {
     }
 
     fn universe_of(&self, object_type: &EffectiveId) -> UniverseId {
-        let graph = self.compiled.package.graph();
+        let graph = self.compiled.package.checker_record();
         population_universe_for(
-            graph.model_selections(),
+            graph.checked().model_selections(),
             &self.packages,
             SpineLimits::default().model,
             object_type.clone(),
@@ -1304,7 +1305,7 @@ fn node_key() -> DeclarationKey {
 fn the_built_reference_witness_resolves_the_written_object() {
     let graph = graph();
     let witness = object_reference_witness(
-        graph.compiled.package.graph().model_selections(),
+        graph.compiled.package.checked().model_selections(),
         &graph.packages,
         SpineLimits::default().model,
         &node_key(),
@@ -1355,7 +1356,7 @@ fn a_type_no_selected_model_declares_is_refused() {
         node: identity("Missing"),
     };
     let refusal = object_reference_witness(
-        graph.compiled.package.graph().model_selections(),
+        graph.compiled.package.checked().model_selections(),
         &graph.packages,
         SpineLimits::default().model,
         &missing,

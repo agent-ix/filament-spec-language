@@ -77,10 +77,10 @@ impl UseEmissionBudget {
         declarations: fsl_semantics::check::PackageDeclarations,
         mode: filament_semantic_value::checking::CheckMode,
         limits: filament_semantic_value::checking::CheckingLimits,
-        evaluator: &dyn fsl_semantics::check::RewardEvaluator,
+        evaluator: &dyn fsl_semantics::model::reward::RewardEvaluator,
         continue_protocols: bool,
     ) -> Result<
-        fsl_semantics::CheckedGraph,
+        fsl_semantics::check::SourceCheckedGraph,
         fsl_semantics::check::SourcePreparedCheckRefusal<EmitRefusal>,
     > {
         if self.prepared_graph.is_some() {
@@ -101,7 +101,7 @@ impl UseEmissionBudget {
         Ok(graph)
     }
 
-    pub(crate) fn prepared_for(&self, graph: &fsl_semantics::CheckedGraph) -> bool {
+    pub(crate) fn prepared_for(&self, graph: &fsl_semantics::check::SourceCheckedGraph) -> bool {
         self.prepared_graph
             .as_ref()
             .is_some_and(|identity| identity.matches(graph))
@@ -118,7 +118,7 @@ impl UseEmissionBudget {
 
     pub(crate) fn retain_source_captures(
         &mut self,
-        graph: &fsl_semantics::CheckedGraph,
+        graph: &fsl_semantics::check::SourceCheckedGraph,
         grant: std::sync::Arc<std::sync::Mutex<Self>>,
     ) -> Result<(), EmitRefusal> {
         if let Some(identity) = &self.prepared_graph {

@@ -178,8 +178,8 @@ impl super::s6a::ReferenceEvaluation for ValueFunctionFamily {
         // wrong). `call` forwards it as `CallFailure::Fault`.
         let function = env
             .package
-            .graph()
-            .evaluator_functions()
+            .checked()
+            .functions()
             .function_by_identity(checked)
             .ok_or_else(|| InternalFault::new("S6a", "checked-identity-not-resolved-by-package"))?;
         // A second `evaluate` call on the same `env` finds its arguments
@@ -209,11 +209,12 @@ impl super::s6a::ReferenceEvaluation for ValueFunctionFamily {
             ));
         }
         let mut machine = super::evaluate::Machine::new(
-            env.package.graph().evaluator_scope(),
-            env.package.graph(),
+            env.package.checked().scope(),
+            env.package.checked(),
+            Some(env.package.clock_declaration_table()),
             env.objects,
             meter,
-            env.package.graph().evaluator_dispatch_tables(),
+            env.package.checked().dispatch_tables(),
         )
         .with_session_limits(env.session_limits)
         .with_formed_units(function.formed_units());

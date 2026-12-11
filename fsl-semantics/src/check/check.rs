@@ -77,9 +77,9 @@ use super::refusal::{
 };
 use super::source_facts::{BodyBuilder, NodeDraft};
 use crate::model::state::{CompositeBounds, MemberBound};
+pub use crate::model::variant_declaration::{VariantCaseDeclaration, VariantTypeDeclaration};
 use crate::value::definition::{admit_ieee_profile, AdmittedIeeeProfile, DefinitionRole};
 use crate::value::enumeration::{mint_variant_id, AdmittedEnumDeclaration};
-pub use crate::model::variant_declaration::{VariantCaseDeclaration, VariantTypeDeclaration};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchOperation;
 use filament_checked::model::dispatch::DispatchTable;
@@ -92,12 +92,12 @@ use filament_exact::EnumMember;
 use filament_exact::EnumShape;
 use filament_exact::IllTypedCause;
 use filament_exact::MapType;
+use filament_exact::NodeKey;
 use filament_exact::Presence;
 use filament_exact::Rational;
 use filament_exact::{ArithmeticOperator, OrderingOperator};
 use filament_exact::{CardinalityBound, CollectionKind, CollectionType, Integer};
 use filament_exact::{Decimal, DecimalType};
-use filament_exact::NodeKey;
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -1342,9 +1342,9 @@ impl Scope {
             StepIdentityField::Delivery,
             StepIdentityField::Effect,
         ]
-            .into_iter()
-            .map(|kind| crate::check::step_read::identity_declaration(kind, package))
-            .collect::<Option<Vec<_>>>()?;
+        .into_iter()
+        .map(|kind| crate::check::step_read::identity_declaration(kind, package))
+        .collect::<Option<Vec<_>>>()?;
         let mut scope = self.clone();
         // Reserved intrinsic types have no authored name lookup entries.
         scope.types = TypeEnvironment::new(
@@ -2351,6 +2351,21 @@ impl Scope {
             }
         }
         let dispatch_operations = self.dispatch_operations.clone();
+        // FR-400 "Imported graphs": once per library, in qualifier order,
+        // each sharing the imported record's own checked graph.
+        let imports = self
+            .imported_packages()
+            .map(|import| {
+                construct::imported_graph(
+                    std::sync::Arc::clone(import.graph.checked()),
+                    import
+                        .view
+                        .exports()
+                        .map(|(_, node)| node.clone())
+                        .collect(),
+                )
+            })
+            .collect();
         construct::checked_scope_view(
             self.types.clone(),
             variant_types,
@@ -2360,6 +2375,7 @@ impl Scope {
             self.ieee_profile.is_some(),
             self.enum_member_index().clone(),
             dispatch_operations,
+            imports,
         )
     }
 }

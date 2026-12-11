@@ -1238,7 +1238,7 @@ fn unsupported_graph_failure(
         let Some(claim) = claim else {
             return Some(not_yet(NOT_YET));
         };
-        let Some(occurrence) = claim.facts().occurrence() else {
+        let Some(occurrence) = claim.claim().occurrence() else {
             return Some(broken());
         };
         let Ok(locus) = fsl_replay::claim_locus_wire(occurrence) else {
@@ -1687,7 +1687,7 @@ fn run_timed(
                 policy: &policy,
                 objective: TimedProbabilityObjective {
                     route,
-                    unit: timed.source().unit_node.clone(),
+                    unit: timed.source().unit_node().clone(),
                     scale: certificate_scale,
                     form: TimedProbabilityForm::TimeWindowMeasure,
                     chain: None,
@@ -1769,7 +1769,7 @@ fn run_timed(
                 optimization,
                 timed: Some(TimedProbabilityObjective {
                     route,
-                    unit: timed.source().unit_node.clone(),
+                    unit: timed.source().unit_node().clone(),
                     scale: certificate_scale,
                     form: match &claim.form() {
                         ProbForm::Probability {
@@ -1973,7 +1973,7 @@ pub(super) fn on_each_window_document(
         ProductRefusal::Document(error) => *error,
         _ => ProbabilityDocumentError::Unsupported,
     };
-    let unit = timed.source().unit_node.clone();
+    let unit = timed.source().unit_node().clone();
     let scale = crate::exact_probabilistic::timed_certificate_scale(system, &timed, claim, false)
         .map_err(build_failure)?;
     let built = crate::exact_probabilistic::build_digital_from_timed_roots(
@@ -2774,7 +2774,7 @@ fn run_timed_mean(
                     optimization: ProbabilityObjective::Minimum,
                     timed: Some(TimedProbabilityObjective {
                         route,
-                        unit: timed.source().unit_node.clone(),
+                        unit: timed.source().unit_node().clone(),
                         scale,
                         form: TimedProbabilityForm::ExpectedElapsed,
                         chain: None,
@@ -2964,7 +2964,7 @@ fn run_timed_mean(
         optimization,
         timed: Some(TimedProbabilityObjective {
             route,
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale,
             form: TimedProbabilityForm::ExpectedElapsed,
             chain: None,

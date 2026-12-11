@@ -166,7 +166,7 @@ pub(super) struct StaticSubjectInput<'a> {
     pub(super) selected_models: &'a SelectedModels,
     pub(super) package_input: &'a ModelPackageInput,
     pub(super) resolved_libraries: &'a [String],
-    pub(super) graph: &'a fsl_semantics::CheckedGraph,
+    pub(super) graph: &'a fsl_semantics::check::SourceCheckedGraph,
 }
 
 /// The resource configuration and stage usage of the successful check that

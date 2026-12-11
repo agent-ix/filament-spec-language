@@ -270,7 +270,7 @@ fn run_state_graph_subject(
 ) -> Result<Work, AxisError> {
     let claim = world
         .package
-        .graph()
+        .checked()
         .state_graph_claims()
         // `ring_state_graph` builds exactly one `Wraps` claim, so use the
         // model's first checked claim instead of selecting it by wire text.
@@ -424,7 +424,7 @@ fn first_clause(
 ) -> Result<&filament_checked::model::temporal::CheckedTemporalClause, AxisError> {
     world
         .package
-        .graph()
+        .checked()
         .temporal_clauses()
         .first()
         .map(|node| node.clause())
@@ -770,7 +770,7 @@ pub fn protocol(branches: usize, parser: &ParserContext) -> Result<World, AxisEr
 pub fn run_reach(world: &World, workers: NonZeroUsize) -> Result<Work, AxisError> {
     let checked = world
         .package
-        .graph()
+        .checked()
         .protocol("P")
         .ok_or_else(|| fail("protocol", "P is not checked"))?;
     let memory = ResolvedMemory::resolve(checked, &[]).map_err(|e| fail("memory", e))?;
@@ -951,12 +951,19 @@ pub fn service(epsilon_ten_thousandths: u32, parser: &ParserContext) -> Result<W
 /// [`AxisError`] when the claim does not complete.
 #[implements("FR-191-AC-6")]
 pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let claim = graph
+        .checked()
         .probabilistic_model()
         .claims()
         .iter()
-        .zip(world.package.graph().probabilistic_facts().claims())
+        .zip(
+            world
+                .package
+                .checker_record()
+                .probabilistic_facts()
+                .claims(),
+        )
         .find(|(claim, _)| claim.name() == "P95")
         .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
         .ok_or_else(|| fail("claim", "P95 is not checked"))?;

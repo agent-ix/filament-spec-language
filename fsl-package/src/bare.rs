@@ -106,11 +106,11 @@ pub struct BarePackage<'p> {
     pub(crate) source_enums: Option<crate::SourceEnumCatalog>,
     /// The population catalog: the declaration and member types of each
     /// selected population node, or the refusal of the read.
-    populations: Result<BTreeMap<NodeKey, PopulationTypes>, ()>,
+    populations: Result<BTreeMap<NodeKey, PopulationMembers>, ()>,
 }
 
 /// The declaration and member types of one selected population.
-pub(crate) type PopulationTypes = (filament_checked::key::DeclarationKey, Vec<EffectiveId>);
+pub(crate) type PopulationMembers = (filament_checked::key::DeclarationKey, Vec<EffectiveId>);
 
 /// What a protocol-slot call reads beside the package (FR-531).
 #[derive(Clone, Copy, Debug)]

@@ -428,7 +428,7 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                 let checked = world
                     .checker()
                     .check_document_as(
-                        world.package.graph().probabilistic_model().claims(),
+                        world.package.checked().probabilistic_model().claims(),
                         &claim_identity(world.claim(claim)).expect("claim identity"),
                         &serde_json::to_vec(&forged).expect("JSON"),
                         fsl_replay::CertificateRole::Counterpart,

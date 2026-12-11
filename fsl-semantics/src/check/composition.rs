@@ -933,13 +933,19 @@ struct Component<'g> {
 /// The facts of the model `alias` of the package `graph` (identity
 /// `library`): its subject identity, its subject node and every operation of
 /// the object types it exports.
-fn component_facts(graph: &SourceCheckedGraph, library: &str, alias: &str) -> Option<ComponentFacts> {
+fn component_facts(
+    graph: &SourceCheckedGraph,
+    library: &str,
+    alias: &str,
+) -> Option<ComponentFacts> {
     let names = graph.model_names.read(alias, None)?;
     let mut subject_node: Option<NodeKey> = None;
     let mut operations = BTreeSet::new();
     for key in names.exports() {
-        let (Some(node), Some(id)) = (graph.object_nodes.get(key), graph.object_types.get(key))
-        else {
+        let (Some(node), Some(id)) = (
+            graph.checked.object_nodes().get(key),
+            graph.checked.object_types().get(key),
+        ) else {
             continue;
         };
         subject_node.get_or_insert_with(|| node.clone());
@@ -1554,7 +1560,12 @@ impl SourceCheckedGraph {
 
     /// The structural key of the node of the composition named `name`.
     pub(super) fn composition_node_key(&self, name: &str) -> Option<NodeKey> {
-        super::declared_node_key(self.package_name().to_owned(), vec![name.to_owned()], 0).ok()
+        super::declared_node_key(
+            self.checked().package_name().to_owned(),
+            vec![name.to_owned()],
+            0,
+        )
+        .ok()
     }
 
     #[implements("FR-530-AC-11")]
@@ -1650,7 +1661,8 @@ impl SourceCheckedGraph {
             let absent = || missing(CompositionName::Clause, &name.clause.name, name.clause.span);
             let graph = component.graph;
             let node = graph
-                .temporal_clauses
+                .checked
+                .temporal_clauses()
                 .iter()
                 .find(|node| node.clause().name() == name.clause.name)
                 .ok_or_else(absent)?;
@@ -1823,7 +1835,7 @@ impl SourceCheckedGraph {
             ),
             name,
             key,
-            package: self.package_name().to_owned(),
+            package: self.checked().package_name().to_owned(),
             rule,
             composition_profile,
             spans,
@@ -1890,7 +1902,7 @@ fn resolve_operation(
         else {
             continue;
         };
-        let Some(owner) = graph.object_types.get(declaring) else {
+        let Some(owner) = graph.checked.object_types().get(declaring) else {
             continue;
         };
         let Some(operation_name) = parts.get(2) else {
@@ -2090,7 +2102,8 @@ impl SourceCheckedGraph {
                 let absent = || missing(CompositionName::Clause, &entry.clause.to_string(), span);
                 let graph = component.graph;
                 let node = graph
-                    .temporal_clauses
+                    .checked
+                    .temporal_clauses()
                     .iter()
                     .find(|node| *node.identity() == entry.clause)
                     .ok_or_else(absent)?;

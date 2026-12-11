@@ -131,7 +131,7 @@ fn emit_with(bindings: Option<&[AuthoredBinding]>) -> Emitted {
     // of the unit until a source declaration places it, so the unit places
     // it; every other occurrence keeps its own region, which its
     // declaration's `declaration_region` contains (FSpec FR-322).
-    let graph = package.graph();
+    let graph = package.checker_record();
     let source = graph.source().clone();
     let emission = emit_package(&package, |location| {
         graph
@@ -269,7 +269,7 @@ fn a_relation_read_from_two_declarations_has_an_occurrence_for_each() {
             vec![site("first"), site("second")],
         )
         .expect("the relation checks");
-    let source = package.graph().source().clone();
+    let source = package.checker_record().source().clone();
     let emission = emit_package(&package, move |_| {
         Some(SourceRegion::new(source.clone(), 0, 1).expect("a nonempty region"))
     })
@@ -431,7 +431,7 @@ fn a_binding_after_an_emission_emits_the_relation() {
         )
     );
     // `emit_package` takes the caller's region for it.
-    let graph = package.graph();
+    let graph = package.checker_record();
     let source = graph.source().clone();
     let second = emit_package(&package, |location| {
         graph

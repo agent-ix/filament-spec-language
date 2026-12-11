@@ -2,3 +2,34 @@
 //! Resolution of model object-type operations through a `TypeEnvironment`'s
 //! effective view (FR-103, FR-104), over the provider's operation table
 //! (FR-400).
+
+/// The authored operation member of an operation clause, such as
+/// `Operation.pre[0]`.
+pub fn operation_clause_member(
+    clause: &filament_checked::model::operation_clause::CheckedOperationClause,
+) -> crate::model::refusal::MemberPath {
+    use filament_semantic_value::location::OperationClauseKind;
+    crate::model::refusal::MemberPath::new(crate::model::refusal::MemberRoot::Operation)
+        .name(match clause.kind() {
+            OperationClauseKind::Requires => "pre",
+            OperationClauseKind::Ensures => "post",
+        })
+        .index(clause.position())
+}
+
+/// The operation text a transition of `operation` carries
+/// (`ModelTransition::operation`): the RFC 8785 text of the identity of the
+/// operation declaration, which `node` of its declaring type extends with the
+/// operation's name.
+pub fn operation_text(
+    operation: &filament_checked::model::operation::OperationKey,
+) -> Result<String, filament_canonical::Error> {
+    crate::model::key::declaration_identity_text(&filament_checked::key::DeclarationKey {
+        package: operation.declaring.package.clone(),
+        node: format!(
+            "{}/{}",
+            operation.declaring.node,
+            operation.operation.as_str()
+        ),
+    })
+}

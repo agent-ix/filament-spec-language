@@ -27,7 +27,7 @@ fn probabilistic_package() -> CheckedPackage {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    assert!(!graph.probabilistic_model().workloads().is_empty());
+    assert!(!graph.checked().probabilistic_model().workloads().is_empty());
     CheckedPackage::link(graph)
 }
 
@@ -170,14 +170,13 @@ fn claim_each(name: &str, threshold: &str) -> String {
 /// by the label of the claim content it was declared with.
 fn identities(package: &CheckedPackage, labels: &[(&str, &str)]) -> Vec<(String, Value)> {
     package
-        .graph()
+        .checked()
         .probabilistic_model()
         .claims()
         .iter()
-        .zip(package.graph().probabilistic_facts().claims())
         .zip(labels)
-        .map(|((_, facts), (label, _))| {
-            let occurrence = facts
+        .map(|(claim, (label, _))| {
+            let occurrence = claim
                 .occurrence()
                 .expect("an assembled claim has an identity");
             let row = filament_contract_model::CheckedProbabilisticClaim {
@@ -255,7 +254,7 @@ fn emitted_claims_with_document(
 #[test]
 fn a_checked_claim_and_a_reward_are_both_emitted() {
     let package = claims_package(&[&claim("Stable", "0.5")]);
-    assert_eq!(package.graph().probabilistic_model().claims().len(), 1);
+    assert_eq!(package.checked().probabilistic_model().claims().len(), 1);
     let (rows, nodes) = emitted_claims(&package);
     assert_eq!((rows.len(), nodes.len()), (1, 1));
 
@@ -279,7 +278,7 @@ fn a_checked_claim_and_a_reward_are_both_emitted() {
 #[test]
 fn probabilistic_on_each_emits_per_member() {
     let package = claims_package(&[&claim_each("PerVersion", "0.5")]);
-    let [checked] = package.graph().probabilistic_model().claims() else {
+    let [checked] = package.checked().probabilistic_model().claims() else {
         panic!("one checked claim per source declaration");
     };
     assert!(
@@ -592,7 +591,7 @@ fn a_random_parameter_is_emitted_and_read_back() {
 #[test]
 fn random_parameter_round_trips() {
     let (document, package) = random_parameter_package();
-    let [checked] = package.graph().probabilistic_model().random_parameters() else {
+    let [checked] = package.checked().probabilistic_model().random_parameters() else {
         panic!("one checked random parameter");
     };
     let (_, read) = emit_and_read(&package, &document);
@@ -648,7 +647,7 @@ fn random_parameter_round_trips() {
         );
     }
     let region = package
-        .graph()
+        .checker_record()
         .region(&fsl_semantics::check::declaration_location(
             checked.declared(),
         ))
@@ -667,7 +666,7 @@ fn random_parameter_round_trips() {
 #[test]
 fn workload_round_trips() {
     let package = workload_package("weight ConfigVersion::attemptUpdate = 1.5;");
-    let [checked] = package.graph().probabilistic_model().workloads() else {
+    let [checked] = package.checked().probabilistic_model().workloads() else {
         panic!("one checked workload");
     };
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
@@ -697,7 +696,7 @@ fn workload_round_trips() {
         ("3", "2")
     );
     let region = package
-        .graph()
+        .checker_record()
         .region(&fsl_semantics::check::declaration_location(
             checked.declared(),
         ))
@@ -763,7 +762,7 @@ fn try_read_back(
     let types = if units.is_empty() {
         world.types()
     } else {
-        package.graph().scope().types()
+        package.checker_record().scope().types()
     };
     let selections = crate::AnalysisView::model_selections(&bare);
     let packages = fsl_model_intake::package_input([document]).unwrap();
@@ -808,7 +807,7 @@ fn assert_reads_back_equal(
     document: &[u8],
     units: &BTreeMap<String, filament_exact::UnitId>,
 ) {
-    let checked = package.graph().probabilistic_model();
+    let checked = package.checked().probabilistic_model();
     let read = read_back(package, document, units);
     assert_eq!(
         read.random_parameters().len(),
@@ -1003,13 +1002,13 @@ fn a_quantity_valued_random_parameter_reads_back_as_the_s3_record() {
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let package = CheckedPackage::link(graph);
     assert!(matches!(
-        package.graph().probabilistic_model().random_parameters()[0].support()[0]
+        package.checked().probabilistic_model().random_parameters()[0].support()[0]
             .value()
             .0,
         filament_exact::Value::Quantity(_)
     ));
     let filament_exact::Value::Quantity(first) =
-        &package.graph().probabilistic_model().random_parameters()[0].support()[0]
+        &package.checked().probabilistic_model().random_parameters()[0].support()[0]
             .value()
             .0
     else {
@@ -1057,7 +1056,7 @@ fn lineage_package_with_profiles(profiles: &str, declarations: &str) -> (Vec<u8>
 fn a_workload_over_two_types_with_a_shared_supertype_names_the_lineage_type() {
     let (document, package) =
         lineage_package("workload Mixed on M { weight Base::op = 1; weight Leaf::step = 3; }");
-    let [checked] = package.graph().probabilistic_model().workloads() else {
+    let [checked] = package.checked().probabilistic_model().workloads() else {
         panic!("one checked workload");
     };
     let leaf = checked

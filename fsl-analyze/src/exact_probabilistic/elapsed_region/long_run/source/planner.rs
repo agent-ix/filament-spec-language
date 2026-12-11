@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Whole current native race inventory and full-proposal completion.
 
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::Rational;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::ScheduledIdentity;
@@ -8,7 +9,6 @@ use fsl_replay::{
     GeneralLongRunControl, ProbabilityDocumentError, ProbabilityKeyAdmission,
     ProbabilityProductKey, Schedule,
 };
-use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::super::Geometry;
@@ -682,7 +682,7 @@ mod work_tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("native delay fraction")
         };

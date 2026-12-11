@@ -20,11 +20,11 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{independent, Footprint, Location, TransitionSystem};
 use fsl_package::CheckedPackage;
+use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::footprint::{
     derive_atom_reads, derive_footprint, FootprintObject, SymbolicFootprint, SymbolicLocation,
 };
-use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{
     declared_type_universe_for, DocumentRef, ObservationLimits,
@@ -237,7 +237,11 @@ fn subject(document: Vec<u8>, clauses: &[&str]) -> Subject {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
+        fsl_forms::parse_clause_text(
+            &qsl3309_parser_context,
+            text,
+            fsl_cst::SyntaxLimits::default(),
+        )
     })
     .expect("the kept operation clauses parse");
     let declarations = PackageDeclarations::assemble(
@@ -329,8 +333,8 @@ impl Subject {
 
     fn model(&self) -> fsl_semantics::model::state::StateModel {
         fsl_semantics::model::state::StateModel::new(
-            self.package.graph().model_selections(),
-            self.package.graph().scope().types(),
+            self.package.checked().model_selections(),
+            self.package.checked().scope().types(),
             &self.packages,
             ModelNormalizationLimits::default(),
         )
@@ -341,7 +345,7 @@ impl Subject {
     /// package's own universe rule rather than from the simulator.
     fn reference(&self, object_type: &str, object: &str) -> ObjectReference {
         let (effective, universe) = declared_type_universe_for(
-            self.package.graph().model_selections(),
+            self.package.checked().model_selections(),
             &self.packages,
             ModelNormalizationLimits::default(),
             &key(object_type),
@@ -394,7 +398,7 @@ impl Subject {
         operation: &str,
         bound: &[(&str, &str)],
     ) -> SymbolicFootprint {
-        let graph = self.package.graph();
+        let graph = self.package.checked();
         let model = self.model();
         let identity = model
             .type_identity(&key(object_type))
@@ -428,8 +432,15 @@ impl Subject {
                 Some((name.clone(), actual))
             })
             .collect();
-        derive_footprint(graph, &model, identity, declaring, operation, &arguments)
-            .expect("a footprint derives")
+        derive_footprint(
+            &self.package,
+            &model,
+            identity,
+            declaring,
+            operation,
+            &arguments,
+        )
+        .expect("a footprint derives")
     }
 }
 
@@ -897,7 +908,7 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
     assert_eq!(seen.len(), 27);
     assert!(steps > 0);
 
-    let graph = subject.package.graph();
+    let graph = subject.package.checked();
     let model = subject.model();
     let identity = model
         .type_identity(&key("Counter"))
@@ -1130,7 +1141,7 @@ fn a_reference_literal_in_a_clause_reads_related_population_membership() {
         "g".to_owned(),
         ValueType::Reference(receiver.object_type().clone()),
     );
-    let graph = subject.package.graph();
+    let graph = subject.package.checked();
     let clause = |name: &str| {
         graph
             .state_clauses()
@@ -1173,7 +1184,7 @@ fn atom_reads_expand_nested_pure_calls_to_the_symbolic_over_object() {
             "temporal Reads using t0 over (c: M::Counter) clock \"model-steps\" on origin { always holds(same_truth(c)) }",
         ],
     );
-    let graph = subject.package.graph();
+    let graph = subject.package.checked();
     let temporal = graph
         .temporal_clauses()
         .first()
@@ -1191,8 +1202,13 @@ fn atom_reads_expand_nested_pure_calls_to_the_symbolic_over_object() {
         .get(&atom)
         .expect("the holds atom has a checked condition");
     let condition = condition.root();
-    let reads = derive_atom_reads(graph, &subject.model(), temporal.clause().over(), condition)
-        .expect("nested local calls have a derivable atom footprint");
+    let reads = derive_atom_reads(
+        &subject.package,
+        &subject.model(),
+        temporal.clause().over(),
+        condition,
+    )
+    .expect("nested local calls have a derivable atom footprint");
     assert_eq!(
         reads,
         symbolic([field_of(&FootprintObject::Receiver, "Counter/value")])

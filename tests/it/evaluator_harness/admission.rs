@@ -273,7 +273,7 @@ impl CaseAdmission for StdAdmission {
                 Some(code),
             )
         })?;
-        let functions: &CheckedFunctions = unit.package().graph().evaluator_functions();
+        let functions: &CheckedFunctions = unit.package().checked().functions();
         let identity = functions
             .callable(&members.function)
             .map(|callable| callable.identity().clone())

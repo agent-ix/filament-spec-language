@@ -74,7 +74,11 @@ fn node(key: filament_exact::NodeKey) -> progress::NodeIdentity {
 }
 
 pub(crate) fn row(root: &PlanRoot) -> progress::AssociationRow {
-    let source = &root.checked_unit().package().graph().time_sources()[0];
+    let source = &root
+        .checked_unit()
+        .package()
+        .checker_record()
+        .time_sources()[0];
     let claim = root.plan().subject();
     progress::AssociationRow {
         model: source.model.clone(),
@@ -151,7 +155,7 @@ fn genuine_tick_authority_retains_complete_original_values_and_same_emission() {
         .root()
         .checked_unit()
         .package()
-        .graph()
+        .checker_record()
         .time_sources()
         .iter()
         .any(|source| std::ptr::eq(source, context.checked_time_source())));
@@ -950,7 +954,10 @@ fn changing_only_the_independent_checked_claim_node_role_or_ordinal_refuses_clai
         let source = root.checked_unit().source().identity().clone();
         let original = root.plan().subject();
         let selected_node = if control == 0 {
-            root.checked_unit().package().graph().time_sources()[0]
+            root.checked_unit()
+                .package()
+                .checker_record()
+                .time_sources()[0]
                 .model_node
                 .clone()
         } else {
@@ -1169,7 +1176,7 @@ fn dense_authority_borrows_original_time_source_without_tick_period() {
         .root()
         .checked_unit()
         .package()
-        .graph()
+        .checker_record()
         .time_sources()
         .iter()
         .any(|source| std::ptr::eq(source, context.checked_time_source())));

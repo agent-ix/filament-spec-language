@@ -14,12 +14,12 @@ use filament_checked::CheckedNode;
 use filament_exact::{Integer, Rational, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     AggregateTerm, BodyTerm, CheckCause, CheckingLimitKind, MeasureObligation,
     SemanticCheckRefusal, TemporalCause,
 };
 use fsl_semantics::model::intake::meaning;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -171,7 +171,7 @@ fn rpc(time: &str) -> String {
 pub(super) fn check(
     document: &[u8],
     body: &str,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     admit_and_assemble_with_profiles(document, TEMPORAL, body)
         .expect("S2 builds every timed form")
         .with_unwritten_timed_members()
@@ -182,7 +182,7 @@ pub(super) fn check(
         )
 }
 
-pub(super) fn timed(graph: &CheckedGraph) -> &TimedModel {
+pub(super) fn timed(graph: &SourceCheckedGraph) -> &TimedModel {
     graph.timed_model("Config").expect("a timed model")
 }
 
@@ -311,6 +311,7 @@ fn rpc_checks_to_its_clocks_guards_resets_and_invariants() {
     assert_eq!(
         attributes(
             graph
+                .checked()
                 .state_clause("Reply")
                 .expect("Reply checks")
                 .body()
@@ -331,7 +332,12 @@ fn descendants(node: CheckedNode<'_>) -> Vec<CheckedNode<'_>> {
 
 /// A second model alias `Other` of the unit, selecting a package that
 /// declares the population `jobs`: the unit text and its check.
-fn check_with_other(body: &str) -> (String, Result<CheckedGraph, Vec<SemanticCheckRefusal>>) {
+fn check_with_other(
+    body: &str,
+) -> (
+    String,
+    Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>,
+) {
     let config = rpc_document(&["x"]);
     // The `Call` package under another identity, with its population named
     // `jobs` and no clock, so that `Other` needs no time source.
@@ -408,7 +414,7 @@ fn check_with_other(body: &str) -> (String, Result<CheckedGraph, Vec<SemanticChe
 /// The code, tag and located text of the one refusal of `checked`.
 fn located(
     unit: &str,
-    checked: Result<CheckedGraph, Vec<SemanticCheckRefusal>>,
+    checked: Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>,
 ) -> (Code, &'static str, String) {
     let refusals = checked.expect_err("refused, so no TimedModel");
     let [refusal] = refusals.as_slice() else {
@@ -907,7 +913,7 @@ fn an_unread_clock_of_an_untimed_model_refuses_at_the_model() {
 }
 
 /// The declared names of the checked package's semantic nodes.
-pub(super) fn declared_names(graph: &CheckedGraph) -> Vec<String> {
+pub(super) fn declared_names(graph: &SourceCheckedGraph) -> Vec<String> {
     graph
         .semantic_graph()
         .nodes()
@@ -1600,7 +1606,7 @@ fn a_clock_reading_parameter_names_its_own_units_package() {
 fn check_units(
     units: &[(&str, &str)],
     documents: &[&[u8]],
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let texts: Vec<String> = units
         .iter()
         .map(|(_, declarations)| {
@@ -1649,6 +1655,7 @@ fn each_units_time_source_times_its_own_units_package() {
         .into_iter()
         .map(|source| {
             let model = graph
+                .checked()
                 .timed_models()
                 .iter()
                 .find(|model| fsl_semantics::check::timed_by(model, source))

@@ -257,7 +257,7 @@ impl Chain {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let declaration = PlannerDeclaration::from_package(&package, node)?;
         let mut writer = fsl_route::request::RequestWriter::new();
-        let items = writer.declaration_items(package.graph());
+        let items = writer.declaration_items(package.checker_record());
         let (keys, slots) = declared_keys(&package, node);
         Ok(Self {
             package,
@@ -331,7 +331,7 @@ impl Chain {
             .collect();
         json!({
             "format": fsl_replay::planner::FORMAT,
-            "package": self.package.graph().package_name(),
+            "package": self.package.checked().package_name(),
             "item": {
                 "role": self.declaration.role().as_str(),
                 "node": node_wire(self.declaration.node()),
@@ -386,7 +386,7 @@ fn declared_keys(
     package: &CheckedPackage,
     node: &NodeKey,
 ) -> (Vec<Option<(SlotKey, Vec<u64>)>>, Vec<CompositionSlot>) {
-    let graph = package.graph();
+    let graph = package.checker_record();
     if let Some(guarantee) = graph
         .implementation_guarantees()
         .iter()

@@ -510,21 +510,24 @@ fn unit_compile_carries_one_linked_table_per_called_operation() {
          pre c3 using v on Config::Sub::probe1 { self.size() + self.area() > 2 }\n",
         SpineLimits::default(),
     );
-    let graph = checked.package().graph();
-    let a = graph.state_clause("c1").expect("c1").context();
-    let b = graph.state_clause("c3").expect("c3").context();
+    let graph = checked.package().checker_record();
+    let a = graph.checked().state_clause("c1").expect("c1").context();
+    let b = graph.checked().state_clause("c3").expect("c3").context();
     assert_ne!(a, b);
 
     // The expected tables are literals: for each of A and B, the body the
     // table links.
     let named = |index: usize| {
         graph
+            .checked()
+            .functions()
             .function_state(index)
             .expect("a function")
             .name()
             .to_owned()
     };
     let mut tables: Vec<(String, String, usize)> = graph
+        .checked()
         .dispatch_tables()
         .iter()
         .map(|table| {
@@ -557,14 +560,19 @@ fn unit_compile_carries_one_linked_table_per_called_operation() {
     // call names links the `size` candidates, the table an `area` call names
     // the `area` candidate, whichever table index each has.
     let linked_pair = |table: usize| {
-        let table = &graph.dispatch_tables()[table];
+        let table = &graph.checked().dispatch_tables()[table];
         let linked = |subtype| named(table.linked_for(&subtype).expect("linked").body());
         (linked(a.clone()), linked(b.clone()))
     };
     let mut found = Vec::new();
     for clause in ["c1", "c2", "c3"] {
         calls(
-            graph.state_clause(clause).expect("clause").body().root(),
+            graph
+                .checked()
+                .state_clause(clause)
+                .expect("clause")
+                .body()
+                .root(),
             graph.scope().dispatch_operations(),
             &mut found,
         );
@@ -633,7 +641,7 @@ fn limits_with_family_steps(family_steps: u64) -> SpineLimits {
 fn unit_compile_refuses_a_family_past_the_callers_family_steps() {
     let (document, declarations) = chain();
     let checked = compiled(&document, declarations, limits_with_family_steps(3));
-    assert_eq!(checked.package().graph().dispatch_tables().len(), 1);
+    assert_eq!(checked.package().checked().dispatch_tables().len(), 1);
 
     let refusal = compile(&document, declarations, limits_with_family_steps(2))
         .expect_err("the family walk is past the limit");
@@ -702,7 +710,7 @@ fn unit_compile_checks_a_bodys_arity_and_type_against_its_operation() {
         &add_unit("body ok using v on Config::ConfigVersion::add(amount) { amount }"),
         SpineLimits::default(),
     );
-    assert_eq!(ok.package().graph().dispatch_tables().len(), 1);
+    assert_eq!(ok.package().checked().dispatch_tables().len(), 1);
 
     for body in [
         "body tooMany using v on Config::ConfigVersion::add(amount, extra) { amount }",
@@ -780,10 +788,10 @@ fn a_candidates_precondition_is_the_units_pre_clauses_not_the_domain_requires() 
          pre c1 using v on Config::ConfigVersion::probe { self.size() > 0 }\n\
          pre c2 using v on Config::Sub::probe { self.size() > 0 }\n";
     let checked = compiled(&document, declarations, SpineLimits::default());
-    let graph = checked.package().graph();
-    let a = graph.state_clause("c1").expect("c1").context();
-    let b = graph.state_clause("c2").expect("c2").context();
-    let [table] = graph.dispatch_tables() else {
+    let graph = checked.package().checker_record();
+    let a = graph.checked().state_clause("c1").expect("c1").context();
+    let b = graph.checked().state_clause("c2").expect("c2").context();
+    let [table] = graph.checked().dispatch_tables() else {
         panic!("one table for the one called operation");
     };
     assert!(table
@@ -804,7 +812,7 @@ fn a_candidates_precondition_is_the_units_pre_clauses_not_the_domain_requires() 
          pre c1 using v on Config::ConfigVersion::probe { self.size() > 0 }\n\
          pre c2 using v on Config::Sub::probe { self.size() > 0 }\n";
     let checked = compiled(&document, without, SpineLimits::default());
-    let [table] = checked.package().graph().dispatch_tables() else {
+    let [table] = checked.package().checked().dispatch_tables() else {
         panic!("one table");
     };
     for subtype in [a, b] {
@@ -878,7 +886,7 @@ fn a_body_reads_its_receiver_and_its_renamed_parameter() {
         ),
         SpineLimits::default(),
     );
-    assert_eq!(checked.package().graph().dispatch_tables().len(), 1);
+    assert_eq!(checked.package().checked().dispatch_tables().len(), 1);
 }
 
 /// FR-302, FR-060: the facade's `compile_package` emits the package the
@@ -980,7 +988,7 @@ fn an_unrelated_family_of_the_same_name_refuses_only_when_a_call_reaches_it() {
     let declarations = "body sizeA using v on Config::ConfigVersion::size() { 1 }\n\
          pre c1 using v on Config::ConfigVersion::probe { self.size() > 0 }\n";
     let checked = compiled(&document, declarations, SpineLimits::default());
-    assert!(!checked.package().graph().dispatch_tables().is_empty());
+    assert!(!checked.package().checked().dispatch_tables().is_empty());
 
     let refusal = compile(
         &document,
@@ -1074,15 +1082,20 @@ fn a_call_on_an_abstract_conforming_type_names_the_roots_table() {
          pre cm using v on Config::Mid::probe { self.size() > 0 }\n",
         SpineLimits::default(),
     );
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let mut found = Vec::new();
     calls(
-        graph.state_clause("cm").expect("cm").body().root(),
+        graph
+            .checked()
+            .state_clause("cm")
+            .expect("cm")
+            .body()
+            .root(),
         graph.scope().dispatch_operations(),
         &mut found,
     );
     assert_eq!(found.len(), 1);
-    assert_eq!(graph.dispatch_tables().len(), 1);
+    assert_eq!(graph.checked().dispatch_tables().len(), 1);
 }
 
 /// FR-302 Inputs, TC-196 D07: a dispatched call in an operation body is no
@@ -1144,10 +1157,16 @@ fn a_function_synthesized_for_dispatch_is_located_at_the_declarations_it_came_fr
     );
     let (text, _) = unit(&document, &declarations);
     let checked = compiled(&document, &declarations, SpineLimits::default());
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let region_text = |name: &str| -> (String, String) {
         let index = (0..)
-            .map_while(|index| graph.function_state(index).map(|state| (index, state.name())))
+            .map_while(|index| {
+                graph
+                    .checked()
+                    .functions()
+                    .function_state(index)
+                    .map(|state| (index, state.name()))
+            })
             .find_map(|(index, found)| (found == name).then_some(index))
             .unwrap_or_else(|| panic!("a function named {name}"));
         let location = Location::root(Origin::Body {
@@ -1394,8 +1413,8 @@ fn pre_observations(
     receiver: EffectiveId,
 ) -> AdmittedObservations {
     let package = checked.package();
-    let graph = package.graph();
-    let clause = graph.state_clause(name).expect("the clause");
+    let graph = package.checker_record();
+    let clause = graph.checked().state_clause(name).expect("the clause");
     let reference = object_reference(receiver, "self");
     let environment = ObjectEnvironment::new(
         ObjectClosure::new(
@@ -1457,7 +1476,7 @@ fn observed_dispatch_records_the_actual_effective_precondition_and_body() {
     let checked = compiled(&document, declarations, SpineLimits::default());
     let receiver = checked
         .package()
-        .graph()
+        .checked()
         .state_clause("c")
         .unwrap()
         .context();
@@ -1498,7 +1517,7 @@ fn observed_dispatch_records_the_actual_effective_precondition_and_body() {
         assert!(matches!(&context.kind, ConsequentContextKind::Call { .. }));
         assert!(checked
             .package()
-            .graph()
+            .checker_record()
             .occurrence_region(event.implication.node().clone(), event.implication.origin())
             .is_some());
     }
@@ -1538,9 +1557,9 @@ fn evaluation_runs_the_body_the_linked_table_selects_for_the_receivers_type() {
          pre onB using v on Config::Sub::probe { self.size() = 2 }\n",
         SpineLimits::default(),
     );
-    let graph = checked.package().graph();
-    let a = graph.state_clause("onA").expect("onA").context();
-    let b = graph.state_clause("onB").expect("onB").context();
+    let graph = checked.package().checker_record();
+    let a = graph.checked().state_clause("onA").expect("onA").context();
+    let b = graph.checked().state_clause("onB").expect("onB").context();
     assert_ne!(a, b);
     assert!(evaluate_pre(&checked, "onA", b.clone()));
     assert!(!evaluate_pre(&checked, "onA", a.clone()));
@@ -1560,7 +1579,7 @@ fn a_clause_function_is_a_known_owner_and_no_fault() {
     );
     let document = add_package();
     let checked = compiled(&document, &declarations, SpineLimits::default());
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let clause_owner = graph
         .requirements()
         .values()
@@ -1568,7 +1587,7 @@ fn a_clause_function_is_a_known_owner_and_no_fault() {
         .find(|owner| *owner != "inc")
         .expect("the body's record has a clause function as owner");
     assert!(graph.declares_function(clause_owner));
-    assert!(graph.callable(clause_owner).is_none());
+    assert!(graph.checked().functions().callable(clause_owner).is_none());
 
     let (text, packages) = unit(&document, &declarations);
     let call = fsl_replay::Call {
@@ -1680,7 +1699,7 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
             Vec::new(),
         ),
     );
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let (synthesized, inc): (Vec<_>, Vec<_>) = graph
         .requirements()
         .iter()
@@ -1690,7 +1709,7 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
     let plugin = fsl_replay::BackendId::new("acme");
     for (key, record) in synthesized {
         let owner = record.owner().expect("an owner");
-        assert!(graph.callable(owner).is_none());
+        assert!(graph.checked().functions().callable(owner).is_none());
         let refusal = context
             .request(key, &[], &plugin, Vec::new())
             .err()
@@ -1747,7 +1766,7 @@ fn own_precondition_clauses_conjoin_in_ascending_name_whatever_the_source_order(
         let checked = compiled(&document, &declarations, SpineLimits::default());
         let receiver = checked
             .package()
-            .graph()
+            .checked()
             .state_clause("c1")
             .expect("c1")
             .context();
@@ -1811,7 +1830,7 @@ fn run_sub_size_probe(sub_pre: &[(&str, bool)], a_pre: &[(&str, bool)]) -> Famil
     let checked = compiled(&document, &declarations, SpineLimits::default());
     let receiver = checked
         .package()
-        .graph()
+        .checked()
         .state_clause("c1")
         .expect("c1")
         .context();

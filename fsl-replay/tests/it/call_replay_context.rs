@@ -313,8 +313,13 @@ fn parameter(source: &str, function: &str) -> NodeKey {
     )
     .expect("checks")
     .into_value();
-    let graph = checked.package().graph();
-    let identity = graph.callable(function).expect("declared").identity();
+    let graph = checked.package().checker_record();
+    let identity = graph
+        .checked()
+        .functions()
+        .callable(function)
+        .expect("declared")
+        .identity();
     graph
         .semantic_graph()
         .node(identity.clone())

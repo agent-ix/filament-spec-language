@@ -255,14 +255,17 @@ impl Input {
             Ok(checked) => {
                 let refusals = checked
                     .package()
-                    .graph()
+                    .checker_record()
                     .protocol_refusals()
                     .iter()
                     .flat_map(|p| p.refusals.iter())
                     .map(|r| (r.cause.code(), r.cause.cause()))
                     .collect::<Vec<_>>();
                 if !refusals.is_empty() {
-                    self.assert_pairs(&refusals, &checked.package().graph().protocol_refusals());
+                    self.assert_pairs(
+                        &refusals,
+                        &checked.package().checker_record().protocol_refusals(),
+                    );
                     return;
                 }
                 assert_eq!(

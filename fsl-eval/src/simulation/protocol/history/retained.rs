@@ -2413,7 +2413,7 @@ mod tests {
         let mut result = None;
         super::super::source_tests::with_fixture(|source, _, _| {
             let node = source
-                .graph()
+                .checked()
                 .protocol_node_keys("Frames")
                 .expect("original checked keys")
                 .clause()

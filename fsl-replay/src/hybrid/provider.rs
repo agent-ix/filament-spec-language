@@ -8,11 +8,11 @@ use std::fmt;
 
 use filament_exact::{Cancel, Integer, NodeKey, Rational};
 use fsl_package_base::wire_id::WireGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridTerm, LogicOp, ModeIndex,
     VariableIndex,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -33,7 +33,7 @@ use crate::proof_result::{InconclusiveCause, PluginResultRefusal, ProofBasis, Va
 pub struct HybridSolveRequest<'a> {
     /// The checked package's graph, which a provider reads an entry against
     /// ([`HybridAnswer::read_entry`]).
-    pub graph: &'a CheckedGraph,
+    pub graph: &'a SourceCheckedGraph,
     /// The graph of the package emitted for this request, which spells and
     /// reads a `Locus` node id ([`HybridAnswer::read_entry`]).
     pub wire: &'a WireGraph,
@@ -63,7 +63,7 @@ pub struct HybridSolveRequest<'a> {
 #[derive(Clone, Debug)]
 pub struct HybridPlanSolveRequest<'a> {
     /// The checked package graph the provider reads.
-    pub graph: &'a CheckedGraph,
+    pub graph: &'a SourceCheckedGraph,
     /// The package wire identities for the same graph.
     pub wire: &'a WireGraph,
     /// The hybrid model selected by the synthesis grammar.
@@ -175,7 +175,7 @@ impl HybridPlanAnswer {
 #[implements("FR-1021-AC-3")]
 #[implements("FR-1021-AC-4")]
 fn exact_hybrid_plan_initial_state(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,
     entry: usize,
 ) -> Option<Vec<Rational>> {
@@ -446,7 +446,7 @@ fn comparison_at_boundary(
 /// provider request or synthesis node identity.
 #[implements("FR-1021-AC-4")]
 pub fn check_exact_hybrid_plan_certificate(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,
     schedule: &HybridPlanSchedule,
     goal_mode: ModeIndex,
@@ -791,7 +791,7 @@ mod plan_schedule_tests {
         schedule: &HybridPlanSchedule,
         certificate: &super::HybridPlanCertificate,
     ) -> Result<(), super::CertificateRefusal> {
-        let graph = checked.package().graph();
+        let graph = checked.package().checker_record();
         let synthesis = &graph.hybrid_syntheses()[0];
         let model = &graph.hybrid_models()[synthesis.model().get()];
         let fsl_semantics::check::HybridPlanGoal::FinalMode { mode, equal: true } =
@@ -1021,7 +1021,7 @@ impl HybridAnswer {
     /// [`CertificateRefusal`] for a certificate the reader cannot read.
     pub fn read_certificate(
         &self,
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         claim: &CheckedHybridClaim,
     ) -> Result<Option<HybridCertificate>, CertificateRefusal> {
         let Some(value) = &self.certificate else {
@@ -1098,7 +1098,7 @@ impl HybridAnswer {
     pub fn read_entry(
         entry: &Value,
         counterexamples: &[Value],
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         claim: &CheckedHybridClaim,
         wire: &WireGraph,
     ) -> Result<Self, HybridEntryRefusal> {
@@ -1264,7 +1264,7 @@ fn spelling_of(result: &str, cause: &Value) -> String {
 /// member of `/diagnostic/detail`.
 fn read_unsupported(
     entry: &Value,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: &CheckedHybridClaim,
     model: &CheckedHybridModel,
     wire: &WireGraph,

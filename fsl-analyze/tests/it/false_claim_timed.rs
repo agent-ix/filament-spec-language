@@ -37,7 +37,7 @@ fn product_request<'a>(world: &'a World, claim: &str) -> ProductRequest<'a> {
             simulation: world.request(),
             proof_bounds: Vec::new(),
         },
-        claim: crate::claims::claim_ref(world.package.graph(), claim),
+        claim: crate::claims::claim_ref(world.package.checker_record(), claim),
         limits: ExactProbLimits::default(),
     }
 }
@@ -103,7 +103,7 @@ fn two_clock_world(third_floor: &str) -> World {
 #[test]
 fn seed_qsl_3444_the_reference_fires_the_strict_witness_and_analysis_refutes_the_claim() {
     let falsity = two_clock_world("1 ms");
-    let timed = &falsity.package.graph().timed_models()[0];
+    let timed = &falsity.package.checked().timed_models()[0];
     let start = fsl_definitional_reference::ReferenceClockState::new(
         timed,
         vec![rational(0, 1), rational(0, 1)],
@@ -432,9 +432,9 @@ fn check(
     claim: &str,
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let claim = crate::claims::claim_ref(world.package.graph(), claim);
+    let claim = crate::claims::claim_ref(world.package.checker_record(), claim);
     world.checker().check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &fsl_analyze::analyze::claim_identity(claim).expect("an identity"),
         &serde_json::to_vec(document).expect("serializes"),
         fsl_replay::ProbabilityDocumentLimits {
@@ -658,7 +658,7 @@ fn seed_qsl_3445_the_digital_route_declines_with_the_adr_038_reason() {
     let world = seed_3445_world();
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let claim = crate::claims::claim_ref(world.package.graph(), "Quantile");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Quantile");
     let conditions = route_conditions(&system, &timed, claim, &Cancel::new())
         .expect("the route conditions read without a native expansion stop")
         .expect("the claim's delays are not continuous");

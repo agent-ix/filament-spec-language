@@ -32,8 +32,7 @@ use super::limits::CommandLimits;
 use super::settle::Settle;
 use super::{
     check_sources, intake_with_bytes, request_integer_division, require_native_header, wire,
-    RunLimits, FileCounts, FormalSource, NativeResult, Result, RunCause, RunError,
-    RunResult,
+    FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits, RunResult,
 };
 
 fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
@@ -421,11 +420,7 @@ pub fn prepare_analyze(
     })
 }
 
-fn prepare_bytes(
-    directory: &Path,
-    bytes: &[u8],
-    limits: RunLimits,
-) -> Result<PreparedAnalyze> {
+fn prepare_bytes(directory: &Path, bytes: &[u8], limits: RunLimits) -> Result<PreparedAnalyze> {
     match read(
         directory,
         bytes,
@@ -2231,7 +2226,7 @@ fn selects_only_admitted_families(
     items: Option<&[ItemSelection]>,
     invocation_named: bool,
 ) -> bool {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let Some(items) = items.filter(|items| !items.is_empty()) else {
         return false;
     };
@@ -2272,21 +2267,24 @@ fn admitted_simulation(item: &ItemSelection) -> bool {
 /// Whether `item` selects a refinement, a step relation, a universal hyper or
 /// an exact probabilistic claim that the admitted package route reads as source.
 fn relation_refinement_or_hyper_item(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     item: &ItemSelection,
 ) -> bool {
     let Some(claim) = item.claim.as_deref() else {
         return false;
     };
     let names_family = graph
+        .checked()
         .refinements()
         .iter()
         .any(|refinement| refinement.name() == claim)
         || graph
+            .checked()
             .step_relations()
             .iter()
             .any(|relation| relation.name() == claim)
         || graph
+            .checked()
             .hyper_clauses()
             .iter()
             .any(|hyper| hyper.name() == claim && admitted_universal_hyper(hyper))
@@ -2297,6 +2295,7 @@ fn relation_refinement_or_hyper_item(
         .and_then(|temporal| temporal.abstract_subject.as_ref())
         .is_none_or(|subject| {
             graph
+                .checked()
                 .refinements()
                 .iter()
                 .zip(graph.refinement_facts())
@@ -2309,6 +2308,7 @@ fn relation_refinement_or_hyper_item(
         && abstract_agrees
         && (item.probabilistic.is_none()
             || graph
+                .checked()
                 .probabilistic_model()
                 .claims()
                 .iter()
@@ -2373,7 +2373,7 @@ mod admitted_simulation_tests {
 /// or a `relationship` correlation therefore stays on the source settlement.
 /// Protocol analysis, freedom and supplied-replay items stay there too.
 #[implements("FR-940-AC-65")]
-fn loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) -> bool {
+fn loop_proof_item(graph: &fsl_semantics::check::SourceCheckedGraph, item: &ItemSelection) -> bool {
     use filament_checked::model::protocol::CheckedJoinPolicy;
     use fsl_analyze::analyze::document::ItemKindSelection;
     let Some((owner, path)) = item
@@ -2402,7 +2402,7 @@ fn loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) ->
             .as_ref()
             .is_some_and(|selected| selected.protocol == owner)
     });
-    let Some(checked) = graph.protocol(owner) else {
+    let Some(checked) = graph.checked().protocol(owner) else {
         return false;
     };
     let path = path.split("::").collect::<Vec<_>>();
@@ -2460,7 +2460,7 @@ fn selects_only_timed_claims(
     package: &fsl_package::CheckedPackage,
     items: Option<&[ItemSelection]>,
 ) -> bool {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let Some(items) = items.filter(|items| !items.is_empty()) else {
         return false;
     };
@@ -2470,18 +2470,21 @@ fn selects_only_timed_claims(
                 return false;
             };
             let timed_state_graph = graph
+                .checked()
                 .state_graph_claims()
                 .iter()
                 .filter(|graph_claim| graph_claim.name() == claim)
                 .any(|graph_claim| {
                     graph_claim.over().is_some_and(|over| {
                         graph
+                            .checked()
                             .timed_models()
                             .iter()
                             .any(|timed| timed.dimension(over.object()).is_some())
                     })
                 })
                 && !graph
+                    .checked()
                     .temporal_clauses()
                     .iter()
                     .any(|clause| clause.clause().name() == claim);
@@ -2523,11 +2526,12 @@ fn selects_only_timed_claims(
 /// keep the source settlement.
 #[implements("FR-940-AC-65")]
 fn admitted_exact_probability(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     claim: &str,
     item: &ItemSelection,
 ) -> bool {
     let Some(checked) = graph
+        .checked()
         .probabilistic_model()
         .claims()
         .iter()
@@ -2669,7 +2673,7 @@ fn settle_over_admitted_package<R>(
         budget,
         certification: certification_for_profile(
             routed.certification,
-            package.graph().assurance_profile_selected(),
+            package.checker_record().assurance_profile_selected(),
         ),
         invocation: routed.invocation.clone(),
         source_observation: routed.source_observation.clone(),
@@ -2767,7 +2771,7 @@ fn with_settled_items<'u, R>(
         .binding_with_source_packages(
             packages,
             &routed.documents,
-            package.graph().source_packages(),
+            package.checker_record().source_packages(),
         )
         .map_err(|ambiguity| RunCause::AnalyzePackage {
             code: fsl_foundation::diagnostic::Code::AmbiguousDeclaration,
@@ -2828,7 +2832,7 @@ fn with_settled_items<'u, R>(
         limits: routed.limits,
         certification: certification_for_profile(
             routed.certification,
-            package.graph().assurance_profile_selected(),
+            package.checker_record().assurance_profile_selected(),
         ),
         invocation: routed.invocation.clone(),
         source_observation: routed.source_observation.clone(),
@@ -3124,7 +3128,7 @@ fn check_memory(
 ) -> Result<()> {
     check_memory_using(memory, |protocol, entries| {
         package
-            .graph()
+            .checked()
             .protocol(protocol)
             .map(|checked| ResolvedMemory::resolve(checked, entries))
     })

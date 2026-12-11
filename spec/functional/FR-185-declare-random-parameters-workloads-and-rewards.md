@@ -245,9 +245,11 @@ evaluator, S6a, is in `fsl-eval` (layer 5), which depends on layer 3. S3
 therefore evaluates a reward through a port, never through an evaluator of
 its own:
 
-- Layer 3's `check` core SHALL define the trait `RewardEvaluator`, whose one
+- Layer 3's `model` SHALL define the trait `RewardEvaluator` and its failure
+  record `RewardEvaluationFailure` (`model::reward`,
+  [FR-400](FR-400-separate-checked-terms-from-the-checker.md)), whose one
   operation evaluates a checked reward body at one argument vector of kernel
-  values against the checked graph's scope view, charging the kernel meter it
+  values against the `filament_checked::CheckedGraph`'s scope view, charging the kernel meter it
   is given, and returns the value, the `Undefined` result or the kernel
   refusal S6a gives that body at those arguments.
 - `fsl-eval` SHALL implement `RewardEvaluator` with its S6a

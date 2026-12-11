@@ -346,6 +346,20 @@ impl TimeUnits {
         }
     }
 
+    /// The resolved table evaluation reads: each declared unit's
+    /// [`Self::scale`], with whether a name can resolve a `Time` dimension.
+    #[implements("FR-230-AC-5", "FR-400-AC-76")]
+    pub(crate) fn publish(&self) -> filament_checked::model::time_unit::TimeUnitTable {
+        filament_checked::construct::time_unit_table(
+            self.time.is_some(),
+            self.time_dimensions.keys().cloned().collect(),
+            self.units
+                .keys()
+                .map(|name| (name.clone(), self.scale(name).ok().cloned()))
+                .collect(),
+        )
+    }
+
     /// The exact scale from the time unit `name` to its root
     /// (`root = scale × name`), or why `name` is not a time unit, in
     /// FR-230's order.

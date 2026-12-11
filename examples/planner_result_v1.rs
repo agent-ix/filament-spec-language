@@ -310,12 +310,12 @@ fn request(
     package: &CheckedPackage,
     include_proved_pool: bool,
 ) -> (Vec<u8>, fsl_replay::planner::DependencyGraphs) {
-    let composition = &package.graph().compositions()[0];
+    let composition = &package.checker_record().compositions()[0];
     let declaration =
         fsl_replay::planner::PlannerDeclaration::from_package(package, composition.node())
             .expect("planner declaration derives from the checked composition");
     let mut writer = RequestWriter::new();
-    let items = writer.declaration_items(package.graph());
+    let items = writer.declaration_items(package.checker_record());
     let slots = composition.slots();
     let slot_values: Vec<Value> = declaration
         .slots()
@@ -341,7 +341,7 @@ fn request(
         .collect();
     let mut wire = json!({
         "format": FORMAT,
-        "package": package.graph().package_name(),
+        "package": package.checked().package_name(),
         "item": {"role": declaration.role().as_str(), "node": node_wire(declaration.node())},
         "slots": slot_values,
     });

@@ -36,12 +36,12 @@ protocol Frames using p over (c: M::Cell) on origin {
     );
     let package = &fixture.package;
     let protocol = package
-        .graph()
+        .checked()
         .protocol("Frames")
         .expect("real checked protocol");
     let body = &protocol.obligations().captures()[0].initializer();
     let keys = package
-        .graph()
+        .checked()
         .protocol_node_keys("Frames")
         .expect("native source keys");
     let binder = keys
@@ -88,13 +88,14 @@ protocol Frames using p over (c: M::Cell) on origin {
                 let work = |units| super::super::diagnostic::work(&owner, units);
                 let storage = |bytes| super::super::diagnostic::storage(&owner, bytes);
                 let machine = Machine::with_pre(
-                    package.graph().evaluator_scope(),
-                    package.graph(),
+                    package.checked().scope(),
+                    package.checked(),
+                    Some(package.clock_declaration_table()),
                     &objects,
                     None,
                     Some(&reads),
                     meter,
-                    package.graph().evaluator_dispatch_tables(),
+                    package.checked().dispatch_tables(),
                 )
                 .with_diagnostic_allocation(
                     &mut allocation,
@@ -188,7 +189,7 @@ fn private_diagnostic_decimal_keeps_native_value_and_ordinary_loss_log() {
     let fixture = decimal_loss_fixture();
     let package = &fixture.package;
     let body = &package
-        .graph()
+        .checked()
         .protocol("Frames")
         .unwrap()
         .obligations()
@@ -223,13 +224,14 @@ fn private_diagnostic_decimal_keeps_native_value_and_ordinary_loss_log() {
     };
     let mut diagnostic_meter = Meter::new(limits);
     let result = Machine::with_pre(
-        package.graph().evaluator_scope(),
-        package.graph(),
+        package.checked().scope(),
+        package.checked(),
+        Some(package.clock_declaration_table()),
         &objects,
         None,
         Some(&reads),
         &mut diagnostic_meter,
-        package.graph().evaluator_dispatch_tables(),
+        package.checked().dispatch_tables(),
     )
     .run_protocol_frame_diagnostic(
         body.root(),
@@ -277,7 +279,7 @@ fn a_disabled_private_loss_log_does_not_call_the_native_loss_copy() {
     let fixture = decimal_loss_fixture();
     let package = &fixture.package;
     let body = &package
-        .graph()
+        .checked()
         .protocol("Frames")
         .unwrap()
         .obligations()
@@ -310,13 +312,14 @@ fn a_disabled_private_loss_log_does_not_call_the_native_loss_copy() {
     let copied = std::cell::Cell::new(0);
     let mut meter = Meter::new(limits);
     let mut machine = Machine::with_pre(
-        package.graph().evaluator_scope(),
-        package.graph(),
+        package.checked().scope(),
+        package.checked(),
+        Some(package.clock_declaration_table()),
         &objects,
         None,
         Some(&reads),
         &mut meter,
-        package.graph().evaluator_dispatch_tables(),
+        package.checked().dispatch_tables(),
     );
     machine
         .record(node, || {

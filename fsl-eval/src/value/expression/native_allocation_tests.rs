@@ -32,7 +32,7 @@ pub(super) fn observations(
     snapshots: &DocumentProvision,
 ) -> AdmittedObservations {
     let declaration = package
-        .graph()
+        .checked()
         .state_clause(clause_name)
         .expect("checked clause");
     let facts = ClauseFacts {
@@ -40,12 +40,12 @@ pub(super) fn observations(
         kind: declaration.kind(),
         context: declaration.context().clone(),
         operation: None,
-        operations: package.graph().scope().operations().clone(),
+        operations: package.checked().scope().operations().clone(),
         named_populations: fsl_semantics::source::state_clause_named_reads(declaration),
     };
     observations_from(
         clause_name,
-        package.graph().model_inputs(),
+        package.model_inputs(),
         types,
         &facts,
         packages,
@@ -112,7 +112,7 @@ fn attribute_location(
     field_name: &str,
 ) -> ExpressionLocation {
     let mut pending = vec![package
-        .graph()
+        .checked()
         .state_clause(clause_name)
         .expect("checked clause")
         .body()
@@ -143,7 +143,7 @@ fn assert_heap_comparison(package: &CheckedPackage, clause_name: &str, result: &
         .parse::<filament_exact::Integer>()
         .expect("the authored LargeDigits snapshot datum");
     let mut pending = vec![package
-        .graph()
+        .checked()
         .state_clause(clause_name)
         .expect("the original checked clause")
         .body()
@@ -355,13 +355,13 @@ fn assert_source_clock_route(
     let observations = observations(
         "Stored",
         package,
-        package.graph().scope().types(),
+        package.checked().scope().types(),
         packages,
         snapshots,
     );
     let name = QualifiedName::unqualified("Stored").expect("declared clause name");
     let mut pending = vec![package
-        .graph()
+        .checked()
         .state_clause("Stored")
         .expect("clause")
         .body()
@@ -416,7 +416,7 @@ fn assert_strict_clock_route(
 ) {
     let read = fsl_package::read_evaluation_package(
         package,
-        fsl_semantics::library::LibraryName::new(package.graph().package_name())
+        fsl_semantics::library::LibraryName::new(package.checked().package_name())
             .expect("actual library name"),
         packages,
         V2ReadLimits::fixture(),
@@ -569,15 +569,16 @@ fn ordinary_inline_integer_literal_preserves_data_and_usage_without_reservation(
     let observations = observations(
         "Literal",
         &package,
-        package.graph().scope().types(),
+        package.checked().scope().types(),
         &checked.packages,
         &snapshots,
     );
     let function = package
-        .graph()
+        .checked()
+        .functions()
         .function_by_identity(
-            package
-                .graph()
+            &package
+                .checker_record()
                 .function_identity("inline_integer")
                 .expect("the original called function identity"),
         )
@@ -638,7 +639,7 @@ fn ordinary_integer_observation_failure_preserves_original_charge_prefix_and_poi
     let observations = observations(
         "Number",
         &package,
-        package.graph().scope().types(),
+        package.checked().scope().types(),
         &checked.packages,
         &snapshots,
     );
@@ -678,7 +679,7 @@ fn ordinary_optional_integer_observation_failure_preserves_charge_prefix_and_poi
     let observations = observations(
         "OptionalNumber",
         &package,
-        package.graph().scope().types(),
+        package.checked().scope().types(),
         &checked.packages,
         &snapshots,
     );
@@ -726,7 +727,7 @@ fn ordinary_optional_none_observation_does_not_request_integer_copy() {
     let observations = observations(
         "OptionalAbsent",
         &package,
-        package.graph().scope().types(),
+        package.checked().scope().types(),
         &checked.packages,
         &snapshots,
     );

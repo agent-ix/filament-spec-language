@@ -23,7 +23,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         .push_str("\npre Never using v on M::Coin::drop { false }\n");
     let world = World::new(&model);
     let twin = World::new(&model);
-    let foreign = twin.package.graph().probabilistic_model().claims();
+    let foreign = twin.package.checked().probabilistic_model().claims();
     let refuted = settle(&world, "False", ModelCheckLimits::default());
     assert!(matches!(
         refuted

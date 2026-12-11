@@ -18,23 +18,23 @@ use filament_semantic_value::checking::CheckMode;
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::checking::CheckingLimits;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput};
-use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value};
 
 /// The ring fixtures declare no reward, so the checker never asks for one.
 struct NoRewards;
 
-impl fsl_semantics::check::RewardEvaluator for NoRewards {
+impl fsl_semantics::model::reward::RewardEvaluator for NoRewards {
     fn evaluate(
         &self,
-        _graph: &CheckedGraph,
+        _graph: &filament_checked::CheckedGraph,
         _reward: &filament_checked::model::probabilistic::CheckedReward,
         _arguments: Vec<filament_exact::Value>,
         _meter: &mut filament_exact::Meter,
-    ) -> Result<filament_exact::Value, fsl_semantics::check::RewardEvaluationFailure> {
+    ) -> Result<filament_exact::Value, fsl_semantics::model::reward::RewardEvaluationFailure> {
         Ok(filament_exact::Value::Integer(
             filament_exact::Integer::from(0_i64),
         ))
@@ -423,7 +423,7 @@ pub(super) struct Refused {
 /// A checked unit and what built it.
 pub(crate) struct Checked {
     /// The checked graph.
-    pub graph: CheckedGraph,
+    pub graph: SourceCheckedGraph,
     /// The domain packages, by declared identity.
     pub packages: fsl_semantics::model::intake::ModelPackageInput,
 }

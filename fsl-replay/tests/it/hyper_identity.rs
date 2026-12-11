@@ -178,7 +178,8 @@ fn a_missing_or_foreign_subject_names_its_alias() {
     };
     let aliases: Vec<&str> = world
         .clause()
-        .identity().aliases()
+        .identity()
+        .aliases()
         .iter()
         .map(|alias| alias.as_str())
         .collect();
@@ -301,7 +302,7 @@ fn two_clauses_of_one_package_differ_in_the_clause_member() {
         non_interference(EQUAL_INPUTS, "").replace("NonInterference", "Second")
     );
     let world = World::new(&["v"], false, &declarations);
-    let clauses = world.package().graph().hyper_clauses();
+    let clauses = world.package().checked().hyper_clauses();
     assert_eq!(clauses.len(), 2);
     let of = |clause: &filament_checked::model::hyper::CheckedHyperClause| {
         let subjects = [world.subject()];

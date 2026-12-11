@@ -753,7 +753,7 @@ fn a_fault_on_the_transition_or_a_derived_node_refuses_the_compile() {
         let refusal = crate::emit(
             &package,
             &crate::EmitRequest::new(crate::EmitLimits::fixture())
-                .regions(&|location| package.graph().region(location))
+                .regions(&|location| package.checker_record().region(location))
                 .fault(&|at| {
                     (*at == id).then(|| EmitRefusal::Encoding {
                         reason: reason.clone(),

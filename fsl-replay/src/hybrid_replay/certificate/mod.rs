@@ -10,8 +10,8 @@
 use std::collections::BTreeSet;
 
 use filament_exact::Rational;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{
@@ -229,7 +229,7 @@ pub(super) fn step_pointer(k: usize) -> String {
 /// [`HybridReplayRefusal`] for a fault of the checked model: a claim whose
 /// model the package lacks or a call whose function cannot be expanded.
 pub fn check_certificate(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: &CheckedHybridClaim,
     certificate: &HybridCertificate,
     coverage: Option<&ProofCoverage>,
@@ -250,7 +250,7 @@ pub fn check_certificate(
 /// As [`check_certificate`].
 #[doc(hidden)]
 pub(crate) fn probe_flowpipe_claim(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: &CheckedHybridClaim,
     certificate: &HybridCertificate,
     coverage: &ProofCoverage,
@@ -286,7 +286,7 @@ pub enum ProbeOutcome {
 }
 
 fn check_with(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: &CheckedHybridClaim,
     certificate: &HybridCertificate,
     coverage: Option<&ProofCoverage>,

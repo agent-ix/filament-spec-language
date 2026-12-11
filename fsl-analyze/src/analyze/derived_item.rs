@@ -101,7 +101,7 @@ pub(super) fn deadlock_item<'a>(
 ) -> Option<AnalyzeItem<'a>> {
     let package = analysis.package;
     let mut item = deadlock_model_item(analysis, binding, limits, provision, claim, form)?;
-    item.replay = joined_replay(item.replay, package.graph().terminal_keys());
+    item.replay = joined_replay(item.replay, package.checked().terminal_keys());
     let family = claim_family(package, ItemKind::DeadlockFreedom, claim);
     Some(run_model_item(index, family, item).claimed(claim.clone()))
 }

@@ -4,12 +4,12 @@
 use std::string::String;
 use std::vec::Vec;
 
+use filament_checked::model::probabilistic::CheckedReward;
+use filament_checked::CheckedGraph;
 use filament_exact::{Meter, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::diagnostic::Code;
-
-use super::SourceCheckedGraph;
-use filament_checked::model::probabilistic::CheckedReward;
+use ix_trace_rs::implements;
 
 /// A kernel evaluation failure passed unchanged from S6a to S3.
 ///
@@ -37,11 +37,12 @@ pub struct RewardEvaluationFailure {
 /// evaluate the checked reward body against `graph` and charge `meter` for
 /// kernel work. Undefined and refused outcomes are returned as their original
 /// diagnostic record, never as a value.
+#[implements("FR-400-AC-78")]
 pub trait RewardEvaluator {
-    /// Evaluate `reward` for one argument vector against the assembled graph.
+    /// Evaluate `reward` for one argument vector against the checked graph.
     fn evaluate(
         &self,
-        graph: &SourceCheckedGraph,
+        graph: &CheckedGraph,
         reward: &CheckedReward,
         arguments: Vec<Value>,
         meter: &mut Meter,

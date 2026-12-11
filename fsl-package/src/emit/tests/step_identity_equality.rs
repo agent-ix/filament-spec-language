@@ -33,7 +33,7 @@ fn emitted(clause: &str) -> (Emission, Vec<u8>) {
     )
     .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     let selections: Vec<_> = graph
-        .temporal_clauses()
+        .checked().temporal_clauses()
         .iter()
         .filter(|temporal| {
             temporal.clause().profile()
@@ -48,7 +48,7 @@ fn emitted(clause: &str) -> (Emission, Vec<u8>) {
                 },
             )
         })
-        .chain(graph.protocols().iter().zip(graph.protocol_facts()).flat_map(|(protocol, facts)| {
+        .chain(graph.checked().protocols().iter().zip(graph.protocol_facts()).flat_map(|(protocol, facts)| {
             protocol
                 .obligations()
                 .compensations()

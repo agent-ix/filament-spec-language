@@ -190,7 +190,7 @@ fn a_union_input_evaluates_a_checked_case_through_replay() {
         SHAPE_UNIT,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let types = graph.scope().types();
     let shape = types
         .composites()

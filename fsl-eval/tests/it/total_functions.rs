@@ -30,6 +30,7 @@ use fsl_forms::{Accumulation, BinaryOperator, Expression, FunctionDeclaration, T
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     CheckCause, CheckingLimitKind, CheckingStage, MeasureObligation, Obligation,
     PackageDeclarations, ProvedInterval, SemanticCheckRefusal,
@@ -37,7 +38,6 @@ use fsl_semantics::check::{
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionReference, DefinitionRole};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// FR-090: `CheckedPackage::call`/`evaluate` return `Evaluation { outcome:
@@ -204,7 +204,9 @@ fn declarations(
     }
 }
 
-fn check(functions: Vec<FunctionDeclaration>) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(
+    functions: Vec<FunctionDeclaration>,
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     declarations(TypeEnvironment::default(), functions).check(
         CheckMode::Linked,
         CheckingLimits::default(),
@@ -216,7 +218,7 @@ fn check(functions: Vec<FunctionDeclaration>) -> Result<CheckedGraph, Vec<Semant
 /// therefore needs the complete value profile on that function.
 fn check_quotient(
     functions: Vec<FunctionDeclaration>,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let mut package = declarations(TypeEnvironment::default(), functions);
     let index = package
         .functions
@@ -242,7 +244,7 @@ fn check_quotient(
 }
 
 /// The single refusal of a package check.
-fn refusal(result: Result<CheckedGraph, Vec<SemanticCheckRefusal>>) -> SemanticCheckRefusal {
+fn refusal(result: Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>) -> SemanticCheckRefusal {
     match result {
         Err(mut refusals) if refusals.len() == 1 => refusals.remove(0),
         Err(refusals) => panic!("one refusal, not {refusals:?}"),
@@ -251,7 +253,7 @@ fn refusal(result: Result<CheckedGraph, Vec<SemanticCheckRefusal>>) -> SemanticC
 }
 
 fn unproved_decrease(
-    result: Result<CheckedGraph, Vec<SemanticCheckRefusal>>,
+    result: Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>,
 ) -> (Vec<String>, MeasureObligation) {
     let refusal = refusal(result);
     assert_eq!(refusal.cause.code().as_str(), "undefined_expression");
@@ -447,7 +449,9 @@ fn zero_quotient() -> Expression {
     Expression::rational(integer(0), integer(1))
 }
 
-fn unproved(result: Result<CheckedGraph, Vec<SemanticCheckRefusal>>) -> (Obligation, &'static str) {
+fn unproved(
+    result: Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>,
+) -> (Obligation, &'static str) {
     let refusal = refusal(result);
     assert_eq!(refusal.cause.code().as_str(), "undefined_expression");
     let cause = refusal.cause.cause().unwrap();
@@ -1536,7 +1540,7 @@ fn p11_evaluation_charges_calls_orderings_arithmetic_and_skipped_operands() {
         binary(BinaryOperator::Greater, name("b"), literal(0)),
     );
     let checked = package
-        .graph()
+        .checker_record()
         .check_expression(
             vec![
                 ("a".to_owned(), ValueType::Integer),

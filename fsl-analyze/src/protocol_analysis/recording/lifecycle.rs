@@ -7,7 +7,7 @@ use filament_exact::NodeKey;
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
-use super::{Observation, ObservationKind, RecordingRefusal};
+use super::{key_units, Observation, ObservationKind, RecordingRefusal};
 
 /// Original admitted recording fields moved from the raw assessor, before wire output.
 /// Closure and decided rows remain owned by the same RecordingAssessment.
@@ -161,7 +161,7 @@ pub(super) fn same_original_scope<M: fsl_eval::simulation::protocol::MemoryModel
                 .reference_source_owner()
                 .is_some_and(|owner| std::ptr::eq(*source, owner))
                 && source
-                    .graph()
+                    .checked()
                     .protocol(protocol)
                     .is_some_and(|selected| std::ptr::eq(selected, system.protocol()))
         }
@@ -2102,12 +2102,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                         continue;
                     }
                     if let Some(label) = generation.registration_label {
-                        prefix.admit_work(super::key_units(
-                            document,
-                            label,
-                            position,
-                            "registration",
-                        ))?;
+                        prefix.admit_work(key_units(document, label, position, "registration"))?;
                         if document.observations[label].keys.get("registration")
                             != document.observations[position].keys.get("registration")
                         {
@@ -2195,12 +2190,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                         continue;
                     }
                     if let Some(label) = generation.registration_label {
-                        prefix.admit_work(super::key_units(
-                            document,
-                            label,
-                            position,
-                            "registration",
-                        ))?;
+                        prefix.admit_work(key_units(document, label, position, "registration"))?;
                         if document.observations[label].keys.get("registration")
                             != document.observations[position].keys.get("registration")
                         {
@@ -2393,7 +2383,7 @@ fn inspect_origin<'p, M: MemoryModel>(
             else {
                 continue;
             };
-            prefix.admit_work(super::key_units(document, a, b, "registration"))?;
+            prefix.admit_work(key_units(document, a, b, "registration"))?;
             if generation.registration.template_index() == other.registration.template_index()
                 && document.observations[a].keys.get("registration")
                     == document.observations[b].keys.get("registration")

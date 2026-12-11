@@ -239,7 +239,7 @@ pub(super) fn selected_cycle() -> (AdmittedCompositionFixture, PlannerDeclaratio
     let fixture = AdmittedCompositionFixture::new(CompositionCase::CyclicSelected);
     let composition = fixture
         .source
-        .graph()
+        .checker_record()
         .compositions()
         .first()
         .expect("one selected composition");
@@ -252,7 +252,7 @@ fn selected_multi_cycle() -> (AdmittedCompositionFixture, PlannerDeclaration) {
     let fixture = AdmittedCompositionFixture::new(CompositionCase::CyclicMultiSelected);
     let composition = fixture
         .source
-        .graph()
+        .checker_record()
         .compositions()
         .first()
         .expect("one selected composition");
@@ -265,7 +265,7 @@ fn selected_acyclic_prefix() -> (AdmittedCompositionFixture, PlannerDeclaration)
     let fixture = AdmittedCompositionFixture::new(CompositionCase::AcyclicPrefixSelected);
     let composition = fixture
         .source
-        .graph()
+        .checker_record()
         .compositions()
         .first()
         .expect("one selected composition");

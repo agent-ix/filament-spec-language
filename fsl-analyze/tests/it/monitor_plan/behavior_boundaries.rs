@@ -10,7 +10,7 @@ fn derived(
     produce(
         package,
         fsl_semantics::library::LibraryName::new("boundary").expect("a library name"),
-        package.graph().temporal_clauses()[0].clause(),
+        package.checked().temporal_clauses()[0].clause(),
         target,
         &TimingObligationSettings::default(),
     )

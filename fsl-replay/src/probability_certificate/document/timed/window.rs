@@ -2445,7 +2445,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
     if objective.chain.is_some()
         || objective.form != super::TimedProbabilityForm::TimeWindowMeasure
         || objective.route != route
-        || objective.unit != timed.source().unit_node
+        || objective.unit != *timed.source().unit_node()
         || objective.scale != scale
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch.into());

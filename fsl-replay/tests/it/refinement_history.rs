@@ -12,8 +12,8 @@ use fsl_replay::{
     ConcreteStep, EvalFailure, HiddenSlot, HistoryValues, MappingFailure, MappingRowRef, ObjectKey,
     RefinementPosition, StepVerdict, Undetermined,
 };
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::state::ModelState;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::refinement_aux::{
@@ -89,8 +89,9 @@ fn codes(found: &[Refused]) -> Vec<(Code, Option<&'static str>)> {
 }
 
 /// The clause identities of `graph`'s state clauses.
-fn identities(graph: &CheckedGraph) -> Vec<filament_exact::NodeKey> {
+fn identities(graph: &SourceCheckedGraph) -> Vec<filament_exact::NodeKey> {
     graph
+        .checked()
         .state_clauses()
         .iter()
         .map(|clause| clause.identity().clone())
@@ -145,8 +146,8 @@ fn a_history_row_leaves_the_concrete_model_as_it_was() {
     );
     let (with, without) = (unit.world(&with), unit.world(&without));
     assert_eq!(
-        identities(with.package().graph()),
-        identities(without.package().graph())
+        identities(with.package().checker_record()),
+        identities(without.package().checker_record())
     );
     let successors = |world: &World<'_>| {
         let system = world.concrete_system(UNLIMITED);
@@ -814,11 +815,7 @@ fn decimal_and_enum_history_rows_check_and_key() {
             register_history(&format!("{LAST}\n{row}"))
         ));
         let refinement = world.refinement();
-        let checked: Vec<&str> = refinement
-            .history()
-            .iter()
-            .map(|row| row.field())
-            .collect();
+        let checked: Vec<&str> = refinement.history().iter().map(|row| row.field()).collect();
         assert_eq!(checked, ["last", "d"], "{declared} = {initial}");
         let system = world.concrete_system(UNLIMITED);
         let values = initial_history(

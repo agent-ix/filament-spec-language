@@ -10,6 +10,7 @@
 
 use crate::derived_request_support::{counter_body, settled, settled_owned, written};
 use filament_checked::model::capability::Capability;
+use filament_checked::model::terminal::TerminalMismatch;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -36,7 +37,6 @@ use fsl_route::model_request::{ModelRequest, WrittenRequest};
 use fsl_route::reductions::Reductions;
 use fsl_route::request::items_from_requirements;
 use fsl_route::request::{DerivedLimits, ExtentClassification, ItemKind, RequestItem};
-use fsl_semantics::check::TerminalMismatch;
 use fsl_semantics::family::{ClaimExtent, Requirements};
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
@@ -52,7 +52,7 @@ use crate::zone_search::{rpc, rpc_claim_without_protocol_profile, INFINITE};
 /// occurrence at ordinal 0.
 fn root_claim(package: &CheckedPackage, identity: &str) -> OccurrenceKey {
     let (_, key) = package
-        .graph()
+        .checker_record()
         .model_roots()
         .find(|(selection, _)| selection.identity == identity)
         .unwrap_or_else(|| panic!("a model_root for {identity}"));
@@ -282,8 +282,8 @@ fn a_tick_subjects_derived_items_route_to_en6_alone() {
     };
     // FR-243: the authored clause over the tick subject is a timed item,
     // so its record routes to EN-6 alone too.
-    let graph = world.package.graph();
-    let occurrence = node_occurrence(&graph.temporal_clauses()[0]);
+    let graph = world.package.checker_record();
+    let occurrence = node_occurrence(&graph.checked().temporal_clauses()[0]);
     assert!(graph
         .requirements()
         .get(&occurrence)
@@ -515,7 +515,7 @@ fn a_derived_model_item_refuses_a_run_over_another_subject() {
 /// The terminal node key `package` holds for its one model, with that
 /// model's alias; `None` for a model with no declaration.
 fn terminal_key(package: &CheckedPackage) -> (String, Option<filament_exact::NodeKey>) {
-    let [terminal] = package.graph().terminals() else {
+    let [terminal] = package.checked().terminals() else {
         panic!("one selected model");
     };
     (
@@ -882,7 +882,7 @@ fn a_subject_reading_several_model_selections_has_no_derived_request_item() {
         &format!("{DENSE}{CONTRACTS}{}{clause}", refinement("self.inflight")),
     )
     .unwrap_or_else(|refusals| panic!("{refusals:?}"));
-    assert_eq!(world.package.graph().model_selections().len(), 2);
+    assert_eq!(world.package.checked().model_selections().len(), 2);
     let one = ModelSubject {
         simulation: world.concrete_request(),
         proof_bounds: Vec::new(),
@@ -986,10 +986,10 @@ fn a_protocol_subject_over_a_timed_model_gains_no_time_lock_freedom_item() {
          finish Done as (d: Boolean) { true };\n\
          }\n",
     );
-    let graph = world.package.graph();
-    let protocol = graph.protocol("P").expect("P");
+    let graph = world.package.checker_record();
+    let protocol = graph.checked().protocol("P").expect("P");
     assert_eq!(protocol.node(), None);
-    let clause = node_occurrence(&graph.temporal_clauses()[0]);
+    let clause = node_occurrence(&graph.checked().temporal_clauses()[0]);
     let record = Requirements::new(Capability::TemporalSatisfaction, ClaimExtent::Bounded);
     let selections: BTreeSet<&str> = [PACKAGE].into_iter().collect();
     let mut request = ModelRequest::new();

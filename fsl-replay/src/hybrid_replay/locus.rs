@@ -8,8 +8,8 @@
 //! make a forged document agree with itself.
 
 use fsl_package_base::wire_id::WireGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{HybridFormula, HybridTerm, HybridTermHome};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -19,7 +19,7 @@ use crate::hybrid_replay::{ExpressionLocus, ExpressionSite, TermLocus};
 /// model expression back to its checked expression path.
 #[implements("FR-1051-AC-2")]
 pub(crate) fn counterexample_locus(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     wire: &WireGraph,
     claim: usize,
     locus: &Value,
@@ -114,7 +114,7 @@ pub(crate) fn counterexample_locus(
 /// The checked expression term at a resolved locus.
 #[implements("FR-1051-AC-2")]
 pub(crate) fn term_at_locus<'a>(
-    graph: &'a CheckedGraph,
+    graph: &'a SourceCheckedGraph,
     claim_index: usize,
     locus: &ExpressionLocus,
 ) -> Option<&'a HybridTerm> {

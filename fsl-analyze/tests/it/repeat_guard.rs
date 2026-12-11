@@ -91,7 +91,7 @@ impl Fixture {
 
     fn item(&self) -> ModelCheckItem<'_> {
         ModelCheckItem::Clause {
-            clause: self.checked.graph().temporal_clauses()[0].clause(),
+            clause: self.checked.checked().temporal_clauses()[0].clause(),
             letters: self.letters,
         }
     }
@@ -154,7 +154,10 @@ fn a_repeat_visible_and_guard_read_the_latest_body_attempt_result() {
         .expect("the protocol checks");
     let repeat = &checked.slots().repeats()[0];
     assert_eq!(repeat.maximum(), Some(2));
-    assert!(repeat.post_test(), "the guard reads its body attempt result");
+    assert!(
+        repeat.post_test(),
+        "the guard reads its body attempt result"
+    );
     assert!(repeat.decisions_read_body());
     assert_eq!(repeat.visible().len(), 1);
     let binder = checked

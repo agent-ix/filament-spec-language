@@ -270,7 +270,7 @@ fn reset_ratios_bind_same_named_models_to_the_claims_own_package() {
             let bytes = serde_json::to_vec(&document(&record)).expect("certificate JSON");
             let identity = claim_identity(world.claim(name)).expect("checked identity");
             let checked = world.checker().check_document(
-                world.package.graph().probabilistic_model().claims(),
+                world.package.checked().probabilistic_model().claims(),
                 &identity,
                 &bytes,
                 limits(),
@@ -1092,9 +1092,10 @@ fn assert_restricted_r_requires_general(world: &World, name: &str, fixture: &str
         &cancel,
     )
     .expect("the reference has an honest restricted-R document");
-    restricted.certificate.identity = claim_identity(
-        crate::claims::claim_ref(world.package.graph(), name),
-    )
+    restricted.certificate.identity = claim_identity(crate::claims::claim_ref(
+        world.package.checker_record(),
+        name,
+    ))
     .expect("the original claim identity");
     for projection in [
         fsl_replay::ResetLongRunProjection::Reset,
@@ -1818,7 +1819,7 @@ fn mismatched_source_metadata_precedes_scoped_worker_evaluation() {
         if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits),
         "the real reward-admitting factory cannot fit in the metadata-only padding"
     );
-    let claim = crate::claims::claim_ref(world.package.graph(), "Upper");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Upper");
     let item = claim_identity(claim).expect("identity");
     offered.certificate.identity = item.clone();
     offered.certificate.optimization = fsl_replay::LongRunOptimization::Minimum;
@@ -1838,7 +1839,7 @@ fn mismatched_source_metadata_precedes_scoped_worker_evaluation() {
     bound.accounting.work_units = u64::try_from(bytes.len()).expect("small document") + 32;
     let scope = filament_exact::WorkScope::new(bound.accounting);
     let result = world.checker().check_document_as_with_work_scope(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &item,
         &bytes,
         fsl_replay::CertificateRole::Claim,

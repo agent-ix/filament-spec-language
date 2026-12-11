@@ -18,7 +18,7 @@ fn record() -> Recording {
         for (index, emitted) in fixture.emit().into_iter().enumerate() {
             let operations = emitted
                 .package
-                .graph()
+                .checked()
                 .state_clauses()
                 .iter()
                 .map(|clause| format!("{:?}", clause.operation()))
@@ -30,6 +30,7 @@ fn record() -> Recording {
     let unit = unit_text("", "true", "false");
     let (graph, _) = checked_prepared(&unit).expect("the compensation unit checks");
     let nodes = graph
+        .checked()
         .protocols()
         .iter()
         .flat_map(|protocol| {

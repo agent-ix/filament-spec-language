@@ -27,13 +27,12 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, Popul
 use fsl_eval::value::S6aRewardEvaluator;
 use fsl_package::CheckedPackage;
 use fsl_replay::ModelCheckLimits;
-use fsl_semantics::check::{
-    PackageDeclarations, RewardEvaluationFailure, RewardEvaluator, SemanticCheckRefusal,
-};
+use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{declared_type_universe_for, ObservationLimits};
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use serde_json::{json, Value as Json};
 
 /// Cancel a request at its first dense elimination poll, after row conversion.
@@ -336,7 +335,7 @@ pub(crate) struct ZeroRewardEvaluator;
 impl RewardEvaluator for ZeroRewardEvaluator {
     fn evaluate(
         &self,
-        _graph: &CheckedGraph,
+        _graph: &filament_checked::CheckedGraph,
         _reward: &CheckedReward,
         _arguments: Vec<Value>,
         _meter: &mut filament_exact::Meter,
@@ -836,8 +835,8 @@ impl World {
         check(
             "source",
             &source,
-            self.package.graph().probabilistic_model().claims(),
-            self.package.graph().probabilistic_facts(),
+            self.package.checked().probabilistic_model().claims(),
+            self.package.checker_record().probabilistic_facts(),
         );
         let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
         let emission = fsl_package::emit(
@@ -883,7 +882,7 @@ impl World {
             .expect("the package route keeps its source claims")
             .claims();
         let package_facts = input
-            .probabilistic_facts()
+            .package_probabilistic_facts()
             .expect("the package route keeps the facts of its claims");
         check("package", &package, package_claims, package_facts);
     }
@@ -891,7 +890,7 @@ impl World {
     /// The reference of the object `key` of `model`'s object type.
     pub(crate) fn reference(&self, model: &Model, key: &str) -> filament_exact::ObjectReference {
         let (effective, universe) = declared_type_universe_for(
-            self.package.graph().model_selections(),
+            self.package.checked().model_selections(),
             &self.documents.packages,
             ModelNormalizationLimits::default(),
             &filament_checked::key::DeclarationKey {
@@ -910,7 +909,7 @@ impl World {
 
     /// The claim declared `name`.
     pub(crate) fn claim(&self, name: &str) -> fsl_replay::ClaimRef<'_> {
-        crate::claims::claim_ref(self.package.graph(), name)
+        crate::claims::claim_ref(self.package.checker_record(), name)
     }
 
     /// The model subject over the initial snapshot.
@@ -951,7 +950,7 @@ pub(crate) fn source_population(
     population: &str,
 ) -> filament_checked::key::DeclarationKey {
     package
-        .graph()
+        .checker_record()
         .source_packages()
         .iter()
         .flat_map(|source| &source.records)

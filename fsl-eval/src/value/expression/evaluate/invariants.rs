@@ -35,9 +35,9 @@ macro_rules! probe_environment {
 macro_rules! probe_package {
     ($identifier:expr, $machine:ident, $package:expr, $objects:expr, $charges:expr, $action:block) => {{
         let package = $package;
-        let graph = package.graph();
+        let graph = package.checked();
         let objects = $objects;
-        let dispatch_tables = graph.evaluator_dispatch_tables();
+        let dispatch_tables = graph.dispatch_tables();
         probe_package_with_dispatch_tables!(
             $identifier,
             $machine,
@@ -58,8 +58,9 @@ macro_rules! probe_package_with_dispatch_tables {
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let _fault = {
             let mut __probe_machine_storage = CheckedMachine::new(
-                graph.evaluator_scope(),
+                graph.scope(),
                 graph,
+                None,
                 &objects,
                 &mut meter,
                 &dispatch_tables,
@@ -144,7 +145,7 @@ fn iteration<'a>(node: CheckedNode<'a>) -> Box<Iteration<CheckedNode<'a>>> {
 fn reference() -> ObjectReference {
     let (package, _) = super::tests::population_function_package();
     let object_type = package
-        .graph()
+        .checked()
         .scope()
         .types()
         .object_types()
@@ -219,24 +220,34 @@ fn claim_level(machine: &mut CheckedMachine<'_, '_>) {
     ));
 }
 
+/// A machine over `graph` with the graph's own dispatch tables.
+fn graph_machine<'a, 'meter>(
+    graph: &'a filament_checked::CheckedGraph,
+    objects: &'a ObjectEnvironment,
+    meter: &'meter mut Meter,
+) -> CheckedMachine<'a, 'meter> {
+    let tables = graph.dispatch_tables();
+    Machine::new(graph.scope(), graph, None, objects, meter, tables)
+}
+
 fn earlier_charge_controls<'a>(
     package: &'a fsl_package::CheckedPackage,
     objects: &'a ObjectEnvironment,
     point: ChargePoint,
     action: impl for<'meter> FnMut(&mut CheckedMachine<'a, 'meter>) -> Result<(), Halt>,
 ) {
-    let graph = package.graph();
+    let graph = package.checked();
     earlier_charge_controls_with_dispatch_tables(
         graph,
         objects,
         point,
-        graph.evaluator_dispatch_tables(),
+        graph.dispatch_tables(),
         action,
     );
 }
 
 fn earlier_charge_controls_with_dispatch_tables<'a>(
-    graph: &'a fsl_semantics::CheckedGraph,
+    graph: &'a filament_checked::CheckedGraph,
     objects: &'a ObjectEnvironment,
     point: ChargePoint,
     dispatch_tables: &'a [filament_checked::model::dispatch::DispatchTable],
@@ -262,8 +273,9 @@ fn earlier_charge_controls_with_dispatch_tables<'a>(
             });
         }
         let mut machine = Machine::new(
-            graph.evaluator_scope(),
+            graph.scope(),
             graph,
+            None,
             objects,
             &mut meter,
             dispatch_tables,
@@ -463,7 +475,7 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
         (None, usize::MAX),
     ] {
         let package = checked_dispatch_package();
-        let graph = package.graph();
+        let graph = package.checked();
         let dispatch_tables = evaluator_dispatch_table_with_candidate(
             filament_checked::construct::dispatch_candidate(selected, precondition, vec![]),
         );
@@ -539,15 +551,9 @@ fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
                 guarded.then_some(1).into_iter().collect(),
             ),
         );
-        let graph = package.graph();
+        let graph = package.checked();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = Machine::new(
-            graph.evaluator_scope(),
-            graph,
-            &objects,
-            &mut meter,
-            graph.evaluator_dispatch_tables(),
-        );
+        let mut machine = graph_machine(graph, &objects, &mut meter);
         seed_value(&mut machine, Value::Reference(receiver.clone()));
         machine
             .apply(node.root())
@@ -563,15 +569,9 @@ fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
         assert_eq!(admitted_charge_points(&meter), expected);
     }
     let package = checked_dispatch_package();
-    let graph = package.graph();
+    let graph = package.checked();
     let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-    let mut machine = Machine::new(
-        graph.evaluator_scope(),
-        graph,
-        &objects,
-        &mut meter,
-        graph.evaluator_dispatch_tables(),
-    );
+    let mut machine = graph_machine(graph, &objects, &mut meter);
     machine
         .push_frame(vec![Some(Value::Reference(receiver.clone()))], vec![], None)
         .unwrap_or_else(|_| panic!("the receiver fixture frame admits"));
@@ -603,13 +603,7 @@ fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
         ValueType::Boolean,
     );
     let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-    let mut machine = Machine::new(
-        graph.evaluator_scope(),
-        graph,
-        &objects,
-        &mut meter,
-        graph.evaluator_dispatch_tables(),
-    );
+    let mut machine = graph_machine(graph, &objects, &mut meter);
     seed_value(&mut machine, Value::Reference(receiver));
     machine
         .apply(node.root())
@@ -725,7 +719,13 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
         fsl_package::EmitLimits::fixture(),
     )
     .unwrap();
-    let callee = library.graph().callable("Body").unwrap().identity().clone();
+    let callee = library
+        .checked()
+        .functions()
+        .callable("Body")
+        .unwrap()
+        .identity()
+        .clone();
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
@@ -767,16 +767,10 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
         function: 0,
         arguments: vec![],
     });
-    let graph = package.graph();
+    let graph = package.checked();
     let objects = ObjectEnvironment::default();
     let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-    let mut machine = Machine::new(
-        graph.evaluator_scope(),
-        graph,
-        &objects,
-        &mut meter,
-        graph.evaluator_dispatch_tables(),
-    );
+    let mut machine = graph_machine(graph, &objects, &mut meter);
     machine
         .apply(node.root())
         .unwrap_or_else(|_| panic!("admitted imported callable"));
@@ -818,15 +812,9 @@ fn quantity_operation_and_ordering_rejections_reach_the_real_typed_operators() {
     });
     let (package, _) = super::tests::population_function_package();
     let objects = ObjectEnvironment::default();
-    let graph = package.graph();
+    let graph = package.checked();
     let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-    let mut machine = Machine::new(
-        graph.evaluator_scope(),
-        graph,
-        &objects,
-        &mut meter,
-        graph.evaluator_dispatch_tables(),
-    );
+    let mut machine = graph_machine(graph, &objects, &mut meter);
     machine.units = UnitScope::new(&units);
     assert!(!machine
         .order(
@@ -930,18 +918,12 @@ fn query_stop_provenance_rejects_a_missing_selected_position_at_the_real_quantif
             )
             .unwrap(),
     );
-    let graph = package.graph();
-    let node = graph.function_state(0).unwrap().body();
+    let graph = package.checked();
+    let node = graph.functions().function_state(0).unwrap().body();
     let objects = ObjectEnvironment::default();
     for missing_position in [true, false] {
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = Machine::new(
-            graph.evaluator_scope(),
-            graph,
-            &objects,
-            &mut meter,
-            graph.evaluator_dispatch_tables(),
-        );
+        let mut machine = graph_machine(graph, &objects, &mut meter);
         claim_level(&mut machine);
         let mut i = iteration(node);
         i.state.next = 1;
@@ -1311,7 +1293,7 @@ fn the_reader_and_edge_reads_refuse_a_stored_value_of_another_type() {
     let field = FieldRef::new(reference().object_type().clone(), "edge");
     let storage = object_package(ValueType::Boolean, filament_exact::Presence::Optional);
     let closure = filament_semantic_value::object_closure::ObjectClosure::new(
-        storage.graph().scope().types(),
+        storage.checked().scope().types(),
         [(
             reference(),
             vec![("edge", FieldValue::Present(Value::Boolean(true)))],
@@ -1320,16 +1302,10 @@ fn the_reader_and_edge_reads_refuse_a_stored_value_of_another_type() {
     )
     .unwrap();
     let package = object_package(reference_type.clone(), filament_exact::Presence::Required);
-    let graph = package.graph();
+    let graph = package.checked();
     let objects = ObjectEnvironment::new(closure);
     let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-    let mut machine = Machine::new(
-        graph.evaluator_scope(),
-        graph,
-        &objects,
-        &mut meter,
-        graph.evaluator_dispatch_tables(),
-    );
+    let mut machine = graph_machine(graph, &objects, &mut meter);
     let literal = body(|_| NodeKind::Literal(CheckedLiteral(Value::Boolean(true))));
     assert!(matches!(
         machine.edge_targets(literal.root(), &reference(), &field),
@@ -1418,7 +1394,7 @@ fn edge_traversal_shape_probes_reach_all_seven_detecting_sites() {
         // Only the checked machine's field declaration is deliberately mismatched.
         let storage = object_package(stored_type, filament_exact::Presence::Optional);
         let closure = filament_semantic_value::object_closure::ObjectClosure::new(
-            storage.graph().scope().types(),
+            storage.checked().scope().types(),
             [(reference(), vec![("edge", stored)])],
             &[],
         )
@@ -1428,7 +1404,7 @@ fn edge_traversal_shape_probes_reach_all_seven_detecting_sites() {
         // on the slot itself.
         let package = object_package(expected, filament_exact::Presence::Required);
         let declared = package
-            .graph()
+            .checked()
             .scope()
             .types()
             .attributes(reference().object_type().clone())
@@ -1437,7 +1413,7 @@ fn edge_traversal_shape_probes_reach_all_seven_detecting_sites() {
             .next()
             .unwrap();
         let slot = closure
-            .attribute(storage.graph().scope().types(), &reference(), &field)
+            .attribute(storage.checked().scope().types(), &reference(), &field)
             .unwrap()
             .clone();
         let fault = match CheckedMachine::slot_edge_targets(declared.field(), &slot) {
@@ -1450,21 +1426,15 @@ fn edge_traversal_shape_probes_reach_all_seven_detecting_sites() {
     for stored in [FieldValue::Absent, FieldValue::Null] {
         let package = object_package(reference_type.clone(), filament_exact::Presence::Optional);
         let closure = filament_semantic_value::object_closure::ObjectClosure::new(
-            package.graph().scope().types(),
+            package.checked().scope().types(),
             [(reference(), vec![("edge", stored)])],
             &[],
         )
         .unwrap();
         let objects = ObjectEnvironment::new(closure);
-        let graph = package.graph();
+        let graph = package.checked();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let m = Machine::new(
-            graph.evaluator_scope(),
-            graph,
-            &objects,
-            &mut meter,
-            graph.evaluator_dispatch_tables(),
-        );
+        let m = graph_machine(graph, &objects, &mut meter);
         assert!(m
             .edge_targets(literal.root(), &reference(), &field)
             .unwrap_or_else(|_| panic!("optional empty edge"))
@@ -1559,7 +1529,7 @@ fn real_required_reference_and_sequence_edges_have_the_uncharged_valid_prefix() 
         (ValueType::collection(sequence_type), sequence),
     ] {
         let package = object_package(value_type.clone(), filament_exact::Presence::Required);
-        let graph = package.graph();
+        let graph = package.checked();
         let closure = filament_semantic_value::object_closure::ObjectClosure::new(
             graph.scope().types(),
             [(
@@ -1571,13 +1541,7 @@ fn real_required_reference_and_sequence_edges_have_the_uncharged_valid_prefix() 
         .unwrap();
         let objects = ObjectEnvironment::new(closure);
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = Machine::new(
-            graph.evaluator_scope(),
-            graph,
-            &objects,
-            &mut meter,
-            graph.evaluator_dispatch_tables(),
-        );
+        let mut machine = graph_machine(graph, &objects, &mut meter);
         let targets = machine
             .edge_targets(literal.root(), &receiver, &field)
             .unwrap_or_else(|_| panic!("admitted required edge"));
@@ -1662,7 +1626,7 @@ fn an_out_of_type_stored_value_is_refused_at_the_public_call_and_evaluate_entrie
             .unwrap(),
     );
     let checked = package
-        .graph()
+        .checker_record()
         .check_expression(
             vec![(
                 "receiver".to_owned(),
@@ -1679,7 +1643,7 @@ fn an_out_of_type_stored_value_is_refused_at_the_public_call_and_evaluate_entrie
     let storage = object_package(ValueType::Integer, filament_exact::Presence::Required);
     for stored in [-1_i64, 1_i64] {
         let closure = filament_semantic_value::object_closure::ObjectClosure::new(
-            storage.graph().scope().types(),
+            storage.checked().scope().types(),
             [(
                 reference(),
                 vec![(
@@ -1983,16 +1947,10 @@ fn stack_extraction_and_frame_producers_report_their_own_invariants() {
 #[trace("TC-917", "FR-090-AC-16")]
 fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix() {
     let (package, _) = super::tests::population_function_package();
-    let graph = package.graph();
+    let graph = package.checked();
     let objects = ObjectEnvironment::default();
     let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-    let mut machine = Machine::new(
-        graph.evaluator_scope(),
-        graph,
-        &objects,
-        &mut meter,
-        graph.evaluator_dispatch_tables(),
-    );
+    let mut machine = graph_machine(graph, &objects, &mut meter);
     seed_value(&mut machine, Value::Boolean(true));
     assert!(matches!(
         machine.pop().unwrap_or_else(|_| panic!("pop")),
@@ -2071,7 +2029,8 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
         fsl_forms::Expression::boolean(true),
         fsl_forms::Expression::boolean(false),
     );
-    let branch = graph
+    let branch = package
+        .checker_record()
         .check_expression(
             vec![],
             &branch_expression,
@@ -2530,7 +2489,7 @@ fn iteration_resume_finish_and_stop_reporting_reach_distinct_producers() {
 #[trace("TC-917", "FR-090-AC-16")]
 fn scalar_query_resume_retains_the_valid_result_and_preserves_earlier_stops() {
     let (package, _) = super::tests::population_function_package();
-    let graph = package.graph();
+    let graph = package.checked();
     let objects = ObjectEnvironment::default();
     for (visit, result) in [
         (Visit::Forall, Value::Boolean(false)),
@@ -2564,13 +2523,7 @@ fn scalar_query_resume_retains_the_valid_result_and_preserves_earlier_stops() {
             result_type,
         );
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = Machine::new(
-            graph.evaluator_scope(),
-            graph,
-            &objects,
-            &mut meter,
-            graph.evaluator_dispatch_tables(),
-        );
+        let mut machine = graph_machine(graph, &objects, &mut meter);
         let mut pending = iteration(root.root());
         pending.state.awaiting = true;
         pending.state.next = 1;
@@ -2630,7 +2583,7 @@ fn fold_resume_and_finish_retain_the_real_accumulator_and_earlier_stop() {
         }
     }
     let (package, _) = super::tests::population_function_package();
-    let graph = package.graph();
+    let graph = package.checked();
     let objects = ObjectEnvironment::default();
     let source_type = ValueType::collection(filament_exact::CollectionType::new(
         CollectionKind::Sequence,
@@ -2652,13 +2605,7 @@ fn fold_resume_and_finish_retain_the_real_accumulator_and_earlier_stop() {
     );
     for resume in [false, true] {
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = Machine::new(
-            graph.evaluator_scope(),
-            graph,
-            &objects,
-            &mut meter,
-            graph.evaluator_dispatch_tables(),
-        );
+        let mut machine = graph_machine(graph, &objects, &mut meter);
         run(&mut machine, root.root(), resume).unwrap_or_else(|_| panic!("valid fold accumulator"));
         assert!(matches!(machine.values.as_slice(), [Value::Boolean(true)]));
         assert_eq!(machine.iterations, 0);
@@ -2726,16 +2673,10 @@ fn record_present_value_branch_has_a_local_count_and_zip_proof() {
 macro_rules! slot_owner_after_step {
     ($slots:expr, $slot:expr, |$m:ident| $step:expr) => {{
         let (package, _) = super::tests::population_function_package();
-        let graph = package.graph();
+        let graph = package.checked();
         let objects = ObjectEnvironment::default();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = Machine::new(
-            graph.evaluator_scope(),
-            graph,
-            &objects,
-            &mut meter,
-            graph.evaluator_dispatch_tables(),
-        );
+        let mut machine = graph_machine(graph, &objects, &mut meter);
         machine.owners = Some(Owners::default());
         machine
             .push_frame(
@@ -2939,15 +2880,9 @@ fn a_dispatched_call_binds_the_receivers_owner_to_its_callee_frames() {
                 guarded.then_some(1).into_iter().collect(),
             ),
         );
-        let graph = package.graph();
+        let graph = package.checked();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = Machine::new(
-            graph.evaluator_scope(),
-            graph,
-            &objects,
-            &mut meter,
-            graph.evaluator_dispatch_tables(),
-        );
+        let mut machine = graph_machine(graph, &objects, &mut meter);
         machine.owners = Some(Owners::default());
         if let Some(owners) = machine.owners.as_mut() {
             owners.begin_step();

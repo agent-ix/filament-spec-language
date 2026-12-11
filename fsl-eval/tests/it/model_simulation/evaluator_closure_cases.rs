@@ -2,13 +2,13 @@
 //! State, terminal and claim entries over the same admitted counter states.
 
 use super::*;
+use filament_checked::model::terminal::TerminalDeclaration;
 use filament_eval::FamilyOutcome;
 use filament_exact::{ChargePoint, Meter, Outcome as ValueOutcome};
 use fsl_eval::value::{
     evaluate_state_predicate, evaluate_terminal_predicate, CheckedPackageEvaluation,
 };
 use fsl_foundation::QualifiedName;
-use filament_checked::model::terminal::TerminalDeclaration;
 use fsl_semantics::model::observation::{AdmittedObservations, SelfKind};
 
 #[test]
@@ -42,7 +42,7 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
         let reference = world.reference("c1");
         let TerminalDeclaration::When(terminal) = world
             .package
-            .graph()
+            .checker_record()
             .terminal("M")
             .expect("the selected model has its terminal declaration")
             .declaration()
@@ -52,8 +52,10 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
         let (_, target) = fsl_semantics::source::node_predicates(
             world
                 .package
-                .graph()
-                .state_graph_claim("One")
+                .checked()
+                .state_graph_claims()
+                .iter()
+                .find(|claim| claim.name() == "One")
                 .expect("the authored claim checks")
                 .form(),
         );
@@ -63,7 +65,7 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
         let mut terminal_meter = Meter::new(UNLIMITED);
         let terminal = evaluate_terminal_predicate(
             &world.package,
-            terminal,
+            &terminal,
             &current.environment,
             Some(reference.clone()),
             &mut terminal_meter,
@@ -82,7 +84,7 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
             usage: Default::default(),
             clause: world
                 .package
-                .graph()
+                .checked()
                 .state_clause("OneNow")
                 .unwrap()
                 .identity()
@@ -165,7 +167,7 @@ fn rewards_run_the_checked_arithmetic_and_charge_the_kernel_operations() {
         vec![increment()],
         "reward cost on M::Counter::increment = 2 + 3;",
     );
-    let [reward] = world.package.graph().probabilistic_model().rewards() else {
+    let [reward] = world.package.checked().probabilistic_model().rewards() else {
         panic!("one actual checked reward");
     };
     let mut meter = Meter::new(UNLIMITED);

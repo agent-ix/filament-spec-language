@@ -4,9 +4,9 @@
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 use fsl_foundation::{Code, SourceIdentity};
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::intake::SelectedModels;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// S1 to S3 of `header` and `declarations` under `mode`; S1 and S2 must
@@ -15,7 +15,7 @@ fn check_in(
     header: &str,
     declarations: &str,
     mode: CheckMode,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let text = format!("language \"ix:native\" edition \"1-draft\";\n{header}{declarations}\n");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -44,7 +44,7 @@ fn check_in(
 
 const V: &str = "profile v = \"filament.value.complete/v1\";\n";
 
-fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(declarations: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     check_in(V, declarations, CheckMode::Linked)
 }
 

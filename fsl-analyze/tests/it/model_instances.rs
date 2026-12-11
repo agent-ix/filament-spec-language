@@ -269,7 +269,7 @@ impl World {
                 &fsl_eval::value::S6aRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
-        let [node] = graph.temporal_clauses() else {
+        let [node] = graph.checked().temporal_clauses() else {
             panic!("one declared clause");
         };
         let clause = node.clause().clone();
@@ -387,7 +387,7 @@ impl World {
             )
             .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
         let package = CheckedPackage::link(graph);
-        let [claim] = package.graph().state_graph_claims() else {
+        let [claim] = package.checked().state_graph_claims() else {
             panic!("one declared claim");
         };
         let run = check_state_graph(
@@ -429,7 +429,7 @@ impl World {
                     letters: &letters,
                 },
                 Some(&fsl_replay::node_occurrence(
-                    &package.graph().temporal_clauses()[0],
+                    &package.checked().temporal_clauses()[0],
                 )),
                 fsl_replay::SmtEncodingLimits::default(),
             )
@@ -595,7 +595,7 @@ fn excluded_keys_are_initially_unadmitted_and_deduplicated_in_instance_order() {
     let package = world.formula("Thing", "always holds(true)");
     let system = ModelSystem::new(world.subject(&package, universes).simulation)
         .expect("the bounded subject admits");
-    let [clause] = package.graph().temporal_clauses() else {
+    let [clause] = package.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
     assert_eq!(
@@ -639,7 +639,7 @@ fn metered_instances_cross_populations_in_order_and_take_a_repeated_key_once() {
         let package = world.formula("Thing", "always holds(true)");
         let system = ModelSystem::new(world.subject(&package, universes(listed)).simulation)
             .expect("the bounded subject admits");
-        let [clause] = package.graph().temporal_clauses() else {
+        let [clause] = package.checked().temporal_clauses() else {
             panic!("one temporal clause");
         };
         let over = &clause.clause().over().1;
@@ -705,7 +705,7 @@ fn state_graph_claims_share_temporal_instance_and_excluded_key_order() {
     let package = world.formula("Thing", "always holds(true)");
     let system = ModelSystem::new(world.subject(&package, bounded.clone()).simulation)
         .expect("the bounded subject admits");
-    let [temporal] = package.graph().temporal_clauses() else {
+    let [temporal] = package.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
     let temporal_instances = system
@@ -758,7 +758,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         }),
         "the initial state must hold key s with its most-specific Switch type: {held_references:?}"
     );
-    let clauses = package.graph().hyper_clauses();
+    let clauses = package.checked().hyper_clauses();
     assert_eq!(clauses.len(), 2);
     let thing_clause = &clauses[0];
     let thing_index = thing_clause
@@ -819,7 +819,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("the unrelated parameter checks: {refusals:?}"));
-    let [unrelated] = graph.hyper_clauses() else {
+    let [unrelated] = graph.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
     assert!(graph.hyper_clause_facts()[0]
@@ -1290,7 +1290,7 @@ impl World {
         let package = self.formula(over, formula);
         let system = ModelSystem::new(self.subject(&package, universes.clone()).simulation)
             .expect("the subject admits");
-        let node = &package.graph().temporal_clauses()[0];
+        let node = &package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("an unguarded clause");
         check_model(
             ModelCheckRequest {
@@ -1325,7 +1325,7 @@ impl World {
         let package = self.clause_text(&format!("M::{over}"), activation, formula);
         let system = ModelSystem::new(self.subject(&package, universes.clone()).simulation)
             .expect("the subject admits");
-        let node = &package.graph().temporal_clauses()[0];
+        let node = &package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("a clause");
         check_model(
             ModelCheckRequest {
@@ -1361,7 +1361,7 @@ impl World {
         let package = self.clause_text(&format!("M::{over}"), activation, "always holds(true)");
         let system = ModelSystem::new(self.subject(&package, universes).simulation)
             .expect("the subject admits");
-        let node = &package.graph().temporal_clauses()[0];
+        let node = &package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("a clause");
         let start = system
             .initial_states()
@@ -1389,7 +1389,7 @@ impl World {
         let package = self.formula(over, formula);
         let system = ModelSystem::new(self.subject(&package, universes).simulation)
             .expect("the subject admits");
-        let node = &package.graph().temporal_clauses()[0];
+        let node = &package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("an unguarded clause");
         let start = system
             .initial_states()
@@ -1493,9 +1493,9 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
     // S3 admits the clause with both overlapping populations: it checks, and
     // its requirement record names each population as a domain.
     let package = world.formula("Dog", "always holds(true)");
-    assert_eq!(package.graph().temporal_clauses().len(), 1);
+    assert_eq!(package.checked().temporal_clauses().len(), 1);
     let populations = package
-        .graph()
+        .checker_record()
         .requirements()
         .values()
         .filter_map(|record| match record.requirements().extent() {
@@ -1666,7 +1666,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
         assert!(bytes.simulation.source_package().is_none());
         let source_system = ModelSystem::new(source.simulation.clone()).expect("source admits");
         let bytes_system = ModelSystem::new(bytes.simulation.clone()).expect("package admits");
-        let node = &package.graph().temporal_clauses()[0];
+        let node = &package.checked().temporal_clauses()[0];
         let key = node.identity();
         let (package_source_clause, _) = input
             .temporal_clause_with_source(
@@ -1928,7 +1928,7 @@ fn the_populations_a_guard_names_join_the_clauses() {
     let named = "exists(o in allInstances<M::Lamp>(M::lamps) : true)";
     let domains = |package: &CheckedPackage| {
         package
-            .graph()
+            .checker_record()
             .requirements()
             .values()
             .filter_map(|record| match record.requirements().extent() {
@@ -1944,7 +1944,7 @@ fn the_populations_a_guard_names_join_the_clauses() {
     };
     let populations = |package: &CheckedPackage| {
         use fsl_semantics::source::NodeWalk;
-        let node = &package.graph().temporal_clauses()[0];
+        let node = &package.checked().temporal_clauses()[0];
         let mut named: Vec<String> = node
             .conditions()
             .values()
@@ -1995,12 +1995,12 @@ fn the_populations_a_guard_names_join_the_clauses() {
 
     let elements = |package: &CheckedPackage| {
         package
-            .graph()
+            .checker_record()
             .requirements()
             .keys()
             .flat_map(|key| {
                 package
-                    .graph()
+                    .checker_record()
                     .item_elements(key)
                     .expect("a record")
                     .expect("resolves")
@@ -2064,7 +2064,7 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
         let package = package_for(formula);
         let subject = world.subject(&package, bounded.clone());
         let system = ModelSystem::new(subject.simulation.clone()).expect("the subject admits");
-        let node = &package.graph().temporal_clauses()[0];
+        let node = &package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("an unguarded clause");
         check_model(
             ModelCheckRequest {
@@ -2125,7 +2125,7 @@ fn letters_refuse_a_non_reference_over() {
             .simulation,
     )
     .expect("the subject admits");
-    let node = &package.graph().temporal_clauses()[0];
+    let node = &package.checked().temporal_clauses()[0];
     assert_eq!(
         system.clause_letters(node).err(),
         Some(LettersRefusal::OverNotReference)
@@ -2204,7 +2204,7 @@ fn an_atom_that_is_no_holds_atom_of_the_clause_is_a_fault() {
             .simulation,
     )
     .expect("the subject admits");
-    let node = &package.graph().temporal_clauses()[0];
+    let node = &package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("an unguarded clause");
     let formula = node.clause().formula();
     let not_holds = (0..formula.nodes().len())
@@ -2241,7 +2241,7 @@ fn a_refused_holds_evaluation_is_a_refusal_of_the_atom_and_of_the_check() {
     let bounded = || universes(&[("PM", &["a", "b"])]);
     let system = ModelSystem::new(world.subject(&package, bounded()).simulation)
         .expect("the subject admits");
-    let node = &package.graph().temporal_clauses()[0];
+    let node = &package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("an unguarded clause");
     let start = system
         .initial_states()
@@ -2310,7 +2310,7 @@ fn a_state_is_observed_once_for_all_the_reads_of_it() {
             .simulation,
     )
     .expect("the subject admits");
-    let node = &package.graph().temporal_clauses()[0];
+    let node = &package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("an unguarded clause");
     let start = system
         .initial_states()
@@ -2368,7 +2368,7 @@ fn a_changed_state_is_observed_afresh() {
             .simulation,
     )
     .expect("the subject admits");
-    let node = &package.graph().temporal_clauses()[0];
+    let node = &package.checked().temporal_clauses()[0];
     let atom = holds_atom(node);
     let states = system
         .initial_states()
@@ -2522,7 +2522,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
         )
         .unwrap_or_else(|refusals| panic!("the hyper clause checks: {refusals:?}"));
     let package = CheckedPackage::link(graph);
-    let [clause] = package.graph().hyper_clauses() else {
+    let [clause] = package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
     let both = || universes(&[("P1", &["l", "spare"]), ("Q", &["a", "b"])]);

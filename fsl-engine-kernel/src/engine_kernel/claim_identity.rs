@@ -17,7 +17,7 @@ pub fn claim_identity(
     claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim
-        .facts()
+        .claim()
         .occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let ordinal = occurrence.origin().ordinal();

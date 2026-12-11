@@ -40,12 +40,13 @@ use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 
-use super::refusal::{CheckCause, PredicateRole, SemanticCheckRefusal, StateGraphCause};
+use super::refusal::{CheckCause, SemanticCheckRefusal, StateGraphCause};
+use super::source_facts::StateGraphClaimFacts;
 use super::state_clause::{check_clause, ClauseDeclarations, ClauseView};
 use crate::family::{CheckContext, CheckOutcome, ClaimExtent, FamilyContract, Requirements};
 use crate::value::layer::HeaderLayer;
-use super::source_facts::StateGraphClaimFacts;
 use filament_checked::model::capability::Capability;
+use filament_checked::model::state_graph::PredicateRole;
 use filament_checked::model::state_graph::{
     CheckedStateGraphClaim, CheckedStatePredicate, OverParameter, StateGraphClaim, StateGraphForm,
     StateGraphFormView,
@@ -141,7 +142,10 @@ impl StateGraphClaimDraft {
 
     /// The provider claim assembled into a package at `occurrence`, with the
     /// facts the provider omits.
-    pub(crate) fn publish(self, occurrence: OccurrenceKey) -> (CheckedStateGraphClaim, StateGraphClaimFacts) {
+    pub(crate) fn publish(
+        self,
+        occurrence: OccurrenceKey,
+    ) -> (CheckedStateGraphClaim, StateGraphClaimFacts) {
         let facts = StateGraphClaimFacts { span: self.span };
         (
             filament_checked::construct::checked_state_graph_claim(
@@ -216,13 +220,11 @@ pub(crate) fn state_graph_location(claim: usize, site: Site) -> Location {
     })
 }
 
-impl PredicateRole {
-    /// The site the predicate of this role is located at.
-    pub(crate) fn site(self) -> Site {
-        match self {
-            Self::From => Site::From,
-            Self::Target => Site::Target,
-        }
+/// The site the predicate of `role` is located at.
+fn role_site(role: PredicateRole) -> Site {
+    match role {
+        PredicateRole::From => Site::From,
+        PredicateRole::Target => Site::Target,
     }
 }
 
@@ -483,7 +485,7 @@ fn check_predicate<'a>(
     let body: &Expression = &operand.expression;
     // Each predicate continues from the nodes the claim's earlier ones used,
     // so the node limit applies to the claim's cumulative total.
-    let location = state_graph_location(declaration.index, role.site());
+    let location = state_graph_location(declaration.index, role_site(role));
     let declarations = &ClauseDeclarations {
         unit: declarations.unit,
         scope: declarations.scope,
@@ -763,5 +765,5 @@ pub fn package_state_graph_claim(
 /// The `TypeDeclaration` owner name the predicate of `role` of the
 /// state-graph claim at `index` is located under, on either route.
 pub fn state_graph_predicate_site(index: usize, role: PredicateRole) -> String {
-    state_graph_site(index, role.site())
+    state_graph_site(index, role_site(role))
 }

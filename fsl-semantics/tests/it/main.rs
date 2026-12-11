@@ -9,10 +9,10 @@
 //! feature; `cargo test --all-features` turns it on. Gating the `mod` line
 //! keeps a default-feature build from compiling them at all.
 
-#[path = "../../../tests/support/published_fspec.rs"]
-pub(crate) mod published_fspec;
 #[path = "../../../tests/support/cargo_artifacts.rs"]
 mod cargo_artifacts;
+#[path = "../../../tests/support/published_fspec.rs"]
+pub(crate) mod published_fspec;
 #[path = "../support/reward_evaluator.rs"]
 mod reward_evaluator;
 
@@ -49,6 +49,8 @@ mod dimension_equivalence;
 mod division_law_selection;
 #[cfg(feature = "test-support")]
 mod enum_type_admission;
+mod fr400_checked_graph;
+mod fr400_graph_charges;
 mod ieee_profiles;
 mod import_view_names;
 mod imported_call;

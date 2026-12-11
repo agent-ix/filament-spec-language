@@ -43,6 +43,7 @@ use ix_trace_rs::implements;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::timed::CheckedClockConstraint;
 use filament_checked::model::timed::CheckedClockFamily;
+use filament_checked::model::timed::CheckedTimeSourceRef;
 use filament_checked::model::timed::CheckedTimedModel;
 use filament_checked::model::timed::CheckedTimedPredicate;
 use filament_checked::model::timed::CheckedUrgency;
@@ -58,7 +59,6 @@ type TimedStepsWithFindings = Result<
     super::ModelKeyError,
 >;
 use filament_checked::model::timed::ClockSlotRef;
-use fsl_semantics::source::ModelTimeSource;
 
 use filament_checked::key::DeclarationKey;
 use fsl_semantics::model::object_environment::PlacePresences;
@@ -755,7 +755,7 @@ pub(super) fn clock_selector_maxima(
 pub struct TimedSystem<'s, 'a> {
     system: &'s ModelSystem<'a>,
     model: Option<&'s CheckedTimedModel>,
-    source: Option<&'s ModelTimeSource>,
+    source: Option<&'s CheckedTimeSourceRef>,
     /// This subject has no concrete clock placements and admits any
     /// nonnegative delay between its discrete steps (FSpec FR-900-AC-5).
     free_delay: bool,
@@ -942,7 +942,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let source = input
             .time_sources
             .iter()
-            .find(|source| fsl_semantics::source::timed_by(timed, source))
+            .find(|source| timed.is_timed_by(source))
             .ok_or_else(missing)?;
         for guard in timed.guards() {
             // `self` and the elements the part reads; an operation
@@ -1059,7 +1059,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 CheckedUrgency::When { .. } => None,
             })
             .collect();
-        let tick = match (&source.source, &source.tick_operation_key) {
+        let tick = match (source.source(), source.tick_operation_key()) {
             (TimeSourceKind::Tick { period, .. }, Some(key)) => {
                 declaration_text(key, filament_canonical::Limits::new(u64::MAX))
                     .ok()
@@ -1319,7 +1319,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// For a free-delay source, which has no concrete time-source
     /// declaration.
-    pub fn source(&self) -> &'s ModelTimeSource {
+    pub fn source(&self) -> &'s CheckedTimeSourceRef {
         self.source
             .expect("free-delay subjects have no time source")
     }

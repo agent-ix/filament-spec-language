@@ -190,7 +190,10 @@ fn reachable_with_document(
         meter: METER,
     };
     let model = ModelSystem::new(request.clone()).expect("model subject built");
-    let checked = package.graph().protocol("Watch").expect("protocol checked");
+    let checked = package
+        .checked()
+        .protocol("Watch")
+        .expect("protocol checked");
     let subject = ProtocolSubject {
         model: ModelSubject {
             simulation: request,

@@ -746,7 +746,7 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
             let node = checked
                 .value()
                 .package()
-                .graph()
+                .checker_record()
                 .semantic_graph()
                 .nodes()
                 .find(|node| node.key().to_string() == subject);

@@ -512,7 +512,7 @@ impl<'a> ReferenceCatalog<'a> {
             .normalized_models()
             .ok_or(ReferenceCatalogError::ForeignModel)?;
         let mut declarations = Vec::new();
-        for row in source.graph().selected_rows().declarations() {
+        for row in source.selected_rows().declarations() {
             work(budget, 1)?;
             if row.form != SelectedExactDeclarationForm::ObjectType {
                 continue;
@@ -550,9 +550,9 @@ impl<'a> ReferenceCatalog<'a> {
                 return Err(ReferenceCatalogError::ForeignModel);
             }
         }
-        if !source.graph().source_packages().is_empty() {
+        if !source.checker_record().source_packages().is_empty() {
             Self::join_source_rows(owners, &mut declarations, budget, |row, owner, _| {
-                for package in source.graph().source_packages() {
+                for package in source.checker_record().source_packages() {
                     work(owner, 1)?;
                     if !text_equal(
                         &package.model_selection.identity,
@@ -726,7 +726,7 @@ impl<'a> ReferenceCatalog<'a> {
     ) -> Result<Self, ReferenceCatalogError> {
         let mut declarations = Vec::new();
         Self::join_call_rows(
-            source.graph().selected_rows().declarations(),
+            source.selected_rows().declarations(),
             CallModels::Unit(models),
             &mut declarations,
             &mut CoreCatalogBudget(budget),
@@ -911,8 +911,8 @@ impl<'a> ReferenceCatalog<'a> {
         model: &'a StateModel,
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, ReferenceCatalogError> {
-        let graph = read.source().graph();
-        graph
+        let source = read.source();
+        source
             .selected_rows()
             .exact_identities(read.admitted(), budget)?;
         if model.normalized_models().is_some() {
@@ -924,7 +924,7 @@ impl<'a> ReferenceCatalog<'a> {
             read.admitted(),
             Some(read.source()),
             model,
-            graph.selected_rows().declarations(),
+            source.selected_rows().declarations(),
             budget,
         )
     }

@@ -273,10 +273,7 @@ fn reset_conditioned_scc_model(
 fn model_system<'a>(
     world: &'a World,
     claim_name: &str,
-) -> (
-    ModelSystem<'a>,
-    fsl_replay::ClaimRef<'a>,
-) {
+) -> (ModelSystem<'a>, fsl_replay::ClaimRef<'a>) {
     let request = world.request(claim_name, ModelCheckLimits::default());
     let claim = world.claim(claim_name);
     let system = ModelSystem::new(request.subject.simulation).expect("the checked model admits");
@@ -401,7 +398,7 @@ fn conditional_workload_has_literal_three_fifths_value() {
 #[test]
 fn reset_conditioned_extrema_are_proper_and_checker_verified() {
     let world = reset_conditioned_model();
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
         fsl_replay::AccountingLimits::default().0,
@@ -508,7 +505,7 @@ fn reset_conditioned_extrema_are_proper_and_checker_verified() {
 #[test]
 fn active_cycle_post_minimum_and_maximum_are_produced_and_checked() {
     let world = active_cycle_conditioned_model();
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
         fsl_replay::AccountingLimits::default().0,
@@ -633,7 +630,7 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
             .simulation,
     )
     .expect("the SCC reset model admits");
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -774,7 +771,7 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
             .simulation,
     )
     .expect("the multi-root reset model admits");
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -1016,7 +1013,7 @@ fn active_multi_root_optimum_keeps_legacy_key_shape_without_reset() {
             .simulation,
     )
     .expect("the active multi-root model admits");
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -1103,7 +1100,7 @@ fn active_multi_root_optimum_keeps_legacy_key_shape_without_reset() {
 fn duplicate_initial_roots_keep_legacy_reset_key_bytes() {
     let world = reset_conditioned_scc_model(true, [false, false], false, true);
     let claim = world.claim("Min");
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -1154,7 +1151,7 @@ fn duplicate_initial_roots_keep_legacy_reset_key_bytes() {
 fn mixed_initial_roots_keep_distinct_post_and_reset_results() {
     let world = reset_conditioned_scc_model(true, [true, false], false, false);
     let claim = world.claim("Min");
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -1244,7 +1241,7 @@ fn mixed_initial_roots_keep_distinct_post_and_reset_results() {
 fn vacuous_multi_root_claim_emits_no_reset_keys() {
     let world = reset_conditioned_scc_model(true, [false, false], true, false);
     let claim = world.claim("Min");
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -1320,7 +1317,7 @@ fn a_product_budget_stop_returns_no_partial_key() {
 fn reset_policy_identity_rows_round_trip_and_forged_identity_is_malformed() {
     let world = reset_conditioned_scc_model(false, [false, false], false, false);
     let claim = world.claim("Min");
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),

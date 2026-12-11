@@ -62,7 +62,7 @@ mod tests {
             validate_element_shape(document.root()).unwrap();
             match decode_element(
                 document.root(),
-                ValueWireContext::new(package.graph().scope().types()),
+                ValueWireContext::new(package.checked().scope().types()),
             )
             .unwrap()
             {
@@ -97,7 +97,7 @@ mod tests {
         let document = filament_canonical::read(encoded.get().as_bytes(), u64::MAX).unwrap();
         match decode_element(
             document.root(),
-            ValueWireContext::new(package.graph().scope().types()),
+            ValueWireContext::new(package.checked().scope().types()),
         )
         .unwrap()
         {
@@ -167,7 +167,7 @@ mod tests {
     #[test]
     fn a_child_record_at_an_ancestor_slot_round_trips() {
         let (package, [money, taxed, pair]) = money_package();
-        let types = package.graph().scope().types();
+        let types = package.checked().scope().types();
         let int = |value: i64| Value::Integer(Integer::from(value));
         let plain = types
             .record(money.clone(), vec![("amount", FieldValue::Present(int(1)))])
@@ -205,7 +205,7 @@ mod tests {
             let document = filament_canonical::read(encoded.get().as_bytes(), u64::MAX).unwrap();
             let decoded = decode_element(
                 document.root(),
-                ValueWireContext::new(package.graph().scope().types()),
+                ValueWireContext::new(package.checked().scope().types()),
             )
             .unwrap();
             assert_eq!(

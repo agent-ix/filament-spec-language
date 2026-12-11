@@ -1104,7 +1104,10 @@ fn a_canonical_relationship_binds_through_real_model_intake() {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .expect("a declared relationship resolves");
-    let protocol = graph.protocol("OrderFlow").expect("checked OrderFlow");
+    let protocol = graph
+        .checked()
+        .protocol("OrderFlow")
+        .expect("checked OrderFlow");
     assert_eq!(protocol.relationships().len(), 1);
     assert_eq!(
         protocol.relationships()[0].key().node,
@@ -1118,7 +1121,8 @@ fn a_canonical_relationship_binds_through_real_model_intake() {
                 panic!("an object-type relationship end: {end:?}");
             };
             graph
-                .object_type_key(id.clone())
+                .checked()
+                .object_type_key(&id.clone())
                 .expect("admitted end declaration")
                 .node
                 .as_str()
@@ -1173,13 +1177,19 @@ pub(in crate::emit::tests) fn tc134_clock() -> filament_contract_model::ClockCon
     }
 }
 
-fn tc134_timed_graph() -> (fsl_semantics::CheckedGraph, crate::UseEmissionBudget) {
+fn tc134_timed_graph() -> (
+    fsl_semantics::check::SourceCheckedGraph,
+    crate::UseEmissionBudget,
+) {
     tc134_timed_graph_with(|source| source)
 }
 
 fn tc134_timed_graph_with(
     edit: impl FnOnce(String) -> String,
-) -> (fsl_semantics::CheckedGraph, crate::UseEmissionBudget) {
+) -> (
+    fsl_semantics::check::SourceCheckedGraph,
+    crate::UseEmissionBudget,
+) {
     let domain = document();
     let packages = fsl_model_intake::package_input([domain.as_slice()]).expect("model intake");
     let source = format!(
@@ -1202,24 +1212,34 @@ fn tc134_timed_graph_with(
 /// One clock selection per clock-reading declaration of `graph`, including
 /// temporal clauses, awaits and `compensate` windows.
 pub(in crate::emit::tests) fn tc134_selections(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
 ) -> Vec<crate::emit::TemporalClockSelection> {
     let source = graph.source().clone();
     let mut selections = Vec::new();
-    for temporal in graph.temporal_clauses() {
+    for temporal in graph.checked().temporal_clauses() {
         selections.push((
             crate::emit::tests::node_id(temporal.identity()),
             crate::emit::tests::temporal_span(&graph, temporal),
         ));
     }
-    for (hyper, facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
+    for (hyper, facts) in graph
+        .checked()
+        .hyper_clauses()
+        .iter()
+        .zip(graph.hyper_clause_facts())
+    {
         let Some(occurrence) = hyper.occurrence() else {
             continue;
         };
         selections.push((crate::emit::tests::node_id(occurrence.node()), facts.span()));
     }
-    for (protocol, protocol_facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
-        let Some(keys) = graph.protocol_node_keys(protocol.name()) else {
+    for (protocol, protocol_facts) in graph
+        .checked()
+        .protocols()
+        .iter()
+        .zip(graph.protocol_facts())
+    {
+        let Some(keys) = graph.checked().protocol_node_keys(protocol.name()) else {
             continue;
         };
         for (index, template) in protocol.obligations().compensations().iter().enumerate() {
@@ -1283,6 +1303,7 @@ fn tc134_timed_fixture_binds_every_compensation_node_and_temporal_declaration() 
     let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
     let compensation_count: usize = graph
+        .checked()
         .protocols()
         .iter()
         .map(|protocol| protocol.obligations().compensations().len())
@@ -1549,10 +1570,10 @@ fn tc134_explicit_temporal_declaration_refuses_each_unfit_clock_selection() {
 
     // A `compensate` window is a selected declaration of its own.
     let compensation_spans: Vec<fsl_foundation::Span> = package
-        .graph()
+        .checked()
         .protocols()
         .iter()
-        .zip(package.graph().protocol_facts())
+        .zip(package.checker_record().protocol_facts())
         .flat_map(|(protocol, facts)| {
             (0..protocol.obligations().compensations().len())
                 .map(|index| facts.compensation_span(index).expect("a template span"))
@@ -1672,7 +1693,7 @@ fn tc134_template_without_a_written_node_writes_no_row() {
         source.replace_range(start..end, "");
         source.replacen("  requires temporal OrderClosureBounded;\n", "", 1)
     });
-    assert!(graph.temporal_clauses().is_empty());
+    assert!(graph.checked().temporal_clauses().is_empty());
     let selections = tc134_selections(&graph);
     assert_eq!(selections.len(), 2, "one selection per refund window");
     let none = std::collections::HashMap::new();
@@ -1892,10 +1913,10 @@ fn a_missing_template_clock_names_the_compensate_template() {
     let package =
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let first = package
-        .graph()
+        .checked()
         .protocols()
         .iter()
-        .zip(package.graph().protocol_facts())
+        .zip(package.checker_record().protocol_facts())
         .flat_map(|(protocol, facts)| {
             (0..protocol.obligations().compensations().len())
                 .map(|index| facts.compensation_span(index).expect("a template span"))

@@ -91,7 +91,7 @@ fn fixtures_s_s_r_and_s_p_emit_source_objects() {
                 1
             );
             let clause = package
-                .graph()
+                .checked()
                 .state_clauses()
                 .iter()
                 .find(|clause| clause.name() == "V4")
@@ -1881,7 +1881,7 @@ fn owner_identity(wire: &Value, name: &str) -> String {
 #[test]
 fn source_owner_key_uses_its_identity_qualified_ix_spelling() {
     let package = fixture_s_package();
-    let graph = package.graph();
+    let graph = package.checker_record();
     let source_keys = fsl_semantics::check::source_declarations_from_graph(graph)
         .expect("actual checked source-owner declarations");
     let node = graph
@@ -1893,7 +1893,8 @@ fn source_owner_key_uses_its_identity_qualified_ix_spelling() {
         })
         .expect("the checked original Order declaration");
     let original = graph
-        .resolve_declaration(node.key())
+        .checked()
+        .resolve_declaration(&node.key())
         .expect("Order retains its original declaration key");
     let identity = filament_exact::EffectiveId::new(
         None,

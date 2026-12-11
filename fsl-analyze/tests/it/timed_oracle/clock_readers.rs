@@ -15,6 +15,12 @@
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::timed::CheckedClockConstraint;
 
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::FractionMeasure;
+use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::ClockId;
 use filament_exact::{Cancel, Integer, Rational};
@@ -30,14 +36,8 @@ use fsl_replay::statistical::{
     StatisticalMethod, StatisticalOutcome, StatisticalStop, StatisticalUnsupported,
     StatisticalVerdict, TimedSampling, WitnessReplay,
 };
-use filament_checked::model::probabilistic::BoundedMeasure;
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::FractionMeasure;
-use filament_checked::model::probabilistic::ProbForm;
-use ix_trace_rs::trace;
 use fsl_semantics::source::ClaimFacts;
+use ix_trace_rs::trace;
 
 use super::clock_predicate::{body, document};
 use super::models::PROFILES;
@@ -144,7 +144,7 @@ fn wake() -> World {
 }
 
 fn template<'w>(world: &'w World, name: &str) -> fsl_replay::ClaimRef<'w> {
-    crate::claims::claim_ref(world.package.graph(), name)
+    crate::claims::claim_ref(world.package.checker_record(), name)
 }
 
 /// The checked `phase = 0` and `phase = 1` predicates of the `Ge` template.
@@ -223,8 +223,10 @@ fn with_form<'w>(base: fsl_replay::ClaimRef<'w>, form: ProbForm) -> Rebuilt<'w> 
         base.activation().clone(),
         form,
         base.confidence().cloned(),
-        base.over()
-            .map(|(binder, value_type, node)| (binder.to_owned(), value_type.clone(), node.cloned())),
+        base.over().map(|(binder, value_type, node)| {
+            (binder.to_owned(), value_type.clone(), node.cloned())
+        }),
+        base.claim().occurrence().cloned(),
     );
     Rebuilt {
         claim,
@@ -445,11 +447,7 @@ fn assert_not_stochastic<'c>(
     }
 }
 
-fn assert_undecided<'c>(
-    world: &World,
-    claim: impl Into<fsl_replay::ClaimRef<'c>>,
-    case: &str,
-) {
+fn assert_undecided<'c>(world: &World, claim: impl Into<fsl_replay::ClaimRef<'c>>, case: &str) {
     match settle(world, claim) {
         StatisticalOutcome::Stopped {
             stop: StatisticalStop::IdleTailUndecided(stopped),
@@ -606,7 +604,7 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload("W")
         .expect("the workload checks");
@@ -640,7 +638,7 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
             &sampler(),
             &cancel,
         )
-            .expect("the timed claim is readable");
+        .expect("the timed claim is readable");
         let replay = WitnessReplay {
             system: &system,
             timed: Some(&timed),

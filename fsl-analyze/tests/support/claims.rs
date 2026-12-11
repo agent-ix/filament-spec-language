@@ -3,11 +3,12 @@
 //! keeps beside them (the replacement of `CheckedProbabilisticModel::claim`).
 
 use fsl_replay::ClaimRef;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 
 /// Every source claim of `graph` with its facts, in claim order.
-pub fn claim_refs(graph: &CheckedGraph) -> Vec<ClaimRef<'_>> {
+pub fn claim_refs(graph: &SourceCheckedGraph) -> Vec<ClaimRef<'_>> {
     graph
+        .checked()
         .probabilistic_model()
         .claims()
         .iter()
@@ -21,7 +22,7 @@ pub fn claim_refs(graph: &CheckedGraph) -> Vec<ClaimRef<'_>> {
 /// # Panics
 ///
 /// When the graph has no claim of that name.
-pub fn claim_ref<'g>(graph: &'g CheckedGraph, name: &str) -> ClaimRef<'g> {
+pub fn claim_ref<'g>(graph: &'g SourceCheckedGraph, name: &str) -> ClaimRef<'g> {
     claim_refs(graph)
         .into_iter()
         .find(|claim| claim.name() == name)
@@ -34,10 +35,11 @@ pub fn claim_ref<'g>(graph: &'g CheckedGraph, name: &str) -> ClaimRef<'g> {
 ///
 /// When `protocol` is not a protocol of `graph`.
 pub fn protocol_facts<'g>(
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     protocol: &filament_checked::model::protocol::CheckedProtocol,
 ) -> &'g fsl_semantics::source::ProtocolFacts {
     let index = graph
+        .checked()
         .protocols()
         .iter()
         .position(|candidate| candidate.name() == protocol.name())

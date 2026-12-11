@@ -266,7 +266,7 @@ fn run_protocol(
     };
     let model = ModelSystem::new(request.clone()).expect("model subject built");
     let checked = package
-        .graph()
+        .checked()
         .protocol(protocol_name)
         .expect("protocol checked");
     let roles = roles
@@ -461,7 +461,7 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
         )
         .expect("initial state is observable");
     let protocol = package
-        .graph()
+        .checked()
         .protocol("LookupUndefined")
         .expect("protocol checked");
     let capture = protocol

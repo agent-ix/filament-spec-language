@@ -52,7 +52,7 @@ fn with_snapshot(document: &Value, objects: &[Value]) -> Documents {
 fn with_bare<R>(documents: &Documents, check: impl FnOnce(&BarePackage<'_>) -> R) -> R {
     let read = fsl_package::read_evaluation_package(
         &documents.package,
-        fsl_semantics::library::LibraryName::new(documents.package.graph().package_name())
+        fsl_semantics::library::LibraryName::new(documents.package.checked().package_name())
             .expect("package name"),
         &documents.packages,
         V2ReadLimits::fixture(),
@@ -107,7 +107,7 @@ fn assert_rows_match(
 /// The no-clause selection of snapshot `s1` and invocation `i1`, admitted
 /// over the checked source's own types.
 fn source_selection(documents: &Documents) -> ValueInvariantObservations {
-    let graph = documents.package.graph();
+    let graph = documents.package.checked();
     admit_value_invariant_selection(
         graph.model_selections(),
         graph.scope().types(),

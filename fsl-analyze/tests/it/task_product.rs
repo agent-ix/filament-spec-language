@@ -27,13 +27,14 @@ fn replay_inputs(
     fsl_replay::CheckedSubject<'_>,
     filament_semantic_value::provenance::OccurrenceKey,
 ) {
-    let [claim] = world.package.graph().task_sets().claims() else {
+    let [claim] = world.package.checked().task_sets().claims() else {
         panic!("one authored task claim");
     };
     let request = world.request();
     (
         fsl_replay::checked_subject(&request, Vec::new()).expect("the native task subject"),
-        fsl_semantics::source::schedule_claim_occurrence(claim).expect("the task claim has its authored occurrence"),
+        fsl_semantics::source::schedule_claim_occurrence(claim)
+            .expect("the task claim has its authored occurrence"),
     )
 }
 
@@ -1641,8 +1642,9 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
         final_delay: None,
         closure_stutters: Vec::new(),
     };
-    let claim = &world.package.graph().task_sets().claims()[0];
-    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim).expect("the claim has an occurrence");
+    let claim = &world.package.checked().task_sets().claims()[0];
+    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim)
+        .expect("the claim has an occurrence");
     let request = world.request();
     let refused = crate::model_intake_support::replay_model_trace(
         crate::model_settle_support::request(
@@ -1710,9 +1712,10 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_route
         .into_iter()
         .next()
         .expect("the task product has a source transition");
-    let claim = &world.package.graph().task_sets().claims()[0];
+    let claim = &world.package.checked().task_sets().claims()[0];
     let node = claim.node().expect("the claim has a node").clone();
-    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim).expect("the claim has an occurrence");
+    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim)
+        .expect("the claim has an occurrence");
     let payload = TemporalCounterexample::<ModelTransition> {
         initial_state: 0,
         prefix: vec![ModelStep {

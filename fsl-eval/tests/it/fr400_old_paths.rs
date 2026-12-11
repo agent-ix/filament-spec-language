@@ -16,7 +16,7 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
     let public_source = temp_path.join("public_path.rs");
     std::fs::write(
         &public_source,
-        "use fsl_semantics::CheckedGraph as PublicGraph;\npub fn public_path(_: Option<PublicGraph>) {}\n",
+        "use fsl_semantics::check::SourceCheckedGraph as PublicGraph;\npub fn public_path(_: Option<PublicGraph>) {}\n",
     )
     .expect("public-path source");
     let public_output = Command::new("rustc")
@@ -34,12 +34,13 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
         .expect("rustc public-path invocation");
     assert!(
         public_output.status.success(),
-        "root CheckedGraph path should compile: {}",
+        "checker record path should compile: {}",
         String::from_utf8_lossy(&public_output.stderr)
     );
 
     let old_paths = [
         ("fsl_semantics", "fsl_semantics::CheckedBody"),
+        ("fsl_semantics", "fsl_semantics::CheckedGraph"),
         ("fsl_semantics", "fsl_semantics::CheckedNode"),
         ("fsl_semantics", "fsl_semantics::check::CheckedBody"),
         ("fsl_semantics", "fsl_semantics::check::CheckedGraph"),

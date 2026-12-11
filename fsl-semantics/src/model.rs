@@ -91,8 +91,9 @@ pub mod footprint {
         parameter_target, pre_observed_locations, pre_observed_locations_with_budget,
         reference_literals_of, reference_literals_of_with_budget, AtomForm, AtomNode, ClauseBody,
         ClauseParameters, FootprintAdmission, FootprintBudget, FootprintDerivationError,
-        FootprintGraph, FootprintObject, FootprintRefusal, Operation, PackageOperation,
-        PreReadLocations, ReadNode, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
+        FootprintGraph, FootprintObject, FootprintRefusal, GraphFootprint, Operation,
+        PackageOperation, PreReadLocations, ReadNode, ReferenceLiterals, SymbolicFootprint,
+        SymbolicLocation,
     };
 }
 pub mod index {
@@ -199,7 +200,9 @@ pub mod observation {
         };
     }
 }
-pub mod operation {}
+pub mod operation {
+    pub use fsl_semantics_model::model::operation::{operation_clause_member, operation_text};
+}
 pub mod origin {
     pub use fsl_semantics_model::model::origin::JsonValue;
 }
@@ -229,6 +232,9 @@ pub mod refusal {
         pub use fsl_semantics_model::model::refusal::fixtures::exhaustive_samples;
     }
 }
+pub mod reward {
+    pub use fsl_semantics_model::model::reward::{RewardEvaluationFailure, RewardEvaluator};
+}
 pub mod spelling {
     pub use fsl_semantics_model::model::spelling::{
         bounded_quantity_spelling, fsl_spelling, unit_spelling_by, AliasNode, AliasTree,
@@ -237,10 +243,9 @@ pub mod spelling {
 }
 pub mod state {
     pub use fsl_semantics_model::model::state::{
-        visit_state_objects_storage, CompositeBounds, MemberBound,
-        ModelState, RetainedModelFailure, StateField, StateModel, StateModelMembers,
-        StateMutationAdmission, StateObject, StateObjects, StatePopulation, StateStorageSink,
-        StateTypes,
+        visit_state_objects_storage, CompositeBounds, MemberBound, ModelState,
+        RetainedModelFailure, StateField, StateModel, StateModelMembers, StateMutationAdmission,
+        StateObject, StateObjects, StatePopulation, StateStorageSink, StateTypes,
     };
 }
 pub mod systems {

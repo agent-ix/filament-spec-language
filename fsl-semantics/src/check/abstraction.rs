@@ -885,7 +885,7 @@ impl SourceCheckedGraph {
         // FSpec FR-450 rule 2: a key that names a declaration of another
         // kind is malformed, not missing.
         let unresolved = |key: &DeclarationKey, wrong: MalformedEntry| {
-            if self.declaration_keys.contains(key) {
+            if self.checked.declaration_keys().contains(key) {
                 Box::new(AbstractionRefusal::MalformedDeclaration {
                     key: binding.key(),
                     entry: wrong,
@@ -897,7 +897,8 @@ impl SourceCheckedGraph {
         match binding {
             AuthoredBinding::Object { key, value } => {
                 let context = self
-                    .object_types
+                    .checked
+                    .object_types()
                     .get(key)
                     .ok_or_else(|| unresolved(key, MalformedEntry::NotAnObjectType))?;
                 if !self.is_object_type_node(key) {
@@ -922,7 +923,7 @@ impl SourceCheckedGraph {
                 Ok(())
             }
             AuthoredBinding::Population { key, .. } => {
-                if self.population_keys.contains_key(key) {
+                if self.checked.population_keys().contains_key(key) {
                     Ok(())
                 } else {
                     Err(unresolved(key, MalformedEntry::NotAPopulation))
@@ -930,7 +931,8 @@ impl SourceCheckedGraph {
             }
             AuthoredBinding::Frame { key, value } => {
                 let context = self
-                    .object_types
+                    .checked
+                    .object_types()
                     .get(&key.declaring)
                     .ok_or_else(|| unresolved(&key.declaring, MalformedEntry::NotAnObjectType))?;
                 if !self.is_object_type_node(&key.declaring) {
@@ -1014,7 +1016,7 @@ impl SourceCheckedGraph {
     /// only target kind FSpec FR-451 admits: a systems interface is an object
     /// type record whose node is another form.
     fn is_object_type_node(&self, declaration: &DeclarationKey) -> bool {
-        let Some(node) = self.object_nodes.get(declaration) else {
+        let Some(node) = self.checked.object_nodes().get(declaration) else {
             return false;
         };
         object_type_node_key(declaration).is_ok_and(|plain| plain == *node)
@@ -1023,8 +1025,9 @@ impl SourceCheckedGraph {
     /// FR-305: the nodes of the frame of the operation `key` names, when a
     /// clause or attempt of the unit names it.
     fn frame_nodes(&self, key: &OperationKey) -> Option<FrameNodes> {
-        let context = self.object_types.get(&key.declaring)?.clone();
-        self.operation_frames
+        let context = self.checked.object_types().get(&key.declaring)?.clone();
+        self.checked
+            .operation_frames()
             .iter()
             .find(|frame| {
                 frame.operation().declaring() == &context
@@ -1051,7 +1054,8 @@ impl SourceCheckedGraph {
         let references = self.requirements.get(item)?.references();
         let fault = |invariant| InternalFault::new("check.item-elements", invariant);
         let object = |id| {
-            self.object_types
+            self.checked
+                .object_types()
                 .iter()
                 .find_map(|(key, identity)| (*identity == id).then(|| key.clone()))
                 .ok_or_else(|| fault("referenced-object-is-admitted"))
@@ -1063,7 +1067,8 @@ impl SourceCheckedGraph {
             }
             for domain in &references.populations {
                 let key = self
-                    .population_keys
+                    .checked
+                    .population_keys()
                     .iter()
                     .find_map(|(key, population)| (population == domain).then(|| key.clone()))
                     .ok_or_else(|| fault("referenced-population-is-admitted"))?;
@@ -1097,10 +1102,11 @@ impl SourceCheckedGraph {
                 .objects
                 .iter()
                 .map(|identity| {
-                    self.object_types
+                    self.checked
+                        .object_types()
                         .iter()
                         .find_map(|(declaration, known)| (known == identity).then_some(declaration))
-                        .and_then(|declaration| self.object_nodes.get(declaration))
+                        .and_then(|declaration| self.checked.object_nodes().get(declaration))
                         .cloned()
                         .ok_or_else(|| {
                             InternalFault::new(
@@ -1129,11 +1135,12 @@ impl SourceCheckedGraph {
                 .objects
                 .iter()
                 .map(|identity| {
-                    self.object_types
+                    self.checked
+                        .object_types()
                         .iter()
-                        .chain(self.owner_types.iter())
+                        .chain(self.checked.owner_types().iter())
                         .find_map(|(declaration, known)| (known == identity).then_some(declaration))
-                        .and_then(|declaration| self.object_nodes.get(declaration))
+                        .and_then(|declaration| self.checked.object_nodes().get(declaration))
                         .cloned()
                         .ok_or_else(|| fault("referenced-object-has-a-model-node"))
                 })
@@ -1144,7 +1151,8 @@ impl SourceCheckedGraph {
                 .operation
                 .as_ref()
                 .map(|(declaring, name)| {
-                    self.operation_frames
+                    self.checked
+                        .operation_frames()
                         .iter()
                         .find(|frame| {
                             frame.operation().declaring() == declaring
@@ -1160,11 +1168,12 @@ impl SourceCheckedGraph {
                 .iter()
                 .map(|population| {
                     let member_type = self
-                        .object_types
+                        .checked
+                        .object_types()
                         .iter()
                         .find_map(|(declaration, known)| {
                             (known == &population.object())
-                                .then(|| self.object_nodes.get(declaration))
+                                .then(|| self.checked.object_nodes().get(declaration))
                                 .flatten()
                         })
                         .cloned()
@@ -1482,7 +1491,7 @@ impl SourceCheckedGraph {
         // `[node_tag, semantic_form, ...operands]` over the target nodes.
         // The FSpec FR-451 wording is tracked in QSL-3960.
         let key = super::derived_node_key(
-            self.package_name(),
+            self.checked().package_name(),
             NodeTag::Correspondence,
             "abstraction_relation",
             operands,
@@ -1511,7 +1520,8 @@ impl SourceCheckedGraph {
             key: declaration.clone(),
         };
         let key = self
-            .object_nodes
+            .checked
+            .object_nodes()
             .get(declaration)
             .ok_or_else(refused)?
             .clone();

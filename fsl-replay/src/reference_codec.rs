@@ -2518,8 +2518,8 @@ mod tests {
         let provisions =
             BTreeMap::from([(selected.clone(), serde_json::to_vec(&snapshot).unwrap())]);
         let (objects, _) = admit_current_snapshot(
-            checked.graph().model_inputs(),
-            checked.graph().scope().types(),
+            checked.checker_record().model_inputs(),
+            checked.checked().scope().types(),
             &packages,
             limits.model,
             &provisions,
@@ -2544,7 +2544,7 @@ mod tests {
             &compiled.checked,
             &compiled.models,
             crate::spine::CallSources {
-                package_name: checked.graph().package_name(),
+                package_name: checked.checked().package_name(),
                 packages: &packages,
                 model_limits: limits.model,
             },
@@ -2918,7 +2918,7 @@ mod tests {
         let read = fsl_package::read_evaluation_emission(
             checked,
             &emission,
-            LibraryName::new(checked.graph().package_name().to_owned()).unwrap(),
+            LibraryName::new(checked.checked().package_name().to_owned()).unwrap(),
             &packages,
             V2ReadLimits::bounded(16_777_216),
             EmitLimits::new(16_777_216),
@@ -3045,7 +3045,7 @@ mod tests {
             native
         );
         let universe = declared_type_universe_for(
-            checked.graph().model_inputs(),
+            checked.checker_record().model_inputs(),
             &packages,
             limits.model,
             &type_key,
@@ -3219,8 +3219,8 @@ mod tests {
         }
         assert_eq!(system.state_key_of(&initial).unwrap().0, before);
         let (environment, _, views) = admit_current_snapshot_with_views(
-            checked.graph().model_inputs(),
-            checked.graph().scope().types(),
+            checked.checker_record().model_inputs(),
+            checked.checked().scope().types(),
             &packages,
             limits.model,
             &provisions,
@@ -3246,7 +3246,7 @@ mod tests {
                 .expect("the admitted snapshot retains its population view");
             let document = admitted_population_document(
                 view,
-                checked.graph().scope().types(),
+                checked.checked().scope().types(),
                 environment,
                 &fsl_semantics::model::key::PopulationKey::decode(population.to_owned()),
                 &["a", object_key],
@@ -3279,8 +3279,8 @@ mod tests {
             serde_json::to_vec(&alternate).unwrap(),
         )]);
         let (alternate_environment, _, alternate_views) = admit_current_snapshot_with_views(
-            checked.graph().model_inputs(),
-            checked.graph().scope().types(),
+            checked.checker_record().model_inputs(),
+            checked.checked().scope().types(),
             &packages,
             limits.model,
             &alternate_provisions,
@@ -3479,8 +3479,8 @@ mod tests {
         let checked = &compiled.package;
         let models = compiled.models.selected_models();
         let (objects, _) = admit_current_snapshot(
-            checked.graph().model_inputs(),
-            checked.graph().scope().types(),
+            checked.checker_record().model_inputs(),
+            checked.checked().scope().types(),
             &packages,
             limits.model,
             &provisions,
@@ -3874,7 +3874,7 @@ mod tests {
         };
         let compiled = compile(text);
         let checked = &compiled.package;
-        let source = &checked.graph().source_packages()[0];
+        let source = &checked.checker_record().source_packages()[0];
         let population = source
             .records
             .iter()
@@ -4037,7 +4037,7 @@ mod tests {
         let read = fsl_package::read_evaluation_emission(
             checked,
             &emission,
-            fsl_semantics::library::LibraryName::new(checked.graph().package_name().to_owned())
+            fsl_semantics::library::LibraryName::new(checked.checked().package_name().to_owned())
                 .unwrap(),
             &packages,
             V2ReadLimits::bounded(16_777_216),

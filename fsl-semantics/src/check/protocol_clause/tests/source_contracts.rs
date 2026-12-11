@@ -44,7 +44,7 @@ fn symbolic_capacity_survives_and_unknown_destination_names_its_endpoint() {
         &format!("sequence Main {{ {ATTEMPT} }}"),
     );
     let graph = super::checks(&source);
-    let checked = graph.protocol("Flow").expect("checked protocol");
+    let checked = graph.checked().protocol("Flow").expect("checked protocol");
     assert_eq!(checked.channels()[0].name(), "Notices");
     assert!(
         matches!(&checked.channels()[0].capacity(), filament_semantic_value::protocol::ChannelCapacity::Symbolic(name) if name == "Outstanding")
@@ -82,7 +82,12 @@ fn three_branch_all_join_resolves_every_label_and_covers_every_branch() {
     let source = protocol("", ROLES, run);
     let graph = super::checks(&source);
     assert_eq!(
-        graph.protocol("Flow").expect("protocol").parallels()[0].joined(),
+        graph
+            .checked()
+            .protocol("Flow")
+            .expect("protocol")
+            .parallels()[0]
+            .joined(),
         ["west", "north", "south"]
     );
     assert_locus(
@@ -177,7 +182,7 @@ fn awaited_receive_records_its_clock_and_rejects_an_inverted_window() {
     );
     let source = protocol("", &members, &run);
     let graph = super::checks(&source);
-    let checked = graph.protocol("Flow").expect("protocol");
+    let checked = graph.checked().protocol("Flow").expect("protocol");
     assert_eq!(checked.awaits()[0].name(), "Collect");
     assert_eq!(checked.awaits()[0].clock(), "ticks");
     assert!(checked.awaits()[0].profile().is_some());
@@ -330,7 +335,7 @@ fn replicated_role_selects_the_declared_population_and_rejects_an_absent_one() {
             assert!(format!("{anchor:?}").contains("courier"));
         } else {
             let graph = result.expect("replicated source checks");
-            let protocol = graph.protocol("Crew").expect("checked protocol");
+            let protocol = graph.checked().protocol("Crew").expect("checked protocol");
             assert!(protocol.roles()[0].replicated());
             assert_eq!(
                 protocol.slots().replicated_roles()[0].population(),

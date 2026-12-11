@@ -48,7 +48,7 @@ fn check(
     let subject = world.checker();
     let item = claim_identity(world.claim(name)).unwrap();
     subject.check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &item,
         &serde_json::to_vec(document).unwrap(),
         fsl_replay::ProbabilityDocumentLimits {
@@ -646,7 +646,7 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
     };
     let run = |limits, cancel: &Cancel| {
         subject.check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
             limits,
@@ -765,7 +765,7 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
     );
     let reward = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .rewards()
         .iter()
@@ -977,7 +977,7 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
             .unwrap();
     let binding = world.binding();
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let units = [world.package.graph().source().clone()];
+    let units = [world.package.checker_record().source().clone()];
     let items = resolve_items(
         &world.package,
         &SubjectSelection::default(),

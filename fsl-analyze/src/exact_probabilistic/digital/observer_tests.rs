@@ -83,7 +83,7 @@ fn start(builder: &mut Builder<'_, '_, '_>, mut state: DState) -> usize {
 fn silent_delay_holds_truth_and_actual_idle_observation_reads_the_advanced_clock() {
     let world = world("on origin", "c.x >= 1 ms");
     let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(
@@ -167,7 +167,7 @@ fn initial_each_first_undefined_preserves_guard_before_target_and_native_phase()
             filament_semantic_value::checking::CheckMode::Kernel,
         );
         let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
         let mut builder = configured(
@@ -221,7 +221,7 @@ fn actual_each_post_keeps_activation_sticky_when_the_guard_later_becomes_undefin
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(
@@ -285,7 +285,7 @@ fn later_each_activation_precedes_the_first_undefined_target_at_the_actual_post(
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(
@@ -344,7 +344,7 @@ fn later_each_activation_precedes_the_first_undefined_target_at_the_actual_post(
 fn certificate_key_attaches_the_actual_native_pending_draw_even_when_the_draw_is_empty() {
     let world = world("on origin", "c.late");
     let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(
@@ -418,7 +418,7 @@ fn a_native_post_resolution_retains_its_actual_complete_drawn_invocation() {
         "(self.phase = 1 or self.phase = 2) and self.late = true",
     );
     let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
     let cancel = Cancel::new();
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let mut builder = configured(
@@ -518,7 +518,7 @@ fn a_legal_post_is_observed_before_its_later_undefined_kernel_is_expanded() {
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
     let cancel = Cancel::new();
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let mut builder = configured(
@@ -581,7 +581,7 @@ fn native_tied_continuation_reads_the_updated_window_residual_and_restores_the_f
             probability >= rational(1,2) [ always[0 ms, 2 ms] eventually[1 ms, 1 ms] holds(c.late) ] }}", crate::timed_world::DENSE),
     );
     let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(

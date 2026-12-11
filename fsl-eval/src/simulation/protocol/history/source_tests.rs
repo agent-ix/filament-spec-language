@@ -150,8 +150,8 @@ pub(super) fn with_source(
         .expect("check"),
     );
     let model = fsl_semantics::model::state::StateModel::new(
-        source.graph().model_inputs(),
-        source.graph().evaluator_scope().types(),
+        source.model_inputs(),
+        source.checked().scope().types(),
         models,
         ModelNormalizationLimits::default(),
     )
@@ -171,12 +171,12 @@ fn native_source_producer_component_keeps_ordered_values_origins_and_ancestors()
         let over = producers
             .promote(Site::Over, Some(value), origins, &[])
             .expect("admitted root");
-        let protocol = source.graph().protocol("Frames").expect("protocol");
+        let protocol = source.checked().protocol("Frames").expect("protocol");
         let observation = ObjectEnvironment::default();
         let native = Source {
             evaluator: source,
             keys: source
-                .graph()
+                .checked()
                 .protocol_node_keys("Frames")
                 .expect("actual keys"),
             observation: &observation,
@@ -233,12 +233,12 @@ fn native_source_producer_component_unavailability_is_lazy_and_occurrence_specif
         let over = producers
             .promote(Site::Over, Some(value), origins, &[])
             .expect("admitted root");
-        let protocol = source.graph().protocol("Frames").expect("protocol");
+        let protocol = source.checked().protocol("Frames").expect("protocol");
         let observation = ObjectEnvironment::default();
         let native = Source {
             evaluator: source,
             keys: source
-                .graph()
+                .checked()
                 .protocol_node_keys("Frames")
                 .expect("actual keys"),
             observation: &observation,
@@ -337,7 +337,7 @@ fn native_source_producer_component_retains_original_owned_work_denial() {
         let native = Source {
             evaluator: source,
             keys: source
-                .graph()
+                .checked()
                 .protocol_node_keys("Frames")
                 .expect("actual keys"),
             observation: &observation,
@@ -346,7 +346,7 @@ fn native_source_producer_component_retains_original_owned_work_denial() {
             owner: &owner,
         };
         let body = &source
-            .graph()
+            .checked()
             .protocol("Frames")
             .expect("protocol")
             .obligations()
@@ -368,7 +368,7 @@ fn native_source_producer_component_retains_original_owned_work_denial() {
 fn native_source_frame_metadata_bounds_preserve_the_detecting_node() {
     with_fixture(|source, _, _| {
         let body = &source
-            .graph()
+            .checked()
             .protocol("Frames")
             .expect("protocol")
             .obligations()
@@ -456,7 +456,7 @@ fn native_source_frame_metadata_bounds_preserve_the_detecting_node() {
 fn native_source_frame_task_work_denial_keeps_the_original_scope_and_point() {
     with_fixture(|source, _, _| {
         let body = &source
-            .graph()
+            .checked()
             .protocol("Frames")
             .expect("protocol")
             .obligations()

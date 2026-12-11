@@ -722,7 +722,7 @@ fn kernel_replay_items_without(
         .snapshots
         .insert(reference.clone(), trace.to_string().into_bytes());
     let anchor = package
-        .graph()
+        .checked()
         .protocol_node_keys("Flow")
         .and_then(|keys| keys.clause().cloned())
         .expect("the protocol's clause node");
@@ -810,7 +810,7 @@ fn kernel_replay_items_without(
                     .collect(),
             },
             provision: SourceProvision::single(
-                package.graph().source(),
+                package.checker_record().source(),
                 crate::litmus::unit_text(body).as_bytes(),
             ),
             items: vec![ResolvedItem::Claim(Box::new(ResolvedClaim {

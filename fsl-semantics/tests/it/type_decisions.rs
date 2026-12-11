@@ -12,6 +12,7 @@ use fsl_forms::build_unit;
 #[cfg(feature = "test-support")]
 use fsl_foundation::Span;
 use fsl_foundation::{Code, SourceIdentity};
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     ApplicationTerm, AssemblyRefusal, BodyTerm, GroupMember, LeafTerm, MemberTerm, NodeTag,
     PackageDeclarations, SemanticCheckRefusal,
@@ -27,7 +28,6 @@ use fsl_semantics::model::domain_package::{
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::value::Member;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const UNITS: &str =
@@ -64,7 +64,7 @@ fn assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefusal> 
 }
 
 /// S1 to S3 under `CheckMode::Linked`; S1 and S2 must accept the unit.
-fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(declarations: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     assemble(declarations)
         .unwrap_or_else(|refusal| panic!("assembly succeeds: {refusal:?}"))
         .check(
@@ -78,7 +78,7 @@ fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> 
 fn check_selected(
     declarations: &str,
     selected: SelectedModels,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let text = unit_text(declarations);
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -550,7 +550,7 @@ fn a_tuple_position_read_names_its_tuple_by_node_key() {
 
 /// The emitted package member and the operand's checked `Composite(key)`
 /// name exactly the same tuple type node.
-fn assert_tuple_projection_names_operand_type(graph: &CheckedGraph) {
+fn assert_tuple_projection_names_operand_type(graph: &SourceCheckedGraph) {
     let projections: Vec<&ApplicationTerm> = graph
         .semantic_graph()
         .nodes()

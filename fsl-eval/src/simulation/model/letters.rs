@@ -291,12 +291,12 @@ impl<'a> ModelSystem<'a> {
             Some(package)
                 if !self
                     .reference_bindings
-                    .contains_temporal_literals_with_budget(package.graph(), node, &budget)? =>
+                    .contains_temporal_literals_with_budget(package.checked(), node, &budget)? =>
             {
                 // Separately checked clauses still need the shared resolver's
                 // budgeted extension boundary; do not omit their admission.
                 std::borrow::Cow::Owned(self.reference_bindings.with_temporal_clause_with_budget(
-                    package.graph(),
+                    package.checked(),
                     node,
                     &self.model,
                     self.types,
@@ -449,7 +449,7 @@ impl<'a> ModelSystem<'a> {
             (ClauseSource::Source(source_node), Some(package)) => {
                 super::reference_bindings::ReferenceBindings::with_temporal_clause(
                     &self.reference_bindings,
-                    package.graph(),
+                    package.checked(),
                     source_node,
                     &self.model,
                     self.types,
@@ -854,7 +854,7 @@ impl ClauseLetters<'_, '_> {
             return;
         };
         let mut literals = BTreeSet::new();
-        super::reference_bindings::collect_literals(package.graph(), root, &mut literals);
+        super::reference_bindings::collect_literals(package.checked(), root, &mut literals);
         for literal in literals {
             if let Some(ReferenceBinding::CreatedObject { populations, .. }) = self
                 .preparation
@@ -1064,7 +1064,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     fn step_reads(&self) -> StepReads {
         match self.preparation.node {
             ClauseSource::Source(node) => {
-                StepReads::Source(fsl_semantics::source::clause_step_reads(node))
+                StepReads::Source(crate::simulation::protocol::clause_step_reads(node))
             }
             ClauseSource::Package { key, .. } => {
                 self.preparation.system.package_clause_step_reads(key)

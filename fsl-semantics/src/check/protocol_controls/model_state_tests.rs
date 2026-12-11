@@ -13,7 +13,7 @@ use ix_trace_rs::trace;
 
 use super::CheckedOrdering;
 use crate::check::refusal::ProtocolAnchorCause;
-use crate::check::{CheckCause, SourceCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use crate::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal, SourceCheckedGraph};
 
 mod fixture {
     use crate as semantics;
@@ -100,7 +100,7 @@ fn check_with_limits(
 /// The one channel's checked ordering.
 fn ordering(text: &str) -> CheckedOrdering {
     let graph = check(text).unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"));
-    let [channel] = graph.protocols()[0].channels() else {
+    let [channel] = graph.checked().protocols()[0].channels() else {
         panic!("one channel");
     };
     channel.ordering().clone()
@@ -313,7 +313,7 @@ fn choice_partition_charges_once_per_valuation() {
     let one_atom = choice_with_guards(1, "a0 and a0 and a0", "not (a0 and a0 and a0)");
     for text in [&three_atoms, &one_atom] {
         let graph = check(text).expect("the choice guards partition");
-        let [protocol] = graph.protocols() else {
+        let [protocol] = graph.checked().protocols() else {
             panic!("one checked protocol");
         };
         assert_eq!(protocol.slots().choices().len(), 1);

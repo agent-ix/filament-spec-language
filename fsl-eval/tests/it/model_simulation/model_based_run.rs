@@ -644,7 +644,7 @@ fn value_function_boundaries_precede_seeded_cases_in_declared_parameter_order() 
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let identity = world
         .package
-        .graph()
+        .checker_record()
         .function_identity("Limit")
         .expect("checked value function");
 
@@ -714,7 +714,7 @@ fn unbounded_value_function_uses_size_order_partitions_before_seeded_draws() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let identity = world
         .package
-        .graph()
+        .checker_record()
         .function_identity("Square")
         .expect("checked value function");
 
@@ -802,7 +802,7 @@ fn text_value_draw_uses_the_exact_unicode_scalar_domain_index() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let identity = world
         .package
-        .graph()
+        .checker_record()
         .function_identity("TextValue")
         .expect("checked Text value function");
     let result = run_model_based_test(
@@ -846,7 +846,7 @@ fn text_partitions_are_independent_of_max_value_bits() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let identity = world
         .package
-        .graph()
+        .checker_record()
         .function_identity("TextValue")
         .expect("checked value function");
     let run = |bits| {
@@ -936,7 +936,7 @@ fn text_value_cases_keep_normalization_partitions_and_seeded_members() {
     let nfc_system = system(&nfc_world, vec![initial], &["c1"], UNLIMITED);
     let identity = nfc_world
         .package
-        .graph()
+        .checker_record()
         .function_identity("Label")
         .expect("checked NFC value function");
     let nfc_result = run_model_based_test(
@@ -996,7 +996,7 @@ fn text_value_cases_keep_normalization_partitions_and_seeded_members() {
     let scalar_system = system(&scalar_world, vec![initial], &["c1"], UNLIMITED);
     let identity = scalar_world
         .package
-        .graph()
+        .checker_record()
         .function_identity("ScalarLabel")
         .expect("checked scalar Text value function");
     let scalar_result = run_model_based_test(
@@ -1055,7 +1055,7 @@ fn unbounded_value_failure_shrinks_to_the_least_failing_integer() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let identity = world
         .package
-        .graph()
+        .checker_record()
         .function_identity("Below")
         .expect("checked value function");
 
@@ -1102,7 +1102,7 @@ fn value_shrinking_revisits_earlier_parameters_until_one_minimal() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let identity = world
         .package
-        .graph()
+        .checker_record()
         .function_identity("Coupled")
         .expect("checked value clause");
     for seed in 0..12 {
@@ -1159,7 +1159,7 @@ fn a_model_based_precondition_treats_false_as_a_passing_point() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let identity = world
         .package
-        .graph()
+        .checked()
         .state_clause("CanReset")
         .expect("checked precondition")
         .identity();
@@ -1196,7 +1196,7 @@ fn a_run_with_only_no_check_point_discards_is_inconclusive_exit_22() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let identity = world
         .package
-        .graph()
+        .checked()
         .state_clause("Jam")
         .expect("checked postcondition")
         .identity();
@@ -1243,7 +1243,7 @@ fn a_model_based_postcondition_is_checked_on_its_applied_step() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let identity = world
         .package
-        .graph()
+        .checked()
         .state_clause("Reset")
         .expect("checked postcondition")
         .identity();
@@ -1303,7 +1303,7 @@ fn contract_cases_start_with_ordered_domain_partitions() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let identity = world
         .package
-        .graph()
+        .checked()
         .state_clause("Inc")
         .expect("checked postcondition")
         .identity();
@@ -1472,10 +1472,11 @@ fn root_admission_disagreement_is_a_failed_result_record() {
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let identity = world
         .package
-        .graph()
+        .checked()
         .state_clause("Inc")
         .expect("checked Inc postcondition")
-        .identity().clone();
+        .identity()
+        .clone();
     let subject = ModelBasedTestSubject {
         packages: &world.packages,
         snapshots: &world.snapshots,
@@ -1585,7 +1586,7 @@ fn text_domain_work_limits_settle_a_record_before_any_case() {
         meter.work_units = work;
         let identity = world
             .package
-            .graph()
+            .checker_record()
             .function_identity("Label")
             .expect("value clause");
         let request = ModelBasedTestRequest {
@@ -1655,10 +1656,11 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     let initial_for_success = initial.clone();
     let identity = world
         .package
-        .graph()
+        .checked()
         .state_clause("Inc")
         .expect("checked postcondition")
-        .identity().clone();
+        .identity()
+        .clone();
     let subject = ModelBasedTestSubject {
         packages: &world.packages,
         snapshots: &world.snapshots,
@@ -1768,7 +1770,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     );
     let value_identity = value_world
         .package
-        .graph()
+        .checker_record()
         .function_identity("Predicate")
         .expect("checked value clause");
     let mut value_request = ModelBasedTestRequest {
@@ -1825,10 +1827,11 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     request.clause = Some(
         world
             .package
-            .graph()
+            .checked()
             .state_clause("Inc")
             .expect("checked Inc postcondition")
-            .identity().clone(),
+            .identity()
+            .clone(),
     );
     request.subject = Some(ModelBasedTestSubject {
         packages: &world.packages,
@@ -1926,7 +1929,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     );
     let empty_clause = empty_world
         .package
-        .graph()
+        .checker_record()
         .function_identity("HasValue")
         .expect("checked empty-domain clause");
     let empty_request = ModelBasedTestRequest {
@@ -2047,7 +2050,7 @@ fn jam_postcondition_discards_unrelated_inc_partition_cases() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let identity = world
         .package
-        .graph()
+        .checked()
         .state_clause("Jam")
         .expect("checked Jam postcondition")
         .identity();
@@ -2103,7 +2106,7 @@ fn jam_postcondition_discards_unrelated_inc_partition_cases() {
 
     let inc_precondition = world
         .package
-        .graph()
+        .checked()
         .state_clause("CanInc")
         .expect("checked inc precondition")
         .identity();
@@ -2140,7 +2143,7 @@ fn temporal_clause_uses_its_checked_profile_and_model_letters() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let node = world
         .package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "ModelProperty")
@@ -2177,7 +2180,7 @@ fn temporal_clause_reads_captures_from_the_activation_state() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let node = world
         .package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "ModelProperty")
@@ -2208,7 +2211,7 @@ fn temporal_violation_shrinks_and_retains_the_same_clause_failure() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let node = world
         .package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "ModelProperty")
@@ -2264,7 +2267,7 @@ fn every_work_bound_settles_incomplete_or_reports_the_unbounded_result() {
                 ..UNLIMITED
             };
             let system = system(&world, vec![initial], &["c1"], limits);
-            let graph = world.package.graph();
+            let graph = world.package.checked();
             let identity = graph
                 .temporal_clauses()
                 .iter()
@@ -2366,7 +2369,7 @@ fn counter_temporal_run(
         max_candidates,
     ))
     .expect("the system admits");
-    let identity = world.package.graph().temporal_clauses()[0].identity();
+    let identity = world.package.checked().temporal_clauses()[0].identity();
     run_model_based_test(
         &system,
         &identity,
@@ -2541,7 +2544,11 @@ fn stepped_temporal_run(max_steps: u64) -> fsl_eval::simulation::model::ModelBas
     let mut world = counter_temporal_world("eventually[0,5] holds(c.value >= 4)");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let request = ModelBasedTestRequest {
-        clause: Some(world.package.graph().temporal_clauses()[0].identity().clone()),
+        clause: Some(
+            world.package.checked().temporal_clauses()[0]
+                .identity()
+                .clone(),
+        ),
         profile: sampler(),
         seed: 7,
         max_cases: 4,
@@ -2781,7 +2788,7 @@ fn kernel_run(
 fn ratio(world: &World) -> filament_exact::NodeKey {
     world
         .package
-        .graph()
+        .checked()
         .state_clause("Ratio")
         .expect("the checked clause")
         .identity()
@@ -2836,7 +2843,7 @@ fn an_undefined_value_clause_names_its_locus_and_reason() {
     let result = kernel_run(&mut world, |world| {
         world
             .package
-            .graph()
+            .checker_record()
             .function_identity("Recip")
             .expect("the checked predicate")
             .clone()
@@ -2946,7 +2953,7 @@ fn a_liveness_clause_is_never_refuted_by_a_trace_cut_at_a_non_terminal_state() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let node = world
         .package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "Liveness")
@@ -3004,7 +3011,7 @@ fn a_liveness_clause_false_at_a_terminal_state_is_the_terminal_stutter_lasso() {
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let node = world
         .package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "Liveness")
@@ -3371,10 +3378,11 @@ fn no_initial_subject_requires_a_population_bound_before_generation() {
         clause: Some(
             world
                 .package
-                .graph()
+                .checked()
                 .state_clause("Safe")
                 .unwrap()
-                .identity().clone(),
+                .identity()
+                .clone(),
         ),
         profile: sampler(),
         seed: 7,
@@ -3639,7 +3647,7 @@ fn no_initial_native_invariant_guard_runs_after_the_refusal_prefix() {
     .unwrap();
     let disabled = failing
         .package
-        .graph()
+        .checked()
         .state_clause("Disabled")
         .unwrap()
         .identity();

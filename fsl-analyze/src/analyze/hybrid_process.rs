@@ -24,7 +24,7 @@ use fsl_replay::{
 use fsl_route::BackendDescriptor;
 use fsl_semantics::check::capability_wire;
 use fsl_semantics::check::CheckedHybridClaim;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use serde_json::{json, Map, Value};
 
 use super::hybrid_item::HybridReport;
@@ -66,7 +66,7 @@ pub(super) struct ProcessCall<'a> {
     /// The item's claim occurrence in the checked package.
     pub(super) claim: &'a OccurrenceKey,
     /// The checked graph and the claim read from it.
-    pub(super) graph: &'a CheckedGraph,
+    pub(super) graph: &'a SourceCheckedGraph,
     pub(super) checked: &'a CheckedHybridClaim,
     /// The emitted package's node ids.
     pub(super) wire: &'a WireGraph,

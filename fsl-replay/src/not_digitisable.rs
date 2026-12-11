@@ -23,8 +23,9 @@ pub fn digital_closed_constraint(
     use filament_checked::model::task::ClockOp;
     let model = timed.timed_model()?;
     let facts = timed.system().input().source_package().and_then(|package| {
-        let graph = package.graph();
+        let graph = package.checker_record();
         graph
+            .checked()
             .timed_models()
             .iter()
             .zip(graph.timed_model_facts())

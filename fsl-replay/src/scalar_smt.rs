@@ -136,7 +136,8 @@ pub fn encode_scalar_smt_query(
         return Err(unsupported("non-source target", target, 0));
     };
     let occurrence_location = graph
-        .occurrence(target.claim().node().clone(), target.claim().origin())
+        .occurrences()
+        .resolve(target.claim().node(), target.claim().origin())
         .ok_or_else(|| unsupported("unlocated scalar occurrence", target, 0))?;
     let mut pending = vec![(
         root,
@@ -150,9 +151,7 @@ pub fn encode_scalar_smt_query(
         owner
             .admit_work(1)
             .map_err(ScalarSmtEncodingRefusal::OutputAdmission)?;
-        let exact_node = graph
-            .node_key(node)
-            .is_some_and(|key| key == target.claim().node())
+        let exact_node = graph.node_key(node) == Some(target.claim().node())
             && node.location() == occurrence_location;
         if exact_node {
             selected = Some((node, path));
@@ -481,7 +480,7 @@ fn validate_fragment(
 
 fn encode_term(
     node: CheckedNode<'_>,
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &filament_checked::CheckedGraph,
     parameters: &[crate::value_check::TargetParameter],
     target: &ValueTarget<'_>,
     locals: &mut Vec<(usize, ScalarTerm)>,

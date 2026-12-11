@@ -71,7 +71,9 @@ fn with_source_absent(use_value: impl FnOnce(&Value)) {
         .function_identity("seed")
         .expect("actual function identity");
     let function = graph
-        .function_by_identity(identity)
+        .checked()
+        .functions()
+        .function_by_identity(&identity)
         .expect("actual checked function");
     let filament_checked::node::NodeKind::Literal(filament_checked::node::CheckedLiteral(value)) =
         function.body().kind()
@@ -79,7 +81,7 @@ fn with_source_absent(use_value: impl FnOnce(&Value)) {
         panic!("the authored absent is an original checked literal");
     };
     assert!(matches!(value, Value::Option(option) if option.payload().is_none()));
-    use_value(value);
+    use_value(&value);
 }
 
 struct Admission<'a> {

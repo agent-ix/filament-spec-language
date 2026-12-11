@@ -106,8 +106,8 @@ pub(super) fn with_fixture(
         .expect("the fixture checks"),
     );
     let state = fsl_semantics::model::state::StateModel::new(
-        source.graph().model_inputs(),
-        source.graph().evaluator_scope().types(),
+        source.model_inputs(),
+        source.checked().scope().types(),
         &models,
         ModelNormalizationLimits::default(),
     )
@@ -129,7 +129,7 @@ pub(super) fn with_fixture(
     let population = fsl_semantics::model::key::population_node_key(&population.key)
         .expect("the declared population key");
     let keys = source
-        .graph()
+        .checked()
         .protocol_node_keys("Frames")
         .expect("native keys");
     let binder = &keys
@@ -228,9 +228,9 @@ fn source_frame(
     origins: ReferenceOrigins,
     unavailable: Option<CatalogCode>,
 ) -> ProtocolFrame<ReferenceOrigins> {
-    let protocol = source.graph().protocol("Frames").expect("Frames");
+    let protocol = source.checked().protocol("Frames").expect("Frames");
     let names = &protocol.obligations().captures()[0].slot_names();
-    let keys = source.graph().protocol_node_keys("Frames").expect("keys");
+    let keys = source.checked().protocol_node_keys("Frames").expect("keys");
     let mut frame = Vec::new();
     let mut reference_origins = Vec::new();
     let mut binder_slots = BTreeMap::new();
@@ -268,7 +268,7 @@ fn source_run(
     session: SessionLimits,
 ) -> Raw {
     let body = &source
-        .graph()
+        .checked()
         .protocol("Frames")
         .expect("Frames")
         .obligations()
@@ -291,8 +291,9 @@ fn assert_original_stop_points(
         .expect("the source stop retains its genuine occurrence");
     assert_eq!(
         source
-            .graph()
-            .occurrence(source_point.node().clone(), source_point.origin()),
+            .checked()
+            .occurrences()
+            .resolve(&source_point.node().clone(), source_point.origin()),
         source_run.0.location.as_ref()
     );
     let selected = bare
@@ -516,7 +517,7 @@ fn native_frame_diagnostic_setup_denial_precedes_body_accounting() {
         let cancel = filament_exact::Cancel::new();
         let owner = DiagnosticBudget::new(0, limits, &cancel);
         let body = &source
-            .graph()
+            .checked()
             .protocol("Frames")
             .expect("Frames")
             .obligations()

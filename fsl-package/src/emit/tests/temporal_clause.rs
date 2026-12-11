@@ -8,6 +8,7 @@
 use filament_contract_model::CheckedPackageRefusalCode;
 use filament_exact::Origin;
 use filament_semantic_value::checking::CheckMode;
+use fsl_semantics::check::SourceCheckedGraph;
 
 use super::admission_corpus::config_version_unit;
 use super::*;
@@ -112,8 +113,7 @@ pub(super) fn compile_with(
         &filament_exact::Cancel::new(),
     )
     .expect("the source preparation is admitted");
-    let mut selections: Vec<_> = graph
-        .temporal_clauses()
+    let mut selections: Vec<_> = clauses_of(&graph)
         .iter()
         .filter_map(|temporal| {
             Some(crate::emit::temporal_clock_selection(
@@ -124,15 +124,14 @@ pub(super) fn compile_with(
         })
         .collect::<Vec<_>>();
     selections.sort_by_key(|selection| {
-        graph
-            .temporal_clauses()
+        clauses_of(&graph)
             .iter()
             .find(|temporal| {
                 crate::emit::tests::temporal_span(&graph, temporal) == selection.declaration_span
             })
             .map(|temporal| super::node_id(temporal.identity()))
     });
-    let clauses = graph.temporal_clauses().to_vec();
+    let clauses = clauses_of(&graph).to_vec();
     let emission = emit_selected(
         &CheckedPackage::link_prepared(graph, owner).expect("the original source owner links"),
         &selections,
@@ -245,7 +244,14 @@ pub(super) fn fixture_clock(
     }
 }
 
-pub(super) fn check_graph(unit: &str) -> fsl_semantics::CheckedGraph {
+/// The temporal clauses `graph` checked.
+fn clauses_of(
+    graph: &SourceCheckedGraph,
+) -> &[filament_checked::model::temporal::CheckedTemporalClauseNode] {
+    graph.checked().temporal_clauses()
+}
+
+pub(super) fn check_graph(unit: &str) -> SourceCheckedGraph {
     let packages = fsl_model_intake::package_input([document()]).unwrap();
     assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
@@ -304,7 +310,7 @@ pub(super) fn prepared_graph(
     unit: &str,
     limits: EmitLimits,
     cancel: &filament_exact::Cancel,
-) -> Result<(fsl_semantics::CheckedGraph, crate::UseEmissionBudget), EmitRefusal> {
+) -> Result<(SourceCheckedGraph, crate::UseEmissionBudget), EmitRefusal> {
     let packages = fsl_model_intake::package_input([document()]).unwrap();
     let declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
@@ -341,7 +347,7 @@ fn check_graph_with_s3_input_limit(
     unit: &str,
     input_bytes: u64,
 ) -> Result<
-    (fsl_semantics::CheckedGraph, crate::UseEmissionBudget),
+    (SourceCheckedGraph, crate::UseEmissionBudget),
     Vec<fsl_semantics::check::SemanticCheckRefusal>,
 > {
     let packages = fsl_model_intake::package_input([document()]).unwrap();
@@ -576,8 +582,7 @@ fn three_temporal_bindings_observe_s3_input_byte_bounds() {
         )
     }));
 
-    let selections: Vec<_> = graph
-        .temporal_clauses()
+    let selections: Vec<_> = clauses_of(&graph)
         .iter()
         .map(|temporal| {
             crate::emit::temporal_clock_selection(
@@ -613,8 +618,7 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
     let cancel = filament_exact::Cancel::new();
     let (graph, owner) = prepared_graph(&source_text, EmitLimits::fixture(), &cancel)
         .expect("the source preparation is admitted");
-    let temporal = graph
-        .temporal_clauses()
+    let temporal = clauses_of(&graph)
         .first()
         .expect("one configured temporal clause");
     let source_ref = graph.source();
@@ -653,7 +657,7 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
         refusal,
         crate::emit::EmitRefusal::MissingTemporalClockSelection { .. }
     ));
-    let source = package.graph().source().clone();
+    let source = package.checker_record().source().clone();
     let refusal = package
         .original_source_operation()
         .and_then(|mut operation| {
@@ -700,14 +704,12 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
     let cancel = filament_exact::Cancel::new();
     let (graph, owner) = prepared_graph(&source_text, EmitLimits::fixture(), &cancel)
         .expect("the source preparation is admitted");
-    let declarations: Vec<_> = graph
-        .temporal_clauses()
+    let declarations: Vec<_> = clauses_of(&graph)
         .iter()
         .filter(|node| fixture_clock(node.clause().profile()).is_some())
         .map(|node| node.identity().clone())
         .collect();
-    let selections: Vec<_> = graph
-        .temporal_clauses()
+    let selections: Vec<_> = clauses_of(&graph)
         .iter()
         .filter_map(|node| {
             Some(crate::emit::temporal_clock_selection(
@@ -858,7 +860,7 @@ fn temporal_clock_selections_are_unique_locus_bound_and_profile_typed() {
         &filament_exact::Cancel::new(),
     )
     .expect("source preparation");
-    let temporal = &graph.temporal_clauses()[0];
+    let temporal = &clauses_of(&graph)[0];
     let event_selection = crate::emit::temporal_clock_selection(
         graph.source().clone(),
         crate::emit::tests::temporal_span(&graph, temporal),
@@ -961,7 +963,7 @@ fn a_substituted_definition_identity_refuses_emission_at_the_definition_field() 
             &filament_exact::Cancel::new(),
         )
         .expect("source preparation");
-        let temporal = &graph.temporal_clauses()[0];
+        let temporal = &clauses_of(&graph)[0];
         let span = crate::emit::tests::temporal_span(&graph, temporal);
         let clock = fixture_clock(temporal.clause().profile()).expect("clock profile");
         let selected = crate::emit::temporal_clock_selection(graph.source().clone(), span, clock);
@@ -1053,8 +1055,7 @@ fn temporal_clock_bindings_follow_node_reference_order() {
         &filament_exact::Cancel::new(),
     )
     .expect("source preparation");
-    let mut selections: Vec<_> = graph
-        .temporal_clauses()
+    let mut selections: Vec<_> = clauses_of(&graph)
         .iter()
         .map(|temporal| {
             (
@@ -1098,8 +1099,8 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
     use crate::emit::{EmitRefusal, TemporalClockSelection};
     use filament_contract_model::{ClockConfiguration as C, ClockExactNumber as N};
 
-    fn selection(graph: &fsl_semantics::CheckedGraph, clock: C) -> TemporalClockSelection {
-        let temporal = &graph.temporal_clauses()[0];
+    fn selection(graph: &SourceCheckedGraph, clock: C) -> TemporalClockSelection {
+        let temporal = &clauses_of(&graph)[0];
         crate::emit::temporal_clock_selection(
             graph.source().clone(),
             crate::emit::tests::temporal_span(&graph, temporal),
@@ -1911,7 +1912,7 @@ fn a_foreign_clause_root_is_unresolved_at_its_triple() {
 fn record_of(
     unit: &str,
 ) -> (
-    fsl_semantics::CheckedGraph,
+    SourceCheckedGraph,
     filament_semantic_value::bound::DomainKey,
     fsl_semantics::family::Requirements,
 ) {
@@ -1924,7 +1925,7 @@ fn record_of(
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    let [checked] = graph.temporal_clauses() else {
+    let [checked] = clauses_of(&graph) else {
         panic!("one emitted clause");
     };
     let clause = filament_semantic_value::bound::DomainKey::Node {
@@ -2717,7 +2718,7 @@ fn the_requirement_node_is_the_clause_node_and_changes_with_the_captures() {
         assert_eq!(domains.kind(&clause), Some(DomainKind::InfiniteTrace));
         // The record is keyed by the emitted clause's identity.
         let (compiled, key) = key_of(activation, body);
-        let [checked] = graph.temporal_clauses() else {
+        let [checked] = clauses_of(&graph) else {
             panic!("one emitted clause");
         };
         assert_eq!(checked.identity(), compiled.clauses[0].identity());
@@ -2762,12 +2763,13 @@ fn a_clause_row_names_the_unit_that_declares_the_clause() {
                 false,
             )
             .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-        let selections = graph
-            .temporal_clauses()
+        let selections = clauses_of(&graph)
             .iter()
             .map(|temporal| {
                 let location = graph
-                    .occurrence(temporal.identity().clone(), temporal.claim())
+                    .checked()
+                    .occurrences()
+                    .resolve(&temporal.identity().clone(), temporal.claim())
                     .expect("the clause occurrence");
                 let source = graph.region(location).expect("the region").source().clone();
                 crate::emit::temporal_clock_selection(
@@ -2847,7 +2849,7 @@ fn assert_graph_only_identity_budget(source_text: &str, expected: &crate::Emissi
             Ok(package) => package,
             Err(refusal) => return (Err(refusal), retained, None),
         };
-        let graph = package.graph();
+        let graph = package.checker_record();
         let result = {
             let mut original = package
                 .source_use_owner()

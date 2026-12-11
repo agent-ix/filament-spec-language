@@ -98,7 +98,7 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     assert!(document.is_cyclic_mdp_reward());
     let subject = world.checker();
     let item = claim_identity(world.claim("Cost")).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     assert!(matches!(
         subject.check_document(claims, &item, &bytes, limits(), &Cancel::new()),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
