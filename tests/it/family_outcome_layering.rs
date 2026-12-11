@@ -34,21 +34,20 @@ const CAUSE_TYPES: [&str; 4] = [
 ];
 
 /// The modules ordered below the `check` core (ADR-011 §6.1, §6.2): layer 1
-/// `fsl-cst`, layer 2 `fsl-forms`, and the layer-3 `semantic_value`, `model`
-/// and `library` modules, plus the layer-3 `value` modules that sit beside the
-/// evaluator (`model::model_query`) and the type environment
-/// (`value::environment_stage`). The layer-SV crate `filament-semantic-value` is
-/// its own repository and is not scanned here.
-const BELOW_CORE: [&str; 9] = [
+/// `fsl-cst`, layer 2 `fsl-forms`, and the layer-3 model and library crates
+/// (`model::model_query` included), plus the layer-3 `value` modules that sit
+/// beside the type environment (`value::environment_stage`). The layer-SV
+/// crate `filament-semantic-value` is its own repository and is not scanned
+/// here.
+const BELOW_CORE: [&str; 8] = [
     "fsl-cst/src",
     "fsl-forms/src",
-    "fsl-semantics/src/model",
+    "fsl-semantics-model/src",
     "fsl-semantics-library/src",
-    "fsl-semantics/src/value/definition.rs",
-    "fsl-semantics/src/value/enumeration.rs",
-    "fsl-semantics/src/value/unit.rs",
-    "fsl-semantics/src/value/model_query.rs",
-    "fsl-semantics/src/value/environment_stage.rs",
+    "fsl-semantics-value/src/value/definition.rs",
+    "fsl-semantics-value/src/value/enumeration.rs",
+    "fsl-semantics-value/src/value/unit.rs",
+    "fsl-semantics-value/src/value/environment_stage.rs",
 ];
 
 fn workspace_root() -> PathBuf {
@@ -268,22 +267,39 @@ fn workspace_dependencies() -> Vec<PackageDependencies> {
 #[test]
 fn model_intake_adapter_stays_outside_the_qualified_core() {
     let packages = workspace_dependencies();
-    let semantics = packages
+    let layer_three: Vec<_> = packages
         .iter()
-        .find(|package| package.name == "fsl-semantics")
-        .expect("workspace includes fsl-semantics");
+        .filter(|package| {
+            package.name == "fsl-semantics" || package.name.starts_with("fsl-semantics-")
+        })
+        .collect();
+    let checker = layer_three
+        .iter()
+        .find(|package| package.name == "fsl-semantics-check")
+        .expect("workspace includes fsl-semantics-check");
     let adapter = packages
         .iter()
         .find(|package| package.name == "fsl-model-intake")
         .expect("workspace includes the outer model-intake adapter");
     fcd_is_named_by_adapter_only(&adapter.normal);
-    assert!(
-        semantics
-            .normal
-            .iter()
-            .all(|dependency| !dependency.starts_with("agent-ix-")),
-        "fsl-semantics has no FCD dependency"
-    );
+    for semantics in &layer_three {
+        assert!(
+            semantics
+                .normal
+                .iter()
+                .all(|dependency| !dependency.starts_with("agent-ix-")),
+            "{} has no FCD dependency",
+            semantics.name
+        );
+        assert!(
+            !semantics
+                .normal
+                .iter()
+                .any(|dependency| dependency == "sha2"),
+            "{} depends on sha2",
+            semantics.name
+        );
+    }
     for core in qualified_core_crates() {
         let package = packages
             .iter()
@@ -298,14 +314,10 @@ fn model_intake_adapter_stays_outside_the_qualified_core() {
             );
         }
     }
-    assert!(semantics
+    assert!(checker
         .normal
         .iter()
         .any(|dependency| dependency == "filament-canonical"));
-    assert!(!semantics
-        .normal
-        .iter()
-        .any(|dependency| dependency == "sha2"));
 }
 
 /// The FCD crates the adapter depends on are named by its source modules only.
