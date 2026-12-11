@@ -23,6 +23,7 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
 use ix_trace_rs::implements;
 
+use super::{check_frame, CompiledRun, FrameCheck};
 use crate::bounds::ReplayLimits;
 use crate::execute::{
     charges, check_envelope_target, recompile, wrong_target, MalformedOperationReason,
@@ -34,9 +35,7 @@ use crate::result::{
     EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict, WitnessArmResult,
     WitnessCheck,
 };
-use crate::spine::{
-    check_frame, CallOutcome, CallValue, ClauseDisposition, CompiledRun, FrameCheck, OperationName,
-};
+use crate::spine::{CallOutcome, CallValue, ClauseDisposition, OperationName};
 use crate::target::{ReplayEntry, ReplayTarget, TargetMember};
 use crate::witness::{ClaimedChange, EnvelopeSource, FrameCounterexample, FrameOperation};
 use crate::WitnessEnvelope;

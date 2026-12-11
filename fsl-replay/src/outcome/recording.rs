@@ -2,9 +2,10 @@
 //! Closed recording result subtrees; byte admission establishes no lifecycle authority.
 
 use super::{
-    Code, ConformanceAttemptOutcomeOutput, ConformanceInstanceRecoveryOutput,
-    ConformanceRecoveryOutcome, OutcomeReadError, RecordingResultCause,
+    ConformanceAttemptOutcomeOutput, ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome,
+    OutcomeReadError, RecordingResultCause,
 };
+use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{WorkflowInstanceKey, WorkflowKeyCode};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};

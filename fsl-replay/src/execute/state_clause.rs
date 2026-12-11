@@ -360,3 +360,6 @@ pub(crate) fn separation_refusal(refusal: CallRefusal) -> SeparationRefusal {
             .collect(),
     }
 }
+
+#[cfg(test)]
+mod witness_funding_tests;

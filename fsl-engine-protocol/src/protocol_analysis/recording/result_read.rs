@@ -2,7 +2,7 @@
 //! Original recording references, checked against the retained typed publication.
 
 use super::RecordingAssessment;
-use fsl_replay::outcome::{ConformanceObligationOutput, SharedRecordingOutput};
+use fsl_replay::outcome::{ConformanceObligationOutput, PublishedPrefix, PublishedRecording};
 use fsl_replay::{OutcomeReadError, RecordingResultCause};
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -161,9 +161,9 @@ fn workflow_key(
 }
 
 #[implements("FR-621-AC-34", "FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]
-pub fn read_original_entry(
+pub fn read_original_entry<'p>(
     assessment: &RecordingAssessment,
-    publication: &SharedRecordingOutput,
+    publication: PublishedRecording<'p, impl ExactSizeIterator<Item = PublishedPrefix<'p>>>,
     native_prefixes: Option<&[std::sync::Arc<RecordingAssessment>]>,
     counterexample_owner: Option<&super::RecordingCounterexampleOwner>,
     value: &Value,
@@ -178,7 +178,7 @@ pub fn read_original_entry(
     {
         return Err(invalid("/diagnostics"));
     }
-    let raw = publication.output();
+    let raw = publication.rows;
     let Some(identity) = raw.recording.as_ref() else {
         return Err(invalid("/recording"));
     };
@@ -223,7 +223,7 @@ pub fn read_original_entry(
     }
     match (
         facts.instance_recovery(),
-        publication.summaries(),
+        publication.summaries,
         value.get("instance_recovery"),
     ) {
         (None, None, None) => {}
@@ -256,27 +256,15 @@ pub fn read_original_entry(
     }
     // Original publication policy is retained independently of raw arithmetic.
     // Complete native facts are necessary even when its policy withheld a proof.
-    match (publication.global(), value.get("global")) {
+    match (publication.global, value.get("global")) {
         (None, None) => {}
-        (Some(_), Some(global)) if facts.instance_recovery().is_some() => {
-            text(
-                global.get("label"),
-                publication.global_label(),
-                "/global/label",
-            )?;
-            text(
-                global.get("basis"),
-                publication.global_basis(),
-                "/global/basis",
-            )?;
-            if global.get("complete").and_then(Value::as_bool) != publication.global_complete() {
+        (Some(published), Some(global)) if facts.instance_recovery().is_some() => {
+            text(global.get("label"), Some(published.label), "/global/label")?;
+            text(global.get("basis"), Some(published.basis), "/global/basis")?;
+            if global.get("complete").and_then(Value::as_bool) != Some(published.complete) {
                 return Err(invalid("/global/complete"));
             }
-            text(
-                global.get("cause"),
-                publication.global_cause(),
-                "/global/cause",
-            )?;
+            text(global.get("cause"), published.cause, "/global/cause")?;
         }
         _ => return Err(invalid("/global")),
     }
@@ -315,11 +303,7 @@ pub fn read_original_entry(
             return Err(invalid("/counterexample/separating_witness/trace_position"));
         }
     }
-    match (
-        native_prefixes,
-        publication.prefixes(),
-        value.get("prefixes"),
-    ) {
+    match (native_prefixes, publication.prefixes, value.get("prefixes")) {
         (None, None, None) => {}
         (Some(owners), Some(published), Some(Value::Array(actual))) => {
             if owners.len() != published.len() || owners.len() != actual.len() {
@@ -330,7 +314,7 @@ pub fn read_original_entry(
             {
                 let at = format!("/prefixes/{index}");
                 let original_rows = owner.safe_output().ok_or_else(|| invalid(&at))?;
-                if !std::ptr::eq(original_rows.as_ref(), published.output()) {
+                if !std::ptr::eq(original_rows.as_ref(), published.rows) {
                     return Err(invalid(&at));
                 }
                 let original_facts = owner.native_facts().ok_or_else(|| invalid(&at))?;
@@ -347,23 +331,20 @@ pub fn read_original_entry(
                 {
                     row(actual, expected, &format!("{rows_at}/{row_index}"))?;
                 }
-                let expected_label =
-                    publication
-                        .published_prefix_label(index)
-                        .map(|label| match label {
-                            fsl_replay::outcome::ItemLabel::Proved => "proved",
-                            fsl_replay::outcome::ItemLabel::Tested => "tested",
-                            fsl_replay::outcome::ItemLabel::Refuted => "refuted",
-                            fsl_replay::outcome::ItemLabel::Declined => "declined",
-                            fsl_replay::outcome::ItemLabel::Unsupported => "unsupported",
-                            fsl_replay::outcome::ItemLabel::Incomplete => "incomplete",
-                            fsl_replay::outcome::ItemLabel::Inconclusive => "inconclusive",
-                            fsl_replay::outcome::ItemLabel::Failed => "failed",
-                            fsl_replay::outcome::ItemLabel::Measured => "measured",
-                            fsl_replay::outcome::ItemLabel::Pending => "pending",
-                            fsl_replay::outcome::ItemLabel::Indeterminate => "indeterminate",
-                            fsl_replay::outcome::ItemLabel::Undefined => "undefined",
-                        });
+                let expected_label = published.label.map(|label| match label {
+                    fsl_replay::outcome::ItemLabel::Proved => "proved",
+                    fsl_replay::outcome::ItemLabel::Tested => "tested",
+                    fsl_replay::outcome::ItemLabel::Refuted => "refuted",
+                    fsl_replay::outcome::ItemLabel::Declined => "declined",
+                    fsl_replay::outcome::ItemLabel::Unsupported => "unsupported",
+                    fsl_replay::outcome::ItemLabel::Incomplete => "incomplete",
+                    fsl_replay::outcome::ItemLabel::Inconclusive => "inconclusive",
+                    fsl_replay::outcome::ItemLabel::Failed => "failed",
+                    fsl_replay::outcome::ItemLabel::Measured => "measured",
+                    fsl_replay::outcome::ItemLabel::Pending => "pending",
+                    fsl_replay::outcome::ItemLabel::Indeterminate => "indeterminate",
+                    fsl_replay::outcome::ItemLabel::Undefined => "undefined",
+                });
                 text(actual.get("label"), expected_label, &field(&at, "label"))?;
                 match (
                     original_facts.instance_recovery(),

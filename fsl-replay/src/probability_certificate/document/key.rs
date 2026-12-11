@@ -2,7 +2,7 @@
 //! FR-196 embeds the parsed model and monitor keys, not their transports.
 
 use super::*;
-pub(crate) use crate::shared_wire::key_scope::ModelKeyScope;
+pub(crate) use crate::product_action::key_scope::ModelKeyScope;
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use ix_trace_rs::implements;
 use std::cell::RefCell;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native graph metadata and source identity across owner-funded retention.
 
-use super::*;
+use super::super::*;
 use crate::model_check::limits::ReachedLimit;
 use crate::model_check::settle::{Execution, ResultLabel, Truth, EXPLICIT_STATE};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};

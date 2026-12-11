@@ -274,7 +274,7 @@ pub struct RecordingAssessment {
     #[serde(skip)]
     pub(crate) native: Option<std::sync::Arc<RecordingNativeFacts>>,
     #[serde(skip)]
-    pub(crate) safe_output: Option<std::sync::Arc<fsl_replay::outcome::ProtocolConformanceOutput>>,
+    pub(crate) safe_output: Option<std::sync::Arc<fsl_replay::outcome::RecordingConformanceOutput>>,
 }
 
 impl RecordingAssessment {
@@ -325,7 +325,7 @@ impl RecordingAssessment {
     }
     pub fn safe_output(
         &self,
-    ) -> Option<&std::sync::Arc<fsl_replay::outcome::ProtocolConformanceOutput>> {
+    ) -> Option<&std::sync::Arc<fsl_replay::outcome::RecordingConformanceOutput>> {
         self.safe_output.as_ref()
     }
 }
@@ -419,7 +419,7 @@ pub struct RecordingRefusal {
     pointer: Option<String>,
     native: Option<RecordingNativeFailure>,
     native_catalog: Option<CatalogCode>,
-    safe_output: Option<Arc<fsl_replay::outcome::ProtocolConformanceOutput>>,
+    safe_output: Option<Arc<fsl_replay::outcome::RecordingConformanceOutput>>,
 }
 
 impl PartialEq for RecordingRefusal {
@@ -614,14 +614,14 @@ impl RecordingRefusal {
     #[implements("FR-895-AC-58")]
     pub fn with_safe_output(
         mut self,
-        output: Arc<fsl_replay::outcome::ProtocolConformanceOutput>,
+        output: Arc<fsl_replay::outcome::RecordingConformanceOutput>,
     ) -> Self {
         self.safe_output = Some(output);
         self
     }
 
     #[implements("FR-895-AC-58")]
-    fn take_safe_output(&mut self) -> Option<Arc<fsl_replay::outcome::ProtocolConformanceOutput>> {
+    fn take_safe_output(&mut self) -> Option<Arc<fsl_replay::outcome::RecordingConformanceOutput>> {
         self.safe_output.take()
     }
 
@@ -1792,7 +1792,7 @@ pub fn assess_selected_recording_native<
         &AdmittedRecording,
         Option<&filament_exact::NodeKey>,
     ) -> Result<
-        Arc<fsl_replay::outcome::ProtocolConformanceOutput>,
+        Arc<fsl_replay::outcome::RecordingConformanceOutput>,
         RecordingRefusal,
     >,
 ) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
@@ -1879,7 +1879,7 @@ pub fn assess_selected_recording_native_prefixes<
         &AdmittedRecording,
         Option<&filament_exact::NodeKey>,
     ) -> Result<
-        Arc<fsl_replay::outcome::ProtocolConformanceOutput>,
+        Arc<fsl_replay::outcome::RecordingConformanceOutput>,
         RecordingRefusal,
     >,
 ) -> Result<SettledAndPrefixes, RecordingRefusal> {
