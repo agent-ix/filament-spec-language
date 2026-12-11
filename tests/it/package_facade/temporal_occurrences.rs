@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Temporal occurrence emission, row identity and clock-selection refusals.
 
-#![cfg(feature = "std")]
 
 use std::sync::Arc;
 
@@ -39,7 +38,7 @@ fn declared(name: &str, body: &str) -> String {
 fn graph(source_text: &str) -> fsl_semantics::check::SourceCheckedGraph {
     graph_with_model(
         source_text,
-        include_bytes!("fixtures/verification-plan-model.semantic-ir.json"),
+        include_bytes!("../../fixtures/package-facade/verification-plan-model.semantic-ir.json"),
     )
 }
 
@@ -96,7 +95,7 @@ fn declarations_named(
 
 fn model_with_version_number() -> Vec<u8> {
     let mut document: Value = serde_json::from_slice(include_bytes!(
-        "fixtures/verification-plan-model.semantic-ir.json"
+        "../../fixtures/package-facade/verification-plan-model.semantic-ir.json"
     ))
     .expect("the fixture is JSON");
     let widget = document["types"]
@@ -672,7 +671,7 @@ fn an_importer_keeps_the_library_emission_it_linked() {
          temporal Late using w over (r: Reading) clock \"lib-ms\" \
          on origin {{ eventually[0,1] holds(r.level > 0) }}\n"
     );
-    let model = include_bytes!("fixtures/verification-plan-model.semantic-ir.json");
+    let model = include_bytes!("../../fixtures/package-facade/verification-plan-model.semantic-ir.json");
     let checked = |source: &str, name: &str| {
         declarations_named(source, model, name)
             .check(

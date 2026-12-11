@@ -3,18 +3,18 @@
 //! takes no decision-scope closure, and `AuthenticatedSelection` cannot be
 //! constructed outside the classifier.
 //!
-//! The proof is the `compile_fail` doctests in `src/checked_views/mapping.rs`,
+//! The proof is the `compile_fail` doctests in `fsl-package-read/src/checked_views/mapping.rs`,
 //! which `cargo test --doc` runs. These tests bind them: each fails when a
 //! doctest loses its pinned error code or its subject, so a doctest cannot be
 //! dropped or weakened without a failing test here.
 
 use ix_trace_rs::trace;
 
-/// The fenced blocks of the `///` documentation of `src/checked_views/mapping.rs`:
+/// The fenced blocks of the `///` documentation of `fsl-package-read/src/checked_views/mapping.rs`:
 /// info string and body.
 fn doc_blocks() -> Vec<(String, String)> {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/checked_views/mapping.rs");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("fsl-package-read/src/checked_views/mapping.rs");
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     let mut blocks = Vec::new();
