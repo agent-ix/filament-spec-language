@@ -90,7 +90,10 @@ fn checked_document(text: &str) -> (OutcomeDocument, String) {
 }
 
 fn json(document: &OutcomeDocument) -> Value {
-    serde_json::from_slice(&document.to_bytes().expect("outcome encodes")).expect("outcome is JSON")
+    serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(document).expect("outcome encodes"),
+    )
+    .expect("outcome is JSON")
 }
 
 fn compile_diagnostic(text: &str, packages: &[&[u8]]) -> OutcomeDiagnostic {

@@ -1208,7 +1208,11 @@ fn a_kind_the_profile_does_not_read_refuses_at_open() {
         panic!("the open should refuse");
     };
     assert!(matches!(refused, MonitorRefusal::ClauseRefused { .. }));
-    let document = serde_json::to_value(refused.document()).expect("a document");
+    let document = serde_json::from_slice::<serde_json::Value>(
+        &fsl_command::outcome_format::outcome_document_bytes(&refused.document())
+            .expect("a document"),
+    )
+    .expect("a document is JSON");
     assert!(
         document["diagnostics"][0]["message"]
             .as_str()
