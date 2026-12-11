@@ -821,10 +821,12 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             system,
             original,
             cancel,
-            &identity.authority,
-            &identity.identity,
-            None,
-            None,
+            fsl_replay::outcome::RecordingDocumentDiagnosticLocation {
+                authority: &identity.authority,
+                identity: &identity.identity,
+                recording_path: None,
+                invocation_path: None,
+            },
             pointer_capacity,
             locus,
         )?;
@@ -1012,10 +1014,12 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                             system,
                             original,
                             cancel,
-                            &identity.authority,
-                            &identity.identity,
-                            None,
-                            None,
+                            fsl_replay::outcome::RecordingDocumentDiagnosticLocation {
+                                authority: &identity.authority,
+                                identity: &identity.identity,
+                                recording_path: None,
+                                invocation_path: None,
+                            },
                             pointer_capacity,
                             locus,
                         )
