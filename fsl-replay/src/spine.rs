@@ -280,10 +280,12 @@ pub use evidence_ledger::{
 mod ledger_wire;
 pub use ledger_wire::{read_ledger, write_ledger};
 mod progress;
-pub use progress::{
+pub(crate) use fsl_eval::temporal::{
     ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
-    ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
-    ProgressLimitReached, ProgressLowerBoundary, ProgressValue,
+    ProgressCompleteness, ProgressContradiction,
+};
+pub use progress::{
+    ProgressLedger, ProgressLedgerEntry, ProgressLimitReached, ProgressLowerBoundary, ProgressValue,
 };
 mod native_failure;
 pub use native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};

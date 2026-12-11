@@ -16,7 +16,7 @@ use fsl_eval::temporal::{LateObservation, Lateness};
 
 use super::temporal::{refused, AdmittedLate, LateEntry};
 use super::ClauseDisposition;
-use crate::spine::progress::ProgressAssertion;
+use fsl_eval::temporal::ProgressAssertion;
 use crate::spine::trace_input::{
     document_identity, eval_cover, interval_at, observation_identity, LateInputs,
     TimestampedMissingValuation, TimestampedObservation, TimestampedWindow, TraceInput,

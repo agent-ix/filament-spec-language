@@ -18,7 +18,7 @@ use ix_trace_rs::implements;
 use super::native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};
 use super::progress::{
     ContradictedDimension, ProgressClosure, ProgressCompleteness, ProgressContradiction,
-    ProgressLimitReached, ProgressValue,
+    ProgressLimitReached,
 };
 use crate::proof_result::SettlementBasis;
 
@@ -607,20 +607,28 @@ pub struct ProgressRefusal {
 }
 
 /// One value of a contradiction as a record field.
-fn progress_field(value: &ProgressValue) -> String {
+fn progress_field(value: &fsl_eval::temporal::ProgressValue) -> String {
     let closure = |closure: &ProgressClosure| match closure {
         ProgressClosure::Closed => "Closed",
         ProgressClosure::Open => "Open",
     };
     match value {
-        ProgressValue::Watermark(watermark) => watermark.to_string(),
-        ProgressValue::Completeness(ProgressCompleteness::Complete { through }) => {
+        fsl_eval::temporal::ProgressValue::Watermark(watermark) => watermark.to_string(),
+        fsl_eval::temporal::ProgressValue::Completeness(ProgressCompleteness::Complete {
+            through,
+        }) => {
             format!("Complete{{through: {through}}}")
         }
-        ProgressValue::Completeness(ProgressCompleteness::Incomplete) => "Incomplete".to_owned(),
-        ProgressValue::DecisionScope(value) => format!("scope {}", closure(value)),
-        ProgressValue::SurroundingExecution(value) => format!("execution {}", closure(value)),
-        ProgressValue::Position(position) => {
+        fsl_eval::temporal::ProgressValue::Completeness(ProgressCompleteness::Incomplete) => {
+            "Incomplete".to_owned()
+        }
+        fsl_eval::temporal::ProgressValue::DecisionScope(value) => {
+            format!("scope {}", closure(value))
+        }
+        fsl_eval::temporal::ProgressValue::SurroundingExecution(value) => {
+            format!("execution {}", closure(value))
+        }
+        fsl_eval::temporal::ProgressValue::Position(position) => {
             format!("position {} stamped {}", position.identity, position.stamp)
         }
     }

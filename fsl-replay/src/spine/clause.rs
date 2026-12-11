@@ -86,7 +86,7 @@ use super::temporal_verdict::FiniteWindowAssessment;
 use super::{
     ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
     NativeConstructionFailure, ProgressContradiction, ProgressLedger, ProgressRefusal,
-    ProgressValue, TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause,
+    TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause,
     TemporalVerdict,
 };
 use super::{
@@ -697,8 +697,8 @@ impl ClauseDisposition {
                     contradiction: ProgressContradiction {
                         dimension: refusal.contradiction.dimension,
                         clock: String::new(),
-                        retained: ProgressValue::Watermark(0),
-                        asserted: ProgressValue::Watermark(0),
+                        retained: fsl_eval::temporal::ProgressValue::Watermark(0),
+                        asserted: fsl_eval::temporal::ProgressValue::Watermark(0),
                     },
                     record: AdmissionRecord {
                         catalog: refusal.record.catalog,
