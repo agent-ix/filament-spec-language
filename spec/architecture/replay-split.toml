@@ -129,6 +129,11 @@ paths = [
     # target selection and the rules stay at their ranks.
     "instance_records::vocabulary", "value_check::vocabulary",
     "value_check::domain_walk", "not_digitisable::vocabulary",
+    # The refinement position, history, step-verdict and simulation
+    # certificate data; the step checks and the checker stay at certificate
+    # rank.
+    "refinement::failure::vocabulary", "refinement::step::vocabulary",
+    "refinement::history::vocabulary", "certificate::simulation::vocabulary",
     # A task-product key is plain data; its checker stays at certificate rank.
     "certificate::task_product::key",
 ]

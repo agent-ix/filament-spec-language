@@ -121,6 +121,17 @@ zone, and the certificate's wire codec, retention and sizing stay at the
 certificate rank. The file stays under `certificate/**` and stays FR-1051
 checker-class code.
 
+The data an engine writes for a refinement and its checker reads is base-owned
+too: `Taken`, `CandidateStep`, the protocol paths, `StepResult` and
+`StepVerdict` (`refinement::failure::vocabulary`); `RefinementPosition`,
+`ConcreteStep`, `ProtocolStateRelation` and `ProtocolRelationError`
+(`refinement::step::vocabulary`); `HistoryValues` with its canonical key
+(`refinement::history::vocabulary`); `CertifiedPosition`, `CertifiedEdge` and
+`SimulationCertificate` (`certificate::simulation::vocabulary`); and the zone
+certificate's `RefinementPart`. The step checks, the history updates and the
+certificate checkers stay at the certificate rank. These files stay under
+`refinement/**` and `certificate/**` and stay FR-1051 checker-class code.
+
 The outcome vocabulary that lower crates use (locus, diagnostic, item label,
 counterexample wire) belongs to the base crate, and so do `outcome::accounting`
 and `outcome::engine` (the rank ADR-040 gives an engine outcome type), except
