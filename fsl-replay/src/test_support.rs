@@ -5,6 +5,26 @@
 use filament_exact::ScalarLimits;
 use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
 
+/// Read the independent checker decisions for one abstract fairness class.
+///
+/// This surface exists only for tests comparing the checker and producer
+/// implementations; production callers must use the checker internally.
+#[doc(hidden)]
+pub fn abstract_class_decisions(
+    class: &crate::refinement_data::AbstractClassData,
+    transition: &filament_semantic_value::model_transition::ModelTransition,
+    enabled: &[filament_semantic_value::model_transition::ModelTransition],
+    taken: &crate::Taken,
+    path: &[fsl_eval::simulation::protocol::ProtocolTransition],
+) -> (bool, bool, bool, bool) {
+    (
+        class.covers(transition),
+        class.is_enabled_in(enabled),
+        class.is_taken_by(taken),
+        class.is_taken_along(path),
+    )
+}
+
 pub(crate) const fn scalar_limits() -> ScalarLimits {
     ScalarLimits {
         integer_bits: 65_536,

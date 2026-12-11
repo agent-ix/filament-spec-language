@@ -17,6 +17,7 @@ use fsl_replay::{
     RefinementTraceSettlement, SafetyOutcome, Taken, TemporalCounterexample, UndecidedCause,
 };
 use ix_trace_rs::trace;
+use sha2::{Digest, Sha256};
 
 use crate::refinement_aux::{
     halting_refinement, hidden_register_history, pair_refinement, probe_contracts,
@@ -95,6 +96,20 @@ fn the_compare_and_set_counter_holds_and_its_divergence_is_a_peek_loop() {
     let safety_only = check(&World::new(&without_ensure(&divergence_refinement())));
     assert!(matches!(safety_only.safety, SafetyOutcome::Holds { .. }));
     assert!(safety_only.liveness.is_none());
+}
+
+/// FR-143-AC-1: pin the liveness evidence wire produced by the deterministic
+/// divergence fixture. These bytes exercise AbstractClass decisions; the
+/// safety-only simulation certificate does not.
+#[trace("TC-548", "FR-143-AC-1")]
+#[test]
+fn temporal_wire_bytes_for_abstract_class_divergence_remain_pinned() {
+    let counterexample = lasso(check(&World::new(&divergence_refinement())));
+    let wire = fsl_replay::temporal_wire(&counterexample, None, None)
+        .expect("the liveness counterexample has a valid temporal wire");
+    let bytes = serde_json::to_vec(&wire).expect("the temporal wire serializes");
+    let digest = format!("{:x}", Sha256::digest(bytes));
+    assert_eq!(digest, "BASELINE-TODO");
 }
 
 /// FR-126-AC-34: the refinement's safety exploration and its liveness phase

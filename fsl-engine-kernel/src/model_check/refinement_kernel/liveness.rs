@@ -285,3 +285,47 @@ pub fn abstract_classes(
     }
     Ok(classes)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::AbstractClass;
+    use filament_semantic_value::model_transition::ModelTransition;
+    use fsl_replay::Taken;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-143-AC-3")]
+    #[test]
+    fn checker_and_kernel_abstract_class_decisions_match_for_the_same_input() {
+        let transition = ModelTransition::new(
+            "\"operation\"".to_owned(),
+            None,
+            Vec::new(),
+            filament_canonical::Limits::new(1024),
+        )
+        .expect("the transition identity is canonical");
+        let class = AbstractClass(fsl_replay::refinement_data::AbstractClassData {
+            constraint: 0,
+            operation: "\"operation\"".to_owned(),
+            identity: Some(transition.clone()),
+        });
+        let enabled = [transition.clone()];
+        let taken = Taken::Abstract(vec![transition.clone()]);
+        let path = [];
+
+        let checker = fsl_replay::test_support::abstract_class_decisions(
+            &class.0,
+            &transition,
+            &enabled,
+            &taken,
+            &path,
+        );
+        let kernel = (
+            class.covers(&transition),
+            class.is_enabled_in(&enabled),
+            class.is_taken_by(&taken),
+            class.is_taken_along(&path),
+        );
+        assert_eq!(checker, kernel);
+        assert_eq!(checker, (true, true, true, false));
+    }
+}
