@@ -40,7 +40,10 @@ fn document_of(diagnostic: OutcomeDiagnostic) -> OutcomeDocument {
 /// `document` carries one `missing_import`/`missing-selection` diagnostic of
 /// `kind` with `hint`, validates, and its text holds the hint line.
 fn assert_kind(kind: &str, hint: &str, document: &OutcomeDocument) {
-    let wire: Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
+    let wire: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(document).unwrap(),
+    )
+    .unwrap();
     assert_outcome_schema(&wire);
     let diagnostic = &wire["diagnostics"][0];
     assert_eq!(diagnostic["code"], "missing_import", "{wire}");
@@ -242,10 +245,10 @@ fn a_call_site_fault_is_an_internal_failure_at_stage_i1() {
     assert_eq!(error.category(), Category::InternalFailure);
     assert_eq!(error.category().exit_code(), 30);
     let wire: Value = serde_json::from_slice(
-        &error
-            .outcome_document(Operation::Package)
-            .to_bytes()
-            .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(Operation::Package),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_outcome_schema(&wire);

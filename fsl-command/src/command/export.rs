@@ -839,7 +839,8 @@ mod tests {
             .unwrap()
             .unwrap();
             assert_eq!(result.exit_code, 21);
-            let document = serde_json::to_value(result.outcome.unwrap()).unwrap();
+            let document =
+                crate::outcome_format::outcome_document_value(&result.outcome.unwrap()).unwrap();
             assert!(schema.is_valid(&document), "{document}");
             let capability = format!("export:{family}:temporal/formula");
             assert_eq!(

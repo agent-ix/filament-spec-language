@@ -256,8 +256,7 @@ fn prove(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execution, Failure>
             let document = error.outcome_document(fsl_replay::Operation::Prove);
             let exit = document.category().exit_code();
             (
-                document
-                    .to_bytes()
+                fsl_command::outcome_format::outcome_document_bytes(&document)
                     .map_err(|error| Failure::decode("", error.to_string()))?,
                 exit,
             )

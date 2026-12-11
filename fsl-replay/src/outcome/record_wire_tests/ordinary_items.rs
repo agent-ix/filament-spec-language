@@ -47,7 +47,18 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader() {
             .expect("the test owner admits the ordinary state-graph item");
     let document = crate::OutcomeDocument::settled(crate::Operation::Analyze, None, vec![item])
         .with_empty_analyze_members();
-    let original: Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
+    let original = serde_json::json!({
+        "format": crate::OUTCOME_FORMAT,
+        "operation": "analyze",
+        "last_stage": null,
+        "category": document.category().as_str(),
+        "items": serde_json::to_value(document.items()).unwrap(),
+        "diagnostics": [],
+        "artifacts": [],
+        "result": null,
+        "registry": [],
+        "aggregate": {"status": "incomplete", "gaps": []}
+    });
     let mut candidate = original.clone();
     candidate["items"][0]["ordinary_detail"] =
         serde_json::from_str(r#"{"ratio":1.25,"small":1e-7}"#).unwrap();

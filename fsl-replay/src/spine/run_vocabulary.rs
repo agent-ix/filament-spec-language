@@ -2,35 +2,9 @@
 //! The clause-run vocabulary the spine stages, the request reader and the
 //! native result name: data the clause runner fills.
 
-use filament_exact::Identifier;
+pub use crate::outcome::call_site_refusal::OperationName;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::occurrence_source::UseSourceRefusal;
-
-/// FR-115: the operation a `Frame` selection names, `M::T::op`: model
-/// alias `M`, object type `T` and operation `op`, as FR-104 spells a
-/// clause's operation. [`SourceCheckedGraph::resolve_operation`](fsl_semantics::check::SourceCheckedGraph::resolve_operation) resolves it once
-/// against the compiled package.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OperationName {
-    /// The model alias `M`.
-    pub model: Identifier,
-    /// The object type `T`.
-    pub object: Identifier,
-    /// The operation `op`.
-    pub operation: Identifier,
-}
-
-impl std::fmt::Display for OperationName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}::{}::{}",
-            self.model.as_str(),
-            self.object.as_str(),
-            self.operation.as_str()
-        )
-    }
-}
 
 /// FR-109's disposition stage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

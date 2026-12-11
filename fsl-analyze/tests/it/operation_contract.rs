@@ -359,7 +359,11 @@ fn a_refuted_contract_item_is_spelled_and_its_counterexample_replays() {
         &mut output_admission,
     )
     .expect("a refuted item with its counterexample");
-    let written = serde_json::to_value(&document).expect("serializes");
+    let written: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document)
+            .expect("the edge writer serializes the outcome"),
+    )
+    .expect("outcome JSON");
     assert_eq!(written["items"][0]["counterexample"], *wire);
     let fsl_analyze::analyze::Counterexample::Contract(counterexample) = &item.counterexample
     else {

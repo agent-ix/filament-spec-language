@@ -13,7 +13,10 @@ use serde_json::{json, Value};
 
 fn write(items: Vec<OutcomeItem>) -> (OutcomeDocument, Value) {
     let document = OutcomeDocument::settled(Operation::Prove, Some(OutcomeStage::S8), items);
-    let written = serde_json::from_slice(&document.to_bytes().expect("encodes")).expect("JSON");
+    let written = json!({
+        "category": document.category().as_str(),
+        "items": document.items(),
+    });
     (document, written)
 }
 

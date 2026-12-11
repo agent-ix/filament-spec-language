@@ -165,10 +165,10 @@ fn assert_s3_refuses(path: &Path, random: bool) {
         (_, other) => panic!("the refusal names the exact defect: {other:?}"),
     }
     let document: Value = serde_json::from_slice(
-        &error
-            .outcome_document(Operation::Package)
-            .to_bytes()
-            .expect("S3 refusal serializes"),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(Operation::Package),
+        )
+        .expect("S3 refusal serializes"),
     )
     .expect("the outcome is JSON");
     assert_eq!(

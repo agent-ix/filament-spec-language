@@ -52,8 +52,10 @@ fn write_handoff_of(directory: &Path, unit: &[u8]) {
 
 fn refusal(directory: &Path, operand: &str) -> Value {
     let document = command::inspect_handoff_with_operand(directory, operand);
-    let value: Value =
-        serde_json::from_slice(&document.to_bytes().expect("outcome bytes")).expect("outcome JSON");
+    let value: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).expect("outcome bytes"),
+    )
+    .expect("outcome JSON");
     assert_eq!(value["operation"], "inspect", "{value}");
     assert_eq!(value["category"], "refusal", "{value}");
     assert_eq!(value["diagnostics"].as_array().unwrap().len(), 1, "{value}");
@@ -186,8 +188,10 @@ fn an_admitted_package_that_agrees_with_the_sidecar_is_verified() {
 
     checked_handoff::verify(&handoff).expect("the reader and the sidecar agree");
     let document = command::inspect_handoff_with_operand(&handoff, "handoff");
-    let outcome: Value =
-        serde_json::from_slice(&document.to_bytes().expect("outcome bytes")).unwrap();
+    let outcome: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).expect("outcome bytes"),
+    )
+    .unwrap();
     assert_eq!(outcome["category"], "success", "{outcome}");
 }
 

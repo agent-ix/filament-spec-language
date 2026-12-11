@@ -64,8 +64,11 @@ fn documents(result: &command::RunResult) -> (Value, Value) {
         .outcome
         .as_ref()
         .map(|document| {
-            serde_json::from_slice(&document.to_bytes().expect("the outcome serializes"))
-                .expect("one JSON document")
+            serde_json::from_slice(
+                &fsl_command::outcome_format::outcome_document_bytes(document)
+                    .expect("the outcome serializes"),
+            )
+            .expect("one JSON document")
         })
         .unwrap_or(Value::Null);
     (value, outcome)
@@ -1439,10 +1442,20 @@ fn provider_run_applies_s1_node_limit_before_requirement_settlement() {
     );
     assert!(provider_error.cause.is_incomplete());
     assert_eq!(provider_error.category().exit_code(), 22);
-    let outcome =
-        serde_json::to_value(provider_error.outcome_document(Operation::Execute)).unwrap();
-    let plain_outcome =
-        serde_json::to_value(plain_error.outcome_document(Operation::Execute)).unwrap();
+    let outcome: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &provider_error.outcome_document(Operation::Execute),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let plain_outcome: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &plain_error.outcome_document(Operation::Execute),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         outcome, plain_outcome,
         "the typed limit outcome matches plain run"

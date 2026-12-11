@@ -690,39 +690,20 @@ name = "fsl-package"
 layer = "4"
 core = true
 normal = [
+    "filament-contract-model",
     "fsl-package-base",
     "fsl-package-read",
     "fsl-package-write",
-    "filament-contract-model",
-    "filament-exact",
-    "filament-semantic-value",
-    "filament-walk",
     "fsl-foundation",
-    "fsl-semantics",
-    "filament-canonical",
 ]
-dev = [
-    "filament-specification-qualification",
-    "fsl-cst",
-    "fsl-forms",
-    "fsl-model-intake",
-    "fsl-semantics",
-]
+dev = []
 build = []
 exact_normal = [
     "filament-contract-model",
     "fsl-package-base",
     "fsl-package-read",
-    "filament-exact",
-    "filament-semantic-value",
-    "filament-walk",
+    "fsl-package-write",
     "fsl-foundation",
-    "fsl-semantics",
-    "ix-trace-rs",
-    "filament-canonical",
-    "serde",
-    "serde_json",
-    "thiserror",
 ]
 
 [[module_rules]]
@@ -741,7 +722,7 @@ sideways = 0
 [[module_rules]]
 name = "fsl-replay"
 plan = "spec/architecture/replay-split.toml"
-upward = 12
+upward = 5
 sideways = 5
 
 [[module_rules]]

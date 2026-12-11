@@ -48,7 +48,10 @@ fn a_compile_output_member_writes_the_package_file() {
         std::fs::read(directory.path().join("spine.package.json")).unwrap(),
         outcome.package_bytes()
     );
-    let document: Value = serde_json::from_slice(&outcome.document().to_bytes().unwrap()).unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(outcome.document()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(document["artifacts"], json!([]));
 }
 

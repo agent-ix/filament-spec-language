@@ -80,11 +80,11 @@ fn native_package_fault_is_not_laundered_by_its_valid_name_and_sources() {
     assert_eq!(error.cause(), expected_cause.as_str());
     let result = Err(error);
     let outcome = crate::OutcomeDocument::from_replay(&result);
-    let output: serde_json::Value = serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap();
-    assert_eq!(
-        output["diagnostics"][0]["locus"]["pointer"],
-        expected_package_pointer
-    );
+    assert!(matches!(
+        outcome.diagnostics()[0].locus(),
+        Some(crate::OutcomeLocus::Document { pointer, .. })
+            if pointer == &expected_package_pointer
+    ));
 }
 
 #[test]
@@ -163,11 +163,11 @@ fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission
         "{error:?}"
     );
     let outcome = crate::OutcomeDocument::from_replay(&Err(error));
-    let output: serde_json::Value = serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap();
-    assert_eq!(
-        output["diagnostics"][0]["locus"]["pointer"],
-        expected_pointer
-    );
+    assert!(matches!(
+        outcome.diagnostics()[0].locus(),
+        Some(crate::OutcomeLocus::Document { pointer, .. })
+            if pointer == expected_pointer
+    ));
     // Obtain another genuine compiler failure; request-location composition
     // must retain its entire native value and its relative list locus.
     let error = replay(

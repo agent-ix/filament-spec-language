@@ -3531,14 +3531,14 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
         let document = OutcomeDocument::from_run(&mut result, None)
             .expect("non-semantic run outcome serializes");
         assert_eq!(document.category().exit_code(), 22);
-        let json: serde_json::Value =
-            serde_json::from_slice(&document.to_bytes().expect("encodes")).expect("is JSON");
-        assert_eq!(json["category"], "incomplete");
-        assert_eq!(json["last_stage"], serde_json::Value::Null);
-        assert_eq!(json["result"], serde_json::Value::Null);
-        assert_eq!(json["diagnostics"].as_array().map(Vec::len), Some(1));
-        assert_eq!(json["diagnostics"][0]["code"], "cancelled");
-        assert_eq!(json["diagnostics"][0]["cause"], spelling);
+        assert_eq!(document.category(), Category::Incomplete);
+        assert_eq!(document.last_stage(), None);
+        assert!(!document.has_result());
+        let [diagnostic] = document.diagnostics() else {
+            panic!("one cancellation diagnostic");
+        };
+        assert_eq!(diagnostic.code(), "cancelled");
+        assert_eq!(diagnostic.cause(), Some(spelling));
     }
 }
 

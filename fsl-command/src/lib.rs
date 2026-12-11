@@ -11,6 +11,7 @@
 pub mod checked_handoff;
 pub mod command;
 pub mod formal_source;
+pub mod outcome_format;
 #[cfg(feature = "test-support")]
 pub mod package_inputs;
 #[cfg(not(feature = "test-support"))]

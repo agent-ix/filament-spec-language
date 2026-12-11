@@ -82,10 +82,9 @@ fn codec_diagnostic_keeps_direct_and_nested_owner_denials() {
             if actual == requested
         ));
         let row = crate::OutcomeDocument::from_replay_output_failure(4, &error);
-        let row = serde_json::to_value(row).expect("canonical outcome");
-        assert_eq!(row["category"], code.category().as_str());
-        assert!(row["result"].is_null());
-        assert_eq!(row["diagnostics"][0]["details"], wire["details"]);
+        assert_eq!(row.category(), code.category());
+        assert!(!row.has_result());
+        assert_eq!(row.diagnostics()[0].details(), wire["details"].as_object());
         assert_eq!(
             std::ptr::from_ref(error.output_admission_failure().unwrap()),
             pointer
@@ -93,11 +92,13 @@ fn codec_diagnostic_keeps_direct_and_nested_owner_denials() {
         let refusal = crate::ReplayRefusal::WitnessCodec(error);
         let original = std::ptr::from_ref(refusal.output_admission_failure().unwrap());
         let document = crate::OutcomeDocument::from_replay_refusal(&refusal);
-        let document = serde_json::to_value(document).expect("canonical refused replay");
-        assert_eq!(document["last_stage"], "S8");
-        assert!(document["result"].is_null());
-        assert_eq!(document["category"], code.category().as_str());
-        assert_eq!(document["diagnostics"][0], wire);
+        assert_eq!(document.last_stage(), Some(crate::OutcomeStage::S8));
+        assert!(!document.has_result());
+        assert_eq!(document.category(), code.category());
+        assert_eq!(
+            serde_json::to_value(&document.diagnostics()[0]).unwrap(),
+            wire
+        );
         assert_eq!(
             std::ptr::from_ref(refusal.output_admission_failure().unwrap()),
             original
@@ -186,15 +187,17 @@ fn codec_diagnostic_distinguishes_native_allocation_and_capacity() {
             assert_eq!(error.native_requested_bytes(), Some(requested));
         }
         let refusal = crate::ReplayRefusal::WitnessCodec(error);
-        let document =
-            serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&refusal)).unwrap();
+        let document = crate::OutcomeDocument::from_replay_refusal(&refusal);
         assert_eq!(
             refusal.native_allocation_requested(),
             (cause == "allocation-failed").then_some(requested)
         );
-        assert_eq!(document["last_stage"], "S8");
-        assert!(document["result"].is_null());
-        assert_eq!(document["diagnostics"][0], wire);
+        assert_eq!(document.last_stage(), Some(crate::OutcomeStage::S8));
+        assert!(!document.has_result());
+        assert_eq!(
+            serde_json::to_value(&document.diagnostics()[0]).unwrap(),
+            wire
+        );
     }
     let overflow = CauseCodecError::PathAdmissionSizeOverflow;
     assert_eq!(
@@ -217,12 +220,10 @@ fn codec_diagnostic_distinguishes_native_allocation_and_capacity() {
         CauseCodecError::Shape("record"),
         CauseCodecError::OutputAdmissionUnavailable,
     ] {
-        let document = serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(
-            &crate::ReplayRefusal::WitnessCodec(error),
-        ))
-        .unwrap();
+        let document =
+            crate::OutcomeDocument::from_replay_refusal(&crate::ReplayRefusal::WitnessCodec(error));
         assert!(
-            document["last_stage"].is_null(),
+            document.last_stage().is_none(),
             "internal failures have no fabricated stage"
         );
     }

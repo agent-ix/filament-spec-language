@@ -2,7 +2,7 @@ use filament_contract_model::{CheckedSemanticNodeV2, CheckedSourceMapEntry};
 
 /// Materialize the selected source-enum rows for an integration-test
 /// assertion without exposing the writer's producer helper in normal builds.
-pub(crate) fn selected_source_enum_rows(
+pub fn selected_source_enum_rows(
     emission: &fsl_package_base::Emission,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<Vec<filament_contract_model::SelectedSourceEnumRow>, crate::NativeRowError> {
@@ -11,7 +11,7 @@ pub(crate) fn selected_source_enum_rows(
 
 /// Materialize selected model-enum shapes for an integration-test
 /// assertion without exposing the writer's producer helper in normal builds.
-pub(crate) fn selected_ir_model_enum_shape_rows(
+pub fn selected_ir_model_enum_shape_rows(
     emission: &fsl_package_base::Emission,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<Vec<filament_contract_model::SelectedModelEnumShapeRow>, crate::NativeRowError> {
@@ -19,7 +19,7 @@ pub(crate) fn selected_ir_model_enum_shape_rows(
 }
 
 /// Convert one selected collection row for an integration-test assertion.
-pub(crate) fn selected_source_collection_row_to_ir(
+pub fn selected_source_collection_row_to_ir(
     row: &fsl_package_base::SelectedSourceCollectionRow,
     budget: &mut filament_contract_model::NativeJoinBudget,
     locus: filament_contract_model::NativeJoinLocus,
@@ -124,12 +124,12 @@ pub enum EmitProbeEvent<'a> {
 
 /// How many strict `filament.checked-package/v2` reads the calling thread
 /// has started; a test takes the difference across one operation.
-pub(crate) fn strict_read_count() -> usize {
+pub fn strict_read_count() -> usize {
     crate::read::strict_read_count()
 }
 /// Timings for major S4 emission subphases, in microseconds.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct S4PhaseTimes {
+pub struct S4PhaseTimes {
     /// Graph/node and temporal setup before lock assembly.
     pub pre_lock_graph_temporal_us: u128,
     /// Lock assembly.

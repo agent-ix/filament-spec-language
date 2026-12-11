@@ -66,7 +66,10 @@ fn a_package_the_reader_refuses_settles_the_model_check_route_as_its_own_refusal
         .with_draft(jsonschema::Draft::Draft202012)
         .compile(&schema)
         .unwrap();
-    let whole: serde_json::Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
+    let whole: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+    )
+    .unwrap();
     assert!(schema.is_valid(&whole), "{whole}");
     assert_eq!(document.category().exit_code(), 20);
     let diagnostic = document.diagnostics().first().expect("one diagnostic");

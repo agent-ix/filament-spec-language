@@ -20,6 +20,74 @@ use ix_trace_rs::implements;
 use crate::read::{ImportViewRefusal, V2ReadRefusal};
 use fsl_package_base::V2ReadLimits;
 
+/// A test fixture's package documents, either before or after intake.
+#[cfg(any(test, feature = "test-support"))]
+pub trait PackageDocumentSource {
+    /// Materializes the documents in the admission reader's owned form.
+    fn package_documents(&self) -> BTreeMap<String, Vec<u8>>;
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl PackageDocumentSource for BTreeMap<String, Vec<u8>> {
+    fn package_documents(&self) -> BTreeMap<String, Vec<u8>> {
+        self.clone()
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl PackageDocumentSource for fsl_semantics::model::intake::ModelPackageInput {
+    fn package_documents(&self) -> BTreeMap<String, Vec<u8>> {
+        self.iter()
+            .map(|(identity, document)| (identity.clone(), document.to_json_bytes()))
+            .collect()
+    }
+}
+
+/// Admit fixture package documents without an extension catalog. Test-only.
+#[cfg(any(test, feature = "test-support"))]
+pub fn admit_checked_package<D: PackageDocumentSource + ?Sized>(
+    bytes: &[u8],
+    documents: &D,
+    limits: V2ReadLimits,
+) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+    admit_checked_package_with_dependencies(bytes, documents, &BTreeMap::new(), limits)
+}
+
+/// Admit fixture package documents with dependency evidence. Test-only.
+#[cfg(any(test, feature = "test-support"))]
+pub fn admit_checked_package_with_dependencies<D: PackageDocumentSource + ?Sized>(
+    bytes: &[u8],
+    documents: &D,
+    dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+    limits: V2ReadLimits,
+) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+    admit_checked_package_with_dependencies_from_map(
+        bytes,
+        &documents.package_documents(),
+        dependencies,
+        limits,
+    )
+}
+
+/// Admit fixture package documents against evidence and a shared read budget.
+/// Test-only.
+#[cfg(any(test, feature = "test-support"))]
+pub fn admit_checked_package_with_budget<D: PackageDocumentSource + ?Sized>(
+    bytes: &[u8],
+    documents: &D,
+    dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+    limits: V2ReadLimits,
+    budget: &mut filament_contract_model::NativeJoinBudget,
+) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+    admit_checked_package_with_budget_from_map(
+        bytes,
+        &documents.package_documents(),
+        dependencies,
+        limits,
+        budget,
+    )
+}
+
 /// A package the strict reader refused.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackageAdmissionRefusal {
@@ -66,12 +134,12 @@ pub enum PackageAdmissionReaderFailure {
 /// selected domain package, a supplied document its selection does not admit,
 /// or a read ceiling reached.
 #[cfg(any(test, feature = "test-support"))]
-pub fn admit_checked_package(
+pub(crate) fn admit_checked_package_from_map(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     limits: V2ReadLimits,
 ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-    admit_checked_package_with_dependencies(bytes, documents, &BTreeMap::new(), limits)
+    admit_checked_package_with_dependencies_from_map(bytes, documents, &BTreeMap::new(), limits)
 }
 
 /// Admit a package with authenticated direct library artifacts. The strict
@@ -80,7 +148,7 @@ pub fn admit_checked_package(
 /// # Errors
 /// Returns the original strict reader refusal or a conflicting evidence refusal.
 #[cfg(any(test, feature = "test-support"))]
-pub fn admit_checked_package_with_dependencies(
+pub(crate) fn admit_checked_package_with_dependencies_from_map(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
@@ -167,7 +235,7 @@ fn host_allocation_failed(
 /// # Errors
 /// Preserves strict-reader refusals and cumulative typed budget denials.
 #[cfg(any(test, feature = "test-support"))]
-pub fn admit_checked_package_with_budget(
+pub(crate) fn admit_checked_package_with_budget_from_map(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,

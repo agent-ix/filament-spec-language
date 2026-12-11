@@ -162,7 +162,10 @@ fn missing_source_refuses_analyze_and_declines_provider_items_before_any_engine(
         .with_draft(jsonschema::Draft::Draft202012)
         .compile(&schema)
         .unwrap();
-    let whole: serde_json::Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
+    let whole: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+    )
+    .unwrap();
     assert!(schema.is_valid(&whole), "{whole}");
     let wire =
         serde_json::to_value(document.diagnostics().first().expect("one diagnostic")).unwrap();

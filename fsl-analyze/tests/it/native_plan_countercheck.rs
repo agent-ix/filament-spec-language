@@ -46,7 +46,7 @@ fn checked() -> CheckedPackage {
     assert!(parsed.is_admissible());
     let unit = fsl_forms::build_unit(&parsed).expect("same source forms");
     let packages = fsl_model_intake::package_input([include_bytes!(
-        "../../../fsl-package/tests/fixtures/verification-plan-model.semantic-ir.json"
+        "../../../tests/fixtures/package-facade/verification-plan-model.semantic-ir.json"
     )
     .as_slice()])
     .expect("same selected model admits");
@@ -148,7 +148,7 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
     let bytes = fsl_package::write_verification_plan(&plans[0]).expect("emitted plan writes");
     let plan = read_verification_plan(&package, &bytes).expect("emitted plan reads");
     let packages = fsl_model_intake::package_input([include_bytes!(
-        "../../../fsl-package/tests/fixtures/verification-plan-model.semantic-ir.json"
+        "../../../tests/fixtures/package-facade/verification-plan-model.semantic-ir.json"
     )
     .as_slice()])
     .expect("selected model admits");
@@ -253,7 +253,7 @@ fn native_read_then_execute_preserves_shallow_and_deep_unknown_claim_faults() {
         .spawn(|| {
             let package = checked();
             let packages = fsl_model_intake::package_input([include_bytes!(
-                "../../../fsl-package/tests/fixtures/verification-plan-model.semantic-ir.json"
+                "../../../tests/fixtures/package-facade/verification-plan-model.semantic-ir.json"
             )
             .as_slice()])
             .expect("the actual selected model admits");

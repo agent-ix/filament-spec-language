@@ -12,7 +12,7 @@ pub const MAX_FILE_LINES: usize = 3_000;
 /// origin inventory makes adding a new allowance fail even when a source file
 /// and the mutable baseline are changed together.
 pub(crate) const ORIGIN_FINGERPRINT: u64 = 0x9ae9db34366dd90e;
-pub(crate) const ACTIVE_FINGERPRINT: u64 = 0x79128fbcdbc46565;
+pub(crate) const ACTIVE_FINGERPRINT: u64 = 0xd4b218b3e1f44764;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Kind {

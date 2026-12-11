@@ -3087,7 +3087,9 @@ fn timestamped_report_gives_basis_and_decision_support() {
 #[test]
 fn timestamped_report_keeps_four_independent_dimensions() {
     use crate::spine::FiniteWindowAssessment as Assessment;
-    use fsl_foundation::progress::{ProgressClosure as Closure, ProgressCompleteness as Completeness};
+    use fsl_foundation::progress::{
+        ProgressClosure as Closure, ProgressCompleteness as Completeness,
+    };
     let base = || {
         timestamped_with(
             Unit::TimestampedAlwaysFive,
@@ -3208,7 +3210,7 @@ fn every_monitor_item_carries_its_clause_runs_axes() {
     let pending = report(finite(Unit::Infinite, "Reaches", &[0, 1]));
     let refuted = report(finite(Unit::Bounded, "Bounded", &[0, 1, 2]));
     let (_, json) = monitor_json(&[("Reaches", &pending), ("Bounded", &refuted)]);
-    for (item, run) in json["items"]
+    for (item, run) in json
         .as_array()
         .expect("items")
         .iter()
@@ -3220,8 +3222,8 @@ fn every_monitor_item_carries_its_clause_runs_axes() {
             "{item}"
         );
     }
-    assert_eq!(json["items"][0]["axes"]["truth"], "pending");
-    assert_eq!(json["items"][1]["axes"]["truth"], "false");
+    assert_eq!(json[0]["axes"]["truth"], "pending");
+    assert_eq!(json[1]["axes"]["truth"], "false");
 }
 
 /// FR-501-AC-16 (TC-1295 row 30): one result identity per input; each input
@@ -4773,9 +4775,8 @@ fn report_of_progress(ledger: &crate::spine::ProgressLedger) -> ClauseRunReport 
 fn monitor_json(runs: &[(&str, &ClauseRunReport)]) -> (crate::OutcomeDocument, serde_json::Value) {
     let document = crate::OutcomeDocument::from_clause_runs(None, runs.iter().copied())
         .expect("every run is an item");
-    let json = serde_json::from_slice(&document.to_bytes().expect("the document writes"))
-        .expect("the document is JSON");
-    (document, json)
+    let items = serde_json::to_value(document.items()).expect("typed outcome items serialize");
+    (document, items)
 }
 
 /// FR-286-AC-8, FR-285-AC-9 (TC-770 step 7): a real clause run that is
@@ -4790,9 +4791,8 @@ fn a_pending_clause_run_is_a_pending_monitor_document_that_exits_zero() {
     let (document, json) = monitor_json(&[("Counters::Counter::Reaches", &pending)]);
     assert_eq!(document.category(), Category::Pending);
     assert_eq!(document.category().exit_code(), 0);
-    assert_eq!(json["operation"], "monitor");
-    assert_eq!(json["category"], "pending");
-    let items = json["items"].as_array().expect("items");
+    assert_eq!(document.operation(), crate::Operation::Monitor);
+    let items = json.as_array().expect("items");
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["result"], "pending");
     assert_eq!(items[0]["category"], "pending");
@@ -4824,16 +4824,16 @@ fn indeterminate_and_mixed_clause_runs_rank_by_severity() {
     let (document, json) = monitor_json(&[("Indeterminate", &indeterminate)]);
     assert_eq!(document.category(), Category::Indeterminate);
     assert_eq!(document.category().exit_code(), 11);
-    assert_eq!(json["items"][0]["result"], "indeterminate");
-    assert_eq!(json["items"][0]["category"], "indeterminate");
-    assert_eq!(json["items"][0]["clause"], "Indeterminate");
-    assert_eq!(json["items"][0]["cause"]["kind"], "incomplete-input");
-    assert_eq!(json["items"][0]["cause"]["where"], "position 0");
+    assert_eq!(json[0]["result"], "indeterminate");
+    assert_eq!(json[0]["category"], "indeterminate");
+    assert_eq!(json[0]["clause"], "Indeterminate");
+    assert_eq!(json[0]["cause"]["kind"], "incomplete-input");
+    assert_eq!(json[0]["cause"]["where"], "position 0");
 
     let (document, json) =
         monitor_json(&[("Reaches", &pending), ("Indeterminate", &indeterminate)]);
     assert_eq!(document.category(), Category::Indeterminate);
-    assert_eq!(json["items"][1]["request_index"], 1);
+    assert_eq!(json[1]["request_index"], 1);
 
     let (document, json) = monitor_json(&[
         ("Reaches", &pending),
@@ -4842,17 +4842,17 @@ fn indeterminate_and_mixed_clause_runs_rank_by_severity() {
     ]);
     assert_eq!(document.category(), Category::Violation);
     assert_eq!(document.category().exit_code(), 10);
-    assert_eq!(json["items"][2]["result"], "refuted");
-    assert_eq!(json["items"][2]["category"], "violation");
+    assert_eq!(json[2]["result"], "refuted");
+    assert_eq!(json[2]["category"], "violation");
 
     let (document, json) = monitor_json(&[("Reaches", &pending), ("Bounded", &refuted)]);
     assert_eq!(document.category(), Category::Violation);
-    assert_eq!(json["items"][0]["result"], "pending");
+    assert_eq!(json[0]["result"], "pending");
 
     let (document, json) = monitor_json(&[("Reaches", &held)]);
     assert_eq!(document.category(), Category::Success);
-    assert_eq!(json["items"][0]["result"], "tested");
-    assert_eq!(json["items"][0]["category"], "success");
+    assert_eq!(json[0]["result"], "tested");
+    assert_eq!(json[0]["category"], "success");
     for (run, item) in [&indeterminate, &pending, &refuted, &held].into_iter().zip(
         monitor_json(&[
             ("a", &indeterminate),
@@ -4902,14 +4902,14 @@ fn the_undefined_label_is_written_only_for_the_undefined_category() {
     }));
     let (document, json) = monitor_json(&[("Window", &insufficient)]);
     assert_eq!(document.category(), Category::Undefined);
-    assert_eq!(json["items"][0]["result"], "undefined");
-    assert_eq!(json["items"][0]["cause"]["kind"], "insufficient-data");
+    assert_eq!(json[0]["result"], "undefined");
+    assert_eq!(json[0]["cause"]["kind"], "insufficient-data");
 
     let violated = report(finite(Unit::Undefined, "Undefined", &[0, 1, 2]));
     let (_, json) = monitor_json(&[("Undefined", &violated)]);
-    assert_eq!(json["items"][0]["result"], "refuted");
-    assert_eq!(json["items"][0]["cause"]["kind"], "undefined-evaluation");
-    assert_eq!(json["items"][0]["cause"]["where"], "position 2");
+    assert_eq!(json[0]["result"], "refuted");
+    assert_eq!(json[0]["cause"]["kind"], "undefined-evaluation");
+    assert_eq!(json[0]["cause"]["where"], "position 2");
 
     let fault = synthetic(ClauseDisposition::EvaluateFault(
         filament_semantic_value::catalog::InternalFault::new("monitor", "test"),
@@ -4945,7 +4945,7 @@ pub(in crate::spine::clause::tests) fn item_json(
     clause: &str,
     run: &ClauseRunReport,
 ) -> serde_json::Value {
-    monitor_json(&[(clause, run)]).1["items"][0].clone()
+    monitor_json(&[(clause, run)]).1[0].clone()
 }
 
 /// FR-286-AC-10, FR-286-AC-11, FR-286-AC-12 (TC-770 step 9): a violated item

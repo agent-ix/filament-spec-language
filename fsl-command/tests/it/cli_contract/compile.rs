@@ -79,10 +79,10 @@ fn an_unadmitted_language_has_a_typed_selection_cause() {
     assert_eq!(value["cause"], "unsupported-selection", "{value}");
 
     let document: Value = serde_json::from_slice(
-        &error
-            .outcome_document(fsl_replay::Operation::Package)
-            .to_bytes()
-            .expect("the outcome serializes"),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(fsl_replay::Operation::Package),
+        )
+        .expect("the outcome serializes"),
     )
     .expect("the outcome is JSON");
     assert_eq!(
@@ -115,10 +115,10 @@ fn an_unknown_profile_has_a_typed_selection_cause() {
     assert_eq!(value["cause"], "unsupported-selection", "{value}");
 
     let document: Value = serde_json::from_slice(
-        &error
-            .outcome_document(fsl_replay::Operation::Package)
-            .to_bytes()
-            .expect("the outcome serializes"),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(fsl_replay::Operation::Package),
+        )
+        .expect("the outcome serializes"),
     )
     .expect("the outcome is JSON");
     assert_eq!(
@@ -445,7 +445,10 @@ fn compile_refusal_and_check_have_a_null_result() {
         &_case.write("check.fsl", SOURCE.as_bytes()),
         &fsl_command::command::CheckInputs::default(),
     );
-    let document: Value = serde_json::from_slice(&checked.document().to_bytes().unwrap()).unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(checked.document()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(document["result"], Value::Null, "{document}");
 }
 

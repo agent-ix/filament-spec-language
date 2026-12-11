@@ -83,8 +83,7 @@ pub(crate) struct Outcome {
 
 impl Outcome {
     fn from_document(document: &fsl_replay::OutcomeDocument, exit: u8) -> Self {
-        let bytes = document
-            .to_bytes()
+        let bytes = fsl_command::outcome_format::outcome_document_bytes(document)
             .expect("the outcome document serializes");
         let value = serde_json::from_slice(&bytes).expect("the outcome is one JSON document");
         Self {
