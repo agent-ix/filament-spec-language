@@ -51,15 +51,15 @@ mod command_harness;
     unused_imports,
     reason = "each root binary uses the part of the shared helpers its modules need"
 )]
-#[path = "../support/package_inputs_helpers.rs"]
-mod package_inputs_helpers;
+pub(crate) mod examples;
+pub(crate) mod negotiation;
 #[allow(
     dead_code,
     unused_imports,
     reason = "each root binary uses the part of the shared helpers its modules need"
 )]
-pub(crate) mod examples;
-pub(crate) mod negotiation;
+#[path = "../support/package_inputs_helpers.rs"]
+mod package_inputs_helpers;
 #[allow(
     dead_code,
     unused_imports,
@@ -113,6 +113,7 @@ mod native_boundaries;
 mod no_binary;
 mod observation_model_header;
 mod one_world_guard;
+mod package_facade;
 mod package_model_native;
 mod package_run_route;
 mod parse_operation;

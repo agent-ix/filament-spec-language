@@ -150,8 +150,10 @@ mod receipt_failure_tests {
             panic!("the original shared source must remain retained");
         };
         assert!(Arc::ptr_eq(retained, &source));
-        let document = serde_json::to_value(error.outcome_document(fsl_replay::Operation::Analyze))
-            .expect("the original allocation has its native diagnostic");
+        let document = crate::outcome_format::outcome_document_value(
+            &error.outcome_document(fsl_replay::Operation::Analyze),
+        )
+        .expect("the original allocation has its native diagnostic");
         assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
         assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
         assert_eq!(
@@ -185,8 +187,10 @@ mod receipt_failure_tests {
             crate::Sources::default(),
         );
         assert_eq!(error.category().exit_code(), 22);
-        let document =
-            serde_json::to_value(error.outcome_document(fsl_replay::Operation::Analyze)).unwrap();
+        let document = crate::outcome_format::outcome_document_value(
+            &error.outcome_document(fsl_replay::Operation::Analyze),
+        )
+        .unwrap();
         assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
         assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
         assert_eq!(
@@ -199,8 +203,10 @@ mod receipt_failure_tests {
             crate::Sources::default(),
         );
         assert_eq!(error.category().exit_code(), 30);
-        let document =
-            serde_json::to_value(error.outcome_document(fsl_replay::Operation::Analyze)).unwrap();
+        let document = crate::outcome_format::outcome_document_value(
+            &error.outcome_document(fsl_replay::Operation::Analyze),
+        )
+        .unwrap();
         assert_eq!(document["diagnostics"][0]["code"], "runtime_invariant");
     }
 }
@@ -2634,7 +2640,7 @@ fn settle_over_admitted_package<R>(
         return AdmittedAttempt::Fallback;
     };
     let mut budget = routed.limits.read.native_join_budget();
-    let supply = match read.source_supply(&mut budget) {
+    let supply = match fsl_package::source_supply(&read, &mut budget) {
         Ok(supply) => supply,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };

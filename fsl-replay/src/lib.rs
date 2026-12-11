@@ -166,31 +166,8 @@ mod object_reference_witness;
 pub mod outcome;
 
 /// FR-286: the typed refusal pairs produced by replay and its spine.
-pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
-    fsl_foundation::diagnostic::CatalogCode::new("cancelled", "caller-cancelled"),
-    fsl_foundation::diagnostic::CatalogCode::new("foreign_reference", "foreign-universe"),
-    fsl_foundation::diagnostic::CatalogCode::new("ill_typed", "type-mismatch"),
-    fsl_foundation::diagnostic::CatalogCode::new("integer_out_of_domain", "outside-domain"),
-    fsl_foundation::diagnostic::CatalogCode::new("invalid_capability", "not-statistical"),
-    fsl_foundation::diagnostic::CatalogCode::new("invalid_runtime_input", "absent-key"),
-    fsl_foundation::diagnostic::CatalogCode::new("invalid_runtime_input", "wrong-role-mapping"),
-    fsl_foundation::diagnostic::CatalogCode::new("invalid_runtime_input", "missing-member"),
-    fsl_foundation::diagnostic::CatalogCode::new("invalid_runtime_input", "unknown-member"),
-    fsl_foundation::diagnostic::CatalogCode::new("invalid_runtime_input", "invalid-value"),
-    fsl_foundation::diagnostic::CatalogCode::new("missing_declaration", "missing-name"),
-    fsl_foundation::diagnostic::CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-    fsl_foundation::diagnostic::CatalogCode::new("resource_exhausted", "max-automaton-states"),
-    fsl_foundation::diagnostic::CatalogCode::new(
-        "runtime_invariant",
-        "established-invariant-broken",
-    ),
-    fsl_foundation::diagnostic::CatalogCode::new("unsupported_construct", "not-yet-implemented"),
-    fsl_foundation::diagnostic::CatalogCode::new("unsupported_construct", "expression-form"),
-    fsl_foundation::diagnostic::CatalogCode::new("unsupported_projection", "not-markov"),
-    fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "input-bytes-exceeded"),
-    fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "output-bytes-exceeded"),
-    fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded"),
-];
+pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] =
+    shared_wire::diagnostic::CATALOG_PAIRS;
 pub mod plan_certificate;
 pub mod plan_certificate_transport;
 pub use certificate::plan::{
@@ -272,16 +249,6 @@ pub(crate) fn replay_with_fixture_packages(
         limits,
         &mut output_owner,
     ))
-}
-
-#[cfg(test)]
-pub(crate) fn test_invocation_ref() -> InvocationDocumentRef {
-    InvocationDocumentRef {
-        authority: "test".to_owned(),
-        identity: "ix://test/invocation".to_owned(),
-        revision_namespace: "test-revisions".to_owned(),
-        revision: "test-revision-1".to_owned(),
-    }
 }
 
 pub use crate::proof_result::certificate_refusals::CheckerResourceRefusal;
@@ -388,13 +355,14 @@ pub use certificate::zone_certificate::{
     TaskReplayResourceRefusal, TaskReplayResources, ZoneCertificate, ZoneCertificateRefusal,
     ZoneCertificateRequest, ZoneCertificateVerdict, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
-pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
+pub use certificate::{CertificateMember, CertificateRule};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};
 pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
 pub use limits::CertificateCheckLimits;
 pub use model_check::limits::ProbabilityDocumentIoLimits;
+pub use proof_result::certificate_locus::{CertificateLocus, QueryPart};
 // FR-491: the state-clause evaluation entry and its typed result, at the root
 // so CG names them without naming `spine` (ADR-011 FB-05, T-12 rule (a)).
 pub use clause_evaluation::{
@@ -517,10 +485,10 @@ pub use model_check::hyper_settle::{
     settle_model_relation_check, settle_package_hyper_check, HyperRecord, HyperSettleRefusal,
     LimitOrigin, ProductMember, SettledHyperCheck, UsedLimit,
 };
-pub use model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult, SmtMethod};
-pub use model_check::hyper_smt_query::{
-    encode_hyper_query, HyperProductIdentity, HyperQuery, HyperQueryRequest,
+pub use model_check::hyper_smt_outcome::{
+    HyperProductIdentity, HyperQueryRequest, HyperSmtOutcome, HyperSmtResult, SmtMethod,
 };
+pub use model_check::hyper_smt_query::{encode_hyper_query, HyperQuery};
 pub use proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 pub use settle::exact_probabilistic::settle_exact_prob_build_issue;
 pub use spine::EmittedUnit;
@@ -670,6 +638,11 @@ pub use crate::proof_result::cross_check_vocabulary::CrossCheckRun;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckVerdict;
 pub use crate::proof_result::cross_check_vocabulary::SmtCrossCheckTool;
 pub use axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
+pub use exact_probabilistic::{
+    ExactProbabilityCertificate, ExactProbabilityValue, ProbabilisticCounterexample,
+    ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityWitnessPath,
+    ProbabilityWitnessStep,
+};
 pub use filament_contract_model::{std001_code, Std001Code};
 pub use fsl_foundation::{BackendId, Code, RequestIndex};
 pub use instance_records::{
@@ -700,7 +673,7 @@ pub use outcome::{
     ConformanceRecoveryOutcome, ConformanceReplayOutput, CounterexampleWireError, ExecuteResult,
     ItemCause, ModelCounterexampleWire, OmittedWitness, OutcomeDiagnosticRead, OutcomeDocument,
     OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeReadError, OutcomeStage,
-    OutcomeWriteError, ParityReason, ProbabilisticValueSchema, RecordingResultCause,
+    ParityReason, ProbabilisticValueSchema, RecordingResultCause,
     TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
 };
 pub use planner::{
@@ -734,12 +707,11 @@ pub use probability_certificate::{
     write_value_bounds_proof_document, write_weighted_long_run_probability_certificate,
     ActivationPhase, BoundMembers, CertificateRole, ChainRefusal, ClaimBinding, ClaimClock,
     ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
-    ExactProbabilityAcceptance, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
-    ExactProbabilityValue, GeneralLongRunControl, GeneralLongRunDocument, LongRunOptimization,
-    LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent, LongRunProbabilityDocument,
-    MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument, OnEachInstances,
-    OnEachOutcome, OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset,
-    OnEachWindowResetPolicy, OnEachWindowRoot, ProbabilisticCounterexample,
+    ExactProbabilityAcceptance, ExactProbabilityCertificateCheck, GeneralLongRunControl,
+    GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
+    LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
+    MeasureProbabilityDocument, OnEachInstances, OnEachOutcome, OnEachWindowActivation,
+    OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot,
     ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
     ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityConditional,
     ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
@@ -747,16 +719,14 @@ pub use probability_certificate::{
     ProbabilityLimitReading, ProbabilityObjective, ProbabilityPackageRequest,
     ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
     ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
-    ProbabilityStateEvent, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
-    ProbabilityValueFreeAcceptance, ProbabilityWitnessError, ProbabilityWitnessPath,
-    ProbabilityWitnessReplay, ProbabilityWitnessStep, ProofProfile, RegionClock, RegionKey,
-    ReproducedProbabilityWitness, ReproducedTimedChain, ResetLongRunAnchor, ResetLongRunControl,
-    ResetLongRunDocument, ResetLongRunInterval, ResetLongRunProjection, ResetLongRunRealization,
-    ResetLongRunScope, ResetLongRunSide, TimedChain, TimedChainBranch, TimedChainState,
-    TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
-    ValueBoundsMeasureCertificate, ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate,
-    ValueBoundsProbabilityProofDocument, WeightedLongRunProbabilityDocument,
-    WorkloadFreeDelayRefusal,
+    ProbabilityStateEvent, ProbabilityValueFreeAcceptance, ProbabilityWitnessError,
+    ProbabilityWitnessReplay, ProofProfile, RegionClock, RegionKey, ReproducedProbabilityWitness,
+    ReproducedTimedChain, ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument,
+    ResetLongRunInterval, ResetLongRunProjection, ResetLongRunRealization, ResetLongRunScope,
+    ResetLongRunSide, TimedChain, TimedChainBranch, TimedChainState, TimedProbabilityForm,
+    TimedProbabilityObjective, TimedProbabilityRoute, ValueBoundsMeasureCertificate,
+    ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
+    WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
@@ -794,14 +764,15 @@ pub use proof_result::{
     BoundsMethod, Certification, CertificationPolicy, CrossCheckRefused, DeclineCode,
     EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
     FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
-    MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused, PluginResultRefusal,
-    PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal,
-    Proviso, RecordWarnings, RecordedWarning, RecordedWarningView, ReportedInconclusiveCause,
-    RetainedUncertifiedProof, RetainedWarningSource, SettlementBasis, SharedCertificateLocus,
-    SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
-    StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
-    TerminalRecordParts, TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason,
-    UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
+    MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused, PluginReplayContext,
+    PluginReplayInvocation, PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis,
+    ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarnings,
+    RecordedWarning, RecordedWarningView, ReportedInconclusiveCause, RetainedUncertifiedProof,
+    RetainedWarningSource, SettlementBasis, SharedCertificateLocus, SpillStorageFailure,
+    StaleIdentity, StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal,
+    SymmetryBrokenCause, SymmetryRefusal, TerminalRecord, TerminalRecordParts,
+    TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
+    ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads
@@ -955,46 +926,10 @@ pub use witness::StateClauseCounterexample;
 #[cfg(test)]
 mod test_clock_reference;
 
-/// A structural node identity for a test fixture, distinct per `fill`.
 #[cfg(test)]
-pub(crate) fn fixture_node(fill: u8) -> NodeKey {
-    NodeKey::new(
-        "fixture",
-        vec![filament_exact::PathSegment::Text(fill.to_string())],
-        0,
-    )
-    .expect("a fixture node is admissible")
-}
-
-/// A parameter node's transcript name.
-#[cfg(test)]
-pub(crate) fn pn(node: &NodeKey) -> String {
-    witness_entry_name(node).expect("a node spells")
-}
-
-/// The admitted node identity of a checked node reference.
-#[cfg(test)]
-pub(crate) fn adm(reference: &fsl_semantics::check::NodeRef) -> NodeKey {
-    reference
-        .admitted()
-        .expect("a checked reference is admitted")
-        .clone()
-}
-
-/// A universe identity for a test fixture, distinct per `fill`.
-#[cfg(test)]
-pub(crate) fn fixture_universe(fill: u8) -> filament_exact::UniverseId {
-    filament_exact::UniverseId::new(fixture_node(fill))
-}
-
-/// An effective declaration identity for a test fixture, distinct per `fill`.
-#[cfg(test)]
-pub(crate) fn fixture_effective(fill: u8) -> filament_exact::EffectiveId {
-    filament_exact::EffectiveId::new(
-        None,
-        filament_exact::OriginalDeclarationKey::new("fixture", format!("node{fill}")),
-    )
-}
+pub(crate) use test_support::{
+    adm, fixture_effective, fixture_node, fixture_universe, pn, test_invocation_ref,
+};
 
 #[cfg(test)]
 mod redaction_tests {

@@ -68,8 +68,7 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
     let checked_package = checked.package();
     let emit_limits = fsl_package::EmitLimits::new(1 << 32);
     let mut emission_owner = fsl_package::UseEmissionBudget::new(emit_limits, &cancel);
-    let emission = checked_package
-        .source_emission_operation(&mut emission_owner)
+    let emission = fsl_package::source_emission_operation(checked_package, &mut emission_owner)
         .and_then(|mut operation| {
             operation.emit(
                 &fsl_package::EmitRequest::new(emit_limits)

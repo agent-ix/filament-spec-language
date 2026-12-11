@@ -272,7 +272,8 @@ fn session_refusal_event(
     refusal: &MonitorRefusal,
 ) -> Result<Value> {
     let document = refusal.document();
-    let disposition = serde_json::to_value(&document).map_err(RunCause::Output)?;
+    let disposition =
+        crate::outcome_format::outcome_document_value(&document).map_err(RunCause::Output)?;
     Ok(json!({
         "format": EVENT_FORMAT,
         "record": record,

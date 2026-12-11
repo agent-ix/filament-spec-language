@@ -138,8 +138,7 @@ pub(super) fn execute(
         }),
     };
     let partition = super::partition(outcome.category());
-    let bytes = outcome
-        .to_bytes()
+    let bytes = fsl_command::outcome_format::outcome_document_bytes(&outcome)
         .map_err(|error| Failure::decode("", error.to_string()))?;
     let actual = fsl_foundation::unique_json::read(&bytes)
         .map_err(|message| Failure::decode("", message))?;

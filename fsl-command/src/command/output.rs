@@ -1823,9 +1823,10 @@ mod tests {
                 rendered["details"],
                 serde_json::json!({"limit_kind": kind, "limit": limit, "consumed": consumed})
             );
-            let document =
-                serde_json::to_value(error.outcome_document(fsl_replay::Operation::Analyze))
-                    .unwrap();
+            let document = crate::outcome_format::outcome_document_value(
+                &error.outcome_document(fsl_replay::Operation::Analyze),
+            )
+            .unwrap();
             assert!(document["last_stage"].is_null());
             assert_eq!(document["category"], "incomplete");
             assert_eq!(document["diagnostics"][0]["code"], code);
@@ -1856,8 +1857,10 @@ mod tests {
         assert_eq!(rendered["code"], "output-failure");
         assert_eq!(rendered["cause"], "output-failure");
         assert_eq!(rendered["details"], serde_json::json!({}));
-        let document =
-            serde_json::to_value(failure.outcome_document(fsl_replay::Operation::Analyze)).unwrap();
+        let document = crate::outcome_format::outcome_document_value(
+            &failure.outcome_document(fsl_replay::Operation::Analyze),
+        )
+        .unwrap();
         assert!(document["last_stage"].is_null());
         assert_eq!(document["category"], "internal-failure");
         assert_eq!(document["diagnostics"][0]["code"], "output-failure");
@@ -1922,11 +1925,8 @@ mod tests {
             assert_eq!(document["code"], code, "{document}");
             assert_eq!(document["cause"], cause, "{document}");
             // FR-286: the outcome document of the same stop names them too.
-            let outcome: serde_json::Value = serde_json::from_slice(
-                &failed
-                    .outcome_document(fsl_replay::Operation::Analyze)
-                    .to_bytes()
-                    .expect("the outcome serializes"),
+            let outcome = crate::outcome_format::outcome_document_value(
+                &failed.outcome_document(fsl_replay::Operation::Analyze),
             )
             .expect("the outcome is JSON");
             let diagnostic = &outcome["diagnostics"][0];
@@ -1972,7 +1972,7 @@ mod tests {
     }
 
     /// FR-100-AC-9 (TC-452 step 4): each kernel `Undefined` reason
-    /// (`fsl_replay::spine::call::kernel_undefined_reason`) renders
+    /// (`fsl_replay::outcome::label::kernel_undefined_reason`) renders
     /// `{"kind":"undefined","reason":...}` and exits 10, FR-285's code for
     /// undefined.
     #[test]
@@ -2686,13 +2686,8 @@ mod tests {
     }
     fn recording_error_views(failure: &RunError) -> (Value, Value) {
         let legacy = error(failure, false).expect("original legacy output writer");
-        let native = serde_json::from_slice(
-            &failure
-                .outcome_document(fsl_replay::Operation::Analyze)
-                .to_bytes()
-                .expect("original native outcome writer"),
-        )
-        .expect("native JSON");
+        let document = failure.outcome_document(fsl_replay::Operation::Analyze);
+        let native = crate::outcome_format::outcome_document_value(&document).expect("native JSON");
         (legacy, native)
     }
 

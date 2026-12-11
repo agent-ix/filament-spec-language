@@ -822,7 +822,7 @@ impl World {
             &str,
             &fsl_replay::ProbabilityCheckSubject<'_>,
             &[CheckedProbabilisticClaim],
-            &fsl_semantics::source::ProbabilisticModelFacts,
+            &[fsl_semantics::source::ClaimFacts],
         ),
     ) {
         let cancel = filament_exact::Cancel::new();
@@ -836,7 +836,7 @@ impl World {
             "source",
             &source,
             self.package.checked().probabilistic_model().claims(),
-            self.package.checker_record().probabilistic_facts(),
+            self.package.checker_record().probabilistic_facts().claims(),
         );
         let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
         let emission = fsl_package::emit(
@@ -881,10 +881,19 @@ impl World {
             .source_probabilistic
             .expect("the package route keeps its source claims")
             .claims();
-        let package_facts = input
-            .package_probabilistic_facts()
-            .expect("the package route keeps the facts of its claims");
-        check("package", &package, package_claims, package_facts);
+        let package_facts: Vec<_> = package_claims
+            .iter()
+            .map(|claim| {
+                let occurrence = claim
+                    .occurrence()
+                    .expect("a package claim has its occurrence");
+                let form = bare
+                    .probability_claim_form(occurrence)
+                    .expect("the claim's package form reads");
+                fsl_semantics::check::package_claim(form).1
+            })
+            .collect();
+        check("package", &package, package_claims, &package_facts);
     }
 
     /// The reference of the object `key` of `model`'s object type.

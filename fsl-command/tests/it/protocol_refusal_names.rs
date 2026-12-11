@@ -43,7 +43,10 @@ fn refuse(text: &str) -> (Value, String, String) {
         ..CheckInputs::default()
     };
     let outcome = command::check_outcome(&file, &inputs);
-    let document: Value = serde_json::from_slice(&outcome.document().to_bytes().unwrap()).unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(outcome.document()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(document["category"], "refusal", "{document}");
     let rendered = render_outcome(
         outcome.document(),

@@ -674,8 +674,13 @@ mod tests {
             }
         ));
         let original_failure = std::ptr::from_ref(failure);
-        let document = serde_json::to_value(error.document_for(fsl_replay::Operation::Analyze))
-            .expect("the original refusal document encodes");
+        let document: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(
+                &error.document_for(fsl_replay::Operation::Analyze),
+            )
+            .expect("the original refusal document encodes"),
+        )
+        .expect("the original refusal document is JSON");
         assert_eq!(document["last_stage"], "S6c");
         assert_eq!(document["diagnostics"][0]["code"], "stage_limit_exceeded");
         assert_eq!(document["diagnostics"][0]["cause"], "output-bytes-exceeded");

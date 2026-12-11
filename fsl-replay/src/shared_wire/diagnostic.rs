@@ -245,6 +245,33 @@ impl DiagnosticWhere {
     }
 }
 
+/// FR-286: the typed refusal pairs produced by replay and its spine.
+pub(crate) const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
+    fsl_foundation::diagnostic::CatalogCode::new("cancelled", "caller-cancelled"),
+    fsl_foundation::diagnostic::CatalogCode::new("foreign_reference", "foreign-universe"),
+    fsl_foundation::diagnostic::CatalogCode::new("ill_typed", "type-mismatch"),
+    fsl_foundation::diagnostic::CatalogCode::new("integer_out_of_domain", "outside-domain"),
+    fsl_foundation::diagnostic::CatalogCode::new("invalid_capability", "not-statistical"),
+    fsl_foundation::diagnostic::CatalogCode::new("invalid_runtime_input", "absent-key"),
+    fsl_foundation::diagnostic::CatalogCode::new("invalid_runtime_input", "wrong-role-mapping"),
+    fsl_foundation::diagnostic::CatalogCode::new("invalid_runtime_input", "missing-member"),
+    fsl_foundation::diagnostic::CatalogCode::new("invalid_runtime_input", "unknown-member"),
+    fsl_foundation::diagnostic::CatalogCode::new("invalid_runtime_input", "invalid-value"),
+    fsl_foundation::diagnostic::CatalogCode::new("missing_declaration", "missing-name"),
+    fsl_foundation::diagnostic::CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
+    fsl_foundation::diagnostic::CatalogCode::new("resource_exhausted", "max-automaton-states"),
+    fsl_foundation::diagnostic::CatalogCode::new(
+        "runtime_invariant",
+        "established-invariant-broken",
+    ),
+    fsl_foundation::diagnostic::CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+    fsl_foundation::diagnostic::CatalogCode::new("unsupported_construct", "expression-form"),
+    fsl_foundation::diagnostic::CatalogCode::new("unsupported_projection", "not-markov"),
+    fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "input-bytes-exceeded"),
+    fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "output-bytes-exceeded"),
+    fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded"),
+];
+
 #[implements("FSpec-FR-331-AC-80")]
 fn registered_native_pair(code: &str, cause: &str) -> bool {
     [
@@ -252,7 +279,7 @@ fn registered_native_pair(code: &str, cause: &str) -> bool {
         fsl_semantics::CATALOG_PAIRS,
         fsl_eval::CATALOG_PAIRS,
         fsl_package::CATALOG_PAIRS,
-        crate::CATALOG_PAIRS,
+        CATALOG_PAIRS,
     ]
     .into_iter()
     .flatten()

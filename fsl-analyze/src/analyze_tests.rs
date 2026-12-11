@@ -280,11 +280,10 @@ mod tests {
                 )
                 .expect("the declared owner admits the original native point")]);
                 let wire: serde_json::Value = serde_json::from_slice(
-                    &document
-                        .to_bytes()
-                        .expect("the original outcome writer serializes"),
+                    &fsl_command::outcome_format::outcome_document_bytes(&document)
+                        .expect("edge writer serializes the outcome"),
                 )
-                .expect("actual outcome JSON");
+                .expect("outcome JSON");
                 let diagnostic = &wire["items"][0]["diagnostic"];
                 assert_eq!(diagnostic["code"], "resource_exhausted");
                 assert_eq!(diagnostic["cause"], "allocation-failed");
@@ -714,7 +713,10 @@ mod tests {
             4,
             "every owner shares the original row allocation"
         );
-        let wire = serde_json::to_value(document).unwrap();
+        let wire: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             wire["items"][0]["obligations"][0]["witness"],
             serde_json::json!([])
@@ -785,9 +787,11 @@ mod tests {
             &mut output_admission,
         )
         .expect("the settled item serializes");
-        let wire: serde_json::Value =
-            serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
-                .expect("the document is JSON");
+        let wire: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&document)
+                .expect("edge writer serializes the outcome"),
+        )
+        .expect("outcome JSON");
 
         assert_eq!(wire["items"][0]["result"], "proved");
         assert_eq!(wire["items"][0]["obligations"][0]["verdict"], "satisfied");
@@ -825,9 +829,11 @@ mod tests {
             &mut output_admission,
         )
         .expect("the declined item serializes");
-        let wire: serde_json::Value =
-            serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
-                .expect("the document is JSON");
+        let wire: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&document)
+                .expect("edge writer serializes the outcome"),
+        )
+        .expect("outcome JSON");
         let item = &wire["items"][0];
 
         assert_eq!(item["record"]["settled_by"], "disposition");
@@ -1812,9 +1818,11 @@ mod tests {
                 &mut output_admission,
             )
             .expect("the disposed analyzer record serializes");
-            let wire: serde_json::Value =
-                serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
-                    .expect("the document is JSON");
+            let wire: serde_json::Value = serde_json::from_slice(
+                &fsl_command::outcome_format::outcome_document_bytes(&document)
+                    .expect("edge writer serializes the outcome"),
+            )
+            .expect("outcome JSON");
             (record, wire["items"][0].clone())
         };
 
@@ -1934,9 +1942,11 @@ mod tests {
             &mut output_admission,
         )
         .expect("the negotiated disposition serializes");
-        let wire: serde_json::Value =
-            serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
-                .expect("the document is JSON");
+        let wire: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&document)
+                .expect("edge writer serializes the outcome"),
+        )
+        .expect("outcome JSON");
         let item = wire["items"][0].clone();
         let written = item["diagnostic"].clone();
 

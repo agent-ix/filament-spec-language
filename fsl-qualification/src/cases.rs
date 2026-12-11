@@ -877,7 +877,11 @@ mod differential_route_tests {
         let Report::Document(document) = outcome.report() else {
             return RouteResult::NonDecision("unexpected-item-report".to_owned());
         };
-        let wire = match serde_json::to_value(document.as_ref()) {
+        let bytes = match fsl_command::outcome_format::outcome_document_bytes(document.as_ref()) {
+            Ok(bytes) => bytes,
+            Err(error) => return RouteResult::NonDecision(format!("serialization:{error}")),
+        };
+        let wire: serde_json::Value = match serde_json::from_slice(&bytes) {
             Ok(wire) => wire,
             Err(error) => return RouteResult::NonDecision(format!("serialization:{error}")),
         };

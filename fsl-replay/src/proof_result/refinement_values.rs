@@ -4,11 +4,13 @@
 //! them is `refinement`.
 
 use crate::model_check::limits::ReachedLimit;
+use crate::proof_result::assumption_witness::ProtocolAssumptionWitness;
 use crate::result::DisagreementCause;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -294,4 +296,38 @@ impl RetainedRefinementReplayParity {
             _ => unreachable!("the retained source was checked before construction"),
         }
     }
+}
+
+/// Why a row evaluation gave no value and no refutation (ADR-020 RE-4).
+#[derive(Debug)]
+pub enum EvalFailure {
+    /// The evaluator refused the row or ran out of meter.
+    Evaluation(Box<ClauseOutcome>),
+    /// No object row names the concrete object's most-specific type.
+    UnmappedType(DeclarationKey),
+    /// A history update's value lies outside the field's declared type
+    /// (FR-138).
+    OutOfType,
+}
+
+/// A mapping row that is refused or incomplete (FR-140 `MappingUndetermined`).
+#[derive(Debug)]
+pub struct MappingUndetermined {
+    /// The row the mapping could not evaluate.
+    pub row: MappingRowRef,
+    /// The concrete object it was evaluated for.
+    pub object: Option<ObjectKey>,
+    /// Why.
+    pub cause: EvalFailure,
+}
+
+/// Why a step check is undetermined (ADR-020 RE-4).
+#[derive(Debug)]
+pub enum Undetermined {
+    /// A mapping row or step-row argument was refused or incomplete.
+    Mapping(Box<MappingUndetermined>),
+    /// A contract conjunction of the abstract model could not be decided.
+    UndecidedSuccessor,
+    /// FR-148 could not establish its environment-assumption relation.
+    ProtocolAssumptionNotEstablished(Box<ProtocolAssumptionWitness>),
 }

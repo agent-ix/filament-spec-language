@@ -3048,9 +3048,6 @@ pub enum GenerateRunFailure {
     /// The strict outcome reader refused the generated document.
     #[error("the generated outcome failed strict readback: {0}")]
     Outcome(#[from] fsl_replay::OutcomeReadError),
-    /// The typed outcome writer could not produce canonical bytes.
-    #[error("the generated outcome could not be written: {0}")]
-    OutcomeWrite(#[from] fsl_replay::OutcomeWriteError),
     /// A typed lifecycle settlement could not be assembled.
     #[error("the native-generate outcome could not be assembled: {0}")]
     Settlement(#[from] GenerateSettlementError),
@@ -3655,7 +3652,7 @@ fn strict_result_at(
     let document =
         fsl_replay::outcome::OutcomeDocument::from_generate_at(last_stage, items, registry)
             .with_diagnostics(diagnostics);
-    let bytes = document.to_bytes()?;
+    let bytes = crate::outcome_format::outcome_document_bytes(&document)?;
     let outcome = read_outcome_document(&bytes)?;
     let exit_code = match outcome.category() {
         "success" => 0,

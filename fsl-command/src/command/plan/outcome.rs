@@ -331,10 +331,10 @@ fn result_value(
         PlanResult::NativeEvaluationShared(original) => {
             native_evaluation_value(original.as_ref()).map_err(NativeRunResultError::from)?
         }
-        PlanResult::AnalyzeRefused(refusal) => {
-            serde_json::to_value(refusal.document_for(fsl_replay::Operation::Analyze))
-                .map_err(NativeRunResultError::from)?
-        }
+        PlanResult::AnalyzeRefused(refusal) => crate::outcome_format::outcome_document_value(
+            &refusal.document_for(fsl_replay::Operation::Analyze),
+        )
+        .map_err(NativeRunResultError::from)?,
         PlanResult::ReferenceOutput(error) => {
             let code = error.catalog_code();
             json!({"refusal": {"code":code.code(), "cause":code.cause(),
@@ -381,11 +381,13 @@ fn native_evaluation_value(
         fsl_eval::simulation::model::ClauseOutcome::Allocation {
             requested,
             location,
-        } => serde_json::to_value(fsl_replay::OutcomeDocument::native_allocation(
-            fsl_replay::Operation::Analyze,
-            *requested,
-            location.as_ref(),
-        ))?,
+        } => crate::outcome_format::outcome_document_value(
+            &fsl_replay::OutcomeDocument::native_allocation(
+                fsl_replay::Operation::Analyze,
+                *requested,
+                location.as_ref(),
+            ),
+        )?,
         _ => {
             return Err(serde::ser::Error::custom(
                 "the original native failure is not an allocation outcome",

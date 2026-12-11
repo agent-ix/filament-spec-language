@@ -94,10 +94,10 @@ fn refusals_name_their_stage() {
             serde_json::from_str(&result.value.to_string()).expect("the document is JSON")
         }
         Err(error) => serde_json::from_slice(
-            &error
-                .outcome_document(fsl_replay::Operation::Analyze)
-                .to_bytes()
-                .expect("the outcome document serializes"),
+            &fsl_command::outcome_format::outcome_document_bytes(
+                &error.outcome_document(fsl_replay::Operation::Analyze),
+            )
+            .expect("the edge writer serializes the outcome"),
         )
         .expect("the document is JSON"),
     };
@@ -106,8 +106,11 @@ fn refusals_name_their_stage() {
 }
 
 fn monitor_document(document: fsl_replay::OutcomeDocument) -> Value {
-    serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
-        .expect("the document is JSON")
+    serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document)
+            .expect("the edge writer encodes the document"),
+    )
+    .expect("the document is JSON")
 }
 
 #[trace("TC-2383", "FR-286-AC-20")]

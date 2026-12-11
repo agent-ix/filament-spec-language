@@ -641,42 +641,69 @@ exact_normal = [
 ]
 
 [[packages]]
-name = "fsl-package"
-layer = "4"
+name = "fsl-package-write"
+layer = "4-write"
 core = true
 normal = [
-    "fsl-package-base",
-    "fsl-package-read",
+    "filament-canonical",
+    "filament-checked",
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
     "filament-walk",
     "fsl-foundation",
+    "fsl-package-base",
+    "fsl-package-read",
     "fsl-semantics",
-    "filament-canonical",
 ]
 dev = [
+    "filament-checked",
+    "filament-contract-model",
     "filament-specification-qualification",
     "fsl-cst",
     "fsl-forms",
     "fsl-model-intake",
+    "fsl-package-base",
+    "fsl-package-read",
     "fsl-semantics",
 ]
+build = []
+exact_normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-foundation",
+    "fsl-package-base",
+    "fsl-package-read",
+    "fsl-semantics",
+    "ix-trace-rs",
+    "serde",
+    "serde_json",
+    "thiserror",
+]
+
+[[packages]]
+name = "fsl-package"
+layer = "4"
+core = true
+normal = [
+    "filament-contract-model",
+    "fsl-package-base",
+    "fsl-package-read",
+    "fsl-package-write",
+    "fsl-foundation",
+]
+dev = []
 build = []
 exact_normal = [
     "filament-contract-model",
     "fsl-package-base",
     "fsl-package-read",
-    "filament-exact",
-    "filament-semantic-value",
-    "filament-walk",
+    "fsl-package-write",
     "fsl-foundation",
-    "fsl-semantics",
-    "ix-trace-rs",
-    "filament-canonical",
-    "serde",
-    "serde_json",
-    "thiserror",
 ]
 
 [[module_rules]]
@@ -695,7 +722,7 @@ sideways = 0
 [[module_rules]]
 name = "fsl-replay"
 plan = "spec/architecture/replay-split.toml"
-upward = 31
+upward = 5
 sideways = 5
 
 [[module_rules]]

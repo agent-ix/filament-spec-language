@@ -2,7 +2,8 @@
 //! Deep-input helpers of the hybrid replay tests (FR-356-AC-5, TC-902): a
 //! walk of a deeply nested term must finish on a small thread stack.
 
-use super::expand::{Exp, TermLocus};
+use super::counterexample::TermLocus;
+use super::expand::Exp;
 use filament_exact::Rational;
 use fsl_semantics::check::{ArithmeticOp, LogicOp};
 

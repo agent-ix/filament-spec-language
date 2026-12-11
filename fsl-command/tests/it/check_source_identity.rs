@@ -19,7 +19,8 @@ const ILL_TYPED: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function f using v(): Boolean pure { 7 }\n";
 
 fn document(outcome: &OutcomeDocument) -> Value {
-    serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap()
+    serde_json::from_slice(&fsl_command::outcome_format::outcome_document_bytes(outcome).unwrap())
+        .unwrap()
 }
 
 fn assert_named_by_path(outcome: &command::CheckOutcome, path: &str) {
@@ -68,8 +69,8 @@ fn a_check_refusal_names_the_supplied_file() {
     .expect_err("the malformed source does not parse");
     let library = OutcomeDocument::from_check(&Err(failure));
     assert_eq!(
-        outcome.document().to_bytes().unwrap(),
-        library.to_bytes().unwrap()
+        fsl_command::outcome_format::outcome_document_bytes(outcome.document()).unwrap(),
+        fsl_command::outcome_format::outcome_document_bytes(&library).unwrap()
     );
 
     let file = directory.path().join("ill-typed.fsl");

@@ -460,7 +460,7 @@ pub enum ReplaySource {
     ObservedTemporal(Box<ObservedTemporalEnvelope>),
     /// A hybrid counterexample replayed through its `state_clause` target
     /// (FSpec FR-323, FR-193).
-    Hybrid(Box<crate::HybridCounterexample>),
+    Hybrid(Box<crate::hybrid_replay::counterexample::HybridCounterexample>),
     /// State-graph evidence replayed by FR-170. Its claim identity is carried
     /// by the graph envelope, so it has no generic replay target.
     ModelGraph(Box<GraphEvidenceEnvelope>),
@@ -739,7 +739,7 @@ mod witness_tests {
     }
 
     fn pn_(node: &NodeKey) -> String {
-        crate::pn(node)
+        crate::test_support::pn(node)
     }
 
     use super::*;
@@ -786,8 +786,8 @@ mod witness_tests {
     #[trace("TC-180", "FR-070-AC-1")]
     #[test]
     fn tc_180_exactly_one_field_and_derived_facts_track_the_stored_transcript() {
-        let x = crate::fixture_node(1);
-        let y = crate::fixture_node(2);
+        let x = crate::test_support::fixture_node(1);
+        let y = crate::test_support::fixture_node(2);
         let bindings = [integer(x.clone()), integer(y.clone())];
         let text = assertion(
             "harness_a",
@@ -867,9 +867,9 @@ mod witness_tests {
     #[trace("TC-444", "FR-098-AC-2")]
     #[test]
     fn tc_444_decode_reads_typed_values_by_parameter_node_id() {
-        let flag = crate::fixture_node(1);
-        let low = crate::fixture_node(2);
-        let high = crate::fixture_node(3);
+        let flag = crate::test_support::fixture_node(1);
+        let low = crate::test_support::fixture_node(2);
+        let high = crate::test_support::fixture_node(3);
         let values = format!(
             "{}=1;{}={};{}={}",
             pn_(&flag),
@@ -904,8 +904,8 @@ mod witness_tests {
     #[trace("TC-444", "FR-098-AC-4")]
     #[test]
     fn tc_444_decode_refuses_each_join_failure_with_its_own_variant() {
-        let x = crate::fixture_node(1);
-        let b = crate::fixture_node(2);
+        let x = crate::test_support::fixture_node(1);
+        let b = crate::test_support::fixture_node(2);
         let decode = |values: String, bindings: &[WitnessBinding]| {
             Witness::parse(assertion("h", "c", &values))
                 .unwrap()
@@ -1351,12 +1351,16 @@ mod envelope_tests {
 
     pub(in crate::witness) fn full_packet(occurrence_ordinal: u64) -> WitnessPacket<NoPayload> {
         WitnessPacket {
-            obligation_identity: Some(ObligationIdentity::new(crate::fixture_node(1), None, 0)),
+            obligation_identity: Some(ObligationIdentity::new(
+                crate::test_support::fixture_node(1),
+                None,
+                0,
+            )),
             occurrence_key: Some(OccurrenceKey::new(
-                crate::fixture_node(2),
+                crate::test_support::fixture_node(2),
                 origin("reference", occurrence_ordinal),
             )),
-            clause_node: Some(crate::fixture_node(3)),
+            clause_node: Some(crate::test_support::fixture_node(3)),
             replay_target: ReplayTargetMembers::function(
                 QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
             ),
@@ -1368,7 +1372,7 @@ mod envelope_tests {
             declared_domains: Some(vec![DeclaredDomain::new(
                 ProofBound::new(
                     DomainKey::Node {
-                        node: crate::fixture_node(6),
+                        node: crate::test_support::fixture_node(6),
                         path: Vec::new(),
                     },
                     Some(DomainKind::Integer),
@@ -1394,7 +1398,8 @@ mod envelope_tests {
     #[trace("FR-071-AC-34")]
     #[test]
     fn model_subject_to_packet_returns_its_typed_refusal() {
-        let occurrence = OccurrenceKey::new(crate::fixture_node(4), origin("generated", 0));
+        let occurrence =
+            OccurrenceKey::new(crate::test_support::fixture_node(4), origin("generated", 0));
         let model_target = ModelSubjectTarget::from_occurrence(&occurrence)
             .expect("generated model occurrence selects its subject");
         let mut packet = full_packet(0);
@@ -1456,7 +1461,7 @@ mod envelope_tests {
         // `Input`-arm envelope round trip too.
         let mut input_packet = full_packet(0);
         input_packet.source = Some(EnvelopeSource::Input(vec![CanonicalAssignment {
-            parameter: crate::fixture_node(9),
+            parameter: crate::test_support::fixture_node(9),
             value: WitnessValue::Integer(42),
         }]));
         let input_envelope =
@@ -1479,7 +1484,7 @@ mod envelope_tests {
         let mut packet = full_packet(0);
         // Two bounds on one parameter, at the parameter's own position and
         // at its element: distinct by their domain keys.
-        let parameter = crate::fixture_node(6);
+        let parameter = crate::test_support::fixture_node(6);
         let whole = DomainKey::Node {
             node: parameter.clone(),
             path: Vec::new(),
@@ -1719,7 +1724,7 @@ mod envelope_tests {
             DeclaredDomain::new(
                 ProofBound::new(
                     DomainKey::Node {
-                        node: crate::fixture_node(6),
+                        node: crate::test_support::fixture_node(6),
                         path,
                     },
                     Some(DomainKind::Collection),
@@ -1789,7 +1794,7 @@ mod deep_parameter_tests {
     #[test]
     fn a_deeply_nested_parameter_node_round_trips_through_its_name() {
         let key = deep_key();
-        let name = crate::pn(&key);
+        let name = crate::test_support::pn(&key);
         assert_eq!(parameter_node(&name), Some(key));
     }
 }

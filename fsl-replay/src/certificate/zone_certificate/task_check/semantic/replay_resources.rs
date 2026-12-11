@@ -3,13 +3,11 @@
 
 use filament_exact::{Rational, RationalArithmetic};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::simulation::model::{
-    ModelKeyError, ModelSimState, TimedSystem,
-};
+use fsl_eval::simulation::model::{ModelKeyError, ModelSimState, TimedSystem};
+use fsl_eval::simulation::StateKey;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
-use fsl_eval::simulation::StateKey;
 use ix_trace_rs::implements;
 use std::{cmp::Ordering, fmt};
 
@@ -17,7 +15,7 @@ use super::funding::Funding;
 use super::replay::{ReplayResources, ReplayStop};
 pub use crate::certificate::resources::CheckerResources as TaskReplayResources;
 pub(in super::super) use crate::certificate::resources::Scope;
-use crate::outcome::TaskProductTraceReplayRefusal;
+use crate::certificate::task_product::TaskProductTraceReplayRefusal;
 pub use crate::proof_result::certificate_refusals::CheckerResourceRefusal as TaskReplayResourceRefusal;
 
 /// Typed diagnostic values keep arbitrary formatting out of resource admission.

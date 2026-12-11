@@ -10,7 +10,8 @@ use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm, LogicOp};
 use ix_trace_rs::implements;
 
-use super::super::expand::{Exp, Expander, RangeRole, TermLocus};
+use super::super::counterexample::TermLocus;
+use super::super::expand::{Exp, Expander, RangeRole};
 use super::super::interval::{IValue, Interval, IntervalEvaluator, Tri};
 use super::super::trace::zero;
 use super::super::{HybridReplayMeter, HybridReplayRefusal, UndefinedCause};

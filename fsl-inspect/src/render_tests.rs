@@ -537,8 +537,7 @@ fn header_names_the_stage_in_words_and_json_keeps_the_label() {
         );
         assert!(!text.contains(label), "{text}");
         assert_eq!(stage_word(label), word);
-        let wire: serde_json::Value =
-            serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
+        let wire = json_of(&document);
         assert_eq!(wire["last_stage"], label);
     }
     assert_eq!(
@@ -638,8 +637,7 @@ fn each_selection_hint_renders_as_the_json_hint() {
             "missing",
         )
         .with_selection(Some(kind))]);
-        let wire: serde_json::Value =
-            serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
+        let wire = json_of(&document);
         let hint = wire["diagnostics"][0]["hint"].as_str().expect("a hint");
         let text = text_of(&document, &RenderSources::from_sources([]));
         assert!(

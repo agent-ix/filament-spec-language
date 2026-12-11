@@ -17,12 +17,23 @@ fn exported(path: &Path, selection: ExportSelection, limits: RunLimits) -> Value
     }) {
         Ok(result) => (
             result.exit_code,
-            serde_json::to_value(result.outcome.expect("selected export lifecycle outcome"))
+            serde_json::from_slice::<Value>(
+                &fsl_command::outcome_format::outcome_document_bytes(
+                    &result.outcome.expect("selected export lifecycle outcome"),
+                )
                 .unwrap(),
+            )
+            .unwrap(),
         ),
         Err(error) => (
             error.category().exit_code(),
-            serde_json::to_value(error.outcome_document(Operation::Export)).unwrap(),
+            serde_json::from_slice::<Value>(
+                &fsl_command::outcome_format::outcome_document_bytes(
+                    &error.outcome_document(Operation::Export),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
         ),
     };
     json!({"exit": exit, "document": document})

@@ -799,8 +799,7 @@ fn check_probabilistic_successors<R: PlanRules>(
         let Some(successor) = entries.get(*target) else {
             return Ok(false);
         };
-        let state_key =
-            super::distribution::key(system, &scenarios, limits.max_state_key_bytes);
+        let state_key = super::distribution::key(system, &scenarios, limits.max_state_key_bytes);
         let Ok(state_key) = state_key else {
             return Ok(false);
         };

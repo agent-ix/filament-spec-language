@@ -13,7 +13,7 @@ use fsl_semantics::check::{HybridFormula, HybridTerm, HybridTermHome};
 use ix_trace_rs::implements;
 use serde_json::Value;
 
-use crate::hybrid_replay::{ExpressionLocus, ExpressionSite, TermLocus};
+use super::counterexample::{ExpressionLocus, ExpressionSite, TermLocus};
 
 /// Resolve any emitted term locus in one hybrid counterexample's claim or
 /// model expression back to its checked expression path.

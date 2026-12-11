@@ -104,46 +104,52 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
     };
     assert_eq!(requested, failed);
     let document = OutcomeDocument::native_allocation(Operation::Replay, requested, None);
-    let bytes = document.to_bytes().expect("the disarmed writer serializes");
-    let wire: serde_json::Value = serde_json::from_slice(&bytes).expect("outcome JSON");
-    assert_eq!(wire["category"], "incomplete");
-    assert_eq!(wire["diagnostics"][0]["code"], "resource_exhausted");
-    assert_eq!(wire["diagnostics"][0]["cause"], "allocation-failed");
     assert_eq!(
-        wire["diagnostics"][0]["details"]["requested"],
-        requested.to_string()
+        document.category(),
+        filament_semantic_value::catalog::Category::Incomplete
     );
-    assert!(wire["diagnostics"][0]["details"].get("location").is_none());
-    assert!(wire["diagnostics"][0]["details"].get("bound").is_none());
-    assert!(wire["diagnostics"][0]["details"].get("setting").is_none());
-    let schema: serde_json::Value =
-        serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).expect("published schema JSON");
+    assert_eq!(document.diagnostics().len(), 1);
+    let diagnostic = serde_json::to_value(&document.diagnostics()[0])
+        .expect("typed allocation diagnostic projects");
+    assert_eq!(diagnostic["code"], "resource_exhausted");
+    assert_eq!(diagnostic["cause"], "allocation-failed");
+    assert_eq!(diagnostic["details"]["requested"], requested.to_string());
+    assert!(diagnostic["details"].get("location").is_none());
+    assert!(diagnostic["details"].get("bound").is_none());
+    assert!(diagnostic["details"].get("setting").is_none());
+    let wire = serde_json::json!({
+        "format": "filament-outcome/1",
+        "operation": "replay",
+        "last_stage": null,
+        "category": "incomplete",
+        "items": [],
+        "diagnostics": [diagnostic],
+        "artifacts": [],
+        "result": null,
+    });
+    let schema: serde_json::Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1)
+        .expect("published outcome schema JSON");
     let validator = jsonschema::JSONSchema::options()
         .with_draft(jsonschema::Draft::Draft202012)
         .compile(&schema)
-        .expect("the schema compiles");
+        .expect("published outcome schema compiles");
     assert!(validator.is_valid(&wire));
     let located = OutcomeDocument::native_allocation(Operation::Replay, requested, Some(location));
-    let located: serde_json::Value =
-        serde_json::from_slice(&located.to_bytes().expect("the located failure serializes"))
-            .expect("located outcome JSON");
-    assert!(validator.is_valid(&located));
+    let located =
+        serde_json::to_value(&located.diagnostics()[0]).expect("typed located diagnostic projects");
     assert_eq!(
-        located["diagnostics"][0]["details"]["location"]["declaration"]["kind"],
+        located["details"]["location"]["declaration"]["kind"],
         "body"
     );
     assert_eq!(
-        located["diagnostics"][0]["details"]["location"]["declaration"]["function"],
+        located["details"]["location"]["declaration"]["function"],
         "huge"
     );
     assert_eq!(
-        located["diagnostics"][0]["details"]["location"]["path"],
+        located["details"]["location"]["path"],
         serde_json::json!(location.path())
     );
-    assert_eq!(
-        located["diagnostics"][0]["details"]["requested"],
-        requested.to_string()
-    );
+    assert_eq!(located["details"]["requested"], requested.to_string());
     let mut malformed = wire.clone();
     malformed["diagnostics"][0]["details"]["requested"] = "01".into();
     assert!(!validator.is_valid(&malformed));

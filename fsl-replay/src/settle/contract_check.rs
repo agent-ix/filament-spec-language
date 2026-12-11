@@ -4,8 +4,9 @@
 use crate::contract_check::{ContractCheckUnsupported, ContractForm, ReproducedContractViolation};
 use crate::contract_check::{ContractCounterexample, ReadDocument};
 use crate::outcome::engine::ContractOutcome;
-use crate::{IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord};
+use crate::{IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord, TerminalValue};
 use fsl_eval::simulation::ExpansionLimit;
+use fsl_foundation::{BackendId, RequestIndex};
 
 type ContractWire = Result<serde_json::Value, crate::CounterexampleWireError>;
 type ContractOutcomeInput = ContractOutcome<
@@ -17,6 +18,18 @@ type ContractOutcomeInput = ContractOutcome<
     fsl_eval::simulation::ExpansionStop,
     filament_exact::ScalarLimits,
 >;
+
+impl TerminalRecord {
+    /// FSpec FR-483: a `refuted` record whose `contract-counterexample` the
+    /// native replay reproduced. The token is the only evidence accepted.
+    pub(crate) fn refuted_by_contract(
+        request_index: RequestIndex,
+        backend: BackendId,
+        _reproduced: &crate::contract_check::ReproducedContractViolation,
+    ) -> Self {
+        Self::with_backend(request_index, backend, TerminalValue::Refuted)
+    }
+}
 
 /// Settle one operation-contract outcome as its FR-331 terminal record.
 pub(super) fn settle_contract_outcome(

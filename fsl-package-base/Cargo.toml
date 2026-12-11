@@ -36,6 +36,10 @@ thiserror = { version = "2.0.20", default-features = false, optional = true }
 
 [dev-dependencies]
 allocation-counter = "0.8.1"
+fsl-forms = { path = "../fsl-forms" }
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
+filament-checked = { workspace = true, features = ["test-support"] }
+filament-contract-model = { workspace = true, features = ["test-support"] }
 
 [lints.rust]
 unsafe_code = "forbid"

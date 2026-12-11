@@ -157,7 +157,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     let binding = selection.binding(&packages, &snapshots);
     let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
         .expect("package input");
-    let (package_source_clause, package_facts, package_metadata) = input
+    let (package_source_clause, package_metadata) = input
         .hyper_clause_with_source(&occurrence, 10_000)
         .expect("checked package form");
     let clause = &package_source_clause;
@@ -215,6 +215,59 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             expected.model(),
             "every alias has its own model"
         );
+    }
+    // Every route builds a model that already stores the population domains it
+    // reads: the package input, the package system over it, and the source
+    // system over the checked graph's own types or over a copy of them. A
+    // model built without them would read none.
+    let copied_types = source.checked().scope().types().clone();
+    let mut copied_simulation = source_simulation.clone();
+    copied_simulation.input.types = &copied_types;
+    let copied_system =
+        ModelSystem::new(copied_simulation).expect("source system over copied types");
+    for parameter in package_source_clause.parameters() {
+        let object = parameter.object().clone();
+        let stored = input
+            .refinement_model()
+            .overlapping_populations(object.clone());
+        assert_eq!(stored.len(), 1, "{}", parameter.name());
+        let covering = Ok(Some(stored[0].clone()));
+        for (route, models) in [
+            (
+                "package",
+                package_systems
+                    .iter()
+                    .map(ModelSystem::reference_model)
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                "source",
+                source_systems
+                    .iter()
+                    .map(ModelSystem::reference_model)
+                    .collect(),
+            ),
+            ("source-copied-types", vec![copied_system.reference_model()]),
+        ] {
+            let mut reading = 0;
+            for model in models {
+                // A system over one of the two models holds no domain of the
+                // other model's types.
+                let domains = model.overlapping_populations(object.clone());
+                if domains.is_empty() {
+                    continue;
+                }
+                assert_eq!(domains, stored, "{route} {}", parameter.name());
+                assert_eq!(
+                    model.covering_population(object.clone()),
+                    covering,
+                    "{route} {}",
+                    parameter.name()
+                );
+                reading += 1;
+            }
+            assert!(reading >= 1, "{route} {}", parameter.name());
+        }
     }
     let mut instance = Vec::new();
     for parameter in package_source_clause.parameters() {
@@ -336,18 +389,22 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         },
         meter: UNLIMITED,
     };
-    let (independently_read, independent_facts, _) = input
+    let (independently_read, _) = input
         .hyper_clause_with_source(&occurrence, 10_000)
         .expect("independently rebuilt model roots");
-    // The independent rebuild holds the same parameters, each with the one
-    // population of its own model that overlaps its type.
+    // The independent rebuild holds the same parameters, and the model it
+    // binds from stores the one population of each parameter's own model that
+    // overlaps its type.
     assert_eq!(
         independently_read.parameters(),
         package_source_clause.parameters()
     );
-    for (index, parameter) in independently_read.parameters().iter().enumerate() {
+    for parameter in independently_read.parameters() {
         assert_eq!(
-            independent_facts.parameter_populations(index).len(),
+            input
+                .refinement_model()
+                .overlapping_populations(parameter.object().clone())
+                .len(),
             1,
             "{}",
             parameter.name()

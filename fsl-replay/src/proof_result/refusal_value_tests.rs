@@ -199,8 +199,8 @@ fn plugin_refusal_value_returns_malformed_native_cause_instead_of_rewriting_it()
     let transition = fsl_eval::simulation::model::ScheduledIdentity {
         operation: r#""tick""#.to_owned(),
         receiver: ObjectReference::new(
-            crate::fixture_universe(1),
-            crate::fixture_effective(2),
+            crate::test_support::fixture_universe(1),
+            crate::test_support::fixture_effective(2),
             filament_exact::ObjectId::new("n").unwrap(),
         ),
         arguments: Vec::new(),

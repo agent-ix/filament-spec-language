@@ -1512,7 +1512,7 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
 
     let intake = include_str!("../../../fsl-semantics-model/src/model/intake.rs");
     let selected_models = include_str!("../../../fsl-semantics-model/src/model/intake/unit.rs");
-    let package_source = include_str!("../../../fsl-package/src/bare.rs");
+    let package_source = include_str!("../../../fsl-package-read/src/bare.rs");
     let evidence = include_str!("../../../fsl-eval/src/temporal/evidence/package.rs");
     let evaluator = include_str!("../../../fsl-eval/src/value/expression/bare.rs");
     for signature in [
@@ -1527,7 +1527,7 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
         assert!(signature.contains("budget: &mut"), "{signature}");
         assert!(signature.contains("NativeJoinBudget"), "{signature}");
     }
-    let selector = include_str!("../../../fsl-package/src/bare_slot.rs");
+    let selector = include_str!("../../../fsl-package-read/src/bare_slot.rs");
     let selector = signature_after(selector, "pub fn project_source_operation_clause(");
     assert!(selector.contains("budget: &mut"));
     assert!(selector.contains("NativeJoinBudget"));

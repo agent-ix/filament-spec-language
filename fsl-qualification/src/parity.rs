@@ -685,8 +685,7 @@ fn native_outcome_report(case: native_request::NativeOutcome) -> NativeOutcomeRe
         .unwrap_or(serde_json::Value::Null);
     let actual = match case.outcome {
         Ok(mut outcome) => match fsl_replay::OutcomeDocument::from_call(&mut outcome, None) {
-            Ok(document) => document
-                .to_bytes()
+            Ok(document) => fsl_command::outcome_format::outcome_document_bytes(&document)
                 .ok()
                 .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                 .unwrap_or_else(|| serde_json::json!({"outcome_projection": "unavailable"})),

@@ -648,8 +648,11 @@ fn the_canonical_false_guard_capture_example_is_inactive() {
     ))
     .unwrap();
     assert_eq!(source_run.exit_code, 0);
-    let outcome: Value =
-        serde_json::from_slice(&source_run.outcome.as_ref().unwrap().to_bytes().unwrap()).unwrap();
+    let outcome: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(source_run.outcome.as_ref().unwrap())
+            .unwrap(),
+    )
+    .unwrap();
     let item = &outcome["items"][0];
     assert_eq!(item["clause"], "StopForEachFastStart", "{outcome}");
     assert_eq!(item["axes"]["activation"], "inactive", "{outcome}");

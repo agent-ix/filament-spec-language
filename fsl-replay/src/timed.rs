@@ -2,8 +2,6 @@
 //! Timed helpers used by the producer and checker. The exact clock walks in
 //! this module are checker items; producer explorations derive their own.
 
-pub(crate) mod explore;
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::timed::CheckedClockConstraint;

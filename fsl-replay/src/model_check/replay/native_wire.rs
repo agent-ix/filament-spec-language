@@ -2048,11 +2048,37 @@ pub(crate) fn project_native_protocol_effective_text<M: MemoryModel>(
     scope.poll()?;
     Ok(text)
 }
+impl crate::SeparatingWitnessRecord {
+    /// Project this recording witness under its original native resource owner.
+    /// Representation alone grants no recording or closed-absence authority.
+    ///
+    /// # Errors
+    /// Original ownership, representation, work, storage and cancellation refusals.
+    #[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
+    pub fn recording_wire_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+        &self,
+        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        original: &fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &filament_exact::Cancel,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
+        project_native_protocol_recording_witness(
+            system,
+            original,
+            cancel,
+            self,
+            locus,
+            crate::shared_wire::witness_record::ProtocolWitnessWire::recording,
+            |wire, writer| wire.encode_recording_into(writer),
+        )
+    }
+}
+
 /// Original protocol witness projection using its existing typed field owner.
 /// This only owns wire data; recording coverage and closed absence remain with
 /// the actual native assessment and original-session validator.
 #[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
-pub(crate) fn project_native_protocol_recording_witness<M: MemoryModel, W>(
+fn project_native_protocol_recording_witness<M: MemoryModel, W>(
     system: &ProtocolSystem<'_, M>,
     original: &ReferenceBudget,
     cancel: &filament_exact::Cancel,

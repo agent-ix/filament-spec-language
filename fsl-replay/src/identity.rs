@@ -12,9 +12,11 @@
 //!   module owns only replay-specific source, name and evidence types.
 //!
 //! The shared name type carries a typed (never bare-`&str`) vocabulary.
+use filament_exact::{EffectiveId, OriginalDeclarationKey};
 use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use ix_trace_rs::implements;
+use serde_json::{Map, Value as Json};
 
 /// The wire shape a [`DefinitionSourceRef`] decodes from: `(authority,
 /// identity)` -- FR-001's two source labels. Named once here and reused by
@@ -168,6 +170,89 @@ impl TracePosition {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Why a JSON value is not read as an identity spelling.
+pub(crate) enum FormDefectKind<'a> {
+    /// The value at the position is of another JSON kind.
+    WrongKind,
+    /// The object has a member it does not read.
+    UnknownMember(&'a str),
+    /// The object lacks a member it reads.
+    MissingMember,
+    /// The owner chain held no declaration.
+    NoOriginal,
+}
+
+/// A [`FormDefectKind`] with the members that lead to it from the read value.
+pub(crate) struct FormDefect<'a> {
+    pub(crate) at: Vec<&'static str>,
+    pub(crate) kind: FormDefectKind<'a>,
+}
+
+/// `object` has exactly `members`.
+pub(crate) fn exact_members<'a>(
+    object: &'a Map<String, Json>,
+    members: &[&str],
+) -> Result<(), FormDefectKind<'a>> {
+    if let Some(extra) = object.keys().find(|name| !members.contains(&name.as_str())) {
+        return Err(FormDefectKind::UnknownMember(extra));
+    }
+    if members.iter().any(|member| !object.contains_key(*member)) {
+        return Err(FormDefectKind::MissingMember);
+    }
+    Ok(())
+}
+
+/// The effective id `form` spells: FSpec FR-201's `{"owner_effective_type",
+/// "original": {"package", "node"}}`, nested through the owner chain.
+pub(crate) fn read_effective_chain(form: &Json) -> Result<EffectiveId, FormDefect<'_>> {
+    const OWNER: &str = "owner_effective_type";
+    // Read from the leaf down to the root, then fold root first, so the
+    // nesting depth costs no call stack.
+    let mut originals = Vec::new();
+    let mut owners = 0usize;
+    let mut current = form;
+    let defect = |owners: usize, below: Option<&'static str>, kind| {
+        let mut at = vec![OWNER; owners];
+        at.extend(below);
+        FormDefect { at, kind }
+    };
+    loop {
+        let object = current
+            .as_object()
+            .ok_or_else(|| defect(owners, None, FormDefectKind::WrongKind))?;
+        exact_members(object, &[OWNER, "original"]).map_err(|kind| defect(owners, None, kind))?;
+        let original = object["original"]
+            .as_object()
+            .ok_or_else(|| defect(owners, Some("original"), FormDefectKind::WrongKind))?;
+        exact_members(original, &["package", "node"])
+            .map_err(|kind| defect(owners, Some("original"), kind))?;
+        let (Json::String(package), Json::String(node)) = (&original["package"], &original["node"])
+        else {
+            return Err(defect(owners, Some("original"), FormDefectKind::WrongKind));
+        };
+        originals.push(OriginalDeclarationKey::new(package.clone(), node.clone()));
+        match &object[OWNER] {
+            Json::Null => break,
+            owner @ Json::Object(_) => {
+                owners += 1;
+                current = owner;
+            }
+            _ => return Err(defect(owners, Some(OWNER), FormDefectKind::WrongKind)),
+        }
+    }
+    let mut identity: Option<EffectiveId> = None;
+    for original in originals.into_iter().rev() {
+        identity = Some(EffectiveId::new(identity, original));
+    }
+    identity.ok_or_else(|| defect(0, None, FormDefectKind::NoOriginal))
+}
+
+/// Whether `form` spells an effective id: `effective_form`'s object, never
+/// its `null` of an empty chain.
+pub(crate) fn is_effective_form(form: &Json) -> bool {
+    !form.is_null() && read_effective_chain(form).is_ok()
 }
 
 /// A checked package's identity and document-type contract version,

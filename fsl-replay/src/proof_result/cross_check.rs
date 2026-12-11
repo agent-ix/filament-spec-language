@@ -11,7 +11,6 @@ use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
-use super::recorded_warning::RecordedWarning;
 use super::{Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue};
 use crate::SmtProofSettlement;
 
@@ -187,16 +186,6 @@ impl TerminalRecord {
         record.load_buffering_diagnostics = self.load_buffering_diagnostics;
         record.verdict_cancellation = self.verdict_cancellation;
         Ok(record)
-    }
-
-    /// The warning of a record settled with no cross-check.
-    pub fn cross_check_warning(&self) -> Option<RecordedWarning> {
-        match &self.cross_check {
-            Some(CrossCheckRun::Absent { tool }) => {
-                Some(RecordedWarning::CrossCheckAbsent { tool: tool.clone() })
-            }
-            Some(CrossCheckRun::Ran(_)) | None => None,
-        }
     }
 }
 

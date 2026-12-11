@@ -18,6 +18,7 @@
 
 mod certificate;
 mod class;
+pub(crate) mod counterexample;
 #[cfg(test)]
 pub(crate) mod deep;
 mod eval;
@@ -28,6 +29,7 @@ mod interval;
 mod locus;
 mod poly;
 mod poly2;
+mod rat_func;
 mod real;
 mod section;
 mod signal;
@@ -39,10 +41,7 @@ mod tests;
 
 use filament_exact::LimitKind;
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::check::{
-    CheckedFunctionRef, CheckedHybridClaim, CheckedHybridModel, HybridModelIndex,
-};
-use ix_trace_rs::implements;
+use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, HybridModelIndex};
 
 pub(crate) use crate::proof_result::hybrid_record::{
     ExactCheck, ExactRecord, ReplayRecord, StaticCheck, StaticReplay,
@@ -55,7 +54,11 @@ pub use certificate::{
     ProofCoverage, ReadStop, RefusalCode, Rejection, Rule as HybridCertificateRule,
 };
 pub use class::polynomial_class_gap;
-pub use expand::{ExpansionGap, TermLocus};
+pub use counterexample::{
+    ExpressionLocus, ExpressionSite, HybridCounterexample, HybridCounterexampleKind, TermLocus,
+    UndefinedCause, UndefinedInstant, UndefinedPackage,
+};
+pub use expand::ExpansionGap;
 pub use fsl_foundation::diagnostic::JsonPointer;
 pub use interval::{Interval, Tri};
 pub use real::{ExactReal, Root};
@@ -81,291 +84,6 @@ pub enum ExactReplay {
         /// Which check.
         check: ExactCheck,
     },
-}
-
-/// A reproduced hybrid trace (FSpec FR-331 `hybrid-counterexample`).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HybridCounterexample {
-    /// What the trace reproduces.
-    pub kind: HybridCounterexampleKind,
-    /// The trace.
-    pub trace: HybridTrace,
-}
-
-impl HybridCounterexample {
-    /// The counterexample in FSpec FR-331's `hybrid-counterexample` wire form
-    /// over `model`, of either kind (FR-750): kind `formula` writes
-    /// `"formula"`; kind `undefined-evaluation` writes FSpec FR-364's
-    /// envelope `{"type", "where": {"position", "time", "locus"}, "cause"}`.
-    /// `time` is a point interval when the instant is rational and otherwise
-    /// the isolating interval of the instant's root. `locate` spells the
-    /// FSpec FR-331 `Locus` of the term node an [`ExpressionLocus`] names in
-    /// the checked package; it is called for an `undefined-evaluation`
-    /// counterexample only, and the caller that cannot locate the term does
-    /// not write the counterexample.
-    pub fn to_wire(
-        &self,
-        model: &CheckedHybridModel,
-        locate: &dyn Fn(&ExpressionLocus) -> serde_json::Value,
-    ) -> serde_json::Value {
-        let kind = match &self.kind {
-            HybridCounterexampleKind::Formula => serde_json::json!("formula"),
-            HybridCounterexampleKind::UndefinedEvaluation { at, cause } => {
-                let (lower, upper) = if let Some(interval) = &at.time_interval {
-                    (&interval.lower, &interval.upper)
-                } else {
-                    match &at.time {
-                        ExactReal::Rational(point) => (point, point),
-                        ExactReal::Root(root) => (root.lower(), root.upper()),
-                    }
-                };
-                serde_json::json!({
-                    "type": "undefined-evaluation",
-                    "where": {
-                        "position": at.state,
-                        "time": {
-                            "lower": trace::rational_wire(lower),
-                            "upper": trace::rational_wire(upper),
-                        },
-                        "locus": locate(&at.locus),
-                    },
-                    "cause": cause.spelling(),
-                })
-            }
-        };
-        serde_json::json!({
-            "type": "hybrid-counterexample",
-            "kind": kind,
-            "trace": self.trace.to_wire(model),
-        })
-    }
-
-    /// Read FSpec FR-331's `hybrid-counterexample` wire form of kind
-    /// `formula` over `model`, the inverse of [`Self::to_wire`]; the trace
-    /// reads through [`HybridTrace::from_wire`], with pointers prefixed
-    /// `/trace`. An `undefined-evaluation` kind names a term of the checked
-    /// package: it is refused at `/kind` here and read by
-    /// [`Self::from_wire_with`].
-    ///
-    /// # Errors
-    /// [`HybridWireRefusal`] at the first member that is not a formula
-    /// counterexample of `model`.
-    #[implements("FR-450-AC-21")]
-    pub fn from_wire(
-        wire: &serde_json::Value,
-        model: &CheckedHybridModel,
-    ) -> Result<Self, HybridWireRefusal> {
-        Self::from_wire_with(wire, model, None)
-    }
-
-    /// [`Self::from_wire`], reading kind `undefined-evaluation` as well when
-    /// `package` resolves its `where.locus` and `cause` against the checked
-    /// package: the one reader of that kind, which the provider answer
-    /// reader of FR-750-AC-9 and AC-14 also calls.
-    ///
-    /// # Errors
-    /// [`HybridWireRefusal`] at the first member that is not a counterexample
-    /// of `model`.
-    #[implements("FR-450-AC-21")]
-    pub fn from_wire_with(
-        wire: &serde_json::Value,
-        model: &CheckedHybridModel,
-        package: Option<&UndefinedPackage<'_>>,
-    ) -> Result<Self, HybridWireRefusal> {
-        use crate::shared_wire::WireDefectKind as Kind;
-        let root = JsonPointer::root();
-        let refuse = |at: &str, kind| HybridWireRefusal::Shape {
-            pointer: root.clone().key(at),
-            kind,
-        };
-        let Some(map) = wire.as_object() else {
-            return Err(HybridWireRefusal::Shape {
-                pointer: root,
-                kind: Kind::WrongKind,
-            });
-        };
-        if let Some(name) = ["kind", "trace", "type"]
-            .into_iter()
-            .find(|name| !map.contains_key(*name))
-        {
-            return Err(refuse(name, Kind::Missing));
-        }
-        if let Some(name) = map
-            .keys()
-            .find(|name| !["kind", "trace", "type"].contains(&name.as_str()))
-        {
-            return Err(refuse(name, Kind::UnknownMember));
-        }
-        match map["type"].as_str() {
-            Some("hybrid-counterexample") => {}
-            Some(_) => return Err(refuse("type", Kind::Invalid)),
-            None => return Err(refuse("type", Kind::WrongKind)),
-        }
-        let kind =
-            HybridCounterexampleKind::from_wire(&map["kind"], &root.clone().key("kind"), package)?;
-        let trace = HybridTrace::from_wire_at(&map["trace"], &root.key("trace"), model)?;
-        Ok(Self { kind, trace })
-    }
-
-    pub(crate) fn measured_bytes(&self) -> usize {
-        fn rational(value: &filament_exact::Rational) -> usize {
-            value.numerator().to_string().len() + value.denominator().to_string().len()
-        }
-        fn interval(value: &ExactInterval) -> usize {
-            rational(&value.lower) + rational(&value.upper)
-        }
-        fn state(value: &TraceState) -> usize {
-            interval(&value.time) + value.enclosure.iter().map(interval).sum::<usize>() + 8
-        }
-        let trace = &self.trace;
-        state(&trace.start)
-            + trace
-                .jumps
-                .iter()
-                .map(|jump| {
-                    8 + jump.before.as_ref().map_or(0, |before| {
-                        interval(&before.time)
-                            + before.enclosure.iter().map(interval).sum::<usize>()
-                    }) + state(&jump.state)
-                })
-                .sum::<usize>()
-            + trace.delta.as_ref().map_or(0, rational)
-            + trace.loop_to.map_or(0, |_| 8)
-            + trace.end.as_ref().map_or(0, |end| {
-                interval(&end.time) + end.enclosure.iter().map(interval).sum::<usize>()
-            })
-    }
-}
-
-/// What a reproduced trace shows.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum HybridCounterexampleKind {
-    /// The claim is false on the replayed behaviour.
-    Formula,
-    /// An expression the replay evaluates has no value at the decisive
-    /// instant.
-    UndefinedEvaluation {
-        /// The instant and the expression: FSpec FR-193's `where`.
-        at: Box<UndefinedInstant>,
-        /// Why it has no value.
-        cause: UndefinedCause,
-    },
-}
-
-/// The instant of a behaviour at which an expression has no value.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UndefinedInstant {
-    /// The trace state whose dwell, or whose own point, holds the instant:
-    /// 0 for `start`, `k` for the state of `jumps[k - 1]`.
-    pub state: usize,
-    /// The instant's time stamp, in seconds. When the expression has no
-    /// value on an open stretch of instants only, this is the stretch's
-    /// start, the infimum of those instants.
-    pub time: ExactReal,
-    /// The provider's claimed rational interval for this instant, when read
-    /// from the wire. Exact replay retains the claim for parity checks.
-    pub time_interval: Option<ExactInterval>,
-    /// The expression.
-    pub locus: ExpressionLocus,
-}
-
-/// An expression of the model or the claim, and a place inside it.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExpressionLocus {
-    /// Which expression.
-    pub site: ExpressionSite,
-    /// Where in it.
-    pub term: TermLocus,
-}
-
-/// One expression of a checked hybrid model or claim.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum ExpressionSite {
-    /// The condition of `initial[entry]`.
-    Initial {
-        /// The entry's position.
-        entry: usize,
-    },
-    /// A mode's invariant.
-    Invariant {
-        /// The mode's position.
-        mode: usize,
-    },
-    /// A mode's rate of a variable.
-    Rate {
-        /// The mode's position.
-        mode: usize,
-        /// The variable's position.
-        variable: usize,
-    },
-    /// A transition's guard.
-    Guard {
-        /// The source mode's position.
-        mode: usize,
-        /// The transition's position in the mode.
-        transition: usize,
-    },
-    /// A transition's reset constraint.
-    Reset {
-        /// The source mode's position.
-        mode: usize,
-        /// The transition's position in the mode.
-        transition: usize,
-        /// The constraint's position in the reset.
-        constraint: usize,
-    },
-    /// The claim's `on each ... when` guard.
-    Activation,
-    /// A capture's initializer.
-    Capture {
-        /// The capture's position.
-        capture: usize,
-    },
-    /// A `holds(...)` atom of the claim's formula, by its position in the
-    /// formula's pre-order.
-    ClaimAtom {
-        /// The atom's position.
-        atom: usize,
-    },
-}
-
-/// Why an expression has no value (FSpec FR-193 "Continuous values and
-/// expressions").
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum UndefinedCause {
-    /// A division whose divisor is 0.
-    DivisionByZero,
-    /// A call's argument outside its parameter's value range.
-    OutsideParameterRange {
-        /// The called function.
-        function: CheckedFunctionRef,
-        /// The parameter's position.
-        parameter: usize,
-    },
-    /// A call's result outside its result type's value range.
-    OutsideResultRange {
-        /// The called function.
-        function: CheckedFunctionRef,
-    },
-    /// A capture's value outside its type's value range.
-    OutsideCaptureRange {
-        /// The capture's position.
-        capture: usize,
-    },
-}
-
-impl UndefinedCause {
-    /// The FSpec FR-193 catalogued hybrid undefined reason, one-to-one over
-    /// the variants: `division-by-zero`, `outside-parameter-range`,
-    /// `outside-result-range` and `outside-capture-range`.
-    pub const fn spelling(&self) -> &'static str {
-        match self {
-            Self::DivisionByZero => "division-by-zero",
-            Self::OutsideParameterRange { .. } => "outside-parameter-range",
-            Self::OutsideResultRange { .. } => "outside-result-range",
-            Self::OutsideCaptureRange { .. } => "outside-capture-range",
-        }
-    }
 }
 
 /// A claim form exact replay does not decide.
@@ -500,151 +218,5 @@ pub fn exact_replay(
         // point trace or that dwells in a mode without a polynomial flow.
         Err(HybridReplayRefusal::Exact(ExactGap::RecursiveCall)) => Ok(ExactReplay::NotExact),
         other => other,
-    }
-}
-
-/// The checked package an `undefined-evaluation` counterexample is read
-/// against: its `where.locus` is a node id of `wire`'s emitted package, and
-/// `claim` is the hybrid claim's position in `graph`.
-#[derive(Clone, Copy)]
-pub struct UndefinedPackage<'a> {
-    /// The checked graph.
-    pub graph: &'a SourceCheckedGraph,
-    /// The hybrid claim's position.
-    pub claim: usize,
-    /// The emitted package's node ids.
-    pub wire: &'a fsl_package_base::wire_id::WireGraph,
-}
-
-/// FSpec FR-193's largest wire count, 2^53 - 1.
-const MAX_WIRE_COUNT: u64 = (1 << 53) - 1;
-
-impl HybridCounterexampleKind {
-    /// Read a counterexample `kind` held at `at`: `"formula"`, or an
-    /// `undefined-evaluation` envelope when `package` is given.
-    pub(crate) fn from_wire(
-        value: &serde_json::Value,
-        at: &JsonPointer,
-        package: Option<&UndefinedPackage<'_>>,
-    ) -> Result<Self, HybridWireRefusal> {
-        use crate::shared_wire::WireDefectKind as Kind;
-        match value.as_str() {
-            Some("formula") => Ok(Self::Formula),
-            Some(_) => trace::shape(at, Kind::Invalid),
-            None if value.get("type").and_then(serde_json::Value::as_str)
-                == Some("undefined-evaluation") =>
-            {
-                match package {
-                    Some(package) => Self::read_undefined(value, at, package),
-                    None => trace::shape(at, Kind::Invalid),
-                }
-            }
-            None if value.is_object() => trace::shape(at, Kind::Invalid),
-            None => trace::shape(at, Kind::WrongKind),
-        }
-    }
-
-    fn read_undefined(
-        value: &serde_json::Value,
-        at: &JsonPointer,
-        package: &UndefinedPackage<'_>,
-    ) -> Result<Self, HybridWireRefusal> {
-        use crate::hybrid_replay::locus::{counterexample_locus, term_at_locus};
-        use crate::shared_wire::WireDefectKind as Kind;
-        let fields = trace::object(value, at, &["cause", "type", "where"], &[])?;
-        let cause_at = at.clone().key("cause");
-        let cause_name = match fields["cause"].as_str() {
-            Some(name) if !name.is_empty() => name,
-            Some(_) => return trace::shape(&cause_at, Kind::Invalid),
-            None => return trace::shape(&cause_at, Kind::WrongKind),
-        };
-        let where_at = at.clone().key("where");
-        let location = trace::object(
-            &fields["where"],
-            &where_at,
-            &["locus", "position", "time"],
-            &[],
-        )?;
-        let position_at = where_at.clone().key("position");
-        let position = match location["position"].as_u64() {
-            Some(count) if count <= MAX_WIRE_COUNT => count,
-            _ if location["position"].is_number() => {
-                return trace::shape(&position_at, Kind::Invalid)
-            }
-            _ => return trace::shape(&position_at, Kind::WrongKind),
-        };
-        let state =
-            usize::try_from(position).or_else(|_| trace::shape(&position_at, Kind::Invalid))?;
-        let time_at = where_at.clone().key("time");
-        let time = trace::read_interval(&location["time"], &time_at)?;
-        if time.lower > time.upper {
-            return trace::shape(&time_at, Kind::Invalid);
-        }
-        let locus_at = where_at.key("locus");
-        let invalid_locus = || trace::shape::<ExpressionLocus>(&locus_at, Kind::Invalid);
-        let locus = counterexample_locus(
-            package.graph,
-            package.wire,
-            package.claim,
-            &location["locus"],
-        )
-        .map_or_else(invalid_locus, Ok)?;
-        let call = || -> Option<(CheckedFunctionRef, Option<usize>)> {
-            let path = &locus.term.term;
-            let term = term_at_locus(package.graph, package.claim, &locus)?;
-            if let fsl_semantics::check::HybridTerm::Call(function, arguments) = term {
-                // A call-node locus names the application, not a child
-                // position: the argument index is recoverable only for a
-                // unary call.
-                return Some((*function, (arguments.len() == 1).then_some(0)));
-            }
-            // A locus inside a call's argument: the path segment just below
-            // the nearest call node is the parameter.
-            for prefix_len in (0..path.len()).rev() {
-                let mut parent = locus.clone();
-                parent.term.term.truncate(prefix_len);
-                if let Some(fsl_semantics::check::HybridTerm::Call(function, arguments)) =
-                    term_at_locus(package.graph, package.claim, &parent)
-                {
-                    let parameter = *path.get(prefix_len)?;
-                    return (parameter < arguments.len()).then_some((*function, Some(parameter)));
-                }
-            }
-            None
-        };
-        let cause = match cause_name {
-            "division-by-zero" => UndefinedCause::DivisionByZero,
-            "outside-capture-range" => match locus.site {
-                ExpressionSite::Capture { capture } => {
-                    UndefinedCause::OutsideCaptureRange { capture }
-                }
-                _ => return trace::shape(&cause_at, Kind::Invalid),
-            },
-            "outside-parameter-range" => {
-                let Some((function, Some(parameter))) = call() else {
-                    return trace::shape(&locus_at, Kind::Invalid);
-                };
-                UndefinedCause::OutsideParameterRange {
-                    function,
-                    parameter,
-                }
-            }
-            "outside-result-range" => {
-                let Some((function, _)) = call() else {
-                    return trace::shape(&locus_at, Kind::Invalid);
-                };
-                UndefinedCause::OutsideResultRange { function }
-            }
-            _ => return trace::shape(&cause_at, Kind::Invalid),
-        };
-        Ok(Self::UndefinedEvaluation {
-            at: Box::new(UndefinedInstant {
-                state,
-                time: ExactReal::Rational(time.lower.clone()),
-                time_interval: Some(time),
-                locus,
-            }),
-            cause,
-        })
     }
 }
