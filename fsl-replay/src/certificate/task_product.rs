@@ -4,6 +4,7 @@
 use filament_exact::{Integer, NonZeroInteger, Rational};
 
 mod key;
+mod replay;
 mod wire;
 
 pub(crate) use crate::proof_result::certificate_refusals::{
@@ -14,6 +15,7 @@ pub(crate) use crate::task_transition::{action_name, TaskTransitionTemplate, ACT
 pub use key::{
     TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskPendingBudgetChange, TaskSchedulerControl,
 };
+pub use replay::{replay_task_product_trace, TaskProductTraceReplayRefusal};
 pub(crate) use wire::same_source_transition;
 pub(crate) use wire::{
     child, member, refuse, source_transition, source_transition_wire, WireResources,

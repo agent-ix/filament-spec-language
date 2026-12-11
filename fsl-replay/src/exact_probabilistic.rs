@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact-product construction outcomes produced before certificate checking.
 
-use filament_exact::{CancelCause, Rational};
+use filament_exact::{CancelCause, ObjectReference, Rational, Value as SemanticValue};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_eval::simulation::model::{ClauseOutcome, RegionCause};
+use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, RegionCause, ScheduledIdentity};
 use fsl_eval::simulation::ExpansionStop;
+use fsl_package_base::ObligationIdentity;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
+use crate::model_check::counterexample::UndefinedEvaluation;
 use crate::model_check::limits::ModelCheckLimit;
-use crate::product_action::ProbabilityProductKey;
+use crate::product_action::{ProbabilityProductKey, ProductAction};
 use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
+use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
 
 /// Preserve the producer's error boundary without calling checker-monitor code.
 impl From<fsl_eval::automaton::QualifiedBoundedError> for ProbabilityWitnessError {
@@ -238,4 +242,105 @@ impl From<ExactProbabilityGraphError> for ProbabilityWitnessError {
     fn from(value: ExactProbabilityGraphError) -> Self {
         Self::Graph(value)
     }
+}
+
+/// The exact rational value certified for one probabilistic product state.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExactProbabilityValue {
+    /// The complete canonical product-state key.
+    pub state: ProbabilityProductKey,
+    /// The exact value at that state.
+    pub value: Rational,
+}
+
+/// An exact-value certificate's state values (FR-201).
+///
+/// This certificate form does not itself establish graph completeness. The
+/// replay facade must re-enumerate the subject and pass that checker-owned
+/// graph to the independent checker before accepting the certificate.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExactProbabilityCertificate {
+    /// One value for every state in the checker-owned graph, in key order.
+    pub values: Vec<ExactProbabilityValue>,
+}
+
+/// A semantic operation, draw and resulting state in a finite witness.
+#[derive(Clone, Debug)]
+pub struct ProbabilityWitnessStep {
+    /// The complete FR-202 choice, including digital delay and idle-tail
+    /// actions. Identity choices carry the semantic operation below.
+    pub choice: ProductAction,
+    /// The scheduled operation, receiver and non-random arguments, when this
+    /// step is an identity choice.
+    pub action: Option<ScheduledIdentity>,
+    /// The actual resolved transition, including its random arguments, when
+    /// this step is an identity choice.
+    pub transition: Option<ModelTransition>,
+    /// The random argument vector in declaration order, when this step is an
+    /// identity choice.
+    pub draw: Option<Vec<SemanticValue>>,
+    /// The actual post-state.
+    pub post: ModelSimState,
+    /// The complete canonical post-product key.
+    pub post_key: ProbabilityProductKey,
+    /// The complete post-state key selected by the scheduler after a draw
+    /// with multiple successors. The checker uses this key to validate the
+    /// selected resolution independently of the model-state payload.
+    pub resolved: Option<ProbabilityProductKey>,
+    /// Exact time elapsed in the subject's declared time unit. Delay actions
+    /// carry their positive duration; non-delay actions carry zero.
+    pub elapsed: Rational,
+}
+
+/// One finite path from the witness's initial state.
+#[derive(Clone, Debug)]
+pub struct ProbabilityWitnessPath {
+    /// The semantic steps in execution order.
+    pub steps: Vec<ProbabilityWitnessStep>,
+}
+
+/// A bounded, canonical subsystem certificate carried as unchecked evidence.
+#[derive(Clone, Debug)]
+pub struct ProbabilitySubsystemCertificate {
+    pub(crate) bytes: Box<[u8]>,
+}
+
+impl ProbabilitySubsystemCertificate {
+    /// Canonical certificate bytes, independently checked again by native replay.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+/// Typed path-set evidence for one exact checked claim and binding.
+#[derive(Clone, Debug)]
+pub struct ProbabilisticCounterexample {
+    /// The checked claim occurrence, including its owning package identity.
+    pub item: ObligationIdentity,
+    /// The claim's object binding, absent for an unbound claim.
+    pub binding: Option<ObjectReference>,
+    /// The `on each` instance the evidence refutes, absent for any other claim.
+    pub instance: Option<ObjectReference>,
+    /// Actual initial state content.
+    pub initial: ModelSimState,
+    /// Complete initial product key.
+    pub initial_key: ProbabilityProductKey,
+    /// Ordered deterministic or randomized scheduler entries in full-key order.
+    pub scheduler: Vec<(ProbabilityProductKey, ProbabilisticSchedulerChoice)>,
+    /// Prefix-free finite paths.
+    pub paths: Vec<ProbabilityWitnessPath>,
+    /// A mean, long-run, expected-reward or event-avoidance subsystem
+    /// certificate; mutually exclusive with paths.
+    pub subsystem: Option<Box<ProbabilitySubsystemCertificate>>,
+}
+
+/// Untrusted path and the exact pre-read location it claims is undefined.
+#[derive(Clone, Debug)]
+pub struct ProbabilityUndefinedWitness {
+    /// Exactly one positive-probability path, with its scheduler and binding.
+    pub path: ProbabilisticCounterexample,
+    /// First undefined evaluation, including predicate locus and position.
+    pub evaluation: UndefinedEvaluation,
+    /// Complete product key before the failing observation advances control.
+    pub product_state: ProbabilityProductKey,
 }

@@ -6,17 +6,6 @@ use crate::probability_certificate::bounded_monitor::{BoundedMonitor, Handle, Ve
 use filament_checked::model::probabilistic::Event;
 use ix_trace_rs::implements;
 
-/// Untrusted path and the exact pre-read location it claims is undefined.
-#[derive(Clone, Debug)]
-pub struct ProbabilityUndefinedWitness {
-    /// Exactly one positive-probability path, with its scheduler and binding.
-    pub path: ProbabilisticCounterexample,
-    /// First undefined evaluation, including predicate locus and position.
-    pub evaluation: crate::UndefinedEvaluation,
-    /// Complete product key before the failing observation advances control.
-    pub product_state: ProbabilityProductKey,
-}
-
 /// The undefined replay of a system the checker itself built (a subject): the
 /// package-identity guard of the free entry is redundant there. The witness
 /// and item pairing guard stays: a witness for another item is a real mixup.

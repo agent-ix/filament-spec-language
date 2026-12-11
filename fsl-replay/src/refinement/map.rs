@@ -18,6 +18,7 @@
 //! outranks every row outcome; of the row outcomes the first undefined one
 //! outranks the first undetermined one (FSpec FR-377 "Failure precedence").
 
+pub use crate::proof_result::refinement_values::{EvalFailure, MappingUndetermined};
 pub(crate) use crate::proof_result::refinement_values::{MappingRowRef, ObjectKey, StepArgument};
 use std::collections::BTreeMap;
 
@@ -28,7 +29,7 @@ use filament_exact::{
 };
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::declaration::CompositeShape;
-use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem, RowReading, StateObservation};
+use fsl_eval::simulation::model::{ModelSystem, RowReading, StateObservation};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_semantics::model::state::{ModelState, StateField, StateObject};
 use ix_trace_rs::implements;
@@ -43,29 +44,6 @@ pub struct HiddenSlot {
     pub object: ObjectKey,
     /// The abstract field no row defines.
     pub field: DeclarationKey,
-}
-
-/// Why a row evaluation gave no value and no refutation (ADR-020 RE-4).
-#[derive(Debug)]
-pub enum EvalFailure {
-    /// The evaluator refused the row or ran out of meter.
-    Evaluation(Box<ClauseOutcome>),
-    /// No object row names the concrete object's most-specific type.
-    UnmappedType(DeclarationKey),
-    /// A history update's value lies outside the field's declared type
-    /// (FR-138).
-    OutOfType,
-}
-
-/// A mapping row that is refused or incomplete (FR-140 `MappingUndetermined`).
-#[derive(Debug)]
-pub struct MappingUndetermined {
-    /// The row the mapping could not evaluate.
-    pub row: MappingRowRef,
-    /// The concrete object it was evaluated for.
-    pub object: Option<ObjectKey>,
-    /// Why.
-    pub cause: EvalFailure,
 }
 
 /// Why `map_state` returned no state (FR-140).
