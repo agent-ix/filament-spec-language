@@ -45,6 +45,15 @@ pub mod tests;
 #[doc(hidden)]
 pub mod test_support {
     pub use super::tests::{admitted_fixture_graph, fspec_directory, read_fixture_graph};
+
+    /// Admit one published FSpec fixture with its selected extension, dependency,
+    /// and domain-document evidence for a facade-side reader test.
+    pub fn admitted_fixture(
+        fixture: &str,
+        envelope: &serde_json::Value,
+    ) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
+        super::tests::admitted_fixture(fixture, envelope)
+    }
 }
 mod timed_model;
 

@@ -1255,7 +1255,7 @@ fn selected_domain_document(fixture: &str) -> Option<(String, Vec<u8>)> {
 }
 
 /// IR's admitted package for `envelope`, the admitted published fixture `fixture`.
-fn admitted_fixture(
+pub(super) fn admitted_fixture(
     fixture: &str,
     envelope: &Value,
 ) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {

@@ -2,9 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use filament_contract_model::{
-    CheckedArtifactRef, CheckedExtensionDefinition, CheckedPackageEvidence,
-};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -43,27 +40,11 @@ fn conformance_tank_reads_back_with_a_bare_variable_rate_and_reset() {
 
     let envelope =
         published_json("proposals/checked-package-v2/fixtures/positive-all-families.json");
-    let evidence = fixture_evidence(&envelope);
-    let identity = fsl_semantics::library::LibraryName::new(
-        envelope["name"].as_str().expect("fixture package name"),
-    )
-    .expect("fixture library identity");
-    let bytes = serde_json::to_vec(&envelope).expect("fixture serializes");
-    let artifact = fsl_foundation::source::provenance::RawSourceRef::new(
-        "fsl-package-test",
-        "positive-all-families",
-    )
-    .expect("static artifact identity");
-    let read = super::read_checked_package_v2_at(
-        &bytes,
-        identity,
-        artifact,
-        fsl_package_base::V2ReadLimits::fixture(),
-        &evidence,
-    )
-    .unwrap_or_else(|failure| panic!("the published fixture is admitted: {failure:?}"))
-    .into_value();
-    let read = super::read_hybrids(&read.admitted, 10_000).expect("the fixture reads back");
+    let package = fsl_package_read::internal::read::tests::admitted_fixture(
+        "fixtures/positive-all-families.json",
+        &envelope,
+    );
+    let read = super::read_hybrids(&package, 10_000).expect("the fixture reads back");
     let name = |text: &str| filament_exact::Identifier::new(text).expect("an identifier");
     let [tank] = read.models.as_slice() else {
         panic!("one model: {:?}", read.models);
@@ -113,50 +94,4 @@ fn published_json(path: &str) -> Value {
         .find_map(|(published_path, bytes)| (published_path == path).then_some(bytes))
         .unwrap_or_else(|| panic!("published FSpec file {path} exists"));
     serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("{path} is JSON: {error}"))
-}
-
-fn fixture_evidence(envelope: &Value) -> CheckedPackageEvidence {
-    let mut evidence = CheckedPackageEvidence::new();
-    for feature in envelope["lock"]["required_features"]
-        .as_array()
-        .expect("fixture features")
-    {
-        evidence.support_feature(feature.as_str().expect("feature name"));
-    }
-
-    #[derive(serde::Deserialize)]
-    struct PublishedDefinition {
-        reference: CheckedArtifactRef,
-        definition: CheckedExtensionDefinition,
-    }
-    #[derive(serde::Deserialize)]
-    struct Definitions {
-        definitions: Vec<PublishedDefinition>,
-    }
-
-    let definitions: Definitions = serde_json::from_slice(&published_bytes(
-        "proposals/checked-package-v2/extension-definitions.json",
-    ))
-    .expect("published extension definitions parse");
-    let selections = envelope["lock"]["definition_selections"]
-        .as_array()
-        .expect("fixture definition selections");
-    for published in definitions.definitions {
-        let selected = selections.iter().any(|selection| {
-            selection["authority"].as_str() == Some(&published.reference.authority)
-                && selection["identity"].as_str() == Some(&published.reference.identity)
-        });
-        if selected {
-            evidence
-                .insert_extension_definition(published.reference, published.definition)
-                .expect("a fresh extension definition key");
-        }
-    }
-    evidence
-}
-
-fn published_bytes(path: &str) -> &'static [u8] {
-    filament_specification::published_files("proposals/")
-        .find_map(|(published_path, bytes)| (published_path == path).then_some(bytes))
-        .unwrap_or_else(|| panic!("published FSpec file {path} exists"))
 }
