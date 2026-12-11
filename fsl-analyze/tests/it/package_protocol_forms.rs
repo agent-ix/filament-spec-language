@@ -520,6 +520,82 @@ fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_
 }
 
 #[test]
+#[trace("TC-3215", "FR-1048-AC-4")]
+fn same_named_loop_proofs_in_sibling_cases_keep_distinct_source_ordinals() {
+    let repeat = || {
+        "repeat Shared by w visible () invariant { true } variant { 1 }
+        while { false } sequence Body { event Progress by w
+            as (progress: Boolean) { true }; }"
+    };
+    let extra = format!(
+        "parallel Extra {{
+        branch z sequence Z {{ choice Route by w visible () {{
+            case z when {{ true }} sequence Zed {{ {} }}
+            case a when {{ false }} sequence Alpha {{ {} }}
+        }} }}
+        branch a sequence A {{ event Done by w as (done: Boolean) {{ true }}; }}
+    }} join all [z, a];",
+        repeat(),
+        repeat()
+    );
+    let run = crate::protocol_compensation::pay_run(&extra)
+        .replace("contracts [IncPre, IncPost]", "contracts []");
+    let authored = "\ntemporal Safe using t0 over (k: M::Cell) clock \"model-steps\" on origin { always holds(true) }\n";
+    let body = crate::fill::protocol("Pay", "", &run, "true") + authored;
+    let checked = crate::fill::package_with(
+        "profile t0 = \"filament.temporal.infinite-trace/v1\";\n",
+        &body,
+    );
+    let protocol = checked.checked().protocol("Pay").expect("Pay");
+    let repeated_controls = protocol
+        .controls()
+        .controls()
+        .iter()
+        .filter(|control| control.name() == "Shared")
+        .collect::<Vec<_>>();
+    assert_eq!(repeated_controls.len(), 2, "both case-local repeats are present");
+    let mut expected = repeated_controls
+        .iter()
+        .flat_map(|control| {
+            let ordinal = u64::try_from(control.node().index()).expect("ordinal");
+            [ordinal, ordinal]
+        })
+        .collect::<Vec<_>>();
+    expected.sort_unstable();
+
+    let ws = Workspace::new("package-same-name-sibling-case-loop-ordinals");
+    let path = request(&ws, &body, "Pay", &["w"]);
+    let mut document: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
+    document["request"]
+        .as_object_mut()
+        .expect("request")
+        .remove("items");
+    ws.write("analyze.json", document.to_string().as_bytes());
+    let source = analyze(&path);
+    let result = source.document();
+    let actual = result["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter(|item| {
+            item["request"]["temporal"]["item_kind"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("loop-"))
+        })
+        .map(|item| {
+            item["request"]["claim"]["occurrence"]["ordinal"]
+                .as_u64()
+                .expect("ordinal")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected, "case-local ordinals must not join by path");
+    let package = package_without_sources(&ws, &path);
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(package.document()["items"], result["items"]);
+}
+
+#[test]
 #[trace("TC-3215", "FR-1048-AC-3")]
 fn compensation_graphs_preserve_attempt_facts_and_all_instance_summaries() {
     let mut attempt_outcomes = BTreeSet::new();
