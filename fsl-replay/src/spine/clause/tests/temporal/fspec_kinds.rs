@@ -368,8 +368,8 @@ fn progress_contradictions_read_exact_refusals() {
     let contradiction = ProgressContradiction {
         dimension: ContradictedDimension::Watermark,
         clock: "event-time".to_owned(),
-        retained: fsl_eval::temporal::ProgressValue::Watermark(100),
-        asserted: fsl_eval::temporal::ProgressValue::Watermark(60),
+        retained: fsl_foundation::progress::ProgressValue::Watermark(100),
+        asserted: fsl_foundation::progress::ProgressValue::Watermark(60),
     };
     let value = document(&with_disposition(ClauseDisposition::ProgressContradiction(
         Box::new(ProgressRefusal::from(contradiction.clone())),

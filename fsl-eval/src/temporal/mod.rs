@@ -71,12 +71,14 @@ pub use finite_window::{
     WindowCharge, WindowClock, WindowEvaluation, WindowEvaluationView, WindowProgress, WindowState,
     WindowUnit, WindowVerdict,
 };
+pub use fsl_foundation::progress::{
+    ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
+    ProgressCompleteness, ProgressContradiction, ProgressValue,
+};
 pub use input::TemporalTrace;
 pub use ledger::{
-    ContradictedDimension, CoveredPositionsLimitReached, LedgerBinding, LedgerEntry, LedgerRefusal,
-    ObservedPosition, ProgressAssertion, ProgressClosure, ProgressCompleteness,
-    ProgressContradiction, ProgressLedger, ProgressValue, COVERED_POSITIONS_SETTING,
-    DEFAULT_COVERED_POSITIONS,
+    CoveredPositionsLimitReached, LedgerEntry, LedgerRefusal, ProgressLedger,
+    COVERED_POSITIONS_SETTING, DEFAULT_COVERED_POSITIONS,
 };
 pub use letters::{AtomReading, CaptureReading, LetterStop, TemporalLetters, UndefinedCause};
 pub use observed::{

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-502: the progress vocabulary of the spine facade. The ledger itself is
-//! the evaluator's; these types are the facade's own spelling of its inputs and
-//! outputs (FR-100-AC-8: no public `fsl_replay::spine` item names a `fsl_eval`
-//! path), converted at the boundary.
+//! FR-502: replay-owned ledger views over the progress values shared from
+//! `fsl-foundation`. The evaluator owns ledger admission; this module keeps the
+//! replay ledger representation and converts at that boundary.
 
 use std::collections::BTreeMap;
 

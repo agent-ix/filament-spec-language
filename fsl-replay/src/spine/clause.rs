@@ -696,8 +696,8 @@ impl ClauseDisposition {
                     contradiction: ProgressContradiction {
                         dimension: refusal.contradiction.dimension,
                         clock: String::new(),
-                        retained: fsl_eval::temporal::ProgressValue::Watermark(0),
-                        asserted: fsl_eval::temporal::ProgressValue::Watermark(0),
+                        retained: fsl_foundation::progress::ProgressValue::Watermark(0),
+                        asserted: fsl_foundation::progress::ProgressValue::Watermark(0),
                     },
                     record: AdmissionRecord {
                         catalog: refusal.record.catalog,

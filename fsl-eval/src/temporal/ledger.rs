@@ -20,6 +20,10 @@ use super::covered::CoveredList;
 use filament_observation::authority::completeness::{
     FactStatus, HeldFact, ListedContradiction, ListedFact, RetainedHolding, State,
 };
+pub use fsl_foundation::progress::{
+    ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
+    ProgressCompleteness, ProgressContradiction, ProgressValue,
+};
 
 /// FR-255's setting that raises the covered-position capacity.
 pub const COVERED_POSITIONS_SETTING: &str = "progress.covered_positions";
@@ -29,78 +33,6 @@ pub const DEFAULT_COVERED_POSITIONS: u64 = 1_000_000;
 
 /// The kind of limit [`COVERED_POSITIONS_SETTING`] names (FR-255).
 const COVERED_POSITIONS_LIMIT: &str = "node count";
-
-/// The whole binding one progress assertion is made under (FR-502 Inputs).
-/// An assertion under any other package, clause, clock binding name or
-/// profile identity is progress for a different binding.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct LedgerBinding {
-    /// The checked package's name (`package.name()`, FR-532): the source
-    /// identity labels are no member of a binding.
-    pub package: String,
-    /// The checked clause identity: the declaration node, which is keyed by
-    /// the clause's content and so is shared by two clauses of one body.
-    pub clause: filament_exact::NodeKey,
-    /// The occurrence of the declaration (its `claim` ordinal, the
-    /// `occurrence` of its `temporal_bindings` row): two clauses with equal
-    /// bodies and different names are two occurrences and keep separate
-    /// progress.
-    pub occurrence: u64,
-    /// The clock binding name.
-    pub clock: String,
-    /// The selected profile identity.
-    pub profile: String,
-}
-
-/// Whether the input is complete, and through which tick.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProgressCompleteness {
-    /// Every observation stamped at or before `through` has been supplied.
-    Complete {
-        /// The last tick the assertion covers.
-        through: u64,
-    },
-    /// No completeness is asserted.
-    Incomplete,
-}
-
-/// The closure of a decision scope or of the surrounding execution.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProgressClosure {
-    /// Nothing more will be added.
-    Closed,
-    /// More may still be added.
-    Open,
-}
-
-/// One position of an admitted trace, by identity and stamp.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ObservedPosition {
-    /// The position's identity: the identity of its admitted observation.
-    pub identity: String,
-    /// The position's stamp: its tick, or its coordinate under event-position
-    /// and fixed-sample.
-    pub stamp: u64,
-    /// FR-993: a record sample's content fingerprint, `sha256:` and 64
-    /// lowercase hex digits over its canonical value bytes; `None` for every
-    /// other position. Integrity data, never part of the identity: the
-    /// covered set holds a position by its identity (`get_by_identity`), and
-    /// the ledger refuses a listed fingerprint that differs from the held one.
-    pub fingerprint: Option<String>,
-}
-
-/// The progress a trace asserts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ProgressAssertion {
-    /// The watermark `W`.
-    pub watermark: u64,
-    /// The completeness assertion.
-    pub completeness: ProgressCompleteness,
-    /// The decision scope's closure.
-    pub scope: ProgressClosure,
-    /// The surrounding execution's closure.
-    pub execution: ProgressClosure,
-}
 
 /// What one binding has retained.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -166,46 +98,6 @@ impl LedgerEntry {
             covered,
         }
     }
-}
-
-/// The dimension an assertion contradicts (FR-502 Outputs).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ContradictedDimension {
-    /// A watermark below the retained one.
-    Watermark,
-    /// A completeness assertion that retreats from the retained one, or a
-    /// position the retained assertion did not cover.
-    Completeness,
-    /// A closure that reopens.
-    Closure,
-}
-
-/// One side of a contradiction.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProgressValue {
-    /// A watermark.
-    Watermark(u64),
-    /// A completeness assertion.
-    Completeness(ProgressCompleteness),
-    /// The decision scope's closure.
-    DecisionScope(ProgressClosure),
-    /// The surrounding execution's closure.
-    SurroundingExecution(ProgressClosure),
-    /// A position the retained completeness assertion did not cover.
-    Position(Box<ObservedPosition>),
-}
-
-/// An assertion that contradicts the retained progress (FR-502 Outputs).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProgressContradiction {
-    /// The contradicted dimension.
-    pub dimension: ContradictedDimension,
-    /// The binding's clock name.
-    pub clock: String,
-    /// The retained value.
-    pub retained: ProgressValue,
-    /// The asserted value.
-    pub asserted: ProgressValue,
 }
 
 /// The covered-position set outgrew its capacity (FR-502, FR-255).

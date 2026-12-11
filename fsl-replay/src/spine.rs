@@ -280,7 +280,7 @@ pub use evidence_ledger::{
 mod ledger_wire;
 pub use ledger_wire::{read_ledger, write_ledger};
 mod progress;
-pub(crate) use fsl_eval::temporal::{
+pub use fsl_foundation::progress::{
     ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
     ProgressCompleteness, ProgressContradiction,
 };

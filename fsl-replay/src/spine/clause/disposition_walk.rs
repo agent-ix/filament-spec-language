@@ -278,8 +278,8 @@ mod tests {
         let refusal = Box::new(ProgressRefusal::from(ProgressContradiction {
             dimension: ContradictedDimension::Watermark,
             clock: "original-clock".into(),
-            retained: fsl_eval::temporal::ProgressValue::Watermark(17),
-            asserted: fsl_eval::temporal::ProgressValue::Watermark(16),
+            retained: fsl_foundation::progress::ProgressValue::Watermark(17),
+            asserted: fsl_foundation::progress::ProgressValue::Watermark(16),
         }));
         let address = refusal.as_ref() as *const ProgressRefusal;
         let expected = refusal.contradiction.clone();

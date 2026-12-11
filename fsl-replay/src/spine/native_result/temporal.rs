@@ -443,31 +443,35 @@ fn closure(value: ProgressClosure) -> &'static str {
     }
 }
 
-fn progress_value_wire(value: &fsl_eval::temporal::ProgressValue) -> ProgressValueWire {
+fn progress_value_wire(value: &fsl_foundation::progress::ProgressValue) -> ProgressValueWire {
     match value {
-        fsl_eval::temporal::ProgressValue::Watermark(watermark) => ProgressValueWire::Watermark {
-            watermark: *watermark,
-        },
-        fsl_eval::temporal::ProgressValue::Completeness(ProgressCompleteness::Complete {
+        fsl_foundation::progress::ProgressValue::Watermark(watermark) => {
+            ProgressValueWire::Watermark {
+                watermark: *watermark,
+            }
+        }
+        fsl_foundation::progress::ProgressValue::Completeness(ProgressCompleteness::Complete {
             through,
         }) => ProgressValueWire::Complete { through: *through },
-        fsl_eval::temporal::ProgressValue::Completeness(ProgressCompleteness::Incomplete) => {
+        fsl_foundation::progress::ProgressValue::Completeness(ProgressCompleteness::Incomplete) => {
             ProgressValueWire::Incomplete
         }
-        fsl_eval::temporal::ProgressValue::DecisionScope(value) => {
+        fsl_foundation::progress::ProgressValue::DecisionScope(value) => {
             ProgressValueWire::DecisionScope {
                 closure: closure(*value),
             }
         }
-        fsl_eval::temporal::ProgressValue::SurroundingExecution(value) => {
+        fsl_foundation::progress::ProgressValue::SurroundingExecution(value) => {
             ProgressValueWire::SurroundingExecution {
                 closure: closure(*value),
             }
         }
-        fsl_eval::temporal::ProgressValue::Position(position) => ProgressValueWire::Position {
-            identity: position.identity.clone(),
-            stamp: position.stamp,
-        },
+        fsl_foundation::progress::ProgressValue::Position(position) => {
+            ProgressValueWire::Position {
+                identity: position.identity.clone(),
+                stamp: position.stamp,
+            }
+        }
     }
 }
 
@@ -1179,27 +1183,25 @@ impl ClosureRead {
 }
 
 impl ProgressValueRead {
-    fn typed(&self) -> fsl_eval::temporal::ProgressValue {
+    fn typed(&self) -> fsl_foundation::progress::ProgressValue {
         match self {
             Self::Watermark { watermark } => {
-                fsl_eval::temporal::ProgressValue::Watermark(*watermark)
+                fsl_foundation::progress::ProgressValue::Watermark(*watermark)
             }
-            Self::Complete { through } => {
-                fsl_eval::temporal::ProgressValue::Completeness(ProgressCompleteness::Complete {
-                    through: *through,
-                })
-            }
-            Self::Incomplete {} => {
-                fsl_eval::temporal::ProgressValue::Completeness(ProgressCompleteness::Incomplete)
-            }
+            Self::Complete { through } => fsl_foundation::progress::ProgressValue::Completeness(
+                ProgressCompleteness::Complete { through: *through },
+            ),
+            Self::Incomplete {} => fsl_foundation::progress::ProgressValue::Completeness(
+                ProgressCompleteness::Incomplete,
+            ),
             Self::DecisionScope { closure } => {
-                fsl_eval::temporal::ProgressValue::DecisionScope(closure.typed())
+                fsl_foundation::progress::ProgressValue::DecisionScope(closure.typed())
             }
             Self::SurroundingExecution { closure } => {
-                fsl_eval::temporal::ProgressValue::SurroundingExecution(closure.typed())
+                fsl_foundation::progress::ProgressValue::SurroundingExecution(closure.typed())
             }
             Self::Position { identity, stamp } => {
-                fsl_eval::temporal::ProgressValue::Position(Box::new(ObservedPosition {
+                fsl_foundation::progress::ProgressValue::Position(Box::new(ObservedPosition {
                     identity: identity.clone(),
                     stamp: *stamp,
                     fingerprint: None,

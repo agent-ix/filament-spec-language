@@ -16,11 +16,12 @@ use fsl_semantics::model::observation::AdmissionRecord;
 use ix_trace_rs::implements;
 
 use super::native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};
-use super::progress::{
-    ContradictedDimension, ProgressClosure, ProgressCompleteness, ProgressContradiction,
-    ProgressLimitReached,
-};
+use super::progress::ProgressLimitReached;
 use crate::proof_result::SettlementBasis;
+use fsl_foundation::progress::{
+    ContradictedDimension, ProgressClosure, ProgressCompleteness, ProgressContradiction,
+    ProgressValue,
+};
 
 /// The settlement of a temporal clause on one trace (FR-327 "Outputs"), as
 /// the spine reports it (FR-100-AC-8: the spine's public surface owns its
@@ -607,28 +608,24 @@ pub struct ProgressRefusal {
 }
 
 /// One value of a contradiction as a record field.
-fn progress_field(value: &fsl_eval::temporal::ProgressValue) -> String {
+fn progress_field(value: &ProgressValue) -> String {
     let closure = |closure: &ProgressClosure| match closure {
         ProgressClosure::Closed => "Closed",
         ProgressClosure::Open => "Open",
     };
     match value {
-        fsl_eval::temporal::ProgressValue::Watermark(watermark) => watermark.to_string(),
-        fsl_eval::temporal::ProgressValue::Completeness(ProgressCompleteness::Complete {
-            through,
-        }) => {
+        ProgressValue::Watermark(watermark) => watermark.to_string(),
+        ProgressValue::Completeness(ProgressCompleteness::Complete { through }) => {
             format!("Complete{{through: {through}}}")
         }
-        fsl_eval::temporal::ProgressValue::Completeness(ProgressCompleteness::Incomplete) => {
-            "Incomplete".to_owned()
-        }
-        fsl_eval::temporal::ProgressValue::DecisionScope(value) => {
+        ProgressValue::Completeness(ProgressCompleteness::Incomplete) => "Incomplete".to_owned(),
+        ProgressValue::DecisionScope(value) => {
             format!("scope {}", closure(value))
         }
-        fsl_eval::temporal::ProgressValue::SurroundingExecution(value) => {
+        ProgressValue::SurroundingExecution(value) => {
             format!("execution {}", closure(value))
         }
-        fsl_eval::temporal::ProgressValue::Position(position) => {
+        ProgressValue::Position(position) => {
             format!("position {} stamped {}", position.identity, position.stamp)
         }
     }
