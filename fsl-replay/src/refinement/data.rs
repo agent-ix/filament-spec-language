@@ -16,4 +16,4 @@ pub use super::protocol_system::{
 pub use super::read::{
     MappingExpressionView, ObjectMappingView, RefinementMemberView, StepMappingView,
 };
-pub use super::subject::RefinementSystemsData;
+pub use super::vocabulary::RefinementSystemsData;

@@ -60,7 +60,7 @@ use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
 use crate::refinement::failure::{StepVerdict, Taken, Undetermined};
 use crate::refinement::map::EvalFailure;
 use crate::refinement::package::PackageRefinement;
-use crate::refinement::subject::SubjectRefusal;
+use crate::refinement::vocabulary::SubjectRefusal;
 use crate::refinement::{
     check_initial, check_step_for_model, open_systems, ConcreteStep, RefinementPosition,
     RefinementSystems,

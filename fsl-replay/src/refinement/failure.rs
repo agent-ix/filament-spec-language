@@ -17,7 +17,7 @@ use crate::model_check::limits::ReachedLimit;
 use crate::proof_result::assumption_witness::ProtocolAssumptionWitness;
 use crate::proof_result::InconclusiveCause;
 use crate::refinement::map::{MappingRowRef, MappingUndetermined};
-use crate::refinement::protocol_system::ProtocolCandidate;
+use crate::refinement::vocabulary::ProtocolCandidate;
 
 /// Which abstract steps a passing concrete step took (FR-141 `Taken`).
 #[derive(Clone, Debug, Eq, PartialEq)]
