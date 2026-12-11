@@ -27,10 +27,14 @@ use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
 use filament_eval::{CallFailure, Evaluation};
+use filament_exact::{Cancel, ScalarLimits};
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::budget::Budget;
+use fsl_foundation::setting::{Setting, SettingLimits};
+use fsl_foundation::BudgetStop;
 use fsl_package::{
     BarePackage, CheckedNodeId, CheckedPackage, ClauseBinder, PackageTerminalDeclaration,
     TerminalResolveRefusal, UnreadModelForm,
@@ -265,6 +269,7 @@ pub struct ModelCheckInput<'a> {
     pub source_read: Option<fsl_package::SourceRead<'a>>,
     normalized_models: Option<std::sync::Arc<Vec<fsl_semantics::model::intake::NormalizedModel>>>,
     reference_budget: Option<ReferenceBudget>,
+    shared_reference_budget: Option<SharedReferenceBudget>,
     /// Retain the constructor's owner so replay can reject mixed public tables.
     package_owner: Option<&'a PackageModelInput<'a>>,
     #[cfg(feature = "engine-probe")]
@@ -287,6 +292,198 @@ pub type ReferenceBudget = (
     std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
     filament_semantic_value::identity_limits::IdentityLimits,
 );
+
+/// The invocation's original native ledger paired with its shared Foundation
+/// I2 counters. Clone this handle when several component inputs share one
+/// invocation allowance.
+#[derive(Clone)]
+pub struct SharedReferenceBudget {
+    native: std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    foundation: std::sync::Arc<std::sync::OnceLock<Result<Budget, SharedReferenceBudgetError>>>,
+    protocol_state:
+        std::sync::Arc<std::sync::OnceLock<std::sync::Arc<dyn std::any::Any + Send + Sync>>>,
+}
+
+/// A read-only view of the two Foundation counters used by protocol recording.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct I2BudgetSnapshot {
+    /// Original cumulative work bound.
+    pub work_bound: u64,
+    /// Work consumed, including the seed from the original invocation.
+    pub work_consumed: u64,
+    /// Original cumulative native-join storage bound.
+    pub storage_bound: u64,
+    /// Storage consumed, including the seed from the original invocation.
+    pub storage_consumed: u64,
+}
+
+/// Why a shared reference budget operation could not be completed.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum SharedReferenceBudgetError {
+    /// The original native ledger mutex is poisoned.
+    #[error("the original reference allowance is unavailable")]
+    Unavailable,
+    /// An original consumed total exceeds its configured I2 bound.
+    #[error("the original reference allowance cannot seed Foundation: {0:?}")]
+    InvalidSeed(BudgetStop),
+    /// An exact I2 charge exceeded its configured bound.
+    #[error("the shared I2 charge was denied: {0:?}")]
+    ChargeDenied(BudgetStop),
+    /// The requested setting is not one of the shared I2 counters.
+    #[error("unsupported shared reference setting: {0:?}")]
+    UnsupportedSetting(Setting),
+    /// The invocation already has a protocol state of another concrete type.
+    #[error("this reference allowance already stores another protocol state type")]
+    ProtocolStateTypeMismatch,
+}
+
+struct I2Bounds {
+    work: u64,
+    storage: u64,
+}
+
+impl SettingLimits for I2Bounds {
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        vec![
+            (Setting::I2WorkUnits, self.work),
+            (Setting::I2NativeJoinStorage, self.storage),
+        ]
+    }
+
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        match setting {
+            Setting::I2WorkUnits => self.work = bound,
+            Setting::I2NativeJoinStorage => self.storage = bound,
+            _ => return false,
+        }
+        true
+    }
+}
+
+impl SharedReferenceBudget {
+    /// Construct the shared handle from the invocation's original ledger.
+    #[must_use]
+    pub fn new(
+        native: std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Self {
+        Self {
+            native,
+            identity,
+            foundation: std::sync::Arc::new(std::sync::OnceLock::new()),
+            protocol_state: std::sync::Arc::new(std::sync::OnceLock::new()),
+        }
+    }
+
+    /// The original native ledger and identity ceiling.
+    #[must_use]
+    pub(crate) fn original(
+        &self,
+    ) -> (
+        &std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ) {
+        (&self.native, self.identity)
+    }
+
+    /// Charge one of the two shared I2 counters with an exact amount.
+    ///
+    /// The handle owns the Foundation budget internally. It exposes neither
+    /// that budget nor its model meter, and accepts only the two I2 settings.
+    ///
+    /// # Errors
+    /// Returns a setup error if the original ledger cannot be read or seeded,
+    /// and [`SharedReferenceBudgetError::UnsupportedSetting`] for any setting
+    /// outside the two I2 counters.
+    pub fn charge_i2(
+        &self,
+        setting: Setting,
+        amount: u128,
+    ) -> Result<(), SharedReferenceBudgetError> {
+        if !matches!(setting, Setting::I2WorkUnits | Setting::I2NativeJoinStorage) {
+            return Err(SharedReferenceBudgetError::UnsupportedSetting(setting));
+        }
+        self.with_foundation(|budget| budget.charge_wide(setting, amount))?
+            .map_err(SharedReferenceBudgetError::ChargeDenied)
+    }
+
+    /// Read the two shared I2 bounds and cumulative totals.
+    ///
+    /// This is an observation surface for the protocol adapter and tests; it
+    /// does not expose Foundation's meter or other accounting state.
+    pub fn i2_snapshot(&self) -> Result<I2BudgetSnapshot, SharedReferenceBudgetError> {
+        self.with_foundation(|budget| I2BudgetSnapshot {
+            work_bound: budget.bound(Setting::I2WorkUnits),
+            work_consumed: budget.consumed(Setting::I2WorkUnits),
+            storage_bound: budget.bound(Setting::I2NativeJoinStorage),
+            storage_consumed: budget.consumed(Setting::I2NativeJoinStorage),
+        })
+    }
+
+    fn with_foundation<T>(
+        &self,
+        operation: impl FnOnce(&Budget) -> T,
+    ) -> Result<T, SharedReferenceBudgetError> {
+        let budget = self.foundation.get_or_init(|| {
+            let original = self
+                .native
+                .lock()
+                .map_err(|_| SharedReferenceBudgetError::Unavailable)?;
+            let consumed = original.consumed();
+            let limits = I2Bounds {
+                work: original.work_limit(),
+                storage: original.storage_limit(),
+            };
+            // The wrapper never exposes a meter or uses these scalar
+            // accounting limits; only the two explicitly seeded I2
+            // counters are observable or chargeable here.
+            let accounting = ScalarLimits {
+                integer_bits: 0,
+                decimal_digits: 0,
+                scale_expansion: 0,
+                text_input_bytes: 0,
+                text_scalars: 0,
+                normalized_scalars: 0,
+                unit_edges: 0,
+                value_occurrences: 0,
+                work_units: 0,
+                result_units: 0,
+            };
+            Budget::from_settings_with_i2_consumed(
+                &limits,
+                accounting,
+                &Cancel::new(),
+                consumed.work,
+                consumed.storage,
+            )
+            .map_err(SharedReferenceBudgetError::InvalidSeed)
+        });
+        match budget {
+            Ok(budget) => Ok(operation(budget)),
+            Err(error) => Err(error.clone()),
+        }
+    }
+
+    /// Get or initialize the one protocol-owned sticky refusal state shared
+    /// by this invocation's inputs.
+    ///
+    /// The state is owned by the caller's crate; this slot only shares that
+    /// state across clones of the invocation handle. Each handle has exactly
+    /// one concrete protocol-state type. A mismatched later request returns a
+    /// typed error rather than panicking.
+    pub fn protocol_state<T: std::any::Any + Send + Sync>(
+        &self,
+        initialize: impl FnOnce() -> T,
+    ) -> Result<std::sync::Arc<T>, SharedReferenceBudgetError> {
+        let state = self
+            .protocol_state
+            .get_or_init(|| std::sync::Arc::new(initialize()))
+            .clone();
+        std::sync::Arc::downcast(state)
+            .map_err(|_| SharedReferenceBudgetError::ProtocolStateTypeMismatch)
+    }
+}
 
 impl<'a> ModelCheckInput<'a> {
     /// The facts beside the claims of the package route's probabilistic
@@ -314,7 +511,17 @@ impl<'a> ModelCheckInput<'a> {
         budget: std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Self {
-        self.reference_budget = Some((budget, identity));
+        self.reference_budget = Some((std::sync::Arc::clone(&budget), identity));
+        self.shared_reference_budget = Some(SharedReferenceBudget::new(budget, identity));
+        self
+    }
+
+    /// Carry an already-shared reference budget to this input and its runtime.
+    #[must_use]
+    pub fn with_shared_reference_budget(mut self, budget: SharedReferenceBudget) -> Self {
+        let (native, identity) = budget.original();
+        self.reference_budget = Some((std::sync::Arc::clone(native), identity));
+        self.shared_reference_budget = Some(budget);
         self
     }
 
@@ -328,6 +535,13 @@ impl<'a> ModelCheckInput<'a> {
         self.reference_budget
             .as_ref()
             .map(|(budget, identity)| (budget, *identity))
+    }
+
+    /// The clone-shared reference budget, including its seeded Foundation
+    /// I2 counters and protocol-owned extension slot.
+    #[must_use]
+    pub fn shared_reference_budget(&self) -> Option<&SharedReferenceBudget> {
+        self.shared_reference_budget.as_ref()
     }
 
     /// Attach the caller's untimed model-check work probe to every system
@@ -403,6 +617,7 @@ impl<'a> ModelCheckInput<'a> {
             source_read: None,
             normalized_models: None,
             reference_budget: None,
+            shared_reference_budget: None,
             package_owner: None,
             #[cfg(feature = "engine-probe")]
             work_observer: None,
@@ -990,6 +1205,7 @@ pub struct PackageModelInput<'p> {
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
     reference_budget: Option<ReferenceBudget>,
+    shared_reference_budget: Option<SharedReferenceBudget>,
 }
 
 impl<'p> PackageModelInput<'p> {
@@ -1000,7 +1216,18 @@ impl<'p> PackageModelInput<'p> {
         budget: std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Self {
-        self.reference_budget = Some((budget, identity));
+        self.reference_budget = Some((std::sync::Arc::clone(&budget), identity));
+        self.shared_reference_budget = Some(SharedReferenceBudget::new(budget, identity));
+        self
+    }
+
+    /// Carry one shared reference-budget handle to the package input and all
+    /// ModelCheckInputs it creates.
+    #[must_use]
+    pub fn with_shared_reference_budget(mut self, budget: SharedReferenceBudget) -> Self {
+        let (native, identity) = budget.original();
+        self.reference_budget = Some((std::sync::Arc::clone(native), identity));
+        self.shared_reference_budget = Some(budget);
         self
     }
     /// Borrow the world constructed by this input's original admission.
@@ -1437,6 +1664,7 @@ impl<'p> PackageModelInput<'p> {
             timed_models,
             time_sources,
             reference_budget: None,
+            shared_reference_budget: None,
             clock_declarations,
         })
     }
@@ -1885,6 +2113,7 @@ impl<'p> PackageModelInput<'p> {
             source_read: None,
             normalized_models: self.model.shared_normalized_models().cloned(),
             reference_budget: self.reference_budget.clone(),
+            shared_reference_budget: self.shared_reference_budget.clone(),
             package_owner: Some(self),
             #[cfg(feature = "engine-probe")]
             work_observer: None,

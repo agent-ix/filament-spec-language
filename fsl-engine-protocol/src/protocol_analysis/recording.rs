@@ -443,15 +443,134 @@ impl PartialEq for RecordingRefusal {
 
 impl Eq for RecordingRefusal {}
 
+/// Sticky accounting state owned by one protocol-recording invocation. The
+/// Foundation handle owns only shared I2 counters; this adapter retains the
+/// recording-specific first denial and its structural locus.
+pub(super) struct RecordingAllowanceState {
+    shared: fsl_eval::simulation::model::SharedReferenceBudget,
+    first_denial: std::sync::Mutex<Option<RecordingDenial>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct RecordingDenial {
+    charge: filament_contract_model::NativeJoinDeniedCharge,
+    locus: filament_contract_model::NativeJoinLocus,
+    bound: u64,
+    actual: u128,
+}
+
+impl RecordingAllowanceState {
+    fn new(shared: fsl_eval::simulation::model::SharedReferenceBudget) -> Self {
+        Self {
+            shared,
+            first_denial: std::sync::Mutex::new(None),
+        }
+    }
+
+    #[implements("FR-991-AC-4")]
+    pub(super) fn charge(
+        &self,
+        kind: filament_contract_model::NativeJoinChargeKind,
+        amount: u128,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<(), RecordingRefusal> {
+        let mut first_denial = self.first_denial.lock().map_err(|_| {
+            RecordingRefusal::fault(
+                "recording-package-original-budget",
+                "protocol recording allowance state is unavailable",
+            )
+        })?;
+        if let Some(denial) = *first_denial {
+            return Err(denial.refusal());
+        }
+        let setting = match kind {
+            filament_contract_model::NativeJoinChargeKind::Work => {
+                fsl_foundation::Setting::I2WorkUnits
+            }
+            filament_contract_model::NativeJoinChargeKind::Storage => {
+                fsl_foundation::Setting::I2NativeJoinStorage
+            }
+        };
+        match self.shared.charge_i2(setting, amount) {
+            Ok(()) => Ok(()),
+            Err(fsl_eval::simulation::model::SharedReferenceBudgetError::ChargeDenied(
+                fsl_foundation::budget::BudgetStop::Limit(limit),
+            )) => {
+                let denial = RecordingDenial {
+                    charge: filament_contract_model::NativeJoinDeniedCharge { kind, amount },
+                    locus,
+                    bound: limit.configured_bound(),
+                    actual: limit.actual(),
+                };
+                *first_denial = Some(denial);
+                Err(denial.refusal())
+            }
+            Err(error) => Err(RecordingRefusal::fault(
+                "recording-package-original-budget",
+                format!("shared protocol recording allowance failed: {error:?}"),
+            )),
+        }
+    }
+
+    fn first_denial(&self) -> Option<RecordingDenial> {
+        self.first_denial.lock().ok().and_then(|denial| *denial)
+    }
+}
+
+impl RecordingDenial {
+    fn refusal(self) -> RecordingRefusal {
+        let setting = match self.charge.kind {
+            filament_contract_model::NativeJoinChargeKind::Work => {
+                fsl_foundation::Setting::I2WorkUnits
+            }
+            filament_contract_model::NativeJoinChargeKind::Storage => {
+                fsl_foundation::Setting::I2NativeJoinStorage
+            }
+        };
+        let row = fsl_package_base::NativeRowError::charged(self.charge, self.locus, self.bound);
+        let failure = fsl_package_base::NativeJoinFailure::Limit(Box::new(
+            fsl_package_base::NativeJoinLimitError {
+                native: fsl_package_base::NativeJoinFailure::Rows(row),
+                limit: fsl_foundation::diagnostic::LimitExceeded::new(
+                    setting,
+                    self.bound,
+                    self.actual,
+                ),
+            },
+        ));
+        RecordingRefusal::native_denial(failure)
+    }
+}
+
+pub(super) fn recording_allowance(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+) -> Result<Arc<RecordingAllowanceState>, RecordingRefusal> {
+    let shared = input.shared_reference_budget().ok_or_else(|| {
+        RecordingRefusal::fault(
+            "recording-package-original-budget",
+            "package recording has no original native-join allowance",
+        )
+    })?;
+    shared
+        .protocol_state(|| RecordingAllowanceState::new(shared.clone()))
+        .map_err(|error| {
+            RecordingRefusal::fault(
+                "recording-package-original-budget",
+                format!("protocol recording state is unavailable: {error:?}"),
+            )
+        })
+}
+
 /// Test-only adapter for observing protocol recording allowance behavior.
 ///
 /// This hides the ledger implementation from recording behavior tests so
 /// migrations can replace its backend without changing their assertions.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RecordingAllowanceProbe {
-    budget: Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+    shared: fsl_eval::simulation::model::SharedReferenceBudget,
+    state: Arc<RecordingAllowanceState>,
 }
 
 /// A stable test observation of one recording allowance.
@@ -482,11 +601,17 @@ impl RecordingAllowanceProbe {
     /// Create a finite test allowance with the supplied I2 bounds.
     #[must_use]
     pub fn new(work_bound: u64, storage_bound: u64) -> Self {
-        Self {
-            budget: Arc::new(std::sync::Mutex::new(
-                filament_contract_model::NativeJoinBudget::new(work_bound, storage_bound),
-            )),
-        }
+        let native = Arc::new(std::sync::Mutex::new(
+            filament_contract_model::NativeJoinBudget::new(work_bound, storage_bound),
+        ));
+        let shared = fsl_eval::simulation::model::SharedReferenceBudget::new(
+            native,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
+        let state = shared
+            .protocol_state(|| RecordingAllowanceState::new(shared.clone()))
+            .expect("test probe uses one protocol state type");
+        Self { shared, state }
     }
 
     /// Attach this allowance to an admitted package input for the real
@@ -496,10 +621,7 @@ impl RecordingAllowanceProbe {
         &self,
         input: fsl_eval::simulation::model::ModelCheckInput<'a>,
     ) -> fsl_eval::simulation::model::ModelCheckInput<'a> {
-        input.with_reference_budget(
-            Arc::clone(&self.budget),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
+        input.with_shared_reference_budget(self.shared.clone())
     }
 
     /// Admit only the package metadata charge through the production metadata
@@ -533,34 +655,28 @@ impl RecordingAllowanceProbe {
         amount: u128,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<(), RecordingRefusal> {
-        let mut budget = self.budget.lock().map_err(|_| {
-            RecordingRefusal::fault(
-                "recording-package-original-budget",
-                "original native-join allowance is unavailable",
-            )
-        })?;
-        super::recording_input::raw_budget_charge(&mut budget, kind, amount, locus)
+        self.state.charge(kind, amount, locus)
     }
 
     /// Observe the allowance through a backend-independent test structure.
     #[must_use]
     pub fn snapshot(&self) -> RecordingAllowanceSnapshot {
-        let budget = self
-            .budget
-            .lock()
+        let counters = self
+            .shared
+            .i2_snapshot()
             .expect("test recording allowance remains available");
-        let consumed = budget.consumed();
-        let work_bound = budget.work_limit();
-        let storage_bound = budget.storage_limit();
+        let denial = self.state.first_denial();
+        let work_bound = counters.work_bound;
+        let storage_bound = counters.storage_bound;
         RecordingAllowanceSnapshot {
             work_bound,
             storage_bound,
-            work_consumed: consumed.work,
-            storage_consumed: consumed.storage,
-            work_remaining: work_bound - consumed.work,
-            storage_remaining: storage_bound - consumed.storage,
-            first_denial: budget.first_unpaid(),
-            first_denial_locus: budget.first_unpaid_locus(),
+            work_consumed: counters.work_consumed,
+            storage_consumed: counters.storage_consumed,
+            work_remaining: work_bound - counters.work_consumed,
+            storage_remaining: storage_bound - counters.storage_consumed,
+            first_denial: denial.map(|denial| denial.charge),
+            first_denial_locus: denial.map(|denial| denial.locus),
         }
     }
 }
@@ -2229,26 +2345,16 @@ fn assess_with_input_retained<'a>(
     // The general package-only raw API historically has no cancellation token.
     // Keep that explicit legacy policy while spending its actual original
     // allowance for new clock arithmetic, as its metadata owner already does.
+    let package_allowance = match package {
+        CheckedPackage::Source(_) => None,
+        CheckedPackage::Package(input) => Some(recording_allowance(input)?),
+        CheckedPackage::PackageBorrowed(input) => Some(recording_allowance(input)?),
+    };
     let mut package_clock = |kind, amount| {
-        let input = match package {
-            CheckedPackage::Source(_) => return Ok(()),
-            CheckedPackage::Package(input) => input.as_ref(),
-            CheckedPackage::PackageBorrowed(input) => *input,
+        let Some(allowance) = package_allowance.as_ref() else {
+            return Ok(());
         };
-        let Some((original, _)) = input.reference_budget() else {
-            return Err(RecordingRefusal::fault(
-                "recording-package-original-budget",
-                "package raw clock has its original allowance",
-            ));
-        };
-        let mut budget = original.lock().map_err(|_| {
-            RecordingRefusal::fault(
-                "recording-package-original-budget",
-                "original raw clock allowance is unavailable",
-            )
-        })?;
-        super::recording_input::raw_budget_charge(
-            &mut budget,
+        allowance.charge(
             kind,
             amount,
             filament_contract_model::NativeJoinLocus {
@@ -9311,22 +9417,18 @@ pub fn assess_selected_recording_against_decision(
         None,
         clock,
     )?;
-    let matches = if let Some((ledger, _)) = original.reference_budget() {
-        let mut budget = ledger.lock().map_err(|_| {
-            RecordingRefusal::fault(
-                "recording-original-budget",
-                "original raw allowance is unavailable",
-            )
-        })?;
+    let matches = if let Some(allowance) = original
+        .reference_budget()
+        .map(|_| recording_allowance(original))
+        .transpose()?
+    {
         // This public replay performs one expected-node selection comparison.
         // Zero is its actual comparison order, not a request/output row index.
         let locus = filament_contract_model::NativeJoinLocus {
             source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(0),
             form: "recording_replay_deciding_node",
         };
-        let mut charge = |kind, amount| {
-            super::recording_input::raw_budget_charge(&mut budget, kind, amount, locus)
-        };
+        let mut charge = |kind, amount| allowance.charge(kind, amount, locus);
         match lifecycle::deciding_key(&assessment, &protocol, &mut charge)? {
             Some(actual) => lifecycle::same_definition(actual, expected, &mut charge)?,
             None => false,

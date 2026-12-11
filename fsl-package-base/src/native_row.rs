@@ -111,6 +111,25 @@ impl NativeRowError {
         }
     }
 
+    /// Build the same native row refusal from a charge rejected by another
+    /// accounting owner, retaining the original attempt, locus and bound.
+    #[must_use]
+    pub fn charged(
+        denied: NativeJoinDeniedCharge,
+        locus: NativeJoinLocus,
+        configured_bound: u64,
+    ) -> Self {
+        Self {
+            code: match denied.kind {
+                NativeJoinChargeKind::Work => NativeRowErrorCode::WorkLimit,
+                NativeJoinChargeKind::Storage => NativeRowErrorCode::StorageLimit,
+            },
+            denied: Some(denied),
+            locus: Some(locus),
+            configured_bound: Some(configured_bound),
+        }
+    }
+
     #[doc(hidden)]
     pub fn incomplete_enum(locus: NativeJoinLocus) -> Self {
         Self {

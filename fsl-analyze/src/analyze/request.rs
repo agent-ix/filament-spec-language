@@ -732,9 +732,19 @@ pub(crate) fn with_analyze_bound<'a, R>(
             super::reference_output::identity_limits(limits),
         ),
     };
+    let shared_reference_budget = analysis
+        .model
+        .shared_reference_budget()
+        .cloned()
+        .unwrap_or_else(|| {
+            fsl_eval::simulation::model::SharedReferenceBudget::new(
+                reference_budget.0.clone(),
+                reference_budget.1,
+            )
+        });
     analysis.model = analysis
         .model
-        .with_reference_budget(reference_budget.clone(), reference_identity);
+        .with_shared_reference_budget(shared_reference_budget.clone());
     let package = analysis.package;
     // The compiled package is read back through the strict reader once,
     // before the binding is admitted and before any item runs: a reader
@@ -873,7 +883,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             input.invocation = invocation.clone();
             input.model = input
                 .model
-                .with_reference_budget(reference_budget.clone(), reference_identity);
+                .with_shared_reference_budget(shared_reference_budget.clone());
             (*index, input)
         })
         .collect();

@@ -38,7 +38,9 @@ use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::RoleBinding;
-use fsl_eval::simulation::model::{PackageModelInput, PendingClauseForm, PendingPackageForm};
+use fsl_eval::simulation::model::{
+    PackageModelInput, PendingClauseForm, PendingPackageForm, SharedReferenceBudget,
+};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{AnalysisView, BarePackage, CheckedNodeId, UnreadModelForm};
 use fsl_replay::value_check::ValueTarget;
@@ -745,8 +747,9 @@ fn with_package_settlement<R>(
     // the request's own dependency closure; none is joined again.
     let reference_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
     let reference_identity = super::super::reference_output::identity_limits(&limits);
-    input = input
-        .map(|input| input.with_reference_budget(reference_budget.clone(), reference_identity));
+    let shared_reference_budget =
+        SharedReferenceBudget::new(reference_budget.clone(), reference_identity);
+    input = input.map(|input| input.with_shared_reference_budget(shared_reference_budget.clone()));
     let needed: Vec<&str> = facts
         .values()
         .flat_map(super::composition_item::CompositionFacts::guarantee_packages)
@@ -784,7 +787,7 @@ fn with_package_settlement<R>(
             PackageModelInput::of(component.package, binding.packages, limits.normalization)
         }
         .map_err(input_refusal)?
-        .with_reference_budget(reference_budget.clone(), reference_identity);
+        .with_shared_reference_budget(shared_reference_budget.clone());
         component_inputs.push(input);
     }
     let mut registry = Registry::new();

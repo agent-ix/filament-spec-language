@@ -1087,18 +1087,7 @@ pub(super) fn admit_package_metadata(
     form: &protocol_view::ProtocolExecutionView<'_>,
 ) -> Result<(), RecordingRefusal> {
     use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
-    let Some((original, _)) = input.reference_budget() else {
-        return Err(RecordingRefusal::fault(
-            "recording-package-original-budget",
-            "package recording has no original native-join allowance",
-        ));
-    };
-    let mut budget = original.lock().map_err(|_| {
-        RecordingRefusal::fault(
-            "recording-package-original-budget",
-            "original native-join allowance is unavailable",
-        )
-    })?;
+    let allowance = super::recording::recording_allowance(input)?;
     let locus = NativeJoinLocus {
         source: NativeJoinLocusSource::PreparationOutput(0),
         form: "recording-package-metadata",
@@ -1111,7 +1100,7 @@ pub(super) fn admit_package_metadata(
     let channels = form.channels.len() as u128;
     // The exact-size admitted control slice bounds the metadata census work.
     // Pay it before traversing to determine the additional retained facades.
-    raw_budget_charge(&mut budget, NativeJoinChargeKind::Work, controls + 1, locus)?;
+    allowance.charge(NativeJoinChargeKind::Work, controls + 1, locus)?;
     let repeats = form
         .controls
         .iter()
@@ -1140,30 +1129,9 @@ pub(super) fn admit_package_metadata(
         (NativeJoinChargeKind::Work, rows),
         (NativeJoinChargeKind::Storage, rows + text),
     ] {
-        raw_budget_charge(&mut budget, kind, amount, locus)?;
+        allowance.charge(kind, amount, locus)?;
     }
     Ok(())
-}
-
-/// Charge the same original raw facade allowance and preserve its first denial.
-#[implements("FR-991-AC-4")]
-pub(super) fn raw_budget_charge(
-    budget: &mut fsl_package::NativeJoinBudget,
-    kind: filament_contract_model::NativeJoinChargeKind,
-    amount: u128,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<(), RecordingRefusal> {
-    budget.accounted_charge(kind, amount, locus).map_err(|_| {
-        match fsl_package::NativeRowError::from_budget(budget) {
-            Some(error) => RecordingRefusal::native_denial(
-                fsl_package_base::NativeJoinFailure::Rows(error).with_budget(&budget),
-            ),
-            None => RecordingRefusal::fault(
-                "recording-package-original-budget",
-                "denied original allowance has no recorded charge",
-            ),
-        }
-    })
 }
 
 fn channel_name(channel: &filament_contract_model::CheckedSemanticNodeV2) -> Option<String> {

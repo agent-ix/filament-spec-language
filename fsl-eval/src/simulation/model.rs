@@ -47,10 +47,11 @@ mod initial_domain;
 mod input;
 mod relation_input;
 pub use input::{
-    BodyReads, MeterFactory, ModelCheckInput, ModelEvaluator, ModelTerminal,
+    BodyReads, I2BudgetSnapshot, MeterFactory, ModelCheckInput, ModelEvaluator, ModelTerminal,
     ModelTerminalDeclaration, PackageModelInput, PackageRewards, PendingClauseForm,
     PendingPackageForm, ProbabilityPredicateInput, ProtocolDefinition, ProtocolNodeReadError,
-    ReferenceBudget, StateClauseEntry, TerminalWhen,
+    ReferenceBudget, SharedReferenceBudget, SharedReferenceBudgetError, StateClauseEntry,
+    TerminalWhen,
 };
 pub use relation_input::{ModelRelationDescriptor, ModelRelationTuple};
 #[cfg(feature = "engine-probe")]
