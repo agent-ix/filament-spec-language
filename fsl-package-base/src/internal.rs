@@ -12,6 +12,11 @@ use crate::{EmissionGraph, EmissionIdentity, EmitRefusal};
 
 pub use crate::base::{IdentityRowSelection, RetainedNodes};
 
+/// Read the stable wire tag for a clock-selection refusal cause.
+pub fn clock_selection_cause_as_str(cause: crate::ClockSelectionCause) -> &'static str {
+    cause.as_str()
+}
+
 /// Read the source-enum catalog inputs through the package implementation boundary.
 pub fn source_enum_catalog_parts(
     data: &crate::SourceEnumCatalogData,

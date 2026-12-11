@@ -739,7 +739,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             types::Stage::Spine(failure.refusal.stage()),
             match clock_selection_refusal(&failure.refusal) {
                 Some(refusal) => types::Details::ClockSelection {
-                    cause: refusal.cause.as_str(),
+                    cause: fsl_package_base::internal::clock_selection_cause_as_str(
+                        refusal.cause,
+                    ),
                     clock: &refusal.clock,
                     declaration: refusal.declaration.as_ref().map(|at| at.name.as_str()),
                     profile: refusal.declaration.as_ref().map(|at| at.profile.identity()),
