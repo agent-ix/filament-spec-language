@@ -44,6 +44,9 @@ fsl-package-base = { workspace = true, features = ["test-support"] }
 filament-contract-model = { workspace = true, features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 filament-checked = { workspace = true, features = ["test-support"] }
+filament-specification = { workspace = true }
+jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
+tempfile = "3.27.0"
 
 [lints.rust]
 unsafe_code = "forbid"
