@@ -24,8 +24,9 @@ use crate::model_check::hyper_outcome::{BoundCovers, HyperOutcome, HyperReductio
 use crate::model_check::hyper_replay::{
     check_match_witness, replay_hyper_trace_tuple, HyperReplayRequest, MatchWitnessCheck,
 };
-use crate::model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult};
-use crate::model_check::hyper_smt_query::{HyperProductIdentity, HyperQueryRequest};
+use crate::model_check::hyper_smt_outcome::{
+    HyperProductIdentity, HyperQueryRequest, HyperSmtOutcome, HyperSmtResult,
+};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
 use crate::model_check::replay::ModelTraceSettlement;
 use crate::model_check::settle::{Execution, ResultLabel, Row, Truth, EXPLICIT_STATE, K_INDUCTION};

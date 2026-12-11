@@ -150,6 +150,7 @@ const CLASSES: Classes = Classes {
         "object_environment.rs",
         "outcome/accounting.rs",
         "outcome/attempt_outcome.rs",
+        "outcome/call_record.rs",
         "outcome/diagnostic.rs",
         "outcome/label.rs",
         "outcome/locus.rs",

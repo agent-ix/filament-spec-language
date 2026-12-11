@@ -67,8 +67,10 @@ defines. An inherent method on a lower-crate type either moves down with its
 type, when it needs only lower items, or becomes a free function or an
 extension trait in the higher crate. Decision tables (settlement, soundness,
 coverage) stay in the crate that owns the decision. Only wire codecs,
-invariant-guarding constructors and the arithmetic that defines a number
-type's own equality and order move down with a data type.
+invariant-guarding constructors and a number type's own arithmetic move down
+with a data type. That arithmetic is what defines the type's equality and
+order and the rest of its number library, including sign determination and
+root isolation, even where a higher crate is the only caller.
 
 The hybrid counterexample vocabulary and its codec
 (`hybrid_replay::{counterexample, locus, trace}`) are base-owned, with the
@@ -254,14 +256,25 @@ its body.
 | `TerminalRecord::{of_hyper, of_hybrid}`, `HyperTerminalRetentionError` | `HyperRecord`, `HybridCounterexample` | Settle, written in `proof_result::settlement`. At extraction the methods of these three rows become extension traits that the facade re-exports, and the record constructor and members they use are widened to settle. The tests below that rank that call these methods (`of_hybrid` in the tests of `proof_result::retention`, `of_hyper` and `HyperTerminalRetentionError` in `proof_result::hyper_retention_tests`, `proved_by_exact_certificate` in `probability_certificate_tests`) move up with them or change |
 | `HybridTrace` and its state, jump and interval types; the FR-148 assumption evidence (`ProtocolAssumptionWitness` and its field types) | data of a solver outcome and of an `inconclusive` cause | Base (`proof_result::{hybrid_trace, assumption_witness}`). The trace reader, writer and admission stay written in `hybrid_replay::trace`, which is base, so they stay inherent |
 | `RecordedWarning`, `RecordedWarningView` | `StrongFairnessHint`, whose codec reads the spine's `FairnessRead` | Move down after `FairnessRead` does, which takes its read types with it, among them `DeclarationKeyWire` of the native result wire and the `Drop` and `Debug` of `EffectiveIdRead` |
+| `SeparatingWitnessRecord::recording_wire_funded` | the native protocol prefix scope of `model_check::replay` | Stays written in `model_check::replay::native_wire`; at extraction an extension trait in the certificate crate that the facade re-exports |
 | `PluginReplayContext`, `PluginReplayInvocation`, `PluginReplayRefusal` | built from checked units and an `execute` obligation | Stay in settle. `call_replay_context`, their one lower caller, is settle too, and `PackageId`, which `request` reads, is in `identity` (base). The base-ranked tests in `proof_result::plugin_tests` that build them move up with them |
 | `ProtocolAnalysisKey` with its bounds, premises, drafts and read refusals; `ProtocolAnalysisEvidence` with the projection counterexample; `ProtocolReplayResult` | data of a proof result, a witness envelope and a replay result | Base (`proof_result::{protocol_key, protocol_evidence}`). `ProtocolPremises::from_view` and `ProjectionCounterexample::to_wire` stay written in the engine rank; at extraction they become free functions or extension traits there, and the engine crate that calls `from_view` names that rank's form |
 | `CertificateRule` and the hybrid `Rule` | an `inconclusive` cause | Base (`proof_result::certificate_rule`). The decision tables `CertificateRule::listed_at` and `Rule::is_proof_rule`, which it calls, stay written in `certificate` and `hybrid_replay::certificate`. The base readers call `listed_at`, so the `CertificateLocus` move has to settle how they reach it |
 
-`CompileRefusal` and `CallRefusal` move down as classified, so the
-`OutcomeDiagnostic` constructors that take them stay inherent in base.
-`ReplayResult::to_function_json` and `HyperProductIdentity::of` become free
-functions in the higher crate.
+`CompileRefusal` moves down as classified, so the `OutcomeDiagnostic`
+constructors that take it stay inherent in base.
+`ReplayResult::to_function_json` becomes a free function in the higher crate.
+
+**Diagnostic and identity data that base modules read.**
+
+| Item | Verdict |
+| --- | --- |
+| `CallRefusal`, `CallLocus`, `CallIncomplete` | Base (`outcome::call_record`); the spine re-exports them. `OutcomeDiagnostic::from_call_refusal` and `From<&CallIncomplete> for ResultLimit` stay in base |
+| `kernel_undefined_reason` | Base (`outcome::label`). At extraction it is widened to the spine and the engine that call it (criterion 3) |
+| `is_effective_form` | Base (`identity`), with the one reader of an effective id's owner chain. That reader returns a base `FormDefect`, which `spine::identity_form` turns into its read stop. At extraction the reader, the member check and the defect types are widened to the spine (criterion 3) |
+| `HyperProductIdentity` | Base (`model_check::hyper_smt_outcome`), with its accessors, `of`, the checks `of` runs and `HyperQueryRequest`. No field or constructor is widened, so only `of` and `encode_hyper_query`, which calls it, make one (FR-315-AC-14) |
+| `CompileRefusal`, `CallSiteRefusal` | Open. `OutcomeDiagnostic::from_compile_refusal` and `from_call_site_refusal` are public methods of a base type that other packages call. Writing them in the spine does not survive extraction: it needs a trait that callers import (criterion 4) or public members of `OutcomeDiagnostic` (criterion 3). The cut is the move down, as classified, of both refusals with the field types and message writers they carry |
+| `TemporalValuation` | Open until extraction. It holds `BehaviourValuations`, a certificate-rank type, so it cannot move down, and a re-export of the public `canonical_atom::source_labels` inside this crate is itself an upward reference. At extraction `source_labels` and `CanonicalRows::from_valuation` move to the clause crate, the facade re-exports `source_labels` at its `canonical_atom` path, and the printer entry points they use are widened to the clause crate (criterion 3) |
 
 **Certificate data that base modules read.**
 
@@ -284,7 +297,7 @@ row exists, because a row names a `#[doc(hidden)] pub` item of a split crate.
 | `hybrid_replay::counterexample` | `HybridCounterexampleKind::from_wire` (called by `proof_result::plugin_read`) |
 | `hybrid_replay::trace` | `HybridTrace::{tolerance, from_wire_at}`, `state_pointer`, `jump_pointer`, `before_pointer`, `loop_pointer`, `zero`. The pointer functions stay here because `admit` calls them |
 | `hybrid_replay::real` | `ExactReal::{between, shifted, sign_of, sign_with, size}` |
-| `hybrid_replay::poly` | `midpoint`, `sign`, `one`, `square_of_words`, `Poly` and `Poly::{add, as_constant, coefficients, constant, degree, derivative, eval, exact_div, gcd, gcd_work, horner_work, integral, is_zero, lead, mul, neg, new, real_roots_by, rem, roots_between_by, roots_in_by, scale, shifted, sign_at, size, square_free, sturm, sub, words, zero}` |
+| `hybrid_replay::poly` | `midpoint`, `sign`, `one`, `square_of_words`, `Poly` and `Poly::{add, as_constant, coefficients, constant, degree, derivative, eval, exact_div, gcd, gcd_work, horner_work, integral, is_zero, lead, mul, neg, new, real_roots_by, rem, roots_between_by, roots_in, roots_in_by, scale, shifted, sign_at, size, square_free, sturm, sub, words, zero}`. `roots_in` is named by certificate-rank tests only |
 
 The `deep_tests` modules of `hybrid_replay::{real, poly, locus}` import the
 stack helpers of `hybrid_replay::deep` (`on_stack`, `on_small_stack`, `DEPTH`,

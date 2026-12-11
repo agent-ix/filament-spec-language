@@ -64,22 +64,10 @@ held_by = ["#4555", "#4939"]
 note = "Base-owned terminal payload; InstanceRecord implementation stays in engine. Compatibility re-export remains at model_check::graph_settle."
 
 [[item]]
-item = "model_check::hyper_smt_query::HyperProductIdentity"
-class = "move-down"
-held_by = []
-note = "envelopes -> engine"
-
-[[item]]
 item = "model_check::ModelCheckLimit"
 class = "move-down"
 held_by = []
 note = "envelopes -> engine"
-
-[[item]]
-item = "model_check::replay::native_wire::project_native_protocol_recording_witness"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
 item = "model_check::settle::CertificateChecker"
@@ -194,24 +182,6 @@ item = "result::wire::expression_location_json"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> settle; function or constant, body not checked"
-
-[[item]]
-item = "spine::call::CallIncomplete"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::call::kernel_undefined_reason"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
-item = "spine::CallRefusal"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
 
 [[item]]
 item = "spine::clause::AuthenticatedTemporalSelection"
@@ -817,18 +787,6 @@ note = "spine -> clause"
 item = "spine::CompileRefusal"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::identity_form::is_effective_form"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
-item = "spine::native_result::temporal::FairnessRead"
-class = "move-down"
-held_by = ["#4555"]
 note = "envelopes -> spine"
 
 [[item]]
