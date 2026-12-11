@@ -250,7 +250,7 @@ fn defects_in_different_stages_report_in_a_fixed_order_under_each_policy() {
         ),
         (
             BAD_INVARIANT.to_owned() + &protocols + BAD_TEMPORAL,
-            [&[INVALID], &[INVALID], &[LATE]],
+            [&[INVALID], &[INVALID], &[INVALID, LATE]],
         ),
         (
             BAD_INVARIANT.to_owned() + &protocols,
@@ -258,7 +258,7 @@ fn defects_in_different_stages_report_in_a_fixed_order_under_each_policy() {
         ),
         (
             BAD_INVARIANT.to_owned() + &protocols + &rows,
-            [&[INVALID, ROW], &[INVALID, ROW], &[ROW]],
+            [&[INVALID, ROW], &[INVALID, ROW], &[INVALID, ROW]],
         ),
         (
             BAD_FUNCTION.to_owned() + BAD_INVARIANT + &broken_fill() + BAD_TEMPORAL,

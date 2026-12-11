@@ -16,6 +16,7 @@ pub(super) mod protocols;
 pub(super) mod records;
 pub(super) use cx::Cx;
 use filament_exact::ScalarLimits;
+use ix_trace_rs::implements;
 
 /// What the pass does once a protocol declaration's own checks refuse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +81,17 @@ macro_rules! checkout {
             let mut $n = $cx.$n.take();
         )*
     };
+}
+
+/// The refusal list of a check that ends after it kept `kept` on the unit:
+/// the kept refusals lead, since they were found ahead of `found`.
+#[implements("FR-503-AC-8")]
+pub(super) fn keeping(
+    mut kept: Vec<SemanticCheckRefusal>,
+    found: Vec<SemanticCheckRefusal>,
+) -> Vec<SemanticCheckRefusal> {
+    kept.extend(found);
+    kept
 }
 
 /// The position of the protocol declaration that became the checked protocol
@@ -470,7 +482,7 @@ pub(super) fn stage_assemble_graph(
             .map(|protocol| protocol.name.name.clone())
             .collect(),
         protocol_refusals: std::sync::Arc::new(std::mem::take(protocol_check_refusals)),
-        unit_refusals: std::sync::Arc::new(unit_refusals),
+        unit_refusals,
         unit_refusal_region: None,
         protocol_node_keys: lowered_protocol_members
             .into_iter()

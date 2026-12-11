@@ -2615,64 +2615,79 @@ impl PackageDeclarations {
             &run,
             protocol_check_refusals,
         )?;
-        let claimed = retaining::claim_drafts::check(
-            &remaining.declarations,
-            environment,
-            task_sets,
-            retaining::claim_drafts::Earlier {
-                functions: &functions,
-                clauses: &checked.clauses,
-                protocols: &checked.protocols,
-            },
-            &mut budget,
-            &run,
-            checked.refusals,
-        )?;
-        let (remaining, time_sources) = remaining.hand_over_time_sources();
-        let lowered = retaining::lowering::check(
-            retaining::lowering::Earlier {
-                unit: &remaining.declarations,
-                regions: &remaining.regions,
-                environment: &claimed.environment,
-                functions: &mut functions,
-                spans: &mut spans,
-            },
-            retaining::lowering::Rewritten {
-                clauses: checked.clauses,
-                protocols: checked.protocols,
-                claims: claimed.claims,
-                time_sources,
-            },
-            &mut budget,
-            &run,
-            protocol_check_refusals,
-        )?;
-        let (value_claims, functions) = functions.split_claims();
-        let recorded = retaining::records::check(
-            retaining::records::Earlier {
-                unit: &remaining.declarations,
-                time_sources: &lowered.time_sources,
-                environment: &claimed.environment,
-                lowered: &lowered.lowered,
-                spans: &mut spans,
-            },
-            retaining::records::Rewritten {
-                value_claims,
-                inputs: lowered.record_inputs,
-                clauses: lowered.clauses,
-                protocols: lowered.protocols,
-                claims: lowered.claims,
-            },
-            &run,
-        )?;
-        let mut cx = Cx::new(remaining, run, protocol_check_refusals);
-        cx.take_environment(claimed.environment, spans);
-        cx.take_functions(functions, budget);
-        cx.take_protocols(recorded.protocols, recorded.clauses, checked.unit_refusals);
-        cx.take_claims(recorded.claims, claimed.task_sets);
-        cx.take_lowered(lowered.lowered, lowered.time_sources);
-        cx.take_records(recorded.records);
-        retaining::stage_assemble_graph(&mut cx)
+        // The graph shares the kept refusals, so that a stage refusing from
+        // here on reports them with its own.
+        let kept = std::sync::Arc::new(checked.unit_refusals);
+        let later_stages = || {
+            let claimed = retaining::claim_drafts::check(
+                &remaining.declarations,
+                environment,
+                task_sets,
+                retaining::claim_drafts::Earlier {
+                    functions: &functions,
+                    clauses: &checked.clauses,
+                    protocols: &checked.protocols,
+                },
+                &mut budget,
+                &run,
+                checked.refusals,
+            )?;
+            let (remaining, time_sources) = remaining.hand_over_time_sources();
+            let lowered = retaining::lowering::check(
+                retaining::lowering::Earlier {
+                    unit: &remaining.declarations,
+                    regions: &remaining.regions,
+                    environment: &claimed.environment,
+                    functions: &mut functions,
+                    spans: &mut spans,
+                },
+                retaining::lowering::Rewritten {
+                    clauses: checked.clauses,
+                    protocols: checked.protocols,
+                    claims: claimed.claims,
+                    time_sources,
+                },
+                &mut budget,
+                &run,
+                protocol_check_refusals,
+            )?;
+            let (value_claims, functions) = functions.split_claims();
+            let recorded = retaining::records::check(
+                retaining::records::Earlier {
+                    unit: &remaining.declarations,
+                    time_sources: &lowered.time_sources,
+                    environment: &claimed.environment,
+                    lowered: &lowered.lowered,
+                    spans: &mut spans,
+                },
+                retaining::records::Rewritten {
+                    value_claims,
+                    inputs: lowered.record_inputs,
+                    clauses: lowered.clauses,
+                    protocols: lowered.protocols,
+                    claims: lowered.claims,
+                },
+                &run,
+            )?;
+            let mut cx = Cx::new(remaining, run, protocol_check_refusals);
+            cx.take_environment(claimed.environment, spans);
+            cx.take_functions(functions, budget);
+            cx.take_protocols(
+                recorded.protocols,
+                recorded.clauses,
+                std::sync::Arc::clone(&kept),
+            );
+            cx.take_claims(recorded.claims, claimed.task_sets);
+            cx.take_lowered(lowered.lowered, lowered.time_sources);
+            cx.take_records(recorded.records);
+            retaining::stage_assemble_graph(&mut cx)
+        };
+        later_stages().map_err(|found| {
+            // A refusing stage has dropped its graph, so this is the one
+            // owner left.
+            let kept = std::sync::Arc::into_inner(kept).unwrap_or_default();
+            retaining::keeping(kept, found)
+        })
     }
 }
 
