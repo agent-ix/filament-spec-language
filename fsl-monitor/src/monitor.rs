@@ -493,26 +493,20 @@ impl MonitorRefusal {
                 record.catalog,
                 format!("trace document defect at `{pointer}`"),
             ),
-            Self::Admission { position, failure } => {
-                fsl_engine_kernel::engine_kernel::refusal_document::refusal_document(
-                    Operation::Monitor,
-                    failure,
-                    format!(
-                        "trace position {position}: {failure}{}",
-                        record_fields_text(failure)
-                    ),
-                )
-            }
-            Self::ClauseRefused { clause, failure } => {
-                fsl_engine_kernel::engine_kernel::refusal_document::refusal_document(
-                    Operation::Monitor,
-                    failure,
-                    format!(
-                        "clause `{clause}`: {failure}{}",
-                        record_fields_text(failure)
-                    ),
-                )
-            }
+            Self::Admission { position, failure } => admission_document(
+                failure,
+                format!(
+                    "trace position {position}: {failure}{}",
+                    record_fields_text(failure)
+                ),
+            ),
+            Self::ClauseRefused { clause, failure } => admission_document(
+                failure,
+                format!(
+                    "clause `{clause}`: {failure}{}",
+                    record_fields_text(failure)
+                ),
+            ),
             Self::UnknownClause { name } => refused(
                 CatalogCode::new("missing_declaration", "missing-name"),
                 format!("the package declares no temporal clause `{name}`"),
@@ -529,15 +523,19 @@ impl MonitorRefusal {
                 refusal.record.catalog,
                 "the supplied progress contradicts the retained ledger".to_owned(),
             ),
-            Self::State { failure } => {
-                fsl_engine_kernel::engine_kernel::refusal_document::refusal_document(
-                    Operation::Monitor,
-                    failure,
-                    "the checkpoint does not fit the package and request".to_owned(),
-                )
-            }
+            Self::State { failure } => admission_document(
+                failure,
+                "the checkpoint does not fit the package and request".to_owned(),
+            ),
         }
     }
+}
+
+/// The FR-286 `monitor` document of a request refused by an admission `failure`.
+fn admission_document(failure: &AdmissionFailure, message: String) -> OutcomeDocument {
+    let (category, diagnostic) =
+        fsl_engine_kernel::engine_kernel::admission_refusal::admission_refusal(failure, message);
+    OutcomeDocument::new(Operation::Monitor, None, category).with_diagnostics(vec![diagnostic])
 }
 
 /// A stepping session's or a one-shot request's failure.

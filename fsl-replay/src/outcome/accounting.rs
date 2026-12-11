@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::shared_wire::MAX_SAFE_COUNT as MAX_COUNT;
 
 /// The accounting core of a native FSL analysis item.
-pub type ItemAccounting = AccountingRecord<crate::RecordedWarning>;
+pub type ItemAccounting = AccountingRecord<crate::proof_result::RecordedWarning>;
 
 /// An FR-331 safe JSON count.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -843,7 +843,7 @@ impl ItemAccounting {
     #[implements("FR-621-AC-37")]
     pub fn push_warning_once(
         &mut self,
-        warning: crate::RecordedWarning,
+        warning: crate::proof_result::RecordedWarning,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<(), AccountingError> {
         if let Some(warnings) = &self.warnings {
@@ -858,7 +858,9 @@ impl ItemAccounting {
         }
         if warning.is_load_buffering() {
             owner
-                .admit_output_materialization(std::mem::size_of::<crate::RecordedWarning>())
+                .admit_output_materialization(std::mem::size_of::<
+                    crate::proof_result::RecordedWarning,
+                >())
                 .map_err(AccountingError::OutputAdmission)?;
         }
         self.push_warning(warning)?;
@@ -870,7 +872,9 @@ impl ItemAccounting {
     /// # Errors
     /// Returns an exact-index or applicability violation.
     #[implements("FR-621-AC-37")]
-    pub fn from_terminal(record: &crate::TerminalRecord) -> Result<Self, AccountingError> {
+    pub fn from_terminal(
+        record: &crate::proof_result::TerminalRecord,
+    ) -> Result<Self, AccountingError> {
         if record.retained_warning_count() != 0 {
             return Err(AccountingError::OutputOwnerRequired);
         }
@@ -883,7 +887,7 @@ impl ItemAccounting {
     /// Preserves the original output denial or accounting identity refusal.
     #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
     pub fn from_terminal_using(
-        record: &crate::TerminalRecord,
+        record: &crate::proof_result::TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, AccountingError> {
         Self::admit_warning_views(record, owner)?;
@@ -892,13 +896,13 @@ impl ItemAccounting {
 
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
     pub(super) fn admit_warning_views(
-        record: &crate::TerminalRecord,
+        record: &crate::proof_result::TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<(), AccountingError> {
         let count = record.retained_warning_count();
         if count != 0 {
             let bytes = count
-                .checked_mul(std::mem::size_of::<crate::RecordedWarning>())
+                .checked_mul(std::mem::size_of::<crate::proof_result::RecordedWarning>())
                 .ok_or(AccountingError::WarningStorageOverflow)?;
             owner
                 .admit_work(
@@ -914,7 +918,7 @@ impl ItemAccounting {
 
     #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
     pub(super) fn from_admitted_terminal(
-        record: &crate::TerminalRecord,
+        record: &crate::proof_result::TerminalRecord,
     ) -> Result<Self, AccountingError> {
         let settlement = if record.settled_by_disposition() {
             AccountingSettlement::Disposition
