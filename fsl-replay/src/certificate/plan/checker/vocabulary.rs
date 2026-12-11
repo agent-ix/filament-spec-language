@@ -98,7 +98,7 @@ pub struct PlanCertificateCheckRequest<'a> {
     /// The checked synthesis declaration whose certificate is being verified.
     pub synthesis: &'a CheckedSynthesis,
     /// The already admitted model used by search; checker work shares its meter.
-    pub system: &'a ModelSystem<'_>,
+    pub system: &'a ModelSystem<'a>,
     /// The checked policy clauses, in the request's order.
     pub policies: Vec<&'a TemporalClauseNode>,
     /// The data-only certificate supplied as evidence to the checker.
