@@ -399,7 +399,10 @@ fn assert_command_replay(wire: ReplayRequestWire) {
         },
     );
     let in_process = fsl_replay::replay(fsl_replay::ReplayJob::new(
-        wire.clone(),
+        fsl_replay::ReplayRequest::decode(
+            wire.clone(),
+            ReplayLimits::default().with_input_bytes(WIDE),
+        ),
         &packages,
         ReplayLimits::default().with_input_bytes(WIDE),
         &mut output_owner,

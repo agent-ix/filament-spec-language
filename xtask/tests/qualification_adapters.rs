@@ -77,7 +77,7 @@ fn replay_with_packages(
         fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
             .expect("qualification replay package inputs admit");
     fsl_replay::replay(fsl_replay::ReplayJob::new(
-        request,
+        fsl_replay::ReplayRequest::decode(request, limits),
         &packages,
         limits,
         output_owner,
@@ -106,7 +106,7 @@ fn replay_source_strict_refusal_parity_with_code(
     let source = fsl_replay::replay(fsl_replay::ReplayJob {
         cancel: Some(cancel),
         ..fsl_replay::ReplayJob::new(
-            wire.clone(),
+            fsl_replay::ReplayRequest::decode(wire.clone(), fsl_replay::ReplayLimits::default()),
             packages,
             fsl_replay::ReplayLimits::default(),
             &mut source_owner,
@@ -117,7 +117,10 @@ fn replay_source_strict_refusal_parity_with_code(
         route: fsl_replay::ReplayRoute::CheckedPackage(supply),
         cancel: Some(cancel),
         ..fsl_replay::ReplayJob::new(
-            wire,
+            fsl_replay::ReplayRequest::decode_package_route(
+                wire,
+                fsl_replay::ReplayLimits::default(),
+            ),
             packages,
             fsl_replay::ReplayLimits::default(),
             &mut strict_owner,
@@ -148,7 +151,7 @@ fn replay_source_strict_success_parity(
 ) {
     let mut source_owner = fixture_output_owner();
     let source = fsl_replay::replay(fsl_replay::ReplayJob::new(
-        wire.clone(),
+        fsl_replay::ReplayRequest::decode(wire.clone(), fsl_replay::ReplayLimits::default()),
         packages,
         fsl_replay::ReplayLimits::default(),
         &mut source_owner,
@@ -159,7 +162,10 @@ fn replay_source_strict_success_parity(
         route: fsl_replay::ReplayRoute::CheckedPackage(supply),
         cancel: Some(&filament_exact::Cancel::new()),
         ..fsl_replay::ReplayJob::new(
-            wire,
+            fsl_replay::ReplayRequest::decode_package_route(
+                wire,
+                fsl_replay::ReplayLimits::default(),
+            ),
             packages,
             fsl_replay::ReplayLimits::default(),
             &mut strict_owner,
@@ -1854,7 +1860,10 @@ fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusa
             route: fsl_replay::ReplayRoute::CheckedPackage(supply),
             cancel: Some(&filament_exact::Cancel::new()),
             ..fsl_replay::ReplayJob::new(
-                wire,
+                fsl_replay::ReplayRequest::decode_package_route(
+                    wire,
+                    fsl_replay::ReplayLimits::default(),
+                ),
                 &packages,
                 fsl_replay::ReplayLimits::default(),
                 &mut strict_owner,
@@ -1924,7 +1933,7 @@ fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusa
     .unwrap();
     let mut source_owner = fixture_output_owner();
     let source = fsl_replay::replay(fsl_replay::ReplayJob::new(
-        wrong_claim.clone(),
+        fsl_replay::ReplayRequest::decode(wrong_claim.clone(), fsl_replay::ReplayLimits::default()),
         &packages,
         fsl_replay::ReplayLimits::default(),
         &mut source_owner,
@@ -1935,7 +1944,10 @@ fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusa
         route: fsl_replay::ReplayRoute::CheckedPackage(supply),
         cancel: Some(&filament_exact::Cancel::new()),
         ..fsl_replay::ReplayJob::new(
-            wrong_claim,
+            fsl_replay::ReplayRequest::decode_package_route(
+                wrong_claim,
+                fsl_replay::ReplayLimits::default(),
+            ),
             &packages,
             fsl_replay::ReplayLimits::default(),
             &mut strict_owner,
@@ -1991,7 +2003,10 @@ fn replay_source_observation_uses_request_limits_owner_and_cancellation() {
                 route: fsl_replay::ReplayRoute::CheckedPackage(supply),
                 cancel: Some(&filament_exact::Cancel::new()),
                 ..fsl_replay::ReplayJob::new(
-                    bounded.clone(),
+                    fsl_replay::ReplayRequest::decode_package_route(
+                        bounded.clone(),
+                        fsl_replay::ReplayLimits::default(),
+                    ),
                     &packages,
                     fsl_replay::ReplayLimits::default(),
                     &mut owner,
@@ -2001,7 +2016,10 @@ fn replay_source_observation_uses_request_limits_owner_and_cancellation() {
             fsl_replay::replay(fsl_replay::ReplayJob {
                 cancel: Some(&filament_exact::Cancel::new()),
                 ..fsl_replay::ReplayJob::new(
-                    bounded.clone(),
+                    fsl_replay::ReplayRequest::decode(
+                        bounded.clone(),
+                        fsl_replay::ReplayLimits::default(),
+                    ),
                     &packages,
                     fsl_replay::ReplayLimits::default(),
                     &mut owner,
@@ -2022,7 +2040,10 @@ fn replay_source_observation_uses_request_limits_owner_and_cancellation() {
                 route: fsl_replay::ReplayRoute::CheckedPackage(supply),
                 cancel: Some(&cancel),
                 ..fsl_replay::ReplayJob::new(
-                    malformed.clone(),
+                    fsl_replay::ReplayRequest::decode_package_route(
+                        malformed.clone(),
+                        fsl_replay::ReplayLimits::default(),
+                    ),
                     &packages,
                     fsl_replay::ReplayLimits::default(),
                     &mut owner,
@@ -2032,7 +2053,10 @@ fn replay_source_observation_uses_request_limits_owner_and_cancellation() {
             fsl_replay::replay(fsl_replay::ReplayJob {
                 cancel: Some(&cancel),
                 ..fsl_replay::ReplayJob::new(
-                    malformed.clone(),
+                    fsl_replay::ReplayRequest::decode(
+                        malformed.clone(),
+                        fsl_replay::ReplayLimits::default(),
+                    ),
                     &packages,
                     fsl_replay::ReplayLimits::default(),
                     &mut owner,
@@ -2059,7 +2083,10 @@ fn replay_source_observation_uses_request_limits_owner_and_cancellation() {
                 route: fsl_replay::ReplayRoute::CheckedPackage(supply),
                 cancel: Some(&filament_exact::Cancel::new()),
                 ..fsl_replay::ReplayJob::new(
-                    malformed.clone(),
+                    fsl_replay::ReplayRequest::decode_package_route(
+                        malformed.clone(),
+                        fsl_replay::ReplayLimits::default(),
+                    ),
                     &packages,
                     fsl_replay::ReplayLimits::default(),
                     &mut owner,
@@ -2069,7 +2096,10 @@ fn replay_source_observation_uses_request_limits_owner_and_cancellation() {
             fsl_replay::replay(fsl_replay::ReplayJob {
                 cancel: Some(&filament_exact::Cancel::new()),
                 ..fsl_replay::ReplayJob::new(
-                    malformed.clone(),
+                    fsl_replay::ReplayRequest::decode(
+                        malformed.clone(),
+                        fsl_replay::ReplayLimits::default(),
+                    ),
                     &packages,
                     fsl_replay::ReplayLimits::default(),
                     &mut owner,
