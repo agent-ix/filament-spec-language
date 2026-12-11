@@ -18,12 +18,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::read::RefinementRead;
+use filament_checked::model::refinement::CheckedHistoryRow;
 use filament_exact::{ObjectReference, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     operation_identity_text, ModelSimState, ModelSystem, ResolvedStep, RowReading,
 };
-use filament_checked::model::refinement::CheckedHistoryRow;
 use fsl_semantics::model::state::ModelState;
 
 use super::map::{

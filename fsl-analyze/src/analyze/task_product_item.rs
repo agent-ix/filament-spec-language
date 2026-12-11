@@ -996,20 +996,22 @@ fn prove<'a>(
     accounting::update(accounting, |record| {
         accounting::zone_checker(record, limits)
     });
-    let verdict = fsl_replay::check_zone_certificate(
+    let certificate = match super::items::zone_certificate_with_provision(
         fsl_replay::ZoneCertificateRequest {
             subject,
+            package_provision: Ok(None),
             model,
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::Schedulability {
                 claim: checked_claim,
             },
         },
-        claim,
-        &read,
-        limits,
         cancel,
-    );
+    ) {
+        Ok(certificate) => certificate,
+        Err(_) => return fault(),
+    };
+    let verdict = fsl_replay::check_zone_certificate(certificate, claim, &read, limits, cancel);
     TaskProof {
         verdict: match verdict {
             Ok(verdict) => ProofVerdict::Checked(verdict),

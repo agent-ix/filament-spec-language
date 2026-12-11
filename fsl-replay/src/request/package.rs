@@ -80,7 +80,7 @@ impl ReplayPackage {
     /// The checked package's identity and document-type contract version,
     /// read from its original document.
     #[implements("FR-404-AC-2", "FR-404-AC-5")]
-    pub(crate) fn package_id(&self) -> Result<crate::PackageId, ReplayRequestRefusal> {
+    pub(crate) fn package_id(&self) -> Result<crate::identity::PackageId, ReplayRequestRefusal> {
         let root = self.document.root();
         let identity = string(required(root, "name", "/package")?, "/package/name")?.to_owned();
         let version = string(
@@ -88,7 +88,9 @@ impl ReplayPackage {
             "/package/contract_version",
         )?
         .to_owned();
-        Ok(crate::PackageId::from_package_members(identity, version))
+        Ok(crate::identity::PackageId::from_package_members(
+            identity, version,
+        ))
     }
 
     /// Admit the complete original document using caller-supplied genuine

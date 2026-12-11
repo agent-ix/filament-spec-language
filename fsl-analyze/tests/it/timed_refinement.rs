@@ -37,7 +37,8 @@ use crate::timed_world::{
 #[path = "../support/timed_refinement_fixtures.rs"]
 mod timed_refinement_fixtures;
 pub(crate) use timed_refinement_fixtures::{
-    certificate_request, free_delay_world, obligation, refinement, safety_request, the_refinement,
+    abstract_package_provision, certificate_request, free_delay_world, obligation, refinement,
+    safety_request, the_refinement,
 };
 
 /// FR-430-AC-1's untimed `Req`: the object `c` (here `Call`) with `sent`

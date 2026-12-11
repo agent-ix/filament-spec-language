@@ -38,6 +38,7 @@ fsl-eval = { path = "../fsl-eval", features = ["test-support"] }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
+fsl-package-base = { path = "../fsl-package-base" }
 fsl-replay = { path = "../fsl-replay", features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 serde_json = { version = "1.0.151", features = ["raw_value"] }

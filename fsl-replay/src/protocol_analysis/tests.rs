@@ -7,6 +7,7 @@ use filament_contract_model::CheckedNodePathSegment;
 
 use super::*;
 use crate::shared_wire::node_id_text::{node_text, read_node_text, NodeTextError};
+use std::collections::BTreeSet;
 
 type Remove<T> = (&'static str, fn(&mut T));
 

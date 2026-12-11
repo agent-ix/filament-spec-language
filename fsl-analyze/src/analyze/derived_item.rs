@@ -160,6 +160,7 @@ pub fn deadlock_model_item<'a>(
     let certificate = CertificateRequest {
         temporal_clock_selections: &[],
         subject: super::checked_model_subject(&subject(&binding))?,
+        package_provision: Ok(None),
         item: fsl_replay::CheckItem::DeadlockFreedom,
         smt_encoding: form.smt_encoding.unwrap_or_default(),
     };
@@ -361,6 +362,7 @@ impl<'a> PackageDeadlockSubject<'a> {
                 proof_bounds: self.form.proof_bounds.clone(),
                 reference_budget: None,
             },
+            package_provision: Ok(None),
             item: fsl_replay::CheckItem::DeadlockFreedom,
             smt_encoding: self.form.smt_encoding.unwrap_or_default(),
         };

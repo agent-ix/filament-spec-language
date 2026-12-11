@@ -37,6 +37,7 @@ use crate::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
 use crate::shared_wire::witness_record::ProtocolWitnessWire;
 
 mod cause_codec;
+pub(crate) mod identity_admission;
 mod wire;
 use crate::identity::TracePosition;
 pub(crate) use cause_codec::{validate_state_element, DecisiveWire};
@@ -1490,7 +1491,7 @@ pub enum ReplayResult {
     /// State-graph evidence replay (FR-170).
     ModelGraph(crate::proof_result::graph_replay_values::GraphReplayResult),
     /// A protocol analysis counterexample replay (ADR-036 PA-20).
-    ProtocolAnalysis(crate::protocol_analysis::ProtocolReplayResult),
+    ProtocolAnalysis(crate::proof_result::protocol_evidence::ProtocolReplayResult),
     /// A hybrid counterexample replay of a claim selected by `state_clause`
     /// (FSpec FR-323-AC-47).
     Hybrid(HybridReplayResult),

@@ -488,7 +488,7 @@ impl ReplayRequest {
 impl ReplayRequestWire {
     /// The checked package's identity and document-type contract version.
     #[implements("FR-404-AC-2", "FR-404-AC-5")]
-    pub fn package_id(&self) -> Result<crate::PackageId, ReplayRequestRefusal> {
+    pub fn package_id(&self) -> Result<crate::identity::PackageId, ReplayRequestRefusal> {
         self.package.package_id()
     }
 
@@ -1044,8 +1044,9 @@ impl ReplayRequest {
         limits: ReplayLimits,
         package_route: bool,
     ) -> Result<Self, ReplayRequestRefusal> {
-        let expected_model =
-            fsl_package_base::obligation_identity::ModelIdentity::new(target.model_root().package().to_owned());
+        let expected_model = fsl_package_base::obligation_identity::ModelIdentity::new(
+            target.model_root().package().to_owned(),
+        );
         if wire.obligation_identity.node() != target.model_root()
             || wire.obligation_identity.model() != Some(&expected_model)
             || wire.obligation_identity.ordinal() != 0
@@ -1247,7 +1248,7 @@ impl ReplayRequest {
         // runs under and any claim binds (FR-255 Behavior 10).
         let accounting_limits = wire.effective_accounting_limits();
         let model_graph_certificate = match &wire.source {
-            ReplaySource::ModelGraph(envelope) => envelope.zone_certificate().is_some(),
+            ReplaySource::ModelGraph(envelope) => envelope.retained_certificate().is_some(),
             _ => false,
         };
         let stage_limits = StageLimits::decode(wire.stage_limits, model_graph_certificate)
@@ -2639,7 +2640,9 @@ mod tests {
             .expect("generated model root occurrence selects a model subject");
         let identity = ObligationIdentity::new(
             root.clone(),
-            Some(fsl_package_base::obligation_identity::ModelIdentity::new("test/counter")),
+            Some(fsl_package_base::obligation_identity::ModelIdentity::new(
+                "test/counter",
+            )),
             0,
         );
         let mut request_wire = wire(1);

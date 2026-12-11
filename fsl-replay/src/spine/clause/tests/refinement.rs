@@ -6,10 +6,11 @@
 
 use super::frame::{frame_input, object, run};
 use super::*;
+use crate::spine::clause::ClauseRunReport;
 use crate::spine::ImportRefusal;
 use crate::spine::{
-    classify_clause_run, classify_compile, classify_refusal, ClauseRunReport, CompileRefusal,
-    ReachedLimit, RefinementClass, RefusalCause, RunRefusal, SuppliedLibrary,
+    classify_clause_run, classify_compile, classify_refusal, CompileRefusal, ReachedLimit,
+    RefinementClass, RefusalCause, RunRefusal, SuppliedLibrary,
 };
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::location::{
@@ -22,7 +23,10 @@ use fsl_package::{EmitRefusal, ImportViewRefusal};
 use fsl_semantics::check::Edge;
 use fsl_semantics::check::TypeInvariantRefusal;
 use fsl_semantics::check::{AssemblyCause, AssemblyError, AssemblyRefusal};
-use fsl_semantics::check::{CheckCause, DispatchLinkCause, KeyFault, ProtocolAnchorCause, ProtocolReferenceCause, SemanticCheckRefusal, TemporalCause};
+use fsl_semantics::check::{
+    CheckCause, DispatchLinkCause, KeyFault, ProtocolAnchorCause, ProtocolReferenceCause,
+    SemanticCheckRefusal, TemporalCause,
+};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::refusal::MemberPath;
 
@@ -308,7 +312,9 @@ fn an_implementation_gap_is_unsupported() {
 #[trace("TC-861", "FR-341-AC-5")]
 #[test]
 fn an_unbuilt_refinement_feature_is_unsupported_and_a_list_defect_is_refused() {
-    use fsl_semantics::check::{ListDefect, ListDefectKind, RefinementCause, RefinementRefusal, UnsupportedFeature};
+    use fsl_semantics::check::{
+        ListDefect, ListDefectKind, RefinementCause, RefinementRefusal, UnsupportedFeature,
+    };
     let refinement = |cause| {
         CheckCause::Refinement(Edge::new(RefinementRefusal {
             refinement: "CasTwice".to_owned(),

@@ -92,9 +92,7 @@ pub use request::{
     ReadLimits, RecordSupplies, RequestRefusal, RequestSlot, SettlementRequest, SlotFill,
     DEFAULT_MAX_WORK, FORMAT,
 };
-pub use result_pair::{
-    PairFreshness, PlannerResultPair, PlannerResultPairError, PAIR_FORMAT,
-};
+pub use result_pair::{PairFreshness, PlannerResultPair, PlannerResultPairError, PAIR_FORMAT};
 pub use settle::{
     settle, Budget, Conclusion, ConclusionExtent, PlannerCause, PlannerResult, PlannerValue,
     SettleRefusal, SlotOutcome, SlotValue,

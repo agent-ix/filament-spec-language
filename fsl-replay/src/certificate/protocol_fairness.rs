@@ -14,6 +14,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::protocol::CheckedProtocol;
+use filament_checked::model::protocol::CheckedScheduling;
+use filament_checked::model::protocol::ControlStep;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::protocol::{CheckedProtocolFairness, CheckedProtocolTarget};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
@@ -27,9 +30,6 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{ConstraintError, SubjectSystem, TransitionNumbering};
 use fsl_package::protocol_view::{ControlBody, ProtocolExecutionView, Scheduling};
-use filament_checked::model::protocol::CheckedProtocol;
-use filament_checked::model::protocol::CheckedScheduling;
-use filament_checked::model::protocol::ControlStep;
 use ix_trace_rs::implements;
 
 use crate::certificate::fairness::enablement_constraint;
@@ -565,9 +565,7 @@ fn route_scheduler(
     route: ProtocolRoute<'_>,
 ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
     let adversarial = match route {
-        ProtocolRoute::Source(protocol) => {
-            protocol.scheduling() == CheckedScheduling::Adversarial
-        }
+        ProtocolRoute::Source(protocol) => protocol.scheduling() == CheckedScheduling::Adversarial,
         ProtocolRoute::Package { view, .. } => {
             view.protocol.scheduling() == Some(Scheduling::Adversarial)
         }

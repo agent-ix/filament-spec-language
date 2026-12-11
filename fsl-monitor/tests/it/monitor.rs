@@ -8,16 +8,17 @@ use crate::shared_world::ModelDocuments;
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use fsl_foundation::diagnostic::StageFailure;
 use fsl_monitor::monitor::{
     monitor, monitor_with_evaluator, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal,
     MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
-use fsl_foundation::diagnostic::StageFailure;
 use fsl_replay::spine::{
-    run_clause, ClauseDisposition, ClauseRunReport, ClauseRunRequest, ClauseRunSelection,
-    ClauseRunSource, DependencyInput, OverObject, PackageTemporalRequest, SpineLimits,
-    TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TraceInput,
+    run_clause, ClauseDisposition, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
+    DependencyInput, OverObject, PackageTemporalRequest, SpineLimits, TemporalTraceRefusal,
+    TemporalUndefinedCause, TemporalVerdict, TraceInput,
 };
+use fsl_replay::ClauseRunReport;
 use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};

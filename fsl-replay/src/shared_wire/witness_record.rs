@@ -433,7 +433,9 @@ impl ProtocolWitnessWire {
         record: &SeparatingWitnessRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<bool, CauseCodecError> {
-        use crate::id_text::funded::{effective_matches_node, identity_document, text_equal};
+        use crate::result::identity_admission::{
+            effective_matches_node, identity_document, text_equal,
+        };
         owner
             .admit_work(1)
             .map_err(CauseCodecError::OutputAdmission)?;
@@ -504,7 +506,9 @@ impl ProtocolWitnessWire {
         other: &Self,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<bool, CauseCodecError> {
-        use crate::id_text::funded::{effective_nodes_equal, identity_document, text_equal};
+        use crate::result::identity_admission::{
+            effective_nodes_equal, identity_document, text_equal,
+        };
         owner
             .admit_work(2)
             .map_err(CauseCodecError::OutputAdmission)?;
@@ -567,14 +571,14 @@ fn read_protocol_node(
     text: &str,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<filament_contract_model::CheckedNodeId, CauseCodecError> {
-    let document = crate::id_text::funded::identity_document(text, owner, true)?;
+    let document = crate::result::identity_admission::identity_document(text, owner, true)?;
     let locus = filament_contract_model::NativeJoinLocus {
         source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(0),
         form: "protocol_witness_node",
     };
     filament_contract_model::read_checked_node_id_with_budget(
         document.root(),
-        &mut crate::id_text::funded::IdentityAdmission::new(owner),
+        &mut crate::result::identity_admission::IdentityAdmission::new(owner),
         locus,
     )?
     .ok_or(CauseCodecError::Shape("deciding_element"))
@@ -594,7 +598,7 @@ fn protocol_nodes_equal(
     filament_contract_model::compare_checked_node_ids(
         left,
         right,
-        &mut crate::id_text::funded::IdentityAdmission::new(owner),
+        &mut crate::result::identity_admission::IdentityAdmission::new(owner),
         locus,
     )
     .map(|order| order.is_eq())
@@ -614,7 +618,7 @@ fn read_protocol_universe(
     text: &str,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<filament_exact::NodeKey, CauseCodecError> {
-    let mut admission = crate::id_text::funded::IdentityAdmission::new(owner);
+    let mut admission = crate::result::identity_admission::IdentityAdmission::new(owner);
     let key = fsl_foundation::node_wire::node_key_from_text_with_budget(text, &mut admission);
     admission.stopped()?;
     key.map_err(CauseCodecError::IdentityRead)

@@ -587,22 +587,23 @@ pub(super) fn fair_end_component_keys(
     use std::collections::{BTreeMap, BTreeSet};
 
     let captured = super::cyclic::CapturedStates::default();
-    let expanded =
-        super::cyclic::enumerate_graph_expanding::<filament_checked::model::probabilistic::CheckedPredicate>(
-            system,
-            target,
-            reference,
-            workload,
-            limits,
-            cancel,
-            identity_limits,
-            meter,
-            storage,
-            exclude_targets,
-            true,
-            Some(&captured),
-            expand,
-        )?;
+    let expanded = super::cyclic::enumerate_graph_expanding::<
+        filament_checked::model::probabilistic::CheckedPredicate,
+    >(
+        system,
+        target,
+        reference,
+        workload,
+        limits,
+        cancel,
+        identity_limits,
+        meter,
+        storage,
+        exclude_targets,
+        true,
+        Some(&captured),
+        expand,
+    )?;
     if expanded.states.keys().ne(graph.states.keys()) {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }

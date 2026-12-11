@@ -37,7 +37,7 @@ boundary.
 The checked terms SHALL live in the crate `filament-checked`, in the repository
 `agent-ix/filament-eval`, at [ADR-011](../decisions/ADR-011-stage-dag-and-dependency-architecture.md)
 §6.1 layer C: a shared leaf above SV, K and W and below FSL layer 3, RT and
-CG. The checker (`fsl-semantics` `check`, with the definition admission for the integer division law)
+CG. The checker (`fsl-semantics-check` `check`, with the definition admission for the integer division law)
 SHALL be the only code that constructs a checked term. The evaluator SHALL read checked terms from
 `filament-checked` and SHALL NOT reach the checker to evaluate one. Everything
 the separation moves keeps its meaning, its identities and its locations: a
@@ -509,8 +509,8 @@ SHALL construct a checked term:
 2. The only constructors of a checked term SHALL be the functions of
    `filament-checked`'s `construct` module, compiled only under its
    `construct` feature.
-3. In FSL, only `fsl-semantics` SHALL enable `construct`. FR-060 rule T12-G
-   SHALL allow calls into the `construct` module only from `fsl-semantics`'
+3. In FSL, only `fsl-semantics-check` SHALL enable `construct`. FR-060 rule T12-G
+   SHALL allow calls into the `construct` module only from `fsl-semantics-check`'s
    `check` and its descendant modules, and in addition from `value::definition` for `AdmittedIntegerDivision`,
    with no debt list.
 4. FR-059's direction check SHALL report, as an FB-05 violation, a resolved
@@ -569,8 +569,8 @@ fields with no key.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-400-AC-1 | `filament-checked`'s manifest names only `filament-semantic-value`, `filament-exact`, `filament-walk`, `filament-canonical`, `serde`, `thiserror` and `ix-trace-rs` as normal dependencies, each but `ix-trace-rs` with default features off, and names no FSL crate in any table. In FSL, TC-390's table check asserts that `fsl-semantics` is the only crate that enables `filament-checked`'s `construct` feature; a fixture manifest in which `fsl-eval` enables it fails the check, naming the crate and the table. | Test |
-| FR-400-AC-2 | The import-direction check reports, in the shipped (non-`#[cfg(test)]`) modules of `fsl-eval`, no `fsl_forms` item and no item defined in `fsl_semantics::check`, by any `fsl_semantics` path, other than `ValueFunctionFamily`, `ProtocolClauseFamily` and the package-admission items of FR-060 T12-H; `fsl-eval` names `WrongSnapshotCause` at `filament_semantic_value::call`. A fixture shipped `fsl-eval` module that imports `fsl_semantics::check::PackageDeclarations` is reported with its file and line. | Test |
+| FR-400-AC-1 | `filament-checked`'s manifest names only `filament-semantic-value`, `filament-exact`, `filament-walk`, `filament-canonical`, `serde`, `thiserror` and `ix-trace-rs` as normal dependencies, each but `ix-trace-rs` with default features off, and names no FSL crate in any table. In FSL, TC-390's table check asserts that `fsl-semantics-check` is the only crate that enables `filament-checked`'s `construct` feature; a fixture manifest in which `fsl-eval` enables it fails the check, naming the crate and the table. | Test |
+| FR-400-AC-2 | The import-direction check reports, in the shipped (non-`#[cfg(test)]`) modules of `fsl-eval`, no `fsl_forms` item and no item defined in `fsl_semantics_check::check`, by any `fsl_semantics` or `fsl_semantics_check` path, other than `ValueFunctionFamily`, `ProtocolClauseFamily` and the package-admission items of FR-060 T12-H; `fsl-eval` names `WrongSnapshotCause` at `filament_semantic_value::call`. A fixture shipped `fsl-eval` module that imports `fsl_semantics::check::PackageDeclarations` or `fsl_semantics_check::check::PackageDeclarations` is reported with its file and line. | Test |
 | FR-400-AC-3 | Run on the FSL tree, rule T12-G reports `passing`. A fixture call to a `filament_checked::construct` function from `fsl-eval`, `fsl-package` or `fsl-semantics`' `model` reports `failing` with the call site's file, line and module, and so does an `AdmittedIntegerDivision` constructor call from `model`. FR-059's check reports an RT graph whose `filament-checked` dependency enables `construct` as one FB-05 violation, and the same graph without the feature as clean. | Test |
 | FR-400-AC-4 | In FSL, outside `filament-checked`, a struct literal of `CheckedGraph`, `CheckedBody`, `Node` or `OperationSelection` and a write to a `Node` field each fail to compile, and each paired `no_run` block naming the same type compiles. In `agent-ix/filament-eval`'s own gate, a doctest of `filament-checked` built with default features, where `construct` is off, shows that a call to a `construct` function fails to compile; FSL cannot run that clause, because feature unification turns `construct` on for its workspace. | Test |
 | FR-400-AC-5 | No `fsl_semantics::` path to a moved item resolves: `fsl_semantics::check::CheckedBody`, `fsl_semantics::check::CheckedGraph`, `fsl_semantics::CheckedGraph`, and `fsl_semantics::model::key::DeclarationKey` each fail to compile from another crate, and no F or layer-2 path names a value that moved to SV. | Test |

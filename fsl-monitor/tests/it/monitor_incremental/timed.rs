@@ -56,7 +56,7 @@ fn batch(
     name: &str,
     positions: &[(bool, bool, ExactRational)],
     through: Option<ExactRational>,
-) -> spine::ClauseRunReport {
+) -> fsl_replay::ClauseRunReport {
     let rational = |value: ExactRational| {
         filament_exact::Rational::new(value.numerator().into(), value.denominator().into()).unwrap()
     };

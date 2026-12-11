@@ -3397,7 +3397,7 @@ fn expression_type_forms<'e>(roots: impl IntoIterator<Item = &'e Expression>) ->
                 | ExprNode::Stutter
                 | ExprNode::ProtocolReference { .. } => {}
                 // Not the S2 seam (`Typer::infer_form`'s own doc,
-                // `fsl-semantics/src/check/check/typing.rs`): an
+                // `fsl-semantics-check/src/check/check/typing.rs`): an
                 // unconditional probe arm so this match keeps compiling
                 // under `--cfg seam_probe`.
                 #[cfg(seam_probe)]

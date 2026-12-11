@@ -84,21 +84,13 @@ pub use timed_chain::{
     ChainRefusal, ReproducedTimedChain, TimedChain, TimedChainBranch, TimedChainState,
 };
 
-/// A complete canonical product-state key, encoded by the checker.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct ProbabilityProductKey(Vec<u8>);
+pub use crate::exact_probabilistic::{
+    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
+    ProbabilityCertificateRule,
+};
+pub use crate::product_action::ProbabilityProductKey;
 
 impl ProbabilityProductKey {
-    /// Construct a key from its canonical encoding.
-    pub fn from_canonical_bytes(bytes: Vec<u8>) -> Self {
-        Self(bytes)
-    }
-
-    /// The canonical product-state encoding.
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
-
     pub(crate) fn same_model_state_with_limits(
         &self,
         other: &Self,
@@ -403,7 +395,7 @@ pub fn digital_probability_product_key(
         DigitalProductMembersError::Shape(error) => error,
         DigitalProductMembersError::Admission(_) => ExactProbabilityGraphError::ExpansionRefused,
     })?;
-    let key = canonical_json(&product).map(ProbabilityProductKey);
+    let key = canonical_json(&product).map(ProbabilityProductKey::from_canonical_bytes);
     filament_canonical::drop_value(product);
     key
 }
@@ -827,70 +819,6 @@ pub enum ProbabilityObjective {
     WorkloadMinimum,
     /// As [`Self::WorkloadMinimum`], the maximum, for a `<=` bound.
     WorkloadMaximum,
-}
-
-/// An exact certificate rejection and the first canonical state at fault.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProbabilityCertificateRejection {
-    /// The failed FR-201 condition.
-    pub rule: ProbabilityCertificateRule,
-    /// The state or member at which it failed.
-    pub at: ProbabilityCertificateLocus,
-}
-
-/// The exact-certificate rejection rules implemented by this checker core.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProbabilityCertificateRule {
-    /// A certificate value does not equal the recomputed Bellman value.
-    InequalityFails,
-    /// A structurally valid certificate's initial value misses the claim bound.
-    ThresholdMissed,
-    /// A certificate omits, duplicates, or adds a state value.
-    Malformed,
-    /// A positive non-target state has no required progress rank.
-    RankMissing,
-    /// A rank fails its profile's progress or exact-height/debt condition.
-    RankBroken,
-}
-
-/// The checked component of a conditional probability certificate.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProbabilityCertificatePart {
-    /// The satisfied-and-activated numerator.
-    Numerator,
-    /// The activation denominator.
-    Denominator,
-    /// The original active-history long-run envelope.
-    Post,
-    /// The proper conditional reset optimum.
-    Reset,
-}
-impl ProbabilityCertificatePart {
-    /// Canonical published part spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Numerator => "numerator",
-            Self::Denominator => "denominator",
-            Self::Post => "post",
-            Self::Reset => "reset",
-        }
-    }
-}
-
-/// The locus of an exact-certificate rejection.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProbabilityCertificateLocus {
-    /// A full probabilistic product state key.
-    ProductState(ProbabilityProductKey),
-    /// A full state key and its failing conditional-certificate component.
-    ProductPart {
-        /// Complete probabilistic product key.
-        key: ProbabilityProductKey,
-        /// The independently checked part.
-        part: ProbabilityCertificatePart,
-    },
-    /// A malformed certificate member.
-    Member(&'static str),
 }
 
 /// Evidence produced only by the independent exact certificate checker.

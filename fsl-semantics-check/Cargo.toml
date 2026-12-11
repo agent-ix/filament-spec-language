@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "fsl-semantics-check"
+version = "0.1.0"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "ADR-041 rank-3 check core, family checkers and checked source metadata for FSL"
+
+[features]
+default = []
+# Unit-test modules with the 100,000-depth stress cases run under this
+# feature; the default variant excludes those modules.
+test-heavy = []
+# Mirrors the integration allocator target that suppresses conflicting allocator tests.
+allocation-counter-tests = []
+# Test-only fixtures and views (`check::family::fixtures`, `check::test_support`,
+# `family::test_support` and the items widened to `pub` only for tests). Only a
+# `[dev-dependencies]` entry may enable this: the root crate's
+# `tests/it/family_outcome_layering.rs`
+# (`no_shipped_dependency_enables_test_support`) refuses any normal or build
+# dependency that does.
+test-support = ["fsl-forms/test-support", "fsl-semantics-model/test-support", "fsl-semantics-library/test-support"]
+
+# ADR-011 §6.1 layer 3 depends on "2, F, SV, K" only; FCD crates belong to the
+# outer `fsl-model-intake` adapter. The root crate's `tests/it/family_outcome_layering.rs`
+# (TC-390) asserts that this table names no other workspace crate.
+[dependencies]
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+fsl-forms = { path = "../fsl-forms" }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-semantics-value = { path = "../fsl-semantics-value" }
+fsl-semantics-model = { path = "../fsl-semantics-model" }
+fsl-semantics-library = { path = "../fsl-semantics-library" }
+filament-exact = { workspace = true }
+# ADR-011 §6.1 layer C: the checked terms the evaluator reads (FR-400). The
+# checker is the one member crate that constructs them.
+filament-checked = { workspace = true, features = ["construct"] }
+# ADR-011 §6.1 layer SV: the shared no_std semantic-value leaf.
+filament-semantic-value = { workspace = true }
+# FR-307's identity projection reads the IR-owned closed V2 node-tag
+# vocabulary; it must not carry a second FSL copy that can drift from I2.
+filament-contract-model = { workspace = true }
+# ADR-011 §6.1 layer W: the shared no_std walker toolkit (ADR-030 D-1).
+filament-walk = { workspace = true }
+serde_json = { version = "1.0.151", features = ["unbounded_depth", "raw_value", "arbitrary_precision"] }
+# ADR-013 §2 (ADR-013:113): the one RFC 8785 implementation.
+filament-canonical = { workspace = true, features = ["std", "serde_json"] }
+thiserror = "2.0.20"
+# FSpec FR-450 "Rust spellings": the identifier syntax of a `guarantee` declaration's Rust strings.
+unicode-ident = "1.0.24"
+unicode-normalization = "0.1.25"
+
+[dev-dependencies]
+fsl-semantics-model = { path = "../fsl-semantics-model", features = ["test-support"] }
+fsl-semantics-library = { path = "../fsl-semantics-library", features = ["test-support"] }
+# Tests run S1 directly (FR-091-AC-20). Shipped code reaches S1 only through
+# `fsl_forms::cst`: layer 3 has no layer-1 dependency (ADR-011 §6.1).
+fsl-cst = { path = "../fsl-cst" }
+# `test_package_input` reads each fixture's `package.identity`.
+serde = { version = "1.0.228", features = ["derive"] }
+# The owner's audited allocator fixture isolates denial to the current test thread.
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }
+# Source scans in the check tests parse their own crate.
+syn = { version = "2.0.119", features = ["full", "visit"] }
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+# The ordered charge log (`Meter::admitted_charges`) the
+# charge-sequence tests assert. A production meter keeps a count only; only
+# this dev-dependency enables `test-support`.
+filament-exact = { workspace = true, features = ["test-support"] }
+# FR-400-AC-9: only this dev-dependency enables `filament-checked`'s `test-support`.
+filament-checked = { workspace = true, features = ["test-support"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+# FR-063: `seam_probe` is the `RUSTFLAGS`-set `--cfg` `xtask seam-probe`
+# builds this crate under (see the root crate's own `[lints.rust]` note);
+# `seam_probe_downstream` is set only in its build of the crates above this
+# one (`FamilyKind::catalog_code_prefix`'s own comment says why).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_downstream)", "cfg(kani)"] }
+
+[lints.clippy]
+all = "deny"

@@ -47,6 +47,37 @@ pub struct TaskTransitionTemplate {
     pub priority: Option<u64>,
 }
 
+/// Why a `task_product` value is not a `TaskProductCertificate`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TaskProductShapeReason {
+    /// A required member is absent.
+    Missing,
+    /// A member the definition does not name.
+    UnknownMember,
+    /// The value is of another JSON kind.
+    WrongKind,
+    /// An integer outside its range, or a string that is not the canonical
+    /// spelling of its type, or a rational not in lowest terms.
+    NotCanonical,
+    /// An enumerated spelling the definition does not list.
+    UnknownVariant,
+    /// Members that are individually valid but contradict each other, such
+    /// as a closure label that does not belong to the method, a cap the
+    /// method forbids, or an empty `queue_bounds`.
+    Inconsistent,
+}
+
+/// A `task_product` value that is not a `TaskProductCertificate`, with the
+/// JSON pointer (relative to the member) of the first offence.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("task_product{pointer}: {reason:?}")]
+pub struct TaskProductShapeRefusal {
+    /// The JSON pointer of the offence, empty for the member itself.
+    pub pointer: String,
+    /// What is wrong there.
+    pub reason: TaskProductShapeReason,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

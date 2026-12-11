@@ -1628,7 +1628,8 @@ mod tests {
             fsl_package_base::wire_id::resolved_package_value(package.package().bytes()).unwrap();
         let raw_nodes = raw["semantic_graph"]["nodes"].as_array().unwrap();
         let graph =
-            fsl_package_base::wire_id::WireGraph::read_package_bytes(package.package().bytes()).unwrap();
+            fsl_package_base::wire_id::WireGraph::read_package_bytes(package.package().bytes())
+                .unwrap();
         let positions: Vec<_> = raw_nodes
             .iter()
             .enumerate()

@@ -1823,7 +1823,8 @@ fn validate_model_subject_target<P: FamilyPayload>(
         root.clone(),
         filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
     );
-    let expected_model = fsl_package_base::obligation_identity::ModelIdentity::new(root.package().to_owned());
+    let expected_model =
+        fsl_package_base::obligation_identity::ModelIdentity::new(root.package().to_owned());
     if envelope.clause_node() == root
         && occurrence == &expected_key
         && identity.node() == root

@@ -27,10 +27,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 33
+upward = 21
 sideways = 0
-scc_modules = 33
-items_upward = 152
+scc_modules = 31
+items_upward = 136
 items_sideways = 0
 
 [[crates]]
@@ -40,7 +40,8 @@ rank = 0
 # FrameOperation is target-owned; witness re-exports its existing public path.
 paths = [
     "axes", "bounds", "canonical_atom", "fault", "heavy_test", "id_text", "identity",
-    "limits", "proof_result", "reference_budget", "result", "written_operation",
+    "limits", "proof_result", "reference_budget", "result", "result::identity_admission",
+    "written_operation",
     "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
     "witness", "witness_entry_name",
     "exact_probabilistic", "plan_certificate_transport", "product_action", "reference_codec",
@@ -75,9 +76,9 @@ name = "spine"
 package = "fsl-replay-spine"
 rank = 1
 paths = [
-    "admitted", "application", "backends", "build_inventory", "call_replay_context",
+    "admitted", "application", "backends", "build_inventory",
     "call_requirements", "call_site", "compile", "execute::scalar_site::walk",
-    "object_environment", "replay_model_input", "request", "scalar::operator",
+    "object_environment", "object_reference_witness", "replay_model_input", "request", "scalar::operator",
     "source_inventory", "spine", "spine_eval_api",
 ]
 
@@ -113,7 +114,10 @@ paths = [
 name = "clause"
 package = "fsl-replay-clause"
 rank = 4
-paths = ["clause_evaluation", "spine::clause"]
+paths = [
+    "clause_evaluation", "spine::clause", "spine::native_result::clause_report",
+    "spine::refinement::clause_report",
+]
 
 [[crates]]
 name = "settle"
@@ -124,7 +128,7 @@ paths = [
     "model_check::hyper_settle", "model_check::refinement_settle", "model_check::settle",
     "model_check::step_safety", "model_check::step_settle",
     "proof_result::cross_check", "proof_result::plugin",
-    "proof_result::plugin_replay", "proof_result::settlement",
+    "proof_result::plugin_replay", "proof_result::settlement", "call_replay_context",
     "outcome::recording_accounting", "result::wire", "settle",
 ]
 

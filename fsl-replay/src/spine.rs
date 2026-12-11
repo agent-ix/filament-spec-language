@@ -57,7 +57,6 @@ use fsl_semantics::model::intake::{UnitIntakeCause, UnitIntakeRefusal};
 use fsl_semantics::model::refusal::MemberPath;
 use ix_trace_rs::implements;
 
-pub(crate) mod analysis_key;
 mod clocks;
 mod run_vocabulary;
 pub use run_vocabulary::{
@@ -316,8 +315,8 @@ pub use clause::{
     AdmittedPosition, AdmittedValue, Advance, AuthenticatedTemporalSelection,
     AuthenticationFailure, CarriedClauseLimits, ClauseDisposition, ClauseMark, ClauseOpen,
     ClauseProgress, ClauseRefusal, ClauseRun, ClauseRunBatchOutcome, ClauseRunBatchRefusal,
-    ClauseRunRefusal, ClauseRunReport, ClauseRunUsage, ClauseState, ClauseTraceKind,
-    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentEventRefusal,
+    ClauseRunRefusal, ClauseRunUsage, ClauseState, ClauseTraceKind, ConsequentContext,
+    ConsequentContextKind, ConsequentContextRef, ConsequentEventRefusal,
     ConsequentObservationLimits, ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState,
     CorrectionRecord, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
     FiniteWindowSupport, LateEntry, PackageAuthentication, PackageBehaviours,

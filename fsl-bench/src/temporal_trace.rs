@@ -9,10 +9,10 @@ use filament_exact::ScalarLimits;
 use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 use fsl_package::ClockConfiguration;
 use fsl_replay::spine::{
-    self, ClauseDisposition, ClauseRunReport, ClauseRunRequest, ClauseRunSelection,
-    ClauseRunSource, RequestClocks, TimestampedObservation, TimestampedWindow, TraceBinding,
-    TraceInput,
+    self, ClauseDisposition, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, RequestClocks,
+    TimestampedObservation, TimestampedWindow, TraceBinding, TraceInput,
 };
+use fsl_replay::ClauseRunReport;
 use fsl_replay::{DocumentRef, SourceIdentity};
 use fsl_semantics::model::observation::AdmissionFailure;
 

@@ -81,7 +81,6 @@ impl SolverMethod {
             Self::Unclassified => "unclassified",
         }
     }
-
 }
 
 impl Serialize for SolverMethod {

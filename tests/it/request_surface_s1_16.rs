@@ -3131,6 +3131,7 @@ fn only_fsl_command_names_the_tl_crates() {
         "fsl-forms",
         "fsl-semantics",
         "fsl-semantics-library",
+        "fsl-semantics-check",
         "fsl-package",
         "fsl-route",
         "fsl-eval",
@@ -5107,8 +5108,8 @@ fn package_window_adapter_controls(
         "the no-ledger entry cannot consume or replace an unrelated original owner"
     );
     assert_eq!(
-        replay::write_clause_run_result(&legacy).unwrap(),
-        replay::write_clause_run_result(&full).unwrap(),
+        replay::write_clause_run_result(legacy.as_ref()).unwrap(),
+        replay::write_clause_run_result(full.as_ref()).unwrap(),
         "the complete native result agrees with the explicit original-ledger entry"
     );
     let legacy_window = legacy.finite_window.as_ref().unwrap();

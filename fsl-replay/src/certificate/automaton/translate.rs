@@ -44,7 +44,7 @@ use crate::certificate::automaton::counters::{
 use crate::certificate::automaton::dnf::Dnf;
 use crate::certificate::automaton::error::AutomatonError;
 use crate::certificate::automaton::formula::{
-    invariant, lower, FutureKind, Ir, Lowered, Node, AutomatonNodeId, SourceOccurrence, Window,
+    invariant, lower, AutomatonNodeId, FutureKind, Ir, Lowered, Node, SourceOccurrence, Window,
 };
 use crate::certificate::automaton::gba::{Gba, GbaBuilder, Transition};
 use crate::certificate::automaton::key::{
@@ -1038,7 +1038,9 @@ struct Config {
 
 impl Config {
     fn key_value(&self) -> Enc {
-        let id = |node: AutomatonNodeId| crate::certificate::automaton::key::text(node.index().to_string());
+        let id = |node: AutomatonNodeId| {
+            crate::certificate::automaton::key::text(node.index().to_string())
+        };
         let must = Enc::Array(self.must.iter().copied().map(id).collect());
         let counters = Enc::Array(
             self.counters
@@ -1097,7 +1099,10 @@ impl Config {
 
 impl Config {
     /// This state with each node replaced by its image under `map`.
-    fn exchanged(&self, map: &BTreeMap<AutomatonNodeId, AutomatonNodeId>) -> Result<Self, AutomatonError> {
+    fn exchanged(
+        &self,
+        map: &BTreeMap<AutomatonNodeId, AutomatonNodeId>,
+    ) -> Result<Self, AutomatonError> {
         let image = |id: &AutomatonNodeId| {
             map.get(id)
                 .copied()
@@ -1436,7 +1441,8 @@ impl Translator {
             if self.ir.has_future(*id) {
                 continue;
             }
-            let value_of = |operand: AutomatonNodeId| values.get(operand.index()).copied().unwrap_or(false);
+            let value_of =
+                |operand: AutomatonNodeId| values.get(operand.index()).copied().unwrap_or(false);
             let value = match self.ir.node(*id)? {
                 Node::Constant(value) => value,
                 Node::Atom(_) => false,
@@ -1748,7 +1754,11 @@ impl Translator {
     }
 
     /// Start the lower-bound-0 operator `id` at this position.
-    fn activate(&self, mut branch: Branch, id: AutomatonNodeId) -> Result<Progress, AutomatonError> {
+    fn activate(
+        &self,
+        mut branch: Branch,
+        id: AutomatonNodeId,
+    ) -> Result<Progress, AutomatonError> {
         if !branch.activated.insert(id) {
             return Ok(Progress::Continue(vec![branch]));
         }
@@ -1938,7 +1948,12 @@ impl Translator {
     /// `eventually` start does not replace an earlier one, since a start that
     /// arrives every position would otherwise reset the delay before it ever
     /// reached 0 and the eventuality would never be promised.
-    fn add_shift(&self, next: &mut Next, core: AutomatonNodeId, delay: u64) -> Result<(), AutomatonError> {
+    fn add_shift(
+        &self,
+        next: &mut Next,
+        core: AutomatonNodeId,
+        delay: u64,
+    ) -> Result<(), AutomatonError> {
         let Node::Future { kind, window, .. } = self.ir.node(core)? else {
             return Err(invariant("shifted-node-is-a-future-operator"));
         };
