@@ -70,106 +70,80 @@ impl From<OutputAdmissionFailure> for ArenaError {
     }
 }
 
-impl ArenaNames {
-    /// The names of one protocol clause, from its controls and channels
-    /// by declared name, its roles, `finish` member and clause node, and
-    /// the premises that give each channel its ends.
-    pub(crate) fn from_parts(
-        named_controls: Vec<(String, CheckedNodeId)>,
-        named_channels: Vec<(String, CheckedNodeId)>,
-        mut roles: Vec<CheckedNodeId>,
-        finish: CheckedNodeId,
-        clause: CheckedNodeId,
-        premises: &ProtocolPremises,
-    ) -> Self {
-        // A name two nodes share resolves to neither.
-        let by_name = |named: Vec<(String, CheckedNodeId)>| {
-            let mut held: BTreeMap<String, Option<CheckedNodeId>> = BTreeMap::new();
-            for (name, id) in named {
-                held.entry(name)
-                    .and_modify(|shared| *shared = None)
-                    .or_insert_with(|| Some(id));
-            }
-            held
-        };
-        roles.sort();
-        let index = |id: &CheckedNodeId| roles.binary_search(id).ok();
-        let mut ends = BTreeMap::new();
-        for channel in &premises.channels {
-            if let (Some(sender), Some(receiver)) =
-                (index(&channel.sender), index(&channel.receiver))
-            {
-                ends.insert(channel.channel.clone(), (sender, receiver));
-            }
+/// The names of one protocol clause, from its controls and channels
+/// by declared name, its roles, `finish` member and clause node, and
+/// the premises that give each channel its ends.
+pub(crate) fn arena_names_from_parts(
+    named_controls: Vec<(String, CheckedNodeId)>,
+    named_channels: Vec<(String, CheckedNodeId)>,
+    mut roles: Vec<CheckedNodeId>,
+    finish: CheckedNodeId,
+    clause: CheckedNodeId,
+    premises: &ProtocolPremises,
+) -> ArenaNames {
+    // A name two nodes share resolves to neither.
+    let by_name = |named: Vec<(String, CheckedNodeId)>| {
+        let mut held: BTreeMap<String, Option<CheckedNodeId>> = BTreeMap::new();
+        for (name, id) in named {
+            held.entry(name)
+                .and_modify(|shared| *shared = None)
+                .or_insert_with(|| Some(id));
         }
-        Self {
-            controls: by_name(named_controls),
-            channels: by_name(named_channels),
-            ends,
-            roles,
-            finish,
-            clause,
+        held
+    };
+    roles.sort();
+    let index = |id: &CheckedNodeId| roles.binary_search(id).ok();
+    let mut ends = BTreeMap::new();
+    for channel in &premises.channels {
+        if let (Some(sender), Some(receiver)) = (index(&channel.sender), index(&channel.receiver)) {
+            ends.insert(channel.channel.clone(), (sender, receiver));
         }
     }
-
-    /// The roles, ascending by node.
-    #[must_use]
-    pub fn roles(&self) -> &[CheckedNodeId] {
-        &self.roles
+    ArenaNames {
+        controls: by_name(named_controls),
+        channels: by_name(named_channels),
+        ends,
+        roles,
+        finish,
+        clause,
     }
+}
 
-    /// The `finish` member: the progress and terminal obligation.
-    #[must_use]
-    pub fn finish(&self) -> &CheckedNodeId {
-        &self.finish
-    }
+/// The control `fsl-eval` names by the path `path`: `fsl-eval` exposes
+/// a step's control only as this string.
+#[ix_trace_rs::string_edge]
+pub(crate) fn node<'a>(names: &'a ArenaNames, path: &str) -> Result<&'a CheckedNodeId, ArenaError> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    names
+        .controls
+        .get(name)
+        .and_then(Option::as_ref)
+        .ok_or_else(|| ArenaError::UnnamedNode(path.to_owned()))
+}
 
-    /// Borrow the stored control-name entries, including their ambiguity marks.
-    pub fn control_members(&self) -> &BTreeMap<String, Option<CheckedNodeId>> {
-        &self.controls
-    }
+/// The channel `fsl-eval` names `qualified`: `fsl-eval` exposes a
+/// step's channel only as this string.
+#[ix_trace_rs::string_edge]
+pub(crate) fn channel_node<'a>(
+    names: &'a ArenaNames,
+    qualified: &str,
+) -> Result<&'a CheckedNodeId, ArenaError> {
+    let name = qualified.rsplit("::").next().unwrap_or(qualified);
+    names
+        .channels
+        .get(name)
+        .and_then(Option::as_ref)
+        .ok_or_else(|| ArenaError::UnnamedNode(qualified.to_owned()))
+}
 
-    /// Borrow the stored channel-name entries, including their ambiguity marks.
-    pub fn channel_members(&self) -> &BTreeMap<String, Option<CheckedNodeId>> {
-        &self.channels
-    }
-
-    /// The clause: the holder of the safety obligations.
-    #[must_use]
-    pub fn clause(&self) -> &CheckedNodeId {
-        &self.clause
-    }
-
-    /// The control `fsl-eval` names by the path `path`: `fsl-eval` exposes
-    /// a step's control only as this string.
-    #[ix_trace_rs::string_edge]
-    pub(crate) fn node(&self, path: &str) -> Result<&CheckedNodeId, ArenaError> {
-        let name = path.rsplit('/').next().unwrap_or(path);
-        self.controls
-            .get(name)
-            .and_then(Option::as_ref)
-            .ok_or_else(|| ArenaError::UnnamedNode(path.to_owned()))
-    }
-
-    /// The channel `fsl-eval` names `qualified`: `fsl-eval` exposes a
-    /// step's channel only as this string.
-    #[ix_trace_rs::string_edge]
-    pub(crate) fn channel_node(&self, qualified: &str) -> Result<&CheckedNodeId, ArenaError> {
-        let name = qualified.rsplit("::").next().unwrap_or(qualified);
-        self.channels
-            .get(name)
-            .and_then(Option::as_ref)
-            .ok_or_else(|| ArenaError::UnnamedNode(qualified.to_owned()))
-    }
-
-    /// The (sender, receiver) roles of the channel `fsl-eval` names
-    /// `qualified`.
-    fn channel(&self, qualified: &str) -> Result<(usize, usize), ArenaError> {
-        self.ends
-            .get(self.channel_node(qualified)?)
-            .copied()
-            .ok_or_else(|| ArenaError::UnnamedNode(qualified.to_owned()))
-    }
+/// The (sender, receiver) roles of the channel `fsl-eval` names
+/// `qualified`.
+fn channel(names: &ArenaNames, qualified: &str) -> Result<(usize, usize), ArenaError> {
+    names
+        .ends
+        .get(channel_node(names, qualified)?)
+        .copied()
+        .ok_or_else(|| ArenaError::UnnamedNode(qualified.to_owned()))
 }
 
 /// What a play has shown its roles: each started instance's captures, as
@@ -582,20 +556,20 @@ impl Arena<'_, '_> {
         let path = transition.node().unwrap_or_default();
         let (role, receive_from) = match transition.kind() {
             StepKind::Send => {
-                let channel = transition
+                let channel_name = transition
                     .send_record()
                     .map(|record| record.channel())
                     .ok_or_else(|| unnamed(path))?;
-                (self.names.channel(channel)?.0, None)
+                (channel(&self.names, channel_name)?.0, None)
             }
             StepKind::Receive => {
-                let (channel, _, _) = transition.received().ok_or_else(|| unnamed(path))?;
-                let (sender, receiver) = self.names.channel(channel)?;
+                let (channel_name, _, _) = transition.received().ok_or_else(|| unnamed(path))?;
+                let (sender, receiver) = channel(&self.names, channel_name)?;
                 (receiver, Some(sender))
             }
             _ => return Ok(None),
         };
-        let node = self.names.node(path)?.clone();
+        let node = node(&self.names, path)?.clone();
         let payload = self
             .system
             .binder_record_bytes(transition)?

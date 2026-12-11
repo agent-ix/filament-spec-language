@@ -435,7 +435,9 @@ checker code (`certificate/**`, `contract_check/**`, `model_check/replay/**`).
 **Arena and product evidence below the engines (QSL-4419).** `ArenaNames`,
 `RoleStep` and `FindingValue` of a protocol arena, and `ProductEvidence` with
 `HyperProductMember` of a hyper product certificate, are base data. The arena
-builder, `ArenaNames::from_parts` and the product checks stay above. The new
+builder, the `arena_names_from_parts` constructor and the deciding node and
+channel lookups stay above as free functions; the stored-field getters stay
+beside `ArenaNames` at base rank. The product checks stay above. The new
 `protocol_analysis/arena/vocabulary.rs` falls under `protocol_analysis/**`
 (out of scope) and `certificate/product/vocabulary.rs` is checker code
 (`certificate/**`).

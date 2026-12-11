@@ -160,7 +160,11 @@ fn step(
     // A `finish` step names the clause's `finish` member, not a control.
     let node = match (transition.kind(), transition.node()) {
         (StepKind::Finish, _) => Some(names.finish().clone()),
-        (_, Some(path)) => Some(names.node(path).map_err(|_| unnamed(path))?.clone()),
+        (_, Some(path)) => Some(
+            crate::protocol_analysis::arena::node(names, path)
+                .map_err(|_| unnamed(path))?
+                .clone(),
+        ),
         (_, None) => None,
     };
     let channel = match transition.kind() {
@@ -170,8 +174,7 @@ fn step(
     };
     let channel = match channel {
         Some(qualified) => Some(
-            names
-                .channel_node(qualified)
+            crate::protocol_analysis::arena::channel_node(names, qualified)
                 .map_err(|_| unnamed(qualified))?
                 .clone(),
         ),

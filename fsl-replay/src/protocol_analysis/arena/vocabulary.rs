@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use filament_contract_model::CheckedNodeId;
 
-use crate::protocol_analysis::{Observed, StrategyAction};
+use crate::protocol_analysis::strategy::{Observed, StrategyAction};
 
 /// The names the arena's steps resolve to in the linked package.
 pub struct ArenaNames {
@@ -22,6 +22,36 @@ pub struct ArenaNames {
     pub(super) finish: CheckedNodeId,
     /// The holder of the safety obligations: the clause.
     pub(super) clause: CheckedNodeId,
+}
+
+impl ArenaNames {
+    /// The roles, ascending by node.
+    #[must_use]
+    pub fn roles(&self) -> &[CheckedNodeId] {
+        &self.roles
+    }
+
+    /// The `finish` member: the progress and terminal obligation.
+    #[must_use]
+    pub fn finish(&self) -> &CheckedNodeId {
+        &self.finish
+    }
+
+    /// Borrow the stored control-name entries, including their ambiguity marks.
+    pub fn control_members(&self) -> &BTreeMap<String, Option<CheckedNodeId>> {
+        &self.controls
+    }
+
+    /// Borrow the stored channel-name entries, including their ambiguity marks.
+    pub fn channel_members(&self) -> &BTreeMap<String, Option<CheckedNodeId>> {
+        &self.channels
+    }
+
+    /// The clause: the holder of the safety obligations.
+    #[must_use]
+    pub fn clause(&self) -> &CheckedNodeId {
+        &self.clause
+    }
 }
 
 /// A role's step: the role (an index into [`ArenaNames::roles`]), its action

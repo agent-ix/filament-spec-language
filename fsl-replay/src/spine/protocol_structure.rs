@@ -672,7 +672,7 @@ pub fn arena_names(
             })
             .collect()
     };
-    Ok(crate::protocol_analysis::arena::ArenaNames::from_parts(
+    Ok(crate::protocol_analysis::arena::arena_names_from_parts(
         named(view.controls()),
         named(view.channels()),
         view.roles().iter().map(|id| (*id).clone()).collect(),
