@@ -2577,7 +2577,7 @@ fn evaluate_node_arguments(
             argument: StepArgument::Parameter(index),
         };
         let evaluated = match super::read::read_expression(
-            expression,
+            *expression,
             concrete_system,
             &observed,
             bindings.clone(),

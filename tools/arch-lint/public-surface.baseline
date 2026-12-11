@@ -34707,15 +34707,14 @@ baseline	fsl-replay	enum	refinement::protocol_system::ReplayStop
 origin	fsl-replay	enum	refinement::protocol_witness::RefinementWitnessError
 baseline	fsl-replay	enum	refinement::protocol_witness::RefinementWitnessError
 origin	fsl-replay	enum	refinement::read::MappingExpressionView
-baseline	fsl-replay	enum	refinement::read::MappingExpressionView
+baseline	fsl-replay	enum	refinement::read::vocabulary::MappingExpressionView	replaces	fsl-replay	enum	refinement::read::MappingExpressionView
 origin	fsl-replay	enum	refinement::read::MappingTarget
-baseline	fsl-replay	enum	refinement::read::MappingTarget
 origin	fsl-replay	enum	refinement::read::ObjectMappingView
-baseline	fsl-replay	enum	refinement::read::ObjectMappingView
+baseline	fsl-replay	enum	refinement::read::vocabulary::ObjectMappingView	replaces	fsl-replay	enum	refinement::read::ObjectMappingView
 origin	fsl-replay	enum	refinement::read::RefinementMemberView
-baseline	fsl-replay	enum	refinement::read::RefinementMemberView
+baseline	fsl-replay	enum	refinement::read::vocabulary::RefinementMemberView	replaces	fsl-replay	enum	refinement::read::RefinementMemberView
 origin	fsl-replay	enum	refinement::read::StepMappingView
-baseline	fsl-replay	enum	refinement::read::StepMappingView
+baseline	fsl-replay	enum	refinement::read::vocabulary::StepMappingView	replaces	fsl-replay	enum	refinement::read::StepMappingView
 origin	fsl-replay	enum	refinement::step::ProtocolRelationError
 baseline	fsl-replay	enum	refinement::step::ProtocolRelationError
 origin	fsl-replay	enum	refinement::step::ProtocolStateRelation
@@ -54154,21 +54153,14 @@ baseline	fsl-replay	trait	outcome::diagnostic_encoding::Sealed
 origin	fsl-replay	trait	plan_certificate::types::PlanRules
 baseline	fsl-replay	trait	plan_certificate::types::PlanRules
 origin	fsl-replay	trait	refinement::read::FieldMapping
-baseline	fsl-replay	trait	refinement::read::FieldMapping
 origin	fsl-replay	trait	refinement::read::MappingExpression
-baseline	fsl-replay	trait	refinement::read::MappingExpression
 origin	fsl-replay	trait	refinement::read::ObjectMapping
-baseline	fsl-replay	trait	refinement::read::ObjectMapping
 origin	fsl-replay	trait	refinement::read::PopulationMapping
-baseline	fsl-replay	trait	refinement::read::PopulationMapping
 origin	fsl-replay	trait	refinement::read::RefinementRead
-baseline	fsl-replay	trait	refinement::read::RefinementRead
 origin	fsl-replay	trait	refinement::read::RefinementWorld
-baseline	fsl-replay	trait	refinement::read::RefinementWorld
 origin	fsl-replay	trait	refinement::read::StepMapping
-baseline	fsl-replay	trait	refinement::read::StepMapping
 origin	fsl-replay	trait	refinement::read::sealed::Sealed
-baseline	fsl-replay	trait	refinement::read::sealed::Sealed
+baseline	fsl-replay	trait	refinement::read::vocabulary::sealed::Sealed	replaces	fsl-replay	trait	refinement::read::sealed::Sealed
 baseline	fsl-replay	trait	scalar::ScalarAgreementView	replaces	fsl-replay	reexport	ScalarAgreement::claim
 origin	fsl-replay	trait	spine::native_result::label::FormatMarker
 baseline	fsl-replay	trait	spine::native_result::label::FormatMarker
@@ -54277,81 +54269,74 @@ baseline	fsl-replay	trait-item	plan_certificate::types::PlanRules::step_key
 origin	fsl-replay	trait-item	plan_certificate::types::PlanRules::step_sum_objective
 baseline	fsl-replay	trait-item	plan_certificate::types::PlanRules::step_sum_objective
 origin	fsl-replay	trait-item	refinement::read::FieldMapping::expression
-baseline	fsl-replay	trait-item	refinement::read::FieldMapping::expression
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::FieldMapping::expression	replaces	fsl-replay	trait-item	refinement::read::FieldMapping::expression
 origin	fsl-replay	trait-item	refinement::read::FieldMapping::field
-baseline	fsl-replay	trait-item	refinement::read::FieldMapping::field
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::FieldMapping::field	replaces	fsl-replay	trait-item	refinement::read::FieldMapping::field
 origin	fsl-replay	trait-item	refinement::read::MappingExpression::member_view
-baseline	fsl-replay	trait-item	refinement::read::MappingExpression::member_view
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::MappingExpression::member_view	replaces	fsl-replay	trait-item	refinement::read::MappingExpression::member_view
 origin	fsl-replay	trait-item	refinement::read::MappingExpression::read
-baseline	fsl-replay	trait-item	refinement::read::MappingExpression::read
 origin	fsl-replay	trait-item	refinement::read::ObjectMapping::abstract_type
-baseline	fsl-replay	trait-item	refinement::read::ObjectMapping::abstract_type
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::ObjectMapping::abstract_type	replaces	fsl-replay	trait-item	refinement::read::ObjectMapping::abstract_type
 origin	fsl-replay	trait-item	refinement::read::ObjectMapping::concrete_type
-baseline	fsl-replay	trait-item	refinement::read::ObjectMapping::concrete_type
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::ObjectMapping::concrete_type	replaces	fsl-replay	trait-item	refinement::read::ObjectMapping::concrete_type
 origin	fsl-replay	trait-item	refinement::read::ObjectMapping::fields
-baseline	fsl-replay	trait-item	refinement::read::ObjectMapping::fields
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::ObjectMapping::fields	replaces	fsl-replay	trait-item	refinement::read::ObjectMapping::fields
 origin	fsl-replay	trait-item	refinement::read::ObjectMapping::hidden
-baseline	fsl-replay	trait-item	refinement::read::ObjectMapping::hidden
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::ObjectMapping::hidden	replaces	fsl-replay	trait-item	refinement::read::ObjectMapping::hidden
 origin	fsl-replay	trait-item	refinement::read::ObjectMapping::member_view
-baseline	fsl-replay	trait-item	refinement::read::ObjectMapping::member_view
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::ObjectMapping::member_view	replaces	fsl-replay	trait-item	refinement::read::ObjectMapping::member_view
 origin	fsl-replay	trait-item	refinement::read::PopulationMapping::abstract_population
-baseline	fsl-replay	trait-item	refinement::read::PopulationMapping::abstract_population
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::PopulationMapping::abstract_population	replaces	fsl-replay	trait-item	refinement::read::PopulationMapping::abstract_population
 origin	fsl-replay	trait-item	refinement::read::PopulationMapping::concrete_population
-baseline	fsl-replay	trait-item	refinement::read::PopulationMapping::concrete_population
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::PopulationMapping::concrete_population	replaces	fsl-replay	trait-item	refinement::read::PopulationMapping::concrete_population
 origin	fsl-replay	trait-item	refinement::read::PopulationMapping::order_key
-baseline	fsl-replay	trait-item	refinement::read::PopulationMapping::order_key
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::PopulationMapping::order_key	replaces	fsl-replay	trait-item	refinement::read::PopulationMapping::order_key
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_internal
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_internal
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::abstract_internal	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_internal
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_internal_names
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_internal_names
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::abstract_internal_names	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_internal_names
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_model
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_model
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::abstract_model	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_model
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_operation_fairness
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_operation_fairness
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::abstract_operation_fairness	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_operation_fairness
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_side
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_side
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::abstract_side	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_side
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_timed_model
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::abstract_timed_model
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::concrete_model
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::concrete_model
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::concrete_model	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::concrete_model
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::concrete_operation_fairness
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::concrete_operation_fairness
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::concrete_operation_fairness	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::concrete_operation_fairness
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::concrete_protocol
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::concrete_protocol
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::concrete_protocol	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::concrete_protocol
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::concrete_timed_model
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::concrete_timed_model
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::history
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::history
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::history	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::history
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::member_view
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::member_view
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::member_view	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::member_view
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::name
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::name
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::objects
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::objects
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::objects	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::objects
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::populations
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::populations
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::populations	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::populations
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::required_concrete_timed_model
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::required_concrete_timed_model
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::selected_model_packages
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::selected_model_packages
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::selected_model_packages	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::selected_model_packages
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::step_simulation_occurrences
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::step_simulation_occurrences
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::step_simulation_occurrences	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::step_simulation_occurrences
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::steps
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::steps
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementRead::steps	replaces	fsl-replay	trait-item	refinement::read::RefinementRead::steps
 origin	fsl-replay	trait-item	refinement::read::RefinementRead::subject_models
-baseline	fsl-replay	trait-item	refinement::read::RefinementRead::subject_models
 origin	fsl-replay	trait-item	refinement::read::RefinementWorld::package_model_input
-baseline	fsl-replay	trait-item	refinement::read::RefinementWorld::package_model_input
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementWorld::package_model_input	replaces	fsl-replay	trait-item	refinement::read::RefinementWorld::package_model_input
 origin	fsl-replay	trait-item	refinement::read::RefinementWorld::refinement_input
-baseline	fsl-replay	trait-item	refinement::read::RefinementWorld::refinement_input
 origin	fsl-replay	trait-item	refinement::read::RefinementWorld::source_package
-baseline	fsl-replay	trait-item	refinement::read::RefinementWorld::source_package
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::RefinementWorld::source_package	replaces	fsl-replay	trait-item	refinement::read::RefinementWorld::source_package
 origin	fsl-replay	trait-item	refinement::read::StepMapping::class
-baseline	fsl-replay	trait-item	refinement::read::StepMapping::class
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::StepMapping::class	replaces	fsl-replay	trait-item	refinement::read::StepMapping::class
 origin	fsl-replay	trait-item	refinement::read::StepMapping::member_view
-baseline	fsl-replay	trait-item	refinement::read::StepMapping::member_view
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::StepMapping::member_view	replaces	fsl-replay	trait-item	refinement::read::StepMapping::member_view
 origin	fsl-replay	trait-item	refinement::read::StepMapping::target
-baseline	fsl-replay	trait-item	refinement::read::StepMapping::target
+baseline	fsl-replay	trait-item	refinement::read::vocabulary::StepMapping::target	replaces	fsl-replay	trait-item	refinement::read::StepMapping::target
 baseline	fsl-replay	trait-item	scalar::ScalarAgreementView::claim	replaces	fsl-replay	method	scalar::ScalarAgreement::claim
 baseline	fsl-replay	trait-item	scalar::ScalarAgreementView::outcome	replaces	fsl-replay	method	scalar::ScalarAgreement::outcome
 origin	fsl-replay	trait-item	spine::native_result::label::FormatMarker::FORMAT
@@ -57787,29 +57772,25 @@ baseline	fsl-replay	variant	refinement::protocol_witness::RefinementWitnessError
 origin	fsl-replay	variant	refinement::protocol_witness::RefinementWitnessError::Shape
 baseline	fsl-replay	variant	refinement::protocol_witness::RefinementWitnessError::Shape
 origin	fsl-replay	variant	refinement::read::MappingExpressionView::Package
-baseline	fsl-replay	variant	refinement::read::MappingExpressionView::Package
+baseline	fsl-replay	variant	refinement::read::vocabulary::MappingExpressionView::Package	replaces	fsl-replay	variant	refinement::read::MappingExpressionView::Package
 origin	fsl-replay	variant	refinement::read::MappingExpressionView::Source
-baseline	fsl-replay	variant	refinement::read::MappingExpressionView::Source
+baseline	fsl-replay	variant	refinement::read::vocabulary::MappingExpressionView::Source	replaces	fsl-replay	variant	refinement::read::MappingExpressionView::Source
 origin	fsl-replay	variant	refinement::read::MappingTarget::Abstract
-baseline	fsl-replay	variant	refinement::read::MappingTarget::Abstract
 origin	fsl-replay	variant	refinement::read::MappingTarget::Any
-baseline	fsl-replay	variant	refinement::read::MappingTarget::Any
 origin	fsl-replay	variant	refinement::read::MappingTarget::Node
-baseline	fsl-replay	variant	refinement::read::MappingTarget::Node
 origin	fsl-replay	variant	refinement::read::MappingTarget::Stutter
-baseline	fsl-replay	variant	refinement::read::MappingTarget::Stutter
 origin	fsl-replay	variant	refinement::read::ObjectMappingView::Package
-baseline	fsl-replay	variant	refinement::read::ObjectMappingView::Package
+baseline	fsl-replay	variant	refinement::read::vocabulary::ObjectMappingView::Package	replaces	fsl-replay	variant	refinement::read::ObjectMappingView::Package
 origin	fsl-replay	variant	refinement::read::ObjectMappingView::Source
-baseline	fsl-replay	variant	refinement::read::ObjectMappingView::Source
+baseline	fsl-replay	variant	refinement::read::vocabulary::ObjectMappingView::Source	replaces	fsl-replay	variant	refinement::read::ObjectMappingView::Source
 origin	fsl-replay	variant	refinement::read::RefinementMemberView::Package
-baseline	fsl-replay	variant	refinement::read::RefinementMemberView::Package
+baseline	fsl-replay	variant	refinement::read::vocabulary::RefinementMemberView::Package	replaces	fsl-replay	variant	refinement::read::RefinementMemberView::Package
 origin	fsl-replay	variant	refinement::read::RefinementMemberView::Source
-baseline	fsl-replay	variant	refinement::read::RefinementMemberView::Source
+baseline	fsl-replay	variant	refinement::read::vocabulary::RefinementMemberView::Source	replaces	fsl-replay	variant	refinement::read::RefinementMemberView::Source
 origin	fsl-replay	variant	refinement::read::StepMappingView::Package
-baseline	fsl-replay	variant	refinement::read::StepMappingView::Package
+baseline	fsl-replay	variant	refinement::read::vocabulary::StepMappingView::Package	replaces	fsl-replay	variant	refinement::read::StepMappingView::Package
 origin	fsl-replay	variant	refinement::read::StepMappingView::Source
-baseline	fsl-replay	variant	refinement::read::StepMappingView::Source
+baseline	fsl-replay	variant	refinement::read::vocabulary::StepMappingView::Source	replaces	fsl-replay	variant	refinement::read::StepMappingView::Source
 origin	fsl-replay	variant	refinement::step::ProtocolRelationError::Expansion
 baseline	fsl-replay	variant	refinement::step::ProtocolRelationError::Expansion
 origin	fsl-replay	variant	refinement::step::ProtocolRelationError::Fault
@@ -73197,4 +73178,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x5494efae1cf8e1d6
+# active fingerprint: 0x139c7d6bcfd8f4c9

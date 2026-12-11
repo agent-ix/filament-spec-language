@@ -1118,7 +1118,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     }
     let auxiliary_timed = match refined.as_ref() {
         Some(refined) => crate::refinement::read::abstract_timed_model(
-            refined.refinement,
+            &refined.refinement,
             refined.abstract_system.input(),
         )
         .map(|model| {

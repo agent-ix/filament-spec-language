@@ -152,7 +152,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     )
                 }
                 (None, Some(simulation)) => {
-                    let input = match simulation.world.member_view() {
+                    let input = match fsl_replay::RefinementWorld::member_view(simulation.world) {
                         fsl_replay::RefinementWorldView::Source(package) => {
                             fsl_eval::simulation::model::ModelCheckInput::source(package)
                         }
