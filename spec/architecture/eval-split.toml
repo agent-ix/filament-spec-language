@@ -13,7 +13,8 @@ scc_modules = 9
 name = "fsl-eval-kernel"
 rank = 0
 paths = [
-    "automaton",
+    "automaton::key",
+    "automaton::key_state",
     "fairness",
     "policy_budget",
     "probabilistic",
@@ -24,6 +25,7 @@ paths = [
 name = "fsl-eval"
 rank = 1
 paths = [
+    "automaton",
     "automaton::capture_vector",
     "automaton::policy",
     "automaton::timed_window",
