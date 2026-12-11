@@ -11,7 +11,7 @@ use filament_checked::model::protocol::{EdgeKind, Port};
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, LiteralKind,
 };
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::Cancel;
 use fsl_package::protocol_view::{
     causal_relation, channel_endpoints, channel_ordering, control_body, control_operation,
     decision_reads, fifo_key_reads_message, protocol_view, repeat_decision_reads,
@@ -23,7 +23,7 @@ pub use vocabulary::StructureError;
 
 use crate::protocol_analysis::{
     Comm, GlobalEvent, GlobalEventKind, GlobalStructure, JoinPolicy, OutstandingPolicy,
-    RepeatCases, RunBudget, RunLimit, StructureBuildStop, StructureInput, UniformFifo,
+    RepeatCases, RunBudget, StructureBuildStop, StructureInput, UniformFifo,
 };
 
 struct Reader<'p> {

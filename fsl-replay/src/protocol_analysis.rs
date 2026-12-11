@@ -27,12 +27,12 @@ pub use crate::proof_result::protocol_key::{
     ProtocolPremises, RealizabilityKey, RealizabilityKeyDraft,
 };
 
-use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2};
+use filament_contract_model::CheckedSemanticNodeV2;
 use filament_semantic_value::protocol::LossSelector;
 use fsl_package::protocol_view::{
     channel_endpoints, channel_ordering, choice_visibility, control_operation, delivery, fifo_key,
     queue_capacity, queue_channel, queue_overflow, ChannelOrdering, ControlOperation, Delivery,
-    Overflow, QueueCapacity, ViewRefusal,
+    Overflow, QueueCapacity,
 };
 use ix_trace_rs::implements;
 

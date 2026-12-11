@@ -405,7 +405,9 @@ not built, and a refinement's safety and liveness results are base data.
 at extraction. `AbstractClass` does not move: the kernel producer calls its
 deciding methods. The new `protocol_analysis` file falls under
 `protocol_analysis/**`, so its types are out of scope rather than producer
-code.
+code. The new `refinement::outcome` file stays FR-1051 checker code
+(`refinement/**`), and `spine/protocol_structure/vocabulary.rs` is listed beside
+`spine/protocol_structure.rs` as producer code.
 
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
