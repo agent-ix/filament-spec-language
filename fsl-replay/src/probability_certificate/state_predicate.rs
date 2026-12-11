@@ -89,7 +89,7 @@ pub(super) fn enumerate(
     if acyclic {
         topological_order(&graph, cancel)?;
     }
-    let mut pending = VecDeque::from([graph.initial.clone()]);
+    let mut pending = VecDeque::from(graph.initial_states.clone());
     let mut stopped = BTreeMap::new();
     let mut failures = Vec::new();
     while let Some(key) = pending.pop_front() {

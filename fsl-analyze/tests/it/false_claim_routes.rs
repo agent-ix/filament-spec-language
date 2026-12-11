@@ -215,6 +215,14 @@ const CORPUS: &[Entry] = &[
         forged: true,
     },
     Entry {
+        route: "R-19",
+        ticket: "QSL-4498",
+        file: "tests/it/false_claim_witnesses.rs",
+        test: "r19_a_witness_naming_a_satisfying_initial_state_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
         route: "R-20",
         ticket: "QSL-3550",
         file: "tests/it/false_claim_witnesses.rs",
@@ -542,6 +550,14 @@ const CORPUS: &[Entry] = &[
         asserts: "PlanCertificateRule::Closure",
         forged: true,
     },
+    Entry {
+        route: "R-13",
+        ticket: "QSL-4498",
+        file: "tests/it/false_claim_probability.rs",
+        test: "r13_a_value_bound_a_later_initial_state_misses_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
 ];
 
 fn spec() -> String {
@@ -624,11 +640,18 @@ fn the_routes_table_names_sixty_four_routes_and_the_corpus_names_only_them() {
             entry.asserts
         );
     }
-    let named: BTreeSet<_> = CORPUS.iter().map(|entry| entry.route).collect();
-    assert_eq!(named.len(), CORPUS.len(), "a route has one corpus entry");
+    let named: BTreeSet<_> = CORPUS
+        .iter()
+        .map(|entry| (entry.route, entry.test))
+        .collect();
+    assert_eq!(
+        named.len(),
+        CORPUS.len(),
+        "each corpus entry is listed once"
+    );
     assert_eq!(
         CORPUS.iter().filter(|entry| entry.forged).count(),
-        62,
+        64,
         "every entry forges a certificate or a witness except R-26 and R-28, which are decided violated"
     );
 }

@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! A checked claim read over every initial root of the checker's own graph
+//! (FR-201, FR-203): its value, and the value kept for each root.
+
+use std::collections::BTreeSet;
+
+use filament_checked::model::probabilistic::{Bound, CheckedProbabilisticClaim, ProbForm};
+use filament_exact::{Cancel, ObjectReference, Rational};
+use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::TransitionSystem;
+use fsl_package::ObligationIdentity;
+use ix_trace_rs::implements;
+
+use super::{
+    bind_claim, claim_bindings, claim_facts, CheckedInitialValues, CheckerGraph,
+    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ProbabilityDocumentError,
+    ProbabilityDocumentLimits, ProbabilityKeyAdmission, ProbabilityProductKey,
+};
+
+/// The initial root the claim is read at: the one of least value under `>=`
+/// and of greatest value under `<=`, the first such root in root order.
+/// `value` reads the checked values; a root without one is malformed.
+#[implements("FR-1042-AC-36", "FR-203-AC-23", "FR-203-AC-24")]
+pub(super) fn least_favourable<'g, 'v>(
+    graph: &'g CheckerGraph,
+    value: impl Fn(&ProbabilityProductKey) -> Option<&'v Rational>,
+    bound: &Bound,
+    cancel: &Cancel,
+) -> Result<&'g ProbabilityProductKey, ProbabilityDocumentError> {
+    let mut selected: Option<(&ProbabilityProductKey, &Rational)> = None;
+    for root in &graph.initial_states {
+        if let Some(cause) = cancel.tripped() {
+            return Err(ProbabilityDocumentError::Cancelled(cause));
+        }
+        let offered = value(root).ok_or(ProbabilityDocumentError::Malformed)?;
+        let replaces = selected.is_none_or(|(_, held)| match bound {
+            Bound::AtLeast(_) => offered < held,
+            Bound::AtMost(_) => offered > held,
+        });
+        if replaces {
+            selected = Some((root, offered));
+        }
+    }
+    selected
+        .map(|(root, _)| root)
+        .ok_or_else(|| ExactProbabilityGraphError::NoInitialState.into())
+}
+
+/// Keep each initial root's checked value on an acceptance over several
+/// roots, in initial-state then binding order, reading the accepted
+/// certificate's own rows. A rejection, a single initial state, a measure that
+/// keeps its own coverage and an acceptance with no row for some root (an
+/// infinite value, or keys of another product) are returned unchanged.
+#[implements("FR-1042-AC-36", "FR-203-AC-23", "FR-203-AC-24")]
+pub(super) fn retain(
+    check: ExactProbabilityCertificateCheck,
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let ExactProbabilityCertificateCheck::Accepted(mut accepted) = check else {
+        return Ok(check);
+    };
+    let unchanged = |accepted| Ok(ExactProbabilityCertificateCheck::Accepted(accepted));
+    if accepted.initial_values.is_some() {
+        return unchanged(accepted);
+    }
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    if !matches!(
+        claim.form(),
+        ProbForm::Reach { .. } | ProbForm::Probability { .. } | ProbForm::ExpectedReward { .. }
+    ) {
+        return unchanged(accepted);
+    }
+    let initials = system.try_initial()?;
+    if initials.len() < 2 {
+        return unchanged(accepted);
+    }
+    let bindings = claim_bindings(system, claim)?;
+    let references: Vec<Option<&ObjectReference>> = if bindings.is_empty() {
+        vec![None]
+    } else {
+        bindings
+            .iter()
+            .map(|binding| Some(&binding.reference))
+            .collect()
+    };
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let mut storage = 0_u64;
+    let mut read = BTreeSet::new();
+    let mut coverage = CheckedInitialValues {
+        values: Vec::new(),
+        bindings: Vec::new(),
+        instances: None,
+    };
+    for (index, state) in initials.iter().enumerate() {
+        let index = u32::try_from(index).map_err(|_| ProbabilityDocumentError::Malformed)?;
+        for reference in &references {
+            let mut admission = ProbabilityKeyAdmission::new(
+                &mut meter,
+                &mut storage,
+                limits.storage_bytes,
+                cancel,
+            );
+            let key = system
+                .state_key_bytes_with_budget(state, identity, &mut admission, cancel)
+                .and_then(|bytes| {
+                    ProbabilityProductKey::for_model_state_with_budget(
+                        *reference,
+                        &bytes,
+                        identity,
+                        &mut admission,
+                        cancel,
+                    )
+                })
+                .map_err(|error| admission.refusal(error))?;
+            let rows = &accepted.certificate.values;
+            let Some(row) = rows
+                .binary_search_by(|row| row.state.cmp(&key))
+                .ok()
+                .and_then(|position| rows.get(position))
+            else {
+                return unchanged(accepted);
+            };
+            if !read.insert(key) {
+                continue;
+            }
+            coverage.values.push((index, Some(row.value.clone())));
+            coverage.bindings.push(reference.cloned());
+        }
+    }
+    accepted.initial_values = Some(coverage);
+    unchanged(accepted)
+}

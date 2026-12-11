@@ -5135,7 +5135,7 @@ fn check_optimum_document(
             initial_values: Some(CheckedInitialValues {
                 values: coverage,
                 bindings,
-                instances,
+                instances: Some(instances),
             }),
             bound: None,
             policy: Vec::new(),
@@ -5536,7 +5536,7 @@ fn check_in_role(
             initial_values: Some(CheckedInitialValues {
                 values: coverage,
                 bindings,
-                instances,
+                instances: Some(instances),
             }),
             bound: None,
             policy: Vec::new(),
@@ -5771,7 +5771,7 @@ fn check_timed_windows_mode(
             initial_values: Some(CheckedInitialValues {
                 values: coverage,
                 bindings,
-                instances: instance_values,
+                instances: Some(instance_values),
             }),
             bound: None,
             policy: Vec::new(),

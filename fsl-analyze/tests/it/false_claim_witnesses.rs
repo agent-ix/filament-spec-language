@@ -155,3 +155,75 @@ fn r20_an_undefined_witness_forged_at_a_defined_read_is_not_reproduced() {
     }
     assert!(never_proved(&world, "Open"));
 }
+
+/// R-19, a reward subsystem witness over two initial states whose chains are
+/// one, so the rows and the certificate cover the state a forgery names.
+///
+/// Hand derivation: from `phase = 0` a try costs 20 and moves to 2 or to 1,
+/// each with 1/2; from `phase = 2` it costs 1 and moves to 0 with 1/10, else
+/// to 1. So `x = 20 + y/2` and `y = 1 + x/10`: `x = 410/19`, `y = 60/19`.
+/// `<= 15` is refuted from phase 0 alone; a witness naming phase 2 is false.
+#[trace("FR-1051-AC-16", "FR-202-AC-49")]
+#[test]
+fn r19_a_witness_naming_a_satisfying_initial_state_is_rejected_threshold_missed() {
+    let mut wrong = Vec::new();
+    for scheduler in ["Even", "every scheduler"] {
+        for order in [[0, 2], [2, 0]] {
+            let world = crate::several_initial_bounds::chained_costs(scheduler, &order);
+            // `>= 15` is refuted from the phase 2 state: its witness names it.
+            let satisfying = std::cell::RefCell::new(None);
+            tampered(&world, "False", |witness| {
+                *satisfying.borrow_mut() =
+                    Some((witness.initial.clone(), witness.initial_key.clone()));
+            });
+            let (state, key) = satisfying.into_inner().expect("the phase 2 witness");
+            let record = tampered(&world, "Capped", |witness| {
+                assert!(witness.initial_key != key, "the forgery changes the root");
+                witness.initial = state.clone();
+                witness.initial_key = key.clone();
+            });
+            let value = record.terminal().map(|terminal| terminal.value());
+            let rejected = matches!(
+                value,
+                Some(TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::CertificateRejected {
+                        rule: fsl_replay::CertificateRule::ThresholdMissed,
+                        ..
+                    }
+                ))
+            );
+            if !rejected {
+                wrong.push(format!("{scheduler} {order:?}: {value:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Analyze `claim` of `world`, altering its witness before replay.
+pub(crate) fn tampered<'a>(
+    world: &'a World,
+    claim: &str,
+    tamper: impl Fn(&mut ProbabilisticCounterexample) + 'a,
+) -> fsl_analyze::analyze::AnalyzeRecord {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    analyze_items(
+        &Engines::fsl().expect("the analyzer engines are available"),
+        vec![
+            fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
+                RequestIndex::new(0),
+                world.request(claim, ModelCheckLimits::default()),
+                tamper,
+            ),
+        ],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
+    )
+    .expect("the declared analysis output allowance admits this request")
+    .remove(0)
+}
