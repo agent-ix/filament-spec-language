@@ -22,7 +22,7 @@
 //!   `check.limits.max_cases` or the descriptor default; reaching it before
 //!   the cases are exhausted is `incomplete` `limit-reached`.
 //!
-//! `crate::analyze::contract_item` is the only constructor of the arm's work.
+//! `fsl-analyze::analyze::contract_item` is the only constructor of the arm's work.
 
 mod derive;
 pub mod manifest;
@@ -439,7 +439,7 @@ fn open<'a>(
 ) -> Result<Systems<'a>, ContractRefusal> {
     if let Some(simulation) = simulation {
         let abstract_initial = simulation.abstract_initial().to_vec();
-        return crate::model_check::refinement_kernel::open_systems(
+        return fsl_engine_kernel::model_check::refinement_kernel::open_systems(
             simulation.refinement(),
             &request.subject,
             simulation.world(),

@@ -176,11 +176,46 @@ pub(crate) fn contract(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::value_check::{ValueOutcome, ValueReport};
     use filament_exact::ScalarLimits;
     use filament_semantic_value::catalog::CatalogCode;
     use fsl_eval::simulation::model::ExpansionLimits;
     use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue, UnavailabilityCause};
     use ix_trace_rs::trace;
+
+    #[test]
+    fn value_undecided_and_parity_settle_inconclusive_without_a_counterexample() {
+        use fsl_replay::{InconclusiveCause, TerminalValue};
+
+        let settle_one = |outcome| {
+            let report = ValueReport::Found(
+                outcome,
+                Vec::new(),
+                fsl_replay::OccurrenceKey::new(
+                    crate::test_ids::node_key([1]),
+                    filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+                ),
+            );
+            value(
+                report,
+                fsl_foundation::RequestIndex::new(0),
+                fsl_foundation::BackendId::new("value-checker"),
+            )
+        };
+
+        let (undecided, none) = settle_one(ValueOutcome::Undecided);
+        assert!(none.is_none());
+        assert!(matches!(
+            undecided.value(),
+            TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive { .. })
+        ));
+        let (parity, none) = settle_one(ValueOutcome::ReplayParity);
+        assert!(none.is_none());
+        assert!(matches!(
+            parity.value(),
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+        ));
+    }
 
     #[trace("TC-1166", "FR-203-AC-7")]
     #[test]

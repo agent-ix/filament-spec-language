@@ -17,7 +17,7 @@
 //!   and each function-body evaluation, including replay. Reaching it before
 //!   enumeration is complete is `incomplete` `limit-reached`.
 //!
-//! `crate::analyze::value_item` is the only constructor of the arm's work.
+//! `fsl-analyze::analyze::value_item` is the only constructor of the arm's work.
 
 pub mod manifest;
 
@@ -455,7 +455,6 @@ pub(crate) enum ValueReport {
 mod tests {
     use super::*;
     use filament_exact::CancelCause;
-    use fsl_foundation::RequestIndex;
     use fsl_replay::value_check::Violation;
 
     /// A verdict is a step: a refused evaluation is never a held goal, a
@@ -488,41 +487,5 @@ mod tests {
     #[test]
     fn a_replay_that_does_not_reproduce_is_replay_parity() {
         assert!(matches!(replayed(None), ValueOutcome::ReplayParity));
-    }
-
-    /// An undecided claim (a violation the package cannot locate, or a
-    /// scalar operation) settles `inconclusive` `solver-inconclusive`, and
-    /// a replay-parity outcome `inconclusive` `replay-parity`; neither
-    /// records a counterexample.
-    #[test]
-    fn undecided_and_parity_outcomes_settle_inconclusive_without_a_counterexample() {
-        use fsl_replay::{InconclusiveCause, TerminalValue};
-        let settle_one = |outcome| {
-            let report = ValueReport::Found(outcome, Vec::new(), claim_key());
-            crate::analyze::settlement::value(
-                report,
-                RequestIndex::new(0),
-                fsl_foundation::BackendId::new("value-checker"),
-            )
-        };
-        let (undecided, none) = settle_one(ValueOutcome::Undecided);
-        assert!(none.is_none());
-        assert!(matches!(
-            undecided.value(),
-            TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive { .. })
-        ));
-        let (parity, none) = settle_one(ValueOutcome::ReplayParity);
-        assert!(none.is_none());
-        assert!(matches!(
-            parity.value(),
-            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
-        ));
-    }
-
-    fn claim_key() -> fsl_replay::OccurrenceKey {
-        fsl_replay::OccurrenceKey::new(
-            crate::test_ids::node_key([1]),
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
-        )
     }
 }
