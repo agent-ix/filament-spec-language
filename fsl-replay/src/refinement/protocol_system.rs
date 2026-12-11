@@ -20,7 +20,7 @@ use fsl_foundation::{Setting, SettingLimits};
 use ix_trace_rs::implements;
 
 mod vocabulary;
-pub use vocabulary::ProtocolSystemKind;
+pub use vocabulary::{ProtocolSystemKind, ReplayStop, ReplayTransitions};
 
 use super::vocabulary::{ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness};
 use crate::certificate::protocol_fairness::{fairness_set, FairnessInputs};
@@ -38,33 +38,6 @@ pub struct AbstractProtocolSystem<'a> {
     pub protocol: String,
     /// The resolved memory that governs the protocol's `parallel`s.
     pub memory: ResolvedMemory,
-}
-
-/// Why a replay charge was not made.
-#[derive(Debug)]
-pub enum ReplayStop {
-    /// A limit of the replay's allowance was reached.
-    Limit(ReachedLimit),
-    /// The run was cancelled; it decides nothing.
-    Cancelled,
-    /// The byte charge could not be accounted (an internal fault).
-    Fault,
-}
-
-/// The total protocol-closure allowance of one replay, and what its checks
-/// have used so far: transitions, and the bytes its stored closure paths
-/// retain (`analysis.retained_bytes`). A system nobody bounded runs under the
-/// published defaults of `model_check.max_transitions` and
-/// `analysis.retained_bytes` (FR-255), so a direct caller of
-/// `check_protocol_initial` and `check_protocol_step` is limited too.
-#[derive(Debug)]
-pub struct ReplayTransitions {
-    /// The original transition ceiling.
-    pub max: std::cell::Cell<u64>,
-    /// Transitions already charged to this ledger.
-    pub consumed: std::cell::Cell<u64>,
-    /// The original retained-byte ledger.
-    pub retained: std::cell::RefCell<Budget>,
 }
 
 /// At most one caller value, for `analysis.retained_bytes`: every other row,
