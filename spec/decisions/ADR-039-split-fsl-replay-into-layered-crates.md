@@ -288,6 +288,16 @@ constructors that take it stay inherent in base.
 | `ZoneCertificate`, `CertEdge`, `CertNode` | `model_check::state_graph`, `reference_codec::output` | Inverted (criterion 2): `GraphEvidenceEnvelope` holds the certificate behind the base trait `RetainedZoneCertificate`, which `certificate::zone_certificate::retention` implements, and takes the retained size from it, so `CertNode` and `CertEdge` are no longer named below the checker. `with_zone_certificate`, `zone_certificate` and `ReferenceScope::retain_zone_certificate` are written in that module. Producer code calls two of them as method calls, which the trusted-base scan does not see, so they are recorded as codec functions: `GraphEvidenceEnvelope::with_zone_certificate` as C-2, it stores the certificate its caller built and derives no member value; `ReferenceScope::retain_zone_certificate` as C-1, it writes the typed certificate to its wire value through `ZoneCertificate::to_wire_with_references` and keeps that value. The writer places the stored members (the stored LU bounds once for each distinct node state and clock, the clock names as the supplied source spells them, `automaton` as 0, the only admitted value), refuses the forms it cannot write, and judges no claim. At extraction the three methods become extension traits that the facade re-exports, and the base trait and the envelope's two slot methods become `pub`. `request` asks whether the slot is filled and `model_check::graph_replay` asks whether it gives back a zone certificate; with one implementor the answers are equal. Rust cannot seal a trait that another crate implements, so the extraction change makes `graph_replay` refuse an envelope whose slot is filled with anything else, and the two reads then differ only on a refused request |
 | `ProbabilityProductKey` | `product_action`, `proof_result` | Moved to `product_action` (base) with `from_canonical_bytes` and `as_bytes`; the trusted-base codec record names that path. The other methods call checker codecs, so they stay written in `probability_certificate` and become an extension trait in the certificate crate that the facade re-exports |
 
+**Operation-contract and realizability data (QSL-4419).** The engine crates
+name this data, so it is at base rank. `contract_check::vocabulary` holds the
+claim, the subject, the cases, the counterexample, its wire document and
+`ContractRefusal`; it stays FR-1051 checker code (`contract_check/**`).
+`protocol_analysis::strategy`, the realizability artifacts, is remapped whole.
+`ReadDocument` and `ReproducedContractViolation` do not move: only the checker
+builds the token (criterion 3). `ContractClaim::refusal` stays written in
+`contract_check`; at extraction it is an extension trait or free function of
+the certificate crate.
+
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
 extraction (criterion 3); until then no visibility changes and no `widened`

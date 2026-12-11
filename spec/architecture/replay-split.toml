@@ -75,6 +75,11 @@ paths = [
     # numbers it holds. The rest of `hybrid_replay` is the certificate rank.
     "hybrid_replay::counterexample", "hybrid_replay::locus", "hybrid_replay::poly",
     "hybrid_replay::real", "hybrid_replay::trace",
+    # The stored data of the operation-contract arm. The rest of
+    # `contract_check` is the certificate rank.
+    "contract_check::vocabulary",
+    # The realizability artifacts (FR-571).
+    "protocol_analysis::strategy",
 ]
 
 [[crates]]
