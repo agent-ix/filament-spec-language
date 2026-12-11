@@ -160,7 +160,7 @@ The `pub use clause::{..}` and `pub use protocol_structure::{..}` statements
 of `spine.rs` are treated like the two `refinement.rs` lines of cut 1: they are
 facade re-exports, still counted, until the `fsl-replay-spine` extraction
 (QSL-4421, slice F). In that change they are removed or become the crate's real
-root items. No re-export of this kind is added meanwhile.
+root items. The count does not rise and no new name appears before slice F.
 
 ### Criteria for placing a boundary
 
