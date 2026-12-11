@@ -109,7 +109,7 @@ fn temporal_wire_bytes_for_abstract_class_divergence_remain_pinned() {
         .expect("the liveness counterexample has a valid temporal wire");
     let bytes = serde_json::to_vec(&wire).expect("the temporal wire serializes");
     let digest = format!("{:x}", Sha256::digest(bytes));
-    assert_eq!(digest, "BASELINE-TODO");
+    assert_eq!(digest, "415961301b26a47626106de20143f642d3a3a54e8ae19ff3425d98f002229764");
 }
 
 /// FR-126-AC-34: the refinement's safety exploration and its liveness phase
