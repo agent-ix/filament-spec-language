@@ -5590,7 +5590,7 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                 continue;
             };
             let (Some(checked), Some(bound)) = (
-                checked_protocols.get(checked_index),
+                checked_protocols.get_mut(checked_index),
                 protocol_bindings.get(checked_index),
             ) else {
                 continue;
@@ -5622,11 +5622,7 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                 )
             });
             match classified {
-                Ok(accesses) => {
-                    if let Some(checked) = checked_protocols.get_mut(index) {
-                        checked.memory.accesses = accesses;
-                    }
-                }
+                Ok(accesses) => checked.memory.accesses = accesses,
                 Err(found) => {
                     access_refusals.extend(found.into_iter().map(|(_, refusal)| refusal));
                 }

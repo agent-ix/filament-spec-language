@@ -923,15 +923,12 @@ fn a_refused_protocol_leaves_later_protocols_access_records() {
             .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
         let checked = graph.protocol(name).expect("the checked protocol");
         let records = checked
-            .memory()
-            .accesses()
+            .memory
+            .accesses
             .iter()
             .map(|access| {
-                let control = checked
-                    .controls()
-                    .control(access.node())
-                    .expect("in the tree");
-                (control.name().to_owned(), access.class(), access.ordering())
+                let control = checked.controls.control(access.node).expect("in the tree");
+                (control.name.clone(), access.class, access.ordering)
             })
             .collect();
         let refused = graph
