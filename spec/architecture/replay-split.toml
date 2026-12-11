@@ -101,6 +101,10 @@ paths = [
     "contract_check::vocabulary",
     # The realizability artifacts (FR-571).
     "protocol_analysis::strategy",
+    # The projection artifacts' records and the global structure's stored data;
+    # the structure and the replay walk stay at the engine rank.
+    "protocol_analysis::artifact::vocabulary",
+    "protocol_analysis::structure::vocabulary",
     # The refinement rows read from an admitted package; the reader stays at
     # the certificate rank.
     "refinement::package::vocabulary",
