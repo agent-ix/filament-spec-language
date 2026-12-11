@@ -17,7 +17,7 @@ pub use fsl_engine_explicit::model_check::{
     FingerprintBits, FingerprintOptions, FingerprintSeed, GraphEdge, GraphExploration, GraphNode,
     GraphStats, HyperCheckRequest, HyperRefusal, InstanceGroup, LivenessRefusal, ModelCheckRefusal,
     ModelCheckRequest, ModelCheckRequestIdentity, ModelRelationCheckRequest, ModelRelationInput,
-    ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats, NodeIndex, Por, PredicateLabel,
+    ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats, StateGraphNodeIndex, Por, PredicateLabel,
     Product, ProductFinding, ProductKey, ProductReconstruction, ProductState, ProductStateId,
     ProductTransition, PropertyComponent, ProtocolCheckRequest, RefinementCheckRequest,
     RequestRefusal, RetainError, RetainedEdge, RetainedGraph, RetainedState,
