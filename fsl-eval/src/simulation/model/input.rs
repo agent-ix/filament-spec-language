@@ -33,8 +33,8 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::Budget;
+use fsl_foundation::budget::BudgetStop;
 use fsl_foundation::setting::{Setting, SettingLimits};
-use fsl_foundation::BudgetStop;
 use fsl_package::{
     BarePackage, CheckedNodeId, CheckedPackage, ClauseBinder, PackageTerminalDeclaration,
     TerminalResolveRefusal, UnreadModelForm,
@@ -449,6 +449,7 @@ impl SharedReferenceBudget {
                 value_occurrences: 0,
                 work_units: 0,
                 result_units: 0,
+                projection_bytes: 0,
             };
             Budget::from_settings_with_i2_consumed(
                 &limits,
