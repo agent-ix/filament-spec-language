@@ -361,8 +361,8 @@ impl Serialize for CertificateLocus {
                 object.end()
             }
             Self::HyperProductState(state) => {
-                let mut written =
-                    product::product_key_wire(state).map_err(serde::ser::Error::custom)?;
+                let mut written = crate::model_check::outcome::product_key_wire(state)
+                    .map_err(serde::ser::Error::custom)?;
                 write_state_loci(&mut written);
                 let witnesses = written
                     .get_mut("witness_set")

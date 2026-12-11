@@ -17,6 +17,8 @@ Accepted, 2026-12-09 (QSL-4407). Proposed 2026-12-04. Refines the layer-6 row of
 into the crates below. Amended 2026-12-10 (QSL-4421): the outcome document
 crate, settled cut 2, criterion 3 and the extraction plan. Amended 2026-12-10
 (QSL-4425): settled cuts 1 and 2 keep `protocol_analysis` in the engine rank.
+Amended 2026-12-10 (QSL-4421): the rows for the certificate data that base
+modules read.
 
 ## Context
 
@@ -203,12 +205,12 @@ functions in the higher crate.
 
 | Item | Read by | Verdict |
 | --- | --- | --- |
-| `ProductClosureCertificate` | `model_check::existential_outcome`, `model_check::hyper_outcome` | Open. Ranking the two modules as replay engine does not hold: the layer-A crate `fsl-engine-explicit` builds these outcomes, and ADR-040 lets an engine crate depend on `fsl-replay-base` only. `arch-lint crate-split` reads `fsl-replay/src` only, so it does not see that edge and its count would fall while the edge stayed |
-| `ProbabilityWitnessError` | `exact_probabilistic` | Open. Ranking `exact_probabilistic` as certificate check does not hold: ADR-040 D-3 keeps `ExactProbBuildIssue` and `ExactProbBuildRecord` in base, the probabilistic engine in `fsl-analyze` names `ExactProbBuildIssue` (an edge `arch-lint crate-split` does not see), and FR-1051 classes the file as producer code, which settled cut 1 keeps out of the checker crate |
+| `ProductClosureCertificate` | `model_check::existential_outcome`, `model_check::hyper_outcome` | Moved to `model_check::outcome` (base) with its field types (`ProductClosure`, `ProductStateKey`, `HyperSubjectClosure`, `HyperExecutionEdges`, `HyperTransitionEdge`), `HyperTransitionTuple`, which shares the edge writer, and the key writer `product_key_wire`, which `CertificateLocus` also calls and the trusted-base data records as a codec. `relation_bytes` returns the checker's refusal, so it stays written in `certificate::product` and becomes an extension trait in the certificate crate. The two outcome modules stay base, because `fsl-engine-explicit` builds their types |
+| `ProbabilityWitnessError` | `exact_probabilistic` | Moved to `exact_probabilistic` (base, FR-1051 producer code) with the rejection it holds: `ProbabilityCertificateRejection`, `ProbabilityCertificateRule`, `ProbabilityCertificatePart` and `ProbabilityCertificateLocus`. `ExactProbBuildIssue` and `ExactProbBuildRecord` stay in base (ADR-040 D-3), and the `From<QualifiedBoundedError>` impl the producer calls stays beside the type. `From<MonitorError>` takes a checker type and stays in the checker |
 | `TaskTransitionTemplate` | `reference_codec` | The struct is in `task_transition` (base). Its methods are written in `certificate::task_product::wire`. At extraction `to_wire_with_references` and `from_wire_with_references` move down with the type. `from_wire`, `to_wire`, `same_identity` and the `pub(crate)` `read`, which `certificate::zone_certificate::wire` calls, use checker helpers: they become an extension trait in the certificate crate, and `read` is widened to it. The tests below that rank that call `from_wire` and `same_identity` (in `reference_codec` and `spine::run_value::accounting_tests`) move with them or compare wire values instead |
-| `TaskProductShapeRefusal` | `reference_codec::output` | Open. Moving the struct and its reason enum down adds public re-export member rows to the public-surface inventory, whichever path re-exports them |
-| `ZoneCertificate`, `CertEdge`, `CertNode` | `model_check::state_graph`, `reference_codec::output` | Open. Inversion (the envelope holds the certificate behind a base trait the checker implements) compiles, but `GraphEvidenceEnvelope::with_zone_certificate`, which the producer calls, is then written outside the type's module and the public-surface inventory counts it as new and unused |
-| `ProbabilityProductKey` | `product_action`, `proof_result` | Open. `from_canonical_bytes` is a checker codec entry in the FR-1051 lists; below the checker it needs a new trusted-base record |
+| `TaskProductShapeRefusal` | `reference_codec::output` | Moved to `task_transition` (base) with `TaskProductShapeReason`. `rejection` returns a checker type, so it stays written in `certificate::task_product::wire` and becomes an extension trait in the certificate crate |
+| `ZoneCertificate`, `CertEdge`, `CertNode` | `model_check::state_graph`, `reference_codec::output` | Inverted (criterion 2): `GraphEvidenceEnvelope` holds the certificate behind the base trait `RetainedZoneCertificate`, which `certificate::zone_certificate::retention` implements, and takes the retained size from it, so `CertNode` and `CertEdge` are no longer named below the checker. `with_zone_certificate`, `zone_certificate` and `ReferenceScope::retain_zone_certificate` are written in that module. At extraction they become extension traits that the facade re-exports, and the base trait and the envelope's two slot methods are widened to the certificate crate |
+| `ProbabilityProductKey` | `product_action`, `proof_result` | Moved to `product_action` (base) with `from_canonical_bytes` and `as_bytes`; the trusted-base codec record names that path. The other methods call checker codecs, so they stay written in `probability_certificate` and become an extension trait in the certificate crate that the facade re-exports |
 
 ### Known tool limits
 

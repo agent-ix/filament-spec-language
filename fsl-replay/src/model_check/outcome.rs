@@ -4,19 +4,23 @@
 
 use crate::model_check::counterexample::TemporalCounterexample;
 use crate::model_check::limits::ReachedLimit;
+use crate::proof_result::proof_certificate::Component;
 use crate::proof_result::proof_certificate::ProofCertificate;
 use crate::proof_result::{
     AppliedReduction, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
     SymmetryBrokenCause,
 };
+use crate::shared_wire::{state_key_text, StateLocus, TransitionIdentity};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::hyper::{CopyGroup, HyperForm};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::TimedVacuity;
 use fsl_eval::simulation::protocol::WeakAccessShape;
-use fsl_eval::simulation::SubjectTransition;
+use fsl_eval::simulation::{StateKey, SubjectTransition};
 use fsl_foundation::ReductionKind;
 use ix_trace_rs::implements;
+use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 /// The counts of one run, whatever ended it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -326,5 +330,200 @@ impl<T: SubjectTransition> ModelCheckOutcome<T> {
             | Self::StoppedShared { stats: slot, .. } => *slot = stats,
         }
         self
+    }
+}
+
+/// A product key that does not spell the canonical pair; written as the
+/// certificate input refusal the checker gives.
+#[derive(Debug, thiserror::Error)]
+#[error("hyper certificate input does not admit: {0}")]
+pub(crate) struct ProductKeyDefect(&'static str);
+
+/// The full canonical tuple and property key, including HP-3 witness members.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ProductStateKey(pub StateKey);
+
+impl serde::Serialize for ProductStateKey {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        product_key_wire(&self.0)
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
+    }
+}
+
+pub(crate) fn product_key_wire(key: &StateKey) -> Result<serde_json::Value, ProductKeyDefect> {
+    use serde_json::json;
+    let encode = |bytes: &[u8]| state_key_text(&StateKey::from_canonical_bytes(bytes.to_vec()));
+    let value: serde_json::Value =
+        serde_json::from_slice(key.as_bytes()).map_err(|_| ProductKeyDefect("product-key"))?;
+    let pair = value
+        .as_array()
+        .filter(|pair| pair.len() == 2)
+        .ok_or(ProductKeyDefect("product-key"))?;
+    let states = |values: &serde_json::Value| -> Result<Vec<String>, ProductKeyDefect> {
+        values
+            .as_array()
+            .ok_or(ProductKeyDefect("component-keys"))?
+            .iter()
+            .map(|value| {
+                serde_json::to_vec(value)
+                    .map(|bytes| encode(&bytes))
+                    .map_err(|_| ProductKeyDefect("component-key"))
+            })
+            .collect()
+    };
+    let property = pair[1].as_array().ok_or(ProductKeyDefect("property-key"))?;
+    let mut written = json!({"states": states(&pair[0])?});
+    if property.first().and_then(serde_json::Value::as_str) == Some("witnesses") {
+        let mut witnesses = Vec::new();
+        for member in property.iter().skip(1) {
+            let tuple = member
+                .as_array()
+                .filter(|tuple| !tuple.is_empty())
+                .ok_or(ProductKeyDefect("witness-key"))?;
+            let automaton = tuple
+                .last()
+                .and_then(serde_json::Value::as_str)
+                .ok_or(ProductKeyDefect("witness-automaton"))?;
+            let components = serde_json::Value::Array(tuple[..tuple.len() - 1].to_vec());
+            witnesses.push(json!({"states": states(&components)?, "automaton_state": encode(automaton.as_bytes())}));
+        }
+        written["witness_set"] = json!(witnesses);
+    } else {
+        let bytes = if property.first().and_then(serde_json::Value::as_str) == Some("after") {
+            property
+                .get(1)
+                .and_then(serde_json::Value::as_str)
+                .ok_or(ProductKeyDefect("automaton-key"))?
+                .as_bytes()
+                .to_vec()
+        } else {
+            serde_json::to_vec(&pair[1]).map_err(|_| ProductKeyDefect("property-key"))?
+        };
+        written["automaton_state"] = json!(encode(&bytes));
+    }
+    Ok(written)
+}
+
+/// One binding's closed product and its component witnesses.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProductClosureCertificate {
+    /// The classified hyperproperty form.
+    pub form: HyperForm,
+    /// Parameters and admitted universe keys, in declaration order.
+    pub instance: Vec<(String, String)>,
+    /// The copy group used to canonicalize members, if one was applied.
+    pub reduction: Option<CopyGroup>,
+    /// Sorted, duplicate-free canonical product members.
+    pub closure: ProductClosure,
+    /// HP-2/HP-3 component partition and its independently checked witnesses.
+    pub components: Option<Vec<Component<ProductStateKey>>>,
+}
+
+/// The closed members of a temporal product or of an HP-1 relation's subjects.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(untagged)]
+pub enum ProductClosure {
+    /// Temporal product keys retain their existing wire shape.
+    Product(Vec<ProductStateKey>),
+    /// HP-1 subjects in model alias declaration order.
+    Relation(Vec<HyperSubjectClosure>),
+}
+
+/// One complete applicable labelled edge, including its observed result.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HyperTransitionEdge {
+    /// The actual pre-state's canonical key.
+    pub pre_state: StateKey,
+    /// Operation, receiver and arguments.
+    pub transition: ModelTransition,
+    /// The actual post-state's canonical key.
+    pub post_state: StateKey,
+    /// A typed canonical result; absence means the operation has no result.
+    pub result: Option<String>,
+}
+
+/// One edge as written, its two states spelled as `K`.
+#[derive(Serialize)]
+struct EdgeWire<K> {
+    pre_state: K,
+    transition: TransitionIdentity<'static>,
+    post_state: K,
+    result: Option<serde_json::Value>,
+}
+
+impl HyperTransitionEdge {
+    #[implements("FR-163-AC-12")]
+    fn wire<K>(&self, state: impl Fn(&StateKey) -> K) -> serde_json::Result<EdgeWire<K>> {
+        Ok(EdgeWire {
+            pre_state: state(&self.pre_state),
+            transition: TransitionIdentity::owned(self.transition.clone()),
+            post_state: state(&self.post_state),
+            result: self
+                .result
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?,
+        })
+    }
+}
+
+/// An HP-1 certificate edge: each state is its bare `StateKey` spelling, as
+/// in the closure's `states` (FR-163).
+impl Serialize for HyperTransitionEdge {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.wire(state_key_text)
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
+    }
+}
+
+/// Complete applicable edges of one execution, in canonical edge order.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct HyperExecutionEdges {
+    /// The declared execution variable.
+    pub execution: String,
+    /// Every applicable labelled edge, including distinct results.
+    pub transitions: Vec<HyperTransitionEdge>,
+}
+
+/// The reachable closure of one alias, shared by its execution variables.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct HyperSubjectClosure {
+    /// The model alias in its declaring source unit.
+    pub alias: String,
+    /// Actual state keys, in ascending octet order without duplicates.
+    #[serde(serialize_with = "serialize_states")]
+    pub states: Vec<StateKey>,
+    /// Execution entries in binding order restricted to this alias.
+    pub executions: Vec<HyperExecutionEdges>,
+}
+
+fn serialize_states<S: Serializer>(states: &[StateKey], serializer: S) -> Result<S::Ok, S::Error> {
+    let keys: Vec<_> = states.iter().map(state_key_text).collect();
+    keys.serialize(serializer)
+}
+
+/// One complete tuple of labelled edges in execution-binding order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HyperTransitionTuple {
+    /// Exactly one edge for every execution variable.
+    pub transitions: Vec<HyperTransitionEdge>,
+}
+
+/// FSpec FR-331's rejection tuple: unlike a certificate edge, each edge's
+/// `pre_state` and `post_state` is a State object `{key}`.
+impl Serialize for HyperTransitionTuple {
+    #[implements("FR-163-AC-12")]
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let transitions = self
+            .transitions
+            .iter()
+            .map(|edge| edge.wire(|key| StateLocus::from(key)))
+            .collect::<serde_json::Result<Vec<_>>>()
+            .map_err(serde::ser::Error::custom)?;
+        let mut object = serializer.serialize_struct("HyperTransitionTuple", 1)?;
+        object.serialize_field("transitions", &transitions)?;
+        object.end()
     }
 }

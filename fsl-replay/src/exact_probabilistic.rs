@@ -9,25 +9,27 @@ use ix_trace_rs::implements;
 use std::sync::Arc;
 
 use crate::model_check::limits::ModelCheckLimit;
+use crate::product_action::ProbabilityProductKey;
+use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
 
 /// Preserve the producer's error boundary without calling checker-monitor code.
-impl From<fsl_eval::automaton::QualifiedBoundedError> for crate::ProbabilityWitnessError {
+impl From<fsl_eval::automaton::QualifiedBoundedError> for ProbabilityWitnessError {
     #[implements("FR-203-AC-33", "FR-202-AC-16")]
     fn from(error: fsl_eval::automaton::QualifiedBoundedError) -> Self {
         use fsl_eval::automaton::{AutomatonError, QualifiedBoundedError};
         match error {
             QualifiedBoundedError::Translation(_) => {
-                crate::ExactProbabilityGraphError::UnsupportedClaimForm.into()
+                ExactProbabilityGraphError::UnsupportedClaimForm.into()
             }
             QualifiedBoundedError::Automaton(AutomatonError::StateLimit { limit }) => Self::Limit {
                 limit: ModelCheckLimit::ExactProbMaxAutomatonStates,
                 value: limit,
             },
             QualifiedBoundedError::Automaton(AutomatonError::Cancelled(cause)) => {
-                crate::ExactProbabilityGraphError::Cancelled(cause).into()
+                ExactProbabilityGraphError::Cancelled(cause).into()
             }
             QualifiedBoundedError::Automaton(_) | QualifiedBoundedError::Key(_) => {
-                crate::ExactProbabilityGraphError::ExpansionRefused.into()
+                ExactProbabilityGraphError::ExpansionRefused.into()
             }
         }
     }
@@ -137,5 +139,103 @@ impl ExactProbBuildRecord {
     /// Its one diagnostic, when this is a failed result.
     pub fn diagnostic(&self) -> Option<CatalogCode> {
         self.diagnostic
+    }
+}
+
+/// An exact certificate rejection and the first canonical state at fault.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProbabilityCertificateRejection {
+    /// The failed FR-201 condition.
+    pub rule: ProbabilityCertificateRule,
+    /// The state or member at which it failed.
+    pub at: ProbabilityCertificateLocus,
+}
+
+/// The exact-certificate rejection rules implemented by this checker core.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProbabilityCertificateRule {
+    /// A certificate value does not equal the recomputed Bellman value.
+    InequalityFails,
+    /// A structurally valid certificate's initial value misses the claim bound.
+    ThresholdMissed,
+    /// A certificate omits, duplicates, or adds a state value.
+    Malformed,
+    /// A positive non-target state has no required progress rank.
+    RankMissing,
+    /// A rank fails its profile's progress or exact-height/debt condition.
+    RankBroken,
+}
+
+/// The checked component of a conditional probability certificate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProbabilityCertificatePart {
+    /// The satisfied-and-activated numerator.
+    Numerator,
+    /// The activation denominator.
+    Denominator,
+    /// The original active-history long-run envelope.
+    Post,
+    /// The proper conditional reset optimum.
+    Reset,
+}
+impl ProbabilityCertificatePart {
+    /// Canonical published part spelling.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Numerator => "numerator",
+            Self::Denominator => "denominator",
+            Self::Post => "post",
+            Self::Reset => "reset",
+        }
+    }
+}
+
+/// The locus of an exact-certificate rejection.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ProbabilityCertificateLocus {
+    /// A full probabilistic product state key.
+    ProductState(ProbabilityProductKey),
+    /// A full state key and its failing conditional-certificate component.
+    ProductPart {
+        /// Complete probabilistic product key.
+        key: ProbabilityProductKey,
+        /// The independently checked part.
+        part: ProbabilityCertificatePart,
+    },
+    /// A malformed certificate member.
+    Member(&'static str),
+}
+
+/// A replay could not complete; none of these outcomes contains a token.
+#[derive(Debug)]
+pub enum ProbabilityWitnessError {
+    /// Independent original-subject admission retained its native cause.
+    Subject(Box<fsl_semantics::model::observation::AdmissionFailure>),
+    /// A subject expansion stopped with its original accounting or failure cause.
+    Build(Box<ExactProbBuildIssue>),
+    /// Model admission, graph enumeration, unsupported shape or cancellation.
+    Graph(ExactProbabilityGraphError),
+    /// The witness names an invalid semantic choice, state or claim binding.
+    Refused,
+    /// The independent subsystem checker rejected a certificate condition.
+    CertificateRejected(ProbabilityCertificateRejection),
+    /// A witness storage or arithmetic budget stopped replay.
+    Limit {
+        /// The exhausted caller limit.
+        limit: ModelCheckLimit,
+        /// Its configured bound.
+        value: u64,
+    },
+}
+
+impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityWitnessError {
+    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
+    }
+}
+
+impl From<ExactProbabilityGraphError> for ProbabilityWitnessError {
+    fn from(value: ExactProbabilityGraphError) -> Self {
+        Self::Graph(value)
     }
 }

@@ -243,6 +243,42 @@ impl<S> GraphEvidence<S> {
     }
 }
 
+/// FR-712's timed-zone certificate as [`GraphEvidenceEnvelope`] retains it.
+/// The certificate checker, which owns the certificate type, implements this.
+pub(crate) trait RetainedZoneCertificate: std::fmt::Debug + Send + Sync {
+    /// The bytes of the certificate's nodes and edges.
+    fn retained_bytes(&self) -> usize;
+    /// The certificate itself, for its owner to recover.
+    fn as_any(&self) -> &dyn std::any::Any;
+    /// Whether `other` is a certificate equal to this one.
+    fn equals_retained(&self, other: &dyn std::any::Any) -> bool;
+    /// A copy of the certificate.
+    fn clone_retained(&self) -> Box<dyn RetainedZoneCertificate>;
+}
+
+/// The envelope's one slot for a retained certificate.
+struct ZoneSlot(Box<dyn RetainedZoneCertificate>);
+
+impl Clone for ZoneSlot {
+    fn clone(&self) -> Self {
+        Self(self.0.clone_retained())
+    }
+}
+
+impl PartialEq for ZoneSlot {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.equals_retained(other.0.as_any())
+    }
+}
+
+impl Eq for ZoneSlot {}
+
+impl std::fmt::Debug for ZoneSlot {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, formatter)
+    }
+}
+
 /// FR-393's model-graph replay envelope. Its obligation identity is the claim
 /// triple and the subject part, and names no instance; unlike backend and
 /// input replay envelopes it has no replay target or nested transcript/input
@@ -258,7 +294,7 @@ pub struct GraphEvidenceEnvelope {
     declared_domains: Vec<DeclaredDomain>,
     backend: BackendId,
     family_payload: Vec<u8>,
-    zone_certificate: Option<Box<crate::ZoneCertificate<ItemObligation<()>>>>,
+    zone_certificate: Option<Box<ZoneSlot>>,
 }
 
 impl GraphEvidenceEnvelope {
@@ -290,14 +326,12 @@ impl GraphEvidenceEnvelope {
         }
     }
 
-    /// Attach FR-712's replayed timed-zone certificate.
-    #[must_use]
-    pub fn with_zone_certificate(
-        mut self,
-        certificate: crate::ZoneCertificate<ItemObligation<()>>,
-    ) -> Self {
-        self.zone_certificate = Some(Box::new(certificate));
-        self
+    pub(crate) fn retain_certificate(&mut self, certificate: Box<dyn RetainedZoneCertificate>) {
+        self.zone_certificate = Some(Box::new(ZoneSlot(certificate)));
+    }
+
+    pub(crate) fn retained_certificate(&self) -> Option<&dyn RetainedZoneCertificate> {
+        self.zone_certificate.as_deref().map(|slot| &*slot.0)
     }
 
     /// The claim triple of the obligation identity: the checked claim node,
@@ -350,11 +384,6 @@ impl GraphEvidenceEnvelope {
         &self.family_payload
     }
 
-    /// The timed-zone certificate, when this is a timed state-graph item.
-    pub fn zone_certificate(&self) -> Option<&crate::ZoneCertificate<ItemObligation<()>>> {
-        self.zone_certificate.as_deref()
-    }
-
     pub(crate) fn measured_bytes(&self) -> usize {
         std::mem::size_of_val(self)
             .saturating_add(self.occurrence_key.to_string().len())
@@ -366,10 +395,10 @@ impl GraphEvidenceEnvelope {
             )
             .saturating_add(self.backend.as_str().len())
             .saturating_add(self.family_payload.len())
-            .saturating_add(self.zone_certificate.as_ref().map_or(0, |certificate| {
-                certificate.nodes.len() * std::mem::size_of::<crate::CertNode>()
-                    + certificate.edges.len() * std::mem::size_of::<crate::CertEdge>()
-            }))
+            .saturating_add(
+                self.retained_certificate()
+                    .map_or(0, RetainedZoneCertificate::retained_bytes),
+            )
     }
 }
 

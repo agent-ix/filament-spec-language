@@ -55,7 +55,7 @@ mod tests {
     }
 
     fn key(value: u8) -> ProbabilityProductKey {
-        ProbabilityProductKey(vec![value])
+        ProbabilityProductKey::from_canonical_bytes(vec![value])
     }
 
     fn edge(target: u8, numerator: i64, denominator: i64) -> ProbabilityEdge {
@@ -415,16 +415,17 @@ mod tests {
         wrapped[4] = json!(["filament.simulation.state-key/v1", flat.clone()]);
         wrapped[5] = json!(["measure", "0", "censored"]);
         wrapped[6] = json!(["steps", true, ["censored"]]);
-        let wrapped = ProbabilityProductKey(canonical_json(&wrapped).expect("JCS"));
+        let wrapped =
+            ProbabilityProductKey::from_canonical_bytes(canonical_json(&wrapped).expect("JCS"));
         assert!(DigitalProductKeyInput::read(&wrapped).is_none());
         let mut padded = String::from_utf8(key.as_bytes().to_vec()).expect("JCS text");
         padded.insert(1, ' ');
-        let padded = ProbabilityProductKey(padded.into_bytes());
+        let padded = ProbabilityProductKey::from_canonical_bytes(padded.into_bytes());
         assert!(DigitalProductKeyInput::read(&padded).is_none());
         let altered = |change: &dyn Fn(&mut Value)| {
             let mut altered = flat.clone();
             change(&mut altered);
-            ProbabilityProductKey(canonical_json(&altered).expect("JCS"))
+            ProbabilityProductKey::from_canonical_bytes(canonical_json(&altered).expect("JCS"))
         };
         let reversed = altered(&|key| {
             key[4][1][4].as_array_mut().expect("clocks").reverse();

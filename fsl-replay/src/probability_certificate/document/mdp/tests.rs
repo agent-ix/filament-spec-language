@@ -139,7 +139,7 @@ fn value_bounds_probability_proof_reader_refuses_unknown_and_missing_members_at_
 }
 
 fn key(n: u8) -> ProbabilityProductKey {
-    ProbabilityProductKey(vec![n])
+    ProbabilityProductKey::from_canonical_bytes(vec![n])
 }
 
 /// FSpec-FR-412-AC-45: a zero-cost non-target closed component cannot

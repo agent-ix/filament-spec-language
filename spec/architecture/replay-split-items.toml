@@ -46,12 +46,6 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "certificate::product::ProductClosureCertificate"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> certificate"
-
-[[item]]
 item = "certificate::subject::CheckedSubject"
 class = "move-down"
 held_by = []
@@ -60,30 +54,6 @@ note = "envelopes -> certificate"
 [[item]]
 item = "certificate::subject::SubjectPackage"
 class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::task_product::wire::TaskProductShapeRefusal"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::zone_certificate::CertEdge"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::zone_certificate::CertNode"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::zone_certificate::ZoneCertificate"
-class = "invert"
 held_by = []
 note = "envelopes -> certificate"
 
@@ -238,21 +208,9 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "probability_certificate::ProbabilityProductKey"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
 item = "probability_certificate::ProbabilityUndefinedWitness"
 class = "move-down"
 held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilityWitnessError"
-class = "move-down"
-held_by = ["#4555"]
 note = "envelopes -> certificate"
 
 [[item]]

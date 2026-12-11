@@ -30,42 +30,13 @@ use crate::TaskTransitionAction;
 mod resources;
 pub(crate) use resources::WireResources;
 
+pub use crate::task_transition::{TaskProductShapeReason, TaskProductShapeRefusal};
+
 /// The largest index or count the wire carries (RFC 8785 exact integers).
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
 
 /// The byte bound of one transition-identity text.
 const IDENTITY_LIMITS: Limits = Limits::new(1 << 20);
-
-/// Why a `task_product` value is not a `TaskProductCertificate`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TaskProductShapeReason {
-    /// A required member is absent.
-    Missing,
-    /// A member the definition does not name.
-    UnknownMember,
-    /// The value is of another JSON kind.
-    WrongKind,
-    /// An integer outside its range, or a string that is not the canonical
-    /// spelling of its type, or a rational not in lowest terms.
-    NotCanonical,
-    /// An enumerated spelling the definition does not list.
-    UnknownVariant,
-    /// Members that are individually valid but contradict each other, such
-    /// as a closure label that does not belong to the method, a cap the
-    /// method forbids, or an empty `queue_bounds`.
-    Inconsistent,
-}
-
-/// A `task_product` value that is not a `TaskProductCertificate`, with the
-/// JSON pointer (relative to the member) of the first offence.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("task_product{pointer}: {reason:?}")]
-pub struct TaskProductShapeRefusal {
-    /// The JSON pointer of the offence, empty for the member itself.
-    pub pointer: String,
-    /// What is wrong there.
-    pub reason: TaskProductShapeReason,
-}
 
 impl TaskProductShapeRefusal {
     /// The certificate rejection FSpec FR-418 gives it: `malformed` at the

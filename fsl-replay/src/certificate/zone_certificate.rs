@@ -83,6 +83,7 @@
 
 mod divergence;
 mod identity;
+mod retention;
 mod wire;
 pub(crate) use crate::limits::CertificateCheckLimits;
 pub(crate) use crate::reference_codec::{ZoneCertificateReferenceError, ZoneCertificateWireError};
