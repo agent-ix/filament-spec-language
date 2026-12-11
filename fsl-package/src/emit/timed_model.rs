@@ -1,0 +1,549 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Writer-side construction of timed-model nodes from source declarations.
+
+use super::*;
+use alloc::{format, vec, vec::Vec};
+use filament_contract_model::{
+    CheckedDeclaration, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence, CheckedOccurrenceRole,
+    CheckedSemanticNodeV2, CheckedTerm, TimedModelForm,
+};
+use fsl_package_read::{
+    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardQuantifier, CheckedResetTarget,
+    CheckedTimeSource, CheckedTimeSourceKind, ClockConstraintNode, ClockGuardNode, ClockPathStep,
+    ClockResetNode, TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes,
+    TimedNodeMetadata, UrgencyNode,
+};
+use ix_trace_rs::implements;
+
+pub(crate) fn from_checked_time_source(
+    source: &fsl_semantics::check::ModelTimeSource,
+    source_id: CheckedNodeId,
+    root_id: CheckedNodeId,
+    owner: CheckedNodeOwner,
+    text_type: CheckedNodeId,
+    rational_type: CheckedNodeId,
+    source_alias: &str,
+) -> Option<TimedModelNodes> {
+    let model = checked_id(&source.model_node);
+    let source_metadata = TimedNodeMetadata {
+        node_id: source_id.clone(),
+        schema_version: "filament.checked-semantic-graph/v2".into(),
+        semantic_type: source_id,
+        dependencies: Vec::new(),
+        occurrences: vec![CheckedOccurrence {
+            role: CheckedOccurrenceRole::Expression,
+            ordinal: 0,
+        }],
+        recursion_group: None,
+        declaration: None,
+        owner: None,
+    };
+    let (kind, model_ref, operation, period, period_type) = match &source.source {
+        filament_checked::model::temporal::TimeSourceKind::Dense => {
+            (CheckedTimeSourceKind::Dense, None, None, None, None)
+        }
+        filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } => (
+            CheckedTimeSourceKind::Tick,
+            Some(model.clone()),
+            Some(checked_id(source.tick_operation_anchor.as_ref()?)),
+            Some(format!("{}/{}", period.numerator(), period.denominator())),
+            Some(rational_type),
+        ),
+    };
+    let timed_source = CheckedTimeSource {
+        metadata: source_metadata,
+        kind,
+        unit: checked_id(&source.unit_node),
+        model: model_ref,
+        operation,
+        period,
+        period_type,
+    };
+    let root_metadata = TimedNodeMetadata {
+        node_id: root_id.clone(),
+        schema_version: "filament.checked-semantic-graph/v2".into(),
+        semantic_type: root_id,
+        dependencies: Vec::new(),
+        occurrences: vec![CheckedOccurrence {
+            role: CheckedOccurrenceRole::Declaration,
+            ordinal: 0,
+        }],
+        recursion_group: None,
+        declaration: Some(CheckedDeclaration {
+            qualified_name: fsl_semantics::value::node_path::timed_root_name(source_alias)
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        }),
+        owner: Some(owner),
+    };
+    Some(TimedModelNodes {
+        metadata: root_metadata,
+        model: model.clone(),
+        time_dimension: checked_id(&source.time_dimension),
+        source: timed_source,
+        clock_places: Vec::new(),
+        resets: Vec::new(),
+        guards: Vec::new(),
+        invariants: Vec::new(),
+        urgencies: Vec::new(),
+        constraints: Vec::new(),
+        literal_types: TimedLiteralTypes {
+            text: text_type,
+            integer: None,
+        },
+    })
+}
+
+pub(crate) fn write_nodes(
+    model: &TimedModelNodes,
+) -> Result<Vec<CheckedSemanticNodeV2>, TimedModelError> {
+    let types = &model.literal_types;
+    let mut nodes = Vec::with_capacity(
+        2 + model.clock_places.len()
+            + model.resets.len()
+            + model.guards.len()
+            + model.invariants.len()
+            + model.urgencies.len()
+            + model.constraints.len(),
+    );
+    nodes.push(write_source(&model.source, types));
+    for place in &model.clock_places {
+        nodes.push(write_place(place, types)?);
+    }
+    nodes.extend(model.resets.iter().map(|reset| write_reset(reset, types)));
+    nodes.extend(model.guards.iter().map(|guard| write_guard(guard, types)));
+    nodes.extend(model.invariants.iter().map(write_invariant));
+    nodes.extend(
+        model
+            .urgencies
+            .iter()
+            .map(|urgency| write_urgency(urgency, types)),
+    );
+    nodes.extend(
+        model
+            .constraints
+            .iter()
+            .map(|constraint| write_constraint(constraint, types)),
+    );
+    nodes.push(write_root(model));
+    Ok(nodes)
+}
+
+fn checked_id(key: impl std::borrow::Borrow<filament_exact::NodeKey>) -> CheckedNodeId {
+    crate::wire_id::structural_id(key.borrow())
+}
+
+fn metadata_node(
+    metadata: &TimedNodeMetadata,
+    form: TimedModelForm,
+    body: CheckedTerm,
+) -> CheckedSemanticNodeV2 {
+    CheckedSemanticNodeV2 {
+        owner_model: None,
+        check_mode: None,
+        node_id: metadata.node_id.clone(),
+        schema_version: metadata.schema_version.as_ref().into(),
+        node_tag: CheckedNodeTag::TimedModel.as_wire().into(),
+        semantic_form: form.as_wire().into(),
+        semantic_type: metadata.semantic_type.clone(),
+        dependencies: metadata.dependencies.clone(),
+        occurrences: metadata.occurrences.clone(),
+        recursion_group: metadata.recursion_group.as_deref().map(Into::into),
+        declaration: metadata.declaration.clone(),
+        owner: metadata.owner.clone(),
+        body,
+    }
+}
+
+fn write_source(source: &CheckedTimeSource, types: &TimedLiteralTypes) -> CheckedSemanticNodeV2 {
+    let mut fields = vec![
+        binding_term("kind", text_literal(&types.text, source.kind.as_wire())),
+        binding_term("unit", reference_term(&source.unit)),
+    ];
+    if let (Some(model), Some(operation), Some(period), Some(period_type)) = (
+        &source.model,
+        &source.operation,
+        &source.period,
+        &source.period_type,
+    ) {
+        fields.extend([
+            binding_term("model", reference_term(model)),
+            binding_term("operation", reference_term(operation)),
+            binding_term(
+                "period",
+                CheckedTerm::literal_rational(period_type.clone(), period.as_str()),
+            ),
+        ]);
+    }
+    metadata_node(
+        &source.metadata,
+        TimedModelForm::Source,
+        aggregate_term(fields),
+    )
+}
+
+fn write_place(
+    place: &CheckedClockPlace,
+    types: &TimedLiteralTypes,
+) -> Result<CheckedSemanticNodeV2, TimedModelError> {
+    let path = place
+        .path
+        .iter()
+        .map(|step| -> Result<CheckedTerm, TimedModelError> {
+            Ok(match step {
+                ClockPathStep::Field(name) => aggregate_term(vec![
+                    binding_term("kind", text_literal(&types.text, "field")),
+                    binding_term("name", text_literal(&types.text, name)),
+                ]),
+                ClockPathStep::Tuple(index) => aggregate_term(vec![
+                    binding_term("kind", text_literal(&types.text, "tuple")),
+                    binding_term("index", integer_literal(types, *index)?),
+                ]),
+                ClockPathStep::Union(case) => aggregate_term(vec![
+                    binding_term("kind", text_literal(&types.text, "union")),
+                    binding_term("case", text_literal(&types.text, case)),
+                ]),
+                ClockPathStep::Slot {
+                    collection,
+                    selector,
+                    minimum,
+                    maximum,
+                } => {
+                    let selector = reference_term(selector);
+                    let maximum = match maximum {
+                        Some(value) => integer_literal(types, *value)?,
+                        None => text_literal(&types.text, "unbounded"),
+                    };
+                    aggregate_term(vec![
+                        binding_term("kind", text_literal(&types.text, "slot")),
+                        binding_term("collection", text_literal(&types.text, collection)),
+                        binding_term("selector", selector),
+                        binding_term("minimum", integer_literal(types, *minimum)?),
+                        binding_term("maximum", maximum),
+                    ])
+                }
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let resolved_path = place
+        .resolved_path
+        .iter()
+        .map(|step| -> Result<CheckedTerm, TimedModelError> {
+            Ok(aggregate_term(vec![
+                binding_term("path_step", integer_literal(types, step.path_step)?),
+                binding_term(
+                    "declaring_type",
+                    text_literal(&types.text, &step.declaring_type),
+                ),
+                binding_term(
+                    "member_identity",
+                    text_literal(&types.text, &step.member_identity),
+                ),
+                binding_term("member_type", text_literal(&types.text, &step.member_type)),
+                binding_term(
+                    "collection_kind",
+                    text_literal(&types.text, &step.collection_kind),
+                ),
+                binding_term("minimum", text_literal(&types.text, &step.minimum)),
+                binding_term("maximum", text_literal(&types.text, &step.maximum)),
+            ]))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(metadata_node(
+        &place.metadata,
+        TimedModelForm::Place,
+        aggregate_term(vec![
+            binding_term("model", reference_term(&place.model)),
+            binding_term("path", aggregate_term(path)),
+            binding_term("resolved_path", aggregate_term(resolved_path)),
+        ]),
+    ))
+}
+
+fn write_reset(reset: &ClockResetNode, types: &TimedLiteralTypes) -> CheckedSemanticNodeV2 {
+    let value = binding_term(
+        "value",
+        CheckedTerm::literal_quantity(reset.value_type.clone(), reset.value.as_str()),
+    );
+    let operation = binding_term("operation", reference_term(&reset.operation));
+    let members = match &reset.target {
+        CheckedResetTarget::Place {
+            place,
+            owner,
+            slots,
+            binders,
+            condition,
+        } => vec![
+            binding_term("kind", text_literal(&types.text, "place")),
+            operation,
+            binding_term("place", reference_term(place)),
+            binding_term("owner", reference_term(owner)),
+            binding_term("slots", reference_terms(slots)),
+            binding_term("binders", reference_terms(binders)),
+            binding_term("condition", reference_term(condition)),
+            value,
+        ]
+        .into_iter()
+        .chain(point_anchor_term(reset.point_anchor.as_ref()))
+        .collect(),
+        CheckedResetTarget::Parameter { parameter } => vec![
+            binding_term("kind", text_literal(&types.text, "parameter")),
+            operation,
+            binding_term("parameter", text_literal(&types.text, parameter)),
+            value,
+        ]
+        .into_iter()
+        .chain(point_anchor_term(reset.point_anchor.as_ref()))
+        .collect(),
+    };
+    metadata_node(
+        &reset.metadata,
+        TimedModelForm::Reset,
+        aggregate_term(members),
+    )
+}
+
+fn write_guard(guard: &ClockGuardNode, types: &TimedLiteralTypes) -> CheckedSemanticNodeV2 {
+    let parts = guard
+        .parts
+        .iter()
+        .map(|part| {
+            let binders = (!part.binders.is_empty())
+                .then(|| binding_term("binders", reference_terms(&part.binders)));
+            let quantifier = part.quantifier.map(|quantifier| {
+                let spelling = match quantifier {
+                    CheckedGuardQuantifier::Each => "each",
+                    CheckedGuardQuantifier::Some => "some",
+                };
+                binding_term("quantifier", text_literal(&types.text, spelling))
+            });
+            aggregate_term(
+                std::iter::once(binding_term("predicate", reference_term(&part.predicate)))
+                    .chain(binders)
+                    .chain(quantifier)
+                    .chain(part.constraints.iter().map(reference_term))
+                    .collect(),
+            )
+        })
+        .collect();
+    metadata_node(
+        &guard.metadata,
+        TimedModelForm::Guard,
+        aggregate_term(
+            [
+                binding_term("operation", reference_term(&guard.operation)),
+                binding_term("parts", aggregate_term(parts)),
+            ]
+            .into_iter()
+            .chain(point_anchor_term(guard.point_anchor.as_ref()))
+            .collect(),
+        ),
+    )
+}
+
+/// FSpec FR-322-AC-454: the final `point_anchor` binding of a point-bound
+/// `clock_guard` or `clock_reset`, none for a point-free one.
+fn point_anchor_term(anchor: Option<&CheckedNodeId>) -> Option<CheckedTerm> {
+    anchor.map(|anchor| binding_term("point_anchor", reference_term(anchor)))
+}
+
+fn write_invariant(invariant: &TimeInvariantNode) -> CheckedSemanticNodeV2 {
+    let binders = (!invariant.binders.is_empty())
+        .then(|| binding_term("binders", reference_terms(&invariant.binders)));
+    metadata_node(
+        &invariant.metadata,
+        TimedModelForm::Invariant,
+        aggregate_term(
+            std::iter::once(binding_term(
+                "predicate",
+                reference_term(&invariant.predicate),
+            ))
+            .chain(binders)
+            .chain(std::iter::once(binding_term(
+                "bounds",
+                reference_terms(&invariant.bounds),
+            )))
+            .collect(),
+        ),
+    )
+}
+
+fn write_urgency(urgency: &UrgencyNode, types: &TimedLiteralTypes) -> CheckedSemanticNodeV2 {
+    match urgency {
+        UrgencyNode::When {
+            metadata,
+            predicate,
+        } => metadata_node(
+            metadata,
+            TimedModelForm::Urgency,
+            aggregate_term(vec![
+                binding_term("kind", text_literal(&types.text, "when")),
+                binding_term("predicate", reference_term(predicate)),
+            ]),
+        ),
+        UrgencyNode::Operation {
+            metadata,
+            model,
+            operation_name,
+        } => metadata_node(
+            metadata,
+            TimedModelForm::Urgency,
+            aggregate_term(vec![
+                binding_term("kind", text_literal(&types.text, "operation")),
+                binding_term("model", reference_term(model)),
+                binding_term("operation_name", text_literal(&types.text, operation_name)),
+            ]),
+        ),
+    }
+}
+
+fn write_constraint(
+    constraint: &ClockConstraintNode,
+    types: &TimedLiteralTypes,
+) -> CheckedSemanticNodeV2 {
+    let tail = [
+        binding_term(
+            "comparison",
+            text_literal(&types.text, constraint.comparison.as_wire()),
+        ),
+        binding_term(
+            "bound",
+            CheckedTerm::literal_quantity(constraint.bound_type.clone(), constraint.bound.as_str()),
+        ),
+    ];
+    let head = match &constraint.target {
+        CheckedConstraintTarget::Place {
+            place,
+            owner,
+            slots,
+        } => vec![
+            binding_term("kind", text_literal(&types.text, "place")),
+            binding_term("place", reference_term(place)),
+            binding_term("owner", reference_term(owner)),
+            binding_term("slots", reference_terms(slots)),
+        ],
+        CheckedConstraintTarget::Parameter {
+            operation,
+            parameter,
+        } => vec![
+            binding_term("kind", text_literal(&types.text, "parameter")),
+            binding_term("operation", reference_term(operation)),
+            binding_term("parameter", text_literal(&types.text, parameter)),
+        ],
+    };
+    metadata_node(
+        &constraint.metadata,
+        TimedModelForm::Constraint,
+        aggregate_term(head.into_iter().chain(tail).collect()),
+    )
+}
+
+fn write_root(model: &TimedModelNodes) -> CheckedSemanticNodeV2 {
+    let references =
+        |ids: Vec<&CheckedNodeId>| aggregate_term(ids.into_iter().map(reference_term).collect());
+    metadata_node(
+        &model.metadata,
+        TimedModelForm::Model,
+        aggregate_term(vec![
+            binding_term("model", reference_term(&model.model)),
+            binding_term("time_dimension", reference_term(&model.time_dimension)),
+            binding_term("source", reference_term(&model.source.metadata.node_id)),
+            binding_term(
+                "clock_places",
+                references(
+                    model
+                        .clock_places
+                        .iter()
+                        .map(|place| &place.metadata.node_id)
+                        .collect(),
+                ),
+            ),
+            binding_term(
+                "resets",
+                references(
+                    model
+                        .resets
+                        .iter()
+                        .map(|reset| &reset.metadata.node_id)
+                        .collect(),
+                ),
+            ),
+            binding_term(
+                "guards",
+                references(
+                    model
+                        .guards
+                        .iter()
+                        .map(|guard| &guard.metadata.node_id)
+                        .collect(),
+                ),
+            ),
+            binding_term(
+                "invariants",
+                references(
+                    model
+                        .invariants
+                        .iter()
+                        .map(|item| &item.metadata.node_id)
+                        .collect(),
+                ),
+            ),
+            binding_term(
+                "urgencies",
+                references(
+                    model
+                        .urgencies
+                        .iter()
+                        .map(urgency_metadata)
+                        .map(|metadata| &metadata.node_id)
+                        .collect(),
+                ),
+            ),
+            binding_term(
+                "constraints",
+                references(
+                    model
+                        .constraints
+                        .iter()
+                        .map(|constraint| &constraint.metadata.node_id)
+                        .collect(),
+                ),
+            ),
+        ]),
+    )
+}
+
+fn urgency_metadata(urgency: &UrgencyNode) -> &TimedNodeMetadata {
+    match urgency {
+        UrgencyNode::When { metadata, .. } | UrgencyNode::Operation { metadata, .. } => metadata,
+    }
+}
+
+fn reference_term(id: &CheckedNodeId) -> CheckedTerm {
+    CheckedTerm::reference(id.clone())
+}
+
+fn reference_terms(ids: &[CheckedNodeId]) -> CheckedTerm {
+    aggregate_term(ids.iter().map(reference_term).collect())
+}
+
+fn binding_term(name: &str, value: CheckedTerm) -> CheckedTerm {
+    CheckedTerm::binding(name, value)
+}
+
+fn aggregate_term(members: Vec<CheckedTerm>) -> CheckedTerm {
+    CheckedTerm::aggregate(members)
+}
+
+fn text_literal(type_id: &CheckedNodeId, value: &str) -> CheckedTerm {
+    CheckedTerm::literal_text(type_id.clone(), value)
+}
+
+fn integer_literal(types: &TimedLiteralTypes, value: u64) -> Result<CheckedTerm, TimedModelError> {
+    let type_id = types
+        .integer
+        .as_ref()
+        .ok_or(TimedModelError::TimedModelNeedsAnIntegerLiteralTypeToWriteThisClockPath)?;
+    Ok(CheckedTerm::literal_integer(type_id.clone(), value))
+}

@@ -42,7 +42,7 @@ first:
 | 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments |
 | 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay`, `probability_certificate*` |
 | 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
-| 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner; settlement of results. Equal rank, no reference between them (see the extraction plan) |
+| 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner, including frame and state-clause replay callers and state-clause outcome derivation; settlement of results. Equal rank, no reference between them (see the extraction plan) |
 | 5 | `fsl-replay-outcome` | The outcome document reader and writer, which assembles documents from spine, engine, clause and settlement values |
 | 6 | `fsl-replay-planner` | The planner, which reads outcome documents |
 | top | `fsl-replay` | The facade: re-exports only |
@@ -60,6 +60,13 @@ type, when it needs only lower items, or becomes a free function or an
 extension trait in the higher crate. Decision tables (settlement, soundness,
 coverage) stay in the crate that owns the decision. Only wire codecs and
 invariant-guarding constructors move down with a data type.
+
+The clause-specific replay callers in `execute/frame.rs` and
+`execute/state_clause.rs`, together with `prepare_state_clause` and the
+state-clause outcome derivation in `model_check/derivation.rs`, belong to the
+clause rank. Engine code retains only its independent separation and witness
+helpers. This is a module ownership cut; the moved bodies and facade paths do
+not change.
 
 The verdict vocabulary (`Execution`, `ResultLabel`, and `Truth`) is base-owned
 data in `proof_result::verdict_label`; `model_check::settle` retains its facade
@@ -201,6 +208,11 @@ spine function, which `from_check` also calls.
 | `InconclusiveCause::RetainedRefinementReplayParity` | `RetainedRefinementReplayParity` (move-down: its field types stay at or below base) | Moves down with its field types |
 | `InconclusiveCause::ScalarAgrees` | `ScalarAgreement`, whose claim and outcome are scalar replay types | `ScalarAgreement` is base and holds the claim and outcome behind a base crate trait that the scalar replay implements, so the cause still names both (FR-357-AC-10). `claim` and `outcome` are written in the scalar module and return `Option`. At extraction they become an extension trait, `ScalarAgreement::new` becomes a free function, and the base trait, `ScalarAgreement::retaining` and `ScalarAgreement::agreed` are widened to the engine crate (criterion 3). The public-surface inventory drops the `ScalarAgreement::claim` and `ScalarAgreement::outcome` re-export rows because the scanner names an inherent method by the module of its impl block; the surface did not shrink, and the two method rows remain. Rejected: moving the claim types down (more than 20 field types, criterion 2); a digest or rendered summary (loses the claim identity FR-357 requires); a second payload type beside the engine's (adds public items); an encoded claim (a new encoding and new work charges) |
 | `MatchWitnessCheck` variant `Refused` | `ReplayRefusal` | No base item names `MatchWitnessCheck`, so it moves whole to `model_check::hyper_replay`, which returns it |
+| `TerminalRecord::{proved_by_exact_certificate, proved_by_value_bounds, proved_by_partial_value_bounds}`, `ProofBasis::{from_exact_probability, from_probability_bounds, from_partial_probability_bounds}` | `ExactProbabilityCertificateCheck` | Settle, written in `proof_result::settlement` |
+| `TerminalRecord::{refuted_by_assignment, refuted_by_contract, refuted_by_finite_hyper, refuted_by_probability_witness, refuted_by_timed_chain}` | a reproduced refutation token, which is not widened (criterion 3) | Settle, written in `proof_result::settlement` |
+| `TerminalRecord::{of_hyper, of_hybrid}`, `HyperTerminalRetentionError` | `HyperRecord`, `HybridCounterexample` | Settle, written in `proof_result::settlement`. At extraction the methods of these three rows become extension traits that the facade re-exports, and the record constructor and members they use are widened to settle. The tests below that rank that call these methods (`of_hybrid` in the tests of `proof_result::retention`, `of_hyper` and `HyperTerminalRetentionError` in `proof_result::hyper_retention_tests`, `proved_by_exact_certificate` in `probability_certificate_tests`) move up with them or change |
+| `HybridTrace` and its state, jump and interval types; the FR-148 assumption evidence (`ProtocolAssumptionWitness` and its field types) | data of a solver outcome and of an `inconclusive` cause | Base (`proof_result::{hybrid_trace, assumption_witness}`). The trace reader, writer and admission stay written in `hybrid_replay::trace`; at extraction they become extension traits or free functions in the certificate crate |
+| `RecordedWarning`, `RecordedWarningView` | `StrongFairnessHint`, whose codec reads the spine's `FairnessRead` | Move down after `FairnessRead` does |
 
 `CompileRefusal` and `CallRefusal` move down as classified, so the
 `OutcomeDiagnostic` constructors that take them stay inherent in base.

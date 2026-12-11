@@ -27,10 +27,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 50
+upward = 40
 sideways = 0
 scc_modules = 34
-items_upward = 206
+items_upward = 184
 items_sideways = 0
 
 [[crates]]
@@ -106,7 +106,7 @@ paths = [
     "model_check::hyper_settle", "model_check::refinement_settle", "model_check::settle",
     "model_check::step_safety", "model_check::step_settle",
     "outcome::accounting", "proof_result::cross_check", "proof_result::plugin",
-    "proof_result::plugin_replay",
+    "proof_result::plugin_replay", "proof_result::settlement",
     "result::wire", "settle",
 ]
 

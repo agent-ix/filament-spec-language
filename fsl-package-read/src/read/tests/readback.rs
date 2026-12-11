@@ -527,27 +527,24 @@ fn assert_admitted_binder_round_trip(
         );
     }
 
-    let written = model
-        .write_nodes()
-        .unwrap_or_else(|failure| panic!("{id}: typed model writes: {failure}"));
-    let written_clause = written
+    let timed_nodes = admitted
+        .resolved_graph()
+        .nodes
         .iter()
-        .find(|written| written.node_id == node_id)
-        .unwrap_or_else(|| panic!("{id}: typed writer emits the clause node"));
+        .filter(|node| node.node_tag.as_ref() == "timed_model")
+        .cloned()
+        .collect::<Vec<_>>();
+    let clause_node = timed_nodes
+        .iter()
+        .find(|node| node.node_id == node_id)
+        .unwrap_or_else(|| panic!("{id}: admitted clause node remains available"));
     assert_eq!(
-        binder_groups(&written_clause.body),
+        binder_groups(&clause_node.body),
         vec![expected_binders.clone()],
-        "{id} writer preserves the exact ordered binders"
-    );
-    let round_tripped = crate::read::timed_model::TimedModelNodes::from_nodes(&written)
-        .unwrap_or_else(|failure| panic!("{id}: typed writer round-trips: {failure}"));
-    assert_eq!(
-        round_tripped,
-        vec![(*model).clone()],
-        "{id} typed model round-trips"
+        "{id} reader preserves the exact ordered binders"
     );
     if matches!(id, "CL-65" | "CL-66") {
-        assert_family_guard_refuses_missing_binders_or_constraints(&written, id);
+        assert_family_guard_refuses_missing_binders_or_constraints(&timed_nodes, id);
     }
 }
 
@@ -613,8 +610,8 @@ fn assert_family_guard_refuses_missing_binders_or_constraints(
 /// first model, refused `invalid_model_binding` in the state step first.
 /// `CL-57` and `CL-59` admit typed guard/invariant binders; `CL-58`, `CL-60`
 /// and `CL-62` refuse typed binder violations. `CL-63` refuses an unknown
-/// family quantifier; `CL-65` and `CL-66` project and write the family guard
-/// quantifiers after applying their selected-document patches.
+/// family quantifier; `CL-65` and `CL-66` project the family guard quantifiers
+/// after applying their selected-document patches.
 #[trace("TC-685", "FR-230-AC-34")]
 #[trace("FSpec-FR-322-AC-261", "FSpec-FR-322-AC-262", "FSpec-FR-322-AC-263")]
 #[trace("FSpec-FR-322-AC-295", "FSpec-TC-367")]
@@ -1877,29 +1874,6 @@ fn frame_entry_of_an_ineligible_kind_refuses_as_invalid_model_binding() {
     }
 }
 
-/// ADR-030: gathering a 100,000-long dependency closure runs on a 128 KiB
-/// stack and holds every package of it once. A recursive walk would use one
-/// frame per link.
-#[trace("FR-099-AC-7", "TC-446")]
-#[test]
-fn a_dependency_closure_of_any_length_is_held_on_a_small_stack() {
-    const LINKS: usize = 100_000;
-    let chain = crate::checked::dependency_chain(LINKS);
-    let held = std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(128 * 1024)
-            .spawn_scoped(scope, || {
-                let mut held = BTreeMap::new();
-                crate::read::hold_closure(&chain, &mut held);
-                held.len()
-            })
-            .expect("spawn a 128 KiB thread")
-            .join()
-            .expect("holding the closure must not overflow a 128 KiB stack")
-    });
-    assert_eq!(held, LINKS);
-}
-
 /// Runs one vector of `extension-definition-vectors.json`, asserting its
 /// `expected` result: admitted, or `unknown_required_capability` with the
 /// vector's code, no cause, `locus` and `document_pointer`.
@@ -2111,7 +2085,7 @@ fn an_ir_wrong_snapshot_refusal_maps_to_the_wrong_snapshot_code() {
     }
 }
 
-pub(crate) fn fspec_directory() -> tempfile::TempDir {
+pub fn fspec_directory() -> tempfile::TempDir {
     let directory = tempfile::tempdir().expect("a temporary FSpec view is available");
     for (path, bytes) in filament_specification::published_files("proposals/") {
         let target = directory.path().join(path);

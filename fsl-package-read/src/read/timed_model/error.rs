@@ -8,6 +8,7 @@ use filament_contract_model::CheckedNodeId;
 use super::CheckedClockPlace;
 
 /// Each node's reading as a clock place.
+#[doc(hidden)]
 pub(crate) type ClockPlaces = BTreeMap<CheckedNodeId, Result<CheckedClockPlace, TimedModelError>>;
 
 /// A timed-model node, edge or term the closed graph form does not admit.
@@ -134,11 +135,5 @@ impl TimedModelError {
             Self::RationalDenominatorIsMalformed => "rational denominator is malformed",
             Self::RationalDenominatorIsZero => "rational denominator is zero",
         }
-    }
-}
-
-impl From<TimedModelError> for crate::base::EmitRefusal {
-    fn from(error: TimedModelError) -> Self {
-        Self::TimedModelWriterInvariant(error.invariant())
     }
 }

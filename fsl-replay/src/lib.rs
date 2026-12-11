@@ -437,8 +437,8 @@ pub use execute::refusal::causes::{
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{
-    parity_obligation, replay, replay_composite_parity, replay_frame, replay_operator_parity,
-    replay_value_parity, settle_verified_shadow, BoundEntries, Domain, FrameReplayResult,
+    parity_obligation, replay, replay_composite_parity, replay_operator_parity,
+    replay_value_parity, settle_verified_shadow, BoundEntries, Domain,
     ParityArgument, ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute, ValueParityReport,
     ValueParityResult,
 };
@@ -778,12 +778,13 @@ pub use proof_result::plugin_read::{
 };
 pub use proof_result::scalar_agreement::ScalarAgreement;
 pub use proof_result::warning_retention::RecordWarning;
+pub use proof_result::settlement::HyperTerminalRetentionError;
 pub use proof_result::{
     read_backend_provider_envelope, read_backend_provider_envelope_with_diagnostics,
     read_plugin_cause_kind, AppliedReduction, BackendProviderSource, BoundsExploration,
     BoundsMethod, Certification, CertificationPolicy, CrossCheckRefused, DeclineCode,
     EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
-    FslOnlyCause, HyperTerminalRetentionError, IncompleteCause, InconclusiveCause, InstanceBound,
+    FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound,
     MemoryBound, MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused,
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal, PluginResultRefusal,
     PremiseOutcome, ProofBasis,
@@ -908,7 +909,10 @@ pub use scalar::{
     OperatorIdentity, OperatorParityReport, OperatorParityResult, ScalarClaim, ScalarOperand,
     ScalarOperation, ScalarOperator, ScalarOutcome, ValueClaim, ValueIdentity,
 };
-pub use witness::{derive_state_clause_witness, DerivationRefusal};
+pub use spine::clause::{
+    derive_state_clause_witness, replay_frame, replay_state_clause, DerivationRefusal,
+    FrameReplayResult, StateClauseReplayResult,
+};
 pub use witness::{
     CanonicalAssignment, ClaimedChange, DecodeRefusal, EntryFault, EnvelopeSource, FamilyPayload,
     FrameCounterexample, FrameOperation, MalformedTranscript, NoPayload, ObservedTemporalEnvelope,
@@ -933,7 +937,6 @@ pub use fsl_semantics::model::observation::{
 // refusal names, re-exported so CG can name and build them through this
 // crate (ADR-011 FB-05).
 pub use execute::refusal::causes::ClauseIdentityMismatch;
-pub use execute::{replay_state_clause, StateClauseReplayResult};
 pub use filament_semantic_value::temporal::StateClauseKind;
 pub use fsl_semantics::model::observation::{
     AnchorKind, ClauseSelectionInput, ObservationForm, ObservationLimits, SelectedAnchor,

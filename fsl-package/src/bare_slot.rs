@@ -729,7 +729,8 @@ impl<'p> BarePackage<'p> {
                     Some(CheckedNodeKind::Function(_))
                 )
                 && node.declaration.as_ref().is_some_and(|declaration| {
-                    clause.is_declared_by(
+                    fsl_package_read::internal::source_operation::is_declared_by(
+                        &clause,
                         type_name,
                         operation_name,
                         declaration.qualified_name.iter().map(AsRef::as_ref),
