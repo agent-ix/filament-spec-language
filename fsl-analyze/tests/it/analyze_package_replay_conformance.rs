@@ -810,7 +810,7 @@ fn two_refuting_requirements_select_the_same_canonical_evidence_in_either_source
             order_requiring(&[(fails, fails_formula), (undefined, undefined_formula)])
         );
         let checked = crate::litmus::package_kernel(&declarations);
-        let clauses = checked.graph().temporal_clauses();
+        let clauses = checked.checked().temporal_clauses();
         let fail_key = clauses
             .iter()
             .find(|node| node.clause().name() == fails)

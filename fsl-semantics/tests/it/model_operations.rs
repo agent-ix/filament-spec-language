@@ -1285,5 +1285,5 @@ fn inherited_members_resolve_through_a_second_alias() {
             &crate::reward_evaluator::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
-    assert_eq!(checked.state_clauses().len(), 3);
+    assert_eq!(checked.checked().state_clauses().len(), 3);
 }

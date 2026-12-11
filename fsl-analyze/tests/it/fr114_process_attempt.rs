@@ -3,13 +3,13 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::Identifier;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType,
-    OperationMemberRecord, PopulationRecord, ProcessRecord, ProcessStepKind,
-    ProcessStepRecord, ValueTypeRef,
+    OperationMemberRecord, PopulationRecord, ProcessRecord, ProcessStepKind, ProcessStepRecord,
+    ValueTypeRef,
 };
 use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 use ix_trace_rs::trace;
@@ -124,7 +124,8 @@ fn flow_attempt_unit(contracts: &str) -> String {
 
 fn check_flow_attempt_unit(
     source: &str,
-) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-2090-fr114"),
@@ -160,13 +161,13 @@ fn a_process_attempt_binds_the_process_anchor_frame_and_contract() {
     let unit = flow_attempt_unit("Q");
     let graph = check_flow_attempt_unit(&unit)
         .unwrap_or_else(|refusals| panic!("process attempt checks: {refusals:?}"));
-    let [protocol] = graph.protocols() else {
-        panic!("one protocol: {:?}", graph.protocols());
+    let [protocol] = graph.checked().protocols() else {
+        panic!("one protocol: {:?}", graph.checked().protocols());
     };
     let [attempt] = protocol.attempts() else {
         panic!("one attempt: {:?}", protocol.attempts());
     };
-    let clauses = graph.state_clauses();
+    let clauses = graph.checked().state_clauses();
     for name in ["P", "Q", "I"] {
         assert!(
             clauses.iter().any(|clause| clause.name() == name),
@@ -191,7 +192,7 @@ fn a_process_attempt_binds_the_process_anchor_frame_and_contract() {
     assert_eq!(frame_records, 1);
 
     let checked = fsl_package::CheckedPackage::link(graph);
-    let graph = checked.graph();
+    let graph = checked.checker_record();
     let anchor_count = graph
         .semantic_graph()
         .nodes()
@@ -227,7 +228,7 @@ fn a_process_attempt_binds_the_process_anchor_frame_and_contract() {
         "the process context resolves exactly the attempt's frame"
     );
     assert_eq!(
-        graph.operation_frame_by_identity(attempt_frame),
+        graph.checked().operation_frame_by_identity(&attempt_frame),
         Some(operation_frame),
         "the frame identity resolves to the same unique operation frame"
     );

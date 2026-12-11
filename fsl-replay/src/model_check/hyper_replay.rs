@@ -240,7 +240,7 @@ fn replay_model_relation_on(
             return Err(shape_error("ends with a model transition"));
         };
         if last.transition.operation()
-            != fsl_semantics::check::operation_text(operation)
+            != fsl_semantics::model::operation::operation_text(operation)
                 .map_err(|_| ReplayRefusal::Fault(fault_of("operation-identity-encoding-failed")))?
         {
             return Err(shape_error("ends with the execution's checked operation"));

@@ -37,7 +37,7 @@ use crate::bare_units::UnitDefinitionRefusal;
 #[derive(Debug)]
 pub enum BareStateObjectFailure {
     /// The caller's cumulative native ledger denied the declaration charge.
-    Native(crate::NativeJoinFailure),
+    Native(fsl_package_base::NativeJoinFailure),
     /// The model's own allowance could not pay for the declarations.
     Admission(fsl_semantics::model::observation::AdmissionFailure),
     /// S3 could not assemble the declarations.
@@ -147,7 +147,7 @@ impl BareWorld {
                     .and_then(|locus| crate::native_row::work(budget, locus, declarations as u128));
                 if let Err(error) = charged {
                     return Err(BareStateObjectFailure::Native(
-                        crate::NativeJoinFailure::Rows(error).with_budget(budget),
+                        fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget),
                     ));
                 }
             }
@@ -710,7 +710,7 @@ impl BarePackage<'_> {
             .map_err(|failure| match failure {
                 filament_semantic_value::declaration::AdmissionWorkError::Caller(error) => {
                     BareSelectionFailure::NativeJoin(
-                        crate::NativeJoinFailure::Rows(error).with_budget(budget),
+                        fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget),
                     )
                 }
                 filament_semantic_value::declaration::AdmissionWorkError::Environment(_) => {

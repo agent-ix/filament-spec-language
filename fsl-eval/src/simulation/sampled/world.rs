@@ -274,7 +274,7 @@ impl World {
         model: &Model,
         profiles: &[(&str, &str)],
         queries: &[(&str, &str)],
-        evaluator: &dyn fsl_semantics::check::RewardEvaluator,
+        evaluator: &dyn fsl_semantics::model::reward::RewardEvaluator,
     ) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let profiles = profiles
@@ -422,7 +422,7 @@ impl World {
 
     pub(crate) fn workload(&self, name: &str) -> &Workload {
         self.package
-            .graph()
+            .checked()
             .probabilistic_model()
             .workload(name)
             .expect("the workload is declared")

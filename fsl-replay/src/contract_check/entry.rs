@@ -132,7 +132,7 @@ fn with_target<R>(
             }
             if matches!(claim.target, ContractSubject::Simulation { .. }) {
                 let (refinement, refinement_facts) = package
-                    .graph()
+                    .checker_record()
                     .refinement_emitting(request.claim.node())
                     .ok_or_else(|| fault("simulation-claim-refinement-is-declared"))?;
                 let operations = refinement
@@ -143,7 +143,7 @@ fn with_target<R>(
                         let (declaring, name) =
                             refinement_facts.step(index)?.concrete_operation()?;
                         let anchor = package
-                            .graph()
+                            .checker_record()
                             .operation_anchor_of(declaring.clone(), name)?;
                         Some(ContractOperationIdentity {
                             declaring,

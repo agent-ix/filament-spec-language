@@ -26,7 +26,6 @@ pub fn protocol_step_position(
         // counts the refused declarations `protocols()` leaves out.
         ProtocolDefinition::Source(_) => input
             .source_package()?
-            .graph()
             .protocol_order()
             .iter()
             .position(|name| name == protocol_name)?,

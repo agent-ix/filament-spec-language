@@ -119,7 +119,7 @@ impl DisagreementCause {
         };
         let bytes = filament_canonical::to_vec(&splice, Limits::new(u64::MAX))?;
         let wire = serde_json::from_slice::<CauseWire<ElementSlot>>(&bytes)?;
-        let keys = ValueWireContext::new(package.graph().scope().types());
+        let keys = ValueWireContext::new(package.checked().scope().types());
         let mut elements = splice
             .elements
             .into_inner()
@@ -646,7 +646,7 @@ impl RecordWire<Box<RawValue>> {
         package: &CheckedPackage,
         element: NodeRef<'_>,
     ) -> Result<SeparatingWitnessRecord, CauseCodecError> {
-        let keys = ValueWireContext::new(package.graph().scope().types());
+        let keys = ValueWireContext::new(package.checked().scope().types());
         let deciding_comparison = self
             .deciding_comparison
             .clone()
@@ -709,7 +709,7 @@ pub(crate) fn decode_state_value(package: &CheckedPackage, text: &str) -> Option
     validate_element_shape(document.root()).ok()?;
     decode_element(
         document.root(),
-        ValueWireContext::new(package.graph().scope().types()),
+        ValueWireContext::new(package.checked().scope().types()),
     )
     .ok()
 }

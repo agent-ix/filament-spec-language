@@ -546,7 +546,7 @@ fn replay_probabilistic_witness_impl(
     if item != &witness.item {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let claim = bind_claim(probabilistic.claims(), claim_facts(system), item, cancel).map_err(|error| match error {
+    let claim = bind_claim(probabilistic.claims(), item, cancel).map_err(|error| match error {
         ExactProbabilityGraphError::ClaimNotBound => ProbabilityWitnessError::Refused,
         _ => ProbabilityWitnessError::Graph(error),
     })?;

@@ -32,7 +32,7 @@ fn checked_and_emitted(source: &str) -> (CheckedPackage, Value) {
         .expect("fixture checks");
     let package = CheckedPackage::link(graph);
     let emission = emit_checked(&package).expect("fixture emits");
-    assert!(emission.omitted.is_empty(), "{:?}", emission.omitted);
+    assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
     (package, wire(&emission))
 }
 
@@ -157,7 +157,7 @@ fn walk_term_visits(package: &CheckedPackage) -> BTreeMap<Position, usize> {
     use crate::protocol_selection::slot_bodies;
     let mut roots = Vec::new();
     let mut visits = BTreeMap::new();
-    for protocol in package.graph().protocols() {
+    for protocol in package.checked().protocols() {
         for body in slot_bodies(protocol) {
             let root = body.root();
             if roots.contains(&root.location()) {
@@ -284,7 +284,7 @@ fn every_row_reads_back_at_i2_with_its_terms_location() {
 #[test]
 fn fixture_e_keys_each_visit_to_the_occurrence_recorded_at_its_position() {
     let (package, wire) = checked_and_emitted(tc1070::SOURCE);
-    let graph = package.graph();
+    let graph = package.checker_record();
     let retry = refunds("retry 0");
     let guard = refunds("trigger-guard 0");
 
@@ -526,7 +526,7 @@ fn e_c_shared_constraint_rows_are_keyed_tried_zero_picked_one() {
 #[test]
 fn e_c_let_and_if_rows_cover_every_term_and_no_non_term() {
     let (package, wire) = checked_and_emitted(&e_c_with_let(true));
-    let graph = package.graph();
+    let graph = package.checker_record();
     let branch = composed("Branch");
     // `if im.ready then im.count >= 1 else im.count + 1 >= 2`: the
     // condition, then `>=` over `im.count`, then `>=` over `+` over
@@ -600,9 +600,10 @@ fn a_term_with_no_recorded_application_is_refused_not_dropped() {
     use crate::emit::protocol_locations::slot_rows;
     use crate::protocol_selection::slot_bodies;
     let (package, _) = checked_and_emitted(tc1070::SOURCE);
-    let graph = package.graph();
+    let graph = package.checker_record();
     let retry = site(&refunds("retry 0"), &[]);
     let body = graph
+        .checked()
         .protocols()
         .iter()
         .flat_map(slot_bodies)
@@ -639,11 +640,8 @@ fn reader_view_over_with_limits(
     let mut emission = emit_checked(&package).expect("fixture emits");
     let mut edited = wire(&emission);
     edit(&mut edited);
-    let identity = emission.package.identity().clone();
-    emission.package = crate::checked::EmittedPackage::new(&identity.name, &identity.lock, |_| {
-        Ok::<_, ()>(jcs(&edited))
-    })
-    .unwrap();
+    emission = emission.with_package_bytes(jcs(&edited));
+    let identity = emission.package().identity().clone();
     let document = domain();
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let read = crate::read_evaluation_emission(
@@ -759,12 +757,13 @@ fn reader_preserves_exact_occurrences_of_applications_shared_within_and_across_s
     let expected = locations
         .iter()
         .map(|at| {
-            let mut occurrences = package
-                .graph()
-                .occurrences()
-                .filter(|(_, origin, location)| {
-                    origin.role().as_str() == "expression" && *location == at
-                });
+            let mut occurrences =
+                package
+                    .checker_record()
+                    .occurrences()
+                    .filter(|(_, origin, location)| {
+                        origin.role().as_str() == "expression" && *location == at
+                    });
             let (node, origin, _) = occurrences
                 .next()
                 .expect("the authored expression is recorded");
@@ -1145,9 +1144,9 @@ fn deep_projection(
                 .expect("the deep unit checks");
             let package = CheckedPackage::link(graph);
             let emission = emit_checked(&package).expect("the deep unit emits");
-            let name = emission.package.name().to_owned();
+            let name = emission.package().name().to_owned();
             let limits = V2ReadLimits {
-                artifact_bytes: emission.package.bytes().len(),
+                artifact_bytes: emission.package().bytes().len(),
                 nodes: u64::MAX,
                 edges: u64::MAX,
                 occurrences: u64::MAX,
@@ -1357,7 +1356,7 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
     let second = crate::read_evaluation_emission(
         &package,
         &emission,
-        LibraryName::new(emission.package.name()).unwrap(),
+        LibraryName::new(emission.package().name()).unwrap(),
         &packages,
         V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
@@ -1372,7 +1371,7 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
         let read = crate::read_evaluation_emission(
             &package,
             &emission,
-            LibraryName::new(emission.package.name()).unwrap(),
+            LibraryName::new(emission.package().name()).unwrap(),
             &packages,
             V2ReadLimits::fixture(),
             crate::EmitLimits::fixture(),
@@ -1391,7 +1390,8 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
     );
     assert_eq!(
         reason(&|_, budget| {
-            let rows = emission.identity_rows(other, budget).expect("other rows");
+            let rows = crate::emit::identity_rows::identity_rows(&emission, other, budget)
+                .expect("other rows");
             Some(rows.selected(other, budget).expect("other identities"))
         }),
         UnsupportedReason::ForeignIdentityWitness
@@ -1409,9 +1409,9 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
     };
     assert_eq!(
         reason(&|_, budget| {
-            let rows = different
-                .identity_rows(&different_admitted, budget)
-                .expect("different rows");
+            let rows =
+                crate::emit::identity_rows::identity_rows(&different, &different_admitted, budget)
+                    .expect("different rows");
             Some(
                 rows.selected(&different_admitted, budget)
                     .expect("different identities"),
@@ -1421,7 +1421,8 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
     );
     assert_eq!(
         reason(&|admitted, budget| {
-            let rows = emission.identity_rows(admitted, budget).expect("own rows");
+            let rows = crate::emit::identity_rows::identity_rows(&emission, admitted, budget)
+                .expect("own rows");
             let mut fields = rows.fields().to_vec();
             fields.pop().expect("fixture E selects a record field");
             Some(

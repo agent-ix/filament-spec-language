@@ -146,7 +146,7 @@ fn simulation(fixture: &Fixture) -> (ModelSimulationRequest<'_>, ModelInstance) 
         node: tc1070::model::id("nodes"),
     };
     let request = ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
+        emit: fsl_package_base::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&fixture.package),
         packages: &fixture.packages,
         normalization: ModelNormalizationLimits::default(),
@@ -172,7 +172,11 @@ fn simulation(fixture: &Fixture) -> (ModelSimulationRequest<'_>, ModelInstance) 
 fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
     let (request, over) = simulation(fixture);
     let model = ModelSystem::new(request.clone()).expect("model subject built");
-    let protocol = fixture.package.graph().protocol("Flow").expect("protocol");
+    let protocol = fixture
+        .package
+        .checked()
+        .protocol("Flow")
+        .expect("protocol");
     let subject = ProtocolSubject {
         model: ModelSubject {
             simulation: request,

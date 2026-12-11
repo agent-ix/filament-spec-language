@@ -21,13 +21,14 @@ use super::SemanticGraph;
 use super::{fault, refuse, LoweredClause, Lowering};
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
-    BindingValue, BodyTerm, GroupTerm, LawRole, LeafTerm, MemberTerm, NodeTag, Operation, Operator,
+    BindingValue, BodyTerm, GroupTerm, LawRole, LeafTerm, MemberTerm, NodeTag, Operation,
 };
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::model::domain_package::{DomainPackageRecord, NativeValueType, ValueTypeRef};
 use crate::value::member::Member;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationDeclaration;
+use filament_checked::model::semantic_graph::Operator;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::temporal::StateClauseKind;
 

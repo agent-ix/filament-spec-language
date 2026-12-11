@@ -27,8 +27,8 @@ use filament_semantic_value::stop::outcome_from_stop;
 use filament_semantic_value::stop::{outcome_into_stop, Stop};
 use fsl_eval::value::collections::ValueCollectionHalt as CollectionHalt;
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Sequence, Shape, Spec};
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::CheckedGraph;
 use std::mem;
 
 struct Package<'a> {
@@ -76,7 +76,7 @@ pub(super) struct Driver<'a, 'run, N: Cursor<'a> = CheckedNode<'a>> {
 impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
     pub(super) fn run(
-        graph: &'a CheckedGraph,
+        graph: &'a SourceCheckedGraph,
         expression: &'a CheckedExpression,
         arguments: Vec<Value>,
         objects: &'a ObjectEnvironment,
@@ -99,7 +99,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
     }
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
     pub(super) fn function(
-        graph: &'a CheckedGraph,
+        graph: &'a SourceCheckedGraph,
         function: filament_checked::model::function::FunctionState<'a>,
         arguments: Vec<Value>,
         objects: &'a ObjectEnvironment,
@@ -636,7 +636,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                     world: self.world,
                     units: mem::replace(
                         &mut self.units,
-                        UnitScope::new(graph.evaluator_scope().types().units()),
+                        UnitScope::new(graph.checked().scope().types().units()),
                     ),
                 };
                 self.world = World::Source(graph);
@@ -921,7 +921,8 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 .world
                 .graph()
                 .ok_or_else(|| fault("dispatch-table-unresolved"))?
-                .evaluator_dispatch_tables()
+                .checked()
+                .dispatch_tables()
                 .get(*table)
                 .ok_or_else(|| fault("dispatch-table-unresolved"))?;
             self.meter.charge(

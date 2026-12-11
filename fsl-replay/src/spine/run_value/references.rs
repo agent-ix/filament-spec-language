@@ -85,8 +85,8 @@ pub(crate) fn reference_refusal(cause: ReferenceCodecError) -> Box<super::super:
 
 type RunValueDeclarations<'a> = (
     &'a filament_semantic_value::declaration::TypeEnvironment,
-    &'a [fsl_semantics::check::EnumBinding],
-    &'a [fsl_semantics::check::VariantTypeDeclaration],
+    &'a [filament_checked::model::scope::CheckedEnumBinding],
+    &'a [filament_checked::model::scope::CheckedVariantType],
     Option<&'a filament_semantic_value::enumeration::EnumMemberIndex>,
 );
 

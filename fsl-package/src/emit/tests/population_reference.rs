@@ -194,7 +194,7 @@ fn counter_unit(archive: bool, declarations: &str) -> (Emission, Read) {
     )
     .expect("the original source owner links");
     let emission = emit_checked(&package).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let mut evidence = read_evidence(&emission);
     for (identity, document) in checked.packages.iter() {
         evidence
@@ -287,7 +287,11 @@ fn a_model_owned_population_still_cannot_carry_a_source_declaration() {
     assert_eq!(population["owner"]["kind"], "model");
     assert!(population.get("declaration").is_none());
     population["declaration"] = json!({"qualified_name":["orders"]});
-    let bytes = filament_canonical::to_vec(&raw, ceiling().canonical()).unwrap();
+    let bytes = filament_canonical::to_vec(
+        &raw,
+        fsl_package_base::internal::canonical_limits(ceiling()),
+    )
+    .unwrap();
     assert!(
         matches!(
             CheckedPackageV2::read(&bytes, CheckedPackageReadLimits::bounded(), &evidence),

@@ -31,16 +31,17 @@ use super::{Binder, Binders, Lowering};
 use crate::check::abstraction::{AbstractionKey, CheckedAbstractionRelation};
 use crate::check::family::OccurrenceRole;
 use crate::check::hyper_clause::lowering::{hyper_location, Site};
-use filament_checked::model::hyper::{ObjectParameter, QuantifierKind, StepRead};
 use crate::check::hyper_clause::{
     step_slot_type, CheckedFiniteHyperClause, HyperClauseDraft, MatchPart, RelationDraft,
 };
 use crate::check::node_key::{
     AggregateTerm, Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm,
-    MemberTerm, NodeRef, NodeTag, Operation, OperationLaw, Operator, Owner, TupleMember, TupleTerm,
+    MemberTerm, NodeRef, NodeTag, Operation, OperationLaw, Owner, TupleMember, TupleTerm,
 };
 use crate::check::refusal::SemanticCheckRefusal;
 use crate::value::member::FairnessTarget;
+use filament_checked::model::hyper::{ObjectParameter, QuantifierKind, StepRead};
+use filament_checked::model::semantic_graph::Operator;
 
 type CapturedConjuncts = (GroupTerm, Vec<(UseSlot, Option<usize>)>);
 
@@ -498,11 +499,7 @@ impl Lowering<'_> {
                 .quantifiers()
                 .get(slot.trace())
                 .ok_or_else(|| stage_fault(&site, "slot-has-a-trace"))?;
-            let name = format!(
-                "slot_s{}_s{}",
-                esc(parameter.name()),
-                esc(trace.variable())
-            );
+            let name = format!("slot_s{}_s{}", esc(parameter.name()), esc(trace.variable()));
             named.push((name, slot_index, slot.parameter(), site));
         }
         named.sort_by(|left, right| left.0.cmp(&right.0));

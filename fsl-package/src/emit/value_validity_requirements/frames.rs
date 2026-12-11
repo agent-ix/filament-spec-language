@@ -22,7 +22,7 @@ use filament_contract_model::{
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::RequirementRecord;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{EmitRefusal, Omitted};
@@ -539,7 +539,7 @@ fn canonical(
             continue;
         }
         if frame.parent.is_some_and(|parent| !placed[parent]) {
-            return Err(EmitRefusal::SourceMapInvariant);
+            return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         }
         placed[old] = true;
         renumbered[old] = rows.len();
@@ -561,7 +561,7 @@ fn canonical(
 #[implements("FSpec-FR-825-AC-11")]
 pub(super) fn derive(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     omitted: &Omitted,
@@ -576,13 +576,15 @@ pub(super) fn derive(
         {
             continue;
         }
-        let name = source.owner().ok_or(EmitRefusal::SourceMapInvariant)?;
+        let name = source
+            .owner()
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let key = match identities.get(name) {
             Some(key) => key.clone(),
             None => {
                 let key = graph
                     .function_identity(name)
-                    .ok_or(EmitRefusal::SourceMapInvariant)?;
+                    .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
                 identities.insert(name, key.clone());
                 key
             }
@@ -612,8 +614,11 @@ pub(super) fn derive(
         .collect();
     for owner_id in records_of.keys() {
         // A guarded owner is a written function with a body.
-        let position = *index.get(owner_id).ok_or(EmitRefusal::SourceMapInvariant)?;
-        function_body_root(&nodes[position].body).ok_or(EmitRefusal::SourceMapInvariant)?;
+        let position = *index
+            .get(owner_id)
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        function_body_root(&nodes[position].body)
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
     }
     let mut table = Table::default();
     let mut visits = HashMap::<usize, usize>::new();
@@ -622,8 +627,8 @@ pub(super) fn derive(
     let mut touched_by = Vec::<(usize, Vec<usize>)>::new();
     for position in walked {
         let owner_id = &nodes[position].node_id;
-        let root =
-            function_body_root(&nodes[position].body).ok_or(EmitRefusal::SourceMapInvariant)?;
+        let root = function_body_root(&nodes[position].body)
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let derived = walk.owner(position, root, true, false, &mut visits, &mut table);
         // The termination measure takes occurrences but derives no frame.
         if let Some(measure) = function_measure_root(&nodes[position].body) {
@@ -637,15 +642,15 @@ pub(super) fn derive(
             let application_id = node_id(ids, claim.node());
             let application = *index
                 .get(&application_id)
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             let ordinal = renumbering
                 .ordinal(claim.node(), claim.origin().ordinal())
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             let terminal = derived
                 .get(&(application, ordinal))
                 .copied()
                 .flatten()
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             terminals.push((claim, source, terminal));
         }
     }
@@ -658,17 +663,17 @@ pub(super) fn derive(
     for &(_, source, terminal) in &terminals {
         let mut at = Some(terminal);
         for guard in source.path_condition().iter().rev() {
-            let frame_at = at.ok_or(EmitRefusal::SourceMapInvariant)?;
+            let frame_at = at.ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             let frame = &table.rows[frame_at];
             let same = nodes[frame.guard].node_id == node_id(ids, guard.occurrence().node())
                 && frame.holds == guard.holds();
             if !same {
-                return Err(EmitRefusal::SourceMapInvariant);
+                return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
             }
             at = frame.parent;
         }
         if at.is_some() {
-            return Err(EmitRefusal::SourceMapInvariant);
+            return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         }
     }
     let terminal_ids: Vec<usize> = terminals.iter().map(|&(_, _, terminal)| terminal).collect();
@@ -711,10 +716,10 @@ pub(super) fn rederive(
     for (at, record) in records.iter().enumerate() {
         let owner = *index
             .get(record.owner)
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let application = *index
             .get(record.application)
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         wanted
             .entry(owner)
             .or_default()
@@ -725,8 +730,8 @@ pub(super) fn rederive(
     let mut terminals = vec![0_usize; records.len()];
     let mut touched_by = Vec::<(usize, Vec<usize>)>::new();
     for position in owner_order(nodes, source_map) {
-        let root =
-            function_body_root(&nodes[position].body).ok_or(EmitRefusal::SourceMapInvariant)?;
+        let root = function_body_root(&nodes[position].body)
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let derived = walk.owner(position, root, true, false, &mut visits, &mut table);
         if let Some(measure) = function_measure_root(&nodes[position].body) {
             walk.owner(position, measure, false, true, &mut visits, &mut table);
@@ -737,7 +742,7 @@ pub(super) fn rederive(
                 .get(&(application, occurrence))
                 .copied()
                 .flatten()
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         }
     }
     let (rows, renumbered) = canonical(nodes, &table, touched_by, &terminals)?;

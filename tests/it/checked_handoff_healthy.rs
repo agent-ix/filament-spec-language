@@ -118,7 +118,7 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
     let Value::Quantity(first) = &collection.elements()[0] else {
         panic!("a quantity receipt");
     };
-    let types = package.graph().scope().types();
+    let types = package.checked().scope().types();
     let workflow = types
         .object_types()
         .find(|declared| declared.name() == "M::Workflow")
@@ -165,7 +165,7 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
     let observations = AdmittedObservations {
         usage: Default::default(),
         clause: package
-            .graph()
+            .checked()
             .state_clause("Healthy")
             .expect("Healthy is declared")
             .identity()

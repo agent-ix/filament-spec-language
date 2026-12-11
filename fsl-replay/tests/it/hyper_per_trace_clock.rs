@@ -17,13 +17,13 @@ fn a_two_model_event_position_hyper_clause_emits_rows_per_trace() {
          { always [0, 2] holds(d.l @ s != e.l @ n) }";
     let world = World::two_aliases(declaration, &crate::vault_world::SECURE);
     let clause = world.clause();
-    let graph = world.package().graph();
+    let graph = world.package().checker_record();
     let source = graph.source().clone();
     let selections: Vec<_> = clause
         .quantifiers()
         .iter()
         .map(|quantifier| {
-            let mut selection = TemporalClockSelection::new(
+            let mut selection = fsl_package::temporal_clock_selection(
                 source.clone(),
                 graph.hyper_clause_facts()[0].span(),
                 ClockConfiguration::EventPosition {
@@ -47,9 +47,7 @@ fn a_two_model_event_position_hyper_clause_emits_rows_per_trace() {
         },
     )
     .expect("the two-model hyper clause compiles");
-    let occurrence = clause
-        .occurrence()
-        .expect("the clause is assembled");
+    let occurrence = clause.occurrence().expect("the clause is assembled");
     let rows = emitted.temporal_binding_rows();
     let s = rows
         .get_for_trace(occurrence.node(), occurrence.origin().ordinal(), "s")

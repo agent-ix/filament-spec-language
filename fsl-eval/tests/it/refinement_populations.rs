@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::refinement::{CheckedRefinement, PopulationValue};
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
@@ -17,7 +18,6 @@ use filament_semantic_value::catalog::UndefinedReason;
 use fsl_eval::value::evaluate_refinement_row;
 use fsl_foundation::Code;
 use fsl_package::CheckedPackage;
-use filament_checked::model::refinement::{CheckedRefinement, PopulationValue};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ObservedRead, ReadLog};
 use fsl_semantics::model::observation::{declared_type_universe_for, DocumentRef};
@@ -81,14 +81,14 @@ impl World {
         &self,
         universes: &BTreeMap<filament_checked::key::DeclarationKey, u64>,
     ) -> Result<(), Vec<fsl_semantics::check::RefinementRefusal>> {
-        let [facts] = self.package.graph().refinement_facts() else {
+        let [facts] = self.package.checker_record().refinement_facts() else {
             panic!("one refinement");
         };
         fsl_semantics::source::admit_universes(self.refinement(), facts, universes)
     }
 
     fn refinement(&self) -> &CheckedRefinement {
-        let [refinement] = self.package.graph().refinements() else {
+        let [refinement] = self.package.checked().refinements() else {
             panic!("one refinement");
         };
         refinement
@@ -96,7 +96,7 @@ impl World {
 
     fn reference(&self, object_type: &str, object: &str) -> ObjectReference {
         let (effective, universe) = declared_type_universe_for(
-            self.package.graph().model_selections(),
+            self.package.checked().model_selections(),
             &self.packages,
             ModelNormalizationLimits::default(),
             &key(RING, object_type),
@@ -156,7 +156,7 @@ impl World {
     }
 
     fn observe(&self, state: &ModelState) -> ObjectEnvironment {
-        let graph = &self.package.graph();
+        let graph = &self.package.checked();
         StateModel::new(
             graph.model_selections(),
             graph.scope().types(),
@@ -473,10 +473,16 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
     };
     for (size, upper) in [(0_u64, 0_i64), (1, 2), (2, 4), (3, 6)] {
         let expected = IntegerInterval::new(0_i64.into(), upper.into()).expect("an interval");
-        assert_eq!(fsl_semantics::source::admitted_population_type(used, size), Some(ValueType::Int(expected)));
+        assert_eq!(
+            fsl_semantics::source::admitted_population_type(used, size),
+            Some(ValueType::Int(expected))
+        );
     }
     let bound = IntegerInterval::new(0_i64.into(), 4_i64.into()).expect("an interval");
-    assert_eq!(fsl_semantics::source::admitted_population_type(used, 2), Some(ValueType::Int(bound.clone())));
+    assert_eq!(
+        fsl_semantics::source::admitted_population_type(used, 2),
+        Some(ValueType::Int(bound.clone()))
+    );
     let universe = BTreeMap::from([(key(RING, "slots"), 2)]);
     assert!(wide.admit_universes(&universe).is_ok());
 
@@ -495,7 +501,10 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
         narrow_use.required(),
         &ValueType::Int(IntegerInterval::new(2_i64.into(), 4_i64.into()).expect("the target"))
     );
-    assert_eq!(fsl_semantics::source::admitted_population_type(narrow_use, 2), Some(ValueType::Int(bound)));
+    assert_eq!(
+        fsl_semantics::source::admitted_population_type(narrow_use, 2),
+        Some(ValueType::Int(bound))
+    );
     let refusals = narrow
         .admit_universes(&universe)
         .expect_err("Int[2, 4] excludes the empty sum at subject admission");

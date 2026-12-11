@@ -275,15 +275,17 @@ impl<'p> ValueTarget<'p> {
     pub(crate) fn scalar_smt_source(
         &self,
     ) -> Option<(
-        &'p fsl_semantics::CheckedGraph,
+        &'p filament_checked::CheckedGraph,
         filament_checked::CheckedNode<'p>,
     )> {
         let Evaluator::Source(package) = self.evaluator else {
             return None;
         };
-        let graph = package.graph();
-        let function = graph.callable(&self.name.render_dotted())?;
-        let state = graph.function_by_identity(function.identity().clone())?;
+        let graph = package.checked();
+        let function = graph.functions().callable(&self.name.render_dotted())?;
+        let state = graph
+            .functions()
+            .function_by_identity(function.identity())?;
         Some((graph, state.body()))
     }
 
@@ -309,10 +311,12 @@ impl<'p> ValueTarget<'p> {
         function: &str,
         claim: &OccurrenceKey,
     ) -> Result<Self, ValueCheckSelection> {
-        let graph = package.graph();
+        let graph = package.checker_record();
         let fault =
             |invariant| ValueCheckSelection::Fault(InternalFault::new("value-check", invariant));
         let callable = graph
+            .checked()
+            .functions()
             .callable(function)
             .ok_or(ValueCheckSelection::NoForm)?;
         let name = QualifiedName::unqualified(function)
@@ -334,7 +338,11 @@ impl<'p> ValueTarget<'p> {
             .is_some_and(|body| {
                 *claim.node() == body
                     && ["declaration", "claim"].contains(&claim.origin().role().as_str())
-                    && graph.occurrence(body, claim.origin()).is_some()
+                    && graph
+                        .checked()
+                        .occurrences()
+                        .resolve(&body, claim.origin())
+                        .is_some()
             });
         let form = if is_clause_key {
             if *callable.result() != ValueType::Boolean {
@@ -353,7 +361,9 @@ impl<'p> ValueTarget<'p> {
                 .node(claim.node().clone())
                 .ok_or(ValueCheckSelection::MissingNode)?;
             graph
-                .occurrence(claim.node().clone(), claim.origin())
+                .checked()
+                .occurrences()
+                .resolve(&claim.node().clone(), claim.origin())
                 .ok_or(ValueCheckSelection::MissingNode)?;
             ClaimForm::ScalarOperation
         };
@@ -367,7 +377,9 @@ impl<'p> ValueTarget<'p> {
             })
             .collect();
         let claim_location = graph
-            .occurrence(claim.node().clone(), claim.origin())
+            .checked()
+            .occurrences()
+            .resolve(&claim.node().clone(), claim.origin())
             .cloned();
         let result_bound = graph
             .requirements()

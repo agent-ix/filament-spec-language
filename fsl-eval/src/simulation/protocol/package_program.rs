@@ -1086,7 +1086,7 @@ impl<'a> PackageProtocolProgram<'a> {
                 }
                 _ => return Err(PackageProgramRefusal::Unsupported(control.operation)),
             };
-            let ordering = ordering.map(fsl_semantics::evaluator::access_ordering);
+            let ordering = ordering;
             let constraint = if control.operation == ControlOperation::Repeat
                 || matches!(
                     &control.body,

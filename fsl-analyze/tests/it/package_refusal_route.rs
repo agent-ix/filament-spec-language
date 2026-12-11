@@ -141,7 +141,7 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
             &SubjectSelection::default(),
             Some(&selections),
             &registry,
-            &[checked.graph().source().clone()],
+            &[checked.checker_record().source().clone()],
             &binding,
             &limits,
         );

@@ -964,7 +964,7 @@ fn prove_and_check(
     liveness: bool,
     offered: Option<&ProofCertificate>,
 ) -> (Result<ModelCheckOutcome, ModelCheckRefusal>, String) {
-    let node = &letters_from.package.graph().temporal_clauses()[0];
+    let node = &letters_from.package.checked().temporal_clauses()[0];
     let system = ModelSystem::new(letters_from.subject().simulation).expect("the letters admit");
     let letters = system.clause_letters(node).expect("an unguarded clause");
     let item = || ModelCheckItem::Clause {
@@ -1101,7 +1101,7 @@ fn a_reference() -> ObjectReference {
 
     let library = BASE.library("possible C using v over (x: M::Animal) { true }\n");
     let run = check_state_graph(
-        library.state_graph(&library.package.graph().state_graph_claims()[0]),
+        library.state_graph(&library.package.checked().state_graph_claims()[0]),
         &mut graph_output_owner,
         &Cancel::new(),
     )
@@ -1128,7 +1128,7 @@ fn check_state_graph_library(cases: &[Case]) {
         let library = case.library(&format!(
             "possible C using v over (x: M::{over}) {{ {p} }}\n"
         ));
-        let claim = &library.package.graph().state_graph_claims()[0];
+        let claim = &library.package.checked().state_graph_claims()[0];
         let run = check_state_graph(
             library.state_graph(claim),
             &mut graph_output_owner,
@@ -1232,8 +1232,8 @@ fn check_plan_policies(cases: &[Case]) {
             let seen = (|| {
                 let system = ModelSystem::new(library.subject().simulation)
                     .map_err(|failure| format!("{failure:?}"))?;
-                let node = &library.package.graph().temporal_clauses()[0];
-                let synthesis = &library.package.graph().syntheses()[0];
+                let node = &library.package.checked().temporal_clauses()[0];
+                let synthesis = &library.package.checker_record().syntheses()[0];
                 let mut rules =
                     SourcePlan::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
                         .map_err(|error| format!("{error:?}"))?;
@@ -1280,7 +1280,7 @@ fn check_smt_temporal(cases: &[(Case, Option<&str>)]) {
         ));
         let encoded = encode_temporal_smt_query(
             &library.subject(),
-            library.package.graph().temporal_clauses()[0].clause(),
+            library.package.checked().temporal_clauses()[0].clause(),
             SmtQueryKind::InductionBase { depth: 1 },
             &SmtEncodingLimits::default(),
         );
@@ -1324,7 +1324,7 @@ impl Library {
         let mut meter = Meter::new(UNLIMITED);
         let encoded = encode_hyper_query(
             HyperQueryRequest {
-                clause: &self.package.graph().hyper_clauses()[0],
+                clause: &self.package.checked().hyper_clauses()[0],
                 subjects: &subjects,
                 instance: &[("x".to_owned(), key.to_owned())],
                 meter: &mut meter,
@@ -1400,7 +1400,7 @@ impl Library {
                             .expect("native checked owner")
                         })
                         .collect(),
-                    claim: (&self.package.graph().hyper_clauses()[0])
+                    claim: (&self.package.checked().hyper_clauses()[0])
                         .occurrence()
                         .expect("authored claim occurrence")
                         .clone(),
@@ -2052,8 +2052,8 @@ fn plan_policy_refuses_conflicting_identity() {
          temporal C using t0 over (x: M::Animal) clock \"model-steps\" on origin { always holds(x.age <= 9) }\n",
     );
     let system = ModelSystem::new(library.subject().simulation).expect("the subject admits");
-    let node = &library.package.graph().temporal_clauses()[0];
-    let synthesis = &library.package.graph().syntheses()[0];
+    let node = &library.package.checked().temporal_clauses()[0];
+    let synthesis = &library.package.checker_record().syntheses()[0];
 
     let rules = SourcePlan::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
         .map(|_| ())
@@ -2087,8 +2087,8 @@ fn a_conflict_outside_the_over_type_refuses_nothing() {
          temporal C using t0 over (x: M::Cat) clock \"model-steps\" on origin { always holds(x.age <= 9) }\n",
     );
     let system = ModelSystem::new(library.subject().simulation).expect("the subject admits");
-    let node = &library.package.graph().temporal_clauses()[0];
-    let synthesis = &library.package.graph().syntheses()[0];
+    let node = &library.package.checked().temporal_clauses()[0];
+    let synthesis = &library.package.checker_record().syntheses()[0];
     let over = &node.clause().over().1;
     let ValueType::Reference(declared) = over else {
         panic!("an object type: {over:?}");
@@ -2150,7 +2150,7 @@ fn smt_temporal_conflicting_identity_is_row_seven() {
     );
     let refused = encode_temporal_smt_query(
         &library.subject(),
-        library.package.graph().temporal_clauses()[0].clause(),
+        library.package.checked().temporal_clauses()[0].clause(),
         SmtQueryKind::InductionBase { depth: 1 },
         &SmtEncodingLimits::default(),
     )

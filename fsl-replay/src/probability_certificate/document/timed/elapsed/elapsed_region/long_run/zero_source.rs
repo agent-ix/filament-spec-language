@@ -346,7 +346,7 @@ mod tests {
         let system = world.system();
         let original = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -423,7 +423,7 @@ mod tests {
                                 .collect(),
                             components: Vec::new(),
                         },
-                        unit: timed.source().unit_node.clone(),
+                        unit: timed.source().unit_node().clone(),
                         scale: 1,
                         reading: crate::ProbabilityLimitReading::Limsup,
                         ranking: Vec::new(),

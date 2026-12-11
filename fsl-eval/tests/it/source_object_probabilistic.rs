@@ -7,13 +7,13 @@
 //! operation's joined effect frame, and no population, so the model-check
 //! input of such a package stays refused (FR-940-AC-6).
 
+use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
 use fsl_package::{
     BarePackage, BareSupply, CheckedPackage, EmitLimits, SourceModelFault, UnreadModelForm,
     V2ReadLimits,
 };
-use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_units_with_cancel, ModelPackageInput};
@@ -120,9 +120,7 @@ fn through_doctored_rows<T>(
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
     let mut rows_budget = V2ReadLimits::fixture().native_join_budget();
-    let rows = read
-        .emission()
-        .identity_rows(admitted, &mut rows_budget)
+    let rows = fsl_package::identity_rows(&read.emission(), admitted, &mut rows_budget)
         .expect("the identity rows join the package");
     let text = String::from_utf8(rows.to_bytes(admitted).expect("the rows write"))
         .expect("the rows are text");
@@ -211,7 +209,7 @@ fn the_package_route_rebuilds_a_source_random_parameter_and_workload() {
     );
     let model = rebuilt("source-object-probabilistic", &package)
         .unwrap_or_else(|pending| panic!("the route rebuilds the model: {pending}"));
-    assert_equal_to_s3(&model, package.graph().probabilistic_model());
+    assert_equal_to_s3(&model, package.checked().probabilistic_model());
     let [random] = model.random_parameters() else {
         panic!("one random parameter rebuilt");
     };
@@ -236,8 +234,11 @@ fn the_package_route_rebuilds_a_boolean_parameter_and_an_inheriting_workload() {
     );
     let model = rebuilt("source-object-probabilistic", &package)
         .unwrap_or_else(|pending| panic!("the route rebuilds the model: {pending}"));
-    assert_equal_to_s3(&model, package.graph().probabilistic_model());
-    assert_eq!(model.workload("Input").expect("rebuilt").operations().len(), 2);
+    assert_equal_to_s3(&model, package.checked().probabilistic_model());
+    assert_eq!(
+        model.workload("Input").expect("rebuilt").operations().len(),
+        2
+    );
 }
 
 /// FR-740-AC-6: a package of two units, each declaring objects, rebuilds each
@@ -265,7 +266,7 @@ fn the_package_route_rebuilds_each_unit_of_a_package_under_its_own_source_identi
             ),
         ],
     );
-    let source = package.graph().probabilistic_model();
+    let source = package.checked().probabilistic_model();
     let model = rebuilt(name, &package)
         .unwrap_or_else(|pending| panic!("the route rebuilds the model: {pending}"));
     assert_equal_to_s3(&model, source);
@@ -292,7 +293,7 @@ fn the_package_route_rebuilds_a_workload_over_text_and_decimal_parameters() {
     );
     let model = rebuilt("source-object-probabilistic", &package)
         .unwrap_or_else(|pending| panic!("the route rebuilds the model: {pending}"));
-    assert_equal_to_s3(&model, package.graph().probabilistic_model());
+    assert_equal_to_s3(&model, package.checked().probabilistic_model());
 }
 
 /// FR-740-AC-6: a parameter whose type a reader does not rebuild
@@ -307,7 +308,7 @@ fn a_probabilistic_node_over_an_unread_parameter_type_is_refused_at_the_row() {
     let kept = checked(&format!("{unread}random O::plain(k) ~ {{ 1: 1, 3: 3 }};\n"));
     let model = rebuilt("source-object-probabilistic", &kept)
         .unwrap_or_else(|pending| panic!("the route rebuilds the model: {pending}"));
-    assert_equal_to_s3(&model, kept.graph().probabilistic_model());
+    assert_equal_to_s3(&model, kept.checked().probabilistic_model());
 
     let named = checked(&format!(
         "{unread}workload W on O {{ weight O::odd = 1; weight O::plain = 1; }}\n"
@@ -357,7 +358,7 @@ fn the_model_check_input_over_a_stepping_source_object_is_refused() {
     });
     let model = rebuilt("source-object-probabilistic", &package)
         .unwrap_or_else(|pending| panic!("the route rebuilds the model: {pending}"));
-    assert_equal_to_s3(&model, package.graph().probabilistic_model());
+    assert_equal_to_s3(&model, package.checked().probabilistic_model());
 }
 
 /// FR-740-AC-6: an operation identity that is not `<type>::<operation>` is
@@ -439,7 +440,7 @@ fn the_package_route_rebuilds_the_multiplicity_of_a_collection_parameter() {
             })
             .collect::<Vec<_>>()
     };
-    let expected = parameters(package.graph().source_packages());
+    let expected = parameters(package.source_packages());
     assert_eq!(expected.len(), 1);
     assert_eq!(expected[0].len(), 2);
     assert_ne!(expected[0][0].1, expected[0][1].1);
@@ -493,7 +494,7 @@ fn the_package_route_rebuilds_every_collection_kind_of_a_parameter() {
             "object O {{ n: Integer; operation step(ks: {spelling}) modifies self.n; }}\n\
              workload W on O {{ weight O::step = 1; }}\n"
         ));
-        let expected = parameters(package.graph().source_packages());
+        let expected = parameters(package.source_packages());
         assert_eq!(expected.len(), 1, "{spelling}");
         assert_eq!(expected[0].len(), 1, "{spelling}");
         assert_eq!(expected[0][0].1.upper.is_none(), unbounded, "{spelling}");
@@ -577,14 +578,14 @@ fn a_rebuilt_parameter_type_equals_s3s_with_its_bounds() {
         ("Set<Quantity<ms^2>>[0, 2]", None),
     ] {
         let package = with_parameter_type(spelling, support);
-        let source = package.graph().probabilistic_model();
+        let source = package.checked().probabilistic_model();
         assert_eq!(
             source.random_parameters().len(),
             usize::from(support.is_some()),
             "{spelling}"
         );
         assert_eq!(source.workloads().len(), 1, "{spelling}");
-        let expected = parameter_records(package.graph().source_packages());
+        let expected = parameter_records(package.source_packages());
         assert_eq!(expected.len(), 1, "{spelling}");
         through_the_route("source-object-probabilistic", &package, |bare| {
             let model = bare
@@ -726,5 +727,5 @@ fn a_source_operation_that_writes_a_clock_field_rebuilds() {
     let package = checked(FIELDS);
     let model = rebuilt("source-object-probabilistic", &package)
         .unwrap_or_else(|pending| panic!("the route rebuilds the model: {pending}"));
-    assert_equal_to_s3(&model, package.graph().probabilistic_model());
+    assert_equal_to_s3(&model, package.checked().probabilistic_model());
 }

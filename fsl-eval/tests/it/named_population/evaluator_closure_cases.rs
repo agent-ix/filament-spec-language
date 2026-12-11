@@ -74,6 +74,7 @@ fn separation_replays_the_actual_deciding_element_and_rejects_a_changed_index() 
     ));
     let declaration = unit
         .graph()
+        .checked()
         .state_clause("Below")
         .expect("the clause is checked");
     let stop = evaluation

@@ -34,15 +34,17 @@ pub(super) fn recompiled_item_identity(
                 },
             ),
             CertifiedItem::StateGraph { claim, .. } => source
-                .graph()
-                .state_graph_claim(claim.name())
+                .checked()
+                .state_graph_claims()
+                .iter()
+                .find(|own| own.name() == claim.name())
                 .filter(|own| own.occurrence() == claim.occurrence())
                 .and_then(|own| own.occurrence())
                 .map_or(ItemIdentity::Other, |occurrence| {
                     ItemIdentity::StateGraph(occurrence.clone())
                 }),
             CertifiedItem::Schedulability { claim } => source
-                .graph()
+                .checked()
                 .task_sets()
                 .claims()
                 .iter()

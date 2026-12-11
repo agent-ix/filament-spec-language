@@ -8,7 +8,7 @@ use super::*;
 #[implements("FR-1064-AC-10", "FSpec-FR-322-AC-667")]
 pub(super) fn append(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashSet<NodeKey>,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
@@ -22,20 +22,21 @@ pub(super) fn append(
             declaration.order(),
         ];
         if targets.iter().any(|target| !emitted.contains(*target)) {
-            return Err(EmitRefusal::UnresolvedNodeReference);
+            return Err(fsl_package_base::EmitRefusal::UnresolvedNodeReference);
         }
         let region = graph
             .induction_declaration_region(declaration)
             .filter(|region| region.start() < region.end())
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let mut path = vec![
             PathSegment::Text("relation".into()),
             PathSegment::Text("induction".into()),
             PathSegment::Text(declaration.name().into()),
         ];
         path.extend(targets.map(|target| PathSegment::Node(target.clone())));
-        let key = fsl_semantics::check::structural_node_key(graph.package_name(), path, 0)
-            .map_err(encoding)?;
+        let key =
+            fsl_semantics::check::structural_node_key(graph.checked().package_name(), path, 0)
+                .map_err(encoding)?;
         let id = node_id(ids, key);
         let [property, base, step, order] = targets.map(|target| node_id(ids, target));
         let body =

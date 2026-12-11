@@ -1,0 +1,45 @@
+[package]
+name = "fsl-package-base"
+version = "0.1.0"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "ADR-043 rank 0: shared checked-package, emission and refusal records."
+
+[features]
+default = ["std"]
+std = [
+    "dep:filament-contract-model",
+    "dep:filament-canonical",
+    "dep:serde_json",
+    "dep:thiserror",
+    "fsl-foundation/std",
+    "thiserror/std",
+]
+test-support = []
+test-heavy = []
+
+[dependencies]
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+fsl-foundation = { path = "../fsl-foundation", default-features = false }
+fsl-semantics = { path = "../fsl-semantics" }
+filament-canonical = { workspace = true, optional = true }
+filament-exact = { workspace = true }
+filament-contract-model = { workspace = true, optional = true }
+filament-checked = { workspace = true }
+filament-semantic-value = { workspace = true }
+filament-walk = { workspace = true }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.151", optional = true }
+thiserror = { version = "2.0.20", default-features = false, optional = true }
+
+[dev-dependencies]
+allocation-counter = "0.8.1"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = "deny"

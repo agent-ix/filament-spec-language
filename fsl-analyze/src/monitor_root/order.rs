@@ -8,8 +8,8 @@ use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{NodeKey, Rational};
-use fsl_package::wire_id::structural_id;
-use fsl_semantics::check::ModelTimeSource;
+use fsl_package_base::wire_id::structural_id;
+use fsl_semantics::check::{ModelTimeSource};
 
 use super::PlanRoot;
 
@@ -189,10 +189,10 @@ fn select_time_source<'a, Policy: Selection>(
     root: &'a PlanRoot,
     policy: &mut Policy,
 ) -> Result<(&'a CheckedTemporalClauseNode, &'a ModelTimeSource, usize), Policy::Error> {
-    let graph = root.checked_unit().package().graph();
+    let graph = root.checked_unit().package().checker_record();
     let subject = root.plan().subject();
     let mut selected = None;
-    for clause in graph.temporal_clauses() {
+    for clause in graph.checked().temporal_clauses() {
         policy.work(1)?;
         if !policy.node(clause.identity(), subject.clause_node())?
             || !policy.text(
@@ -214,7 +214,7 @@ fn select_time_source<'a, Policy: Selection>(
         .and_then(|facts| facts.time_binding())
         .ok_or_else(|| refuse(ModelStepOrderRefusalCode::MissingModelTime))?;
     let mut model = None;
-    for candidate in graph.timed_models() {
+    for candidate in graph.checked().timed_models() {
         policy.work(1)?;
         if policy.text(candidate.model(), binding.model())? {
             model = Some(candidate);

@@ -41,9 +41,7 @@ pub use closed::{
     search_partner, ClosedExecution, ClosedInputs, ClosedLocus, ClosedStep, ClosedStop,
     ClosedUndefined, ClosedVerdict, PartnerSearch, Tuples,
 };
-pub use copy_swap::{
-    copy_population, copy_symmetry, fairness_preserving_copy_group, CopySwapInputs,
-};
+pub use copy_swap::{copy_population, copy_symmetry, CopySwapInputs};
 pub use finite::{
     evaluate_finite_hyper, replays_finite_refutation, FiniteFalseTuple, FiniteHyperOutcome,
     FinitePopulationError, FiniteQuantifier, FiniteTrace, FiniteTraceClosure,

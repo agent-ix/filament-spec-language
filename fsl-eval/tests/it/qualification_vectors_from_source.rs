@@ -16,10 +16,10 @@ use filament_specification::{QualificationVector, TestCase, QUALIFICATION_VECTOR
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{AssemblyCause, PackageDeclarations, TopologyRetained};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -3523,9 +3523,9 @@ fn charge_projection(point: ChargePoint, sizes: &[(LimitKind, u64)]) -> ChargePr
     }
 }
 
-fn structural_function_call_charges(graph: &CheckedGraph, entry_index: usize) -> usize {
+fn structural_function_call_charges(graph: &SourceCheckedGraph, entry_index: usize) -> usize {
     fn called_function_charges(
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         function_index: usize,
         active: &mut Vec<usize>,
     ) -> usize {
@@ -3535,6 +3535,8 @@ fn structural_function_call_charges(graph: &CheckedGraph, entry_index: usize) ->
         );
         active.push(function_index);
         let function = graph
+            .checked()
+            .functions()
             .function_state(function_index)
             .expect("checked call target has a source body");
         let mut local_calls = Vec::new();
@@ -3770,13 +3772,14 @@ fn observed(case: &SourceCase) -> Observation {
     let entry_index = (0..)
         .find(|index| {
             package
-                .graph()
+                .checked()
+                .functions()
                 .function_state(*index)
                 .is_some_and(|function| function.name() == "f")
         })
         .expect("checked source function f exists");
     let structural_function_call_charges =
-        structural_function_call_charges(package.graph(), entry_index);
+        structural_function_call_charges(package.checker_record(), entry_index);
     let mut limits = case.limits;
     if case.expected_charges.is_some() && limits.work_units != u64::MAX {
         let source_function_calls = structural_function_call_charges as u64;
@@ -3786,7 +3789,11 @@ fn observed(case: &SourceCase) -> Observation {
             .expect("source function call work charges fit");
     }
     let mut meter = Meter::new(limits);
-    let callable = package.graph().callable("f").expect("function f exists");
+    let callable = package
+        .checked()
+        .functions()
+        .callable("f")
+        .expect("function f exists");
     let mut arguments = case.arguments.clone();
     for (index, magnitude) in &case.quantity_parameter_arguments {
         assert_eq!(*index, arguments.len(), "quantity arguments are in order");

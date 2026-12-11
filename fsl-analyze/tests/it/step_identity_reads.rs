@@ -24,11 +24,11 @@ use fsl_analyze::model_check::{
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::ModelSimState;
+use fsl_eval::simulation::protocol::ClauseStepReads;
 use fsl_eval::simulation::protocol::StepReads;
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
 use fsl_semantics::model::object_environment::StepPosition;
-use fsl_semantics::source::ClauseStepReads;
 use ix_trace_rs::trace;
 
 use crate::fill::{contracts, package_with_protocol_results, protocol};
@@ -60,7 +60,9 @@ fn node_of(make: fn(&str) -> Case, kind: &str, node: &str) -> usize {
     let case = make(&format!(
         "always[0,1] holds(present({read}) or not present({read}))"
     ));
-    let reads = fsl_semantics::source::clause_step_reads(&case.checked.graph().temporal_clauses()[0]);
+    let reads = fsl_eval::simulation::protocol::clause_step_reads(
+        &case.checked.checked().temporal_clauses()[0],
+    );
     let ids = if kind == "message" {
         reads.message
     } else {
@@ -540,7 +542,7 @@ fn run_real(case: &Case, max_depth: Option<usize>) -> Checked {
     use fsl_eval::simulation::model::ModelSystem;
     let model =
         ModelSystem::new(case.subject("Chat").model.simulation).expect("the subject admits");
-    let node = &case.checked.graph().temporal_clauses()[0];
+    let node = &case.checked.checked().temporal_clauses()[0];
     let letters = model
         .clause_letters(node)
         .expect("the production letters build");
@@ -656,8 +658,8 @@ fn a_refused_protocol_keeps_a_later_protocols_step_reads_available() {
     case.checked = package_with_protocol_results(&body);
     case.temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&case.checked);
     case.body = body;
-    assert_eq!(case.checked.graph().protocol_order(), ["Broken", "Chat"]);
-    assert_eq!(case.checked.graph().protocols().len(), 1);
+    assert_eq!(case.checked.checker_record().protocol_order(), ["Broken", "Chat"]);
+    assert_eq!(case.checked.checked().protocols().len(), 1);
     let refusal = match run_real(&case, None) {
         Err(refusal @ ModelCheckRefusal::Item(_)) => format!("{refusal:?}"),
         other => panic!("Chat's own read is available: {other:?}"),

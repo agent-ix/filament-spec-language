@@ -198,7 +198,7 @@ mod native_limit_tests {
 
 #[cfg(test)]
 mod retained_authority_tests {
-    use super::AdmittedAnalyze;
+    use super::{AdmittedAnalyze, AnalyzeSelection};
     use filament_contract_model::{
         NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
     };
@@ -225,18 +225,20 @@ mod retained_authority_tests {
             let original = Arc::new(Mutex::new(budget));
             let identity_limits = IdentityLimits { input_bytes: 237 };
             let admitted = AdmittedAnalyze::<()>::new(
-                &registry,
-                None,
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                BTreeMap::new(),
-                BTreeMap::new(),
-                Some((original.clone(), identity_limits)),
-                Some(Cancel::new()),
-                None,
-                None,
-                CertificationPolicy::AdmitAny,
+                AnalyzeSelection {
+                    registry: &registry,
+                    emission: None,
+                    selected: Vec::new(),
+                    requests: Vec::new(),
+                    claim_names: Vec::new(),
+                    routes: BTreeMap::new(),
+                    required: BTreeMap::new(),
+                    reference_budget: Some((original.clone(), identity_limits)),
+                    cancel: Some(Cancel::new()),
+                    source_owner: None,
+                    admitted_owner: None,
+                    certification: CertificationPolicy::AdmitAny,
+                },
                 Box::new(|| Err(())),
             );
             let (selection, _) = admitted.map_settlement(|result| result).into_parts();
@@ -263,18 +265,20 @@ mod retained_authority_tests {
         let cancel = Cancel::new();
         let calls = std::cell::Cell::new(0);
         let admitted = AdmittedAnalyze::<()>::new(
-            &registry,
-            None,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            BTreeMap::new(),
-            BTreeMap::new(),
-            None,
-            Some(cancel.clone()),
-            None,
-            None,
-            CertificationPolicy::RequireCertified,
+            AnalyzeSelection {
+                registry: &registry,
+                emission: None,
+                selected: Vec::new(),
+                requests: Vec::new(),
+                claim_names: Vec::new(),
+                routes: BTreeMap::new(),
+                required: BTreeMap::new(),
+                reference_budget: None,
+                cancel: Some(cancel.clone()),
+                source_owner: None,
+                admitted_owner: None,
+                certification: CertificationPolicy::RequireCertified,
+            },
             Box::new(|| {
                 calls.set(calls.get() + 1);
                 Err(())
@@ -297,18 +301,18 @@ mod retained_authority_tests {
 
 /// The original admitted registry and the request items selected for execution.
 pub struct AnalyzeSelection<'a> {
-    registry: &'a Registry,
-    emission: Option<&'a fsl_package::Emission>,
-    selected: Vec<(RequestIndex, BackendId)>,
-    requests: Vec<Value>,
-    claim_names: Vec<String>,
-    routes: BTreeMap<RequestIndex, super::super::ItemRoute>,
-    required: BTreeMap<RequestIndex, bool>,
-    reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
-    cancel: Option<filament_exact::Cancel>,
-    source_owner: Option<&'a fsl_package::CheckedPackage>,
-    admitted_owner: Option<&'a fsl_package::BarePackage<'a>>,
-    certification: fsl_replay::CertificationPolicy,
+    pub(super) registry: &'a Registry,
+    pub(super) emission: Option<&'a fsl_package_base::Emission>,
+    pub(super) selected: Vec<(RequestIndex, BackendId)>,
+    pub(super) requests: Vec<Value>,
+    pub(super) claim_names: Vec<String>,
+    pub(super) routes: BTreeMap<RequestIndex, super::super::ItemRoute>,
+    pub(super) required: BTreeMap<RequestIndex, bool>,
+    pub(super) reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
+    pub(super) cancel: Option<filament_exact::Cancel>,
+    pub(super) source_owner: Option<&'a fsl_package::CheckedPackage>,
+    pub(super) admitted_owner: Option<&'a fsl_package::BarePackage<'a>>,
+    pub(super) certification: fsl_replay::CertificationPolicy,
 }
 
 impl<'a> AnalyzeSelection<'a> {
@@ -498,7 +502,7 @@ impl<'a> AnalyzeSelection<'a> {
 
     /// The original source emission admitted by native preparation, when available.
     #[implements("FR-620-AC-19")]
-    pub fn source_emission(&self) -> Option<&fsl_package::Emission> {
+    pub fn source_emission(&self) -> Option<&fsl_package_base::Emission> {
         self.emission
     }
 
@@ -1032,37 +1036,10 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
 
     #[implements("FR-620-AC-18")]
     pub(super) fn new(
-        registry: &'a Registry,
-        emission: Option<&'a fsl_package::Emission>,
-        selected: Vec<(RequestIndex, BackendId)>,
-        requests: Vec<Value>,
-        claim_names: Vec<String>,
-        routes: BTreeMap<RequestIndex, super::super::ItemRoute>,
-        required: BTreeMap<RequestIndex, bool>,
-        reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
-        cancel: Option<filament_exact::Cancel>,
-        source_owner: Option<&'a fsl_package::CheckedPackage>,
-        admitted_owner: Option<&'a fsl_package::BarePackage<'a>>,
-        certification: fsl_replay::CertificationPolicy,
+        selection: AnalyzeSelection<'a>,
         execute: Box<dyn FnOnce() -> Result<SettledRun, E> + 'a>,
     ) -> Self {
-        Self {
-            selection: AnalyzeSelection {
-                registry,
-                emission,
-                selected,
-                requests,
-                claim_names,
-                routes,
-                required,
-                reference_budget,
-                cancel,
-                source_owner,
-                admitted_owner,
-                certification,
-            },
-            execute,
-        }
+        Self { selection, execute }
     }
 
     /// Borrow admission facts before deciding whether to execute.
@@ -1086,18 +1063,20 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     #[implements("FSpec-FR-833-AC-2")]
     pub fn completed(registry: &'a Registry, result: SettledRun) -> Self {
         Self::new(
-            registry,
-            None,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            BTreeMap::new(),
-            BTreeMap::new(),
-            None,
-            None,
-            None,
-            None,
-            fsl_replay::CertificationPolicy::AdmitAny,
+            AnalyzeSelection {
+                registry,
+                emission: None,
+                selected: Vec::new(),
+                requests: Vec::new(),
+                claim_names: Vec::new(),
+                routes: BTreeMap::new(),
+                required: BTreeMap::new(),
+                reference_budget: None,
+                cancel: None,
+                source_owner: None,
+                admitted_owner: None,
+                certification: fsl_replay::CertificationPolicy::AdmitAny,
+            },
             Box::new(move || Ok(result)),
         )
     }

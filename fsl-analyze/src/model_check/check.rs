@@ -130,7 +130,7 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
-use fsl_package::TemporalClockSelection;
+use fsl_package_base::TemporalClockSelection;
 use fsl_replay::{
     AppliedReduction, ClauseRootRefusal, ClosureCertificate, Combined, CounterexampleKind,
     IncompleteCause, Instance, InstanceBound, InstanceFold, InstanceRecordStep as FoldStep,
@@ -269,7 +269,7 @@ impl<'a> ModelCheckRequest<'a> {
         subject
             .simulation
             .source_package()?
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause() == clause)
@@ -342,7 +342,7 @@ fn unavailable_protocol_step_read(
             // refused declarations `protocols()` leaves out.
             let selected_protocol = input
                 .source_package()?
-                .graph()
+                .checker_record()
                 .protocol_order()
                 .iter()
                 .position(|name| name == protocol)?;
@@ -1652,8 +1652,10 @@ pub fn check_protocol_with_cycle_reads(
         constraint,
         &Reductions::default(),
         &StepReads::Explicit(reads.clone()),
-        cancel,
-        &retained,
+        SearchControl {
+            cancel,
+            retained: &retained,
+        },
         &mut OutcomeOnly,
         None,
     )
@@ -1792,11 +1794,24 @@ pub(crate) fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
 ) -> F::Output {
     let reads = super::cycle_reads::of_item(&request.item);
     match check_protocol_prepared(
-        request, constraint, reductions, &reads, cancel, retained, finalizer, accounting,
+        request,
+        constraint,
+        reductions,
+        &reads,
+        SearchControl { cancel, retained },
+        finalizer,
+        accounting,
     ) {
         Ok(output) => output,
         Err(refusal) => finalizer.unprepared(Err(refusal)),
     }
+}
+
+/// What bounds one protocol search: cancellation and the retained budget.
+#[derive(Clone, Copy)]
+struct SearchControl<'a> {
+    cancel: &'a Cancel,
+    retained: &'a Budget,
 }
 
 #[implements("FR-226-AC-13", "FR-621-AC-37")]
@@ -1809,11 +1824,11 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
     _constraint: Option<&str>,
     reductions: &Reductions,
     reads: &StepReads,
-    cancel: &Cancel,
-    retained: &Budget,
+    control: SearchControl<'_>,
     finalizer: &mut F,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<F::Output, ModelCheckRefusal> {
+    let SearchControl { cancel, retained } = control;
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     reject_unsupported_search_options(
         request.item,
@@ -1844,8 +1859,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 constraint,
                 reductions.partial_order,
                 reads,
-                cancel,
-                retained,
+                control,
                 finalizer,
                 accounting.as_deref_mut(),
             );
@@ -2196,11 +2210,11 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
     constraint: Option<&str>,
     partial_order: bool,
     reads: &StepReads,
-    cancel: &Cancel,
-    retained: &Budget,
+    control: SearchControl<'_>,
     finalizer: &mut F,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<F::Output, ModelCheckRefusal> {
+    let SearchControl { cancel, retained } = control;
     let subject = &request.subject;
     let meter = subject.model.simulation.meter;
     let max_candidates = subject.model.simulation.expansion.max_candidates;

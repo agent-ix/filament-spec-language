@@ -178,7 +178,11 @@ fn simulation(fixture: &Fixture) -> (ModelSimulationRequest<'_>, ModelInstance) 
 fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
     let (request, over) = simulation(fixture);
     let model = ModelSystem::new(request.clone()).expect("model subject built");
-    let protocol = fixture.package.graph().protocol("Flow").expect("protocol");
+    let protocol = fixture
+        .package
+        .checked()
+        .protocol("Flow")
+        .expect("protocol");
     let subject = ProtocolSubject {
         model: ModelSubject {
             simulation: request,

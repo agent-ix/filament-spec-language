@@ -12,6 +12,7 @@ use super::reset_long_run::{bindings, build_error};
 use super::*;
 use crate::exact_probabilistic::fair_elapsed::{admits, Root};
 use crate::exact_probabilistic::reset_long_run::{self as kernel, BuildError};
+use filament_checked::model::probabilistic::ClaimActivation;
 use filament_exact::{Charge, ChargePoint, Integer, Rational};
 use fsl_eval::simulation::model::PredicateReading;
 

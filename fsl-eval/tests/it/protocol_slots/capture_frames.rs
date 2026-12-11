@@ -134,7 +134,7 @@ fn completed(output: ProtocolSlotEvaluation) -> Value {
 #[test]
 fn a_protocol_capture_frame_is_the_roots_and_the_captures_before_it() {
     let package = captures_package();
-    let keys = package.graph().protocol_node_keys("P").expect("P exists");
+    let keys = package.checked().protocol_node_keys("P").expect("P exists");
     let clause = keys.clause().cloned().expect("P has a clause");
     // `three` is a `let`, `any_positive` a query, `positives` an aggregate and
     // `after_all` reads `three` alone.
@@ -154,7 +154,7 @@ fn a_protocol_capture_frame_is_the_roots_and_the_captures_before_it() {
 #[test]
 fn a_let_protocol_capture_evaluates_and_a_later_capture_reads_the_supplied_value() {
     let package = captures_package();
-    let keys = package.graph().protocol_node_keys("P").expect("P exists");
+    let keys = package.checked().protocol_node_keys("P").expect("P exists");
     let clause = keys.clause().cloned().expect("P has a clause");
     let slot = |index| ProtocolSlot {
         node: clause.clone(),
@@ -214,7 +214,7 @@ fn a_let_protocol_capture_evaluates_and_a_later_capture_reads_the_supplied_value
 #[test]
 fn a_compensation_capture_frame_ends_before_its_own_binder() {
     let package = captures_package();
-    let keys = package.graph().protocol_node_keys("P").expect("P exists");
+    let keys = package.checked().protocol_node_keys("P").expect("P exists");
     let refund = keys.compensations()[&0].clone();
     for (index, expected) in [7, 8, 9].into_iter().enumerate() {
         assert_eq!(
@@ -239,7 +239,7 @@ fn a_compensation_capture_frame_ends_before_its_own_binder() {
 #[test]
 fn let_compensation_captures_evaluate_over_their_supplied_binders() {
     let package = captures_package();
-    let keys = package.graph().protocol_node_keys("P").expect("P exists");
+    let keys = package.checked().protocol_node_keys("P").expect("P exists");
     let refund = keys.compensations()[&0].clone();
     let binder = |name: &str| {
         keys.binders()

@@ -104,7 +104,7 @@ pub fn encode_hyper_script(
         .input
         .source_package()
         .ok_or_else(|| FAULT("hyper-encoding-reads-source-forms"))?;
-    let source_graph = first_package.graph();
+    let source_graph = first_package.checked();
     let aliases = clause.identity().aliases();
     let parameter_aliases = source_graph
         .hyper_clauses()
@@ -131,7 +131,7 @@ pub fn encode_hyper_script(
             })?;
         systems.push(system);
     }
-    if !fsl_semantics::source::hyper_is_safety(source_graph, name).unwrap_or(false) {
+    if !source_graph.hyper_is_safety(name).unwrap_or(false) {
         return Err(Refusal::HyperBody {
             clause: name.to_owned(),
         }
@@ -302,7 +302,8 @@ pub fn encode_hyper_script(
             if universal.get(conjunct).is_none() {
                 return FAULT("a refused conjunct is a conjunct of mu_universal");
             }
-            let site = fsl_semantics::source::hyper_match_site(source_graph, name, conjunct)
+            let site = source_graph
+                .hyper_match_site(name, conjunct)
                 .unwrap_or_else(|| format!("hyper match {conjunct}"));
             Refusal::MatchConjunct {
                 clause: name.to_owned(),
@@ -580,10 +581,10 @@ impl Product<'_, '_> {
     /// in the copy of the component `component_reads` records for it.
     fn atom(&self, atom: FormulaNodeId, position: u64) -> Result<(Term, Term), SmtEncodingRefusal> {
         let clause = self.clause;
-        let graph = self.symbolic(0)?.package.graph();
-        let (condition, slots) =
-            fsl_semantics::source::hyper_condition(graph, clause.name(), atom.index())
-                .ok_or_else(|| FAULT("a holds atom has a condition"))?;
+        let graph = self.symbolic(0)?.package.checked();
+        let (condition, slots) = graph
+            .hyper_condition(clause.name(), atom.index())
+            .ok_or_else(|| FAULT("a holds atom has a condition"))?;
         let reads = graph
             .hyper_clauses()
             .iter()

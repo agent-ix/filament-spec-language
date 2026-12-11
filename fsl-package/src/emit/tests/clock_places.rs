@@ -5,8 +5,8 @@
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::read::{read_checked_package_v2, TimedModelNodes};
 use crate::emit::timed_models_of;
+use crate::read::{read_checked_package_v2, TimedModelNodes};
 use filament_contract_model::CheckedPackageEvidence;
 use filament_semantic_value::checking::CheckMode;
 
@@ -70,6 +70,7 @@ fn emitted_source_place_member_type_matches_its_target_node_identity() {
     let normalization = fsl_semantics::check::source_declarations_from_graph(&graph)
         .expect("checked declaration provenance");
     let source_clock = graph
+        .checked()
         .timed_models()
         .first()
         .expect("source timed model")
@@ -306,6 +307,7 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
         let declarations = fsl_semantics::check::source_declarations_from_graph(&graph)
             .expect("actual source provenance");
         let mut source_templates = graph
+            .checked()
             .timed_models()
             .iter()
             .zip(graph.timed_model_facts())
@@ -326,7 +328,7 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
                 .expect("the actual selected Model document is supplied once");
         }
         let admitted = read_checked_package_v2(
-            emission.package.bytes(),
+            emission.package().bytes(),
             library(),
             V2ReadLimits::fixture(),
             &evidence,
@@ -445,7 +447,7 @@ fn a_clock_collection_emits_one_template_place() {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("a model of clocks alone checks: {refusals:?}"));
-    let integer = fsl_semantics::check::builtin_integer_type_key(graph.package_name())
+    let integer = fsl_semantics::check::builtin_integer_type_key(graph.checked().package_name())
         .expect("the built-in integer key");
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
     let wire = wire(&emission);
@@ -594,7 +596,7 @@ fn read_back(document: &[u8]) -> Result<Vec<TimedModelNodes>, String> {
         .insert_domain_package_document(package_identity(document), document.to_vec())
         .expect("a fresh evidence key");
     let read = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -738,13 +740,13 @@ fn a_rekeyed_clock_equality_still_requires_its_exact_producer_identity() {
         .map(|row| row.source_map_entry().clone())
         .collect();
     assert!(matches!(
-        equality_producer_emission_rows(package.graph(), &final_ids, &source_map),
+        equality_producer_emission_rows(package.checker_record(), &final_ids, &source_map),
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
     ));
-    assert!(equality_producer_emission_rows(package.graph(), &ids, &source_map).is_ok());
+    assert!(equality_producer_emission_rows(package.checker_record(), &ids, &source_map).is_ok());
     ids.remove(rows[0].application());
     assert!(matches!(
-        equality_producer_emission_rows(package.graph(), &ids, &source_map),
+        equality_producer_emission_rows(package.checker_record(), &ids, &source_map),
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
     ));
 }
@@ -779,7 +781,7 @@ fn clock_reference_field_readback(document: Vec<u8>, emission: Emission, wire: &
         .insert_domain_package_document(package_identity(&document), document)
         .expect("evidence");
     let admitted = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -901,6 +903,7 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
         .expect("tuple and union clock places check");
     let model = graph.timed_model("Config").expect("the timed Config model");
     let model_facts = &graph.timed_model_facts()[graph
+        .checked()
         .timed_models()
         .iter()
         .position(|timed| std::ptr::eq(timed, model))
@@ -1114,7 +1117,7 @@ fn read_back_with(document: &[u8], body: &str) -> Result<Vec<TimedModelNodes>, S
         .insert_domain_package_document(package_identity(document), document.to_vec())
         .expect("a fresh evidence key");
     let read = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -1799,7 +1802,7 @@ fn two_time_declarations_of_equal_content_are_one_source_with_two_occurrences() 
         .insert_domain_package_document(package_identity(&document), document.clone())
         .expect("a fresh evidence key");
     let read = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -1915,7 +1918,7 @@ fn renamed_timed_nodes_are_sorted_again_in_the_dependencies_of_a_holder() {
         .insert_domain_package_document(package_identity(&document), document.clone())
         .expect("a fresh evidence key");
     let admitted = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,

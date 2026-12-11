@@ -36,14 +36,17 @@ fn declared(name: &str, body: &str) -> String {
     )
 }
 
-fn graph(source_text: &str) -> fsl_semantics::CheckedGraph {
+fn graph(source_text: &str) -> fsl_semantics::check::SourceCheckedGraph {
     graph_with_model(
         source_text,
         include_bytes!("fixtures/verification-plan-model.semantic-ir.json"),
     )
 }
 
-fn graph_with_model(source_text: &str, model_document: &[u8]) -> fsl_semantics::CheckedGraph {
+fn graph_with_model(
+    source_text: &str,
+    model_document: &[u8],
+) -> fsl_semantics::check::SourceCheckedGraph {
     declarations_with_model(source_text, model_document)
         .check(
             CheckMode::Linked,
@@ -130,15 +133,16 @@ fn timestamp_clock(name: &str) -> ClockConfiguration {
 }
 
 fn selections(
-    checked: &fsl_semantics::CheckedGraph,
+    checked: &fsl_semantics::check::SourceCheckedGraph,
     clocks: impl Fn(&str) -> Option<ClockConfiguration>,
 ) -> Vec<TemporalClockSelection> {
     checked
+        .checked()
         .temporal_clauses()
         .iter()
         .zip(checked.temporal_clause_facts())
         .filter_map(|(temporal, facts)| {
-            Some(TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 checked.source().clone(),
                 facts.span(),
                 clocks(temporal.clause().name())?,
@@ -205,11 +209,12 @@ fn temporal_step_intervals_emit_their_exact_operator_and_bounds() {
         let source = unit(profile, &declared("Bounded", body));
         let checked = graph_with_model(&source, &model);
         let configured = checked
+            .checked()
             .temporal_clauses()
             .iter()
             .zip(checked.temporal_clause_facts())
             .map(|(clause, facts)| {
-                TemporalClockSelection::new(
+                fsl_package::temporal_clock_selection(
                     checked.source().clone(),
                     facts.span(),
                     if profile == EVENT {
@@ -299,10 +304,10 @@ fn required_clock_selection_refusals_are_typed_and_located() {
     assert_eq!(refusal.cause(), Some("missing-selection"));
 
     let surplus_graph = graph(&source);
-    let temporal = &surplus_graph.temporal_clauses()[0];
+    let temporal = &surplus_graph.checked().temporal_clauses()[0];
     let selection = TemporalClockSelection {
         declaration_span: fsl_foundation::Span { start: 0, end: 1 },
-        ..TemporalClockSelection::new(
+        ..fsl_package::temporal_clock_selection(
             surplus_graph.source().clone(),
             surplus_graph.temporal_clause_facts()[0].span(),
             event_clock(temporal.clause().name()),
@@ -326,8 +331,8 @@ fn required_clock_selection_refusals_are_typed_and_located() {
     assert_eq!(refusal.cause(), Some("timed-node-reference"));
 
     let wrong_graph = graph(&source);
-    let temporal = &wrong_graph.temporal_clauses()[0];
-    let selection = TemporalClockSelection::new(
+    let temporal = &wrong_graph.checked().temporal_clauses()[0];
+    let selection = fsl_package::temporal_clock_selection(
         wrong_graph.source().clone(),
         wrong_graph.temporal_clause_facts()[0].span(),
         timestamp_clock(temporal.clause().name()),
@@ -392,7 +397,7 @@ temporal Window using t over (e: M::Tick) clock "events" on origin {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .expect("the clause checks before its explicit clock is applied");
-    let [_] = probe.temporal_clauses() else {
+    let [_] = probe.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
     let span = probe.temporal_clause_facts()[0].span();
@@ -410,7 +415,7 @@ temporal Window using t over (e: M::Tick) clock "events" on origin {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .expect("S3 selects the model-owned timestamp unit");
-    let selection = TemporalClockSelection::new(graph.source().clone(), span, clock);
+    let selection = fsl_package::temporal_clock_selection(graph.source().clone(), span, clock);
     let package = CheckedPackage::link(graph);
     let emission = fsl_package::emit(
         &package,
@@ -626,7 +631,7 @@ fn a_later_dependency_emission_replaces_the_remembered_one() {
     let limits = EmitLimits::new(1 << 32);
     let emit_under = |authority: &str| {
         let selection =
-            TemporalClockSelection::new(source_ref.clone(), span, event_clock(authority));
+            fsl_package::temporal_clock_selection(source_ref.clone(), span, event_clock(authority));
         fsl_package::emit(
             &package,
             &fsl_package::EmitRequest::new(limits)
@@ -684,7 +689,7 @@ fn an_importer_keeps_the_library_emission_it_linked() {
     let limits = EmitLimits::new(1 << 32);
     let emit_library_under = |authority: &str| {
         let selection =
-            TemporalClockSelection::new(source_ref.clone(), span, event_clock(authority));
+            fsl_package::temporal_clock_selection(source_ref.clone(), span, event_clock(authority));
         fsl_package::emit(
             &library,
             &fsl_package::EmitRequest::new(limits)

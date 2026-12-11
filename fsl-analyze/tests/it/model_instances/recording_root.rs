@@ -137,12 +137,18 @@ fn with_models(inspect: impl Fn(&str, &ModelSystem<'_>, &ReferenceBudget, &Cance
         .through_original_operation(),
     )
     .expect("the same original source emits its package");
-    let identities = emission
-        .identity_rows(compiled.admitted(), &mut package_budget.0.lock().unwrap())
-        .unwrap();
-    let equality = emission
-        .equality_witness(compiled.admitted(), &mut package_budget.0.lock().unwrap())
-        .unwrap();
+    let identities = fsl_package::identity_rows(
+        &emission,
+        compiled.admitted(),
+        &mut package_budget.0.lock().unwrap(),
+    )
+    .unwrap();
+    let equality = fsl_package::equality_witness(
+        &emission,
+        compiled.admitted(),
+        &mut package_budget.0.lock().unwrap(),
+    )
+    .unwrap();
     let bare = BarePackage::new(compiled.admitted())
         .with_supply(
             BareSupply {

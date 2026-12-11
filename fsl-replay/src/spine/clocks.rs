@@ -20,9 +20,10 @@ use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::Span;
 use fsl_package as pkg;
 use fsl_package::{
-    clock_kind, is_model_binding_name, profile_clock_kind, ClockSelectionCause,
-    ClockSelectionDeclaration, ClockSelectionRefusal, EmitRefusal, TemporalClockSelection,
+    clock_kind, is_model_binding_name, profile_clock_kind, ClockSelectionDeclaration,
+    ClockSelectionRefusal, EmitRefusal, TemporalClockSelection,
 };
+use fsl_package_base::ClockSelectionCause;
 use ix_trace_rs::implements;
 
 use super::{region, CheckedUnit, CompileRefusal, ParsedUnitSource};
@@ -164,7 +165,13 @@ impl RequestClocks {
                     clock,
                     ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. }
                 )
-                .then(|| TemporalClockSelection::new(source.clone(), form.span(), clock.clone()))
+                .then(|| {
+                    fsl_package::temporal_clock_selection(
+                        source.clone(),
+                        form.span(),
+                        clock.clone(),
+                    )
+                })
             })
             .collect()
     }
@@ -295,7 +302,7 @@ impl RequestClocks {
             };
             for (trace, clock) in derived_configurations(&declaration, traces)?.unwrap_or_default()
             {
-                let mut selection = TemporalClockSelection::new(
+                let mut selection = fsl_package::temporal_clock_selection(
                     declaration.source.clone(),
                     declaration.span,
                     clock,
@@ -410,7 +417,7 @@ impl RequestClocks {
                 vec![(None, clock.clone())]
             };
             for (trace, clock) in clocks {
-                let mut selection = TemporalClockSelection::new(
+                let mut selection = fsl_package::temporal_clock_selection(
                     declaration.source.clone(),
                     declaration.span,
                     clock,
@@ -495,16 +502,19 @@ fn emit_refusal(
 fn declarations(
     package: &pkg::CheckedPackage,
 ) -> Result<Vec<Declaration<'_>>, filament_canonical::Error> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let mut declarations = Vec::new();
     for (node, facts) in graph
+        .checked()
         .temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
     {
         let clause = node.clause();
         let Some(source) = graph
-            .occurrence(node.identity().clone(), node.claim())
+            .checked()
+            .occurrences()
+            .resolve(&node.identity().clone(), node.claim())
             .and_then(|location| graph.region(location))
             .map(|region| region.source().clone())
         else {
@@ -531,10 +541,20 @@ fn declarations(
     // the object type the clause's parameters bind for that model, the same
     // text a single-trace clause over that type uses; `None` when the
     // parameters bind no one type of it.
-    for (hyper, hyper_facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
+    for (hyper, hyper_facts) in graph
+        .checked()
+        .hyper_clauses()
+        .iter()
+        .zip(graph.hyper_clause_facts())
+    {
         let Some(source) = hyper
             .occurrence()
-            .and_then(|occurrence| graph.occurrence(occurrence.node().clone(), occurrence.origin()))
+            .and_then(|occurrence| {
+                graph
+                    .checked()
+                    .occurrences()
+                    .resolve(&occurrence.node().clone(), occurrence.origin())
+            })
             .and_then(|location| graph.region(location))
             .map(|region| region.source().clone())
         else {
@@ -577,7 +597,12 @@ fn declarations(
     for hyper in graph.finite_hyper_clauses() {
         let source = hyper
             .occurrence()
-            .and_then(|occurrence| graph.occurrence(occurrence.node().clone(), occurrence.origin()))
+            .and_then(|occurrence| {
+                graph
+                    .checked()
+                    .occurrences()
+                    .resolve(&occurrence.node().clone(), occurrence.origin())
+            })
             .and_then(|location| graph.region(location))
             .map(|region| region.source().clone())
             .unwrap_or_else(|| graph.source().clone());
@@ -591,7 +616,12 @@ fn declarations(
             span: hyper.span(),
         });
     }
-    for (protocol, facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
+    for (protocol, facts) in graph
+        .checked()
+        .protocols()
+        .iter()
+        .zip(graph.protocol_facts())
+    {
         for (index, await_form) in protocol.awaits().iter().enumerate() {
             let Some(profile) = await_form.profile() else {
                 continue;

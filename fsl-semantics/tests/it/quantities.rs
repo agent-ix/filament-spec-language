@@ -61,7 +61,8 @@ fn dimension_key(preimage: &Value) -> NodeKey {
 
 fn check_quantity_scale_source(
     functions: &str,
-) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_semantics::check::PackageDeclarations;
 

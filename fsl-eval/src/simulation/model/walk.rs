@@ -1553,7 +1553,7 @@ impl<'s, 'a> Walk<'s, 'a> {
             operation_postconditions: Vec::new(),
         };
         if let Some(package) = system.source_package() {
-            for clause in package.graph().operation_clauses() {
+            for clause in package.checked().operation_clauses() {
                 if clause.operation() != &application.key
                     || clause.declaring() != &application.declaring
                 {

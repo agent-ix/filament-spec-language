@@ -62,12 +62,12 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
     .expect("the actual source declaration checks")
     .into_value();
     let selections = if profile == EVENT {
-        let [node] = checked.package().graph().temporal_clauses() else {
+        let [node] = checked.package().checked().temporal_clauses() else {
             panic!("the fixture contains exactly one temporal declaration");
         };
-        vec![fsl_package::TemporalClockSelection::new(
+        vec![fsl_package::temporal_clock_selection(
             checked.source().reference().clone(),
-            checked.package().graph().temporal_clause_facts()[0].span(),
+            checked.package().checker_record().temporal_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {
                 sequence_authority: "checker-context-events".into(),
             },
@@ -94,7 +94,7 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
 }
 
 fn declaration(unit: &crate::spine::ComposedUnit) -> &CheckedTemporalClauseNode {
-    let [node] = unit.package.graph().temporal_clauses() else {
+    let [node] = unit.package.checked().temporal_clauses() else {
         panic!("the fixture contains exactly one checked temporal declaration");
     };
     node

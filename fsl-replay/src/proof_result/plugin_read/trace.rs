@@ -16,15 +16,15 @@ use crate::hybrid_replay::{
 };
 use crate::proof_result::plugin_refusal::PluginResultRefusal;
 use crate::proof_result::InconclusiveCause;
-use fsl_package::wire_id::WireGraph;
+use fsl_package_base::wire_id::WireGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel};
-use fsl_semantics::CheckedGraph;
 
 /// Read a provider's FR-331 `hybrid-counterexample` for a hybrid claim.
 pub(super) fn read_hybrid_counterexample(
     entry: &Value,
     model: Option<&CheckedHybridModel>,
-    context: Option<(&CheckedGraph, &CheckedHybridClaim, &WireGraph)>,
+    context: Option<(&SourceCheckedGraph, &CheckedHybridClaim, &WireGraph)>,
 ) -> Result<HybridCounterexample, PluginResultRefusal> {
     const BASE: &str = "/counterexample";
     let Value::Object(members) = entry else {

@@ -18,9 +18,9 @@
 //! `example_units`. Not covered here: the `holds` atoms are read through the
 //! test's own [`Letters`]; the lasso's replay is FR-128's.
 
-use filament_checked::model::temporal::CheckedTemporalClause;
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::{Cancel, ScalarLimits};
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::model_subject::ModelInstance;
@@ -108,7 +108,7 @@ pub(crate) fn claims_of(
     package: &CheckedPackage,
 ) -> Vec<filament_semantic_value::provenance::OccurrenceKey> {
     package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .map(fsl_replay::node_occurrence)

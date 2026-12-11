@@ -201,7 +201,7 @@ fn guarded_package() -> CheckedPackage {
 fn configuration_3_runs_an_item_on_the_plugin_provider() {
     let package = guarded_package();
     let key = package
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .filter(|(_, record)| {
@@ -210,7 +210,7 @@ fn configuration_3_runs_an_item_on_the_plugin_provider() {
         .map(|(key, _)| key.clone())
         .find(|key| {
             package
-                .graph()
+                .checker_record()
                 .semantic_graph()
                 .node(key.node().clone())
                 .is_some_and(|node| {

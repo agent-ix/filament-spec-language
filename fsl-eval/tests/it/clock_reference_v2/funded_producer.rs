@@ -110,8 +110,8 @@ fn with_native_data(run: impl FnOnce(&filament_exact::ObjectReference, &PlaceIde
     let checked = clock_reference_admission_fixture(false, QSlots::None);
     let package = CheckedPackage::link(checked.graph);
     let model = StateModel::new(
-        package.graph().model_inputs(),
-        package.graph().scope().types(),
+        package.model_inputs(),
+        package.checked().scope().types(),
         &checked.packages,
         ModelNormalizationLimits::default(),
     )

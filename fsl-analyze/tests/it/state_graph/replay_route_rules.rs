@@ -110,8 +110,10 @@ fn request_proved_over(
     };
     let claim = world
         .package
-        .graph()
-        .state_graph_claim(name)
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == name)
         .expect("the claim checks");
     let simulation = world.request();
     let payload = match evidence {
@@ -162,7 +164,7 @@ fn request_proved_over(
                     steps: Vec::new(),
                 },
                 undefined: fsl_replay::GraphUndefined {
-                    predicate: Some(fsl_semantics::check::PredicateRole::Target),
+                    predicate: Some(filament_checked::model::state_graph::PredicateRole::Target),
                     transition: None,
                     state_key,
                     locus: None,
@@ -260,13 +262,11 @@ pub(crate) fn handoff(world: &timed_world::World) -> (Vec<u8>, Vec<u8>) {
     )
     .expect("the strict reader admits the bytes");
     let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
         .expect("identity rows")
         .to_bytes(&admitted)
         .expect("identities.json");
-    let equality = emission
-        .equality_witness(&admitted, &mut budget)
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
         .expect("equality rows")
         .to_bytes(&admitted)
         .expect("equality.json");

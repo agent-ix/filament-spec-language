@@ -29,7 +29,7 @@ pub use fsl_eval_kernel::automaton::{
 pub use fsl_eval_kernel::automaton::{timed_claim_test_support, timed_window_test_support};
 pub use timed_window::{
     bounded_formula_verdict, bounded_window_verdict, Atoms, Read, Stamp, Undefined, WindowAtomStop,
-    WindowClaim, WindowFault, WindowRefusal, WindowState,
+    WindowClaim, WindowFault, WindowRefusal,
 };
 
 pub use policy::{PolicyContext, PolicyState, PolicyStateCode, PolicyStateError, StepPolicy};

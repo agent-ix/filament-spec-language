@@ -103,12 +103,16 @@ fn name(function: &str) -> QualifiedName {
 /// A `Sequence<Boolean>` of `count` elements, typed as `function`'s
 /// parameter `index`.
 fn booleans(package: &CheckedPackage, function: &str, index: usize, count: usize) -> Value {
-    let callable = package.graph().callable(function).expect("declared");
+    let callable = package
+        .checked()
+        .functions()
+        .callable(function)
+        .expect("declared");
     let ValueType::Collection(declared) = &callable.parameters()[index].1 else {
         panic!("a collection parameter");
     };
     let mut meter = Meter::new(UNLIMITED);
-    match form(declared, vec![Value::Boolean(true); count], &mut meter) {
+    match form(&declared, vec![Value::Boolean(true); count], &mut meter) {
         Outcome::Completed(value) => value,
         other => panic!("the sequence forms: {other:?}"),
     }
@@ -575,13 +579,17 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
 #[test]
 fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
     let package = package();
-    let callable = package.graph().callable("digits").expect("declared");
+    let callable = package
+        .checked()
+        .functions()
+        .callable("digits")
+        .expect("declared");
     let ValueType::Collection(declared) = &callable.parameters()[0].1 else {
         panic!("a collection parameter");
     };
     let mut meter = Meter::new(UNLIMITED);
     let Outcome::Completed(argument) = form(
-        declared,
+        &declared,
         vec![Value::Integer(Integer::from(3_i64)); 8],
         &mut meter,
     ) else {
@@ -644,12 +652,16 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
 fn a_decimal_type_link_over_b_names_the_endpoint_operand() {
     let package = package();
     let empty = |function: &str| {
-        let callable = package.graph().callable(function).expect("declared");
+        let callable = package
+            .checked()
+            .functions()
+            .callable(function)
+            .expect("declared");
         let ValueType::Collection(declared) = &callable.parameters()[0].1 else {
             panic!("a collection parameter");
         };
         let mut meter = Meter::new(UNLIMITED);
-        match form(declared, Vec::new(), &mut meter) {
+        match form(&declared, Vec::new(), &mut meter) {
             Outcome::Completed(value) => value,
             other => panic!("the sequence forms: {other:?}"),
         }

@@ -521,7 +521,13 @@ fn source_quantity_literals_match_u30_and_do_not_charge_unit_edges() {
     assert_eq!(value.magnitude(), &integer(3), "U30 literal is 3 ms");
     assert_eq!(
         value.unit(),
-        match &checked.graph().callable("invoke").expect("invoke").result() {
+        match &checked
+            .checked()
+            .functions()
+            .callable("invoke")
+            .expect("invoke")
+            .result()
+        {
             filament_exact::ValueType::Quantity(unit) => unit,
             other => panic!("invoke returns a quantity: {other:?}"),
         },
@@ -935,7 +941,7 @@ fn same_spelled_package_units_keep_their_identity_in_u34() {
          function g using v(d: Quantity<P::ms>): Quantity<P::ms> pure { d }\n\
          unit tick : P::Rate = rational(1, 2) * P::us;\n",
     );
-    let semantic = checked.graph().semantic_graph();
+    let semantic = checked.checker_record().semantic_graph();
     let model_ms = semantic
         .nodes()
         .find(|node| {
@@ -1074,7 +1080,8 @@ fn imported_dimensions_from_two_packages_match_u35() {
          function q using v(d: Quantity<Q::s>): Quantity<Q::s> pure { d }\n",
     );
     let unit_of = |name: &str| match &admitted
-        .graph()
+        .checked()
+        .functions()
         .callable(name)
         .expect("callable")
         .parameters()[0]
@@ -1237,7 +1244,13 @@ fn values_from_distinct_package_dimensions_match_u36() {
     assert_eq!(value.magnitude(), &integer(3), "U36 admitted call result");
     assert_eq!(
         value.unit(),
-        match &admitted.graph().callable("g").expect("g").result() {
+        match &admitted
+            .checked()
+            .functions()
+            .callable("g")
+            .expect("g")
+            .result()
+        {
             filament_exact::ValueType::Quantity(unit) => unit,
             other => panic!("g returns a quantity: {other:?}"),
         },
@@ -1245,7 +1258,8 @@ fn values_from_distinct_package_dimensions_match_u36() {
     );
     let param = |name: &str| {
         &admitted
-            .graph()
+            .checked()
+            .functions()
             .callable(name)
             .expect("callable")
             .parameters()[0]

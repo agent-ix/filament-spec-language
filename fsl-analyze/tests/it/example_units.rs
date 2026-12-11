@@ -414,7 +414,7 @@ fn the_example_requests_give_the_same_answer_twice() {
         node: format!("ix://{}/ConfigVersion", whole.extra.domain.package),
     };
     let (effective_type, universe) = declared_type_universe_for(
-        whole.package.graph().model_selections(),
+        whole.package.checked().model_selections(),
         &whole.documents.packages,
         ModelNormalizationLimits::default(),
         &config_version,

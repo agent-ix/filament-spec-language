@@ -981,8 +981,8 @@ struct WireDocument {
 }
 
 mod conditional_wire;
-pub use conditional_wire::ProbabilityConditional;
 pub(super) use conditional_wire::present_conditional_part;
+pub use conditional_wire::ProbabilityConditional;
 #[cfg(test)]
 #[path = "document/conditional_wire/tests.rs"]
 mod conditional_wire_tests;
@@ -2147,7 +2147,7 @@ fn subject_graph_with_identity(
     if !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     if cyclic_dtmc
         && (!matches!(
             claim.form(),
@@ -2764,10 +2764,7 @@ fn check_document_bytes(
     if identity != *item || !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    if let Some(outcome) = instancing_outcome(
-        system,
-        bind_claim(claims, claim_facts(system), item, cancel)?,
-    )? {
+    if let Some(outcome) = instancing_outcome(system, bind_claim(claims, item, cancel)?)? {
         return Ok(outcome);
     }
     match dispatch {
@@ -2866,7 +2863,7 @@ fn check_document_bytes(
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     if fairness_records.is_empty() != claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }

@@ -24,8 +24,9 @@ pub fn map_compiled_package(
     selection: &MapSelection<'_>,
     limits: &EffectiveLimits,
 ) -> Result<Mapped> {
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let clauses = graph
+        .checked()
         .state_clauses()
         .iter()
         .map(|clause| {
@@ -54,7 +55,7 @@ pub fn map_compiled_package(
                     .collect(),
             )
         })
-        .chain(graph.temporal_clauses().iter().map(|node| {
+        .chain(graph.checked().temporal_clauses().iter().map(|node| {
             ClauseFact::new(
                 node.clause().name().to_owned(),
                 Some(node.identity().clone()),

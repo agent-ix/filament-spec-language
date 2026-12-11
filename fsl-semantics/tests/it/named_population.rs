@@ -13,9 +13,9 @@ use filament_exact::{
 };
 use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::DomainKind;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{BodyTerm, LeafTerm, LiteralValue, NodeTag};
 use fsl_semantics::family::ClaimExtent;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 #[path = "../support/named_population.rs"]
@@ -42,8 +42,11 @@ fn nodes(root: CheckedNode<'_>) -> Vec<CheckedNode<'_>> {
 
 /// The `allInstances` node of the clause `name` whose operand is a named
 /// population, and that operand.
-fn named_query<'g>(graph: &'g CheckedGraph, name: &str) -> (CheckedNode<'g>, CheckedNode<'g>) {
-    let clause = graph.state_clause(name).expect("the clause");
+fn named_query<'g>(
+    graph: &'g SourceCheckedGraph,
+    name: &str,
+) -> (CheckedNode<'g>, CheckedNode<'g>) {
+    let clause = graph.checked().state_clause(name).expect("the clause");
     nodes(clause.body().root())
         .into_iter()
         .find_map(|node| match node.kind() {
@@ -62,7 +65,7 @@ fn named_query<'g>(graph: &'g CheckedGraph, name: &str) -> (CheckedNode<'g>, Che
 
 /// The `Counter` reference type: the one member type of `counters`, as the
 /// clause `name`'s named operand carries it.
-fn counter(graph: &CheckedGraph, name: &str) -> ValueType {
+fn counter(graph: &SourceCheckedGraph, name: &str) -> ValueType {
     let (_, operand) = named_query(graph, name);
     let NodeKind::NamedPopulation { members, .. } = operand.kind() else {
         unreachable!("a named population");
@@ -82,8 +85,9 @@ fn set_of(element: ValueType, maximum: Option<u64>) -> ValueType {
 }
 
 /// Every observation the clause `name`'s reads take.
-fn observations(graph: &CheckedGraph, name: &str) -> Vec<Observation> {
+fn observations(graph: &SourceCheckedGraph, name: &str) -> Vec<Observation> {
     graph
+        .checked()
         .state_clause(name)
         .expect("the clause")
         .reads()
@@ -94,7 +98,7 @@ fn observations(graph: &CheckedGraph, name: &str) -> Vec<Observation> {
 /// The unbounded domains of the claim record of the node `identity` at
 /// `claim`.
 fn domains(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     identity: filament_exact::NodeKey,
     claim: &filament_exact::Origin,
 ) -> Vec<(DomainKey, DomainKind)> {
@@ -114,8 +118,8 @@ fn domains(
 }
 
 /// The population domains of the state clause `name`'s claim record.
-fn clause_domains(graph: &CheckedGraph, name: &str) -> Vec<DomainKey> {
-    let clause = graph.state_clause(name).expect("the clause");
+fn clause_domains(graph: &SourceCheckedGraph, name: &str) -> Vec<DomainKey> {
+    let clause = graph.checked().state_clause(name).expect("the clause");
     domains(graph, clause.identity().clone(), clause.claim())
         .into_iter()
         .filter(|(_, kind)| *kind == DomainKind::Population)
@@ -124,7 +128,7 @@ fn clause_domains(graph: &CheckedGraph, name: &str) -> Vec<DomainKey> {
 }
 
 /// The record key of the population `name` of `M`.
-fn population(graph: &CheckedGraph, name: &str) -> DomainKey {
+fn population(graph: &SourceCheckedGraph, name: &str) -> DomainKey {
     graph
         .population_domain(
             &Identifier::new("M").expect("an identifier"),
@@ -141,7 +145,7 @@ fn population(graph: &CheckedGraph, name: &str) -> DomainKey {
 #[test]
 fn a_precondition_and_an_invariant_name_a_population_as_an_operand() {
     let graph = checked(false, &format!("{ROOM}\n{CAP}")).graph;
-    let room = graph.state_clause("Room").expect("Room");
+    let room = graph.checked().state_clause("Room").expect("Room");
     assert_eq!(
         room.kind(),
         filament_semantic_value::temporal::StateClauseKind::Precondition
@@ -265,7 +269,7 @@ fn a_bound_names_a_bounded_domain_and_a_named_population_is_a_domain() {
         clause_domains(&graph, "Room").is_empty(),
         "the bounded counters is no unbounded domain"
     );
-    let room = graph.state_clause("Room").expect("Room");
+    let room = graph.checked().state_clause("Room").expect("Room");
     let [bound] = room.population_bounds() else {
         panic!("one bound: {:?}", room.population_bounds());
     };
@@ -324,13 +328,19 @@ fn two_populations_of_one_type_check_to_two_terms() {
     };
     assert_eq!(key_of("A"), key("counters"));
     assert_eq!(key_of("B"), key("archive"));
-    let identity = |name: &str| graph.state_clause(name).expect("the clause").identity();
+    let identity = |name: &str| {
+        graph
+            .checked()
+            .state_clause(name)
+            .expect("the clause")
+            .identity()
+    };
     assert_ne!(identity("A"), identity("B"));
 }
 
 /// The type of the first `count` query of the clause `name`.
-fn count_type(graph: &CheckedGraph, name: &str) -> ValueType {
-    let clause = graph.state_clause(name).expect("the clause");
+fn count_type(graph: &SourceCheckedGraph, name: &str) -> ValueType {
+    let clause = graph.checked().state_clause(name).expect("the clause");
     nodes(clause.body().root())
         .into_iter()
         .find(|node| {
@@ -363,7 +373,7 @@ fn a_population_is_the_domain_of_a_quantifier_a_count_and_a_holds_atom() {
                      eventually holds(forall(x in M::counters : x.v < 2)) }";
     let graph = checked(false, &format!("{BOUND}\n{P}\n{Q}\n{COUNT}")).graph;
     assert_eq!(
-        graph.state_clause("P").expect("P").kind(),
+        graph.checked().state_clause("P").expect("P").kind(),
         filament_semantic_value::temporal::StateClauseKind::Postcondition
     );
     for (name, observation) in [
@@ -396,7 +406,7 @@ fn a_population_is_the_domain_of_a_quantifier_a_count_and_a_holds_atom() {
     assert_eq!(count_type(&unbounded, "Cap"), ValueType::Integer);
 
     let graph = checked(false, C).graph;
-    let [clause] = graph.temporal_clauses() else {
+    let [clause] = graph.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
     let found = domains(&graph, clause.identity().clone(), clause.claim());

@@ -210,13 +210,7 @@ impl<'a> ProductClosureRequest<'a> {
     #[implements("FR-1051-AC-4")]
     pub(crate) fn hyper_clause(
         &self,
-    ) -> Result<
-        (
-            std::borrow::Cow<'a, CheckedHyperClause>,
-            std::borrow::Cow<'a, fsl_semantics::source::HyperClauseFacts>,
-        ),
-        ProductClosureRefusal,
-    > {
+    ) -> Result<std::borrow::Cow<'a, CheckedHyperClause>, ProductClosureRefusal> {
         crate::model_check::hyper_replay::subject::hyper_clause(&self.subject)
             .map_err(|_| ProductClosureRefusal::Input("checked-hyper-clause"))
     }
@@ -226,7 +220,7 @@ impl<'a> ProductClosureRequest<'a> {
         &self,
         read: impl FnOnce(&HyperOriginals<'_, 'a>) -> Result<T, ProductClosureRefusal>,
     ) -> Result<T, ProductClosureRefusal> {
-        let (clause, facts) = self.hyper_clause()?;
+        let clause = self.hyper_clause()?;
         let subjects = self.model_subjects();
         let first = self
             .subject
@@ -235,7 +229,6 @@ impl<'a> ProductClosureRequest<'a> {
             .ok_or(ProductClosureRefusal::Input("hyper-subject"))?;
         read(&HyperOriginals {
             clause: &clause,
-            facts: &facts,
             evaluator: first.simulation().input.evaluator,
             subjects: &subjects,
             meter: self.meter,
@@ -284,7 +277,6 @@ pub fn check_model_relation_closure(
 
 struct HyperOriginals<'c, 'a> {
     clause: &'c CheckedHyperClause,
-    facts: &'c fsl_semantics::source::HyperClauseFacts,
     evaluator: &'a dyn ModelEvaluator,
     subjects: &'c [ModelSubject<'a>],
     meter: ScalarLimits,
@@ -421,7 +413,7 @@ fn alias_systems<'a>(
         .iter()
         .zip(clause.identity().aliases())
         .map(|(subject, alias)| {
-            let system = match request.facts.package_subject_models() {
+            let system = match evaluator_clause.package_subject_models() {
                 Some(models) => ModelSystem::for_hyper_alias_with_package_models(
                     subject.simulation.clone(),
                     evaluator_clause,
@@ -715,7 +707,7 @@ fn check(
     .map_err(|_| ProductClosureRefusal::Input("letters"))?;
     let matcher = CheckedStepMatch::for_evaluator(request.evaluator, evaluator_clause);
     let copy = certificate.reduction.as_ref();
-    let evaluator_copy = fsl_eval::hyper::fairness_preserving_copy_group(evaluator_clause);
+    let evaluator_copy = evaluator_clause.fairness_preserving_copy_group();
     if let Some(copy) = copy {
         let generators_match = copy.generators().len() == evaluator_copy.generators().len()
             && copy

@@ -81,7 +81,6 @@ pub struct ClaimFacts {
     pub(crate) normal_form: Option<ClaimNormalForm>,
     pub(crate) declared: usize,
     pub(crate) content: Option<fsl_forms::SignificantContent>,
-    pub(crate) occurrence: Option<OccurrenceKey>,
     pub(crate) time_unit: Option<NodeKey>,
     pub(crate) statement: Option<Statement>,
     pub(crate) guard_slot_names: Vec<String>,
@@ -121,11 +120,6 @@ impl ClaimFacts {
     /// The claim's significant content, when checked from source.
     pub fn content(&self) -> Option<&fsl_forms::SignificantContent> {
         self.content.as_ref()
-    }
-
-    /// The claim's `claim` occurrence, once assembled.
-    pub fn occurrence(&self) -> Option<&OccurrenceKey> {
-        self.occurrence.as_ref()
     }
 
     /// The node of the subject model's time unit.

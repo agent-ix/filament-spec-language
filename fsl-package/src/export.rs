@@ -79,7 +79,7 @@ pub fn export_bindings(
 
 fn export_item(package: &CheckedPackage, item: &OccurrenceKey) -> Result<BoundItem, ExportRefusal> {
     let elements = package
-        .graph()
+        .checker_record()
         .item_elements(item)
         .ok_or_else(|| ExportRefusal::UnknownItem { item: item.clone() })?
         .map_err(ExportRefusal::Fault)?;

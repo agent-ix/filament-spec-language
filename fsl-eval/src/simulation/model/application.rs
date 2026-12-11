@@ -1433,27 +1433,25 @@ mod tests {
         let world = World::with_profiles(&model, &[("p", "filament.protocol.finite-global/v1")]);
         let read = fsl_package::read_evaluation_package(
             &world.package,
-            fsl_semantics::library::LibraryName::new(world.package.graph().package_name())
+            fsl_semantics::library::LibraryName::new(world.package.checked().package_name())
                 .expect("library name"),
             world.packages(),
             V2ReadLimits::fixture(),
             EmitLimits::fixture(),
         )
         .expect("strict package emission");
-        let identities = read
-            .emission()
-            .identity_rows(
-                read.admitted(),
-                &mut V2ReadLimits::fixture().native_join_budget(),
-            )
-            .expect("original emitted identity rows");
-        let equality = read
-            .emission()
-            .equality_witness(
-                read.admitted(),
-                &mut V2ReadLimits::fixture().native_join_budget(),
-            )
-            .expect("original emitted equality witness");
+        let identities = fsl_package::identity_rows(
+            &read.emission(),
+            read.admitted(),
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("original emitted identity rows");
+        let equality = fsl_package::equality_witness(
+            &read.emission(),
+            read.admitted(),
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("original emitted equality witness");
         let bare = BarePackage::new(read.admitted())
             .with_supply(
                 BareSupply {
@@ -1484,7 +1482,7 @@ mod tests {
         assert!(std::ptr::eq(original_world, input.refinement_world()));
         let keys = world
             .package
-            .graph()
+            .checked()
             .protocol_node_keys("Frames")
             .expect("native protocol keys");
         let slot = bare

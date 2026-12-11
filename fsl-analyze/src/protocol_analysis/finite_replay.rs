@@ -730,7 +730,7 @@ impl<'a> ReplaySubject<'a, '_> {
                 let named = role
                     .model_selection()
                     .as_ref()
-                    .and_then(|name| self.package.graph().model_package_identity(name))
+                    .and_then(|name| self.package.checked().model_package_identity(name))
                     .filter(|package| selected.contains(*package))
                     .map(str::to_owned);
                 let contextual = role
@@ -801,13 +801,15 @@ impl<'a> ReplaySubject<'a, '_> {
             .iter()
             .map(|requirement| {
                 self.package
-                    .graph()
+                    .checked()
                     .temporal_clauses()
                     .get(requirement.temporal())
                     .ok_or(ReplayFault::Broken)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        required.sort_by_cached_key(|node| fsl_package::wire_id::structural_id(node.identity()));
+        required.sort_by_cached_key(|node| {
+            fsl_package_base::wire_id::structural_id(&node.identity())
+        });
         Ok(required)
     }
 

@@ -11,7 +11,7 @@ use fsl_replay::{
 #[implements("FR-204-AC-45")]
 fn denominator(
     part: &mut ConditionalPart,
-    identity: fsl_package::ObligationIdentity,
+    identity: fsl_package_base::ObligationIdentity,
     timed: &TimedSystem<'_, '_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
@@ -108,7 +108,7 @@ fn denominator(
         optimization: ProbabilityObjective::Workload,
         timed: Some(TimedProbabilityObjective {
             route: TimedProbabilityRoute::Region,
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale: grid.scale,
             form: TimedProbabilityForm::Reach,
             chain: None,
@@ -272,7 +272,7 @@ pub(super) fn prepare(
     let subject = || document::Subject {
         identity: identity.clone(),
         claim,
-        unit: timed.source().unit_node.clone(),
+        unit: timed.source().unit_node().clone(),
         scale: grid.scale,
         residual_choice: false,
     };

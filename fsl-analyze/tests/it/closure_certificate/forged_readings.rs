@@ -42,7 +42,7 @@ fn f1_lying_letters_certificate_is_rejected() {
     let honest = world.invariant("always holds(c.value <= 2)", |v| Some(v <= 2));
     let node = honest
         .package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause() == &honest.clause)

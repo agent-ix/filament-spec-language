@@ -39,7 +39,7 @@ type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFindi
 fn operation_name(
     operation: &filament_checked::model::operation::OperationKey,
 ) -> Result<String, ModelRelationRefusal> {
-    fsl_semantics::check::operation_text(operation).map_err(|_| {
+    fsl_semantics::model::operation::operation_text(operation).map_err(|_| {
         ModelRelationRefusal::Fault(InternalFault::new(
             "EN-1",
             "operation-identity-encoding-failed",
@@ -248,17 +248,7 @@ pub fn check_model_relation(
     request: ModelRelationCheckRequest<'_>,
     cancel: &Cancel,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
-    let facts = request
-        .package
-        .graph()
-        .step_relation_facts_of(request.relation)
-        .ok_or_else(|| {
-            ModelRelationRefusal::Fault(InternalFault::new(
-                "S6a",
-                "relation-descriptor-owned-by-package",
-            ))
-        })?;
-    let relation = ModelRelationDescriptor::of_source(request.package, request.relation, facts)
+    let relation = ModelRelationDescriptor::of_source(request.package, request.relation)
         .map_err(ModelRelationRefusal::Fault)?;
     check_model_relation_input(
         ModelRelationInput {

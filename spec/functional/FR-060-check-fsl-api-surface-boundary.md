@@ -87,12 +87,41 @@ seven rules:
 | T12-E | Fsl | **RETIRED (the witness minter and `verify_binding` are deleted; a package is identified by `LibraryName`).** | none | none |
 | T12-F | Fsl | **RETIRED (the `NodeKey::decode_admitted` decoder it guarded no longer exists).** | none | none |
 | T12-G | Fsl | The checked-term constructors: every function of the `filament_checked::construct` module (ADR-011 FB-14, [FR-400](FR-400-separate-checked-terms-from-the-checker.md)), compiled only under the `construct` feature that only `fsl-semantics` enables | `fsl-semantics`' `check` and every descendant module; `value::definition` for the `AdmittedIntegerDivision` constructor | the `construct` module's source in the resolved `filament-checked` checkout |
-| T12-H | Fsl | Any item named at the `fsl_semantics::check` path other than the two FB-14 family marker types `ValueFunctionFamily` and `ProtocolClauseFamily` (ADR-011 FB-14, [FR-400](FR-400-separate-checked-terms-from-the-checker.md)). Only that literal path is checked; the crate-root re-exports of `check` items in `fsl-semantics/src/lib.rs` are not followed (open gap, expires when the checked graph moves to `filament-checked` or the dual graph is deleted, QSL-4181 remainder) | every module of `fsl-eval/src` that is shipped code; none other | `fsl-eval/src/lib.rs` |
+| T12-H | Fsl | Any item whose defining module is `fsl_semantics::check` or a descendant, named by any `fsl_semantics` path, other than the two FB-14 family marker types `ValueFunctionFamily` and `ProtocolClauseFamily` and the package-admission allowlist, with the other findings listed under T12-H below (ADR-011 FB-14, [FR-400](FR-400-separate-checked-terms-from-the-checker.md)) | every module of `fsl-eval/src` that is shipped code; none other | `fsl-eval/src/lib.rs` |
 
 A rule's call patterns SHALL include every textual spelling that references
 the protected item. T12-G's pattern is any path through `filament_checked::construct`, as a `use`
 tree leaf, a call or a function value; a crate alias or glob import of the
 module counts as a reference.
+
+### T12-H
+
+T12-H SHALL resolve each `fsl_semantics` path in shipped `fsl-eval` code to
+the module that defines the item, following the `pub use` chains of
+`fsl-semantics` (the crate root, `source` and `model`, with renames and nested
+groups). It SHALL report:
+
+1. an item defined in `check` or a descendant that is neither a family marker
+   nor on the allowlist;
+2. an item defined outside `check` whose public signature names a `check`
+   type;
+3. a non-private glob re-export of `check` in `fsl-semantics`;
+4. a shipped `fsl-eval` module that names `SourceCheckedGraph` or calls
+   `checker_record()`.
+
+Each finding names the file, the line and, for a re-exported item, the
+resolved `check` path.
+
+The allowlist has one class, package admission: the functions that build
+checked terms from a package, and their input and refusal types, which stay in
+`check`. Its entries are `package_clause`, `package_run_clause`,
+`package_model_time_clause`, `package_hyper_clause`,
+`package_state_graph_claim`, `PackageStateGraphForm`, `model_time_binding`,
+`ClauseCheck`, `PackageClauseRefusal`, `PackageProbabilisticRefusal`,
+`AssemblyRefusal` and `hyper_clause_metadata`. Each entry records the item,
+the class, the owner QSL-4417 and the expiry 2027-03-31, and an expired entry
+is a failure. QSL-4417 gives `check` a named admission module, and the rule
+then allows that module instead of the items.
 
 ### Pending vs. live vs. failing
 
@@ -131,7 +160,7 @@ value, a qualified-path spelling (`<NodeKey>::<mint>`) and a call
 inside a macro invocation's arguments all match. The rule scans
 shipped code only: items under `#[cfg(test)]` are excluded, including a file
 declared out of line as `#[cfg(test)] mod name;`, and so is a pattern match
-inside a comment or a doc comment. Items under `#[cfg(feature = "test-support")]` are excluded the same way as `#[cfg(test)]` items, and T12-H also leaves `fsl-eval/tests/` and dev-dependencies out of scope: production code only (arch ruling 2026-12-04). T12-H matches at the `fsl_semantics::check` path only and does not follow crate-root re-exports of `check` items (`evaluator`, `CheckedExpression`, `CheckedNode`, `FormedUnits`, `CheckedGraph`, `PackageDeclarations`, `clock_reference_target`, `RewardEvaluator`, `StatePredicate`); that gap expires when the checked graph moves to `filament-checked` or the dual graph is deleted (QSL-4181 remainder). T12-G and T12-H report per line: a permitted spelling or parsed reference on a line can hide another violation on the same line. A `cfg(any(test, ..))` item is not excluded (conservative), so it is scanned.
+inside a comment or a doc comment. Items under `#[cfg(feature = "test-support")]` are excluded the same way as `#[cfg(test)]` items, and T12-H also leaves `fsl-eval/tests/` and dev-dependencies out of scope: production code only (arch ruling 2026-12-04). T12-G and T12-H report per line: a permitted spelling or parsed reference on a line can hide another violation on the same line. A `cfg(any(test, ..))` item is not excluded (conservative), so it is scanned.
 
 T12-A scans CG's source text for its literal patterns, so a match inside a
 comment or string literal is reported (a possible false positive), not
@@ -199,11 +228,15 @@ make a run pass (#249 review R1).
 | FR-060-AC-6 | `fsl_replay::compile_package` refuses as the spine does: a malformed source refuses `ReplayRefusal::Recompile` with the spine refusal's catalog code and stage; a library whose source has the unit's owner refuses `ReplayRefusal::DependencyInput`; an S1 `text_input_bytes` limit below the source's size refuses `stage_limit_exceeded`; and an S1 limit above the reader limit refuses `LimitAboveReader`. | Test (TC-908) |
 | FR-060-AC-7 | `fsl_replay::compile_package` takes the domain packages a unit's `model` selection names as I1's package input: a unit selecting a package compiles, with the package supplied, to the package bytes of the spine's run over the same source and packages, and without the package refuses `missing_import` at the intake stage as the spine does. | Test (TC-908) |
 | FR-060-AC-8 | Over a CG fixture tree with an FSL tree whose `fsl-replay/src/lib.rs` exists, a `fsl_replay::compile_package(..)` call in `src/replay/evaluator_corpus.rs` leaves T12-A passing; the same `fsl_replay::compile_package(..)` call moved to `src/oracle/mod.rs` fails T12-A, named with file, line and module. | Test (TC-1113) |
-| FR-060-AC-9 | A shipped `fsl-eval` module naming, at the `fsl_semantics::check` path, an item other than `ValueFunctionFamily` or `ProtocolClauseFamily` fails the api-surface check, naming the file, line and module. A crate-root re-export of a `check` item is not followed. | Test (TC-157) |
+| FR-060-AC-9 | A shipped `fsl-eval` module naming, at the `fsl_semantics::check` path, an item other than `ValueFunctionFamily`, `ProtocolClauseFamily` or an allowlisted item fails the api-surface check, naming the file, line and module. | Test (TC-157) |
 | FR-060-AC-10 | Test code (`cfg(test)` items, items gated by `#[cfg(feature = "test-support")]`, `tests/` directories), doc comments and dev-dependencies are not production: the same reference there leaves the check passing. | Test (TC-157) |
 | FR-060-AC-11 | For every FSL product crate, a public item with no reference from another product crate is reported. A public item referenced only by another crate's tests remains reported unless it is gated by `feature = "test-support"`; then the test reference satisfies the check. A new unreferenced public item fails, and the checked-in unused-item baseline may only lose rows. Its frozen inventory was re-frozen once, under QSL-4462, and is not re-frozen again. A `pub use` of an item whose own row replaces an earlier one, is a second path to that item and is not reported as a new item. | Test (TC-157) |
 | FR-060-AC-12 | Every FSL product crate denies `unreachable_pub`; a public item not reachable through its crate root fails compilation, and the lint has no new allow. | Compile check |
 | FR-060-AC-13 | A `.rs` file under `fsl-semantics/src/check/`, test code included, that names a `filament_contract_model` item other than `NativeJoinBudget`, `NativeJoinChargeKind`, `NativeJoinDeniedCharge`, `NativeJoinLocus`, `NativeJoinLocusSource` (the accounting vocabulary the checker and producer share) or `CheckedUseLocationSlot` (the provider's consuming-slot vocabulary the producer retains, FR-531) fails the checker wire-type check, naming the file and line. A crate alias or glob fails, a renamed item is judged by its original name, and elsewhere under `fsl-semantics/src/` a public re-export or type alias of a `filament_contract_model` item, under any name the file gives it, and a glob import of that crate fail the same way. | Test (TC-157) |
+| FR-060-AC-14 | Over a fixture FSL tree in which `check::Foo` is re-exported by `source`, `check::Bar` is re-exported at the root under the name `Baz`, and a `source` function takes a `check` type, each shipped `fsl-eval` use of the three is one T12-H finding with its file, line and resolved `check` path; a `#[cfg(test)]` use and a use of a family marker give none. | Test |
+| FR-060-AC-15 | A fixture with `pub use crate::check::*` in `source` is one T12-H finding. | Test |
+| FR-060-AC-16 | A fixture shipped `fsl-eval` module that calls `checker_record()` is a T12-H finding, and so is one that names `SourceCheckedGraph`. | Test |
+| FR-060-AC-17 | An allowlisted package-admission item reached through `source` gives no finding before its entry's expiry, and the check fails once the expiry has passed. | Test |
 
 ## Dependencies
 

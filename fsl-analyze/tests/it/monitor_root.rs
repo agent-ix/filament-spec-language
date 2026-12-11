@@ -309,8 +309,7 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
 
 fn json(root: &PlanRoot) -> serde_json::Value {
     // The resolved form: a node's ids name graph positions, not operand slots.
-    fsl_package::wire_id::resolved_package_value(root.emission().package().bytes())
-        .unwrap()
+    fsl_package::wire_id::resolved_package_value(root.emission().package().bytes()).unwrap()
 }
 
 /// The first of each kind of the plan root's keys: the root and its four
@@ -873,7 +872,7 @@ fn the_plan_root_retains_the_acquisitions_witness_rows() {
     .map_err(|_| "checks")
     .expect("the stage succeeds")
     .into_value();
-    let graph = acquisition.package().graph();
+    let graph = acquisition.package();
     assert!(!graph.selected_rows().declarations().is_empty());
     assert_eq!(
         emission.selected_exact_declaration_rows(),
@@ -959,9 +958,7 @@ fn retained_source_record_rows_name_the_final_bindings_and_the_ir_join_accepts_t
     let root = root_of(&authored(ROOT_SHAPES[0]), "C", &target()).expect("the plan root");
     let package = admitted(&root);
     let rows = ir_source_record_rows(&root);
-    let handoff = root
-        .emission()
-        .identity_rows(&package, &mut native_budget)
+    let handoff = fsl_package::identity_rows(&root.emission(), &package, &mut native_budget)
         .expect("the final emission retains required handoff facts");
     let bytes = handoff
         .to_bytes(&package)
@@ -1131,10 +1128,9 @@ fn retained_source_tuple_rows_follow_the_plan_root_and_the_ir_join_accepts_them(
         assert_eq!(projected.source_tuple_view(), Some(row));
     }
     // The enum and collection rows follow the same rekey.
-    let enum_rows = root
-        .emission()
-        .selected_source_enum_rows(&mut native_budget)
-        .expect("budgeted enum rows");
+    let enum_rows =
+        fsl_package::test_support::selected_source_enum_rows(root.emission(), &mut native_budget)
+            .expect("budgeted enum rows");
     let color = enum_rows
         .iter()
         .find(|row| {
@@ -1219,8 +1215,9 @@ fn the_actual_combined_checked_unit_retains_its_source_and_time_facts() {
             "{entry}"
         );
     }
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let clause = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "C")
@@ -1238,7 +1235,10 @@ fn the_actual_combined_checked_unit_retains_its_source_and_time_facts() {
         })
         .expect("the selected model object key")
     );
-    assert_eq!(source.source, filament_checked::model::temporal::TimeSourceKind::Dense);
+    assert_eq!(
+        source.source,
+        filament_checked::model::temporal::TimeSourceKind::Dense
+    );
     assert!(source.tick_operation_anchor.is_none());
     assert!(source.tick_operation_key.is_none());
     assert!(source
@@ -1270,7 +1270,11 @@ fn model_step_order_is_a_complete_canonical_value_with_exact_encoding_limits() {
     let order = root
         .model_step_order(filament_canonical::Limits::new(1 << 20))
         .unwrap();
-    let source = &root.checked_unit().package().graph().time_sources()[0];
+    let source = &root
+        .checked_unit()
+        .package()
+        .checker_record()
+        .time_sources()[0];
     let expected = serde_json::json!({
         "kind": "model-step",
         "model": structural_id(&source.model_node),
@@ -1324,7 +1328,11 @@ fn model_step_order_retains_digital_operation_and_period_and_distinguishes_sourc
         let order = root
             .model_step_order(filament_canonical::Limits::new(1 << 20))
             .unwrap();
-        let source = &root.checked_unit().package().graph().time_sources()[0];
+        let source = &root
+            .checked_unit()
+            .package()
+            .checker_record()
+            .time_sources()[0];
         let value: serde_json::Value = serde_json::from_slice(order.bytes()).unwrap();
         assert_eq!(
             value["model"],
@@ -1589,7 +1597,7 @@ fn reach_model_type(reached: ReachedModelType) {
         .iter()
         .map(|(id, capacity)| (id.index(), *capacity))
         .collect();
-    let clause = checked.package().graph().temporal_clauses()[0].identity();
+    let clause = checked.package().checked().temporal_clauses()[0].identity();
     let emission = fsl_package::emit_monitor_plan_over(
         &base,
         name,
@@ -1628,18 +1636,15 @@ fn reach_model_type(reached: ReachedModelType) {
             other => panic!("the genuine custom-domain plan root must read: {other:?}"),
         };
     let mut budget = NativeJoinBudget::new(100_000_000, 100_000_000);
-    let identities = emission
-        .identity_rows(&package, &mut budget)
+    let identities = fsl_package::identity_rows(&emission, &package, &mut budget)
         .expect("same-emission identity rows");
-    let equality = emission
-        .equality_witness(&package, &mut budget)
+    let equality = fsl_package::equality_witness(&emission, &package, &mut budget)
         .expect("same-emission equality rows");
-    let enums = emission
-        .selected_source_enum_rows(&mut budget)
+    let enums = fsl_package::test_support::selected_source_enum_rows(&emission, &mut budget)
         .expect("source enum adapter");
-    let model_shapes = emission
-        .selected_ir_model_enum_shape_rows(&mut budget)
-        .expect("model enum adapter");
+    let model_shapes =
+        fsl_package::test_support::selected_ir_model_enum_shape_rows(&emission, &mut budget)
+            .expect("model enum adapter");
     assert_eq!(
         model_shapes.len(),
         usize::from(!union),
@@ -1650,7 +1655,8 @@ fn reach_model_type(reached: ReachedModelType) {
         .iter()
         .enumerate()
         .map(|(index, row)| {
-            row.to_ir(
+            fsl_package::test_support::selected_source_collection_row_to_ir(
+                row,
                 &mut budget,
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::AdapterRow(index),
@@ -1679,7 +1685,11 @@ fn reach_model_type(reached: ReachedModelType) {
         .association_canonical_bytes()
         .expect("the owner retained its association value");
     assert!(matches!(
-        root.checked_unit().package().graph().time_sources()[0].source,
+        root.checked_unit()
+            .package()
+            .checker_record()
+            .time_sources()[0]
+            .source,
         filament_checked::model::temporal::TimeSourceKind::Dense
     ));
     let authority = filament_contract_model::SelectedMonitorAuthorityRow::try_new(

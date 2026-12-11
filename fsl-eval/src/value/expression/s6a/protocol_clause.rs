@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::observation::Observation;
 use filament_checked::model::state_clause::CheckedStateClause;
+use filament_checked::CheckedGraph;
 use filament_eval::{EvalOutcome, FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, NodeKey, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
@@ -17,7 +18,6 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_semantics::check::ProtocolClauseFamily;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedInvocation, FrameVerdict, FrameWitness};
-use fsl_semantics::CheckedGraph;
 
 use super::super::causes::ProtocolClauseFrameRefusal;
 use super::separation::Trail;
@@ -55,6 +55,7 @@ pub(crate) enum ProtocolClauseInput<'a> {
 /// the checked graph the key resolves against and what the call evaluates.
 pub(crate) struct ProtocolClauseEnv<'a> {
     pub(crate) graph: &'a CheckedGraph,
+    clocks: &'a fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
     pub(crate) input: ProtocolClauseInput<'a>,
     /// The last hook call's `Evaluation.location` (FR-090-OQ-3 ruling, as
     /// `family::EvaluationEnv` records it).
@@ -74,7 +75,7 @@ pub(crate) struct ProtocolClauseEnv<'a> {
 impl<'a> ProtocolClauseEnv<'a> {
     /// A state clause's environment (FR-107).
     pub(crate) fn new(
-        graph: &'a CheckedGraph,
+        package: &'a fsl_package::CheckedPackage,
         declaration: Option<&'a CheckedStateClause>,
         current: &'a ObjectEnvironment,
         pre: Option<&'a ObjectEnvironment>,
@@ -82,7 +83,7 @@ impl<'a> ProtocolClauseEnv<'a> {
         trail: Trail,
     ) -> Self {
         let mut env = Self::with_input(
-            graph,
+            package,
             ProtocolClauseInput::Clause {
                 declaration,
                 current,
@@ -95,13 +96,20 @@ impl<'a> ProtocolClauseEnv<'a> {
     }
 
     /// An operation frame's environment (FR-115).
-    pub(crate) fn frame(graph: &'a CheckedGraph, invocation: &'a AdmittedInvocation<'a>) -> Self {
-        Self::with_input(graph, ProtocolClauseInput::Frame(invocation))
+    pub(crate) fn frame(
+        package: &'a fsl_package::CheckedPackage,
+        invocation: &'a AdmittedInvocation<'a>,
+    ) -> Self {
+        Self::with_input(package, ProtocolClauseInput::Frame(invocation))
     }
 
-    fn with_input(graph: &'a CheckedGraph, input: ProtocolClauseInput<'a>) -> Self {
+    fn with_input(
+        package: &'a fsl_package::CheckedPackage,
+        input: ProtocolClauseInput<'a>,
+    ) -> Self {
         Self {
-            graph,
+            graph: package.checked(),
+            clocks: package.clock_declaration_table(),
             input,
             location: None,
             losses: Vec::new(),
@@ -183,7 +191,7 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
                 let invocation: &AdmittedInvocation<'_> = invocation;
                 let frame = env
                     .graph
-                    .operation_frame_by_identity(checked.clone())
+                    .operation_frame_by_identity(&checked.clone())
                     .ok_or_else(|| {
                         InternalFault::new("S6a", "checked-identity-not-resolved-by-package")
                     })?;
@@ -210,13 +218,14 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
             InternalFault::new("S6a", "clause-evaluation-environment-carries-a-trail")
         })?;
         let machine = super::super::evaluate::Machine::with_pre(
-            env.graph.evaluator_scope(),
+            env.graph.scope(),
             env.graph,
+            Some(env.clocks),
             current,
             pre,
             Some(&reads),
             meter,
-            env.graph.evaluator_dispatch_tables(),
+            env.graph.dispatch_tables(),
         )
         .with_reference_origins(std::mem::take(&mut env.reference_origins))
         .with_trail(trail);

@@ -88,7 +88,7 @@ fn r64_the_plan_checker_rejects_a_false_infeasibility_certificate() {
         .expect("the false synthesis is well typed");
     let package = fsl_package::CheckedPackage::link(graph);
     let synthesis = package
-        .graph()
+        .checker_record()
         .syntheses()
         .first()
         .expect("the checked synthesis is present");

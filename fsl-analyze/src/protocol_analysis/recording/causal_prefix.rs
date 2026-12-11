@@ -15,13 +15,16 @@ pub(crate) fn recording_counterexample_indices_funded<
     assessment: &RecordingAssessment,
     admitted: &AdmittedRecording,
     deciding_key: Option<&filament_exact::NodeKey>,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    native: super::NativeSubject<'_, '_, M>,
     at_least: usize,
 ) -> Result<(Vec<usize>, Option<usize>), RecordingRefusal> {
     use filament_contract_model::NativeJoinChargeKind::Work;
+    let super::NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     let mut charge = |kind, amount| {
         fsl_replay::protocol_analysis::admit_native_protocol_charge(
             system, original, cancel, kind, amount, locus,
@@ -1693,6 +1696,10 @@ fn prefix_owned_horizon<M: fsl_eval::simulation::protocol::MemoryModel>(
     Ok(serde_json::Value::Object(output))
 }
 
+/// The prefix bytes, semantic payload, original indices and deciding position
+/// of one retained recording counterexample.
+type RetainedCounterexample = (Vec<u8>, serde_json::Value, Vec<usize>, Option<usize>);
+
 /// Select one actual causal subset and prepare its byte and owned-value forms
 /// while the original admission is live. Move the same map to original scope last.
 #[implements("FR-895-AC-57", "FR-895-AC-58", "FR-895-AC-61")]
@@ -1702,20 +1709,20 @@ pub(crate) fn recording_counterexample_retained_funded<
     assessment: &RecordingAssessment,
     admitted: &AdmittedRecording,
     deciding_key: Option<&filament_exact::NodeKey>,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    native: super::NativeSubject<'_, '_, M>,
     at_least: usize,
-) -> Result<(Vec<u8>, serde_json::Value, Vec<usize>, Option<usize>), RecordingRefusal> {
-    let (mut kept, position) = recording_counterexample_indices_funded(
-        assessment,
-        admitted,
-        deciding_key,
+) -> Result<RetainedCounterexample, RecordingRefusal> {
+    let super::NativeSubject {
         system,
         original,
         cancel,
         locus,
+    } = native;
+    let (mut kept, position) = recording_counterexample_indices_funded(
+        assessment,
+        admitted,
+        deciding_key,
+        native,
         at_least,
     )?;
     let bytes = recording_prefix_bytes_funded(

@@ -115,7 +115,7 @@ fn a_settles_certificate_is_checked_against_the_rebuilt_automaton() {
     certificate.obligation = ItemObligation {
         subject: SUBJECT,
         kind: ObligationKind::Authored(fsl_replay::node_occurrence(
-            &strict.package.graph().temporal_clauses()[0],
+            &strict.package.checked().temporal_clauses()[0],
         )),
         reductions: fsl_route::reductions::ObligationReductions::default(),
     };
@@ -581,7 +581,7 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
 
     fn untimed_verdict(world: &World) -> bool {
         let system = world.system();
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("actual model letters");
         let outcome = check_model(
             ModelCheckRequest {

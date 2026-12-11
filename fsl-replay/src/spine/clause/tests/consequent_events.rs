@@ -57,8 +57,11 @@ fn checked_implications(
         SpineLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}"));
-    let graph = composed.package.graph();
-    let clause = graph.state_clause("NoCycle").expect("NoCycle is declared");
+    let graph = composed.package.checker_record();
+    let clause = graph
+        .checked()
+        .state_clause("NoCycle")
+        .expect("NoCycle is declared");
     let mut pending = vec![clause.body().root()];
     let mut found = Vec::new();
     while let Some(node) = pending.pop() {
@@ -289,10 +292,14 @@ fn native_observation(
     )
     .unwrap()
     .package;
-    let clause = package.graph().state_clause("NoCycle").unwrap();
+    let clause = package.checked().state_clause("NoCycle").unwrap();
     let observations = no_cycle_observations(
         clause.identity().clone(),
-        node_environment(package.graph().scope().types(), clause.context().clone(), &["a"]),
+        node_environment(
+            package.checked().scope().types(),
+            clause.context().clone(),
+            &["a"],
+        ),
         node_reference(clause.context().clone(), "a"),
     );
     let mut evaluation = package
@@ -314,12 +321,13 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
     let (package, recorded) = native_observation("hasNext(self)", observation_limits());
     let occurrence = recorded.events().unwrap()[0].implication.clone();
     let expected = package
-        .graph()
+        .checker_record()
         .occurrence_region(occurrence.node().clone(), occurrence.origin())
         .unwrap();
     let location = package
-        .graph()
-        .occurrence(occurrence.node().clone(), occurrence.origin())
+        .checked()
+        .occurrences()
+        .resolve(&occurrence.node().clone(), occurrence.origin())
         .unwrap();
     assert!(matches!(
         &location.origin,
@@ -329,15 +337,15 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
     assert!(depth > 0);
     let capacity = depth.next_power_of_two();
     let growths = u64::from(capacity.trailing_zeros()) + 1;
-    let pending_bytes = size_of::<&fsl_semantics::CheckedGraph>();
+    let pending_bytes = size_of::<&fsl_semantics::check::SourceCheckedGraph>();
     let scratch_bytes = pending_bytes + capacity * size_of::<usize>();
     let label_bytes = expected.source().authority().len() + expected.source().identity().len();
     let exact_bytes = u64::try_from(scratch_bytes + label_bytes).unwrap();
     let exact_work = 2 * u64::try_from(depth).unwrap() + 4;
     let _ = allocation_counter::measure(|| {});
-    // Function form_spans are owned by CheckedGraph. Verify the clone's cold
+    // Function form_spans are owned by SourceCheckedGraph. Verify the clone's cold
     // cache through the ordinary production lookup, then its warm control.
-    let probe = package.graph().clone();
+    let probe = package.checker_record().clone();
     let cold_probe = allocation_counter::measure(|| {
         assert!(probe
             .occurrence_region_ref(occurrence.node(), occurrence.origin())
@@ -369,7 +377,7 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
         (exact_bytes, exact_work, 3 + growths, true),
     ] {
         // Clone the same owned function spans verified cold by the probe.
-        let cold = package.graph().clone();
+        let cold = package.checker_record().clone();
         let (_, mut observation) = native_observation(
             "true",
             ConsequentObservationLimits {
@@ -472,7 +480,7 @@ fn run_observed(body: &str) -> ClauseRunReport {
                 Some(event.implication.clone()),
                 compiled
                     .package
-                    .graph()
+                    .checker_record()
                     .occurrence_region(occurrence.node().clone(), occurrence.origin()),
                 "native site resolves to its exact checked occurrence"
             );
@@ -817,10 +825,14 @@ fn observed_source_and_admitted_package_share_native_recording() {
     )
     .expect("compile");
     let package = &compiled.package;
-    let clause = package.graph().state_clause("NoCycle").expect("clause");
+    let clause = package.checked().state_clause("NoCycle").expect("clause");
     let observations = no_cycle_observations(
         clause.identity().clone(),
-        node_environment(package.graph().scope().types(), clause.context().clone(), &["a"]),
+        node_environment(
+            package.checked().scope().types(),
+            clause.context().clone(),
+            &["a"],
+        ),
         node_reference(clause.context().clone(), "a"),
     );
     let name = QualifiedName::unqualified("NoCycle").unwrap();
@@ -833,23 +845,27 @@ fn observed_source_and_admitted_package_share_native_recording() {
             observation_limits(),
         )
         .expect("source evaluation");
-    let limits = fsl_package::V2ReadLimits::fixture();
+    let limits = fsl_package_base::V2ReadLimits::fixture();
     let read = fsl_package::read_evaluation_package(
         package,
-        LibraryName::new(package.graph().package_name()).unwrap(),
+        LibraryName::new(package.checked().package_name()).unwrap(),
         &request.packages,
         limits,
         EmitLimits::fixture(),
     )
     .expect("read package");
-    let rows = read
-        .emission()
-        .identity_rows(read.admitted(), &mut limits.native_join_budget())
-        .expect("admitted identity rows");
-    let equality = read
-        .emission()
-        .equality_witness(read.admitted(), &mut limits.native_join_budget())
-        .expect("admitted equality witness");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut limits.native_join_budget(),
+    )
+    .expect("admitted identity rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut limits.native_join_budget(),
+    )
+    .expect("admitted equality witness");
     let bare = fsl_package::BarePackage::new(read.admitted())
         .with_supply(
             fsl_package::BareSupply {

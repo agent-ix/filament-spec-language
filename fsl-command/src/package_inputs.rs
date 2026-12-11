@@ -392,7 +392,7 @@ pub(crate) struct EmittedPackageInputs {
         Result<filament_contract_model::source_obligation::SourceInventoryOutcome, InventoryError>,
     /// The ceiling on each package emission the handoff writer makes
     /// (`emit.output_bytes`).
-    pub(crate) emit: fsl_package::EmitLimits,
+    pub(crate) emit: fsl_package_base::EmitLimits,
     /// The emitted package and the evidence its reader needs.
     pub(crate) emitted: EmittedUnit,
 }
@@ -625,7 +625,7 @@ pub(crate) fn compile_inputs(
 fn clause_clock_selections(
     parsed: &spine::ParsedUnitSource,
     selections: &[ClockSelection],
-) -> Vec<fsl_package::TemporalClockSelection> {
+) -> Vec<fsl_package_base::TemporalClockSelection> {
     selections
         .iter()
         .filter_map(|selection| {
@@ -639,7 +639,7 @@ fn clause_clock_selections(
                 matches!(form.form(), fsl_forms::DeclarationForm::Temporal(_))
                     && form.declared_name() == Some(selection.clause.as_str())
             })?;
-            Some(fsl_package::TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 parsed.source().reference().clone(),
                 form.span(),
                 selection.clock.clone(),
@@ -653,8 +653,8 @@ fn clause_clock_selections(
 pub(crate) fn clock_selections(
     checked: &CheckedUnit,
     selections: &[ClockSelection],
-) -> Result<Vec<fsl_package::TemporalClockSelection>, Error> {
-    let clauses = checked.package().graph().temporal_clauses();
+) -> Result<Vec<fsl_package_base::TemporalClockSelection>, Error> {
+    let clauses = checked.package().checked().temporal_clauses();
     let mut joined = Vec::with_capacity(selections.len());
     for (position, selection) in selections.iter().enumerate() {
         if selections[..position]
@@ -665,7 +665,7 @@ pub(crate) fn clock_selections(
                 clause: selection.clause.clone(),
             });
         }
-        let graph = checked.package().graph();
+        let graph = checked.package().checker_record();
         let mut spans = clauses
             .iter()
             .zip(graph.temporal_clause_facts())
@@ -673,6 +673,7 @@ pub(crate) fn clock_selections(
             .map(|(_, facts)| facts.span())
             .chain(
                 graph
+                    .checked()
                     .hyper_clauses()
                     .iter()
                     .zip(graph.hyper_clause_facts())
@@ -681,6 +682,7 @@ pub(crate) fn clock_selections(
             )
             .chain(
                 graph
+                    .checked()
                     .protocols()
                     .iter()
                     .zip(graph.protocol_facts())
@@ -696,6 +698,7 @@ pub(crate) fn clock_selections(
             )
             .chain(
                 graph
+                    .checked()
                     .protocols()
                     .iter()
                     .zip(graph.protocol_facts())
@@ -721,7 +724,7 @@ pub(crate) fn clock_selections(
         }
         if let Some(hyper) = checked
             .package()
-            .graph()
+            .checked()
             .hyper_clauses()
             .iter()
             .find(|hyper| hyper.name() == selection.clause)
@@ -740,7 +743,7 @@ pub(crate) fn clock_selections(
             // FR-640: one row per quantified trace, each with the one
             // clock its single model reads.
             for quantifier in hyper.quantifiers() {
-                let mut traced = fsl_package::TemporalClockSelection::new(
+                let mut traced = fsl_package::temporal_clock_selection(
                     checked.source().reference().clone(),
                     span,
                     selection.clock.clone(),
@@ -750,7 +753,7 @@ pub(crate) fn clock_selections(
             }
             continue;
         }
-        joined.push(fsl_package::TemporalClockSelection::new(
+        joined.push(fsl_package::temporal_clock_selection(
             checked.source().reference().clone(),
             span,
             selection.clock.clone(),
@@ -759,8 +762,12 @@ pub(crate) fn clock_selections(
     // A hyper clause's model-derived selections (FR-640) are not written to a
     // handoff: derive them as the compile does, for each hyper clause no name
     // selects.
-    let graph = checked.package().graph();
-    let hypers = graph.hyper_clauses().iter().zip(graph.hyper_clause_facts());
+    let graph = checked.package().checker_record();
+    let hypers = graph
+        .checked()
+        .hyper_clauses()
+        .iter()
+        .zip(graph.hyper_clause_facts());
     let derived = spine::RequestClocks::model_selections(checked.package()).map_err(|refusal| {
         Error::Producer(Box::new(ReplayRefusal::Recompile {
             refusal,
@@ -791,7 +798,7 @@ fn per_trace_clocks(checked: &CheckedUnit, clause: &str, span: fsl_foundation::S
     .ok();
     Error::Producer(Box::new(ReplayRefusal::Recompile {
         refusal: Box::new(spine::CompileRefusal::Emit(
-            fsl_package::EmitRefusal::PerTraceClockConfigurations {
+            fsl_package_base::EmitRefusal::PerTraceClockConfigurations {
                 declaration: clause.to_owned(),
             },
             region,

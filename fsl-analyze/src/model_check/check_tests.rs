@@ -28,7 +28,7 @@ mod production_capture_lane_tests {
         let initial = vec![documents.start("initial", &[("c", 0)])];
         let source = counter::subject(&package, &documents, initial, &["c"], counter::UNLIMITED);
         let system = ModelSystem::new(source.simulation.clone()).expect("source subject admits");
-        let node = &package.graph().temporal_clauses()[0];
+        let node = &package.checked().temporal_clauses()[0];
         let claim = fsl_replay::node_occurrence(node);
         let letters = system.clause_letters(node).expect("source letters");
         control(&source, node.clause(), &letters, &claim);
@@ -39,7 +39,7 @@ mod production_capture_lane_tests {
         let read = fsl_package::read_evaluation_emission(
             &package,
             &emission,
-            fsl_semantics::library::LibraryName::new(package.graph().package_name())
+            fsl_semantics::library::LibraryName::new(package.checked().package_name())
                 .expect("package name"),
             &documents.packages,
             limits,

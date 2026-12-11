@@ -3,6 +3,7 @@
 
 use super::super::super::{ProbabilisticSchedulerChoice, ValueRelation};
 use super::*;
+use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 type Policy = BTreeMap<ProbabilityProductKey, Vec<(usize, Rational)>>;
@@ -66,7 +67,7 @@ pub(in crate::probability_certificate) fn replay(
     let objective = document.timed.as_ref().ok_or(Error::Refused)?;
     if objective.route != route
         || objective.scale != scale
-        || objective.unit != timed.source().unit_node
+        || objective.unit != *timed.source().unit_node()
         || objective.form != TimedProbabilityForm::ExpectedElapsed
         || objective.chain.is_some()
     {
@@ -237,7 +238,7 @@ fn verify(
     };
     if route != TimedProbabilityRoute::Digital
         || !claim.fairness().is_empty()
-        || !matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every)
+        || !matches!(claim.scheduler(), ProbScheduler::Every)
         || document.optimization != ProbabilityObjective::Maximum
         || document.cyclic_dtmc
         || document.event.is_some()

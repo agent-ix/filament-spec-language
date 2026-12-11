@@ -1154,7 +1154,7 @@ pub struct MissingLocation {
 pub(crate) enum PackageRefusal {
     Unsupported(UnsupportedView),
     Fault(InternalFault),
-    Exhausted(crate::NativeJoinFailure),
+    Exhausted(fsl_package_base::NativeJoinFailure),
 }
 
 /// The original application visit multiset. Paid storage uses the native
@@ -1227,11 +1227,11 @@ pub(crate) struct SlotRequest {
 /// its origin's `protocol_locations` rows (FR-390 view creation).
 pub(crate) fn project_package(
     admitted: &CheckedPackageV2,
-    emission: &crate::Emission,
+    emission: &fsl_package_base::Emission,
     package: &str,
     requests: Vec<SlotRequest>,
     identities: filament_contract_model::SelectedExactIdentities,
-    dependencies: &[(&CheckedPackageV2, &crate::Emission)],
+    dependencies: &[(&CheckedPackageV2, &fsl_package_base::Emission)],
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
     use crate::read::EvaluationWitnessSupplier;
@@ -1266,7 +1266,7 @@ pub(crate) fn project_package(
 
 fn source_index<'wire>(
     admitted: &'wire CheckedPackageV2,
-    emission: &crate::Emission,
+    emission: &fsl_package_base::Emission,
     identities: filament_contract_model::SelectedExactIdentities,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<WireIndex<'wire>, PackageRefusal> {
@@ -1444,10 +1444,12 @@ pub(crate) fn admit_equality_decisions(
     admitted: &CheckedPackageV2,
     source: ProjectionSource<'_>,
     budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<EqualityDecisions, crate::NativeJoinFailure> {
+) -> Result<EqualityDecisions, fsl_package_base::NativeJoinFailure> {
     let mut decisions = BTreeMap::new();
     let rows = match &source {
-        ProjectionSource::Source { emission } => Some(emission.equality_rows(budget)?),
+        ProjectionSource::Source { emission } => Some(crate::read::equality_reader::equality_rows(
+            emission, budget,
+        )?),
         _ => None,
     };
     let Some(data) = admitted.checked_term_data() else {
@@ -1456,7 +1458,8 @@ pub(crate) fn admit_equality_decisions(
     for decision in &data.equality_decisions {
         let result = match &source {
             ProjectionSource::Source { emission } => {
-                let result = emission.admitted_equality_from(
+                let result = crate::read::equality_reader::admitted_equality_from(
+                    emission,
                     rows.as_ref().expect("source rows were retained"),
                     admitted,
                     &decision.application,
@@ -1472,7 +1475,7 @@ pub(crate) fn admit_equality_decisions(
                                 | filament_contract_model::AdmittedEqualityReadErrorCode::StorageLimit
                         ) =>
                     {
-                        return Err(crate::NativeJoinFailure::Equality(Box::new(error)))
+                        return Err(fsl_package_base::NativeJoinFailure::Equality(Box::new(error)))
                     }
                     Err(_) => Err(EqualityWitnessRefusal::Unknown),
                 }
@@ -1484,7 +1487,7 @@ pub(crate) fn admit_equality_decisions(
                 Ok(value) => Ok(value),
                 Err(crate::equality_file::EqualityDecisionFailure::Witness(error)) => Err(error),
                 Err(crate::equality_file::EqualityDecisionFailure::Exhausted(error)) => {
-                    return Err(crate::NativeJoinFailure::Equality(error));
+                    return Err(fsl_package_base::NativeJoinFailure::Equality(error));
                 }
             },
         };
@@ -1520,7 +1523,9 @@ pub(crate) struct WireIndex<'wire> {
 pub(crate) enum ProjectionSource<'wire> {
     /// The in-process route: the emission's equality rows. The identities
     /// are the source graph's, joined once by the view entry.
-    Source { emission: &'wire crate::Emission },
+    Source {
+        emission: &'wire fsl_package_base::Emission,
+    },
     /// The bytes route: where the handoff carried one, the equality rows
     /// (FR-531). The identity witness the supply gave is borrowed.
     Bytes {
@@ -7838,7 +7843,7 @@ fn project_literal_type_using(
 #[cfg(test)]
 pub(crate) fn route_types_of(
     admitted: &CheckedPackageV2,
-    emission: &crate::Emission,
+    emission: &fsl_package_base::Emission,
     identities: filament_contract_model::SelectedExactIdentities,
     id: &CheckedNodeId,
 ) -> RouteTypes {
@@ -8002,6 +8007,26 @@ fn reader_body_walk_node(kind: Option<CheckedNodeKind>) -> bool {
 
 #[cfg(test)]
 mod order_tests {
+    /// One event-position clock selection per temporal clause of `checked`.
+    fn event_clocks(
+        checked: &crate::CheckedPackage,
+        authority: &str,
+    ) -> Vec<crate::emit::TemporalClockSelection> {
+        let record = checked.checker_record();
+        let clauses = checked.checked().temporal_clauses().iter();
+        clauses
+            .map(|clause| {
+                crate::emit::temporal_clock_selection(
+                    record.source().clone(),
+                    crate::emit::tests::temporal_span(record, clause),
+                    filament_contract_model::ClockConfiguration::EventPosition {
+                        sequence_authority: authority.into(),
+                    },
+                )
+            })
+            .collect()
+    }
+
     use super::*;
     use crate::bare::IdentityWitnessRefusal;
     use filament_exact::PathSegment;
@@ -8032,20 +8057,7 @@ mod order_tests {
              temporal A using t over (c: Counter) clock \"events\" on origin { holds( c.ok ) and holds(c.ok) }\n\
              temporal B using t over (c: Counter) clock \"events\" on origin { holds(c.ok) and holds( c.ok ) }\n",
         );
-        let selections = checked
-            .graph()
-            .temporal_clauses()
-            .iter()
-            .map(|clause| {
-                crate::emit::TemporalClockSelection::new(
-                    checked.graph().source().clone(),
-                    crate::emit::tests::temporal_span(checked.graph(), clause),
-                    filament_contract_model::ClockConfiguration::EventPosition {
-                        sequence_authority: "sequence".into(),
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+        let selections = event_clocks(&checked, "sequence");
         let emission = checked
             .original_source_operation()
             .unwrap()
@@ -8053,16 +8065,16 @@ mod order_tests {
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
             other => panic!("authentic consuming rows admit: {other:?}"),
         };
         let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-        let identities = emission
-            .identity_rows(&admitted, &mut supply_budget)
-            .unwrap();
+        let identities =
+            crate::read::identity_rows::identity_rows(&emission, &admitted, &mut supply_budget)
+                .unwrap();
         let package = crate::BarePackage::new(&admitted)
             .with_supply(
                 crate::BareSupply {
@@ -8215,20 +8227,7 @@ record Counter { ok: Boolean; }
 temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok then c.ok else false) }
 "#,
         );
-        let selections = checked
-            .graph()
-            .temporal_clauses()
-            .iter()
-            .map(|clause| {
-                crate::emit::TemporalClockSelection::new(
-                    checked.graph().source().clone(),
-                    crate::emit::tests::temporal_span(checked.graph(), clause),
-                    filament_contract_model::ClockConfiguration::EventPosition {
-                        sequence_authority: "sequence".into(),
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+        let selections = event_clocks(&checked, "sequence");
         let emission = checked
             .original_source_operation()
             .unwrap()
@@ -8236,16 +8235,16 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
             other => panic!("authentic consuming rows admit: {other:?}"),
         };
         let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-        let identities = emission
-            .identity_rows(&admitted, &mut supply_budget)
-            .unwrap();
+        let identities =
+            crate::read::identity_rows::identity_rows(&emission, &admitted, &mut supply_budget)
+                .unwrap();
         let package = crate::BarePackage::new(&admitted)
             .with_supply(
                 crate::BareSupply {
@@ -8378,20 +8377,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         )
         .unwrap();
         let checked = crate::CheckedPackage::link_prepared(graph, owner).unwrap();
-        let clocks = checked
-            .graph()
-            .temporal_clauses()
-            .iter()
-            .map(|temporal| {
-                crate::emit::TemporalClockSelection::new(
-                    checked.graph().source().clone(),
-                    crate::emit::tests::temporal_span(checked.graph(), temporal),
-                    filament_contract_model::ClockConfiguration::EventPosition {
-                        sequence_authority: "population-sequence".into(),
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+        let clocks = event_clocks(&checked, "population-sequence");
         let emission = checked
             .original_source_operation()
             .unwrap()
@@ -8403,14 +8389,15 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             &evidence,
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
             other => panic!("source-emitted package must be admitted: {other:?}"),
         };
         let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-        let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
+        let identities =
+            crate::read::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
         let package = crate::BarePackage::new(&admitted)
             .with_supply(
                 crate::BareSupply {
@@ -8458,7 +8445,13 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let projection = package.project_function("reference").unwrap().unwrap();
         assert_eq!(
             &projection.selected_function().unwrap().parameters[0].value_type,
-            &checked.graph().callable("reference").unwrap().parameters()[0].1,
+            &checked
+                .checked()
+                .functions()
+                .callable("reference")
+                .unwrap()
+                .parameters()[0]
+                .1,
             "the package retains the source-selected object identity"
         );
         let selected = fsl_semantics::model::observation::DocumentRef {
@@ -8495,8 +8488,13 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         );
         assert_eq!(views.len(), 1);
         assert_eq!(views[0].model_selection().identity, "acme/orders");
-        let ValueType::Reference(expected) =
-            &checked.graph().callable("reference").unwrap().parameters()[0].1
+        let ValueType::Reference(expected) = &checked
+            .checked()
+            .functions()
+            .callable("reference")
+            .unwrap()
+            .parameters()[0]
+            .1
         else {
             panic!("the source parameter is a reference");
         };
@@ -8589,7 +8587,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = crate::emit(&checked, &request).unwrap();
         let package = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8639,14 +8637,15 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = crate::emit(&checked, &request).unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
             other => panic!("the authentic emitted body must read: {other:?}"),
         };
         let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-        let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
+        let identities =
+            crate::read::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
         let package = crate::BarePackage::new(&admitted)
             .with_supply(
                 crate::BareSupply {
@@ -8791,7 +8790,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             serde_json::json!(["18446744073709551616"]);
         let package = match filament_contract_model::read_checked_package(
             &serde_json::to_vec(&wire).unwrap(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,

@@ -402,7 +402,7 @@ pub(super) fn operation_conjunction<
                             let name = values.formatted(format_args!(
                                 "{:?} {:?}",
                                 clause.operation(),
-                                fsl_semantics::source::operation_clause_member(clause)
+                                fsl_semantics::model::operation::operation_clause_member(clause)
                             ));
                             values.required(name)
                         })?;
@@ -444,7 +444,7 @@ pub(super) fn operation_conjunction<
             format!(
                 "{:?} {:?}",
                 clause.operation(),
-                fsl_semantics::source::operation_clause_member(clause)
+                fsl_semantics::model::operation::operation_clause_member(clause)
             )
         };
         match verdict(evaluation.outcome, evaluation.location.as_ref()) {

@@ -12,12 +12,12 @@ fn ieee_flags(package: &CheckedPackage) -> (bool, bool) {
     let Read::Verified { admitted, .. } = read_back(&emission) else {
         panic!("the emitted package reads back");
     };
-    let rows = emission
-        .identity_rows(
-            &admitted,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
-        )
-        .expect("final identity rows");
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &admitted,
+        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("final identity rows");
     let world = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {

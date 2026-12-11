@@ -66,7 +66,7 @@ pub fn select_query_proof(
     clause_name: &str,
 ) -> Result<QueryProofDisposition, QueryProofSelectionError> {
     let clause = package
-        .graph()
+        .checked()
         .state_clause(clause_name)
         .ok_or_else(|| QueryProofSelectionError::MissingClause(clause_name.to_owned()))?;
     let Some(query) = unsupported_collection_query(clause.identity().clone(), clause.body().root())

@@ -49,10 +49,10 @@ pub(crate) fn runtime_value_paths_match(left: &RuntimeValuePath, right: &Runtime
                 _ => false,
             })
 }
+use filament_checked::model::semantic_graph::Operator;
+use filament_checked::CheckedGraph;
 pub use fsl_foundation::witness::SeparationStep;
 use fsl_semantics::model::observation::DocumentRef;
-use fsl_semantics::source::{ApplicationTerm, BodyTerm, Operator};
-use fsl_semantics::CheckedGraph;
 
 use filament_eval::Evaluation;
 use ix_trace_rs::implements;
@@ -515,16 +515,15 @@ pub(crate) fn occurrence_at_ref<'a>(
     operator: Option<Operator>,
 ) -> Option<(&'a filament_exact::NodeKey, &'a filament_exact::Origin)> {
     let semantic = graph.semantic_graph();
-    let applies = |key: filament_exact::NodeKey, wanted: Option<Operator>| {
-        matches!(
-            semantic.node(key).map(|node| node.body()),
-            Some(BodyTerm::Application(ApplicationTerm { operator: applied, .. }))
-                if wanted.is_none_or(|wanted| *applied == wanted)
-        )
+    let applies = |key: &filament_exact::NodeKey, wanted: Option<Operator>| {
+        semantic
+            .node(key)
+            .and_then(|node| node.application())
+            .is_some_and(|applied| wanted.is_none_or(|wanted| applied == wanted))
     };
-    let at = graph.occurrences_at(location);
+    let at = graph.occurrences().at(location);
     at.iter()
-        .find(|(key, _)| applies(key.clone(), operator))
+        .find(|(key, _)| applies(key, operator))
         .or_else(|| operator.is_none().then(|| at.first()).flatten())
         .map(|(key, origin)| (key, origin))
 }

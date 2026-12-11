@@ -279,7 +279,7 @@ impl ProtocolOrderKeys {
         use filament_semantic_value::protocol::ProtocolNodeKind;
 
         let keys = owner
-            .graph()
+            .checked()
             .protocol_node_keys(source.name())
             .ok_or_else(missing_key)?;
         let mut controls = keys
@@ -399,7 +399,7 @@ impl ProtocolOrderKeys {
             .enumerate()
             .map(|(index, requirement)| {
                 owner
-                    .graph()
+                    .checked()
                     .temporal_clauses()
                     .get(requirement.temporal())
                     .map(|clause| (index, clause.identity().clone()))
@@ -1156,7 +1156,7 @@ pub(super) fn raw_budget_charge(
     budget.accounted_charge(kind, amount, locus).map_err(|_| {
         match fsl_package::NativeRowError::from_budget(budget) {
             Some(error) => RecordingRefusal::native_denial(
-                fsl_package::NativeJoinFailure::Rows(error).with_budget(budget),
+                fsl_package_base::NativeJoinFailure::Rows(error).with_budget(&budget),
             ),
             None => RecordingRefusal::fault(
                 "recording-package-original-budget",
@@ -1198,7 +1198,7 @@ pub(super) enum Input<'a, 'input> {
 impl<'a> Input<'a, '_> {
     pub(super) fn types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
         match self {
-            Self::Source(package) => package.graph().scope().types(),
+            Self::Source(package) => package.checked().scope().types(),
             Self::Package(input) => input.types,
             Self::PackageBorrowed(input) => input.types,
         }

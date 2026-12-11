@@ -164,7 +164,7 @@ fn origin_prefix(
         population: crate::litmus::key(over_population),
         key: over_key.to_owned(),
     };
-    let checked_protocol = checked.graph().protocol(protocol)?;
+    let checked_protocol = checked.checked().protocol(protocol)?;
     subject.roles = checked_protocol
         .roles()
         .iter()

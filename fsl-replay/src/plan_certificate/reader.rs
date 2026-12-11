@@ -130,6 +130,8 @@ pub struct CheckedPlanReader<'a> {
     synthesis: &'a CheckedSynthesis,
     plan: &'a CheckedPlan,
     facts: &'a fsl_semantics::source::PlanFacts,
+    /// The scope the plan's bodies evaluate against.
+    scope: filament_checked::model::scope::CheckedScopeView,
     system: &'a ModelSystem<'a>,
     limits: ScalarLimits,
     /// The index in the plan value's operation list of each operation text a
@@ -431,6 +433,7 @@ impl<'a> CheckedPlanReader<'a> {
 
         Ok(Self {
             facts,
+            scope: facts.scope().evaluator_view(),
             package,
             synthesis,
             plan,
@@ -990,7 +993,7 @@ impl<'a> CheckedPlanReader<'a> {
         self.poll_cancellation()?;
         let evaluation = fsl_eval::value::evaluate_plan_node(
             self.package,
-            self.facts.scope(),
+            &self.scope,
             node,
             vec![Some(plan)],
             &mut self.system.evaluation_meter(),

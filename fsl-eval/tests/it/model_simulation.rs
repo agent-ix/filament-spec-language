@@ -395,8 +395,8 @@ impl World {
 
     fn model(&self) -> StateModel {
         StateModel::new(
-            self.package.graph().model_selections(),
-            self.package.graph().scope().types(),
+            self.package.checked().model_selections(),
+            self.package.checked().scope().types(),
             &self.packages,
             ModelNormalizationLimits::default(),
         )
@@ -407,7 +407,7 @@ impl World {
     /// own universe rule rather than from the simulator.
     fn reference(&self, object: &str) -> ObjectReference {
         let (effective, universe) = declared_type_universe_for(
-            self.package.graph().model_selections(),
+            self.package.checked().model_selections(),
             &self.packages,
             ModelNormalizationLimits::default(),
             &counter(),
@@ -1986,7 +1986,7 @@ fn an_undecided_contract_is_an_undecided_successor() {
         );
         let workload = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .workload("Steady")
             .expect("declared");
@@ -2027,7 +2027,7 @@ fn an_undecided_contract_is_an_undecided_successor() {
         .remove(0);
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload("Steady")
         .expect("declared");

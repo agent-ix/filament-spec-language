@@ -594,12 +594,10 @@ fn with_strict_package_input<Output>(
     )
     .expect("strict package admission");
     let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
-        .expect("identity supply");
-    let equality = emission
-        .equality_witness(&admitted, &mut budget)
-        .expect("equality supply");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identity supply");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, &mut budget).expect("equality supply");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {

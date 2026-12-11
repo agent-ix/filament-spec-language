@@ -1853,7 +1853,7 @@ fn from_two_initials(
     use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
     let (checked, packages) = super::bounded::compile_source_with(source, domain().as_bytes());
     let package = checked.package();
-    let claim = super::bounded::claim_named(package.graph(), "Likely");
+    let claim = super::bounded::claim_named(package.checker_record(), "Likely");
     let limits = fsl_replay::spine::SpineLimits::default();
     let mut other: Value = serde_json::from_slice(SNAPSHOT).unwrap();
     other["identity"]["identity"] = json!("s1");

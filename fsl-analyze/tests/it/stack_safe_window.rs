@@ -137,7 +137,7 @@ fn stack_safe_window_deep() {
             },
             meter: METER,
         };
-        let claim = crate::claims::claim_ref(package.graph(), "Probe");
+        let claim = crate::claims::claim_ref(package.checker_record(), "Probe");
         let outcome = check_statistical(
             StatisticalRequest {
                 workers: 1,

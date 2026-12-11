@@ -15,7 +15,7 @@ const EXPECTED: &str = include_str!("fr400_canonical_labels.expected");
 /// FR-400-AC-8: the labels of every atom do not change when the checked body
 /// moves.
 #[test]
-#[trace("FR-400-AC-8", "FR-931-AC-16")]
+#[trace("FR-400-AC-8", "FR-400-AC-77", "FR-931-AC-16")]
 fn the_source_route_prints_the_recorded_atom_labels() {
     let local = |argument: &str| {
         format!(

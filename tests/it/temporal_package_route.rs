@@ -438,8 +438,9 @@ fn selections(
     clocks
         .iter()
         .map(|(name, clock)| {
-            let graph = unit.package().graph();
+            let graph = unit.package().checker_record();
             let span = graph
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .zip(graph.temporal_clause_facts())
@@ -447,6 +448,7 @@ fn selections(
                 .map(|(_, facts)| facts.span())
                 .or_else(|| {
                     graph
+                        .checked()
                         .protocols()
                         .iter()
                         .zip(graph.protocol_facts())
@@ -464,7 +466,11 @@ fn selections(
                         .and_then(|(_, span)| span)
                 })
                 .expect("a clause or template of that name");
-            TemporalClockSelection::new(unit.source().reference().clone(), span, clock.clone())
+            fsl_package::temporal_clock_selection(
+                unit.source().reference().clone(),
+                span,
+                clock.clone(),
+            )
         })
         .collect()
 }
@@ -997,7 +1003,7 @@ fn both_routes_hold_the_emissions_rows_and_ids() {
             );
             assert!(
                 read.source()
-                    .graph()
+                    .checked()
                     .temporal_clauses()
                     .iter()
                     .any(|node| node.clause().name() == found.name.as_ref()),
@@ -1059,7 +1065,7 @@ fn both_routes_give_the_evaluator_the_same_formula() {
             let name = left.facts.name();
             let source = read
                 .source()
-                .graph()
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .find(|node| node.clause().name() == name)
@@ -1655,12 +1661,12 @@ pub(super) fn same_named_clauses() -> Built {
     .expect("the checker admits two clauses of one name");
     let selections: Vec<TemporalClockSelection> = unit
         .package()
-        .graph()
+        .checker_record()
         .temporal_clause_facts()
         .iter()
         .enumerate()
         .map(|(index, facts)| {
-            TemporalClockSelection::new(
+            fsl_package::temporal_clock_selection(
                 unit.source().reference().clone(),
                 facts.span(),
                 ClockConfiguration::EventPosition {

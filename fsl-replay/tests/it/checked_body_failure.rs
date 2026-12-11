@@ -217,7 +217,7 @@ fn fixture() -> Fixture {
     )
     .expect("fixture checks")
     .into_value();
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let function_node = |name: &str| {
         graph
             .function_identity(name)

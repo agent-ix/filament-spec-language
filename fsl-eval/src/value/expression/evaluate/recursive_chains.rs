@@ -115,7 +115,7 @@ mod tests {
         }
         fn callee(
             self,
-            _: Option<&'a fsl_semantics::CheckedGraph>,
+            _: Option<&'a filament_checked::CheckedGraph>,
             _: usize,
         ) -> Option<Callee<'a, Self>> {
             None
@@ -124,7 +124,7 @@ mod tests {
 
     fn witnessed(depth: usize, compare: bool) {
         let (package, _) = super::super::tests::population_function_package();
-        let graph = package.graph();
+        let graph = package.checked();
         let objects = ObjectEnvironment::default();
         let location = Location::root(ExpressionOwner::Expression);
         let field = filament_semantic_value::declaration::FieldRef::new(
@@ -164,11 +164,12 @@ mod tests {
         };
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let mut machine = Machine::new(
-            graph.evaluator_scope(),
+            graph.scope(),
             graph,
+            None,
             &objects,
             &mut meter,
-            graph.evaluator_dispatch_tables(),
+            graph.dispatch_tables(),
         );
         for expected in [false, true] {
             if expected {

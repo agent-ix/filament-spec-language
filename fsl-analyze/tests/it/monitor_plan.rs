@@ -2,8 +2,8 @@
 //! FR-251/FR-252 monitor plan producer tests over QSL-580's checked timed
 //! front end.
 
-use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::monitor_plan::produce;
@@ -147,13 +147,18 @@ pub(crate) fn checked_clause_on(
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("S3: {refusals:?}"));
-    assert_eq!(graph.temporal_clauses().len(), 1);
-    let atom_count = graph.temporal_clauses()[0]
+    assert_eq!(graph.checked().temporal_clauses().len(), 1);
+    let atom_count = graph.checked().temporal_clauses()[0]
         .clause()
         .formula()
         .nodes()
         .iter()
-        .filter(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds { .. }))
+        .filter(|node| {
+            matches!(
+                node,
+                filament_checked::model::temporal::FormulaNode::Holds { .. }
+            )
+        })
         .count();
     (CheckedPackage::link(graph), atom_count)
 }
@@ -165,7 +170,7 @@ fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
         "always (holds(c.versionNumber = 2) implies eventually[0 ms, 3 ms] holds(c.versionNumber = 3))",
     );
     assert_eq!(atom_count, 2);
-    let clause = package.graph().temporal_clauses()[0].clause();
+    let clause = package.checked().temporal_clauses()[0].clause();
     assert_eq!(clause.profile(), TemporalProfile::Timed);
     let target = MonitorTarget {
         counter: "counter".to_owned(),
@@ -198,13 +203,13 @@ fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
             .id(),
         "producer and constructor agree on the no-read identity"
     );
-    let reads = fsl_semantics::source::ClauseStepReads {
+    let reads = fsl_eval::simulation::protocol::ClauseStepReads {
         message: std::collections::BTreeSet::from([
             filament_checked::model::protocol::ProtocolNodeId::new(1),
         ]),
         ..Default::default()
     };
-    let other_reads = fsl_semantics::source::ClauseStepReads {
+    let other_reads = fsl_eval::simulation::protocol::ClauseStepReads {
         message: std::collections::BTreeSet::from([
             filament_checked::model::protocol::ProtocolNodeId::new(2),
         ]),
@@ -259,7 +264,7 @@ fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
 #[test]
 fn producer_sizes_the_ten_millisecond_past_window_as_twenty_one_events() {
     let (package, _) = checked_clause("once[0 ms, 10 ms] holds(c.versionNumber = 2)");
-    let clause = package.graph().temporal_clauses()[0].clause();
+    let clause = package.checked().temporal_clauses()[0].clause();
     let target = MonitorTarget {
         counter: "counter".to_owned(),
         unit: "ms".to_owned(),
@@ -285,7 +290,7 @@ fn producer_sizes_the_ten_millisecond_past_window_as_twenty_one_events() {
 #[test]
 fn producer_converts_the_default_one_per_microsecond_rate_to_target_units() {
     let (package, _) = checked_clause("once[0 ms, 1 ms] holds(c.versionNumber = 2)");
-    let clause = package.graph().temporal_clauses()[0].clause();
+    let clause = package.checked().temporal_clauses()[0].clause();
     let target = MonitorTarget {
         counter: "counter".to_owned(),
         unit: "ms".to_owned(),
@@ -311,7 +316,7 @@ fn producer_converts_the_default_one_per_microsecond_rate_to_target_units() {
 #[test]
 fn producer_refuses_a_gap_at_least_one_full_counter_wrap() {
     let (package, _) = checked_clause("always holds(c.versionNumber = 2)");
-    let clause = package.graph().temporal_clauses()[0].clause();
+    let clause = package.checked().temporal_clauses()[0].clause();
     let target = MonitorTarget {
         counter: "counter".to_owned(),
         unit: "ms".to_owned(),
@@ -347,7 +352,7 @@ pub(crate) fn premise_plan_on(
     target: &MonitorTarget,
 ) -> fsl_replay::TimedMonitorPlan {
     let (package, _) = checked_clause_on(formula, "", false, activation);
-    let clause = package.graph().temporal_clauses()[0].clause();
+    let clause = package.checked().temporal_clauses()[0].clause();
     produce(
         &package,
         fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
@@ -523,7 +528,7 @@ fn admission_refuses_a_plan_with_one_component_replaced() {
     use fsl_replay::TimedMonitorPlan;
     let formula = "always (holds(c.versionNumber = 2) implies eventually[0 ms, 3 ms] holds(c.versionNumber = 3))";
     let (package, _) = checked_clause(formula);
-    let clause = package.graph().temporal_clauses()[0].clause();
+    let clause = package.checked().temporal_clauses()[0].clause();
     let library = || fsl_semantics::library::LibraryName::new("fixture").expect("a library name");
     let target = base_target();
     let plan = premise_plan(formula, &target);
@@ -581,7 +586,7 @@ fn admission_refuses_each_component_replaced_alone() {
     };
     let formula = "always (holds(c.versionNumber = 2) implies eventually[0 ms, 3 ms] holds(c.versionNumber = 3))";
     let (package, _) = checked_clause(formula);
-    let clause = package.graph().temporal_clauses()[0].clause();
+    let clause = package.checked().temporal_clauses()[0].clause();
     let library = || fsl_semantics::library::LibraryName::new("fixture").expect("a library name");
     let target = base_target();
     let plan = premise_plan(formula, &target);
@@ -763,7 +768,7 @@ fn production_and_admission_refuse_a_clause_with_no_complete_program() {
     let shape = "always eventually holds(c.versionNumber = 2)";
     {
         let (package, _) = checked_clause(shape);
-        let clause = package.graph().temporal_clauses()[0].clause();
+        let clause = package.checked().temporal_clauses()[0].clause();
         let produced = produce(
             &package,
             library(),
@@ -908,7 +913,7 @@ fn spine_plan(
     .unwrap_or_else(fail)
     .into_value();
     let package = checked.package();
-    let clause = package.graph().temporal_clauses()[0].clause();
+    let clause = package.checked().temporal_clauses()[0].clause();
     produce(
         package,
         fsl_semantics::library::LibraryName::new("fixture").unwrap(),
@@ -1035,7 +1040,7 @@ fn step_target() -> MonitorTarget {
 }
 
 fn plan_of(package: &CheckedPackage) -> fsl_replay::TimedMonitorPlan {
-    let clause = package.graph().temporal_clauses()[0].clause();
+    let clause = package.checked().temporal_clauses()[0].clause();
     produce(
         package,
         fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),

@@ -44,7 +44,7 @@ fn exercise(
     let system = world.system();
     let pre = world
         .package
-        .graph()
+        .checked()
         .state_clauses()
         .iter()
         .find(|clause| clause.name() == "Ready")
@@ -65,7 +65,7 @@ fn exercise(
     let selected = Arc::new(
         world
             .package
-            .graph()
+            .checked()
             .state_clauses()
             .iter()
             .map(|clause| clause.identity().clone())
@@ -362,14 +362,14 @@ fn selection_run(
     } else {
         let ready = world
             .package
-            .graph()
+            .checked()
             .state_clauses()
             .iter()
             .find(|clause| clause.name() == "Ready")
             .expect("actual authored precondition");
         let moved = world
             .package
-            .graph()
+            .checked()
             .state_clauses()
             .iter()
             .find(|clause| clause.name() == "Moved")
@@ -383,7 +383,7 @@ fn selection_run(
             moved.identity().clone(),
             world
                 .package
-                .graph()
+                .checked()
                 .state_clauses()
                 .iter()
                 .map(|clause| clause.identity().clone())
@@ -514,7 +514,7 @@ fn exercise_selection(
     }
     let read = fsl_package::read_evaluation_package(
         &world.package,
-        fsl_semantics::library::LibraryName::new(world.package.graph().package_name())
+        fsl_semantics::library::LibraryName::new(world.package.checked().package_name())
             .expect("native library name"),
         world.packages(),
         fsl_package::V2ReadLimits::fixture(),
@@ -523,14 +523,10 @@ fn exercise_selection(
     .expect("actual checked source emits and strict bytes admit");
     let admitted = read.admitted();
     let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let rows = read
-        .emission()
-        .identity_rows(admitted, &mut rows_budget)
+    let rows = fsl_package::identity_rows(&read.emission(), admitted, &mut rows_budget)
         .expect("genuine emitted identity join");
     let mut equality_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let equality = read
-        .emission()
-        .equality_witness(admitted, &mut equality_budget)
+    let equality = fsl_package::equality_witness(&read.emission(), admitted, &mut equality_budget)
         .expect("genuine emitted equality join");
     let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let bare = fsl_package::BarePackage::new(admitted)

@@ -21,6 +21,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::relationship_extent::Resolution;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::key::PopulationKey;
@@ -29,7 +30,6 @@ use fsl_semantics::model::observation::{
     ClauseFacts, ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits,
     ObservationRole, Provisions, SelectedAnchor, SelectedObject,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -409,7 +409,7 @@ fn set_instances(document: &mut Value, relationship: &str, instances: Vec<Value>
 // ---------------------------------------------------------------------------
 
 struct Admission {
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
     packages: fsl_semantics::model::intake::ModelPackageInput,
 }
 
@@ -475,7 +475,11 @@ impl Admission {
         let (snapshot, bytes) = provision(&label("current"), &document);
         let snapshots = BTreeMap::from([(snapshot.clone(), bytes)]);
         let invocations = BTreeMap::new();
-        let clause = self.graph.state_clause("SysOk").expect("SysOk is checked");
+        let clause = self
+            .graph
+            .checked()
+            .state_clause("SysOk")
+            .expect("SysOk is checked");
         let facts = ClauseFacts {
             identity: clause.identity().clone(),
             kind: clause.kind(),
@@ -485,7 +489,7 @@ impl Admission {
             named_populations: fsl_semantics::source::state_clause_named_reads(clause),
         };
         let admitted = admit_observations(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &facts,
             &self.packages,
@@ -553,7 +557,7 @@ fn read(variant: &Variant, document: Value) -> Reader {
         .into_iter()
         .map(|(initial, type_name)| {
             let universe = fsl_semantics::model::observation::population_universe_for(
-                admission.graph.model_selections(),
+                admission.graph.checked().model_selections(),
                 &admission.packages,
                 ModelNormalizationLimits::default(),
                 crate::relationship_navigation::object(&admission.graph, type_name),
@@ -1256,6 +1260,7 @@ impl Admission {
     ) -> Result<AdmittedObservations, AdmissionFailure> {
         let checked_clause = self
             .graph
+            .checked()
             .state_clause(clause)
             .expect("the clause is checked");
         let operation = checked_clause.operation().expect("an operation clause");
@@ -1278,7 +1283,7 @@ impl Admission {
             named_populations: fsl_semantics::source::state_clause_named_reads(checked_clause),
         };
         admit_observations(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &facts,
             &self.packages,
@@ -1342,7 +1347,7 @@ impl Admission {
             },
         };
         let admitted = admit_frame_invocation(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &facts,
             &self.packages,

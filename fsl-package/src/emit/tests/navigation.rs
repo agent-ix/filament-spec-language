@@ -129,7 +129,7 @@ fn a_navigation_lowers_to_one_navigate_application_over_the_reference() {
         )
         .expect("the three navigations check");
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
 
     let navigations = applications(&wire, "filament.op.model.navigate");

@@ -74,6 +74,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use super::automaton::subject_context::{
     instances_for, over_for_run, Bounded as BoundedTranslation, CheckerOnEachStep,
     LivenessTranslation, Safety as SafetyTranslation, SafetyKeys as SafetyStates, Translation,
+    TranslationOptions,
 };
 use super::automaton::{translate, translate_counted, Monitor, PropertyAutomaton};
 use filament_checked::model::protocol::CheckedActivation;
@@ -121,7 +122,7 @@ use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
 pub(crate) use crate::proof_result::proof_certificate::{ClosureCertificate, ProductStateRef};
 use crate::proof_result::{IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember};
 use fsl_eval::smt::SmtEncodingLimits;
-use fsl_package::TemporalClockSelection;
+use fsl_package_base::TemporalClockSelection;
 use ix_trace_rs::implements;
 
 mod captures;
@@ -908,15 +909,17 @@ fn check_system<S: ClauseConstraints>(
             over.as_ref(),
             &subject.simulation.input,
             model,
-            subject_kind,
-            limits.max_automaton_states,
-            limits.identity,
+            TranslationOptions {
+                subject_kind,
+                max_automaton_states: limits.max_automaton_states,
+                identity: limits.identity,
+                capture_read: matches!(item, ModelCheckItem::Clause { letters, .. } if !letters.captured_reads().is_empty()),
+                each_activate: bounds.instance.is_some()
+                    && matches!(item, ModelCheckItem::Clause { clause, letters }
+                    if matches!(clause.activation(), filament_checked::model::temporal::Activation::Origin)
+                        && letters.step_reads().reads_any()),
+            },
             cancel,
-            matches!(item, ModelCheckItem::Clause { letters, .. } if !letters.captured_reads().is_empty()),
-            bounds.instance.is_some()
-                && matches!(item, ModelCheckItem::Clause { clause, letters }
-                if matches!(clause.activation(), filament_checked::model::temporal::Activation::Origin)
-                    && letters.step_reads().reads_any()),
         )?;
         Ok((instances, capture_nodes))
     })();

@@ -10,9 +10,9 @@ use fsl_package::{CheckedPackage, EmitLimits, EmitRequest};
 /// own traversal. A completed remembered emission is still reused.
 pub(crate) fn emit_selected(
     package: &CheckedPackage,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     limits: EmitLimits,
-) -> Result<fsl_package::Emission, fsl_package::EmitRefusal> {
+) -> Result<fsl_package_base::Emission, fsl_package_base::EmitRefusal> {
     let request = EmitRequest::new(limits).selections(selections);
     if !package.has_original_source_operation() {
         return fsl_package::emit(package, &request);
@@ -29,9 +29,9 @@ pub(crate) fn emit_selected(
 /// The analysis pass of [`emit_selected`], over an explicit independent owner.
 pub(crate) fn emit_selected_for_analysis(
     package: &CheckedPackage,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     limits: EmitLimits,
-) -> fsl_package::AnalysisEmission {
+) -> fsl_package_base::AnalysisEmission {
     let request = EmitRequest::new(limits).selections(selections);
     if !package.has_original_source_operation() {
         return fsl_package::emit(package, &request.analysis());
@@ -41,7 +41,7 @@ pub(crate) fn emit_selected_for_analysis(
     // Bind the result so the operation's borrow of `owner` ends before `owner` drops (E0597).
     let emission = match package.source_emission_operation(&mut owner) {
         Ok(mut operation) => operation.emit(&request.analysis()),
-        Err(refusal) => fsl_package::AnalysisEmission::Refused(refusal),
+        Err(refusal) => fsl_package_base::AnalysisEmission::Refused(refusal),
     };
     emission
 }
