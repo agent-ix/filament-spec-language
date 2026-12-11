@@ -733,7 +733,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::certificate::zone_certificate::ZoneCertificate::from_wire", "C-1"),
     ("fsl_replay::certificate::zone_certificate::ZoneCertificate::from_wire_with_source", "C-1"),
     ("fsl_replay::limits::CertificateCheckLimits::default", "C-4"),
-    ("fsl_replay::certificate::zone_certificate::UNDEFINED_POSITION_STATE", "C-1"),
+    ("fsl_replay::certificate::zone_certificate::vocabulary::UNDEFINED_POSITION_STATE", "C-1"),
     ("fsl_replay::task_transition::ACTIONS", "C-1"),
     ("fsl_replay::task_transition::action_name", "C-1"),
     ("fsl_replay::certificate::task_product::wire::rational", "C-1"),

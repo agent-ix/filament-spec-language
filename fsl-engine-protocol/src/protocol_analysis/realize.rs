@@ -39,10 +39,10 @@ use fsl_replay::protocol_analysis::arena::{
     self, Arena, ArenaError, ArenaNames, FindingValue, RoleStep, Seen,
 };
 use fsl_replay::protocol_analysis::{
-    replay_realizability_counterexample, AnalysisOutcome, AnalyzerIdentity, AssessedRoot,
-    AssessedRootDraft, BoundsDraft, BranchDefeat, Closure, DeliveryPremise, InconclusiveCause,
-    MissingMember, ObservationClass, Play, PlayStep, PremiseRefusal, ProtocolAnalysisKey,
-    ProtocolAnalysisResult, ProtocolPremises, RealizabilityCounterexample,
+    protocol_premises_from_view, replay_realizability_counterexample, AnalysisOutcome,
+    AnalyzerIdentity, AssessedRoot, AssessedRootDraft, BoundsDraft, BranchDefeat, Closure,
+    DeliveryPremise, InconclusiveCause, MissingMember, ObservationClass, Play, PlayStep,
+    PremiseRefusal, ProtocolAnalysisKey, ProtocolAnalysisResult, RealizabilityCounterexample,
     RealizabilityDisagreement, RealizabilityKeyDraft, RealizabilityWitness, RoleStrategy,
     RunBudget, RunLimit, StrategyAction, UnsupportedCause, UnsupportedSlug,
 };
@@ -537,7 +537,7 @@ fn admit<'a>(
     package: &CheckedPackageV2,
     request: &'a RealizabilityRequest<'a>,
 ) -> Result<Admitted<'a>, RealizabilityRefusal> {
-    let mut premises = ProtocolPremises::from_view(package, &request.protocol)?;
+    let mut premises = protocol_premises_from_view(package, &request.protocol)?;
     let protocol = request
         .subject
         .model

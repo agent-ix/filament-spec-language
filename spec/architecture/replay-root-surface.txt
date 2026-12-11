@@ -714,6 +714,7 @@ use ProductClosure
 use ProductClosureCertificate
 use ProductClosureCheck
 use ProductClosureRefusal
+use ProductClosureRelationBytes
 use ProductClosureRequest
 use ProductEvidence
 use ProductKeyMembershipProbe
@@ -1118,6 +1119,8 @@ use acquire_checked_closure_with_integer_division
 use admit_hybrid_trace
 use admit_integer_division
 use admit_native_value_bytes
+use admit_schedule_subject
+use admit_task_set
 use assemble_measure_probability_document
 use assemble_probability_proof_document
 use assignments_wire
@@ -1156,6 +1159,11 @@ use check_zone_certificate_accounted
 use checked_subject
 use claim_locus_wire
 use clone_recording_read_json
+use closed_form_analysed_tasks
+use closed_form_analysis
+use closed_form_higher_priority_tasks
+use closed_form_response_bound
+use closed_form_tasks_by_priority
 use combine_instance_records
 use compile_admitted
 use compile_package
@@ -1330,6 +1338,8 @@ use structural_key
 use subject_binding
 use subject_run_limits
 use task_product_transition_wire
+use task_set_refusal_cause
+use task_set_refusal_code
 use task_source_transition_wire
 use task_temporal_wire
 use task_temporal_wire_with_queue_growth

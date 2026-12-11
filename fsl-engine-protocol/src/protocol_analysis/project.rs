@@ -10,12 +10,12 @@ use fsl_package::protocol_view::{
     clause_activation_trigger, protocol_view, role_replication_maximum, PortRef, ViewRefusal,
 };
 use fsl_replay::protocol_analysis::{
-    replay_projection_counterexample, Action, AnalysisOutcome, AssessedRoot, AssessedRootDraft,
-    BranchMerge, ChoiceBasis, Correspondence, DecisionKind, DecisionOwner, GlobalEventKind,
-    GlobalStructure, InconclusiveCause, LocalEvent, LocalEventId, LocalEventKind, LocalGraph,
-    MergeEvidence, MissingMember, PremiseRefusal, ProjectionBoundsDraft, ProjectionCounterexample,
-    ProjectionDecision, ProjectionKeyDraft, ProjectionWitness, ProtocolAnalysisKey,
-    ProtocolAnalysisResult, ProtocolPremises, RunBudget, RunLimit,
+    protocol_premises_from_view, replay_projection_counterexample, Action, AnalysisOutcome,
+    AssessedRoot, AssessedRootDraft, BranchMerge, ChoiceBasis, Correspondence, DecisionKind,
+    DecisionOwner, GlobalEventKind, GlobalStructure, InconclusiveCause, LocalEvent, LocalEventId,
+    LocalEventKind, LocalGraph, MergeEvidence, MissingMember, PremiseRefusal,
+    ProjectionBoundsDraft, ProjectionCounterexample, ProjectionDecision, ProjectionKeyDraft,
+    ProjectionWitness, ProtocolAnalysisKey, ProtocolAnalysisResult, RunBudget, RunLimit,
 };
 use fsl_replay::shared_wire::node_id_text::node_text;
 use fsl_replay::spine::StructureError;
@@ -108,7 +108,7 @@ pub fn project_accounted(
     cancel: &Cancel,
     capture: &mut dyn FnMut(RunBudget),
 ) -> Result<ProjectionOutcome, ProjectionRefusal> {
-    let premises = ProtocolPremises::from_view(package, &request.protocol)?;
+    let premises = protocol_premises_from_view(package, &request.protocol)?;
     let role_text = node_text(&request.role).map_err(|_| MissingMember::new("role"))?;
     let key = ProtocolAnalysisKey::projection(ProjectionKeyDraft {
         definition_key: request.definition_key,

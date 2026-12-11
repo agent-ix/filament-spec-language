@@ -40639,6 +40639,7 @@ origin	fsl-replay	function	proof_result::read_backend_provider_envelope_with_dia
 baseline	fsl-replay	function	proof_result::read_backend_provider_envelope_with_diagnostics
 origin	fsl-replay	function	protocol_analysis::artifact::replay_projection_counterexample
 baseline	fsl-replay	function	protocol_analysis::artifact::replay_projection_counterexample
+baseline	fsl-replay	function	protocol_analysis::counterexample::projection_counterexample_wire	replaces	fsl-replay	method	protocol_analysis::counterexample::ProjectionCounterexample::to_wire
 origin	fsl-replay	function	protocol_analysis::native_prefix::with_producer_native_protocol_prefix
 baseline	fsl-replay	function	protocol_analysis::native_prefix::with_producer_native_protocol_prefix
 origin	fsl-replay	function	protocol_analysis::read_node_text
@@ -40930,6 +40931,7 @@ origin	fsl-replay	function	statistical::settle::settle_statistical_refusal
 baseline	fsl-replay	function	statistical::settle::settle_statistical_refusal
 origin	fsl-replay	function	statistical::witness::replay_sampled_witness
 baseline	fsl-replay	function	statistical::witness::replay_sampled_witness
+baseline	fsl-replay	function	statistical::witness::sampled_witness_counterexample	replaces	fsl-replay	method	statistical::witness::SampledWitness::counterexample
 origin	fsl-replay	function	witness::derivation::derive_state_clause_witness
 baseline	fsl-replay	function	witness::derivation::derive_state_clause_witness
 origin	fsl-replay	function	witness_entry_name::witness_entry_name
@@ -41173,7 +41175,6 @@ baseline	fsl-replay	method	certificate::closed_form::task_set::TaskSet::task
 origin	fsl-replay	method	certificate::closed_form::task_set::TaskSet::tasks
 baseline	fsl-replay	method	certificate::closed_form::task_set::TaskSet::tasks
 origin	fsl-replay	method	certificate::product::ProductClosureCertificate::relation_bytes
-baseline	fsl-replay	method	certificate::product::ProductClosureCertificate::relation_bytes
 origin	fsl-replay	method	certificate::scc::ComponentCertificate::canonical_bytes
 origin	fsl-replay	method	certificate::settlement::ModelCheckSettlementError::admission_failure
 baseline	fsl-replay	method	certificate::settlement::ModelCheckSettlementError::admission_failure
@@ -43141,7 +43142,6 @@ baseline	fsl-replay	method	protocol_analysis::artifact::ProtocolAnalysisEvidence
 origin	fsl-replay	method	protocol_analysis::artifact::ProtocolReplayResult::category
 baseline	fsl-replay	method	protocol_analysis::artifact::ProtocolReplayResult::category
 origin	fsl-replay	method	protocol_analysis::counterexample::ProjectionCounterexample::to_wire
-baseline	fsl-replay	method	protocol_analysis::counterexample::ProjectionCounterexample::to_wire
 origin	fsl-replay	method	protocol_analysis::counterexample::ProtocolAnalysisCounterexample::key
 baseline	fsl-replay	method	protocol_analysis::counterexample::ProtocolAnalysisCounterexample::key
 origin	fsl-replay	method	protocol_analysis::counterexample::ProtocolAnalysisCounterexample::separating_witness
@@ -44288,7 +44288,6 @@ baseline	fsl-replay	method	spine::native_result::wire::extraction::ExtractionSeg
 origin	fsl-replay	method	spine::package_call::PackageRun::new
 baseline	fsl-replay	method	spine::package_call::PackageRun::new
 origin	fsl-replay	method	spine::protocol_premises::ProtocolPremises::from_view
-baseline	fsl-replay	method	spine::protocol_premises::ProtocolPremises::from_view
 origin	fsl-replay	method	spine::protocol_proof::CheckedUnit::prove_protocols
 baseline	fsl-replay	method	spine::protocol_proof::CheckedUnit::prove_protocols
 origin	fsl-replay	method	spine::protocol_structure::GlobalStructure::from_package
@@ -44340,11 +44339,11 @@ baseline	fsl-replay	method	spine::subject::StaticSubject::roles
 origin	fsl-replay	method	spine::subject::StaticSubject::sources
 baseline	fsl-replay	method	spine::subject::StaticSubject::sources
 origin	fsl-replay	method	statistical::ClaimForm::admits
-baseline	fsl-replay	method	statistical::ClaimForm::admits
 origin	fsl-replay	method	statistical::IdleTailReason::as_str
 origin	fsl-replay	method	statistical::StatisticalConfidence::alpha
 origin	fsl-replay	method	statistical::StatisticalConfidence::beta
 origin	fsl-replay	method	statistical::StatisticalMethod::coverage
+baseline	fsl-replay	method	statistical::claim::ClaimForm::admits	replaces	fsl-replay	method	statistical::ClaimForm::admits
 origin	fsl-replay	method	statistical::claim::ClaimForm::bound_type
 baseline	fsl-replay	method	statistical::claim::ClaimForm::bound_type
 baseline	fsl-replay	method	statistical::claim::IdleTailReason::as_str	replaces	fsl-replay	method	statistical::IdleTailReason::as_str
@@ -44368,7 +44367,6 @@ baseline	fsl-replay	method	statistical::settle::UnsettledRefusal::allocation
 baseline	fsl-replay	method	statistical::verdict::StatisticalConfidence::alpha	replaces	fsl-replay	method	statistical::StatisticalConfidence::alpha
 baseline	fsl-replay	method	statistical::verdict::StatisticalConfidence::beta	replaces	fsl-replay	method	statistical::StatisticalConfidence::beta
 origin	fsl-replay	method	statistical::witness::SampledWitness::counterexample
-baseline	fsl-replay	method	statistical::witness::SampledWitness::counterexample
 origin	fsl-replay	method	statistical::witness::SampledWitnessRefusal::catalog_code
 baseline	fsl-replay	method	statistical::witness::SampledWitnessRefusal::catalog_code
 origin	fsl-replay	method	supplied_limits::SuppliedLimitsRefusal::code
@@ -48046,7 +48044,6 @@ baseline	fsl-replay	reexport	ProductClosureCertificate::instance
 origin	fsl-replay	reexport	ProductClosureCertificate::reduction
 baseline	fsl-replay	reexport	ProductClosureCertificate::reduction
 origin	fsl-replay	reexport	ProductClosureCertificate::relation_bytes
-baseline	fsl-replay	reexport	ProductClosureCertificate::relation_bytes
 origin	fsl-replay	reexport	ProductClosureCheck
 baseline	fsl-replay	reexport	ProductClosureCheck
 origin	fsl-replay	reexport	ProductClosureCheck::Accepted
@@ -54166,6 +54163,7 @@ origin	fsl-replay	trait	call_site::CallSiteSelection
 baseline	fsl-replay	trait	call_site::CallSiteSelection
 origin	fsl-replay	trait	call_site::sealed::Locate
 baseline	fsl-replay	trait	call_site::sealed::Locate
+baseline	fsl-replay	trait	certificate::product::ProductClosureRelationBytes	replaces	fsl-replay	reexport	ProductClosureCertificate::relation_bytes
 origin	fsl-replay	trait	certificate::zone::Exact
 baseline	fsl-replay	trait	certificate::zone::Exact
 origin	fsl-replay	trait	certificate::zone::sealed::Sealed
@@ -54214,6 +54212,7 @@ origin	fsl-replay	trait-item	call_site::sealed::Locate::Site
 baseline	fsl-replay	trait-item	call_site::sealed::Locate::Site
 origin	fsl-replay	trait-item	call_site::sealed::Locate::locate
 baseline	fsl-replay	trait-item	call_site::sealed::Locate::locate
+baseline	fsl-replay	trait-item	certificate::product::ProductClosureRelationBytes::relation_bytes	replaces	fsl-replay	method	certificate::product::ProductClosureCertificate::relation_bytes
 origin	fsl-replay	trait-item	certificate::zone::Exact::even
 baseline	fsl-replay	trait-item	certificate::zone::Exact::even
 origin	fsl-replay	trait-item	certificate::zone::Exact::halved

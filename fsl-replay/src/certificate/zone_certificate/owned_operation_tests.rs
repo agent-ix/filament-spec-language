@@ -2,7 +2,8 @@
 //! Operation-specific qualification of the existing iterative component
 //! numbering, retaining its breadth-first levels Debug representation.
 
-use super::{AcceptanceSet, ComponentReason, Components, FairnessMember, ModelTransition};
+use super::{AcceptanceSet, ComponentReason, Components, FairnessMember};
+use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::trace;
 
 fn member(constraint: usize, transition: bool) -> FairnessMember {
