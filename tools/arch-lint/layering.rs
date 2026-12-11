@@ -417,7 +417,7 @@ pub fn run(root: &Path) -> Result<(String, bool)> {
 }
 
 /// The layers of the layering policy whose packages ship.
-pub const PRODUCTION_LAYERS: [&str; 17] = [
+pub const PRODUCTION_LAYERS: [&str; 20] = [
     "root",
     "F",
     "I3",
@@ -426,10 +426,13 @@ pub const PRODUCTION_LAYERS: [&str; 17] = [
     "3",
     "3-adapter",
     "4",
+    "4-base",
     "5",
+    "5-kernel",
     "6",
     "A",
     "command",
+    "command-producer",
     "H",
     "P",
     "R",

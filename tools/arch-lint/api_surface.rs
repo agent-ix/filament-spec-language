@@ -275,7 +275,7 @@ pub(crate) const RULES: &[Rule] = &[
         id: "T12-H",
         description: "production `fsl-eval` names only the `ValueFunctionFamily` and \
                       `ProtocolClauseFamily` markers at the `fsl_semantics::check` path \
-                      (ADR-011 FB-14, FR-060); crate-root re-exports are not followed",
+                      (ADR-011 FB-14, FR-060); `arch-lint evaluator-imports` follows re-exports",
         role: Role::Fsl,
         // `fsl_semantics::check` is the checker's own module; `fsl-eval` may
         // name only its two marker items. A use leaf (plain, aliased, nested
@@ -289,13 +289,9 @@ pub(crate) const RULES: &[Rule] = &[
         requires_path: None,
         pending_reason: "",
         scope_note: Some(
-            "scoped to `fsl-eval/src`; matches the literal `fsl_semantics::check` path only: \
-             crate-root re-exports of `check` items (`evaluator`, `CheckedExpression`, \
-             `CheckedNode`, `FormedUnits`, `CheckedGraph`, `PackageDeclarations`, \
-             `clock_reference_target`, `RewardEvaluator`, `StatePredicate`) are not followed \
-             (open gap, expires when the checked graph moves to `filament-checked` or the dual \
-             graph is deleted, QSL-4181); a reference through a re-export of `fsl_semantics` in \
-             another crate is not followed",
+            "scoped to `fsl-eval/src`; matches the literal `fsl_semantics::check` path only; \
+             `arch-lint evaluator-imports` judges re-exports, signatures, glob re-exports and \
+             the checker record",
         ),
         constructors: &[],
         shipped_only: true,

@@ -2295,6 +2295,7 @@ pub(crate) fn global_behavior_item<'a>(
     let (package, input) = (analysis.package, &analysis.model);
     let form = form.clone();
     let input = input.clone();
+    let finite_limits = super::finite_replay_limits(limits);
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
         filament_checked::model::capability::Capability::GlobalConformance,
@@ -2308,7 +2309,7 @@ pub(crate) fn global_behavior_item<'a>(
                     package,
                     input: &input,
                     binding: &binding,
-                    limits: &limits,
+                    limits: &finite_limits,
                     protocol,
                 };
                 if let Some(selected) = form.protocol.as_ref() {
