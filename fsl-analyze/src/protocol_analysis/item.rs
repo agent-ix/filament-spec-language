@@ -311,6 +311,7 @@ pub(crate) struct FiniteReplayMaterializer<'a> {
 }
 
 impl super::finite_replay::FiniteReplayMaterializer for FiniteReplayMaterializer<'_> {
+    #[implements("FSpec-FR-520-AC-11", "FR-620-AC-22")]
     fn materialize(
         &mut self,
         request: super::finite_replay::FiniteReplayMaterialization,
@@ -365,6 +366,7 @@ pub(crate) struct PackageFiniteReplayMaterializer<'a> {
 }
 
 impl super::finite_replay::FiniteReplayMaterializer for PackageFiniteReplayMaterializer<'_> {
+    #[implements("FR-205-AC-1", "FR-941-AC-4", "FR-941-AC-5", "FR-850-AC-2")]
     fn materialize(
         &mut self,
         request: super::finite_replay::FiniteReplayMaterialization,

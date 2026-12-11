@@ -43,6 +43,7 @@ paths = [
     "model_check::fair_summary", "model_check::false_extension",
     "model_check::scripted", "model_check::instance_end",
     "model_check::refinement_kernel", "model_check::refusal",
+    "model_check::protocol_certificate",
     "model_check::spill", "model_check::fingerprint",
     "zone_check::dbm", "exact_probabilistic::digital_grid",
     "exact_probabilistic::model_constraints",

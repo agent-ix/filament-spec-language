@@ -1086,16 +1086,17 @@ impl Run<'_, '_> {
             },
             _ => ModelCheckItem::DeadlockFreedom,
         };
-        let certificate = crate::model_check::protocol_certificate_request(
-            self.subject.subject(over.clone())?,
-            &[],
-            item,
-            None,
-            None,
-            None,
-            None,
-        )
-        .ok_or(ReplayFault::Broken)?;
+        let certificate =
+            fsl_engine_kernel::model_check::protocol_certificate::protocol_certificate_request(
+                self.subject.subject(over.clone())?,
+                &[],
+                item,
+                None,
+                None,
+                None,
+                None,
+            )
+            .ok_or(ReplayFault::Broken)?;
         let shape = match clause {
             Some(node) => {
                 let name = QualifiedName::new(vec![
@@ -1479,16 +1480,17 @@ impl<'a> PackageFiniteReplay<'a> {
             max_messages: None,
             max_live_instances: None,
         };
-        let certificate = crate::model_check::protocol_certificate_request(
-            subject,
-            &[],
-            item,
-            None,
-            None,
-            None,
-            claim.as_ref(),
-        )
-        .ok_or(ReplayFault::Broken)?;
+        let certificate =
+            fsl_engine_kernel::model_check::protocol_certificate::protocol_certificate_request(
+                subject,
+                &[],
+                item,
+                None,
+                None,
+                None,
+                claim.as_ref(),
+            )
+            .ok_or(ReplayFault::Broken)?;
         let outcome = ModelCheckOutcome::Violated {
             counterexample: Box::new(payload),
             stats: Default::default(),
