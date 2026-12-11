@@ -2131,3 +2131,35 @@ fn a_not_stochastic_cause_names_exactly_one_of_identity_and_idle_tail() {
     // one a result entry does not carry.
     assert_eq!(defect(json!({"idle_tail": true})).0, at("/cause/type"));
 }
+
+#[trace("FR-990-AC-16", "FR-990-AC-18")]
+#[test]
+fn planner_recording_entry_uses_shared_contract_and_preserves_other_kinds() {
+    use crate::planner::{read_result_entry, EntryCause, EntryOrigin};
+    use crate::test_support::recording_result_entry as entry;
+    let mut value = entry();
+    value["request_index"] = json!(0);
+    value["backend"] = json!("fsl-analyze");
+    value["kind"] = json!("global-conformance");
+    value["result"] = json!("tested");
+    value
+        .as_object_mut()
+        .expect("item")
+        .remove("unrelated_extension");
+    read_result_entry(&value, 4, EntryOrigin::FirstParty)
+        .expect("validated recording fields admitted");
+    value["obligations"][0]
+        .as_object_mut()
+        .expect("row")
+        .remove("witness");
+    let error =
+        read_result_entry(&value, 4, EntryOrigin::FirstParty).expect_err("shared missing witness");
+    assert_eq!(error.item_index, 4);
+    assert_eq!(error.cause, EntryCause::MissingMember);
+    assert_eq!(error.pointer, "/obligations/0/witness");
+    value["kind"] = json!("composition");
+    let error = read_result_entry(&value, 4, EntryOrigin::FirstParty)
+        .expect_err("composition does not admit recording members");
+    assert_eq!(error.cause, EntryCause::UnknownMember);
+    assert_ne!(error.pointer, "/obligations/0/witness");
+}
