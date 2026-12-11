@@ -486,9 +486,17 @@ pub(super) fn laws_at_fire(
         if !cell.contains_ready_fire(actual_ready.clocks(), elapsed, source.scale, budget)? {
             continue;
         }
-        for cell in
-            given::ordered_trees_at_point(cell, ready, &fire, &ages, due, &actual, source, budget)?
-        {
+        for cell in given::ordered_trees_with(
+            cell,
+            ready,
+            Some(&fire),
+            None,
+            &ages,
+            due,
+            Some(&actual),
+            source,
+            budget,
+        )? {
             if !cell.contains_ready_fire(actual_ready.clocks(), elapsed, source.scale, budget)? {
                 continue;
             }

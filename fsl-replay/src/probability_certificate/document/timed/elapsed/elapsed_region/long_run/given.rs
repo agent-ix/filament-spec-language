@@ -997,32 +997,6 @@ pub(super) fn ordered_tree(
     }
 }
 
-/// Complete all positive draws at their actual points. Distinct causal post
-/// selections are existential alternatives, never independent law samples.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-pub(super) fn ordered_trees_at_point(
-    cell: LawCell,
-    frame: &Frame,
-    point: &TimedState,
-    ages: &[law_cell::Age],
-    original: &[Schedule],
-    choices: &[super::PhysicalChoice],
-    source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
-) -> Result<Vec<LawCell>, Error> {
-    ordered_trees_with(
-        cell,
-        frame,
-        Some(point),
-        None,
-        ages,
-        original,
-        Some(choices),
-        source,
-        budget,
-    )
-}
-
 /// Complete an already policy-restricted original law at the actual Ready
 /// fiber, leaving winner and proposals existential throughout the same stack.
 #[implements(
@@ -1121,7 +1095,7 @@ fn fork_point(
     "FSpec-FR-725-AC-20",
     "FR-204-AC-45"
 )]
-fn ordered_trees_with(
+pub(super) fn ordered_trees_with(
     cell: LawCell,
     frame: &Frame,
     actual: Option<&TimedState>,
