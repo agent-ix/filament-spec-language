@@ -425,6 +425,7 @@ impl<'a> PackageRefinement<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_eval::simulation::model::ModelSystem;
     use ix_trace_rs::trace;
 
     #[test]
