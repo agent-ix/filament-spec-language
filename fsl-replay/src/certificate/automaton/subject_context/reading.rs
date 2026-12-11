@@ -5,11 +5,12 @@ use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
+use fsl_package::resolve_clause_root;
 use fsl_package_base::{
     AnalysisEmission, EmissionGraph, EmissionIdentityKind, EmitRefusal, PackageProvision,
     TemporalClockSelection,
 };
-use fsl_package_read::{resolve_clause_root, AdmittedPackages, ClauseRootUnresolved};
+use fsl_package_read::{AdmittedPackages, ClauseRootUnresolved};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 

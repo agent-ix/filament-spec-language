@@ -272,6 +272,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             subject.timed.as_ref().zip(timed.as_ref()),
             envelope,
             &evidence,
+            Some(provision),
             model_limits,
             request.stage_limits(),
             cancel,
@@ -474,6 +475,7 @@ pub fn replay_model_graph_from_package(
         subject.timed.as_ref().zip(timed.as_ref()),
         envelope,
         &evidence,
+        None,
         model_limits,
         request.stage_limits(),
         &cancel,
@@ -516,6 +518,7 @@ fn state_graph_truth<S>(
     timing: Option<(&TimedReplay, &TimedSystem<'_, '_>)>,
     envelope: &GraphEvidenceEnvelope,
     evidence: &GraphEvidence<S>,
+    provision: Option<&PackageProvision>,
     model_limits: crate::ModelCheckLimits,
     stage_limits: &crate::StageLimits,
     cancel: &Cancel,
@@ -534,7 +537,7 @@ fn state_graph_truth<S>(
                     .ok_or(ReplayRefusal::ModelGraphMismatch {
                         member: "zone_subject",
                     })?,
-                package_provision: Some(provision.clone()),
+                package_provision: provision.cloned(),
                 model: &reading.model,
                 max_clocks: reading.max_clocks,
                 item: CertifiedItem::StateGraph {

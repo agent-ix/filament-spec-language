@@ -10,16 +10,17 @@
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_contract_model::CheckedPackageV2;
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
+use fsl_package::{checked_views, resolve_clause_root, BarePackage, CheckedPackage};
 use fsl_package_base::{
-    AnalysisEmission, EmitRefusal, EmittedPackage, PackageProvision, V2ReadLimits,
+    AnalysisEmission, EmissionGraph, EmissionIdentityKind, EmitRefusal, EmittedPackage,
+    PackageProvision, V2ReadLimits,
 };
-use fsl_package_base::{CheckedPackage, EmissionIdentityKind};
 use fsl_package_read::{
-    resolve_clause_root, resolve_hyper_root, resolve_state_graph_root, AdmittedPackages,
-    BarePackage, CheckedPackageV2, ClauseRootUnresolved,
+    resolve_hyper_root, resolve_state_graph_root, AdmittedPackages, ClauseRootUnresolved,
 };
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
@@ -52,7 +53,7 @@ pub(crate) fn admitted_clause_occurrence(
     if rows.next().is_some() {
         return Err(undeclared());
     }
-    let key = fsl_package_read::checked_views::temporal_subject(package, &row.declaration)
+    let key = checked_views::temporal_subject(package, &row.declaration)
         .ok()
         .and_then(|view| view.declaration_key())
         .ok_or_else(undeclared)?;

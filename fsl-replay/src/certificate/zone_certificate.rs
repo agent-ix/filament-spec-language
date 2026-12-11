@@ -105,6 +105,7 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
+use filament_contract_model::CheckedPackageV2;
 use filament_exact::{Cancel, Integer, Meter, Rational, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -120,12 +121,9 @@ use fsl_eval::simulation::model::{
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_package_base::{
-    AnalysisEmission, CheckedPackage, EmitRefusal, EmittedPackage, PackageProvision,
-};
-use fsl_package_read::{
-    read_import_view, resolve_state_graph_root, AdmittedPackages, BarePackage, CheckedPackageV2,
-};
+use fsl_package::{BarePackage, CheckedPackage};
+use fsl_package_base::{AnalysisEmission, EmitRefusal, EmittedPackage, PackageProvision};
+use fsl_package_read::{read_import_view, resolve_state_graph_root, AdmittedPackages};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
@@ -754,7 +752,7 @@ pub enum CheckerFault {
 
 /// Why [`check_zone_certificate`] checked nothing: the request, not the
 /// certificate, is at fault. A refusal is never an acceptance.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ZoneCertificateRefusal<O> {
     /// An original native constructor physically failed before a value or
     /// certificate verdict existed; its allocation metadata is unchanged.
