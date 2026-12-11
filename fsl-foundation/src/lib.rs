@@ -5,10 +5,10 @@
 //!
 //! Module order, per ADR-011 §6.1's F row: [`backend`] < [`json_number`] < [`serde_object`] <
 //! [`setting`] < [`budget`] < [`wire_format`] < [`source`] (with
-//! [`source_map`]) < [`selection`] < [`bound`] < [`diagnostic`]. Every module here depends only on
-//! `filament-exact` (K) and external crates -- no module imports the FSL root
-//! crate or a SEAM module (ADR-011 §6.1's leaf-of-FSL-workspace rule for
-//! layer F).
+//! [`source_map`]) < [`selection`] < [`bound`] < [`diagnostic`]. Modules depend on
+//! `filament-exact` (K) and external crates; [`task_transition`] also uses
+//! `filament-semantic-value` for shared transition data. No module imports the FSL root crate
+//! or a SEAM module (ADR-011 §6.1's leaf-of-FSL-workspace rule for layer F).
 //!
 //! **`located_json` stays in the root crate for this PR.** ADR-011 §6.1
 //! also places `located_json` in layer F, but its `formal_source` import
@@ -50,6 +50,7 @@ pub mod setting;
 pub mod significant_content;
 pub mod source;
 pub mod source_map;
+pub mod task_transition;
 /// Gated on 64-bit atomics: the total is a `u64` that a shared reference adds
 /// to, which targets without them (such as `thumbv7em-none-eabi`) cannot hold.
 #[cfg(target_has_atomic = "64")]

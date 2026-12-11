@@ -308,7 +308,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         };
         steps.push(fsl_eval::simulation::model::TaskProductTraceStep {
             delay,
-            transition: fsl_eval::simulation::model::TaskProductTransition::TerminalStutter,
+            transition: fsl_foundation::task_transition::TaskProductTransition::TerminalStutter,
         });
     }
     let trace = fsl_eval::simulation::model::TaskProductTrace {
