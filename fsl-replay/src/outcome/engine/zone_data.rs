@@ -6,7 +6,7 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{TimedStop, TimedVacuity};
 use fsl_foundation::ReductionKind;
 
-use crate::SymmetryBrokenCause;
+use crate::proof_result::SymmetryBrokenCause;
 
 /// A reduction cause EN-6's pre-check settles, with no state explored
 /// (FR-159, FSpec FR-430).
@@ -100,5 +100,5 @@ pub enum TimedRefinementStop {
     /// An EN-6 budget or the caller's cancellation.
     Zone(ZoneStop),
     /// A run budget of `check_initial` or `check_step`.
-    Step(crate::ReachedLimit),
+    Step(crate::model_check::limits::ReachedLimit),
 }
