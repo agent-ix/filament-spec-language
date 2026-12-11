@@ -14,7 +14,9 @@ use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 #[cfg(feature = "std")]
 use fsl_foundation::Code;
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::check::{AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation};
+use fsl_semantics::check::{
+    AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation,
+};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -533,6 +535,16 @@ impl CheckedPackage {
     /// one.
     pub fn abstraction(&self) -> Option<&CheckedAbstractionRelation> {
         self.graph.abstraction()
+    }
+
+    /// Whether the abstraction relation binds `operation`'s frame (FSpec
+    /// FR-353), read here so the evaluator names no checker key.
+    pub fn abstraction_binds_operation(
+        &self,
+        operation: filament_checked::model::operation::OperationKey,
+    ) -> bool {
+        self.abstraction()
+            .is_some_and(|relation| relation.get(&AbstractionKey::Frame(operation)).is_some())
     }
 
     /// Records `emission`, the emitter's output for this package. Only the

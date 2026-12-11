@@ -51,7 +51,7 @@ fn world() -> World {
     )
     .expect("the empty fixture package checks");
     World {
-        scope: scope_with(fixture::types(object_type()), Vec::new()).evaluator_view(),
+        scope: scope_with(fixture::types(object_type()), Vec::new()).scope_view(),
         graph: std::sync::Arc::clone(graph.checked()),
     }
 }

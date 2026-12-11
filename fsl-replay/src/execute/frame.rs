@@ -12,6 +12,7 @@
 //! over the invocation, admitted by FR-106 from the byte provision, and
 //! settles an FR-072 result on the envelope's arm.
 
+use super::FrameIdentityMismatch;
 use filament_checked::model::operation::CheckedOperationFrame;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
@@ -40,61 +41,6 @@ use crate::target::{ReplayEntry, ReplayTarget, TargetMember};
 use crate::witness::{ClaimedChange, EnvelopeSource, FrameCounterexample, FrameOperation};
 use crate::WitnessEnvelope;
 use filament_semantic_value::catalog::Category;
-
-/// FR-116's `stale_dependency`/`content-mismatch`: one payload identity
-/// that is not the recompiled package's, or one envelope identity that is
-/// not the payload's, naming both.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum FrameIdentityMismatch {
-    /// The envelope's `clause_node`, which for a frame packet is the
-    /// payload's frame node.
-    #[error(
-        "the envelope names clause node {envelope} but its payload names frame node {payload}"
-    )]
-    EnvelopeFrame {
-        /// The envelope's clause node.
-        envelope: NodeKey,
-        /// The payload's frame node.
-        payload: NodeKey,
-    },
-    /// The envelope's `occurrence_key`, which for a frame packet is the
-    /// payload's frame occurrence.
-    #[error("the envelope names occurrence {envelope:?} but its payload names frame occurrence {payload:?}")]
-    EnvelopeOccurrence {
-        /// The envelope's occurrence key.
-        envelope: OccurrenceKey,
-        /// The payload's frame occurrence key.
-        payload: OccurrenceKey,
-    },
-    /// The operation's `state`/`operation_anchor` node.
-    #[error(
-        "the payload names anchor node {payload} but the package recompiles it as {recompiled}"
-    )]
-    Anchor {
-        /// The payload's anchor node.
-        payload: NodeKey,
-        /// The recompiled anchor node.
-        recompiled: NodeKey,
-    },
-    /// The operation's `state`/`frame` node.
-    #[error(
-        "the payload names frame node {payload} but the package recompiles it as {recompiled}"
-    )]
-    Frame {
-        /// The payload's frame node.
-        payload: NodeKey,
-        /// The recompiled frame node.
-        recompiled: NodeKey,
-    },
-    /// The frame node's `generated` occurrence.
-    #[error("the payload names frame occurrence {payload:?} but the package recompiles it as {recompiled:?}")]
-    Occurrence {
-        /// The payload's occurrence key.
-        payload: OccurrenceKey,
-        /// The recompiled occurrence key.
-        recompiled: OccurrenceKey,
-    },
-}
 
 /// FR-116 Outputs: an FR-072 result on the envelope's arm, with the
 /// identities the replay kept: the source unit's reference, the

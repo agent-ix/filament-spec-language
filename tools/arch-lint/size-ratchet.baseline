@@ -381,7 +381,6 @@ baseline	file	fsl-model-intake/src/model_unit.rs	-	3459
 baseline	file	fsl-package/src/emit.rs	-	15194
 baseline	file	fsl-package/src/emit/tests.rs	-	5917
 baseline	file	fsl-package/src/emit/tests/admission_corpus.rs	-	4663
-baseline	file	fsl-package/src/emit/tests/probabilistic.rs	-	3692
 baseline	file	fsl-package/src/emit/tests/source_objects.rs	-	3168
 baseline	file	fsl-package/src/equality_file.rs	-	3025
 baseline	file	fsl-package/src/reader_protocol_projection.rs	-	8817
@@ -397,12 +396,10 @@ baseline	file	fsl-replay/src/planner/request.rs	-	3099
 baseline	file	fsl-replay/src/probability_certificate.rs	-	4829
 baseline	file	fsl-replay/src/probability_certificate/document.rs	-	4946
 baseline	file	fsl-replay/src/probability_certificate/document/instances.rs	-	6491
-baseline	file	fsl-replay/src/probability_certificate/document/mdp.rs	-	3052
 baseline	file	fsl-replay/src/probability_certificate/document/measure.rs	-	3495
 baseline	file	fsl-replay/src/probability_certificate/document/reset_long_run.rs	-	4517
 baseline	file	fsl-replay/src/probability_certificate/document/timed.rs	-	11001
 baseline	file	fsl-replay/src/probability_certificate/document/timed/elapsed/elapsed_region.rs	-	3477
-baseline	file	fsl-replay/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run.rs	-	5429
 baseline	file	fsl-replay/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/law_cell.rs	-	3632
 baseline	file	fsl-replay/src/probability_certificate/document/timed/window.rs	-	3603
 baseline	file	fsl-replay/src/proof_result.rs	-	7593

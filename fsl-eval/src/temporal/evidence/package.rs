@@ -409,9 +409,7 @@ impl<'p> EvidencePackage<'p> {
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, PackageMismatch> {
         let identities = match source.as_ref().map(|held| {
-            held.read
-                .source()
-                .selected_rows()
+            fsl_package::CheckedPackage::selected_rows(held.read.source())
                 .exact_identities(held.read.admitted(), budget)
         }) {
             Some(Ok(identities)) => identities,

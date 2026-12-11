@@ -245,7 +245,7 @@ fn assert_false_replay(wire: ReplayRequestWire) {
         },
     );
     let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
-        wire,
+        fsl_replay::ReplayRequest::decode(wire, ReplayLimits::default()),
         &packages,
         ReplayLimits::default(),
         &mut output_owner,
@@ -288,7 +288,7 @@ fn unresolved_internal_class_keeps_its_native_cause_and_request_locus() {
         },
     );
     let error = fsl_replay::replay(fsl_replay::ReplayJob::new(
-        wire,
+        fsl_replay::ReplayRequest::decode(wire, ReplayLimits::default()),
         &packages,
         ReplayLimits::default(),
         &mut output_owner,
@@ -344,7 +344,7 @@ fn each_supplied_list_reaches_only_its_root_or_dependency_refinement() {
         },
     );
     let error = fsl_replay::replay(fsl_replay::ReplayJob::new(
-        misassigned,
+        fsl_replay::ReplayRequest::decode(misassigned, ReplayLimits::default()),
         &packages,
         ReplayLimits::default(),
         &mut output_owner,

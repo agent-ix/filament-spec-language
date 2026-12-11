@@ -2846,26 +2846,27 @@ impl Disposition {
                                 }
                                 fields
                             }
-                            fsl_package_base::SourceEnumCatalogError::UnsupportedSourceScope(scope) => {
-                                BTreeMap::from([
-                                    (
-                                        "declaration",
-                                        serde_json::to_string(scope.declaration()).expect(
-                                            "admitted enum declaration metadata serializes",
-                                        ),
-                                    ),
-                                    (
-                                        "qualified_declaration",
-                                        serde_json::to_string(scope.qualified_declaration())
-                                            .expect("qualified enum declaration text serializes"),
-                                    ),
-                                ])
-                            }
+                            fsl_package_base::SourceEnumCatalogError::UnsupportedSourceScope(
+                                scope,
+                            ) => BTreeMap::from([
+                                (
+                                    "declaration",
+                                    serde_json::to_string(scope.declaration())
+                                        .expect("admitted enum declaration metadata serializes"),
+                                ),
+                                (
+                                    "qualified_declaration",
+                                    serde_json::to_string(scope.qualified_declaration())
+                                        .expect("qualified enum declaration text serializes"),
+                                ),
+                            ]),
                             fsl_package_base::SourceEnumCatalogError::Allocation
                             | fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant {
                                 ..
                             }
-                            | fsl_package_base::SourceEnumCatalogError::ConflictingMember { .. }
+                            | fsl_package_base::SourceEnumCatalogError::ConflictingMember {
+                                ..
+                            }
                             | fsl_package_base::SourceEnumCatalogError::MissingNativePermission
                             | fsl_package_base::SourceEnumCatalogError::MissingIdentityWitness => {
                                 BTreeMap::new()

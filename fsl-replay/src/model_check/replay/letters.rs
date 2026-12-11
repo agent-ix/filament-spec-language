@@ -5,7 +5,7 @@
 use super::refused;
 use super::ModelTraceRefusal;
 use super::Position;
-use crate::execute::ReplayRefusal;
+use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{Lasso, TemporalCounterexample, UndefinedLocus};
 use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;

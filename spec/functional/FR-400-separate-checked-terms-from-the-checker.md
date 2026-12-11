@@ -399,9 +399,11 @@ items.
 The check reads written source paths, so the requirement above does not reach:
 an item or re-export that a macro generates; a method call, field access or
 inferred type that reaches a checker item without writing its path; a checker
-type that appears only in the type arguments of a `type` alias or in the
-signature of an item defined outside the checker; a file included by a computed
-path or in expression position; and a module file named through `cfg_attr`.
+type that appears only in the type arguments of a `type` alias; a file included
+by a computed path or in expression position; and a module file named through
+`cfg_attr`. The signature of an item defined outside the checker, a glob
+re-export of the checker and the checker-side record and its accessor are
+[FR-060](FR-060-check-fsl-api-surface-boundary.md) T12-H's.
 
 A checker item still reached from the evaluator is allowed only by an entry
 that names its defining path, the ticket that removes it, the exact number of

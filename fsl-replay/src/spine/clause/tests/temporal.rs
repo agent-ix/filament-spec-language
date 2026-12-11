@@ -1010,7 +1010,12 @@ fn replay_observed(
         route: crate::ReplayRoute::Source {
             temporal_selections: &temporal_selections,
         },
-        ..crate::ReplayJob::new(wire, &packages, replay_limits, &mut output_owner)
+        ..crate::ReplayJob::new(
+            crate::ReplayRequest::decode(wire, replay_limits),
+            &packages,
+            replay_limits,
+            &mut output_owner,
+        )
     })
 }
 

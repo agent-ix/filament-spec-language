@@ -18,7 +18,7 @@ use fsl_eval::temporal::UndefinedCause;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
-use crate::execute::ReplayRefusal;
+use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::ModelStep;
 use crate::model_check::state_graph::{
     GraphEvidence, GraphUndefined, ModelLasso, ModelPath, TrapClosure, WitnessPath,

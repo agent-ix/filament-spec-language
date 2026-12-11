@@ -677,7 +677,7 @@ mod tests {
                 },
             );
             let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
-                request,
+                fsl_replay::ReplayRequest::decode(request, limits),
                 &fixture.packages,
                 limits,
                 &mut output_owner,
@@ -737,7 +737,7 @@ mod tests {
             .stage_limits
             .insert(fsl_foundation::Setting::I2WorkUnits.name().to_owned(), 0);
         let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
-            request,
+            fsl_replay::ReplayRequest::decode(request, fsl_replay::ReplayLimits::default()),
             &fixture.packages,
             fsl_replay::ReplayLimits::default(),
             &mut fsl_foundation::budget::OutputAdmission::new(

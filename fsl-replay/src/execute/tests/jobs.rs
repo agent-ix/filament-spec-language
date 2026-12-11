@@ -9,7 +9,10 @@ pub(super) fn replay(
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
-    crate::replay(crate::ReplayJob::new(wire, &packages, limits, &mut owner))
+    let request = ReplayRequest::decode(wire, limits);
+    crate::replay(crate::ReplayJob::new(
+        request, &packages, limits, &mut owner,
+    ))
 }
 
 pub(super) fn test_output_owner(
@@ -31,11 +34,12 @@ pub(super) fn replay_with_temporal_selections(
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
+    let request = ReplayRequest::decode(wire, limits);
     crate::replay(crate::ReplayJob {
         route: crate::ReplayRoute::Source {
             temporal_selections: selections,
         },
-        ..crate::ReplayJob::new(wire, &packages, limits, &mut owner)
+        ..crate::ReplayJob::new(request, &packages, limits, &mut owner)
     })
 }
 
@@ -46,9 +50,10 @@ pub(super) fn replay_with_cancel(
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
+    let request = ReplayRequest::decode(wire, limits);
     crate::replay(crate::ReplayJob {
         cancel: Some(cancel),
-        ..crate::ReplayJob::new(wire, &packages, limits, &mut owner)
+        ..crate::ReplayJob::new(request, &packages, limits, &mut owner)
     })
 }
 
@@ -60,11 +65,12 @@ pub(super) fn replay_with_cancel_and_temporal_selections(
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
+    let request = ReplayRequest::decode(wire, limits);
     crate::replay(crate::ReplayJob {
         route: crate::ReplayRoute::Source {
             temporal_selections: selections,
         },
         cancel: Some(cancel),
-        ..crate::ReplayJob::new(wire, &packages, limits, &mut owner)
+        ..crate::ReplayJob::new(request, &packages, limits, &mut owner)
     })
 }

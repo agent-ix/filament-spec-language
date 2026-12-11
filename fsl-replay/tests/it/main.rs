@@ -15,7 +15,7 @@ pub(crate) fn replay_with_model_input(
         },
     );
     fsl_replay::replay(fsl_replay::ReplayJob::new(
-        wire,
+        fsl_replay::ReplayRequest::decode(wire, limits),
         &packages,
         limits,
         &mut output_owner,
@@ -37,6 +37,7 @@ mod admitted_unit_facade;
 mod admitted_unit_root_only;
 mod admitted_wire_lookup;
 mod aggregate_dispatch;
+mod altered_clause;
 mod application_live_occurrences;
 mod call_replay_context;
 mod call_replay_context_root_only;
@@ -61,7 +62,6 @@ mod dispatch_link_compile;
 mod emit_admit_agreement;
 mod format_outcome_facade;
 mod hyper_finite_replay;
-mod altered_clause;
 mod hyper_identity;
 mod hyper_per_trace_clock;
 mod hyper_query;

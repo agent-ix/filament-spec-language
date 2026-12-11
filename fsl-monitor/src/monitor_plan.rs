@@ -341,7 +341,8 @@ pub fn produce(
     )
     .with_exact_positions(exact_positions)
     .with_step_reads({
-        let reads = fsl_eval::simulation::protocol::clause_step_reads(node);
+        let reads: fsl_eval::simulation::protocol::ClauseStepReads =
+            fsl_eval::simulation::protocol::clause_step_reads(node);
         if reads.message.is_empty() && reads.delivery.is_empty() && reads.effect.is_empty() {
             fsl_eval::simulation::protocol::StepReads::Unread
         } else {

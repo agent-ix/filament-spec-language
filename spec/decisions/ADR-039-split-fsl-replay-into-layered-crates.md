@@ -15,7 +15,8 @@ relationships:
 Accepted, 2026-12-09 (QSL-4407). Proposed 2026-12-04. Refines the layer-6 row of ADR-011 section
 6.1: `fsl-replay` stays the one crate that consumers name, and its body moves
 into the crates below. Amended 2026-12-10 (QSL-4421): the outcome document
-crate, settled cut 2, criterion 3 and the extraction plan.
+crate, settled cut 2, criterion 3 and the extraction plan. Amended 2026-12-10
+(QSL-4425): settled cuts 1 and 2 keep `protocol_analysis` in the engine rank.
 
 ## Context
 
@@ -73,22 +74,35 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
    `hyper_replay`, `finite_hyper_replay`, `graph_replay`, `race_replay`,
    `graph_evidence_read`), all of `refinement`, and `contract_check` move
    from the engine rank to the certificate rank, so each crate holds one
-   FR-1051 class. The B-11 service types they name in `execute`
-   (`PackageReadRefusal`, `recompile_with_temporal_selections`,
-   `ReplayRefusal`), `not_digitisable` and `protocol_analysis` move down with
-   them. Measured on the plan at acceptance: remapping the paths alone lowers
-   `items_upward` from 428 to 411 but raises `upward` from 116 to 127, so the
-   path rows in `replay-split.toml` change in the same pull request as the code
-   that moves those types down, not before it.
-2. The protocol engine's edge to the replay engine rank is cut. Cut 1 places
-   `protocol_analysis`, `ReplayRefusal` and `CauseCodecError` at the
-   certificate rank, below the engine, and they stay there. `ReplayRefusal`'s
-   fields reach above the base crate, so criterion 2 inverts it: a base item
-   that names `ReplayRefusal` or `CauseCodecError` carries a base-owned
-   payload. `protocol_analysis::arena` moves to the base crate only if a base
-   item names it, and its error type then carries that payload. The two
-   sources of the edge are `realize.rs` and `refinement_kernel/step_view.rs`;
-   `engine-homes.toml` records them as the only temporary edges until then.
+   FR-1051 class. The B-11 service items they name in `execute` (`ReplayRefusal` with its field types,
+   `PackageReadRefusal`, `request_limits`, `recompile`,
+   `recompile_with_temporal_selections`) and the B-12 module `not_digitisable`
+   move down with them, together with `model_check::graph_hyper`. The moved
+   services stay FR-1051 producer code that checker code may name; the
+   certificate rank holds checker code and these services only.
+   `protocol_analysis` stays in the engine rank (QSL-4425): FR-1051 classes it
+   as producer and out-of-scope code, and `protocol_analysis/settle.rs`
+   settles results without a checker. `refinement::protocol_witness` and
+   `refinement::step_view`, which name its types and which only producers use,
+   stay in the engine rank with it. FR-1051 still classes them as checker code
+   (`refinement/**`) until the rank-2 extraction reclasses them, together with
+   the two re-export pairs below: `step_view` names
+   `refinement::protocol_system`, so reclassing them is a change of its own.
+   Until `fsl-replay-engine`
+   is extracted, the two `pub use` lines of `refinement.rs` that re-export them
+   are the only upward references from the certificate rank. Measured on the
+   plan at acceptance: remapping the paths alone lowers `items_upward` from 428
+   to 411 but raises `upward` from 116 to 127, so the path rows in
+   `replay-split.toml` change in the same pull request as the code that moves
+   those types down, not before it.
+2. The protocol engine's edge to the replay engine rank stays open. Cut 1
+   places `ReplayRefusal` and `CauseCodecError` at the certificate rank, below
+   the engine; `protocol_analysis` stays at the engine rank. A base item that
+   names `ReplayRefusal` or `CauseCodecError` carries a base-owned payload
+   (criterion 2). The two sources of the edge, `realize.rs` and
+   `refinement_kernel/step_view.rs`, name `protocol_analysis::arena`;
+   `engine-homes.toml` records them as the only temporary edges until the arena
+   items they name move to the base crate or are inverted (criterion 1).
 3. The certified item carries the emitted package, so that
    `zone_certificate.rs` stops calling `emit_checked` (QSL-4442, QSL-4425).
 
@@ -184,6 +198,17 @@ spine function, which `from_check` also calls.
 `OutcomeDiagnostic` constructors that take them stay inherent in base.
 `ReplayResult::to_function_json` and `HyperProductIdentity::of` become free
 functions in the higher crate.
+
+**Certificate data that base modules read.**
+
+| Item | Read by | Verdict |
+| --- | --- | --- |
+| `ProductClosureCertificate` | `model_check::existential_outcome`, `model_check::hyper_outcome` | Open. Ranking the two modules as replay engine does not hold: the layer-A crate `fsl-engine-explicit` builds these outcomes, and ADR-040 lets an engine crate depend on `fsl-replay-base` only. `arch-lint crate-split` reads `fsl-replay/src` only, so it does not see that edge and its count would fall while the edge stayed |
+| `ProbabilityWitnessError` | `exact_probabilistic` | Open. Ranking `exact_probabilistic` as certificate check does not hold: ADR-040 D-3 keeps `ExactProbBuildIssue` and `ExactProbBuildRecord` in base, the probabilistic engine in `fsl-analyze` names `ExactProbBuildIssue` (an edge `arch-lint crate-split` does not see), and FR-1051 classes the file as producer code, which settled cut 1 keeps out of the checker crate |
+| `TaskTransitionTemplate` | `reference_codec` | The struct is in `task_transition` (base). Its methods are written in `certificate::task_product::wire`. At extraction `to_wire_with_references` and `from_wire_with_references` move down with the type. `from_wire`, `to_wire`, `same_identity` and the `pub(crate)` `read`, which `certificate::zone_certificate::wire` calls, use checker helpers: they become an extension trait in the certificate crate, and `read` is widened to it. The tests below that rank that call `from_wire` and `same_identity` (in `reference_codec` and `spine::run_value::accounting_tests`) move with them or compare wire values instead |
+| `TaskProductShapeRefusal` | `reference_codec::output` | Open. Moving the struct and its reason enum down adds public re-export member rows to the public-surface inventory, whichever path re-exports them |
+| `ZoneCertificate`, `CertEdge`, `CertNode` | `model_check::state_graph`, `reference_codec::output` | Open. Inversion (the envelope holds the certificate behind a base trait the checker implements) compiles, but `GraphEvidenceEnvelope::with_zone_certificate`, which the producer calls, is then written outside the type's module and the public-surface inventory counts it as new and unused |
+| `ProbabilityProductKey` | `product_action`, `proof_result` | Open. `from_canonical_bytes` is a checker codec entry in the FR-1051 lists; below the checker it needs a new trusted-base record |
 
 ### Known tool limits
 

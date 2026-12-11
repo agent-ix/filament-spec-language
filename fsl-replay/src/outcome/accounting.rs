@@ -12,11 +12,10 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedNodeId;
 use serde::{Deserialize, Serialize};
 
+use crate::shared_wire::MAX_SAFE_COUNT as MAX_COUNT;
+
 /// The accounting core of a native FSL analysis item.
 pub type ItemAccounting = AccountingRecord<crate::RecordedWarning>;
-
-/// The largest integer that RFC 8785 preserves exactly.
-const MAX_COUNT: u64 = (1 << 53) - 1;
 
 /// An FR-331 safe JSON count.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -425,7 +424,7 @@ pub enum AccountingError {
     #[error("accounting requires an owning stage for conflicting limit values")]
     ConflictingLimit,
     /// A JSON count cannot be represented exactly.
-    #[error("an accounting count exceeds the exact JSON integer range")]
+    #[error("{}", crate::shared_wire::UNSAFE_COUNT)]
     UnsafeCount,
     /// A provider Decimal cannot be represented as a native seed.
     #[error("an accounting seed exceeds unsigned 64-bit range")]
