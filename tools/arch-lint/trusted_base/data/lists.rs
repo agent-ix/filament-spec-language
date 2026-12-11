@@ -562,6 +562,10 @@ pub(super) const CODEC: &[(&str, &str)] = &[
         "C-2",
     ),
     (
+        "fsl_replay::certificate::simulation::undetermined_step",
+        "C-2",
+    ),
+    (
         "fsl_replay::shared_wire::diagnostic::RecordedDiagnosticStream::validate_catalog",
         "C-1",
     ),

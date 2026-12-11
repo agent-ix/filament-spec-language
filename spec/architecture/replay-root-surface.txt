@@ -1360,6 +1360,7 @@ use test_trace_wire
 use timed_certificate_model_state
 use undefined_finding
 use undefined_reason
+use undetermined_step
 use value_parity_obligation
 use with_model_output_context
 use with_native_protocol_prefix
