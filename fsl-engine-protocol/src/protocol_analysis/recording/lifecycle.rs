@@ -3763,7 +3763,7 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         &AdmittedRecording,
         Option<&NodeKey>,
     ) -> Result<
-        Arc<fsl_replay::outcome::ProtocolConformanceOutput>,
+        Arc<fsl_replay::outcome::RecordingConformanceOutput>,
         RecordingRefusal,
     >,
 ) -> Result<Arc<super::RecordingAssessment>, RecordingRefusal> {
