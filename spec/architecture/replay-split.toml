@@ -27,10 +27,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 21
+upward = 19
 sideways = 0
 scc_modules = 31
-items_upward = 136
+items_upward = 135
 items_sideways = 0
 
 [[crates]]
@@ -92,7 +92,6 @@ paths = [
     "model_check", "monitor_plan", "protocol_analysis",
     "scalar", "scalar_smt", "statistical", "value_check",
     "spine::protocol_premises", "spine::protocol_proof", "spine::protocol_structure",
-    "spine::native_result::protocol",
 ]
 
 [[crates]]
