@@ -186,52 +186,39 @@ mod footprint_adapter;
 mod observations;
 pub(crate) use observations::observations_of;
 
-/// The selected model population covering `object` by conformance.
-///
-/// # Errors
-/// Returns the ascending declaration keys when several populations cover the object.
-#[implements("FR-104-AC-5")]
-pub fn covering_population(
-    model: &fsl_semantics_model::model::state::StateModel,
-    object: filament_exact::EffectiveId,
-) -> Result<
-    Option<filament_checked::model::population::PopulationDomain>,
-    Vec<filament_checked::key::DeclarationKey>,
-> {
+/// Establish and retain the selected population domains once for later model
+/// reads. Runtime lookup still chooses domains using its evaluation-time type.
+#[implements("FR-104-AC-5", "FR-336-AC-7")]
+pub fn retain_model_population_domains(
+    model: &mut fsl_semantics_model::model::state::StateModel,
+) {
     let tables = fsl_semantics_model::model::state::selected_declaration_tables(model);
-    let no_bounds = std::collections::BTreeMap::new();
-    let tables: Vec<_> = tables.iter().map(|table| (table, &no_bounds)).collect();
-    fsl_semantics_model::model::state::population_candidates(
-        &tables,
-        object,
-        model.type_environment(),
-    )
-    .map(|candidate| {
-        candidate.map(|(member, ordinal, maximum)| {
-            filament_checked::construct::population_domain(member, ordinal, maximum)
+    let mut package_roots = std::collections::BTreeSet::new();
+    let domains = tables
+        .iter()
+        .filter(|table| package_roots.insert(table.selection.identity.as_str()))
+        .flat_map(|table| {
+            table
+                .population_domains()
+                .filter_map(|(ordinal, population, canonical)| {
+                    let members = population
+                        .member_types
+                        .iter()
+                        .filter_map(|member| {
+                            table.types.iter().find_map(|(identity, declared)| {
+                                (declared == member).then(|| identity.clone())
+                            })
+                        })
+                        .collect();
+                    Some((
+                        population.key.clone(),
+                        members,
+                        filament_checked::construct::population_domain(canonical, ordinal, None),
+                    ))
+                })
         })
-    })
-}
-
-/// The selected model populations whose member types overlap `object`.
-#[implements("FR-336-AC-7")]
-pub fn overlapping_populations(
-    model: &fsl_semantics_model::model::state::StateModel,
-    object: filament_exact::EffectiveId,
-) -> Vec<filament_checked::model::population::PopulationDomain> {
-    let tables = fsl_semantics_model::model::state::selected_declaration_tables(model);
-    let no_bounds = std::collections::BTreeMap::new();
-    let tables: Vec<_> = tables.iter().map(|table| (table, &no_bounds)).collect();
-    fsl_semantics_model::model::state::overlapping_population_candidates(
-        &tables,
-        object,
-        model.type_environment(),
-    )
-    .into_iter()
-    .map(|(member, ordinal, maximum)| {
-        filament_checked::construct::population_domain(member, ordinal, maximum)
-    })
-    .collect()
+        .collect();
+    model.retain_population_domains(domains);
 }
 mod hybrid;
 mod hybrid_locus;

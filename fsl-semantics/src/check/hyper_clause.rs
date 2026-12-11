@@ -306,8 +306,7 @@ impl PackageHyperForm {
     #[implements("FR-172-AC-10")]
     pub fn bind_populations(&mut self, model: &StateModel) {
         for parameter in &mut self.parameters {
-            parameter.populations =
-                crate::check::overlapping_populations(model, parameter.object.clone());
+            parameter.populations = model.overlapping_populations(parameter.object.clone());
         }
     }
 }

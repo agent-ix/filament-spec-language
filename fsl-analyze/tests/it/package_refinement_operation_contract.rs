@@ -749,7 +749,8 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
         }),
         "the admitted package input contains the Unmapped invariant"
     );
-    let unmapped_population = fsl_semantics::check::covering_population(&model, unmapped_identity)
+    let unmapped_population = model
+        .covering_population(unmapped_identity)
         .expect("one population covers the unmapped type")
         .expect("the open population covers the unmapped type");
     let unmapped_domain = model
