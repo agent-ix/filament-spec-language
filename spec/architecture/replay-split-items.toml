@@ -40,12 +40,6 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "certificate::CertificateRule"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
 item = "certificate::product::ProductClosureCertificate"
 class = "move-down"
 held_by = ["#4555"]
@@ -238,46 +232,10 @@ held_by = ["#4555"]
 note = "envelopes -> settle"
 
 [[item]]
-item = "proof_result::plugin_replay::PluginReplayContext"
-class = "move-down"
-held_by = ["#4555", "#4556", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "proof_result::plugin_replay::PluginReplayInvocation"
-class = "move-down"
-held_by = []
-note = "envelopes -> settle"
-
-[[item]]
-item = "proof_result::plugin_replay::PluginReplayRefusal"
-class = "move-down"
-held_by = ["#4555", "#4556", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
 item = "protocol_analysis::admit_native_protocol_charge"
 class = "move-down"
 held_by = ["#4555"]
 note = "envelopes -> engine; function or constant, body not checked"
-
-[[item]]
-item = "protocol_analysis::ProtocolAnalysisEvidence"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "protocol_analysis::ProtocolAnalysisKey"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "protocol_analysis::ProtocolReplayResult"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
 
 [[item]]
 item = "refinement::protocol_witness::RefinementWitness"
@@ -1189,4 +1147,3 @@ item = "statistical::WitnessValue"
 class = "move-down"
 held_by = ["#4555"]
 note = "envelopes -> engine"
-

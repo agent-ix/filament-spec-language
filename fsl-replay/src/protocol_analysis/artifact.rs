@@ -11,8 +11,8 @@ use fsl_package::protocol_view::PortRef;
 use ix_trace_rs::implements;
 
 use super::{
-    Action, BranchMerge, ChoiceBasis, DecisionKind, GlobalStructure, MissingMember,
-    ProtocolAnalysisKey,
+    BranchMerge, ChoiceBasis, DecisionOwner, GlobalStructure, MissingMember,
+    ProjectionCounterexample, ProjectionDecision, ProtocolAnalysisKey, WalkDisagreement,
 };
 use crate::identity::TracePosition;
 use crate::result::{DecidingElement, SeparatingWitnessRecord};
@@ -156,112 +156,6 @@ pub struct ProjectionWitness {
     pub correspondence: Correspondence,
     /// One entry per choice, ascending.
     pub merge_evidence: Vec<MergeEvidence>,
-}
-
-/// The owner of a projection decision point.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum DecisionOwner {
-    /// A protocol role owns the decision.
-    Role(CheckedNodeId),
-    /// The environment owns the decision.
-    Environment,
-}
-
-/// A projection decision point that distinguishes a truthful counterexample
-/// (FR-890-AC-5).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProjectionDecision {
-    /// A choice or repeat guard read whose branches do not merge for the
-    /// projected role.
-    Choice {
-        /// Whether the decision point is a `choice` or a `repeat`.
-        point: DecisionKind,
-        /// The decision point's node.
-        choice: CheckedNodeId,
-        /// The choice owner.
-        owner: DecisionOwner,
-        /// The two case body nodes.
-        cases: [CheckedNodeId; 2],
-        /// Paths from the choice to the divergent actions.
-        paths: [Vec<PortRef>; 2],
-        /// The divergent actions, or `None` for branch end.
-        actions: Box<[Option<Action>; 2]>,
-    },
-    /// A replicated role instance is scheduled to act before receiving a
-    /// message that pins this event to that instance.
-    ActingInstance {
-        /// The first send event on a possible instance thread.
-        event: PortRef,
-        /// Scheduling an acting instance belongs to the environment.
-        owner: DecisionOwner,
-        /// The two distinct live instances the environment may schedule.
-        instances: [u64; 2],
-        /// The authored role maximum permitting these instances.
-        maximum: u64,
-    },
-}
-
-/// A minimal counterexample (PA-11, PA-25).
-#[derive(Debug)]
-pub struct ProjectionCounterexample {
-    /// The structural key.
-    pub key: ProtocolAnalysisKey,
-    /// The projected role.
-    pub role: CheckedNodeId,
-    /// The decision and its two divergent ways.
-    pub decision: ProjectionDecision,
-    /// The FR-351 record (PA-24).
-    pub separating_witness: SeparatingWitnessRecord,
-}
-
-impl ProjectionCounterexample {
-    /// The length PA-11 minimises: the sum of the two paths' event counts.
-    #[must_use]
-    pub fn length(&self) -> usize {
-        match &self.decision {
-            ProjectionDecision::Choice { paths, .. } => paths[0].len() + paths[1].len(),
-            ProjectionDecision::ActingInstance { .. } => 1,
-        }
-    }
-
-    /// The choice node when this is a choice counterexample.
-    #[must_use]
-    pub fn choice(&self) -> Option<&CheckedNodeId> {
-        match &self.decision {
-            ProjectionDecision::Choice { choice, .. } => Some(choice),
-            ProjectionDecision::ActingInstance { .. } => None,
-        }
-    }
-
-    /// The choice owner when this is a choice counterexample.
-    #[must_use]
-    pub fn owner(&self) -> Option<&DecisionOwner> {
-        match &self.decision {
-            ProjectionDecision::Choice { owner, .. } => Some(owner),
-            ProjectionDecision::ActingInstance { .. } => None,
-        }
-    }
-
-    /// The indexed choice case, path and action when this is a choice counterexample.
-    #[must_use]
-    pub fn choice_side(
-        &self,
-        side: usize,
-    ) -> Option<(&CheckedNodeId, &[PortRef], Option<&Action>)> {
-        match &self.decision {
-            ProjectionDecision::Choice {
-                cases,
-                paths,
-                actions,
-                ..
-            } => Some((
-                cases.get(side)?,
-                paths.get(side)?.as_slice(),
-                actions.get(side)?.as_ref(),
-            )),
-            ProjectionDecision::ActingInstance { .. } => None,
-        }
-    }
 }
 
 /// The malformed member of an `assessed_root`.
@@ -614,50 +508,6 @@ impl AssessedRoot {
     }
 }
 
-/// The evidence a `ReplaySource::ProtocolAnalysis` request carries: the
-/// counterexample to re-walk (PA-20).
-#[derive(Debug)]
-pub struct ProtocolAnalysisEvidence {
-    /// The counterexample.
-    pub counterexample: ProjectionCounterexample,
-}
-
-impl ProtocolAnalysisEvidence {
-    /// The evidence's measured encoded size.
-    #[must_use]
-    pub fn measured_bytes(&self) -> usize {
-        let ce = &self.counterexample;
-        let paths = match &ce.decision {
-            ProjectionDecision::Choice { paths, .. } => {
-                (paths[0].len() + paths[1].len()) * std::mem::size_of::<PortRef>()
-            }
-            ProjectionDecision::ActingInstance { .. } => 0,
-        };
-        std::mem::size_of_val(ce) + paths + ce.separating_witness.measured_bytes()
-    }
-}
-
-/// Why a counterexample's replay disagrees with the checked graph.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum WalkDisagreement {
-    /// The named choice is no choice of the graph.
-    UnknownChoice,
-    /// The role is told the outcome (or owns the choice), so nothing need
-    /// merge there.
-    NotMustMerge,
-    /// A step is not an admitted successor of its predecessor.
-    StepNotSuccessor(PortRef),
-    /// A path does not end at its stated action, or the action is not the
-    /// role's.
-    ActionMismatch,
-    /// A path leaves the case it is stated for.
-    WrongBranch,
-    /// The two cases merge, or diverge elsewhere than stated.
-    NotTheStatedDivergence,
-    /// A branch holds events beyond the horizon.
-    Cut,
-}
-
 /// The replay walk of a projection counterexample: it re-walks both paths
 /// against the structure, checks each step is an admitted successor, and
 /// that the walk ends in the stated divergence (PA-20).
@@ -768,34 +618,5 @@ pub fn replay_projection_counterexample(
             Ok(())
         }
         ProjectionDecision::ActingInstance { .. } => Err(WalkDisagreement::ActionMismatch),
-    }
-}
-
-/// How a counterexample replay settled (ADR-018 SM-7).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProtocolReplaySettlement {
-    /// The walk reproduced the stated divergence.
-    Reproduced,
-    /// The walk disagrees with the checked graph.
-    Inconclusive(WalkDisagreement),
-}
-
-/// The result of the `ReplaySource::ProtocolAnalysis` arm.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProtocolReplayResult {
-    /// The settlement.
-    pub settlement: ProtocolReplaySettlement,
-}
-
-impl ProtocolReplayResult {
-    /// The category the result carries: a reproduced walk is a success, a
-    /// disagreeing one `inconclusive`.
-    #[must_use]
-    pub fn category(&self) -> filament_semantic_value::catalog::Category {
-        use filament_semantic_value::catalog::Category;
-        match self.settlement {
-            ProtocolReplaySettlement::Reproduced => Category::Success,
-            ProtocolReplaySettlement::Inconclusive(_) => Category::Inconclusive,
-        }
     }
 }
