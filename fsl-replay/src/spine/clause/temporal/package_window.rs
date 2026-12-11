@@ -643,7 +643,7 @@ impl<'a, 'p> Context<'a, 'p> {
                             admitted_late: Vec::new(),
                             unmatched_admissions: Vec::new(),
                             correction: None,
-                            key: super::super::correction::EvidenceKey::new(
+                            key: crate::spine::evidence_ledger::EvidenceKey::new(
                                 self.package.package().name().to_owned(),
                                 key,
                                 self.claim.origin().role().as_str().to_owned(),
@@ -675,7 +675,7 @@ impl<'a, 'p> Context<'a, 'p> {
                 evaluation.premises,
                 evaluation.identity,
             ),
-            super::super::correction::EvidenceKey::new(
+            crate::spine::evidence_ledger::EvidenceKey::new(
                 self.package.package().name().to_owned(),
                 key,
                 self.claim.origin().role().as_str().to_owned(),

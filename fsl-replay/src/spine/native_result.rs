@@ -89,7 +89,7 @@ pub enum NativeRunResultError {
     TemporalBasis,
     /// The finite-window result's correction relation is refused (FR-526).
     #[error("the correction relation is refused: {0}")]
-    Correction(#[from] super::clause::CorrectionRefusal),
+    Correction(#[from] super::CorrectionRefusal),
     /// The report's progress ledger has no document form.
     #[error("cannot write the progress ledger: {0}")]
     Ledger(LocatedReason),
@@ -1082,7 +1082,7 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
                             .and_then(|fields| fields.get("reason"))
                             .and_then(FieldValue::text)
                             .is_some_and(|reason| {
-                                super::clause::TRACE_REFUSAL_REASONS.contains(&reason)
+                                super::run_vocabulary::TRACE_REFUSAL_REASONS.contains(&reason)
                             })
                 });
             if trace_refusal {
@@ -2333,7 +2333,7 @@ pub fn read_native_run_result_bounded(
                 )
             };
             let bytes = serde_json::to_vec(ledger).map_err(|error| invalid(error.to_string()))?;
-            super::clause::read_ledger(&bytes).map_err(|error| invalid(error.to_string()))?;
+            super::read_ledger(&bytes).map_err(|error| invalid(error.to_string()))?;
         }
         if let Some(value) = splice.temporal.into_inner() {
             let record = temporal::decode_native(value, &mut budget)?;
@@ -3478,7 +3478,7 @@ pub fn temporal_disposition_json(
     use super::{TemporalUndefinedCause, TemporalVerdict};
     let (category, basis, truth, outcome, temporal) = match result {
         Ok(evaluated) => {
-            let verdict = super::clause::verdict(evaluated);
+            let verdict = super::temporal_verdict::verdict(evaluated);
             let category = verdict.category();
             let basis = verdict.basis().as_str();
             match &verdict {
@@ -3522,7 +3522,7 @@ pub fn temporal_disposition_json(
             }
         }
         Err(refused) => {
-            let refusal = super::clause::trace_refusal(refused);
+            let refusal = super::temporal_verdict::trace_refusal(refused);
             let category = Code::from_code(refusal.catalog_code().code()).map_or(
                 filament_semantic_value::catalog::Category::InternalFailure,
                 |code| code.category(),
@@ -3889,7 +3889,7 @@ fn write_document(
     let ledger = report
         .ledger
         .as_ref()
-        .map(|ledger| super::clause::write_ledger(ledger).map_err(NativeRunResultError::Ledger))
+        .map(|ledger| super::write_ledger(ledger).map_err(NativeRunResultError::Ledger))
         .transpose()?;
     let window = report.finite_window.as_ref();
     // FR-526: the result's place in its correction chain, settled from the

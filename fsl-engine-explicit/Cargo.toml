@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "fsl-engine-explicit"
+version = "0.2.4"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "ADR-040 layer A2: explicit-state model checking."
+
+[dependencies]
+filament-canonical = { workspace = true }
+filament-checked = { workspace = true }
+filament-contract-model = { workspace = true }
+filament-exact = { workspace = true }
+filament-semantic-value = { workspace = true }
+filament-walk = { workspace = true }
+fsl-engine-kernel = { path = "../fsl-engine-kernel" }
+fsl-eval = { path = "../fsl-eval" }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-package-base = { path = "../fsl-package-base" }
+fsl-package = { path = "../fsl-package" }
+fsl-replay = { path = "../fsl-replay" }
+fsl-route = { path = "../fsl-route" }
+fsl-semantics = { path = "../fsl-semantics" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+num-bigint = "0.4.8"
+num-integer = "0.1.47"
+num-traits = "0.2.19"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.10.9"
+smallvec = "1.16.0"
+thiserror = "2.0.20"
+
+[features]
+default = []
+engine-probe = ["fsl-eval/engine-probe"]
+test-support = ["fsl-engine-kernel/test-support", "fsl-eval/test-support", "fsl-replay/test-support"]
+
+[dev-dependencies]
+filament-canonical = { workspace = true }
+filament-specification = { workspace = true }
+fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"] }
+fsl-cst = { path = "../fsl-cst" }
+fsl-forms = { path = "../fsl-forms" }
+fsl-model-intake = { path = "../fsl-model-intake" }
+fsl-package = { path = "../fsl-package", features = ["test-support"] }
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = "deny"

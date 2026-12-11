@@ -20,6 +20,8 @@ pub(in crate::check) struct Clauses {
     /// The name and name span of every declared state clause.
     pub(in crate::check) state_clause_names: Vec<(String, Span)>,
     pub(in crate::check) operation_clauses: Vec<CheckedOperationClause>,
+    /// The FSL facts of each kept operation clause.
+    pub(in crate::check) operation_clause_facts: OperationFacts,
     pub(in crate::check) type_invariants: Vec<type_invariant::TypeInvariantDraft>,
     /// By type invariant, in the order of `type_invariants`, its `carried`.
     pub(in crate::check) type_invariant_carried: Vec<bool>,
@@ -29,6 +31,9 @@ pub(in crate::check) struct Clauses {
     pub(in crate::check) precondition_reads: Vec<probabilistic::PreconditionRead>,
     pub(in crate::check) timed_models: Vec<TimedModelDraft>,
 }
+
+type OperationFacts =
+    BTreeMap<source_facts::OperationClauseKey, source_facts::OperationClauseFacts>;
 
 /// A step reached a refusal that ends the check.
 struct Halt;
@@ -104,7 +109,7 @@ fn type_clauses(
     // precondition, so a read of a random parameter refuses.
     let mut precondition_reads = Vec::new();
     let state = type_state_clauses(typing, state_clauses, unit, &mut precondition_reads)?;
-    let operation_clauses =
+    let (operation_clauses, operation_clause_facts) =
         type_operation_clauses(typing, &operation_clauses, &mut precondition_reads)?;
     let (type_invariants, type_invariant_carried) =
         type_type_invariants(typing, &type_invariants, functions, spans)?;
@@ -116,6 +121,7 @@ fn type_clauses(
         state_clause_forms: state.forms,
         state_clause_names: state.names,
         operation_clauses,
+        operation_clause_facts,
         type_invariants,
         type_invariant_carried,
         terminals,
@@ -324,7 +330,7 @@ fn type_operation_clauses(
     typing: &mut Typing<'_, '_>,
     forms: &[OperationClauseDeclaration],
     precondition_reads: &mut Vec<probabilistic::PreconditionRead>,
-) -> Result<Vec<CheckedOperationClause>, Halt> {
+) -> Result<(Vec<CheckedOperationClause>, OperationFacts), Halt> {
     let Typing {
         environment,
         run,
@@ -336,6 +342,7 @@ fn type_operation_clauses(
     // adds no checked state clause, claim or requirement record: it
     // yields a refusal or nothing.
     let mut operation_clauses = Vec::with_capacity(forms.len());
+    let mut operation_clause_facts = OperationFacts::new();
     for clause in forms {
         let location = clause.location();
         let declarations = state_clause::ClauseDeclarations {
@@ -374,7 +381,7 @@ fn type_operation_clauses(
                 operation_clauses.push(operation_clause::checked_operation_clause(
                     clause,
                     checked,
-                    &environment.scope.facts,
+                    &mut operation_clause_facts,
                 ));
             }
             Err(refusal) => {
@@ -386,7 +393,7 @@ fn type_operation_clauses(
             }
         }
     }
-    Ok(operation_clauses)
+    Ok((operation_clauses, operation_clause_facts))
 }
 
 /// The checked type invariants, and the `carried` of each.

@@ -17,172 +17,14 @@ use std::cmp::Ordering;
 use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
 use serde::ser::SerializeSeq;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Serialize, Serializer};
 
 use super::{ClauseRunReport, FiniteWindowReportView};
-use crate::spine::NativeRunResultError;
-
-/// The format tag of the evidence ledger file a run writes (FR-975).
-pub const EVIDENCE_LEDGER_FORMAT: &str =
-    fsl_foundation::wire_format::WireFormat::EvidenceLedger.as_str();
-
-/// The largest `lineage` the file form carries (FR-975).
-const LINEAGE_CEILING: u64 = 9_007_199_254_740_991;
-
-/// The relation of a run's result to an earlier one (FR-526).
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub enum RunRelation {
-    /// The first result of a chain (the default).
-    #[default]
-    Original,
-    /// The result replaces the predecessor with this `result_identity`.
-    Superseding(String),
-    /// The result retracts the predecessor with this `result_identity`.
-    Invalidating(String),
-}
-
-impl RunRelation {
-    /// The relation's kind label.
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Original => "original",
-            Self::Superseding(_) => "superseding",
-            Self::Invalidating(_) => "invalidating",
-        }
-    }
-
-    /// The predecessor's `result_identity`, for a correction.
-    pub fn predecessor(&self) -> Option<&str> {
-        match self {
-            Self::Original => None,
-            Self::Superseding(previous) | Self::Invalidating(previous) => Some(previous),
-        }
-    }
-
-    /// The run result's `relation` member: `"original"`, or
-    /// `{"superseding": ID}` / `{"invalidating": ID}`.
-    pub fn wire(&self) -> serde_json::Value {
-        match self.predecessor() {
-            None => serde_json::json!(self.kind()),
-            Some(previous) => serde_json::json!({ self.kind(): previous }),
-        }
-    }
-}
-
-/// The evidence ledger file a run writes and a correction reads (FR-975).
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EvidenceLedgerFile {
-    format: String,
-    results: Vec<LedgerResult>,
-}
-
-/// The obligation instance an evidence ledger entry is of (FR-975 `key`).
-/// Its derived order is the file's entry order: package, clause, occurrence
-/// role and ordinal, then trigger with `null` first.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EvidenceKey {
-    package: String,
-    clause: String,
-    occurrence: KeyOccurrence,
-    #[serde(deserialize_with = "nullable")]
-    trigger: Option<String>,
-}
-
-impl EvidenceKey {
-    /// The key of `clause` (its declaration node key's canonical text) at
-    /// the occurrence `{ role, ordinal }` of `package`, assessing no trigger
-    /// instance.
-    pub fn new(package: String, clause: String, role: String, ordinal: u64) -> Self {
-        Self {
-            package,
-            clause,
-            occurrence: KeyOccurrence { role, ordinal },
-            trigger: None,
-        }
-    }
-}
-
-/// The selected clause occurrence (FR-516 `occurrence`).
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct KeyOccurrence {
-    role: String,
-    ordinal: u64,
-}
-
-/// One obligation instance's latest result in the ledger.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LedgerResult {
-    key: EvidenceKey,
-    result_identity: String,
-    input_identity: String,
-    #[serde(deserialize_with = "nullable")]
-    correspondence: Option<serde_json::Value>,
-    lineage: u64,
-    superseded: Vec<String>,
-}
-
-/// A member that must be present and may be `null`.
-fn nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer)
-}
-
-/// A malformed evidence ledger file.
-#[derive(Debug, thiserror::Error)]
-#[error("a closed {EVIDENCE_LEDGER_FORMAT} document: {reason}")]
-pub struct EvidenceLedgerReadError {
-    /// Why the file is not one.
-    pub reason: String,
-}
-
-/// Read the evidence ledger file a prior run wrote.
-///
-/// # Errors
-///
-/// [`EvidenceLedgerReadError`] for bytes that are not a closed ledger
-/// document of [`EVIDENCE_LEDGER_FORMAT`]: not JSON, a duplicate, missing or
-/// unknown member, another `format`, entries out of key order or repeating a
-/// key, a `lineage` past the ceiling, or a `superseded` list whose length
-/// differs from its entry's `lineage`.
-#[ix_trace_rs::string_edge]
-pub fn read_evidence_ledger(bytes: &[u8]) -> Result<EvidenceLedgerFile, EvidenceLedgerReadError> {
-    // The canonical reader refuses duplicate members before serde sees them.
-    filament_canonical::read(bytes, u64::MAX).map_err(|error| malformed(error.to_string()))?;
-    let ledger: EvidenceLedgerFile =
-        serde_json::from_slice(bytes).map_err(|error| malformed(error.to_string()))?;
-    if ledger.format != EVIDENCE_LEDGER_FORMAT {
-        return Err(malformed(format!("format {:?}", ledger.format)));
-    }
-    if ledger
-        .results
-        .windows(2)
-        .any(|pair| pair[0].key >= pair[1].key)
-    {
-        return Err(malformed(
-            "results are in ascending key order with no key repeated",
-        ));
-    }
-    for (index, entry) in ledger.results.iter().enumerate() {
-        if entry.lineage > LINEAGE_CEILING {
-            return Err(malformed(format!(
-                "results[{index}].lineage is at most {LINEAGE_CEILING}"
-            )));
-        }
-        if u64::try_from(entry.superseded.len()).ok() != Some(entry.lineage) {
-            return Err(malformed(format!(
-                "results[{index}].superseded holds as many identities as its lineage"
-            )));
-        }
-    }
-    Ok(ledger)
-}
+use crate::spine::evidence_ledger::{
+    CorrectionRefusal, EvidenceKey, EvidenceLedgerFile, LedgerResult, RunRelation,
+    EVIDENCE_LEDGER_FORMAT, LINEAGE_CEILING,
+};
+use crate::spine::{ClauseRunSelection, NativeRunResultError, TraceInput};
 
 /// FR-526: a finite-window result's place in its correction chain.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -198,29 +40,6 @@ pub struct CorrectionRecord {
     pub lineage: u64,
     /// The updated ledger, in its file form.
     pub ledger: serde_json::Value,
-}
-
-/// A relation the run refuses (FR-526, FR-966): stage `evaluate`,
-/// `invalid_runtime_input`/`invalid-value`, its `cause` and `member`.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("the correction is refused at member {member}: {cause}")]
-pub struct CorrectionRefusal {
-    /// The FR-516 cause.
-    pub cause: &'static str,
-    /// The request member at fault: `relation` or `admit_late`.
-    pub member: &'static str,
-    /// For `admitted-not-late`, the name no late observation carries.
-    pub observation: Option<String>,
-}
-
-impl CorrectionRefusal {
-    fn of(cause: &'static str, member: &'static str) -> Self {
-        Self {
-            cause,
-            member,
-            observation: None,
-        }
-    }
 }
 
 /// Settle the relation of the finite-window result in `report` against
@@ -368,7 +187,7 @@ fn correction(
 #[implements("FR-526-AC-1", "FR-526-AC-3", "FSpec-FR-331-AC-87")]
 pub fn settle_run_correction(
     report: &mut ClauseRunReport,
-    selection: &super::ClauseRunSelection,
+    selection: &ClauseRunSelection,
     owner: &mut OutputAdmission,
 ) -> Result<(), NativeRunResultError> {
     let record = match run_correction(report, selection, Some(owner))? {
@@ -394,7 +213,7 @@ pub fn settle_run_correction(
 #[implements("FR-526-AC-1", "FR-526-AC-3", "FSpec-FR-331-AC-87")]
 pub(crate) fn run_correction<'a>(
     report: &'a ClauseRunReport,
-    selection: &super::ClauseRunSelection,
+    selection: &ClauseRunSelection,
     owner: Option<&mut OutputAdmission>,
 ) -> Result<Option<Cow<'a, CorrectionRecord>>, NativeRunResultError> {
     let Some(window) = report.finite_window.as_ref() else {
@@ -403,12 +222,12 @@ pub(crate) fn run_correction<'a>(
     if let Some(record) = window.correction() {
         return Ok(Some(Cow::Borrowed(record)));
     }
-    let (super::ClauseRunSelection::Temporal { trace, .. }
-    | super::ClauseRunSelection::SampledTemporal { trace, .. }) = selection
+    let (ClauseRunSelection::Temporal { trace, .. }
+    | ClauseRunSelection::SampledTemporal { trace, .. }) = selection
     else {
         return Ok(None);
     };
-    let super::TraceInput::Timestamped { window: input, .. } = trace else {
+    let TraceInput::Timestamped { window: input, .. } = trace else {
         return Ok(None);
     };
     let late = &input.late;
@@ -674,16 +493,10 @@ fn materialize_ledger(
     Ok(serde_json::to_value(projected)?)
 }
 
-/// Builds a malformed evidence-ledger refusal.
-fn malformed(reason: impl Into<String>) -> EvidenceLedgerReadError {
-    EvidenceLedgerReadError {
-        reason: reason.into(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::spine::read_evidence_ledger;
     use ix_trace_rs::trace;
 
     fn entry(package: &str, lineage: u64) -> serde_json::Value {
