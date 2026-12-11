@@ -4,6 +4,8 @@
 
 pub mod finite_replay;
 pub mod manifest;
+pub mod native_prefix;
+pub use native_prefix::{with_producer_native_protocol_prefix, ProducerNativeProtocolPrefixView};
 pub mod obligation_order;
 pub mod profile;
 pub mod project;
