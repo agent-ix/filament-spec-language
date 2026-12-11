@@ -373,8 +373,11 @@ fn synthesis_refusal_document(unit: Option<&str>, member: Value, package: bool) 
     let document = error.outcome_document(fsl_replay::Operation::Execute);
     (
         error.category().exit_code(),
-        serde_json::from_slice(&document.to_bytes().expect("native outcome bytes"))
-            .expect("native outcome JSON"),
+        serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&document)
+                .expect("native outcome bytes"),
+        )
+        .expect("native outcome JSON"),
     )
 }
 
@@ -435,9 +438,11 @@ fn v1_run_019_refusal_packet_matches_the_native_outcome() {
     ))
     .expect_err("V1-RUN-019 selects an undeclared synthesis declaration");
     let actual = error.outcome_document(fsl_replay::Operation::Execute);
-    let actual: Value =
-        serde_json::from_slice(&actual.to_bytes().expect("native outcome serializes"))
-            .expect("native outcome is JSON");
+    let actual: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&actual)
+            .expect("native outcome serializes"),
+    )
+    .expect("native outcome is JSON");
     assert_eq!(error.category().exit_code(), 20, "{actual}");
     assert_eq!(actual, expected_packet["refusal"]["value"]);
 }

@@ -15,7 +15,6 @@ pub(crate) mod fairness;
 pub(crate) mod diagnostic;
 mod diagnostic_measure;
 pub mod graph_evidence;
-pub(crate) mod key_scope;
 mod located_reason;
 pub(crate) mod model_step;
 pub mod node_id_text;

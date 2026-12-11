@@ -4,7 +4,6 @@
 //! `TemporalCounterexample` over a model subject, and canonical assignments.
 
 use crate::written_operation::OperationIdentities;
-use crate::{TaskProductTransition, TaskTransitionIdentity};
 use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -15,15 +14,23 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::SubjectTransition;
 use fsl_foundation::node_wire::node_key_to_json;
+use fsl_foundation::task_transition::{
+    TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
+};
 use ix_trace_rs::implements;
 use serde_json::{json, Value as Json};
 use std::any::{Any, TypeId};
 
 use super::undefined_reason;
+use crate::exact_probabilistic::{ProbabilisticCounterexample, ProbabilityUndefinedWitness};
 use crate::model_check::counterexample::{
-    ClosureStutter, CounterexampleKind, ModelStep, Race, StepSite, TemporalCounterexample,
+    ClosureStutter, CounterexampleKind, Lasso, LoopProofFailure, LoopProofObligation,
+    ModelClauseCounterexample, ModelStep, Race, StepSite, TemporalCounterexample,
     UndefinedEvaluation, UndefinedLocus,
 };
+use crate::model_check::hyper_counterexample::HyperCounterexample;
+use crate::product_action::ProductAction;
+use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
 use crate::proof_result::refinement_values::{RefinementFailure, StepRejection};
 use crate::shared_wire::graph_evidence::{
     GraphArm, GraphBinding, GraphEvidenceDocument, GraphEvidenceTag, GraphInstanceDocument,
@@ -380,7 +387,7 @@ fn read_document_with(
     closure_alphabet: bool,
     native: bool,
 ) -> Result<(TaskProductCounterexampleDocument, NativeParts), TemporalCounterexampleReadRefusal> {
-    use crate::{TaskTransitionAction as Action, TaskTransitionIdentity};
+    use fsl_foundation::task_transition::TaskTransitionAction as Action;
 
     #[ix_trace_rs::string_edge]
     fn task_transition(
@@ -771,7 +778,7 @@ fn read_document_with(
     {
         return Err(malformed("invalid-value", "/loop/0/transition/type"));
     }
-    let lasso = (!looped.is_empty()).then(|| crate::Lasso {
+    let lasso = (!looped.is_empty()).then(|| Lasso {
         entry,
         terminal_stutter,
         terminal_stutter_delay: stutter_delay,
@@ -2031,14 +2038,14 @@ pub(crate) fn write_temporal<T: Spelling>(
             loop_proof_member = Some(json!({
                 "repeat": found.repeat,
                 "obligation": match found.obligation {
-                    crate::LoopProofObligation::Invariant => "loop-invariant",
-                    crate::LoopProofObligation::Termination => "loop-termination",
+                    LoopProofObligation::Invariant => "loop-invariant",
+                    LoopProofObligation::Termination => "loop-termination",
                 },
                 "failure": match found.failure {
-                    crate::LoopProofFailure::InvariantFalse => "invariant-false",
-                    crate::LoopProofFailure::Undefined => "undefined",
-                    crate::LoopProofFailure::VariantDidNotDecrease => "variant-did-not-decrease",
-                    crate::LoopProofFailure::VariantBelowFloor => "variant-below-floor",
+                    LoopProofFailure::InvariantFalse => "invariant-false",
+                    LoopProofFailure::Undefined => "undefined",
+                    LoopProofFailure::VariantDidNotDecrease => "variant-did-not-decrease",
+                    LoopProofFailure::VariantBelowFloor => "variant-below-floor",
                 }
             }));
             json!("loop-proof")
@@ -2201,7 +2208,7 @@ pub fn temporal_wire_from_initial(
 /// [`CounterexampleWireError`] as for [`temporal_wire`].
 pub fn test_trace_wire(
     initial_state: usize,
-    steps: Vec<crate::ModelStep>,
+    steps: Vec<ModelStep>,
     over: Option<&ObjectReference>,
     terminal_stutter: bool,
     final_state: &fsl_eval::simulation::StateKey,
@@ -2219,7 +2226,7 @@ pub fn test_trace_wire(
         }),
         fairness: Vec::new(),
         kind: CounterexampleKind::Formula,
-        lasso: terminal_stutter.then_some(crate::Lasso {
+        lasso: terminal_stutter.then_some(Lasso {
             entry,
             terminal_stutter: true,
             terminal_stutter_delay: None,
@@ -2236,7 +2243,7 @@ pub fn test_trace_wire(
 /// The supplied terminal key was retained from actual replay, including
 /// when no transition precedes the terminal initial state.
 pub(crate) fn model_clause_wire(
-    counterexample: &crate::ModelClauseCounterexample,
+    counterexample: &ModelClauseCounterexample,
 ) -> Result<Json, CounterexampleWireError> {
     temporal(
         &counterexample.behaviour,
@@ -2401,7 +2408,7 @@ fn task_miss_position(
             matches!(
                 &step.transition,
                 TaskProductTransition::Task(identity)
-                    if identity.action == crate::TaskTransitionAction::DeadlineMiss
+                    if identity.action == TaskTransitionAction::DeadlineMiss
             )
         });
     let (position, _) = misses.next()?;
@@ -2638,10 +2645,10 @@ pub fn task_transition_wire(
 ///
 /// Returns an error for a malformed key, transition or undefined source locus.
 pub fn hyper_counterexample_wire(
-    counterexample: &crate::HyperCounterexample,
+    counterexample: &HyperCounterexample,
     claim: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
-    use crate::{HyperCounterexampleKind, HyperStep, StepMark};
+    use crate::model_check::hyper_counterexample::{HyperCounterexampleKind, HyperStep, StepMark};
     let mut traces = Vec::with_capacity(counterexample.traces.len());
     for trace in &counterexample.traces {
         let mut steps = Vec::with_capacity(trace.steps.len());
@@ -2872,7 +2879,7 @@ fn assignments_wire_using(
 /// [`CounterexampleWireError::Unspelled`] when a state or value has no
 /// encoding, including a value absent from `value_schema`'s enum-member index.
 pub fn probabilistic_wire(
-    witness: &crate::ProbabilisticCounterexample,
+    witness: &ProbabilisticCounterexample,
     bound: &ProbabilisticBound,
     value_schema: &ProbabilisticValueSchema<'_>,
     state_key: &dyn Fn(
@@ -2919,7 +2926,7 @@ fn scheduled_transition(
 
 #[implements("FR-267-AC-32", "FR-201-AC-81", "FR-202-AC-3", "FR-286-AC-14")]
 fn probabilistic_wire_using(
-    witness: &crate::ProbabilisticCounterexample,
+    witness: &ProbabilisticCounterexample,
     bound: &ProbabilisticBound,
     state_key: &dyn Fn(
         &fsl_eval::simulation::model::ModelSimState,
@@ -2989,7 +2996,7 @@ fn probabilistic_wire_using(
     let randomized_at = witness
         .scheduler
         .iter()
-        .filter(|(_, entry)| matches!(entry, crate::ProbabilisticSchedulerChoice::Randomized(_)))
+        .filter(|(_, entry)| matches!(entry, ProbabilisticSchedulerChoice::Randomized(_)))
         .map(|(at, _)| at.as_bytes().to_vec())
         .collect::<std::collections::BTreeSet<_>>();
     let mut entries = scheduler
@@ -3000,14 +3007,14 @@ fn probabilistic_wire_using(
     for (at, entry) in &witness.scheduler {
         let at = fsl_eval::simulation::StateKey::from_canonical_bytes(at.as_bytes().to_vec());
         match entry {
-            crate::ProbabilisticSchedulerChoice::Deterministic(choice) => {
+            ProbabilisticSchedulerChoice::Deterministic(choice) => {
                 if !matches!(
                     choice,
-                    crate::ProductAction::PostState(_)
-                        | crate::ProductAction::TerminalStutter
-                        | crate::ProductAction::EnterIdleDelay
-                        | crate::ProductAction::IdleDelay
-                        | crate::ProductAction::IdleObserve
+                    ProductAction::PostState(_)
+                        | ProductAction::TerminalStutter
+                        | ProductAction::EnterIdleDelay
+                        | ProductAction::IdleDelay
+                        | ProductAction::IdleObserve
                 ) {
                     continue;
                 }
@@ -3018,7 +3025,7 @@ fn probabilistic_wire_using(
                     .map_err(|_| Unspelled("probabilistic internal choice"))?;
                 entries.push(json!({"state": state(&at)?, "choice": choice}));
             }
-            crate::ProbabilisticSchedulerChoice::Randomized(distribution) => {
+            ProbabilisticSchedulerChoice::Randomized(distribution) => {
                 let spelled = scheduler
                     .iter()
                     .filter(|(row, _)| row.as_bytes() == at.as_bytes())
@@ -3040,7 +3047,7 @@ fn probabilistic_wire_using(
 
 fn randomized_scheduler_wire_entry(
     at: &fsl_eval::simulation::StateKey,
-    distribution: &[(crate::ProductAction, Rational)],
+    distribution: &[(ProductAction, Rational)],
     spelled: &[Json],
 ) -> Result<Json, CounterexampleWireError> {
     // One encoding per choice: a single certain choice is a deterministic entry.
@@ -3053,10 +3060,10 @@ fn randomized_scheduler_wire_entry(
         .iter()
         .enumerate()
         .map(|(index, (action, weight))| {
-            if matches!(action, crate::ProductAction::Identity(_)) {
+            if matches!(action, ProductAction::Identity(_)) {
                 let ordinal = distribution[..index]
                     .iter()
-                    .filter(|(earlier, _)| matches!(earlier, crate::ProductAction::Identity(_)))
+                    .filter(|(earlier, _)| matches!(earlier, ProductAction::Identity(_)))
                     .count();
                 let spelled = spelled
                     .get(ordinal)
@@ -3083,7 +3090,7 @@ fn randomized_scheduler_wire_entry(
 /// Spell a checked-subject undefined path with its complete pre-read product key.
 /// This writes untrusted evidence; only semantic replay can reproduce it.
 pub fn probabilistic_undefined_wire(
-    witness: &crate::ProbabilityUndefinedWitness,
+    witness: &ProbabilityUndefinedWitness,
     claim: &OccurrenceKey,
     bound: &ProbabilisticBound,
     value_schema: &ProbabilisticValueSchema<'_>,

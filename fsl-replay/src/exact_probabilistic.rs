@@ -117,13 +117,16 @@ pub struct ExactProbBuildRecord {
     pub(crate) value: crate::proof_result::TerminalValue,
     pub(crate) diagnostic: Option<CatalogCode>,
     pub(crate) region: Option<RegionCause>,
-    pub(crate) backend_transition: Option<crate::ReferenceOutput>,
+    pub(crate) backend_transition: Option<crate::reference_codec::ReferenceOutput>,
 }
 
 impl ExactProbBuildRecord {
     /// Retain the backend spelling prepared before the original runtime ended.
     #[must_use]
-    pub fn with_backend_transition(mut self, transition: crate::ReferenceOutput) -> Self {
+    pub fn with_backend_transition(
+        mut self,
+        transition: crate::reference_codec::ReferenceOutput,
+    ) -> Self {
         self.backend_transition = Some(transition);
         self
     }
