@@ -536,7 +536,7 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
         let read = fsl_package::read_evaluation_emission(
             checked.package(),
             &emission,
-            fsl_semantics::library::LibraryName::new("aggregate-use-labels").unwrap(),
+            fsl_semantics_library::library::LibraryName::new("aggregate-use-labels").unwrap(),
             &models,
             fsl_package::V2ReadLimits::fixture(),
             fsl_package::EmitLimits::fixture(),

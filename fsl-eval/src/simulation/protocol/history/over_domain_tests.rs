@@ -230,7 +230,7 @@ fn fixture_source_using_snapshot(
         .expect("original source protocol constructor");
     let read = fsl_package::read_evaluation_package(
         &source,
-        fsl_semantics::library::LibraryName::new("stored-over-domain").expect("library"),
+        fsl_semantics_library::library::LibraryName::new("stored-over-domain").expect("library"),
         models,
         V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),

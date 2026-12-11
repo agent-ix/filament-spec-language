@@ -403,7 +403,7 @@ fn debug_of(result: &Result<Outcome<Value>, CallFailure>) -> String {
 /// the strictly admitted emitted bytes, as the debug form of each result.
 fn both_routes(functions: &str, entry: &str, arguments: &[Value]) -> (String, String) {
     use fsl_model_intake::package_input;
-    use fsl_semantics::library::LibraryName;
+    use fsl_semantics_library::library::LibraryName;
     let package = package(functions);
     let source = debug_of(&run(&package, entry, arguments.to_vec()));
     let emission = fsl_package::emit(

@@ -805,7 +805,8 @@ pub(crate) fn package_importing_helper(body: &str) -> CheckedPackage {
         &fsl_package::EmitRequest::new(EmitLimits::fixture()),
     )
     .expect("the library emits");
-    let identity = fsl_semantics::library::LibraryName::new("test/lib").expect("a library name");
+    let identity =
+        fsl_semantics_library::library::LibraryName::new("test/lib").expect("a library name");
     let view = read_import_view(
         &library,
         &emission,

@@ -11,7 +11,7 @@ use fsl_replay::spine::{CompileRefusal, UnitListRefusal};
 use fsl_replay::{
     LibraryName, Operation, OutcomeDiagnostic, OutcomeDocument, ReplayRefusal, ReplayRequestRefusal,
 };
-use fsl_semantics::library::extension::ExtensionRefusal;
+use fsl_semantics_library::library::extension::ExtensionRefusal;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

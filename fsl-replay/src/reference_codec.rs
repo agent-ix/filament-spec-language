@@ -2746,7 +2746,6 @@ mod tests {
             BarePackage, BareSupply, EmitLimits, ReadEqualityRows, ReadIdentityRows,
             ReferenceCatalog, V2ReadLimits,
         };
-        use fsl_semantics::library::LibraryName;
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
         use fsl_semantics::model::dispatch::GeneralizationClosure;
         use fsl_semantics::model::intake::admit_unit;
@@ -2759,6 +2758,7 @@ mod tests {
         use fsl_semantics::model::population::{
             admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
         };
+        use fsl_semantics_library::library::LibraryName;
         use serde_json::{json, Value};
         use std::collections::BTreeMap;
 
@@ -4037,8 +4037,10 @@ mod tests {
         let read = fsl_package::read_evaluation_emission(
             checked,
             &emission,
-            fsl_semantics::library::LibraryName::new(checked.checked().package_name().to_owned())
-                .unwrap(),
+            fsl_semantics_library::library::LibraryName::new(
+                checked.checked().package_name().to_owned(),
+            )
+            .unwrap(),
             &packages,
             V2ReadLimits::bounded(16_777_216),
             EmitLimits::new(16_777_216),

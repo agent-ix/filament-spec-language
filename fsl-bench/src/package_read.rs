@@ -16,9 +16,9 @@ use fsl_replay::spine::{
     self, Call, CallOutcome, DependencyInput, DomainPackages, PackageEmissionLimits, ParseRequest,
     RunRefusal, SpineLimits,
 };
-use fsl_semantics::library::bundle::DefinitionCatalog;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics_library::library::bundle::DefinitionCatalog;
 
 #[path = "../../examples/config-version/spine_unit.rs"]
 mod config_version;

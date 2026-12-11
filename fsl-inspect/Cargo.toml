@@ -11,6 +11,7 @@ default = []
 filament-extraction = ["fsl-replay/filament-extraction"]
 
 [dependencies]
+fsl-semantics-library = { path = "../fsl-semantics-library" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-package = { path = "../fsl-package" }
 fsl-package-base = { workspace = true, features = ["std"] }

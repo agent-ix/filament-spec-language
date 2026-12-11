@@ -22,8 +22,8 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::PackageClosure;
 use fsl_package::{CheckedPackage, EmittedPackage};
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics_library::library::LibraryName;
 
 use crate::admitted::{context_of, AdmittedContext, AdmittedRefusal};
 use crate::spine::{CheckedUnit, EmittedUnit};
@@ -74,7 +74,7 @@ pub enum NominalDeclarationMember {
 /// Consumers cannot forge one:
 ///
 /// ```compile_fail
-/// fn forge(package: fsl_semantics::library::LibraryName, node: filament_exact::NodeKey) {
+/// fn forge(package: fsl_semantics_library::library::LibraryName, node: filament_exact::NodeKey) {
 ///     let _ = fsl_replay::NominalDeclaration {
 ///         package,
 ///         node: node.clone(),
@@ -758,7 +758,7 @@ impl NestedCallOccurrence {
 /// The struct is exported, so a literal fails only because its fields are private:
 ///
 /// ```compile_fail
-/// fn forge(owner: fsl_semantics::library::LibraryName, location: filament_semantic_value::location::ExpressionLocation) {
+/// fn forge(owner: fsl_semantics_library::library::LibraryName, location: filament_semantic_value::location::ExpressionLocation) {
 ///     let _ = fsl_replay::NestedCallSite { owner, location };
 /// }
 /// ```

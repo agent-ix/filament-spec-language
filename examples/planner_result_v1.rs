@@ -22,7 +22,7 @@ use fsl_route::request::{RequestItem, RequestWriter};
 use fsl_semantics::check::{
     capability_wire, AdmittedImport, CompositionSlotKey, PackageDeclarations, SlotRole,
 };
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 

@@ -828,13 +828,14 @@ mod package_intake_tests {
     #[trace("TC-3220", "FR-1044-AC-16")]
     #[test]
     fn a_denied_world_charge_keeps_its_native_join_setting() {
-        let failure =
-            fsl_package_base::NativeJoinFailure::Limit(Box::new(fsl_package_base::NativeJoinLimitError {
+        let failure = fsl_package_base::NativeJoinFailure::Limit(Box::new(
+            fsl_package_base::NativeJoinLimitError {
                 native: fsl_package_base::NativeJoinFailure::UnitDefinitions {
                     setting: Setting::I2WorkUnits,
                 },
                 limit: LimitExceeded::new(Setting::I2WorkUnits, 0, 1),
-            }));
+            },
+        ));
         let original = format!("{failure:?}");
         let cause = package_input_refusal(
             PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(failure)),
@@ -1317,7 +1318,8 @@ pub(super) fn admit_generate_inputs(
                     }))
                 })
                 .map_err(|refusal| invalid("libraries", refusal.to_string()))?;
-            let profile_limits = fsl_semantics::library::bundle::ResolvedPackageLimits::default();
+            let profile_limits =
+                fsl_semantics_library::library::bundle::ResolvedPackageLimits::default();
             let parsed_program = if fsl_model_intake::is_model_unit_source(
                 input.source.source().text().as_bytes(),
             ) {
@@ -2619,7 +2621,7 @@ fn settle_over_admitted_package<R>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     selections: &[fsl_package_base::TemporalClockSelection],
-    catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
+    catalog: &fsl_semantics_library::library::bundle::DefinitionCatalog,
     routed: &RoutedItems,
     settle: &Settle<'_>,
     visit: &mut Option<impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R>,
@@ -2713,7 +2715,7 @@ fn with_settled_items<'u, R>(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     units: impl IntoIterator<Item = &'u FormalSource>,
     selections: &[fsl_package_base::TemporalClockSelection],
-    catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
+    catalog: Option<&fsl_semantics_library::library::bundle::DefinitionCatalog>,
     routed: &RoutedItems,
     settle: &Settle<'_>,
     operation: fsl_replay::Operation,
@@ -3017,7 +3019,7 @@ struct AdmittedHandoff {
     identities: fsl_package::ReadIdentityRows,
     equality: Option<fsl_package::ReadEqualityRows>,
     budget: filament_contract_model::NativeJoinBudget,
-    definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
+    definition_catalog: fsl_semantics_library::library::bundle::DefinitionCatalog,
     /// The request's domain packages, bound to the package's model
     /// selections.
     supplied: fsl_semantics::model::intake::ModelPackageInput,

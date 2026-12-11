@@ -34,10 +34,10 @@ use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_package::{CheckedPackage, EmitLimits, Import};
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::DocumentProvision;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 
 use crate::stack_safe_support::on_small_stack;

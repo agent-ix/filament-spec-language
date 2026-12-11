@@ -13,7 +13,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::{MonitorTarget, TimingObligationSettings};
 use fsl_semantics::check::{CheckCause, TemporalCause};
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 
 use crate::monitor_entries::{microsecond_target, ROOT_SHAPES};

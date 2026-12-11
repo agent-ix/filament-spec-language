@@ -45,7 +45,7 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
 
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.checked().package_name())
+        fsl_semantics_library::library::LibraryName::new(package.checked().package_name())
             .expect("actual library name"),
         &checked.packages,
         V2ReadLimits::fixture(),

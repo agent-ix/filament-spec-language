@@ -84,7 +84,7 @@ impl BuildInventory {
 pub fn build_inventory(registry: &fsl_route::Registry) -> BuildInventory {
     use fsl_semantics::value::HeaderLayer;
 
-    let ids = fsl_semantics::library::bundle::CapabilityId::complete_inventory();
+    let ids = fsl_semantics_library::library::bundle::CapabilityId::complete_inventory();
     let features: Vec<_> = ids.iter().map(|id| id.as_str().to_owned()).collect();
     let mut families = Vec::<Family>::new();
     for feature in &features {

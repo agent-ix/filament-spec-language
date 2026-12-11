@@ -1986,7 +1986,7 @@ fn a_call_site_refusal_settles_declined_with_its_code_and_a_fault_failed() {
     ));
     let unknown = CallSiteRefusal::UnknownFunction {
         selection: QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
-        package: fsl_semantics::library::LibraryName::new("fixture").unwrap(),
+        package: fsl_semantics_library::library::LibraryName::new("fixture").unwrap(),
     };
     let settled = TerminalValue::from(&unknown);
     assert!(matches!(

@@ -4,8 +4,8 @@
 
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::FaultEnvelope;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics_library::library::LibraryName;
 
 use crate::admitted::{classify, context_of, AdmittedContext, AdmittedRefusal, AdmittedResource};
 use crate::application::{retain_compiled_closure, CheckedClosureCompilation};

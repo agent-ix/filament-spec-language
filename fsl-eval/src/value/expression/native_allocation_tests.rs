@@ -416,7 +416,7 @@ fn assert_strict_clock_route(
 ) {
     let read = fsl_package::read_evaluation_package(
         package,
-        fsl_semantics::library::LibraryName::new(package.checked().package_name())
+        fsl_semantics_library::library::LibraryName::new(package.checked().package_name())
             .expect("actual library name"),
         packages,
         V2ReadLimits::fixture(),

@@ -16,6 +16,7 @@ description = "ADR-011 §6.1 layer A: in-process analysis engines, including ret
 # types of `fsl-replay`'s closed-form checker (layer A may depend on layer 6),
 # and its arithmetic is its own, so the checker recomputes it independently.
 [dependencies]
+fsl-semantics-library = { path = "../fsl-semantics-library" }
 fsl-eval = { path = "../fsl-eval" }
 fsl-model-intake = { path = "../fsl-model-intake" }
 # ADR-040 D-1: shared producer-side engine machinery.

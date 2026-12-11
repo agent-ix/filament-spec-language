@@ -142,7 +142,7 @@ fn request_call_site(
         return Err(refuse("kind must be `imported-function`"));
     }
     let library = (!library.is_empty())
-        .then(|| fsl_semantics::library::LibraryName::new(library).ok())
+        .then(|| fsl_semantics_library::library::LibraryName::new(library).ok())
         .flatten()
         .ok_or_else(|| refuse("library must be a library identity"))?;
     let function = filament_exact::Identifier::new(function)
@@ -471,7 +471,7 @@ fn check_outcome_inner(
             },
             fsl_replay::spine::ProfileCatalogInput {
                 catalog: &extension_catalog,
-                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
+                limits: fsl_semantics_library::library::bundle::ResolvedPackageLimits::default(),
             },
             inputs.limits.source,
             &cancel,
@@ -684,7 +684,7 @@ struct FunctionRunData {
     libraries: Vec<FormalSource>,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     dependencies: fsl_replay::spine::DependencyInput,
-    extension_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
+    extension_catalog: fsl_semantics_library::library::bundle::DefinitionCatalog,
     limits: fsl_replay::spine::SpineLimits,
     call: fsl_replay::spine::Call,
     /// The request's resolved E4 output ceiling, shared by emitted result
@@ -725,7 +725,7 @@ impl PreparedFunctionRun {
     /// run settles its items over it once, never over a copy.
     pub(in crate::command) fn take_extension_catalog(
         &mut self,
-    ) -> fsl_semantics::library::bundle::DefinitionCatalog {
+    ) -> fsl_semantics_library::library::bundle::DefinitionCatalog {
         std::mem::take(&mut self.data.extension_catalog)
     }
 
@@ -4019,7 +4019,7 @@ fn check_markdown_document(
             .as_ref()
             .map(|catalog| fsl_replay::spine::ProfileCatalogInput {
                 catalog,
-                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
+                limits: fsl_semantics_library::library::bundle::ResolvedPackageLimits::default(),
             }),
         integer_division: None,
     };
@@ -4517,7 +4517,7 @@ fn extension_missing_member_locus(
     request: &wire::CompileRequest,
     request_operand: &str,
 ) -> Option<fsl_replay::OutcomeLocus> {
-    use fsl_semantics::library::extension::ExtensionRefusal;
+    use fsl_semantics_library::library::extension::ExtensionRefusal;
 
     let (definition, input_pointer) = match refusal {
         fsl_replay::spine::CompileRefusal::Extension(ExtensionRefusal::MissingMember {
@@ -4555,7 +4555,7 @@ fn compile_outcome_inner(
         if !request.program.sources.is_empty()
             && request_call_site(request.call_site.as_ref(), request.program.sources.len())?
                 .is_some()
-            && fsl_semantics::library::LibraryName::new(
+            && fsl_semantics_library::library::LibraryName::new(
                 request.program.sources[0].identity.identity.as_str(),
             )
             .is_err()
@@ -5453,7 +5453,7 @@ fn check_sources<T>(
     unit_list: bool,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
-    extension_catalog_override: Option<fsl_semantics::library::bundle::DefinitionCatalog>,
+    extension_catalog_override: Option<fsl_semantics_library::library::bundle::DefinitionCatalog>,
     clock_selections: SourceClockSelections,
     finish: impl FnOnce(
         &mut Intake<'_>,
@@ -5470,7 +5470,7 @@ fn check_sources<T>(
                 crate::package_inputs::InventoryError,
             >,
         >,
-        &fsl_semantics::library::bundle::DefinitionCatalog,
+        &fsl_semantics_library::library::bundle::DefinitionCatalog,
         &dyn Fn(fsl_replay::spine::FrontEndFailure) -> RunCause,
     ) -> Result<T>,
 ) -> Result<T> {
@@ -5596,7 +5596,8 @@ fn check_sources<T>(
                 parse_request,
                 fsl_replay::spine::ProfileCatalogInput {
                     catalog: &extension_catalog,
-                    limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
+                    limits: fsl_semantics_library::library::bundle::ResolvedPackageLimits::default(
+                    ),
                 },
                 limits.source,
                 &cancel,
@@ -5760,9 +5761,9 @@ fn library_sources<'r>(
 fn extension_catalog(
     extensions: &[wire::Extension],
     intake: &mut Intake<'_>,
-) -> Result<fsl_semantics::library::bundle::DefinitionCatalog> {
+) -> Result<fsl_semantics_library::library::bundle::DefinitionCatalog> {
     use filament_semantic_value::selection::DefinitionRef;
-    use fsl_semantics::library::bundle::{CapabilityId, ExtensionDefinitionSource};
+    use fsl_semantics_library::library::bundle::{CapabilityId, ExtensionDefinitionSource};
 
     validate_extension_entries(extensions)?;
 
@@ -5792,16 +5793,18 @@ fn extension_catalog(
             capabilities,
         });
     }
-    fsl_semantics::library::bundle::DefinitionCatalog::read_extensions(definitions)
+    fsl_semantics_library::library::bundle::DefinitionCatalog::read_extensions(definitions)
         .map_err(extension_catalog_cause)
 }
 
 /// The refusal of an extension catalogue failure: a capability outside the
 /// closed inventory is an unknown required feature, every other failure a
 /// malformed catalogue.
-fn extension_catalog_cause(error: fsl_semantics::library::bundle::PackageError) -> RunCause {
+fn extension_catalog_cause(
+    error: fsl_semantics_library::library::bundle::PackageError,
+) -> RunCause {
     match error {
-        fsl_semantics::library::bundle::PackageError::UnknownCapability(_) => {
+        fsl_semantics_library::library::bundle::PackageError::UnknownCapability(_) => {
             RunCause::UnknownExtensionCapability(error.to_string())
         }
         other => RunCause::ExtensionCatalog(other.to_string()),
@@ -6755,7 +6758,7 @@ fn prepare_complete_run(
             &parse_request,
             fsl_replay::spine::ProfileCatalogInput {
                 catalog: &extension_catalog,
-                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
+                limits: fsl_semantics_library::library::bundle::ResolvedPackageLimits::default(),
             },
             stage_limits.source,
             &cancel,
@@ -7014,7 +7017,7 @@ fn execute_prepared(
         integer_division: prepared.integer_division,
         profile_catalog: Some(fsl_replay::spine::ProfileCatalogInput {
             catalog: &prepared.extension_catalog,
-            limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
+            limits: fsl_semantics_library::library::bundle::ResolvedPackageLimits::default(),
         }),
         ..fsl_replay::spine::RunRequest::new(
             fsl_replay::CompileUnit {

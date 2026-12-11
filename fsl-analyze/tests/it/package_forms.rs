@@ -1227,7 +1227,7 @@ fn package_holds_equals_source_holds_where_undefined() {
         .expect("the Counter domain package admits");
     let read = fsl_package::read_evaluation_package(
         &source,
-        fsl_semantics::library::LibraryName::new("package").expect("a library name"),
+        fsl_semantics_library::library::LibraryName::new("package").expect("a library name"),
         &domain,
         fsl_package::V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),

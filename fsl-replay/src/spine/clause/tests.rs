@@ -29,12 +29,12 @@ use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     AdmittedObservations, ClauseSelection, ClauseSelectionInput, DocumentRef, Observation,
     ObservationLimits, Provisions, SelectedAnchor, SelectedObject,
 };
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 use serde_json::json;
 

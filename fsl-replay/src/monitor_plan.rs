@@ -11,7 +11,7 @@ use filament_checked::model::temporal::{
 use filament_checked::CheckedBody;
 use filament_exact::{Integer as ExactInteger, NodeKey, Rational};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 
 /// The exact checked subject a monitor plan evaluates.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

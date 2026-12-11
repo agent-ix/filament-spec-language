@@ -643,7 +643,7 @@ mod tests {
             let result = fsl_package::read_evaluation_emission(
                 fixture.checked.package(),
                 &fixture.emission,
-                fsl_semantics::library::LibraryName::new("package")
+                fsl_semantics_library::library::LibraryName::new("package")
                     .expect("benchmark library identity"),
                 &fixture.packages,
                 super::read_limits(),
@@ -704,7 +704,7 @@ mod tests {
         let result = fsl_package::read_evaluation_emission(
             fixture.checked.package(),
             &fixture.emission,
-            fsl_semantics::library::LibraryName::new("package")
+            fsl_semantics_library::library::LibraryName::new("package")
                 .expect("benchmark library identity"),
             &fixture.packages,
             super::read_limits().with_work(0),

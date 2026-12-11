@@ -25,9 +25,9 @@ use fsl_foundation::diagnostic::{
 use fsl_foundation::QualifiedName;
 use fsl_foundation::{Code, Setting, SourceIdentity};
 use fsl_package::{read_import_view, AdmittedPackages};
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 
 use super::{
@@ -1070,7 +1070,7 @@ fn checked_protocol_source(bytes: &[u8]) -> CheckedUnit {
 #[trace("FR-036-AC-8", "TC-114")]
 #[test]
 fn profile_aware_spine_check_retains_closure_and_distinct_wrong_kind() {
-    use fsl_semantics::library::bundle::{
+    use fsl_semantics_library::library::bundle::{
         Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority, ResolvedPackageLimits,
     };
 
@@ -1167,7 +1167,7 @@ fn profile_aware_spine_check_retains_closure_and_distinct_wrong_kind() {
 #[trace("FR-036-AC-8", "TC-114")]
 #[test]
 fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
-    use fsl_semantics::library::bundle::{
+    use fsl_semantics_library::library::bundle::{
         Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority, ResolvedPackageLimits,
     };
 
@@ -1241,7 +1241,7 @@ fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
 #[test]
 fn profile_aware_spine_check_refuses_an_omitted_protocol_definition() {
     use filament_semantic_value::selection::DefinitionRef;
-    use fsl_semantics::library::bundle::{
+    use fsl_semantics_library::library::bundle::{
         Definition, DefinitionCatalog, DefinitionRole, PackageError, ReaderAuthority,
         ResolvedPackageLimits,
     };
@@ -1304,7 +1304,7 @@ fn profile_aware_spine_check_refuses_an_omitted_protocol_definition() {
     assert!(matches!(
         &use_result.closure,
         crate::spine::ProfileClosureStatus::Refused(
-            fsl_semantics::library::profile_closure::ProfileClosureRefusal::Dependency(ref refusal)
+            fsl_semantics_library::library::profile_closure::ProfileClosureRefusal::Dependency(ref refusal)
         ) if matches!(
             refusal.cause,
             PackageError::MissingDefinition(ref missing) if missing == &protocol

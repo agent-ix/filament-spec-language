@@ -30,7 +30,7 @@ use fsl_package::{
     TemporalClockSelection, UseEmissionBudget, V2ReadLimits,
 };
 use fsl_package_base::{EmissionGraph, EmissionIdentity};
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 
 /// The `claim` occurrence of a checked clause `node`: its node id and claim

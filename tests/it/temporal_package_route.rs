@@ -29,7 +29,7 @@ use fsl_package::{
 };
 use fsl_replay::spine::{DependencyInput, SuppliedLibrary};
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 use serde_json::Value;
 

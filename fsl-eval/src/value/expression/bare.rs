@@ -3396,7 +3396,7 @@ mod tests {
         };
         let read = fsl_package::read_evaluation_package(
             &source,
-            fsl_semantics::library::LibraryName::new("generated-origins").expect("name"),
+            fsl_semantics_library::library::LibraryName::new("generated-origins").expect("name"),
             &models,
             fsl_package::V2ReadLimits::fixture(),
             fsl_package::EmitLimits::fixture(),
@@ -3874,7 +3874,8 @@ mod tests {
             .expect("the package selects no models");
         let read = fsl_package::read_evaluation_package(
             &source,
-            fsl_semantics::library::LibraryName::new("bare-call-test").expect("library identity"),
+            fsl_semantics_library::library::LibraryName::new("bare-call-test")
+                .expect("library identity"),
             &models,
             fsl_package::V2ReadLimits::fixture(),
             fsl_package::EmitLimits::fixture(),
@@ -3950,7 +3951,7 @@ mod tests {
         let emit_limits = fsl_package::EmitLimits::fixture();
         let original = fsl_package::read_evaluation_package(
             &source,
-            fsl_semantics::library::LibraryName::new("bare-call-types-test")
+            fsl_semantics_library::library::LibraryName::new("bare-call-types-test")
                 .expect("library identity"),
             &models,
             limits,
@@ -3991,7 +3992,7 @@ mod tests {
         let admitted = fsl_package::read_evaluation_emission(
             &source,
             &emission,
-            fsl_semantics::library::LibraryName::new("bare-call-types-test")
+            fsl_semantics_library::library::LibraryName::new("bare-call-types-test")
                 .expect("library identity"),
             &models,
             limits,
@@ -4088,7 +4089,7 @@ mod tests {
         let emit_limits = fsl_package::EmitLimits::fixture();
         let original = fsl_package::read_evaluation_package(
             &source,
-            fsl_semantics::library::LibraryName::new("bare-call-operation-test")
+            fsl_semantics_library::library::LibraryName::new("bare-call-operation-test")
                 .expect("library identity"),
             &models,
             limits,

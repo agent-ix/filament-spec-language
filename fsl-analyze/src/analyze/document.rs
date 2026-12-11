@@ -4157,7 +4157,8 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
         }),
         abstract_subject: selection.abstract_subject.as_ref().and_then(|subject| {
             Some(fsl_route::request::AbstractSubject {
-                library: fsl_semantics::library::LibraryName::new(subject.identity.clone()).ok()?,
+                library: fsl_semantics_library::library::LibraryName::new(subject.identity.clone())
+                    .ok()?,
                 initial_states: subject
                     .initial_states
                     .iter()
@@ -5861,7 +5862,7 @@ fn with_settlement<'a, R>(
     let components = components
         .into_iter()
         .map(|(index, identity)| {
-            fsl_semantics::library::LibraryName::new(&identity)
+            fsl_semantics_library::library::LibraryName::new(&identity)
                 .ok()
                 .and_then(|library| package.dependencies().get(&library).cloned())
                 .map(|component| (index, component))
@@ -6500,7 +6501,7 @@ fn source_request_extent(
     let owner = if package.checked().package_name() == item.claim.node().package() {
         Some(package)
     } else {
-        fsl_semantics::library::LibraryName::new(item.claim.node().package())
+        fsl_semantics_library::library::LibraryName::new(item.claim.node().package())
             .ok()
             .and_then(|name| package.dependencies().get(&name).map(AsRef::as_ref))
     };

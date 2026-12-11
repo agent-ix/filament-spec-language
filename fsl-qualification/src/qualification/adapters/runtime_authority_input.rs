@@ -31,7 +31,7 @@ pub(super) enum PlanInputError {
     Events,
     /// The checked claim's package name is empty.
     #[error(transparent)]
-    Library(#[from] fsl_semantics::library::InvalidLibraryName),
+    Library(#[from] fsl_semantics_library::library::InvalidLibraryName),
 }
 
 /// A closed fixture transport. Nested semantic values use their existing owners'

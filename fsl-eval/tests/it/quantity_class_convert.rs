@@ -966,7 +966,7 @@ fn with_bare<T>(
     run: impl FnOnce(&fsl_package::BarePackage<'_>) -> T,
 ) -> T {
     use fsl_model_intake::package_input;
-    use fsl_semantics::library::LibraryName;
+    use fsl_semantics_library::library::LibraryName;
 
     let emission = fsl_package::emit(
         package,

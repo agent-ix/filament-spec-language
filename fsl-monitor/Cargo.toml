@@ -9,6 +9,7 @@ license = "AGPL-3.0-or-later"
 description = "ADR-040 layer A1: runtime monitor engine."
 
 [dependencies]
+fsl-semantics-library = { path = "../fsl-semantics-library" }
 filament-canonical = { workspace = true }
 filament-checked = { workspace = true }
 filament-exact = { workspace = true }

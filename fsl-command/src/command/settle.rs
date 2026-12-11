@@ -182,7 +182,7 @@ pub(super) fn settle_call(
     members: &fsl_replay::CallRequirements,
     selection: &Requirements,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
+    catalog: &fsl_semantics_library::library::bundle::DefinitionCatalog,
     limits: AnalyzeLimits,
     settle: &Settle<'_>,
     certification: CertificationPolicy,
@@ -253,7 +253,7 @@ pub(super) fn admitted_read_of<'p>(
     cancel: &Cancel,
 ) -> Option<fsl_package::AdmittedPackageRead<'p>> {
     let identity =
-        fsl_semantics::library::LibraryName::new(package.checked().package_name()).ok()?;
+        fsl_semantics_library::library::LibraryName::new(package.checked().package_name()).ok()?;
     let fsl_package_base::AnalysisEmission::Complete(emission) = fsl_package::emit(
         package,
         &fsl_package::EmitRequest {
@@ -282,7 +282,7 @@ struct AdmittedCall<'a> {
     members: &'a fsl_replay::CallRequirements,
     read: &'a fsl_package::AdmittedPackageRead<'a>,
     packages: &'a fsl_semantics::model::intake::ModelPackageInput,
-    catalog: &'a fsl_semantics::library::bundle::DefinitionCatalog,
+    catalog: &'a fsl_semantics_library::library::bundle::DefinitionCatalog,
     limits: AnalyzeLimits,
     certification: CertificationPolicy,
 }

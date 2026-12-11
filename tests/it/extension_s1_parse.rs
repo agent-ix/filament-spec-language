@@ -10,10 +10,10 @@ use fsl_cst::{
     CompleteCause, CompleteCode, CompleteDiagnostic, ParsedSource, Production, SyntaxLimits,
 };
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::library::bundle::{
+use fsl_semantics_library::library::bundle::{
     Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority,
 };
-use fsl_semantics::library::extension::{CoreVocabulary, HeldExtensions};
+use fsl_semantics_library::library::extension::{CoreVocabulary, HeldExtensions};
 use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\nprofile Complete = \"filament.value.complete/v1\";\n";
@@ -417,7 +417,7 @@ fn request_catalog_parses_selected_extension_definition() {
     });
     let exact_bytes = serde_json::to_vec(&definition).unwrap();
     let catalog = DefinitionCatalog::read_extensions(vec![
-        fsl_semantics::library::bundle::ExtensionDefinitionSource {
+        fsl_semantics_library::library::bundle::ExtensionDefinitionSource {
             authority: "agent-ix".into(),
             identity: "ext.retention".into(),
             exact_bytes,
@@ -435,7 +435,7 @@ fn request_catalog_parses_selected_extension_definition() {
         },
         fsl_replay::spine::ProfileCatalogInput {
             catalog: &catalog,
-            limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
+            limits: fsl_semantics_library::library::bundle::ResolvedPackageLimits::default(),
         },
         SyntaxLimits::default(),
         &filament_exact::Cancel::new(),

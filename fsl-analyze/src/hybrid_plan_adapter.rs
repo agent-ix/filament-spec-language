@@ -387,7 +387,7 @@ pub fn admit_candidate(
     let evidence =
         fsl_package::checked_package_evidence(model_documents, &std::collections::BTreeMap::new())
             .map_err(|_| HybridCandidateAdmissionFailure::Evidence)?;
-    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let definition_catalog = fsl_semantics_library::library::bundle::DefinitionCatalog::default();
     let mut budget = read_limits.native_join_budget();
     fsl_package::admit_checked_package_with_catalog(
         package_bytes,

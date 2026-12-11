@@ -788,7 +788,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     let emit = fsl_package::EmitLimits::fixture();
     let read = fsl_package::read_evaluation_package(
         other.package(),
-        fsl_semantics::library::LibraryName::new(other.package().checked().package_name())
+        fsl_semantics_library::library::LibraryName::new(other.package().checked().package_name())
             .expect("the package name is a library name"),
         &other.packages,
         emit.read_limits(),
@@ -833,7 +833,7 @@ fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
     .expect("the package emits");
     let read = fsl_package::read_evaluation_package(
         world.package(),
-        fsl_semantics::library::LibraryName::new(world.package().checked().package_name())
+        fsl_semantics_library::library::LibraryName::new(world.package().checked().package_name())
             .expect("the package name is a library name"),
         &world.packages,
         emit.read_limits(),

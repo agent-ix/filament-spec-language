@@ -17,6 +17,7 @@ test-support = ["fsl-qualification/test-support"]
 # `fsl-qualification`.
 [dependencies]
 [dev-dependencies]
+fsl-semantics-library = { path = "../fsl-semantics-library" }
 fsl-analyze = { path = "../fsl-analyze", features = ["test-support"] }
 fsl-eval = { path = "../fsl-eval" }
 fsl-foundation = { path = "../fsl-foundation" }

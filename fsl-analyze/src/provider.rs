@@ -31,14 +31,14 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{EmitLimits, EmittedPackage};
+use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::planner::{interface_mismatch, InterfaceMismatch};
 use fsl_replay::value_check::{ValueCheckSelection, ValueTarget};
 use fsl_replay::{Certification, InconclusiveCause, Value};
 use fsl_route::request::{ExtentClassification, ItemKind, RequirementItem};
 use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderOrigin, Registry};
-use fsl_package_base::wire_id::WireGraph;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 
 use crate::analyze::{AnalyzeItem, Engine, EngineReport, Refusal};

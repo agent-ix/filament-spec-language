@@ -2495,7 +2495,7 @@ fn service_reward_is_emitted_beside_its_random_parameter_and_workload() {
     );
     fsl_package::read_evaluation_package(
         &world.package,
-        fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+        fsl_semantics_library::library::LibraryName::new("fixture").expect("a library name"),
         world.packages(),
         fsl_package::V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),
@@ -2574,7 +2574,7 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
     let world = World::new(&model);
     let read = fsl_package::read_evaluation_package(
         &world.package,
-        fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+        fsl_semantics_library::library::LibraryName::new("fixture").expect("a library name"),
         world.packages(),
         fsl_package::V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),
@@ -2675,7 +2675,7 @@ fn with_bare_witnesses<T>(
 ) -> T {
     let read = fsl_package::read_evaluation_package(
         &world.package,
-        fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+        fsl_semantics_library::library::LibraryName::new("fixture").expect("a library name"),
         world.packages(),
         fsl_package::V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),

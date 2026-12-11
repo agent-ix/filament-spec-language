@@ -94,7 +94,7 @@ use crate::{LinkRefusal, ResolvedDependency};
 use crate::{SourceObjectMemberFacts, SourceObjectOperationFacts};
 use fsl_package_base::EmitLimits;
 use fsl_package_base::V2ReadLimits;
-use fsl_semantics::library::{ImportView, LibraryName};
+use fsl_semantics_library::library::{ImportView, LibraryName};
 
 impl CheckedPackage {
     /// Link a source graph with the exact owner its emissions run under.
@@ -5254,7 +5254,7 @@ fn write_external_keys(
         }) {
             continue;
         }
-        let library = fsl_semantics::library::LibraryName::new(&*external.package)
+        let library = fsl_semantics_library::library::LibraryName::new(&*external.package)
             .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let structural = keys
             .key(&external.node)
@@ -8539,37 +8539,41 @@ fn emit_package_nodes(
     drop((declared_forms, source_keys));
     drop(ids_table);
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::FinalEncode));
-    let package = fsl_package_base::internal::emitted_package(graph.checked().package_name(), &lock, |name| {
-        encode_checked_package_v2_with_type_invariant_forms(
-            name,
-            &lock,
-            &semantic_graph,
-            CheckedPackageSourceCorrespondenceRef {
-                source_map: &source_map,
-                refinement_step_rows: (!step_rows.is_empty()).then_some(step_rows.as_slice()),
-            },
-            CheckedPackageSidecarsRef {
-                checked_term_data: checked_term_data.as_ref(),
-                temporal_bindings: (!temporal_bindings.is_empty())
-                    .then_some(temporal_bindings.as_slice()),
-                temporal_clause_names: (!temporal_clause_names.is_empty())
-                    .then_some(temporal_clause_names.as_slice()),
-                claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
-                operation_effects: operation_effects.as_deref(),
-                operation_bodies: operation_body_rows.as_deref(),
-                schedulability_claims: (!schedulability_claim_rows.is_empty())
-                    .then_some(schedulability_claim_rows.as_slice()),
-            },
-            (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
-            Some(&correlation_rows),
-            (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
-            type_invariant_forms.as_deref(),
-            &capability_report,
-            &diagnostics,
-            fsl_package_base::internal::canonical_limits(limits),
-        )
-        .map_err(fsl_package_base::EmitRefusal::from)
-    })?;
+    let package = fsl_package_base::internal::emitted_package(
+        graph.checked().package_name(),
+        &lock,
+        |name| {
+            encode_checked_package_v2_with_type_invariant_forms(
+                name,
+                &lock,
+                &semantic_graph,
+                CheckedPackageSourceCorrespondenceRef {
+                    source_map: &source_map,
+                    refinement_step_rows: (!step_rows.is_empty()).then_some(step_rows.as_slice()),
+                },
+                CheckedPackageSidecarsRef {
+                    checked_term_data: checked_term_data.as_ref(),
+                    temporal_bindings: (!temporal_bindings.is_empty())
+                        .then_some(temporal_bindings.as_slice()),
+                    temporal_clause_names: (!temporal_clause_names.is_empty())
+                        .then_some(temporal_clause_names.as_slice()),
+                    claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
+                    operation_effects: operation_effects.as_deref(),
+                    operation_bodies: operation_body_rows.as_deref(),
+                    schedulability_claims: (!schedulability_claim_rows.is_empty())
+                        .then_some(schedulability_claim_rows.as_slice()),
+                },
+                (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
+                Some(&correlation_rows),
+                (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
+                type_invariant_forms.as_deref(),
+                &capability_report,
+                &diagnostics,
+                fsl_package_base::internal::canonical_limits(limits),
+            )
+            .map_err(fsl_package_base::EmitRefusal::from)
+        },
+    )?;
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::FinalEncode));
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::RetainedPostEncode));
@@ -11172,7 +11176,9 @@ fn claim_name_rows(
         .iter()
         .zip(graph.probabilistic_facts().claims())
     {
-        let occurrence = claim.occurrence().ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        let occurrence = claim
+            .occurrence()
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         sites.push((occurrence.clone(), claim.name(), facts.span()));
     }
     for (index, claim) in graph.checked().task_sets().claims().iter().enumerate() {
@@ -11203,7 +11209,9 @@ fn claim_name_rows(
         .iter()
         .zip(graph.hyper_clause_facts())
     {
-        let occurrence = hyper.occurrence().ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        let occurrence = hyper
+            .occurrence()
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         sites.push((occurrence.clone(), hyper.name(), facts.span()));
     }
     // A finite-trace hyper clause is likewise one `hyperproperty` claim node.
@@ -11632,7 +11640,9 @@ fn temporal_binding_rows(
         .iter()
         .zip(graph.hyper_clause_facts())
     {
-        let occurrence = hyper.occurrence().ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        let occurrence = hyper
+            .occurrence()
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         // FSpec FR-322 "Temporal clause names": the body wrapper has no name
         // row; the clause is named on its `hyperproperty` node's
         // `claim_names` row.
@@ -11714,7 +11724,9 @@ fn temporal_binding_rows(
             .identity()
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
             .clone();
-        let occurrence = hyper.occurrence().ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        let occurrence = hyper
+            .occurrence()
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let location = recorded_location(graph, occurrence.node(), occurrence.origin())?;
         let region = graph
             .region(location)
@@ -12444,7 +12456,7 @@ const MAX_FOREIGN_WIRE_GRAPH_CACHE_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Default)]
 struct ForeignNodes {
     positions: HashMap<NodeKey, Vec<(Box<str>, u64)>>,
-    graphs: BTreeMap<fsl_semantics::library::LibraryName, crate::wire_id::WireGraph>,
+    graphs: BTreeMap<fsl_semantics_library::library::LibraryName, crate::wire_id::WireGraph>,
     graph_source_bytes: u64,
     graph_cache_limit: u64,
 }
@@ -12454,7 +12466,7 @@ impl ForeignNodes {
     /// stays within this emission's cache budget.
     fn retain_graph(
         &mut self,
-        identity: fsl_semantics::library::LibraryName,
+        identity: fsl_semantics_library::library::LibraryName,
         graph: crate::wire_id::WireGraph,
         graph_source_bytes: u64,
     ) -> bool {
@@ -12543,7 +12555,7 @@ impl ForeignNodes {
     fn wire_id(
         &mut self,
         package: &CheckedPackage,
-        identity: &fsl_semantics::library::LibraryName,
+        identity: &fsl_semantics_library::library::LibraryName,
         limits: EmitLimits,
         key: &NodeKey,
     ) -> Result<CheckedNodeId, EmitRefusal> {

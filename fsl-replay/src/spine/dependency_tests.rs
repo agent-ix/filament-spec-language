@@ -9,7 +9,7 @@ use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::Setting;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::read_import_view;
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -37,7 +37,7 @@ fn import(identity: &str, alias: &str) -> String {
 fn view_of(
     package: &fsl_package::CheckedPackage,
     identity: &str,
-) -> Result<fsl_semantics::library::ImportView, Box<fsl_package::ImportViewRefusal>> {
+) -> Result<fsl_semantics_library::library::ImportView, Box<fsl_package::ImportViewRefusal>> {
     let emission = fsl_package::emit(
         package,
         &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture())
@@ -1054,7 +1054,7 @@ fn wrapped_call_site_refusals_keep_their_cause_selection_and_hint() {
     use crate::call_site::CallSiteRefusal;
     use crate::outcome::OutcomeDiagnostic;
     use filament_semantic_value::selection::DefinitionRef;
-    use fsl_semantics::library::extension::ExtensionRefusal;
+    use fsl_semantics_library::library::extension::ExtensionRefusal;
 
     let library_hint = "Supply the library in the request's libraries member, or with --library <identity>=<file> on fsl check.";
     let extension_hint = "Add the selected extension's definition to the request's extensions member, or remove the selection.";

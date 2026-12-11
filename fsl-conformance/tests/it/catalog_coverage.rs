@@ -18,13 +18,13 @@ use fsl_replay::spine::{
     SuppliedLibrary,
 };
 use fsl_replay::{MonitorTarget, TimingObligationSettings};
-use fsl_semantics::library::bundle::{
-    Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority, ResolvedPackageLimits,
-};
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
 use fsl_semantics::model::intake::{admit, read_records, ModelPackageInput};
+use fsl_semantics_library::library::bundle::{
+    Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority, ResolvedPackageLimits,
+};
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::{implements, trace};
 use serde_json::Value;
 

@@ -13,8 +13,8 @@
 use filament_exact::NodeKey;
 use filament_exact::Origin;
 use filament_semantic_value::declaration::EqualityOperator;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics_library::library::LibraryName;
 
 use super::parity_identity::{parity_obligation, Domain, ParityArgument, ParityPreimage};
 use super::scalar_site::{applies, check_node_operands, in_body};

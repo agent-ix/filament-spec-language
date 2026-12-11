@@ -540,7 +540,7 @@ mod tests {
         let admitted = fsl_package::admit_checked_package_with_catalog(
             bytes,
             &evidence,
-            &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
             read_limits,
             &mut budget,
         )

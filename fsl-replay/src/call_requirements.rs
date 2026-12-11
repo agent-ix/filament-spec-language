@@ -16,7 +16,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_semantics::check::RequirementMap;
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 

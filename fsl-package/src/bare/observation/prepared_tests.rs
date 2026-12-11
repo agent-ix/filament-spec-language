@@ -86,7 +86,7 @@ fn with_bare(
     );
     let read = crate::read_evaluation_package(
         &source,
-        fsl_semantics::library::LibraryName::new(name).expect("library name"),
+        fsl_semantics_library::library::LibraryName::new(name).expect("library name"),
         packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),

@@ -37,8 +37,10 @@ use filament_semantic_value::object_closure::{
     ObjectClosure, ObjectClosureCause, ObjectClosureRefusal,
 };
 use fsl_foundation::QualifiedName;
-use fsl_semantics::library::{resolve_libraries, ImportDeclaration, LibraryName, LibraryPackage};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics_library::library::{
+    resolve_libraries, ImportDeclaration, LibraryName, LibraryPackage,
+};
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {

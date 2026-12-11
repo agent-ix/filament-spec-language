@@ -8,6 +8,7 @@ license = "AGPL-3.0-or-later"
 description = "Workspace developer tooling: cargo xtask seam-probe / string-edge."
 
 [dependencies]
+fsl-semantics-library = { path = "../fsl-semantics-library" }
 filament-specification = { workspace = true }
 # FR-059's `graph::classify` (ecosystem packages, ADR-032 DT-4).
 arch-lint = { path = "../tools/arch-lint" }

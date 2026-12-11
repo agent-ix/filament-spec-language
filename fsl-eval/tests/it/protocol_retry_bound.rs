@@ -411,7 +411,7 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
     let read = fsl_package::read_evaluation_emission(
         &fixture.package,
         &emission,
-        fsl_semantics::library::LibraryName::new("qsl-1757").expect("library name"),
+        fsl_semantics_library::library::LibraryName::new("qsl-1757").expect("library name"),
         &fixture.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
@@ -539,7 +539,7 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     let read = fsl_package::read_evaluation_emission(
         &fixture.package,
         &emission,
-        fsl_semantics::library::LibraryName::new("qsl-1757").expect("library name"),
+        fsl_semantics_library::library::LibraryName::new("qsl-1757").expect("library name"),
         &fixture.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
@@ -990,7 +990,7 @@ fn compensation_attempt_bound_admits_n_and_refuses_attempt_n_plus_one() {
                 .expect("protocol node keys");
             let read = fsl_package::read_evaluation_package(
                 &fixture.package,
-                fsl_semantics::library::LibraryName::new("qsl-1757").expect("package name"),
+                fsl_semantics_library::library::LibraryName::new("qsl-1757").expect("package name"),
                 &fixture.packages,
                 fsl_package::V2ReadLimits::fixture(),
                 fsl_package::EmitLimits::fixture(),

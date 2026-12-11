@@ -14,9 +14,9 @@ use fsl_replay::{
     ConcreteStep, EvalFailure, HistoryValues, MappingFailure, MappingRowRef, PackageRefinement,
     RefinementPosition, StepArgument, StepVerdict, Taken, Undetermined,
 };
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::state::ModelState;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 
 use crate::ring_world::{

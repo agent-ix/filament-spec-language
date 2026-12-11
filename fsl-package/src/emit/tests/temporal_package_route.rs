@@ -523,7 +523,7 @@ fn checked_package_admission_recognizes_builtin_temporal_selections() {
     let admitted = crate::package_admission::admit_checked_package_with_catalog(
         &bytes,
         &evidence(&compiled.wire),
-        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
         V2ReadLimits::fixture(),
         &mut budget,
     );

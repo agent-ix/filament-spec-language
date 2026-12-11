@@ -91,9 +91,9 @@ use super::ir::static_integer_range;
 use super::lowering::AdmittedModel;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::state_clause::{observation_of, ClauseDeclarations};
+use crate::check::observations_of;
 use crate::family::CheckContext;
 use crate::model::domain_package::PopulationRecord;
-use crate::check::observations_of;
 use crate::model::intake::type_identity_segment;
 use crate::model::state::MemberBound;
 use crate::value::layer::HeaderLayer;
@@ -1428,7 +1428,7 @@ pub enum AbstractSide {
         clause: String,
         /// The imported library identity when the clause comes from a
         /// checked dependency package.
-        dependency: Option<crate::library::LibraryName>,
+        dependency: Option<fsl_semantics_library::library::LibraryName>,
     },
 }
 
@@ -2399,7 +2399,7 @@ enum ListSubject {
     /// A protocol subject whose clause resolved.
     Protocol {
         classes: Box<ProtocolClasses>,
-        dependency: Option<crate::library::LibraryName>,
+        dependency: Option<fsl_semantics_library::library::LibraryName>,
     },
     /// A protocol subject whose clause did not resolve, or whose side the
     /// build has not built: it reported what it reports and its entries

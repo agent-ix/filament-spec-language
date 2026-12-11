@@ -9,8 +9,8 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use fsl_semantics::check::{AdmittedImport, PackageDeclarations, SourceCheckedGraph};
-use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics_library::library::{ImportView, LibraryName, LibraryPackage};
 use ix_trace_rs::trace;
 
 use super::{Owner, PreparedDiagnosticPoints};

@@ -26,7 +26,7 @@ use fsl_replay::{
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -279,7 +279,8 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
             dependencies,
             identities: &root.identity_bytes,
             equality: Some(&root.equality_bytes),
-            definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            definition_catalog: &fsl_semantics_library::library::bundle::DefinitionCatalog::default(
+            ),
         },
         &subject,
         ReplayLimits::default(),

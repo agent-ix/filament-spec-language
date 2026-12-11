@@ -69,8 +69,8 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 
 #[cfg(test)]
@@ -1010,7 +1010,7 @@ pub struct HandoffSupply<'s> {
     /// The bytes of `equality.json`, when present.
     pub equality: Option<&'s [u8]>,
     /// Request-owned definition catalog used for strict package admission.
-    pub definition_catalog: &'s fsl_semantics::library::bundle::DefinitionCatalog,
+    pub definition_catalog: &'s fsl_semantics_library::library::bundle::DefinitionCatalog,
 }
 
 impl HandoffSupply<'_> {
@@ -1221,7 +1221,8 @@ mod host_allocation_admission_tests {
     #[trace("FR-096-AC-24")]
     #[test]
     fn model_check_admission_does_not_turn_host_allocation_into_package_refusal() {
-        let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+        let definition_catalog =
+            fsl_semantics_library::library::bundle::DefinitionCatalog::default();
         let failure = CheckedPackageHostAllocationFailed {
             stage: PackageReadStage::Envelope,
             locus: NativeJoinLocus {
@@ -1919,7 +1920,8 @@ fn validate_model_subject_target<P: FamilyPayload>(
         root.clone(),
         filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
     );
-    let expected_model = fsl_package_base::obligation_identity::ModelIdentity::new(root.package().to_owned());
+    let expected_model =
+        fsl_package_base::obligation_identity::ModelIdentity::new(root.package().to_owned());
     if envelope.clause_node() == root
         && occurrence == &expected_key
         && identity.node() == root

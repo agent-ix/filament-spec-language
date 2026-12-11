@@ -2993,8 +2993,9 @@ fn run_compiled_value_invariants(
     // whole batch at compilation), so its strict read-back is the item's
     // input: a reader refusal stops the item with the reader's own typed
     // cause, and the item never evaluates over the checked graph instead.
-    let identity = fsl_semantics::library::LibraryName::new(package.checked().package_name())
-        .map_err(|_| ValueInvariantsBatchFailure::PackageName)?;
+    let identity =
+        fsl_semantics_library::library::LibraryName::new(package.checked().package_name())
+            .map_err(|_| ValueInvariantsBatchFailure::PackageName)?;
     let read = fsl_package::read_evaluation_emission(
         package,
         compiled.program.emitted.emission(),

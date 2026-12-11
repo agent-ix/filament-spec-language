@@ -552,7 +552,7 @@ fn with_source_and_genuine_package_native(
     let admitted = fsl_package::read_evaluation_emission(
         &world.package,
         &emission,
-        fsl_semantics::library::LibraryName::new(emission.package().name())
+        fsl_semantics_library::library::LibraryName::new(emission.package().name())
             .expect("library identity"),
         native.model.simulation.packages,
         V2ReadLimits::fixture(),

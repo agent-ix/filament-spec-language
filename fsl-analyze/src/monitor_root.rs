@@ -27,8 +27,8 @@ use fsl_replay::{
     MonitorPlanRefusal, MonitorTarget, ReplayRefusal, TimedMonitorPlan, TimingObligation,
     TimingObligationSettings,
 };
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics_library::library::LibraryName;
 
 use crate::monitor_entries::{names, render, spec_from_plan, WIRE_FIELD_NAMES};
 use crate::monitor_plan::produce;

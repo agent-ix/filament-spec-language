@@ -21,6 +21,7 @@ test-support = []
 test-heavy = []
 
 [dependencies]
+fsl-semantics-library = { path = "../fsl-semantics-library" }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 fsl-foundation = { path = "../fsl-foundation", default-features = false }
 fsl-semantics = { path = "../fsl-semantics" }

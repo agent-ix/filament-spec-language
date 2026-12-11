@@ -21,9 +21,9 @@ use fsl_replay::spine::{
     check, package, parse_with_context, select, CheckedUnit, CompileRefusal, DependencyInput,
     FrontEndFailure, PackageEmissionLimits, ParseRequest, SpineLimits,
 };
-use fsl_semantics::library::bundle::DefinitionCatalog;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics_library::library::bundle::DefinitionCatalog;
+use fsl_semantics_library::library::LibraryName;
 use serde_json::Value;
 
 const PROFILE: &str = "profile p = \"filament.protocol.finite-global/v1\";\n";

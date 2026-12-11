@@ -308,8 +308,10 @@ mod tests {
         let read = fsl_package::read_evaluation_emission(
             &checked,
             &emission,
-            fsl_semantics::library::LibraryName::new(checked.checked().package_name().to_owned())
-                .unwrap(),
+            fsl_semantics_library::library::LibraryName::new(
+                checked.checked().package_name().to_owned(),
+            )
+            .unwrap(),
             &packages,
             fsl_package::V2ReadLimits::bounded(16_777_216),
             fsl_package::EmitLimits::new(16_777_216),

@@ -1777,7 +1777,8 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_route
                 dependencies: &[],
                 identities: &identities,
                 equality: Some(&equality),
-                definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+                definition_catalog:
+                    &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
             },
             &subject,
             &envelope,

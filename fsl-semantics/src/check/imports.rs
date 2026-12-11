@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use filament_exact::NodeKey;
 
-use crate::library::ImportView;
+use fsl_semantics_library::library::ImportView;
 
 use super::refusal::CheckCause;
 

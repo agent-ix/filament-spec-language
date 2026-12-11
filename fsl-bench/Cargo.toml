@@ -15,6 +15,7 @@ description = "The committed performance benchmarks (parser, checker, CST identi
 # example a change to `intake::admit`'s return type). Every model-intake call goes
 # through `src/model.rs` so such a change is one edit there.
 [dependencies]
+fsl-semantics-library = { path = "../fsl-semantics-library" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-forms = { path = "../fsl-forms" }

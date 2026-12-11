@@ -781,7 +781,7 @@ fn read_back_switch_package(bytes: &[u8], model_path: &Path) -> Result<(), Clone
     evidence
         .insert_domain_package_document("test/orders", model.into_boxed_slice())
         .map_err(CloneError::ModelEvidence)?;
-    let extensions = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let extensions = fsl_semantics_library::library::bundle::DefinitionCatalog::default();
     let mut budget = NativeJoinBudget::new(1 << 24, 1 << 24).with_read_storage_limit(1 << 24);
     match fsl_package::read_checked_package_with_extensions(
         bytes,

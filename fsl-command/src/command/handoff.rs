@@ -199,9 +199,9 @@ fn identities(
 ) -> Result<fsl_package::ReadIdentityRows> {
     fsl_package::ReadIdentityRows::read(bytes, package, budget).map_err(|error| {
         let native = match &error {
-            fsl_package::IdentityFileRefusal::Native(native) => {
-                Some(fsl_package_base::NativeJoinFailure::from((**native).clone()))
-            }
+            fsl_package::IdentityFileRefusal::Native(native) => Some(
+                fsl_package_base::NativeJoinFailure::from((**native).clone()),
+            ),
             fsl_package::IdentityFileRefusal::Rows(rows) => {
                 Some(fsl_package_base::NativeJoinFailure::from(*rows))
             }
@@ -293,7 +293,7 @@ fn member<'document>(
 #[implements("FR-660-AC-9")]
 pub(super) fn supply_extension_definitions(
     evidence: &mut filament_contract_model::CheckedPackageEvidence,
-    catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
+    catalog: &fsl_semantics_library::library::bundle::DefinitionCatalog,
 ) -> std::result::Result<(), AdmissionFailure> {
     let core = fsl_replay::spine::core_vocabulary();
     // A definition that does not hold alone is left out on purpose: the reader
@@ -337,7 +337,7 @@ pub(super) fn admit(
     directory: &str,
     bytes: Vec<u8>,
     supplied: &fsl_semantics::model::intake::ModelPackageInput,
-    definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
+    definition_catalog: &fsl_semantics_library::library::bundle::DefinitionCatalog,
     limits: fsl_package_base::V2ReadLimits,
 ) -> std::result::Result<Admitted, AdmissionFailure> {
     let manifest_bytes = read_file(intake, directory, "dependencies.json", true)?;
@@ -837,7 +837,7 @@ mod tests {
             "handoff",
             bytes,
             &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
             limits,
         )
         .expect(
@@ -926,7 +926,10 @@ mod tests {
                 .limit()
                 .expect("the native owner attaches its typed stage limit");
             assert!(
-                matches!(refusal.native, fsl_package_base::NativeJoinFailure::Limit(_)),
+                matches!(
+                    refusal.native,
+                    fsl_package_base::NativeJoinFailure::Limit(_)
+                ),
                 "{refusal:?}"
             );
             assert_eq!(refusal.native.setting(), Some(setting), "{refusal:?}");
@@ -945,7 +948,8 @@ mod tests {
             );
             // The closure holds no enum rows, so the pass ends in the
             // identity/type projection, which owns the last charge.
-            let fsl_package_base::NativeJoinFailure::Projection(projection) = refusal.native.native()
+            let fsl_package_base::NativeJoinFailure::Projection(projection) =
+                refusal.native.native()
             else {
                 panic!("the original projection owner is preserved: {refusal:?}");
             };

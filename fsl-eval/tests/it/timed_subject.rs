@@ -1440,8 +1440,10 @@ fn clock_reference_enumeration_on_the_source_route() {
         }
         let read = fsl_package::read_evaluation_package(
             &world.package,
-            fsl_semantics::library::LibraryName::new(world.package.checked().package_name())
-                .expect("actual package name"),
+            fsl_semantics_library::library::LibraryName::new(
+                world.package.checked().package_name(),
+            )
+            .expect("actual package name"),
             &world.packages,
             fsl_package::V2ReadLimits::fixture(),
             fsl_package::EmitLimits::fixture(),
@@ -1550,7 +1552,7 @@ fn with_bare_system<R>(
 ) -> R {
     let read = fsl_package::read_evaluation_package(
         &world.package,
-        fsl_semantics::library::LibraryName::new(world.package.checked().package_name())
+        fsl_semantics_library::library::LibraryName::new(world.package.checked().package_name())
             .expect("actual package name"),
         &world.packages,
         fsl_package::V2ReadLimits::fixture(),

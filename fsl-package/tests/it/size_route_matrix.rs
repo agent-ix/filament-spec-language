@@ -151,7 +151,7 @@ fn i2_reads_the_thousand_nested_expression_package_at_its_exact_byte_bound() {
     let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits");
     let identity =
-        fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
+        fsl_semantics_library::library::LibraryName::new("qsl-3570").expect("a library identity");
 
     let mut limits = V2ReadLimits::bounded(1 << 32);
     limits.artifact_bytes = package_bytes.len();
@@ -229,7 +229,7 @@ fn i2_reads_one_thousand_enum_declarations_at_its_counted_boundaries() {
     let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits");
     let identity =
-        fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
+        fsl_semantics_library::library::LibraryName::new("qsl-3570").expect("a library identity");
     let mut limits = V2ReadLimits::bounded(1 << 24).with_work(1 << 30);
     limits.artifact_bytes = package_bytes.len();
     limits.nodes = node_count as u64;
@@ -288,7 +288,7 @@ fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
     let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits");
     let identity =
-        fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
+        fsl_semantics_library::library::LibraryName::new("qsl-3570").expect("a library identity");
     let mut limits = V2ReadLimits::bounded(1 << 24).with_work(1 << 24);
     limits.artifact_bytes = package_bytes.len();
     limits.nodes = node_count as u64;
@@ -360,7 +360,7 @@ fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
     let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits");
     let identity =
-        fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
+        fsl_semantics_library::library::LibraryName::new("qsl-3570").expect("a library identity");
 
     let inheritance = checked_package(&link_source(false));
     let inheritance_emission =
@@ -516,7 +516,7 @@ fn i2_reads_one_hundred_thousand_ordered_values_at_exact_byte_and_node_bounds() 
     let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits");
     let identity =
-        fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
+        fsl_semantics_library::library::LibraryName::new("qsl-3570").expect("a library identity");
     let mut limits = V2ReadLimits::bounded(1 << 32);
     limits.artifact_bytes = bytes.len();
     limits.nodes = node_count as u64;

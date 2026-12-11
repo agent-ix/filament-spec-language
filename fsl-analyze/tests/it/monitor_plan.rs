@@ -183,7 +183,7 @@ fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
     };
     let (plan, obligations) = produce(
         &package,
-        fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+        fsl_semantics_library::library::LibraryName::new("fixture").expect("a library name"),
         clause,
         &target,
         &TimingObligationSettings::default(),
@@ -276,7 +276,7 @@ fn producer_sizes_the_ten_millisecond_past_window_as_twenty_one_events() {
     };
     let (plan, _) = produce(
         &package,
-        fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+        fsl_semantics_library::library::LibraryName::new("fixture").expect("a library name"),
         clause,
         &target,
         &TimingObligationSettings::default(),
@@ -302,7 +302,7 @@ fn producer_converts_the_default_one_per_microsecond_rate_to_target_units() {
     };
     let (plan, _) = produce(
         &package,
-        fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+        fsl_semantics_library::library::LibraryName::new("fixture").expect("a library name"),
         clause,
         &target,
         &TimingObligationSettings::default(),
@@ -329,7 +329,7 @@ fn producer_refuses_a_gap_at_least_one_full_counter_wrap() {
     assert_eq!(
         produce(
             &package,
-            fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+            fsl_semantics_library::library::LibraryName::new("fixture").expect("a library name"),
             clause,
             &target,
             &TimingObligationSettings::default()
@@ -355,7 +355,7 @@ pub(crate) fn premise_plan_on(
     let clause = package.checked().temporal_clauses()[0].clause();
     produce(
         &package,
-        fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+        fsl_semantics_library::library::LibraryName::new("fixture").expect("a library name"),
         clause,
         target,
         &TimingObligationSettings::default(),
@@ -529,7 +529,8 @@ fn admission_refuses_a_plan_with_one_component_replaced() {
     let formula = "always (holds(c.versionNumber = 2) implies eventually[0 ms, 3 ms] holds(c.versionNumber = 3))";
     let (package, _) = checked_clause(formula);
     let clause = package.checked().temporal_clauses()[0].clause();
-    let library = || fsl_semantics::library::LibraryName::new("fixture").expect("a library name");
+    let library =
+        || fsl_semantics_library::library::LibraryName::new("fixture").expect("a library name");
     let target = base_target();
     let plan = premise_plan(formula, &target);
     let id = admit(&package, library(), clause, &target, &plan).expect("derived plan admits");
@@ -587,7 +588,8 @@ fn admission_refuses_each_component_replaced_alone() {
     let formula = "always (holds(c.versionNumber = 2) implies eventually[0 ms, 3 ms] holds(c.versionNumber = 3))";
     let (package, _) = checked_clause(formula);
     let clause = package.checked().temporal_clauses()[0].clause();
-    let library = || fsl_semantics::library::LibraryName::new("fixture").expect("a library name");
+    let library =
+        || fsl_semantics_library::library::LibraryName::new("fixture").expect("a library name");
     let target = base_target();
     let plan = premise_plan(formula, &target);
     assert!(admit(&package, library(), clause, &target, &plan).is_ok());
@@ -763,7 +765,8 @@ fn admission_refuses_each_component_replaced_alone() {
 #[test]
 fn production_and_admission_refuse_a_clause_with_no_complete_program() {
     use fsl_analyze::monitor_plan::{admit, PlanAdmissionRefusal};
-    let library = || fsl_semantics::library::LibraryName::new("fixture").expect("a library name");
+    let library =
+        || fsl_semantics_library::library::LibraryName::new("fixture").expect("a library name");
     let target = base_target();
     let shape = "always eventually holds(c.versionNumber = 2)";
     {
@@ -916,7 +919,7 @@ fn spine_plan(
     let clause = package.checked().temporal_clauses()[0].clause();
     produce(
         package,
-        fsl_semantics::library::LibraryName::new("fixture").unwrap(),
+        fsl_semantics_library::library::LibraryName::new("fixture").unwrap(),
         clause,
         &base_target(),
         &TimingObligationSettings::default(),
@@ -1043,7 +1046,7 @@ fn plan_of(package: &CheckedPackage) -> fsl_replay::TimedMonitorPlan {
     let clause = package.checked().temporal_clauses()[0].clause();
     produce(
         package,
-        fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+        fsl_semantics_library::library::LibraryName::new("fixture").expect("a library name"),
         clause,
         &step_target(),
         &TimingObligationSettings::default(),

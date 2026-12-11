@@ -6,7 +6,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 
 fn check(declarations: &str) -> SourceCheckedGraph {

@@ -1433,8 +1433,10 @@ mod tests {
         let world = World::with_profiles(&model, &[("p", "filament.protocol.finite-global/v1")]);
         let read = fsl_package::read_evaluation_package(
             &world.package,
-            fsl_semantics::library::LibraryName::new(world.package.checked().package_name())
-                .expect("library name"),
+            fsl_semantics_library::library::LibraryName::new(
+                world.package.checked().package_name(),
+            )
+            .expect("library name"),
             world.packages(),
             V2ReadLimits::fixture(),
             EmitLimits::fixture(),

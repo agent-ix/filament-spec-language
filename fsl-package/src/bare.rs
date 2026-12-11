@@ -78,7 +78,7 @@ pub struct BarePackage<'p> {
     /// checked object has no byte witness.
     canonical_bytes: Option<&'p [u8]>,
     /// The package's identity, its admitted `name()` (FR-940 `identity`).
-    identity: fsl_semantics::library::LibraryName,
+    identity: fsl_semantics_library::library::LibraryName,
     supply: Option<BareSupply<'p>>,
     /// The supply's join, held with the witness defect it found: a missing,
     /// foreign or unknown witness is refused by the stage that reads the
@@ -128,7 +128,7 @@ impl<'p> BarePackage<'p> {
     pub fn new(package: &'p CheckedPackageV2) -> Self {
         Self {
             dependency_views: Vec::new(),
-            identity: fsl_semantics::library::LibraryName::of_package(package),
+            identity: fsl_semantics_library::library::LibraryName::of_package(package),
             package,
             canonical_bytes: None,
             supply: None,
@@ -258,7 +258,7 @@ impl<'p> BarePackage<'p> {
     }
 
     /// The admitted package's identity (FR-940 `identity`).
-    pub(crate) fn admitted_identity(&self) -> &fsl_semantics::library::LibraryName {
+    pub(crate) fn admitted_identity(&self) -> &fsl_semantics_library::library::LibraryName {
         &self.identity
     }
 

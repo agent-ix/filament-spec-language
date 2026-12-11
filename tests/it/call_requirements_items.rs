@@ -191,7 +191,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
     let read = fsl_package::read_evaluation_emission(
         checked.package(),
         &emitted,
-        fsl_semantics::library::LibraryName::new("fixture").expect("library name"),
+        fsl_semantics_library::library::LibraryName::new("fixture").expect("library name"),
         &empty_domains,
         fsl_package::V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),

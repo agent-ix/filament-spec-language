@@ -27,8 +27,8 @@ use fsl_forms::{
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SemanticCheckRefusal;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::value::{always_roles, native_diagnostics_catalog, DefinitionRole};
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

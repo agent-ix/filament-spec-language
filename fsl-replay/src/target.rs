@@ -14,7 +14,7 @@ use crate::witness::FrameOperation;
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::QualifiedName;
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 
 /// One of FSpec FR-323's replay target members, in FR-323's order.

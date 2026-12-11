@@ -162,7 +162,7 @@ fn admit(
     root: &DependencyArtifact,
     dependencies: &[DependencyArtifact],
 ) -> Result<usize, ReplayRefusal> {
-    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let definition_catalog = fsl_semantics_library::library::bundle::DefinitionCatalog::default();
     HandoffSupply {
         dependencies,
         identities: &root.identity_bytes,
@@ -192,7 +192,7 @@ fn replay_handoff_applies_the_supplied_definition_catalog() {
         "profile d = \"filament.value.integer-division.floor/v1\";\n\
          function q using v(a: Int[-7,7], b: Int[1,3]): Int[-7,7] pure { a div b }\n",
     );
-    let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let catalog = fsl_semantics_library::library::bundle::DefinitionCatalog::default();
     HandoffSupply {
         dependencies: &[],
         identities: &root.identity_bytes,

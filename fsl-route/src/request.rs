@@ -57,8 +57,8 @@ use fsl_semantics::check::{
     Correspondence, ExtentClass, PathGuard, RequirementMap, RequirementRecord,
 };
 use fsl_semantics::family::{ClaimExtent, Requirements, UnsupportedItem};
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::DocumentRef;
+use fsl_semantics_library::library::LibraryName;
 
 use crate::declaration::{Declared, ItemPremise};
 use crate::reductions::Reductions;

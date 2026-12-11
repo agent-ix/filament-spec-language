@@ -17,9 +17,9 @@ use fsl_foundation::{
     AccountingSetting, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
     DEFAULT_TASK_PRODUCT_MAX_WORK,
 };
-use fsl_semantics::library::bundle::ResolvedPackageLimits as LibraryLimits;
 use fsl_semantics::model::observation::ObservationLimits;
 use fsl_semantics::model::population::PopulationAdmissionLimits;
+use fsl_semantics_library::library::bundle::ResolvedPackageLimits as LibraryLimits;
 use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 

@@ -145,7 +145,7 @@ pub(super) fn with_fixture(
     };
     let read = fsl_package::read_evaluation_package(
         &source,
-        fsl_semantics::library::LibraryName::new("native-frame").expect("library name"),
+        fsl_semantics_library::library::LibraryName::new("native-frame").expect("library name"),
         &models,
         V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),

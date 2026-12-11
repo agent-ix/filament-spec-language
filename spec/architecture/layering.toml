@@ -402,6 +402,25 @@ exact_normal = [
 ]
 
 [[packages]]
+name = "fsl-semantics-library"
+layer = "3"
+core = true
+normal = [
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-foundation",
+    "fsl-semantics-model",
+    "fsl-semantics-value",
+    "ix-trace-rs",
+    "serde_json",
+    "serde_path_to_error",
+    "thiserror",
+]
+dev = ["fsl-cst"]
+build = []
+
+[[packages]]
 name = "fsl-semantics"
 layer = "3"
 core = true
@@ -413,6 +432,7 @@ normal = [
     "fsl-forms",
     "fsl-foundation",
     "fsl-semantics-value",
+    "fsl-semantics-library",
     "filament-canonical",
 ]
 dev = ["filament-specification-qualification", "fsl-cst", "fsl-proptest-policy"]

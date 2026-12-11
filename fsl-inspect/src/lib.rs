@@ -178,7 +178,10 @@ pub struct NodeView<'a> {
 #[derive(Clone, Debug)]
 pub struct PackageView<'a> {
     /// Dependency closure, by library name in ascending order.
-    pub dependencies: Vec<(fsl_semantics::library::LibraryName, &'a CheckedPackage)>,
+    pub dependencies: Vec<(
+        fsl_semantics_library::library::LibraryName,
+        &'a CheckedPackage,
+    )>,
     /// Selected domain models, in checked declaration order.
     pub model_selections: &'a [filament_checked::model::domain_package::DomainPackageRef],
     /// Exported declaration nodes from the checked semantic graph.

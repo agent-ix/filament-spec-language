@@ -13,7 +13,7 @@ use fsl_replay::spine::{
     PackageEmissionLimits, ParseRequest, ProfileCatalogInput, SpineLimits,
 };
 use fsl_semantics::check::{CheckCause, ExtensionCause, NamedDeclaration};
-use fsl_semantics::library::bundle::{
+use fsl_semantics_library::library::bundle::{
     Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority,
     ResolvedPackageLimits as CatalogLimits,
 };

@@ -18,7 +18,7 @@ use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
 use fsl_replay::{MonitorSubject, MonitorTarget, TimingObligationSettings};
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use serde_json::{json, Value};
 
 pub(super) struct Fixture {

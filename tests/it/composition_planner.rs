@@ -24,7 +24,7 @@ use fsl_route::{CandidateOutcome, Registry};
 use fsl_semantics::check::{
     AdmittedImport, PackageDeclarations, SemanticCheckRefusal, SlotRole as SemRole,
 };
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

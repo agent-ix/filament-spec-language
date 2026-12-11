@@ -294,7 +294,8 @@ fn from_package(
             dependencies: &[],
             identities: &identities,
             equality: Some(&equality),
-            definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            definition_catalog: &fsl_semantics_library::library::bundle::DefinitionCatalog::default(
+            ),
         },
         &subject,
         ReplayLimits::default(),
@@ -556,8 +557,8 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
                     dependencies: &[],
                     identities: &identities,
                     equality: Some(&equality),
-                    definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(
-                    ),
+                    definition_catalog:
+                        &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
                 },
                 &subject,
                 ReplayLimits::default(),

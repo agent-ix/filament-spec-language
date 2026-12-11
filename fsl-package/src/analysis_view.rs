@@ -24,7 +24,7 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ClaimNameRow, FunctionForm, ProtocolForm,
     StateForm, TemporalClauseName,
 };
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 
 use crate::checked_views::{self, TemporalSubjectView, ViewRefusal};
 use crate::{AdmittedPackageRead, BarePackage};
@@ -50,7 +50,7 @@ mod sealed {
 ///     fn package(&self) -> &filament_contract_model::CheckedPackageV2 {
 ///         unreachable!()
 ///     }
-///     fn identity(&self) -> &fsl_semantics::library::LibraryName {
+///     fn identity(&self) -> &fsl_semantics_library::library::LibraryName {
 ///         unreachable!()
 ///     }
 /// }

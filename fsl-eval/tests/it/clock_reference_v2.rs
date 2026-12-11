@@ -879,7 +879,8 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
     };
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.checked().package_name()).expect("name"),
+        fsl_semantics_library::library::LibraryName::new(package.checked().package_name())
+            .expect("name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
@@ -983,7 +984,8 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
     };
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.checked().package_name()).expect("name"),
+        fsl_semantics_library::library::LibraryName::new(package.checked().package_name())
+            .expect("name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
@@ -1120,7 +1122,8 @@ fn actual_clock_references_roundtrip_as_data_through_source_and_bare() {
     assert_ne!(places[0], places[1], "actual owners distinguish places");
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.checked().package_name()).expect("name"),
+        fsl_semantics_library::library::LibraryName::new(package.checked().package_name())
+            .expect("name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
@@ -1320,7 +1323,8 @@ fn removing_x_never_rebinds_its_actual_reference_to_y_at_the_reused_ordinal() {
     .expect("changed model");
     let read = fsl_package::read_evaluation_package(
         &next,
-        fsl_semantics::library::LibraryName::new(next.checked().package_name()).expect("name"),
+        fsl_semantics_library::library::LibraryName::new(next.checked().package_name())
+            .expect("name"),
         &changed.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
@@ -1467,7 +1471,8 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
     };
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.checked().package_name()).expect("name"),
+        fsl_semantics_library::library::LibraryName::new(package.checked().package_name())
+            .expect("name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
@@ -1715,7 +1720,8 @@ fn declared_table_collision_refuses_both_origins_and_aliases_admit_on_both_route
     };
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.checked().package_name()).expect("name"),
+        fsl_semantics_library::library::LibraryName::new(package.checked().package_name())
+            .expect("name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
@@ -1841,7 +1847,8 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
     let package = CheckedPackage::link(checked.graph);
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.checked().package_name()).expect("name"),
+        fsl_semantics_library::library::LibraryName::new(package.checked().package_name())
+            .expect("name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
@@ -2544,7 +2551,8 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
     // The Bare route admits the same snapshot and reads the same identity.
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.checked().package_name()).expect("name"),
+        fsl_semantics_library::library::LibraryName::new(package.checked().package_name())
+            .expect("name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),

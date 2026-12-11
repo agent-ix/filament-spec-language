@@ -351,7 +351,7 @@ fn formula_nodes(
 /// plan root never rebuilds or re-acquires them.
 pub fn emit_monitor_plan_over(
     retained: &Emission,
-    identity: fsl_semantics::library::LibraryName,
+    identity: fsl_semantics_library::library::LibraryName,
     evidence: &filament_contract_model::CheckedPackageEvidence,
     plan: &MonitorPlanWire<'_>,
     limits: fsl_package_base::V2ReadLimits,

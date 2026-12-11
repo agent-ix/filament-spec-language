@@ -9,7 +9,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 
 /// The names the reader gives `f`'s binding sites, in arena order.

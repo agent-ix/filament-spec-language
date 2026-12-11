@@ -13,8 +13,8 @@ use fsl_package::{
     V2ReadLimits,
 };
 use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 use serde_json::json;
 

@@ -506,7 +506,7 @@ fn call_site_refuses_a_non_owner_and_an_ambiguous_operation() {
         "post TouchA using v on Config::A::touch { true }\n\
          post TouchB using v on Config::B::touch { true }",
     );
-    let package = fsl_semantics::library::LibraryName::new("fixture").unwrap();
+    let package = fsl_semantics_library::library::LibraryName::new("fixture").unwrap();
     let owners = [
         ("Holder", "record value type"),
         ("Happened", "event type"),
@@ -577,7 +577,7 @@ fn a_call_site_frame_operation_resolves_as_a_replay_frame_target() {
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let compiled = compile_config_version_unit(&unit, &packages);
     let graph = compiled.package.checker_record();
-    let package_name = fsl_semantics::library::LibraryName::new("fixture").unwrap();
+    let package_name = fsl_semantics_library::library::LibraryName::new("fixture").unwrap();
 
     for (owner, name) in [("Flow", "go"), ("OrderLifecycle", "place")] {
         let site = locate(&unit, &document, &selection(owner, name))

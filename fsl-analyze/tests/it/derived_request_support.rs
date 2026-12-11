@@ -20,7 +20,7 @@ use fsl_route::deadlock::{
 use fsl_route::model_request::{ModelRequest, WrittenRequest};
 use fsl_route::request::{AbstractSubject, DerivedLimits, ItemKind, RequestItem};
 use fsl_semantics::family::{ClaimExtent, Requirements};
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use std::collections::BTreeSet;
 
 /// The derived items, each with its obligation, that

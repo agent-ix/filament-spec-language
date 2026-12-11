@@ -33,7 +33,7 @@ fn both_views_read_equal_facts_for_the_counter_package() {
         .expect("the Counter domain package admits");
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(UNIT).expect("a library name"),
+        fsl_semantics_library::library::LibraryName::new(UNIT).expect("a library name"),
         &domain,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
@@ -114,7 +114,7 @@ fn value_record_views_and_native_charges_equal_the_source() {
     let domain = fsl_model_intake::package_input([model.as_slice()]).unwrap();
     let mixed = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(UNIT).unwrap(),
+        fsl_semantics_library::library::LibraryName::new(UNIT).unwrap(),
         &domain,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
@@ -145,7 +145,7 @@ fn value_record_views_and_native_charges_equal_the_source() {
     let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let read = fsl_package::read_evaluation_package(
         &source,
-        fsl_semantics::library::LibraryName::new("package").unwrap(),
+        fsl_semantics_library::library::LibraryName::new("package").unwrap(),
         &domain,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),

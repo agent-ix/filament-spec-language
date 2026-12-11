@@ -18,7 +18,7 @@ use fsl_foundation::diagnostic::Locus;
 use fsl_foundation::source::provenance::{InvalidProvenance, PackageSourceMap, RawSourceRef};
 use fsl_foundation::Code;
 use fsl_semantics::check::{AbstractionNodeRefusal, NodeTag};
-use fsl_semantics::library::{LibraryName, LibraryRefusal};
+use fsl_semantics_library::library::{LibraryName, LibraryRefusal};
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

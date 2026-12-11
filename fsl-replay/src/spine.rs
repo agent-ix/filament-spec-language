@@ -52,9 +52,9 @@ use fsl_semantics::check::{
     RetainedCheckRefusal, RowClass, SemanticCheckRefusal, ShadowedDeclaration, SourceObjectFault,
     TemporalCause, TimeTypeMismatchReason, TimeUnitCause, TopologyRetained,
 };
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::{UnitIntakeCause, UnitIntakeRefusal};
 use fsl_semantics::model::refusal::MemberPath;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 
 pub(crate) mod analysis_key;
@@ -204,9 +204,9 @@ pub enum ProfileUseAdmission {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProfileClosureStatus {
     /// The registered profile and every transitive dependency resolved.
-    Complete(fsl_semantics::library::profile_closure::ProfileClosure),
+    Complete(fsl_semantics_library::library::profile_closure::ProfileClosure),
     /// The registry could not supply the selected profile closure.
-    Refused(fsl_semantics::library::profile_closure::ProfileClosureRefusal),
+    Refused(fsl_semantics_library::library::profile_closure::ProfileClosureRefusal),
     /// The use-site alias was not selected in the source header.
     NotSelected,
 }
@@ -447,7 +447,7 @@ pub enum CompileRefusal {
     /// FR-354 "Definition validation": a selected extension definition did
     /// not validate, or its selection did not resolve in the catalog.
     #[error("{0}")]
-    Extension(fsl_semantics::library::extension::ExtensionRefusal),
+    Extension(fsl_semantics_library::library::extension::ExtensionRefusal),
     /// E3: the FR-091 assembler refused the unit.
     #[error("{}", assembly_message(.refusal))]
     Assembly {
@@ -2979,7 +2979,7 @@ fn display_path(path: &[LibraryName]) -> String {
 
 /// One supplied library as its supplier names it (ADR-015 D-1; FSpec
 /// FR-307): its identity and its source unit. A library is identified by
-/// its [`fsl_semantics::library::LibraryName`].
+/// its [`fsl_semantics_library::library::LibraryName`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SuppliedLibrary {
     /// The library identity, a non-empty string (ADR-015 D-3).

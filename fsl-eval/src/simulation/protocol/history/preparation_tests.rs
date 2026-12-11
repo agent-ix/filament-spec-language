@@ -80,7 +80,7 @@ fn with_bare_owners(
 ) {
     let read = fsl_package::read_evaluation_package(
         source,
-        fsl_semantics::library::LibraryName::new(source.checked().package_name())
+        fsl_semantics_library::library::LibraryName::new(source.checked().package_name())
             .expect("fixture library"),
         models,
         V2ReadLimits::fixture(),

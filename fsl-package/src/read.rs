@@ -24,8 +24,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{Code, JsonPointer, LimitExceeded, Locus, StageFailure, Staged};
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Setting;
-use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics_library::library::{ImportView, LibraryName, LibraryPackage};
 
 pub(crate) use fsl_package_base::V2ReadLimits;
 pub use fsl_package_base::{SourceMapDefect, UnsupportedWire, V2ReadRefusal};

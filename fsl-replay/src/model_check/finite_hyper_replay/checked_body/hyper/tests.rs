@@ -216,7 +216,8 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
     let reference = reference(&unit, source_clause);
     let zero = environment(&unit, &reference, 0);
     let one = environment(&unit, &reference, 1);
-    let read_limits = fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
+    let read_limits =
+        fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
     let mut joins = read_limits.native_join_budget();
     let evidence =
         fsl_package::checked_package_evidence(&packages, &std::collections::BTreeMap::new())
@@ -224,7 +225,7 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
     let admitted = fsl_package::admit_checked_package_with_catalog(
         unit.emitted.bytes(),
         &evidence,
-        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
         read_limits,
         &mut joins,
     )

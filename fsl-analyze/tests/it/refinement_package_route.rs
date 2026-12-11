@@ -16,8 +16,8 @@ use fsl_replay::{
     SafetyOutcome, SimulationCertificate, SimulationCertificateRequest, SimulationRefusal,
     TemporalCertificateCheck,
 };
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 
 use crate::ring_world::{RingWorld, Variant, UNLIMITED};

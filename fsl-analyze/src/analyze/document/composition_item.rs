@@ -42,7 +42,7 @@ use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalRecord};
 use fsl_route::request::ExtentClassification;
 use fsl_route::Registry;
 use fsl_semantics::check::{CheckedComposition, ComponentPackages};
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 

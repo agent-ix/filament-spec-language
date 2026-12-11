@@ -27,7 +27,7 @@ use fsl_foundation::node_wire::node_key_from_json;
 use fsl_foundation::Setting;
 use fsl_semantics::check::test_support::ImportedNames;
 use fsl_semantics::check::CheckCause;
-use fsl_semantics::library::{ImportView, LibraryName};
+use fsl_semantics_library::library::{ImportView, LibraryName};
 
 mod protocol_corpus;
 mod protocol_mutation_manifest;

@@ -1190,7 +1190,8 @@ fn assert_reader_admits(package: &CheckedPackage) {
     fsl_package::read_import_view(
         package,
         &emission,
-        fsl_semantics::library::LibraryName::new(package.emitted_package_name().unwrap()).unwrap(),
+        fsl_semantics_library::library::LibraryName::new(package.emitted_package_name().unwrap())
+            .unwrap(),
         &input,
         &mut admitted,
         fsl_package::V2ReadLimits::fixture(),
@@ -2469,7 +2470,7 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
     let domain_packages = fsl_model_intake::package_input([domain_bytes.as_slice()]).unwrap();
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new("acceptance").unwrap(),
+        fsl_semantics_library::library::LibraryName::new("acceptance").unwrap(),
         &domain_packages,
         fsl_package::V2ReadLimits::fixture(),
         EmitLimits::fixture(),
@@ -2481,7 +2482,7 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
     assert!(reader_view.is_reader_backed());
     let second_read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new("acceptance").unwrap(),
+        fsl_semantics_library::library::LibraryName::new("acceptance").unwrap(),
         &domain_packages,
         fsl_package::V2ReadLimits::fixture(),
         EmitLimits::fixture(),
@@ -2950,7 +2951,7 @@ fn read_checked_package_with_model_document<'p>(
     let domain_packages = fsl_model_intake::package_input([model_document]).unwrap();
     fsl_package::read_evaluation_package(
         package,
-        fsl_semantics::library::LibraryName::new("acceptance").unwrap(),
+        fsl_semantics_library::library::LibraryName::new("acceptance").unwrap(),
         &domain_packages,
         fsl_package::V2ReadLimits::fixture(),
         EmitLimits::fixture(),
@@ -5140,7 +5141,7 @@ fn rows_of_another_package_are_a_foreign_identity_witness() {
             .unwrap();
     let other_read = fsl_package::read_evaluation_package(
         &other,
-        fsl_semantics::library::LibraryName::new("other").unwrap(),
+        fsl_semantics_library::library::LibraryName::new("other").unwrap(),
         &domain,
         fsl_package::V2ReadLimits::fixture(),
         EmitLimits::fixture(),

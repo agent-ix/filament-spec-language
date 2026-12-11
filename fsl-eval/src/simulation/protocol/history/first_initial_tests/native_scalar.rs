@@ -115,7 +115,7 @@ protocol Flow using p over (input: Boolean) on origin {
             );
             let read = fsl_package::read_evaluation_package(
                 source,
-                fsl_semantics::library::LibraryName::new(source.checked().package_name())
+                fsl_semantics_library::library::LibraryName::new(source.checked().package_name())
                     .expect("library"),
                 &packages,
                 V2ReadLimits::fixture(),

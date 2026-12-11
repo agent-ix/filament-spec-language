@@ -4,7 +4,7 @@
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput};
 use fsl_bench::{package, widen};
 use fsl_package::{emit, read_evaluation_emission, EmitLimits, SourceWitnessSupplier};
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 use std::hint::black_box;
 use std::time::Duration;

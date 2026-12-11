@@ -8,7 +8,7 @@
 
 use filament_exact::{NodeKey, PathSegment};
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::library::{
+use fsl_semantics_library::library::{
     check_migration, resolve_libraries, ImportDeclaration, ImportView, LibraryCause,
     LibraryMigration, LibraryName, LibraryPackage, LibraryRefusal, RefusalClass,
 };

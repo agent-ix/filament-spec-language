@@ -975,10 +975,11 @@ fn version_emits_the_build_inventory_and_kind_selects_one_list() {
         .as_array()
         .unwrap()
         .contains(&json!("1-draft")));
-    let features: Vec<String> = fsl_semantics::library::bundle::CapabilityId::complete_inventory()
-        .iter()
-        .map(|id| id.as_str().to_owned())
-        .collect();
+    let features: Vec<String> =
+        fsl_semantics_library::library::bundle::CapabilityId::complete_inventory()
+            .iter()
+            .map(|id| id.as_str().to_owned())
+            .collect();
     assert_eq!(document["features"], json!(features));
     assert_eq!(driver_version(&["--format", "json"]).stdout, output.stdout);
 

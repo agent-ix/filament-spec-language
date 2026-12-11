@@ -78,7 +78,7 @@ pub struct Dependency;
 #[derive(Clone, Copy, Debug)]
 pub struct Linked<'a> {
     /// The linked library's name.
-    pub(crate) identity: &'a fsl_semantics::library::LibraryName,
+    pub(crate) identity: &'a fsl_semantics_library::library::LibraryName,
 }
 
 /// An analysis emission, which retains a complete canonical node graph when
@@ -197,7 +197,7 @@ impl<'a, P> EmitRequest<'a, P> {
     #[must_use]
     pub fn linked(
         self,
-        identity: &'a fsl_semantics::library::LibraryName,
+        identity: &'a fsl_semantics_library::library::LibraryName,
     ) -> EmitRequest<'a, Linked<'a>> {
         self.for_purpose(Linked { identity })
     }

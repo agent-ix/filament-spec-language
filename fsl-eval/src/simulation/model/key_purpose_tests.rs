@@ -143,7 +143,7 @@ fn fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>)) {
     let source = ModelSystem::new(request.clone()).expect("original checked Source model");
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.checked().package_name()).unwrap(),
+        fsl_semantics_library::library::LibraryName::new(package.checked().package_name()).unwrap(),
         &packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),

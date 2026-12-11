@@ -469,7 +469,7 @@ pub struct PackageDeclarations {
     pub extension_forms: Vec<fsl_forms::ExtensionForm>,
     /// FR-354: the extension definitions the unit selects, held after the
     /// catalog validated them. S3 reads held definitions only.
-    pub held_extensions: crate::library::extension::HeldExtensions,
+    pub held_extensions: fsl_semantics_library::library::extension::HeldExtensions,
     /// FR-447: the unit's hybrid claims in declaration order, the `temporal`
     /// clauses whose `over` type names one of [`Self::hybrids`], each with its
     /// `using` alias resolved by the FR-091 assembler.
@@ -554,7 +554,10 @@ impl PackageDeclarations {
     /// These declarations with the extension definitions the unit selects,
     /// held after validation (FR-354 "Definition validation").
     #[must_use]
-    pub fn with_extensions(mut self, held: crate::library::extension::HeldExtensions) -> Self {
+    pub fn with_extensions(
+        mut self,
+        held: fsl_semantics_library::library::extension::HeldExtensions,
+    ) -> Self {
         self.held_extensions = held;
         self
     }
@@ -716,7 +719,7 @@ impl PackageDeclarations {
             refinements: Vec::new(),
             hybrids: Vec::new(),
             extension_forms: Vec::new(),
-            held_extensions: crate::library::extension::HeldExtensions::default(),
+            held_extensions: fsl_semantics_library::library::extension::HeldExtensions::default(),
             hybrid_claims: Vec::new(),
             refinement_internals: None,
             clock_units: Vec::new(),

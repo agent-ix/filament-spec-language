@@ -19,8 +19,8 @@ use fsl_forms::build_unit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{AdmittedImport, PackageDeclarations, SemanticCheckRefusal};
-use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics_library::library::{ImportView, LibraryName, LibraryPackage};
 use ix_trace_rs::trace;
 
 pub(crate) const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\

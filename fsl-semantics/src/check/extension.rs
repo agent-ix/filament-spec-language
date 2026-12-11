@@ -32,8 +32,8 @@ use super::check::{Scope, Signatures, Typer};
 use super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::type_form::resolve_type_form;
 use crate::family::CheckContext;
-use crate::library::extension::{HeldExtensions, Production};
 use filament_checked::CheckedBody;
+use fsl_semantics_library::library::extension::{HeldExtensions, Production};
 
 /// Why a selected extension's form was refused at S3.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

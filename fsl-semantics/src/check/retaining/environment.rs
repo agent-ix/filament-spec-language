@@ -7,7 +7,6 @@ use super::admission::Admitted;
 use super::CheckRun;
 use crate::check::abstraction::ModelNames;
 use crate::check::timed_model::TimedDrafts;
-use crate::library::extension::HeldExtensions;
 use crate::model::normalize::EffectiveView;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchTable;
@@ -22,6 +21,7 @@ use fsl_forms::{
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::Span;
+use fsl_semantics_library::library::extension::HeldExtensions;
 
 /// What the later stages type against.
 pub(in crate::check) struct Environment<S = Scope> {
@@ -69,7 +69,8 @@ pub(in crate::check) struct Environment<S = Scope> {
     pub(in crate::check) protocol_profile: Option<crate::value::definition::DefinitionReference>,
     pub(in crate::check) header_layers: Vec<crate::value::layer::HeaderLayer>,
     pub(in crate::check) extension_selections: Vec<DefinitionRef>,
-    pub(in crate::check) extension_definitions: crate::library::extension::SelectedDefinitions,
+    pub(in crate::check) extension_definitions:
+        fsl_semantics_library::library::extension::SelectedDefinitions,
 }
 
 impl<S> Environment<S> {
@@ -1141,10 +1142,10 @@ fn spans(declarations: &mut PackageDeclarations) -> Spans {
 
 /// The selected extension definitions, in authority and identity order.
 fn extensions(
-    held: &crate::library::extension::HeldExtensions,
+    held: &fsl_semantics_library::library::extension::HeldExtensions,
 ) -> (
     Vec<DefinitionRef>,
-    crate::library::extension::SelectedDefinitions,
+    fsl_semantics_library::library::extension::SelectedDefinitions,
 ) {
     let mut held_extensions: Vec<_> = held.iter().collect();
     held_extensions.sort_by(|a, b| {
@@ -1155,8 +1156,9 @@ fn extensions(
         .iter()
         .map(|held| held.definition().clone())
         .collect();
-    let extension_definitions =
-        crate::library::extension::SelectedDefinitions::of(held_extensions.iter().copied());
+    let extension_definitions = fsl_semantics_library::library::extension::SelectedDefinitions::of(
+        held_extensions.iter().copied(),
+    );
     (extension_selections, extension_definitions)
 }
 

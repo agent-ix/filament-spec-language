@@ -120,7 +120,7 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         ModelSystem::new(request.clone()).expect("actual original source initial reader");
     let read = fsl_package::read_evaluation_package(
         &source,
-        fsl_semantics::library::LibraryName::new("stored-over-domain").expect("library"),
+        fsl_semantics_library::library::LibraryName::new("stored-over-domain").expect("library"),
         &models,
         V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),
@@ -617,7 +617,7 @@ fn reference_operation_fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>
     let source = ModelSystem::new(request.clone()).expect("actual source setup");
     let read = fsl_package::read_evaluation_package(
         &world.package,
-        fsl_semantics::library::LibraryName::new(world.package.checked().package_name())
+        fsl_semantics_library::library::LibraryName::new(world.package.checked().package_name())
             .expect("library"),
         request.packages,
         V2ReadLimits::fixture(),

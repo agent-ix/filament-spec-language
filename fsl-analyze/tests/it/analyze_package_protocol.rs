@@ -802,7 +802,8 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
                 dependencies: &[],
                 identities: &identities,
                 equality: Some(&equality),
-                definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+                definition_catalog:
+                    &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
             },
             &trace_subject,
             &envelope(payload),
@@ -2706,8 +2707,8 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
                     dependencies: &[],
                     identities: &identities,
                     equality: Some(&equality),
-                    definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(
-                    ),
+                    definition_catalog:
+                        &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
                 },
                 subject,
                 &envelope,
@@ -2852,7 +2853,8 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
                 dependencies: &[],
                 identities: &identities,
                 equality: Some(&equality),
-                definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+                definition_catalog:
+                    &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
             },
             &subject,
             &envelope,

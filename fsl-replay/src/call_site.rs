@@ -29,8 +29,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{Code, PopulationRef, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 
 use crate::proof_result::{DeclineCode, ProofRefusalCause, TerminalValue};
@@ -199,7 +199,7 @@ mod sealed {
     use std::collections::BTreeMap;
 
     use fsl_package::{CheckedPackage, EmittedPackage};
-    use fsl_semantics::library::LibraryName;
+    use fsl_semantics_library::library::LibraryName;
 
     use super::CallSiteRefusal;
 

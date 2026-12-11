@@ -667,7 +667,7 @@ fn read_named<'p>(package: &'p CheckedPackage, name: &str) -> fsl_package::Admit
     let domain_packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     fsl_package::read_evaluation_package(
         package,
-        fsl_semantics::library::LibraryName::new(name).unwrap(),
+        fsl_semantics_library::library::LibraryName::new(name).unwrap(),
         &domain_packages,
         fsl_package::V2ReadLimits::fixture(),
         EmitLimits::fixture(),

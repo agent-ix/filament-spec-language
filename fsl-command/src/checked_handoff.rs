@@ -684,7 +684,7 @@ fn read_catalog_bound(
     match fsl_package::read_checked_package_with_extensions(
         bytes,
         evidence,
-        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
         limits,
         &mut budget,
     ) {
@@ -962,7 +962,7 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
         let read = fsl_package::read_evaluation_emission(
             compiled.checked(),
             emission,
-            fsl_semantics::library::LibraryName::of_package(compiled.admitted()),
+            fsl_semantics_library::library::LibraryName::of_package(compiled.admitted()),
             compiled.packages(),
             fsl_package_base::V2ReadLimits::bounded(1 << 28),
             compiled.emit_limits(),

@@ -28,6 +28,7 @@ filament-extraction = ["dep:fsl-source", "fsl-source/filament-extraction"]
 bench-counters = []
 
 [dependencies]
+fsl-semantics-library = { path = "../fsl-semantics-library" }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-eval = { path = "../fsl-eval" }

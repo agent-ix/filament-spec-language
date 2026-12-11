@@ -131,7 +131,8 @@ protocol Lazy using p over (input: Boolean) on origin {
         |source, _| {
             let read = fsl_package::read_evaluation_package(
                 source,
-                fsl_semantics::library::LibraryName::new("history-source-frame").expect("library"),
+                fsl_semantics_library::library::LibraryName::new("history-source-frame")
+                    .expect("library"),
                 &models,
                 V2ReadLimits::fixture(),
                 fsl_package::EmitLimits::fixture(),

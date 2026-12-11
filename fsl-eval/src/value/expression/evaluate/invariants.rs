@@ -669,7 +669,7 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
         BuiltinType, DeclarationSpans, Expression, ExpressionSpans, FunctionDeclaration, TypeForm,
     };
     use fsl_semantics::check::{AdmittedImport, PackageDeclarations};
-    use fsl_semantics::library::LibraryName;
+    use fsl_semantics_library::library::LibraryName;
     let span = fsl_foundation::Span { start: 0, end: 4 };
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::admitted_source(

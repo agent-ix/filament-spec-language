@@ -1263,8 +1263,8 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         V2ReadLimits,
     };
     use fsl_semantics::check::PackageDeclarations;
-    use fsl_semantics::library::LibraryName;
     use fsl_semantics::model::intake::SelectedModels;
+    use fsl_semantics_library::library::LibraryName;
 
     const PROFILE: &str = "filament.temporal.timestamped-event.finite-window/v1";
     let source = format!(

@@ -514,7 +514,7 @@ fn exercise_selection(
     }
     let read = fsl_package::read_evaluation_package(
         &world.package,
-        fsl_semantics::library::LibraryName::new(world.package.checked().package_name())
+        fsl_semantics_library::library::LibraryName::new(world.package.checked().package_name())
             .expect("native library name"),
         world.packages(),
         fsl_package::V2ReadLimits::fixture(),

@@ -37,7 +37,7 @@ use fsl_replay::{
     },
     EmittedUnit, ReplayRefusal,
 };
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 
 /// The usage line, shown on a malformed command line.
 const USAGE: &str = "usage: package_inputs [--model <domain-package-file>]... \

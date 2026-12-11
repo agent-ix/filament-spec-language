@@ -104,7 +104,8 @@ fn r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes(
             dependencies: &[],
             identities: &identities,
             equality: Some(&equality),
-            definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            definition_catalog: &fsl_semantics_library::library::bundle::DefinitionCatalog::default(
+            ),
         },
         &super::subject_of(&fixture),
         &envelope,

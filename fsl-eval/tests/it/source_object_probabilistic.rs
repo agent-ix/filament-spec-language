@@ -112,7 +112,7 @@ fn through_doctored_rows<T>(
     let inputs = packages();
     let read = fsl_package::read_evaluation_package(
         package,
-        fsl_semantics::library::LibraryName::new(name).expect("a library name"),
+        fsl_semantics_library::library::LibraryName::new(name).expect("a library name"),
         &inputs,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),

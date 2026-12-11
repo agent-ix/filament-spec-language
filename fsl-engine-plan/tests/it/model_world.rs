@@ -424,7 +424,8 @@ impl World {
             admitted,
             identities,
             equality,
-            definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            definition_catalog: fsl_semantics_library::library::bundle::DefinitionCatalog::default(
+            ),
         }
     }
 
@@ -645,7 +646,7 @@ pub(crate) struct WorldHandoff {
     equality: fsl_package::ReadEqualityRows,
     identity_bytes: Vec<u8>,
     equality_bytes: Vec<u8>,
-    definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
+    definition_catalog: fsl_semantics_library::library::bundle::DefinitionCatalog,
 }
 
 impl WorldHandoff {

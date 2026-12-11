@@ -20,9 +20,9 @@ use fsl_foundation::QualifiedName;
 use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {

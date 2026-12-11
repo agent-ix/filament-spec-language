@@ -138,7 +138,8 @@ where
             dependencies: &[],
             identities: &identities,
             equality: Some(&equality),
-            definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            definition_catalog: &fsl_semantics_library::library::bundle::DefinitionCatalog::default(
+            ),
         },
         &subject_of(fixture),
         &envelope_at(payload, node, occurrence),

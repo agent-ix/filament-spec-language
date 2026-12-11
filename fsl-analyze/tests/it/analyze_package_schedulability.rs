@@ -363,7 +363,8 @@ fn package_release_backing_admits_task_product_candidates() {
                 dependencies: &[],
                 identities: &identity_bytes,
                 equality: Some(&equality_bytes),
-                definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+                definition_catalog:
+                    &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
             },
             subject: fsl_analyze::analyze::document::SubjectSelection::default(),
             binding,

@@ -138,7 +138,7 @@ impl<'s, 'a> SubjectContext<'s, 'a> {
         &self,
         request: &mut ModelRequest<SubjectIdentity>,
         refinement: &CheckedRefinement,
-        abstract_library: fsl_semantics::library::LibraryName,
+        abstract_library: fsl_semantics_library::library::LibraryName,
         abstract_initial: &[DocumentRef],
     ) -> Result<RequestIndex, RequestRefusal> {
         let missing = || RequestRefusal::NoRefinementRecord {

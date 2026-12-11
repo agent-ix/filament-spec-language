@@ -5,7 +5,7 @@
 //! parser, declarative grammar and located diagnostics -- lives in the
 //! `fsl-cst` crate (ADR-011 §6.1 layer 1). This module holds
 //! `editor`/`edit`, the tooling built on that layer. The complete-V1
-//! definition bundle (ADR-011 §6.2 layer 3) is `fsl_semantics::library::bundle`
+//! definition bundle (ADR-011 §6.2 layer 3) is `fsl_semantics_library::library::bundle`
 //! (FR-111). This module re-exports no item of either crate (ADR-011 §7.2).
 
 mod edit;
@@ -22,11 +22,11 @@ pub use editor::{
 use ix_trace_rs::implements;
 
 use fsl_cst::ParserContext;
-use fsl_cst::{CompleteDiagnostic, SyntaxLimits, ParsedSource};
+use fsl_cst::{CompleteDiagnostic, ParsedSource, SyntaxLimits};
 use fsl_foundation::selection::ProfileCatalog;
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::library::extension::HeldExtensions;
 use fsl_semantics::value::HeaderLayer;
+use fsl_semantics_library::library::extension::HeldExtensions;
 
 /// Process-owned parser for repeated complete-V1 tooling operations.
 pub struct CompleteParser {

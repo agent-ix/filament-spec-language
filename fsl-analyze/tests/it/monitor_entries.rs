@@ -686,7 +686,7 @@ fn try_root_bytes_with(
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the unit emits");
-    let name = fsl_semantics::library::LibraryName::new(emission.package().name()).unwrap();
+    let name = fsl_semantics_library::library::LibraryName::new(emission.package().name()).unwrap();
     let domain = crate::units::Domain::config_version();
     let mut evidence = emission.evidence().clone();
     evidence

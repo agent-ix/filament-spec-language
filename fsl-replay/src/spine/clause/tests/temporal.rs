@@ -1576,7 +1576,8 @@ fn observed_replay_request(
     let source_identity = fsl_foundation::SourceIdentity::new("agent-ix", "clause-run-fixture");
     let path = "counter-temporal.native";
     let temporal_selections = temporal_clock_selections(&source_identity, path, &source_bytes);
-    let package_name = fsl_semantics::library::LibraryName::new("fixture").expect("a library name");
+    let package_name =
+        fsl_semantics_library::library::LibraryName::new("fixture").expect("a library name");
     let dependencies = crate::spine::DependencyInput::default();
     let execution_points = crate::spine::StateClauseExecutionPoints::new();
     let compiled = run_spine_with_temporal_selections_and_execution_points(
@@ -1645,10 +1646,7 @@ fn observed_replay_request(
                 .nodes()
                 .iter()
                 .position(|node| {
-                    matches!(
-                        node,
-                        filament_checked::model::temporal::FormulaNode::Holds
-                    )
+                    matches!(node, filament_checked::model::temporal::FormulaNode::Holds)
                 })
                 .and_then(|index| clause_node.clause().formula().node_id(index))
                 .map(|node| {

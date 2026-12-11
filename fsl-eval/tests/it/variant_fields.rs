@@ -119,7 +119,7 @@ fn package() -> CheckedPackage {
 fn selected_model_enum_values_match_source_and_bare_evaluation() {
     use fsl_foundation::QualifiedName;
     use fsl_package::{BarePackage, BareSupply, ReadIdentityRows};
-    use fsl_semantics::library::LibraryName;
+    use fsl_semantics_library::library::LibraryName;
     let document = fixture::with_types(vec![fixture::variant_type(
         "Unused",
         &["Gold Plus", "Café", "2x"],
@@ -906,7 +906,7 @@ fn payload_union_document() -> serde_json::Value {
 fn selected_model_union_values_match_source_and_bare_evaluation() {
     use fsl_foundation::QualifiedName;
     use fsl_package::{BarePackage, BareSupply, ReadIdentityRows};
-    use fsl_semantics::library::LibraryName;
+    use fsl_semantics_library::library::LibraryName;
     let document = payload_union_document();
     let document_bytes = serde_json::to_vec(&document).unwrap();
     let models = fsl_model_intake::package_input([document_bytes.as_slice()]).unwrap();

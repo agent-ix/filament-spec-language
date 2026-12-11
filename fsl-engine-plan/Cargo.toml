@@ -9,6 +9,7 @@ license = "AGPL-3.0-or-later"
 description = "ADR-040 layer A2: the FR-650 native plan search engine."
 
 [dependencies]
+fsl-semantics-library = { path = "../fsl-semantics-library" }
 filament-checked = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }

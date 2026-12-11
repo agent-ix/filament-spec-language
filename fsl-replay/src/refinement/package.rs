@@ -771,7 +771,7 @@ step Impl::Counter::retryB -> stutter;
         let read = fsl_package::read_evaluation_emission(
             world.package(),
             &emitted,
-            fsl_semantics::library::LibraryName::new(emitted.package().name())
+            fsl_semantics_library::library::LibraryName::new(emitted.package().name())
                 .expect("library identity"),
             world.package_provision(),
             fsl_package_base::V2ReadLimits::fixture(),
@@ -819,7 +819,7 @@ step Impl::Counter::retryB -> stutter;
         let foreign_read = fsl_package::read_evaluation_emission(
             world.package(),
             &emitted,
-            fsl_semantics::library::LibraryName::new(emitted.package().name())
+            fsl_semantics_library::library::LibraryName::new(emitted.package().name())
                 .expect("same library identity"),
             world.package_provision(),
             fsl_package_base::V2ReadLimits::fixture(),

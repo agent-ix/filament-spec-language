@@ -39,9 +39,9 @@ use fsl_eval::value::{
 };
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::environment_stage::{membership_failure_cause, membership_failure_code};
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 
 #[implements("FR-630-AC-13")]
@@ -4166,7 +4166,7 @@ mod external_package_bound_tests {
     use crate::bounds::BoundExceeded;
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::Setting;
-    use fsl_semantics::library::LibraryName;
+    use fsl_semantics_library::library::LibraryName;
 
     fn crossing() -> LimitExceeded {
         LimitExceeded::new(Setting::ReplayInputBytes, 10, 25)

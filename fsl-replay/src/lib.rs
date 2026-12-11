@@ -561,17 +561,17 @@ pub use model_check::replay::{
     project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned,
     replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
     replay_model_trace, replay_model_trace_from_package,
-    replay_model_trace_with_temporal_selections, replay_model_wire, ModelSubjectReplayEvidence,
-    ModelTraceEvidence,
+    replay_model_trace_with_temporal_selections, replay_model_wire,
     replay_protocol_model_subject_from_package,
     replay_protocol_model_subject_with_temporal_selections,
     replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
     replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
     BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
-    HandoffSupply, ModelTraceEnd, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
-    ModelTraceSettlement, ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd,
-    ProtocolTraceRun, ProtocolTraceSubject, StrongFairnessHint,
+    HandoffSupply, ModelSubjectReplayEvidence, ModelTraceEnd, ModelTraceEvidence,
+    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun, ModelTraceSettlement,
+    ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
+    ProtocolTraceSubject, StrongFairnessHint,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
@@ -779,14 +779,13 @@ pub use proof_result::{
     FslOnlyCause, HyperTerminalRetentionError, IncompleteCause, InconclusiveCause, InstanceBound,
     MemoryBound, MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused,
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal, PluginResultRefusal,
-    PremiseOutcome, ProofBasis,
-    ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarnings,
-    RecordedWarning, RecordedWarningView, ReportedInconclusiveCause, RetainedUncertifiedProof,
-    RetainedWarningSource, SettlementBasis, SharedCertificateLocus, SpillStorageFailure,
-    StaleIdentity, StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal,
-    SymmetryBrokenCause, SymmetryRefusal, TerminalRecord, TerminalRecordParts,
-    TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
-    ValueCheckUnsupported, ValueFault, WeakAccessFailure,
+    PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal,
+    Proviso, RecordWarnings, RecordedWarning, RecordedWarningView, ReportedInconclusiveCause,
+    RetainedUncertifiedProof, RetainedWarningSource, SettlementBasis, SharedCertificateLocus,
+    SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+    StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
+    TerminalRecordParts, TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason,
+    UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads
@@ -825,8 +824,8 @@ pub use fsl_foundation::SourceIdentity;
 // export, so a consumer calls `run_with_requirements` and reads its result
 // without naming `fsl_replay::spine` or `fsl_semantics`.
 pub use filament_exact::{Cancel, CancelCause};
-pub use fsl_semantics::library::LibraryName;
 pub use fsl_semantics::model::object_environment::ObjectEnvironment;
+pub use fsl_semantics_library::library::LibraryName;
 pub use spine::{
     Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal, CallValue,
     ClauseRunStage, CompileRefusal, NestedRefusal, RunRefusal, RunRequest, SpineLimits,

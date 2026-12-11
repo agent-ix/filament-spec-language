@@ -13,6 +13,7 @@ default = []
 test-support = ["dep:serde_json_canonicalizer"]
 
 [dependencies]
+fsl-semantics-library = { path = "../fsl-semantics-library" }
 filament-specification = { workspace = true }
 filament-canonical = { workspace = true, features = ["serde_json"] }
 filament-checked = { workspace = true }

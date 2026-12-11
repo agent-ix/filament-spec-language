@@ -12,7 +12,7 @@ use fsl_package::{
     CheckedPackage, EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection,
 };
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

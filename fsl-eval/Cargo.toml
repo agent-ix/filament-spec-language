@@ -17,6 +17,7 @@ vstd = "verus_keep_ghost"
 # the four layer crates, plus the third-party crates the shipped code calls.
 # No `test-support` feature: nothing here is test-only.
 [dependencies]
+fsl-semantics-library = { path = "../fsl-semantics-library" }
 # The structural node identity wire form (`fsl_foundation::node_wire`) is
 # `serde_json::Value`; `model::encode` writes and reads it, and several
 # `tests/it/*.rs` fixtures build JSON directly.

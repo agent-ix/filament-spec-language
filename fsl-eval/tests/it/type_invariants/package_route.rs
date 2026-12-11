@@ -52,8 +52,10 @@ fn with_snapshot(document: &Value, objects: &[Value]) -> Documents {
 fn with_bare<R>(documents: &Documents, check: impl FnOnce(&BarePackage<'_>) -> R) -> R {
     let read = fsl_package::read_evaluation_package(
         &documents.package,
-        fsl_semantics::library::LibraryName::new(documents.package.checked().package_name())
-            .expect("package name"),
+        fsl_semantics_library::library::LibraryName::new(
+            documents.package.checked().package_name(),
+        )
+        .expect("package name"),
         &documents.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),

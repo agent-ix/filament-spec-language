@@ -705,7 +705,7 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
         let package = crate::CheckedPackage::link(graph);
         let read = crate::read_evaluation_package(
             &package,
-            fsl_semantics::library::LibraryName::new("fixture").expect("library"),
+            fsl_semantics_library::library::LibraryName::new("fixture").expect("library"),
             &packages,
             fsl_package_base::V2ReadLimits::fixture(),
             super::super::EmitLimits::fixture(),

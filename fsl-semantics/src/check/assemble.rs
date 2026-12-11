@@ -69,9 +69,9 @@ use super::type_form::{
     TypeNames,
 };
 use super::type_invariant::TypeInvariantDeclaration;
-use crate::library::{ImportView, LibraryName};
 use crate::model::key::model_declaration_key;
 use filament_checked::model::type_invariant::TypeSlot;
+use fsl_semantics_library::library::{ImportView, LibraryName};
 use std::sync::Arc;
 
 mod equivalence;

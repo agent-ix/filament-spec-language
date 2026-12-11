@@ -18,12 +18,12 @@ use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::temporal::StateClauseKind;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationForm, OutOfRange,
     PostStateRange, Provisions,
 };
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 
 use super::{check_envelope_target, consumed, recompile, wrong_target, ReplayRefusal};

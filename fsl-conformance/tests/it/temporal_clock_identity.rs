@@ -173,7 +173,7 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
         bindings[0]["clock"]["timestamp_unit"],
         "ix://acme/rpc/unit/ms"
     );
-    let library = fsl_semantics::library::LibraryName::new(emitted.package().name())
+    let library = fsl_semantics_library::library::LibraryName::new(emitted.package().name())
         .expect("the emitted package identity is a library name");
     let mut admitted = AdmittedPackages::default();
     let readback = read_import_view(

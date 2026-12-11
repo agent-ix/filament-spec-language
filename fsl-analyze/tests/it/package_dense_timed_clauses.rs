@@ -187,7 +187,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             };
             let identity_bytes = identities.to_bytes(&admitted).expect("identity bytes");
             let equality_bytes = equality.to_bytes(&admitted).expect("equality bytes");
-            let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+            let catalog = fsl_semantics_library::library::bundle::DefinitionCatalog::default();
             let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
             limits.accounting = request.meter;
             limits.emit = request.emit;

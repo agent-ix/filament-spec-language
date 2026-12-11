@@ -98,7 +98,7 @@ fn rooted(selected: usize) -> Rooted {
     };
     let rooted = emit_monitor_plan_over(
         &base,
-        fsl_semantics::library::LibraryName::new(base.package().name()).unwrap(),
+        fsl_semantics_library::library::LibraryName::new(base.package().name()).unwrap(),
         &evidence,
         &wire_plan,
         crate::V2ReadLimits::fixture(),

@@ -16,7 +16,7 @@ use fsl_semantics::check::{
     CompositionRefusal, CompositionRule, CompositionSlot, CompositionSlotKey, ItemPlacement,
     MalformedMember, SemanticCheckRefusal, SlotBacking, SlotRole,
 };
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 
 use super::*;

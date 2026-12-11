@@ -26,7 +26,6 @@ mod fault;
 pub use check::PackageDeclarations;
 pub use model::clock_reference::clock_reference_target;
 pub mod family;
-pub mod library;
 pub mod model;
 pub mod source;
 pub mod value;

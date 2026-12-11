@@ -19,7 +19,7 @@ use fsl_package::{
     EmissionGraph, EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
     V2ReadLimits,
 };
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 
 use crate::model_check::identity::ClauseRootRefusal;

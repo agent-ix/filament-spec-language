@@ -589,7 +589,7 @@ mod tests {
         use filament_contract_model::CheckedPackageEvidence;
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
         use fsl_semantics::check::PackageDeclarations;
-        use fsl_semantics::library::LibraryName;
+        use fsl_semantics_library::library::LibraryName;
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{declarations}"
         );
@@ -695,7 +695,7 @@ mod tests {
         };
         use filament_exact::{Meter, Outcome, Quantity, ScalarLimits, UnitId};
         use filament_semantic_value::quantity::{convert_quantity, QuantityTarget};
-        use fsl_semantics::library::LibraryName;
+        use fsl_semantics_library::library::LibraryName;
         let (dependency_emission, dependency) = admitted_units(
             "time-library",
             "dimension Time; unit s : Time = rational(1, 1);",

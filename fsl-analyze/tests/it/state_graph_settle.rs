@@ -819,7 +819,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     let read = fsl_package::read_evaluation_emission(
         package,
         &emission,
-        fsl_semantics::library::LibraryName::new(package.checked().package_name())
+        fsl_semantics_library::library::LibraryName::new(package.checked().package_name())
             .expect("the package name is a library name"),
         world.packages(),
         emit.read_limits(),

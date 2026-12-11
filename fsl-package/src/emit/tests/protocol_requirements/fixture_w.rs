@@ -590,8 +590,8 @@ fn jcs(value: &Value) -> Vec<u8> {
     crate::emit::tests::wire_bytes(value).expect("wire fixture serializes")
 }
 
-fn library() -> fsl_semantics::library::LibraryName {
-    fsl_semantics::library::LibraryName::new("pkg").expect("fixture library name")
+fn library() -> fsl_semantics_library::library::LibraryName {
+    fsl_semantics_library::library::LibraryName::new("pkg").expect("fixture library name")
 }
 
 fn check_tc134(unit: &str) -> Result<(), Vec<fsl_semantics::check::SemanticCheckRefusal>> {

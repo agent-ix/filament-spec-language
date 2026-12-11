@@ -302,7 +302,7 @@ impl<'package> AdmittedEvaluationView<'package> {
 ///
 /// ```compile_fail,E0277
 /// use fsl_package::TermHandle;
-/// use fsl_semantics::library::ImportView;
+/// use fsl_semantics_library::library::ImportView;
 /// fn from_import(view: &ImportView) { let _: TermHandle<'_, '_> = view.into(); }
 /// ```
 ///

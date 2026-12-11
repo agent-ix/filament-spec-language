@@ -222,7 +222,7 @@ pub fn admit_checked_package_with_evidence(
 pub fn read_checked_package_with_extensions(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,
-    extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
+    extensions: &fsl_semantics_library::library::bundle::DefinitionCatalog,
     limits: V2ReadLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> filament_contract_model::CheckedPackageBudgetedDispatchResult {
@@ -262,7 +262,7 @@ pub fn read_checked_package_with_extensions(
 pub fn admit_checked_package_with_catalog(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,
-    extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
+    extensions: &fsl_semantics_library::library::bundle::DefinitionCatalog,
     limits: V2ReadLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
@@ -281,7 +281,7 @@ pub fn admit_checked_package_with_catalog(
 #[implements("FR-110-AC-16")]
 #[implements("FR-940-AC-39")]
 fn checked_package_definition_catalog(
-    extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
+    extensions: &fsl_semantics_library::library::bundle::DefinitionCatalog,
 ) -> filament_contract_model::DefinitionCatalog {
     let mut catalog = filament_contract_model::DefinitionCatalog::new();
     // These built-in selections are already classified by FSL's header and

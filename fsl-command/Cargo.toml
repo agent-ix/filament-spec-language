@@ -20,6 +20,7 @@ test-support = [
 ]
 
 [dependencies]
+fsl-semantics-library = { path = "../fsl-semantics-library" }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 nix = { version = "0.31.3", features = ["signal", "process", "fs"] }
 tempfile = "3.27.0"

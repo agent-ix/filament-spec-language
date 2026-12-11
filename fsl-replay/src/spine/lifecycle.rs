@@ -114,13 +114,13 @@ use fsl_semantics::check::{
     resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause, KeyFault,
     Obligation, OperandText, PackageDeclarations, SemanticCheckRefusal,
 };
-use fsl_semantics::library::extension::{CoreVocabulary, HeldExtensions};
-use fsl_semantics::library::{ImportView, LibraryName};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{
     admit_unit_with_cancel, admit_units_with_cancel, SelectedModel, SelectedModels, UnitIntakeCause,
 };
 use fsl_semantics::value::identity_limit;
+use fsl_semantics_library::library::extension::{CoreVocabulary, HeldExtensions};
+use fsl_semantics_library::library::{ImportView, LibraryName};
 use ix_trace_rs::implements;
 
 use super::subject::StaticSubjectInput;
@@ -1027,9 +1027,9 @@ impl CheckedUnit {
 #[derive(Clone, Copy, Debug)]
 pub struct ProfileCatalogInput<'a> {
     /// Exact registered definitions.
-    pub catalog: &'a fsl_semantics::library::bundle::DefinitionCatalog,
+    pub catalog: &'a fsl_semantics_library::library::bundle::DefinitionCatalog,
     /// Resource limits applied to every selected profile closure.
-    pub limits: fsl_semantics::library::bundle::ResolvedPackageLimits,
+    pub limits: fsl_semantics_library::library::bundle::ResolvedPackageLimits,
 }
 
 /// Type evidence retained by S3 for one source unit.
@@ -1973,7 +1973,7 @@ fn resolve_protocol_profile_uses(
                 ),
                 Some(identity) => {
                     let closure =
-                        fsl_semantics::library::profile_closure::resolve_registered_profile(
+                        fsl_semantics_library::library::profile_closure::resolve_registered_profile(
                             identity,
                             input.catalog,
                             input.limits,
@@ -1981,10 +1981,10 @@ fn resolve_protocol_profile_uses(
                     let admission = match &closure {
                         Ok(closure)
                             if closure.role()
-                                == fsl_semantics::library::bundle::DefinitionRole::Protocol
-                                && fsl_semantics::library::profile_closure::profile_identity_kind(
+                                == fsl_semantics_library::library::bundle::DefinitionRole::Protocol
+                                && fsl_semantics_library::library::profile_closure::profile_identity_kind(
                                     identity,
-                                ) == fsl_semantics::library::profile_closure::ProfileIdentityKind::FiniteGlobalProtocol =>
+                                ) == fsl_semantics_library::library::profile_closure::ProfileIdentityKind::FiniteGlobalProtocol =>
                         {
                             super::ProfileUseAdmission::Admitted
                         }

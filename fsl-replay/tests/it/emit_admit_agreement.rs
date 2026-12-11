@@ -33,7 +33,8 @@ use filament_exact::Cancel;
 use fsl_bench::prop::{self, near_miss, unit};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    self, DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest, SpineLimits,
+    self, DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest,
+    SpineLimits,
 };
 use ix_trace_rs::trace;
 use proptest::prelude::*;
@@ -115,7 +116,7 @@ fn protocol_capture_source(capture: &str) -> String {
 
 fn admit_with_catalog(
     bytes: &[u8],
-    catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
+    catalog: &fsl_semantics_library::library::bundle::DefinitionCatalog,
     limits: fsl_package::V2ReadLimits,
 ) -> Result<CheckedPackageV2, fsl_package::PackageAdmissionRefusal> {
     let evidence = fsl_package::checked_package_evidence(
@@ -474,7 +475,7 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
     );
     let catalog_refusal = admit_with_catalog(
         &unlisted_bytes,
-        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
         fsl_package::V2ReadLimits::bounded(u64::MAX),
     )
     .expect_err("paired uncatalogued law mutation must retain its operation-law refusal");
@@ -524,7 +525,7 @@ fn catalog_bound_package_reader_rejects_unknown_law_at_lock_row() {
     let emitted = emit(SOURCE).expect("emit floor law package");
     admit_with_catalog(
         emitted.package().bytes(),
-        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
         fsl_package::V2ReadLimits::bounded(u64::MAX),
     )
     .expect("the unchanged floor package remains admitted");
@@ -544,7 +545,7 @@ fn catalog_bound_package_reader_rejects_unknown_law_at_lock_row() {
     let bytes = serde_json::to_vec(&value).expect("serialize lock-only mutation");
     let refusal = admit_with_catalog(
         &bytes,
-        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
         fsl_package::V2ReadLimits::bounded(u64::MAX),
     )
     .expect_err("unknown law must be refused by the catalog-bound reader");
@@ -566,7 +567,7 @@ fn catalog_bound_package_reader_rejects_unknown_law_at_lock_row() {
     let bytes = serde_json::to_vec(&two_defects).expect("serialize two defects");
     let refusal = admit_with_catalog(
         &bytes,
-        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
         fsl_package::V2ReadLimits::bounded(u64::MAX),
     )
     .expect_err("the first bad definition row must win");
@@ -586,7 +587,7 @@ fn catalog_bound_package_reader_rejects_unknown_law_at_lock_row() {
     let bytes = serde_json::to_vec(&wrong_authority).expect("serialize authority mutation");
     let refusal = admit_with_catalog(
         &bytes,
-        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
         fsl_package::V2ReadLimits::bounded(u64::MAX),
     )
     .expect_err("unknown law authority must be refused");
@@ -608,7 +609,7 @@ fn catalog_bound_package_reader_rejects_unknown_law_at_lock_row() {
     let bytes = serde_json::to_vec(&wrong_role).expect("serialize layer-role mutation");
     let refusal = admit_with_catalog(
         &bytes,
-        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
         fsl_package::V2ReadLimits::bounded(u64::MAX),
     )
     .expect_err("layer identity in a law row must be refused");

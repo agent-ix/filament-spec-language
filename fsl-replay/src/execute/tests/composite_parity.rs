@@ -117,7 +117,8 @@ fn unit() -> Unit {
     let compiled = Recompiled {
         checked,
         emitted,
-        package: fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+        package: fsl_semantics_library::library::LibraryName::new("fixture")
+            .expect("a library name"),
         packages: fsl_semantics::model::intake::ModelPackageInput::default(),
         model_limits: SpineLimits::default().model,
     };

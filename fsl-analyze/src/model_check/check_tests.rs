@@ -39,7 +39,7 @@ mod production_capture_lane_tests {
         let read = fsl_package::read_evaluation_emission(
             &package,
             &emission,
-            fsl_semantics::library::LibraryName::new(package.checked().package_name())
+            fsl_semantics_library::library::LibraryName::new(package.checked().package_name())
                 .expect("package name"),
             &documents.packages,
             limits,

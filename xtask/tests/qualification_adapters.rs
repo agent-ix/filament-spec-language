@@ -1828,7 +1828,7 @@ fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusa
     const EMPTY_IDENTITIES: &[u8] = br#"{"format":"filament.checked-handoff.identities/7","declarations":[],"fields":[],"source_records":[],"source_tuples":[],"source_unions":[],"source_enums":[],"source_objects":[],"source_operations":[],"model_enum_declarations":[],"model_enum_members":[],"model_enum_shapes":[],"model_tuples":[],"model_unions":[]}"#;
     let fixture = replay_fixture();
     let wire = fixture.native_replay.as_ref().unwrap().clone();
-    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let definition_catalog = fsl_semantics_library::library::bundle::DefinitionCatalog::default();
     let supply = fsl_replay::HandoffSupply {
         dependencies: &[],
         identities: EMPTY_IDENTITIES,
@@ -1970,7 +1970,7 @@ fn replay_source_observation_uses_request_limits_owner_and_cancellation() {
             .map(Vec::as_slice),
     )
     .unwrap();
-    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let definition_catalog = fsl_semantics_library::library::bundle::DefinitionCatalog::default();
     let supply = fsl_replay::HandoffSupply {
         dependencies: &[],
         identities: EMPTY_IDENTITIES,
@@ -2103,7 +2103,7 @@ fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
         original.documents.iter().map(Vec::as_slice),
     )
     .unwrap();
-    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let definition_catalog = fsl_semantics_library::library::bundle::DefinitionCatalog::default();
     let supply = fsl_replay::HandoffSupply {
         dependencies: &[],
         identities: EMPTY_IDENTITIES,

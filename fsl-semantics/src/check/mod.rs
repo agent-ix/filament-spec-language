@@ -71,17 +71,17 @@
 use crate::check::node_walk::NodeWalk;
 pub use crate::value::node_path;
 
-#[cfg(test)]
-#[path = "../value/node_path/tests.rs"]
-mod node_path_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod clock_reference_tests;
-#[cfg(all(test, not(feature = "test-heavy")))]
-mod model_state_tests;
 #[cfg(test)]
 mod document_admission_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod model_owned_operation_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod model_state_tests;
+#[cfg(test)]
+#[path = "../value/node_path/tests.rs"]
+mod node_path_tests;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::node::CollectionLoss;
 #[cfg(any(test, feature = "test-support"))]
@@ -184,9 +184,7 @@ pub(crate) use observations::observations_of;
 /// Establish and retain the selected population domains once for later model
 /// reads. Runtime lookup still chooses domains using its evaluation-time type.
 #[implements("FR-104-AC-5", "FR-336-AC-7")]
-pub fn retain_model_population_domains(
-    model: &mut fsl_semantics_model::model::state::StateModel,
-) {
+pub fn retain_model_population_domains(model: &mut fsl_semantics_model::model::state::StateModel) {
     let tables = fsl_semantics_model::model::state::selected_declaration_tables(model);
     let mut package_roots = std::collections::BTreeSet::new();
     let domains = tables
@@ -332,7 +330,7 @@ pub mod test_support {
 
     impl<'a> ImportedNames<'a> {
         /// Build a name index from an admitted import view.
-        pub fn of(view: &'a crate::library::ImportView) -> Self {
+        pub fn of(view: &'a fsl_semantics_library::library::ImportView) -> Self {
             Self(super::imports::ImportedNames::of(view))
         }
 
@@ -1206,7 +1204,7 @@ pub struct SourceCheckedGraph {
     extension_selections: Vec<filament_semantic_value::selection::DefinitionRef>,
     /// The selected extensions' definitions as IR's reader holds them, in
     /// the order of `extension_selections`.
-    extension_definitions: crate::library::extension::SelectedDefinitions,
+    extension_definitions: fsl_semantics_library::library::extension::SelectedDefinitions,
     /// FR-230: checked time sources, in source declaration order.
     time_sources: Vec<ModelTimeSource>,
     /// FR-230/FR-251: exact checked time-unit scales used for timed clauses.
@@ -3209,7 +3207,9 @@ impl SourceCheckedGraph {
 
     /// The selected extensions' definitions as IR's reader holds them, in
     /// the order of [`Self::extension_selections`].
-    pub fn extension_definitions(&self) -> &crate::library::extension::SelectedDefinitions {
+    pub fn extension_definitions(
+        &self,
+    ) -> &fsl_semantics_library::library::extension::SelectedDefinitions {
         &self.extension_definitions
     }
 

@@ -134,8 +134,8 @@ pub struct GenerateSourceInputs {
     pub(crate) diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
     pub(crate) refinement_internals: Option<Value>,
     pub(crate) integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
-    pub(crate) extension_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
-    pub(crate) profile_limits: fsl_semantics::library::bundle::ResolvedPackageLimits,
+    pub(crate) extension_catalog: fsl_semantics_library::library::bundle::DefinitionCatalog,
+    pub(crate) profile_limits: fsl_semantics_library::library::bundle::ResolvedPackageLimits,
     pub(crate) clocks: Option<fsl_replay::spine::RequestClocks>,
     pub(crate) check_mode: semantic_value::checking::CheckMode,
 }
@@ -184,7 +184,7 @@ pub struct GeneratePackageInputs {
     pub(crate) package_input: fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) native_join_budget: filament_contract_model::NativeJoinBudget,
     pub(crate) hybrid_read: Option<fsl_package::HybridRead>,
-    pub(crate) definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
+    pub(crate) definition_catalog: fsl_semantics_library::library::bundle::DefinitionCatalog,
     pub(crate) package_name: String,
     pub(crate) models: Vec<GenerateModelSource>,
     pub(crate) documents: fsl_semantics::model::observation::DocumentProvision,
@@ -300,11 +300,11 @@ impl GenerateSourceInputs {
         self.integer_division.as_ref()
     }
     /// The request's validated extension definition catalog.
-    pub fn extension_catalog(&self) -> &fsl_semantics::library::bundle::DefinitionCatalog {
+    pub fn extension_catalog(&self) -> &fsl_semantics_library::library::bundle::DefinitionCatalog {
         &self.extension_catalog
     }
     /// The profile-closure limits used by the existing compiler path.
-    pub fn profile_limits(&self) -> &fsl_semantics::library::bundle::ResolvedPackageLimits {
+    pub fn profile_limits(&self) -> &fsl_semantics_library::library::bundle::ResolvedPackageLimits {
         &self.profile_limits
     }
     /// Caller-supplied compile clock selections, already decoded by FSL.
@@ -510,7 +510,7 @@ impl GeneratePackageInputs {
         &mut self.native_join_budget
     }
     /// The extension definitions admitted for this read.
-    pub fn definition_catalog(&self) -> &fsl_semantics::library::bundle::DefinitionCatalog {
+    pub fn definition_catalog(&self) -> &fsl_semantics_library::library::bundle::DefinitionCatalog {
         &self.definition_catalog
     }
     /// The admitted package's explicit name.
@@ -2912,21 +2912,21 @@ fn profile_closure_diagnostic(
     use fsl_replay::spine::ProfileClosureStatus;
     let (code, cause, message) = match &profile_use.closure {
         ProfileClosureStatus::Refused(
-            fsl_semantics::library::profile_closure::ProfileClosureRefusal::MissingSelection(_),
+            fsl_semantics_library::library::profile_closure::ProfileClosureRefusal::MissingSelection(_),
         ) => (
             "unknown_profile",
             "unsupported-selection",
             "the selected protocol profile is not registered",
         ),
         ProfileClosureStatus::Refused(
-            fsl_semantics::library::profile_closure::ProfileClosureRefusal::Dependency(refusal),
+            fsl_semantics_library::library::profile_closure::ProfileClosureRefusal::Dependency(refusal),
         ) => (
             refusal.code.as_str(),
             refusal.cause_tag.as_str(),
             "the selected protocol profile dependency closure was refused",
         ),
         ProfileClosureStatus::Refused(
-            fsl_semantics::library::profile_closure::ProfileClosureRefusal::IncompatibleProtocolDependency,
+            fsl_semantics_library::library::profile_closure::ProfileClosureRefusal::IncompatibleProtocolDependency,
         ) => (
             "unknown_profile",
             "wrong-selection-role",
@@ -3822,7 +3822,7 @@ mod tests {
             let read = fsl_package::read_evaluation_emission(
                 world.package(),
                 &emitted,
-                fsl_semantics::library::LibraryName::new(emitted.package().name()).unwrap(),
+                fsl_semantics_library::library::LibraryName::new(emitted.package().name()).unwrap(),
                 world.package_provision(),
                 fsl_package_base::V2ReadLimits::fixture(),
                 fsl_package_base::EmitLimits::fixture(),

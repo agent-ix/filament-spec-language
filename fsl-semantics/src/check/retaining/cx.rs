@@ -91,7 +91,7 @@ pub(in crate::check) struct Cx<'a> {
     >,
     pub(in crate::check) embedding: Late<Option<Arc<SourceMap>>>,
     pub(in crate::check) extension_definitions:
-        Late<crate::library::extension::SelectedDefinitions>,
+        Late<fsl_semantics_library::library::extension::SelectedDefinitions>,
     pub(in crate::check) extension_selections: Late<Vec<DefinitionRef>>,
     pub(in crate::check) form_spans: Late<Vec<Option<fsl_forms::DeclarationSpans>>>,
     pub(in crate::check) header_layers: Late<Vec<HeaderLayer>>,

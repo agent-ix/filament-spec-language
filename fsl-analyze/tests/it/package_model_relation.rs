@@ -881,8 +881,10 @@ fn assert_declaration_order_and_distinct_aliases(separate_models: bool) {
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let source_read = fsl_package::read_evaluation_package(
         compiled.checked(),
-        fsl_semantics::library::LibraryName::new(compiled.checked().checked().package_name())
-            .expect("package name"),
+        fsl_semantics_library::library::LibraryName::new(
+            compiled.checked().checked().package_name(),
+        )
+        .expect("package name"),
         &packages,
         limits,
         fsl_package::EmitLimits::fixture(),

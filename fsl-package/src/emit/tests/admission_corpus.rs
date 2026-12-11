@@ -1950,10 +1950,10 @@ fn a_protocol_refinement_writes_its_own_requirement_record() {
 /// The package `test/protocol-dependency`, checked from one unit over its own
 /// models, and an importing unit `test/root` assembled against it.
 struct ProtocolDependency {
-    library: fsl_semantics::library::LibraryName,
+    library: fsl_semantics_library::library::LibraryName,
     package: std::sync::Arc<CheckedPackage>,
     emission: Emission,
-    view: fsl_semantics::library::ImportView,
+    view: fsl_semantics_library::library::ImportView,
     importer: fsl_semantics::check::PackageDeclarations,
 }
 
@@ -2000,7 +2000,7 @@ fn import_protocol_dependency(
             .expect("dependency checks"),
     ));
     let emission = emit_checked(&package).expect("dependency emits");
-    let library = fsl_semantics::library::LibraryName::new("test/protocol-dependency")
+    let library = fsl_semantics_library::library::LibraryName::new("test/protocol-dependency")
         .expect("library identity");
     let mut admitted = crate::read::AdmittedPackages::default();
     let view = crate::read_import_view(
@@ -2328,7 +2328,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .expect("dependency package evidence");
     crate::read::read_checked_package_v2(
         root_emission.package().bytes(),
-        fsl_semantics::library::LibraryName::new("test/root").unwrap(),
+        fsl_semantics_library::library::LibraryName::new("test/root").unwrap(),
         crate::V2ReadLimits::fixture(),
         &root_evidence,
     )
@@ -2565,7 +2565,7 @@ fn assert_dependency_node_rows_check_the_receiver() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let dependency_model = counter_model_document("example/refinement-abstract", &["inc"]);
     let concrete_model = counter_model_document("example/refinement-concrete", &["commitA"]);
-    let library = fsl_semantics::library::LibraryName::new("test/protocol-dependency")
+    let library = fsl_semantics_library::library::LibraryName::new("test/protocol-dependency")
         .expect("library identity");
     let dependency_unit = format!(
         "{COMPLETE_V1_HEADER}profile p = \"filament.protocol.finite-global/v1\";\n\

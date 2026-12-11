@@ -718,7 +718,7 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         clause.identity().clone(),
         clause.claim().clone(),
     );
-    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let definition_catalog = fsl_semantics_library::library::bundle::DefinitionCatalog::default();
     let subject = fsl_analyze::analyze::PackageClauseSubject::new(
         &input,
         &bytes,
@@ -811,7 +811,8 @@ fn over_package_route(
             dependencies: &[],
             identities: &identity_bytes,
             equality: Some(&equality_bytes),
-            definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            definition_catalog: &fsl_semantics_library::library::bundle::DefinitionCatalog::default(
+            ),
         },
     );
 }

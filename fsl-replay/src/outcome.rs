@@ -9443,7 +9443,9 @@ mod tests {
     fn a_library_limit_names_stage_limits_in_replay_output_only() {
         let library =
             || CompileRefusal::Dependency {
-                path: vec![fsl_semantics::library::LibraryName::new("lib/a".to_owned()).unwrap()],
+                path: vec![
+                    fsl_semantics_library::library::LibraryName::new("lib/a".to_owned()).unwrap(),
+                ],
                 refusal: crate::spine::NestedRefusal::new(CompileRefusal::Limit(
                     LimitExceeded::new(Setting::S1Tokens, 3, 4),
                 )),
@@ -12252,7 +12254,8 @@ mod tests {
         let unknown = ReplayRefusal::UnknownFunction {
             selection: QualifiedName::new(vec![Identifier::new("seven").expect("an identifier")])
                 .expect("a qualified name"),
-            package: fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+            package: fsl_semantics_library::library::LibraryName::new("fixture")
+                .expect("a library name"),
         };
         let unknown = json_of(&OutcomeDocument::from_replay(&Err(unknown)));
         assert_eq!(unknown["last_stage"], "S8");
@@ -12794,7 +12797,7 @@ mod tests {
     #[test]
     fn extension_producer_carries_its_kind_and_the_defensive_producer_none() {
         use filament_semantic_value::selection::DefinitionRef;
-        use fsl_semantics::library::extension::ExtensionRefusal;
+        use fsl_semantics_library::library::extension::ExtensionRefusal;
 
         let refusal = CompileRefusal::Extension(ExtensionRefusal::MissingDependency {
             dependent: DefinitionRef::new("agent-ix", "ext.a").unwrap(),

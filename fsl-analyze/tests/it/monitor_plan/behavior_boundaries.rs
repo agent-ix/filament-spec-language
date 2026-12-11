@@ -9,7 +9,7 @@ fn derived(
 ) -> Result<fsl_replay::TimedMonitorPlan, MonitorPlanRefusal> {
     produce(
         package,
-        fsl_semantics::library::LibraryName::new("boundary").expect("a library name"),
+        fsl_semantics_library::library::LibraryName::new("boundary").expect("a library name"),
         package.checked().temporal_clauses()[0].clause(),
         target,
         &TimingObligationSettings::default(),

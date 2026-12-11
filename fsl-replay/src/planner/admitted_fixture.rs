@@ -14,8 +14,8 @@ use fsl_package::{
     SourceWitnessSupplier, V2ReadLimits,
 };
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::{self, ModelPackageInput};
+use fsl_semantics_library::library::LibraryName;
 
 #[path = "../../../fsl-semantics/tests/support/composition.rs"]
 #[allow(

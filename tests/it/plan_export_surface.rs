@@ -2840,8 +2840,9 @@ fn the_transfer_unit_emits_and_strict_reads_its_package() {
     if let Err(refusal) = emitted {
         panic!("the transfer unit's package is not emitted: {refusal:?}");
     }
-    let identity = fsl_semantics::library::LibraryName::new(package.checked().package_name())
-        .expect("the package is named");
+    let identity =
+        fsl_semantics_library::library::LibraryName::new(package.checked().package_name())
+            .expect("the package is named");
     let read = fsl_package::read_evaluation_package(
         package,
         identity,

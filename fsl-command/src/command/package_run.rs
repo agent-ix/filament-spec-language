@@ -32,7 +32,7 @@ pub struct PreparedPackageRun {
     identities: Option<fsl_package::ReadIdentityRows>,
     equality: Option<fsl_package::ReadEqualityRows>,
     budget: filament_contract_model::NativeJoinBudget,
-    definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
+    definition_catalog: fsl_semantics_library::library::bundle::DefinitionCatalog,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     /// The originating request's resolved E4 output byte ceiling.
@@ -132,7 +132,7 @@ pub(super) struct AdmittedCommandPackage {
     pub(super) identities: Option<fsl_package::ReadIdentityRows>,
     pub(super) equality: Option<fsl_package::ReadEqualityRows>,
     pub(super) budget: filament_contract_model::NativeJoinBudget,
-    pub(super) definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
+    pub(super) definition_catalog: fsl_semantics_library::library::bundle::DefinitionCatalog,
     pub(super) packages: fsl_semantics::model::intake::ModelPackageInput,
     pub(super) model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     pub(super) relationship_navigation: Option<std::collections::BTreeSet<String>>,
@@ -1118,7 +1118,7 @@ struct AdmissionCore {
     package_bytes: Vec<u8>,
     identities: Option<fsl_package::ReadIdentityRows>,
     equality: Option<fsl_package::ReadEqualityRows>,
-    definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
+    definition_catalog: fsl_semantics_library::library::bundle::DefinitionCatalog,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     selection: serde_json::Value,
     models: Vec<fsl_foundation::Source>,
@@ -1845,7 +1845,7 @@ struct ValueCall<'a> {
     certification: CertificationPolicy,
     limits: fsl_analyze::analyze::AnalyzeLimits,
     budget: filament_contract_model::NativeJoinBudget,
-    definition_catalog: &'a fsl_semantics::library::bundle::DefinitionCatalog,
+    definition_catalog: &'a fsl_semantics_library::library::bundle::DefinitionCatalog,
 }
 
 fn settle_value_call(

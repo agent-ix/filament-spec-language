@@ -11,8 +11,8 @@ use filament_semantic_value::temporal::StateClauseKind;
 use fsl_eval::temporal::TemporalRefusal;
 use fsl_eval::value::input_refusal_code;
 use fsl_package_base::ObligationIdentity;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{AdmissionFailure, ObservationForm};
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 
 use super::{
@@ -110,7 +110,7 @@ pub enum ReplayRefusal {
     LimitAboveReader(LimitAboveReader),
     /// The package name is not a library name (it is empty).
     #[error("invalid-request: the package name is not a library name: {0}")]
-    InvalidPackageName(fsl_semantics::library::InvalidLibraryName),
+    InvalidPackageName(fsl_semantics_library::library::InvalidLibraryName),
     /// The package reference does not name exactly one source unit. The
     /// spine recompiles one unit: a package over more than one waits on
     /// E3 import resolution (FR-087-AC-13).

@@ -15,7 +15,7 @@ use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use fsl_foundation::Code;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation};
-use fsl_semantics::library::LibraryName;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 
 #[cfg(feature = "std")]
@@ -67,7 +67,7 @@ pub(crate) use fsl_package_base::{EmitLimits, EmittedPackage};
 /// `CheckedPackage`:
 /// ```compile_fail,E0277
 /// use fsl_package::CheckedPackage;
-/// use fsl_semantics::library::ImportView;
+/// use fsl_semantics_library::library::ImportView;
 /// fn forge(view: ImportView) -> CheckedPackage {
 ///     view.into()
 /// }
@@ -75,7 +75,7 @@ pub(crate) use fsl_package_base::{EmitLimits, EmittedPackage};
 /// Its pair:
 /// ```no_run
 /// use fsl_package::CheckedPackage;
-/// use fsl_semantics::library::ImportView;
+/// use fsl_semantics_library::library::ImportView;
 /// fn holds(view: ImportView, package: CheckedPackage) -> CheckedPackage {
 ///     drop(view);
 ///     package

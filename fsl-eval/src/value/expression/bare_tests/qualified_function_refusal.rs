@@ -9,7 +9,8 @@ fn qualified_function_refusal_keeps_source_spelling() {
         .expect("the package selects no models");
     let read = fsl_package::read_evaluation_package(
         &checked,
-        fsl_semantics::library::LibraryName::new("bare-call-test").expect("library identity"),
+        fsl_semantics_library::library::LibraryName::new("bare-call-test")
+            .expect("library identity"),
         &models,
         fsl_package::V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),

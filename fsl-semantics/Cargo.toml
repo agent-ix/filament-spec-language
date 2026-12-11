@@ -11,7 +11,7 @@ description = "ADR-011 §6.1 layer 3: semantic values, the model and library lay
 default = []
 # Unit-test modules with the 100,000-depth stress cases run under this
 # feature; the default variant excludes those modules.
-test-heavy = ["fsl-semantics-value/test-heavy"]
+test-heavy = ["fsl-semantics-value/test-heavy", "fsl-semantics-library/test-heavy"]
 # Allocation measurement is isolated to its integration-test target so its
 # global allocator does not conflict with the library's failing allocator.
 allocation-counter-tests = ["dep:allocation-counter", "fsl-semantics-model/allocation-counter-tests"]
@@ -24,7 +24,7 @@ allocation-counter-tests = ["dep:allocation-counter", "fsl-semantics-model/alloc
 # `tests/it/family_outcome_layering.rs`
 # (`no_shipped_dependency_enables_test_support`) refuses any normal or build
 # dependency that does.
-test-support = ["fsl-forms/test-support", "fsl-semantics-model/test-support"]
+test-support = ["fsl-forms/test-support", "fsl-semantics-model/test-support", "fsl-semantics-library/test-support"]
 
 # ADR-011 §6.1 layer 3 depends on "2, F, SV, K" only; FCD crates belong to the
 # outer `fsl-model-intake` adapter. The root crate's `tests/it/family_outcome_layering.rs`
@@ -36,6 +36,7 @@ fsl-forms = { path = "../fsl-forms" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-semantics-value = { path = "../fsl-semantics-value" }
 fsl-semantics-model = { path = "../fsl-semantics-model" }
+fsl-semantics-library = { path = "../fsl-semantics-library" }
 filament-exact = { workspace = true }
 # ADR-011 §6.1 layer C: the checked terms the evaluator reads (FR-400).
 filament-checked = { workspace = true, features = ["construct"] }
@@ -111,6 +112,10 @@ path = "tests/it/temporal.rs"
 [[test]]
 name = "it_model"
 path = "tests/it/model.rs"
+
+[[test]]
+name = "it_checked_debug_table"
+path = "tests/it/checked_debug_table.rs"
 
 [lints.rust]
 unsafe_code = "forbid"

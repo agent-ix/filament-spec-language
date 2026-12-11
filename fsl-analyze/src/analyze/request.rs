@@ -2596,9 +2596,9 @@ mod dependency_walk_tests {
     use fsl_foundation::SourceIdentity;
     use fsl_package::{CheckedPackage, EmitLimits, Import};
     use fsl_semantics::check::PackageDeclarations;
-    use fsl_semantics::library::LibraryName;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::intake::admit_unit;
+    use fsl_semantics_library::library::LibraryName;
     use ix_trace_rs::trace;
 
     use super::add_dependencies;

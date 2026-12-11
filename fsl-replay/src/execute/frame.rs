@@ -17,9 +17,9 @@ use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::implements;
 
 use super::{

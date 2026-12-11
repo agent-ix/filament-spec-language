@@ -419,7 +419,7 @@ fn a_real_node_from_another_parse_reaches_the_foreign_node_host_cause() {
 #[trace("FR-111-AC-2", "FR-111-AC-3", "FR-111-AC-4", "FR-111-AC-7")]
 fn exact_definition_inputs_reach_bundle_refusal_producers() {
     use filament_semantic_value::selection::DefinitionRef;
-    use fsl_semantics::library::bundle::{
+    use fsl_semantics_library::library::bundle::{
         link_bundle, DefinitionCatalog, ExtensionDefinitionSource, ResolutionCause,
         ResolvedPackageLimits,
     };
@@ -454,9 +454,10 @@ fn exact_definition_inputs_reach_bundle_refusal_producers() {
         )
     );
     let mut facet_only = definition(&first, BTreeSet::new());
-    facet_only.capabilities = fsl_semantics::library::bundle::CapabilityId::complete_inventory()
-        .into_iter()
-        .collect();
+    facet_only.capabilities =
+        fsl_semantics_library::library::bundle::CapabilityId::complete_inventory()
+            .into_iter()
+            .collect();
     let catalog = DefinitionCatalog::read_extensions(vec![facet_only])
         .expect("the public object reader admits exact extension input");
     let incomplete = link_bundle(
@@ -702,7 +703,7 @@ fn source_lexer_and_parser_limits_reach_actual_stage_limit_causes() {
 #[trace("FR-111-AC-3")]
 fn real_bundle_budget_and_authority_inputs_keep_distinct_codes() {
     use filament_semantic_value::selection::DefinitionRef;
-    use fsl_semantics::library::bundle::{
+    use fsl_semantics_library::library::bundle::{
         link_bundle, DefinitionCatalog, ExtensionDefinitionSource, ResolutionCause,
         ResolvedPackageLimits,
     };
@@ -1914,7 +1915,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
 #[trace("FR-111-AC-4", "FR-111-AC-7")]
 fn an_original_definition_closure_reaches_missing_required_capability() {
     use filament_semantic_value::selection::DefinitionRef;
-    use fsl_semantics::library::bundle::{
+    use fsl_semantics_library::library::bundle::{
         link_bundle, CapabilityId, DefinitionCatalog, ExtensionDefinitionSource, PackageError,
         ResolutionCause, ResolvedPackageLimits,
     };

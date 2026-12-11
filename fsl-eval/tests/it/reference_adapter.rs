@@ -31,8 +31,8 @@ use fsl_foundation::QualifiedName;
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_package::{CheckedPackage, Import};
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {

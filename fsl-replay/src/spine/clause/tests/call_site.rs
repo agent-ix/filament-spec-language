@@ -230,7 +230,7 @@ fn call_site_locates_an_operations_anchor_frame_and_clauses() {
 #[trace("TC-516", "FR-121-AC-5")]
 #[test]
 fn call_site_refuses_an_unknown_operation_paired_with_its_package() {
-    let package = fsl_semantics::library::LibraryName::new("fixture").unwrap();
+    let package = fsl_semantics_library::library::LibraryName::new("fixture").unwrap();
     for selection in [
         operation("Nope", "ConfigVersion", "attemptUpdate"),
         operation("Config", "Nope", "attemptUpdate"),
@@ -300,7 +300,7 @@ fn call_site_returns_only_the_selected_operations_clauses_in_declaration_order()
 #[test]
 fn call_site_refuses_an_operation_no_clause_names() {
     let (unit, document) = two_operation_unit(false);
-    let package = fsl_semantics::library::LibraryName::new("fixture").unwrap();
+    let package = fsl_semantics_library::library::LibraryName::new("fixture").unwrap();
     let selection = operation("Config", "ConfigVersion", "probe");
     let refusal = locate(&unit, &document, &selection)
         .expect_err("no clause names probe, so it has no frame");
@@ -386,7 +386,7 @@ fn call_site_locates_a_state_clause_by_name() {
                 assert_eq!(refused, selection);
                 assert_eq!(
                     package,
-                    fsl_semantics::library::LibraryName::new("fixture").unwrap()
+                    fsl_semantics_library::library::LibraryName::new("fixture").unwrap()
                 );
             }
             other => panic!("expected UnknownClause for {name}, got {other:?}"),
@@ -743,7 +743,7 @@ fn call_site_keys_a_state_field_under_its_declaring_type_by_name_ordinal() {
         }
     );
 
-    let package = fsl_semantics::library::LibraryName::new("fixture").unwrap();
+    let package = fsl_semantics_library::library::LibraryName::new("fixture").unwrap();
     for selection in [
         field("Config", "Sub", "nope"),
         field("Config", "ConfigVersion", "alpha"),
@@ -975,7 +975,7 @@ fn call_site_refuses_an_unknown_population_paired_with_its_package() {
     let [(_, document)] = packages.iter().collect::<Vec<_>>()[..] else {
         panic!("one supplied document");
     };
-    let package = fsl_semantics::library::LibraryName::new("fixture").unwrap();
+    let package = fsl_semantics_library::library::LibraryName::new("fixture").unwrap();
     for selection in [
         population("Config", "nope"),
         population("Nope", "config_history"),
