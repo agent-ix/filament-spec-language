@@ -52,18 +52,6 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
-item = "spine::clause::check_clause_admitted"
-class = "move-down"
-held_by = ["#4555"]
-note = "engine -> clause, spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::check_frame"
-class = "move-down"
-held_by = ["#4555"]
-note = "engine -> clause, spine -> clause; function or constant, body not checked"
-
-[[item]]
 item = "spine::clause::clause_state::AdmittedPosition"
 class = "move-down"
 held_by = ["#4555"]
@@ -160,12 +148,6 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
-item = "spine::clause::ClauseCheck"
-class = "move-down"
-held_by = ["#4555"]
-note = "engine -> clause, spine -> clause"
-
-[[item]]
 item = "spine::clause::ClauseDisposition"
 class = "move-down"
 held_by = ["#4555"]
@@ -194,12 +176,6 @@ item = "spine::clause::ClauseRunUsage"
 class = "move-down"
 held_by = ["#4555"]
 note = "envelopes -> clause, spine -> clause"
-
-[[item]]
-item = "spine::clause::CompiledRun"
-class = "move-down"
-held_by = ["#4555"]
-note = "engine -> clause, spine -> clause"
 
 [[item]]
 item = "spine::clause::ConsequentContext"
@@ -266,12 +242,6 @@ item = "spine::clause::correction::settle_run_correction"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::FrameCheck"
-class = "move-down"
-held_by = ["#4555"]
-note = "engine -> clause, spine -> clause"
 
 [[item]]
 item = "spine::clause::model_trace::PackageBehaviours"

@@ -27,6 +27,7 @@ use fsl_semantics::model::observation::{
 };
 use ix_trace_rs::implements;
 
+use super::{check_clause_admitted, ClauseCheck, CompiledRun};
 use crate::bounds::ReplayLimits;
 use crate::execute::{
     check_envelope_target, clone_witness_with_funding, consumed, recompile, request_limits,
@@ -40,10 +41,7 @@ use crate::result::{
     SeparatingWitnessRecord, SeparationReason, SeparationRefusal, WitnessArmResult, WitnessCheck,
     WitnessFailure,
 };
-use crate::spine::{
-    check_clause_admitted, convert_outcome, CallOutcome, CallRefusal, CallValue, ClauseCheck,
-    ClauseDisposition, CompiledRun,
-};
+use crate::spine::{convert_outcome, CallOutcome, CallRefusal, CallValue, ClauseDisposition};
 use crate::target::{ReplayEntry, TargetMember};
 use crate::witness::{EnvelopeSource, StateClauseCounterexample};
 use crate::WitnessEnvelope;
