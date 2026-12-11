@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared, finite scalar limits for replay unit tests.
 
-use crate::{InvocationDocumentRef, ObservationIdentity};
 use filament_exact::ScalarLimits;
+use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
 
 pub(crate) const fn scalar_limits() -> ScalarLimits {
     ScalarLimits {
