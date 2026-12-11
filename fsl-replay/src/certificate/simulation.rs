@@ -56,7 +56,8 @@ use crate::certificate::check::{
 use crate::certificate::closure::{CertificateRejection, ClosureRefusal, TemporalCertificateCheck};
 use crate::certificate::subject::{CheckedSubject, SubjectPackage};
 use crate::certificate::{CertificateLocus, CertificateRule};
-use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
+use crate::limits::model_check_limits::ModelCheckLimits;
+use crate::model_check::limits::ModelCheckLimit;
 pub use crate::proof_result::failed_step::{
     EvaluationOutcome, FailedStep, IncompleteLimit, UndeterminedStep,
 };

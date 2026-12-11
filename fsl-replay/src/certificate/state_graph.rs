@@ -59,7 +59,8 @@ use crate::certificate::check::{
 use crate::certificate::closure::{CertificateRejection, ClosureRefusal, TemporalCertificateCheck};
 use crate::certificate::subject::CheckedSubject;
 use crate::certificate::{CertificateLocus, CertificateRule};
-use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
+use crate::limits::model_check_limits::ModelCheckLimits;
+use crate::model_check::limits::ModelCheckLimit;
 use crate::probability_certificate::is_model_state_key;
 pub(crate) use crate::proof_result::state_graph_certificate::StateGraphCertificate;
 use crate::proof_result::IncompleteCause;

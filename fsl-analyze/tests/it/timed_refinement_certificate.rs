@@ -13,6 +13,7 @@ use fsl_analyze::zone_check::{
 };
 use fsl_foundation::diagnostic::{Locus, StageFailure};
 use fsl_foundation::source::provenance::RawSourceRef;
+use fsl_replay::ZoneCertificateWire as _;
 use fsl_replay::{
     check_free_delay_zone_certificate, check_zone_certificate, CertificateCheckLimits,
     CertificateLocus, CertificateMember, CertificateRejection, CertificateRule, IncompleteCause,
@@ -31,7 +32,7 @@ use crate::timed_refinement::{
 };
 use crate::timed_world::{document, refining, refining_from, renamed_package, Refining, DENSE};
 
-type Certificate = ZoneCertificate<ItemObligation<&'static str>>;
+type Certificate = fsl_replay::StoredZoneCertificate<ItemObligation<&'static str>>;
 type Checked = Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>>;
 
 /// The certificate of `world`'s holding safety half.
@@ -51,7 +52,7 @@ fn check_with(
     check_zone_certificate(
         request,
         &obligation(world),
-        certificate,
+        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
         CertificateCheckLimits::default(),
         &Cancel::new(),
     )
@@ -181,13 +182,15 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_certificate_bytes
     let certificate = certified(&world);
     let second_run_certificate = certified(&world);
     let certificate_bytes = serde_json::to_vec(
-        &certificate
+        &fsl_replay::read_stored_certificate(&certificate)
+            .expect("a matrix")
             .to_wire(serde_json::json!({"obligation": "same"}))
             .expect("the certificate writes"),
     )
     .expect("the wire value serializes");
     let second_run_bytes = serde_json::to_vec(
-        &second_run_certificate
+        &fsl_replay::read_stored_certificate(&second_run_certificate)
+            .expect("a matrix")
             .to_wire(serde_json::json!({"obligation": "same"}))
             .expect("the independent certificate writes"),
     )
@@ -296,10 +299,10 @@ fn a_timed_abstract_refinement_returns_a_replayable_certificate() {
     );
 
     let mut altered = certificate.clone();
-    altered.nodes[certificate.initials[0]]
-        .zone
-        .reset(2, &Integer::one())
-        .expect("the auxiliary clock is a zone clock");
+    crate::timed_world::edit_zone(&mut altered.nodes[certificate.initials[0]].zone, |zone| {
+        zone.reset(2, &Integer::one())
+            .expect("the auxiliary clock is a zone clock");
+    });
     assert!(matches!(
         verdict(&world, &altered),
         ZoneCertificateVerdict::Rejected(_)
@@ -321,6 +324,7 @@ fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
         other => panic!("the guard always holds: {other:?}"),
     };
     assert_eq!(certificate.nodes[0].zone.dim(), 2);
+    let certificate = fsl_replay::read_stored_certificate(&certificate).expect("a matrix");
     let checked = check_free_delay_zone_certificate(
         certificate_request(&world),
         &obligation(&world),
@@ -921,7 +925,9 @@ fn a_forged_step_level_locked_entry_that_diverges_is_a_bad_state() {
         .expect("the locked entry node");
     forged.obligation = obligation(&live);
     let dim = forged.nodes[entry].zone.dim();
-    forged.nodes[entry].zone = Zone::universe(dim);
+    crate::timed_world::edit_zone(&mut forged.nodes[entry].zone, |zone| {
+        *zone = Zone::universe(dim);
+    });
     assert_zone_verdict!(
         verdict(&live, &forged),
         rejected(CertificateRule::BadState, node(entry))
@@ -959,10 +965,10 @@ fn a_hidden_field_timed_abstract_refinement_returns_a_replayable_certificate() {
     );
 
     let mut altered = certificate.clone();
-    altered.nodes[certificate.initials[0]]
-        .zone
-        .reset(2, &Integer::one())
-        .expect("the auxiliary clock is a zone clock");
+    crate::timed_world::edit_zone(&mut altered.nodes[certificate.initials[0]].zone, |zone| {
+        zone.reset(2, &Integer::one())
+            .expect("the auxiliary clock is a zone clock");
+    });
     assert!(matches!(
         verdict(&world, &altered),
         ZoneCertificateVerdict::Rejected(_)

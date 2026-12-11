@@ -20,8 +20,8 @@ use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay::check_zone_certificate;
 use fsl_replay::CertificateCheckLimits;
 use fsl_replay::CertifiedItem;
+use fsl_replay::StoredZoneCertificate;
 use fsl_replay::TemporalCounterexample;
-use fsl_replay::ZoneCertificate;
 use fsl_replay::ZoneCertificateRefusal;
 use fsl_replay::ZoneCertificateRequest;
 use fsl_replay::ZoneCertificateVerdict;
@@ -325,13 +325,38 @@ pub(crate) fn operation(certificate: &Certificate, edge: usize) -> &'static str 
 }
 
 /// FR-244's certificate of a proof of an item over [`SUBJECT`].
-pub(crate) type Certificate = ZoneCertificate<ItemObligation<&'static str>>;
+pub(crate) type Certificate = StoredZoneCertificate<ItemObligation<&'static str>>;
+
+/// A certificate the core's check reads: the engine's stored form or the
+/// checker's own.
+pub(crate) trait Checkable {
+    /// The certificate as the checker reads it.
+    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<&'static str>>;
+}
+
+impl Checkable for Certificate {
+    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<&'static str>> {
+        fsl_replay::read_stored_certificate(&self).expect("a matrix")
+    }
+}
+
+impl Checkable for Box<Certificate> {
+    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<&'static str>> {
+        (**self).checked()
+    }
+}
+
+impl Checkable for fsl_replay::ZoneCertificate<ItemObligation<&'static str>> {
+    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<&'static str>> {
+        self.clone()
+    }
+}
 
 /// FR-245's check of `certificate` against `world`'s subject, for the item
 /// its obligation names: the first clause, or a derived item.
 pub(crate) fn check(
     world: &World,
-    certificate: &Certificate,
+    certificate: &impl Checkable,
     limits: CertificateCheckLimits,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>> {
     check_over(world, world.request(), certificate, limits)
@@ -341,9 +366,10 @@ pub(crate) fn check(
 pub(crate) fn check_over(
     world: &World,
     simulation: fsl_eval::simulation::model::ModelSimulationRequest<'_>,
-    certificate: &Certificate,
+    certificate: &impl Checkable,
     limits: CertificateCheckLimits,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>> {
+    let certificate = &certificate.checked();
     let node = &world.package.checked().temporal_clauses()[0];
     let item = match certificate.obligation.kind {
         ObligationKind::DeadlockFreedom => CertifiedItem::DeadlockFreedom,

@@ -1,53 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The zone certificate's side of the envelope and the reference scope that
-//! hold it: both are declared below the checker, which owns this type.
+//! The reference scope's writer of a zone certificate.
 
-use std::any::Any;
-
-use fsl_route::deadlock::ItemObligation;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
-use super::{CertEdge, CertNode, ZoneCertificate};
-use crate::model_check::state_graph::{GraphEvidenceEnvelope, RetainedZoneCertificate};
+use super::{ZoneCertificate, ZoneCertificateWire};
 use crate::reference_codec::{ReferenceOutput, ReferenceOutputError, ReferenceScope};
-
-impl RetainedZoneCertificate for ZoneCertificate<ItemObligation<()>> {
-    fn retained_bytes(&self) -> usize {
-        self.nodes.len() * std::mem::size_of::<CertNode>()
-            + self.edges.len() * std::mem::size_of::<CertEdge>()
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
-    fn equals_retained(&self, other: &dyn Any) -> bool {
-        other.downcast_ref::<Self>() == Some(self)
-    }
-
-    fn clone_retained(&self) -> Box<dyn RetainedZoneCertificate> {
-        Box::new(self.clone())
-    }
-}
-
-impl GraphEvidenceEnvelope {
-    /// Attach FR-712's replayed timed-zone certificate.
-    #[must_use]
-    pub fn with_zone_certificate(
-        mut self,
-        certificate: ZoneCertificate<ItemObligation<()>>,
-    ) -> Self {
-        self.retain_certificate(Box::new(certificate));
-        self
-    }
-
-    /// The timed-zone certificate, when this is a timed state-graph item.
-    pub fn zone_certificate(&self) -> Option<&ZoneCertificate<ItemObligation<()>>> {
-        self.retained_certificate()
-            .and_then(|certificate| certificate.as_any().downcast_ref())
-    }
-}
 
 impl ReferenceScope<'_, '_, '_, '_> {
     /// Retain the existing typed certificate writer's complete output, using
