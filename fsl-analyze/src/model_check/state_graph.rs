@@ -48,6 +48,7 @@ use fsl_replay::{
     settle_state_graph, AppliedReduction, GraphReplayResult, GraphUndefined, IncompleteCause,
     ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, OpenCause, Proviso, ReachedLimit, RunEnd,
     StateGraphInstanceOutcome, StateGraphMethod, StateGraphOutcome, StateGraphRecord,
+    StateGraphSettlementContext,
     DEFAULT_WITNESS_SEED,
 };
 use fsl_route::reductions::Reductions;
@@ -1213,10 +1214,12 @@ fn check_and_settle_state_graph_until(
             let mut replay_admission = None;
             let record = settle_state_graph(
                 instance,
-                &method,
-                &subject,
-                claim,
-                &temporal_clock_selections,
+                StateGraphSettlementContext::new(
+                    &method,
+                    &subject,
+                    claim,
+                    &temporal_clock_selections,
+                ),
                 output_owner,
                 cancel,
                 |instance, loan| {
