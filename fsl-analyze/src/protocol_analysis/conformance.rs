@@ -21,8 +21,8 @@ use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::outcome::{ProtocolConformanceOutput, RecordingConformanceOutput};
-use fsl_replay::TemporalCounterexample;
 use fsl_replay::{CounterexampleKind, FamilyPayload, ReplayLimits, TerminalRecord};
+use fsl_replay::{SeparatingWitnessRecordWire, TemporalCounterexample};
 use ix_trace_rs::implements;
 
 use super::recording::{NativeSubject, RecordingCounterexampleOwner, RecordingSelection};

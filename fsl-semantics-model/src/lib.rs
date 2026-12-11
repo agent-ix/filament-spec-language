@@ -6,6 +6,13 @@ use fsl_semantics_value::value;
 
 pub mod model;
 
+// The model unit tests arm native allocation failures; the owner's allocator
+// keeps denial thread-local so other tests in this binary use System normally.
+#[cfg(all(test, not(feature = "allocation-counter-tests")))]
+#[global_allocator]
+static TEST_ALLOCATOR: fsv_failing_allocator::FailingAllocator =
+    fsv_failing_allocator::FailingAllocator;
+
 #[cfg(test)]
 pub(crate) fn test_package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,

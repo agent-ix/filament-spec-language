@@ -13,7 +13,7 @@
 # planner (6), above the outcome document crate (5, ADR-039). The engine calls the checker (CE-7: the producer hands its run
 # to the checker; CF-3/CF-6), so the checker sits below it. Behaviour
 # submodules of the result types (`proof_result::plugin*`, `witness::derivation`,
-# `result::wire`) are owned by settle, except the plugin
+# `result::wire::replay`) are owned by settle, except the plugin
 # member reader `proof_result::plugin_read`, which the hybrid provider calls and
 # the certificate checker owns; the hybrid counterexample modules
 # `hybrid_replay::{counterexample, locus, poly, real, trace}`, which result and
@@ -23,7 +23,7 @@
 # there). The result-side module
 # `refinement_query`, which only lib.rs re-exports, is owned by the engine.
 # `outcome::accounting` and `outcome::engine` are owned by the envelopes
-# (ADR-040), except `outcome::engine::zone`, which the engine owns.
+# (ADR-040).
 
 version = 1
 source = "fsl-replay/src"
@@ -35,7 +35,7 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 4
 sideways = 0
-scc_modules = 20
+scc_modules = 19
 items_upward = 101
 items_sideways = 0
 
@@ -138,6 +138,9 @@ paths = [
     # refinement's phase results; the builders and checkers stay above.
     "protocol_analysis::vocabulary", "spine::protocol_structure::vocabulary",
     "refinement::outcome::vocabulary",
+    # A protocol arena's names, role steps and finding values, and a hyper
+    # product's evidence; the builders and checks stay above.
+    "protocol_analysis::arena::vocabulary", "certificate::product::vocabulary",
     # The plan domain and other data that hold no rule; the plan step and rule
     # interface stay at the planner rank.
     "plan_certificate::types::vocabulary",
@@ -191,7 +194,7 @@ package = "fsl-replay-engine"
 rank = 3
 paths = [
     "refinement_query", "refinement::protocol_witness", "refinement::step_view",
-    "compile_entry", "composite", "execute", "instance_records", "outcome::engine::zone",
+    "compile_entry", "composite", "execute", "instance_records",
     "model_check", "monitor_plan", "protocol_analysis",
     "scalar", "scalar_smt", "statistical", "value_check",
     "spine::protocol_premises", "spine::protocol_structure",
@@ -233,7 +236,7 @@ paths = [
     "model_check::step_safety", "model_check::step_settle",
     "proof_result::cross_check", "proof_result::plugin",
     "proof_result::plugin_replay", "proof_result::settlement", "call_replay_context",
-    "outcome::recording_accounting", "result::wire", "settle", "settle::contract_check",
+    "outcome::recording_accounting", "result::wire::replay", "settle", "settle::contract_check",
     "settle::value_check",
 ]
 

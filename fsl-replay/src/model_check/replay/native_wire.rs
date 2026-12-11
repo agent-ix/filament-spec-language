@@ -2048,14 +2048,26 @@ pub(crate) fn project_native_protocol_effective_text<M: MemoryModel>(
     scope.poll()?;
     Ok(text)
 }
-impl crate::SeparatingWitnessRecord {
+/// The recording witness projection of a [`crate::SeparatingWitnessRecord`],
+/// written in the checker's native prefix scope.
+pub trait SeparatingWitnessRecordWire {
     /// Project this recording witness under its original native resource owner.
     /// Representation alone grants no recording or closed-absence authority.
     ///
     /// # Errors
     /// Original ownership, representation, work, storage and cancellation refusals.
+    fn recording_wire_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+        &self,
+        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        original: &fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &filament_exact::Cancel,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<serde_json::Value, NativeProtocolPrefixRefusal>;
+}
+
+impl SeparatingWitnessRecordWire for crate::SeparatingWitnessRecord {
     #[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
-    pub fn recording_wire_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+    fn recording_wire_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
         &self,
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         original: &fsl_eval::simulation::model::ReferenceBudget,

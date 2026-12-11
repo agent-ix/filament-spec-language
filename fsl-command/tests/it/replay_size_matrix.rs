@@ -4,6 +4,7 @@
 use filament_exact::Cancel;
 use fsl_command::command::{self, CommandLimits, RunLimits};
 use fsl_foundation::{Setting, SettingLimits, SourceIdentity};
+use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
     DependencyInput, Identifier, QualifiedName, ReplayLimits, ReplayPackage, ReplayRequest,
@@ -409,8 +410,7 @@ fn assert_command_replay(wire: ReplayRequestWire) {
     ))
     .expect("in-process replay completes");
     let expected: Value = serde_json::from_str(
-        &in_process
-            .to_function_json(Some(&mut output_owner))
+        &replay_result_function_json(&in_process, Some(&mut output_owner))
             .expect("in-process result serializes"),
     )
     .expect("in-process result is JSON");
