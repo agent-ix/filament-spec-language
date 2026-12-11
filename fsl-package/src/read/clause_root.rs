@@ -77,20 +77,7 @@ fn capture_parameters(
         .collect()
 }
 
-/// `clause-root-unresolved`: a looked-up clause root names no `claim`
-/// occurrence of a `temporal`/`temporal_clause` node of the package
-/// (FR-337 "Behavior").
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("clause root {root} names no temporal clause of the package")]
-pub struct ClauseRootUnresolved {
-    /// The looked-up triple.
-    pub root: OccurrenceKey,
-}
-
-impl ClauseRootUnresolved {
-    /// The lookup refusal's tag.
-    pub const TAG: &'static str = "clause-root-unresolved";
-}
+pub use fsl_package_read::ClauseRootUnresolved;
 
 /// A broken invariant between IR's admission and this lookup.
 const NODE_ID_FAULT: InternalFault = InternalFault::new("I2", "admitted-node-id-is-a-wire-node-id");
@@ -172,7 +159,7 @@ pub fn clause_roots(package: &CheckedPackageV2) -> Result<Vec<ClauseRoot>, Inter
     let mut roots = Vec::new();
     // A hyper clause's body wrapper is a `temporal_clause` node that is no
     // clause root of its own (FR-488 "Outputs").
-    let wrappers = super::hyper_root::wrappers(package);
+    let wrappers = super::hyper_wrappers(package);
     let graph = super::wire_graph(package).map_err(|_| NODE_ID_FAULT)?;
     for (node, id) in package
         .resolved_graph()
@@ -213,7 +200,7 @@ pub(crate) fn resolve_clause_root_base(
         })
         .filter(|node| is_clause(node))
         .ok_or_else(unresolved)?;
-    if super::hyper_root::wrappers(package).contains(&node.node_id) {
+    if super::hyper_wrappers(package).contains(&node.node_id) {
         return Err(unresolved());
     }
     if CheckedOccurrenceRole::from_wire(triple.origin().role().as_str())

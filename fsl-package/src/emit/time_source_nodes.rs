@@ -59,7 +59,7 @@ pub(super) fn append_time_source_nodes(
             .declared_in
             .clone()
             .unwrap_or_else(|| graph.source().clone());
-        let mut model = TimedModelNodes::from_checked_time_source(
+        let mut model = super::timed_model::from_checked_time_source(
             source,
             placeholder("source")?,
             root_id,
@@ -124,7 +124,9 @@ pub(super) fn append_time_source_nodes(
                         "a clock place S3 wrote is emitted",
                     ),
                 )?;
-                written.clone().map_err(fsl_package_base::EmitRefusal::from)
+                written.clone().map_err(|error| {
+                    fsl_package_base::EmitRefusal::TimedModelWriterInvariant(error.invariant())
+                })
             })
             .collect::<Result<_, _>>()?;
         // FSpec FR-322 "Timed-model nodes": one `urgency` node for each
@@ -273,7 +275,9 @@ pub(super) fn append_time_source_nodes(
         for nominal in &source.nominal_nodes {
             write_time_nominal(ids, graph, nominal, &source_region, nodes, source_map)?;
         }
-        for node in model.write_nodes()? {
+        for node in super::timed_model::write_nodes(&model).map_err(|error| {
+            fsl_package_base::EmitRefusal::TimedModelWriterInvariant(error.invariant())
+        })? {
             // A clock place is S3's node, emitted with the graph.
             if existing_node_ids.contains(&node.node_id) {
                 continue;

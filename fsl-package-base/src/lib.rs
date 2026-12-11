@@ -36,6 +36,11 @@ mod checked;
 pub use checked::{EmitLimits, EmittedPackage};
 
 #[cfg(feature = "std")]
+mod closure_provision;
+#[cfg(feature = "std")]
+pub use closure_provision::ClosureProvision;
+
+#[cfg(feature = "std")]
 mod native_join_failure;
 #[cfg(feature = "std")]
 pub use native_join_failure::{DependencyJoinRefusal, NativeJoinFailure};
