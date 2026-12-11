@@ -631,17 +631,19 @@ pub(super) fn replay_over(
         return replay_model_subject(
             wire,
             inputs.binding.packages,
-            target,
-            &ModelTraceSubject {
-                timed: inputs.timed.clone(),
-                initial: inputs.binding.initial.clone(),
-                universes: inputs.binding.universes.clone(),
-                expansion: ExpansionLimits {
-                    max_candidates: inputs.max_candidates,
+            fsl_replay::ModelSubjectReplayEvidence {
+                target,
+                subject: &ModelTraceSubject {
+                    timed: inputs.timed.clone(),
+                    initial: inputs.binding.initial.clone(),
+                    universes: inputs.binding.universes.clone(),
+                    expansion: ExpansionLimits {
+                        max_candidates: inputs.max_candidates,
+                    },
+                    stutter_closure: inputs.stutter_closure,
                 },
-                stutter_closure: inputs.stutter_closure,
+                envelope: &envelope,
             },
-            &envelope,
             inputs.reference_budget.clone(),
             inputs.limits.replay,
             inputs.cancel,
