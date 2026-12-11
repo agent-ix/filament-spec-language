@@ -4111,7 +4111,6 @@ impl RecordingSettlement {
 }
 
 /// The FR-286 document of an `operation` refused by an admission `failure`.
-#[implements("FR-285-AC-1")]
 fn admission_document(
     operation: Operation,
     failure: &AdmissionFailure,

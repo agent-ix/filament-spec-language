@@ -6,11 +6,9 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::exit_category_of;
 use fsl_replay::OutcomeDiagnostic;
 use fsl_semantics::model::observation::AdmissionFailure;
-use ix_trace_rs::implements;
 
 /// The category of an operation refused by an admission `failure`, and its one
 /// diagnostic with the failure's catalog code and cause.
-#[implements("FR-285-AC-1")]
 pub fn admission_refusal(
     failure: &AdmissionFailure,
     message: String,

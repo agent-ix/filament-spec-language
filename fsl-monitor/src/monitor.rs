@@ -532,7 +532,6 @@ impl MonitorRefusal {
 }
 
 /// The FR-286 `monitor` document of a request refused by an admission `failure`.
-#[implements("FR-643-AC-10")]
 fn admission_document(failure: &AdmissionFailure, message: String) -> OutcomeDocument {
     let (category, diagnostic) =
         fsl_engine_kernel::engine_kernel::admission_refusal::admission_refusal(failure, message);
@@ -1507,9 +1506,9 @@ mod tests {
         ));
     }
 
-    /// FR-643-AC-10: the exact bytes of the whole-request document of each
+    /// FR-283-AC-3: the exact bytes of the whole-request document of each
     /// admission refusal arm.
-    #[trace("FR-643-AC-10", "FR-285-AC-1")]
+    #[trace("FR-283-AC-3")]
     #[test]
     fn an_admission_refusal_document_has_these_exact_bytes() {
         let record = || {

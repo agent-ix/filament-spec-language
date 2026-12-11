@@ -6829,12 +6829,6 @@ struct SettledParts {
     graphs: super::DocumentGraphs,
 }
 
-/// The FR-621 document of a run: the engines' records beside the items
-/// settled without running, each item's entry, the aggregate, the registry
-/// and the exit code. The source route and the package route (FR-850)
-/// write their documents through this one function.
-#[implements("FR-621-AC-30", "FR-621-AC-31", "FR-621-AC-32")]
-#[implements("FSpec-FR-833-AC-1")]
 /// Whether an item's conformance members, shared recording rows first, publish
 /// a replay result; an item with neither is not held back.
 fn replay_was_published(
@@ -6848,6 +6842,12 @@ fn replay_was_published(
     }
 }
 
+/// The FR-621 document of a run: the engines' records beside the items
+/// settled without running, each item's entry, the aggregate, the registry
+/// and the exit code. The source route and the package route (FR-850)
+/// write their documents through this one function.
+#[implements("FR-621-AC-30", "FR-621-AC-31", "FR-621-AC-32")]
+#[implements("FSpec-FR-833-AC-1")]
 #[implements("FR-338-AC-13")]
 #[allow(
     clippy::too_many_arguments,
