@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 
 use super::super::temporal::{
     complete_population_over_failure, decisive_over, resolve_over, streamed_sample_report,
-    with_decisive_by, OverMiss, SnapshotTape, TraceInput,
+    with_decisive_by, OverMiss, SnapshotTape,
 };
 use super::super::NativeConstructionFailure;
 use super::super::{
@@ -39,6 +39,7 @@ use super::super::{
 };
 use super::{ClauseRefusal, ClauseState, ClauseTraceKind};
 use crate::proof_result::SettlementBasis;
+use crate::spine::trace_input::TraceInput;
 
 /// What a snapshot state read of its positions besides the tape.
 #[derive(Clone, Debug, Default)]

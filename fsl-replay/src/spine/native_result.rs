@@ -89,7 +89,7 @@ pub enum NativeRunResultError {
     TemporalBasis,
     /// The finite-window result's correction relation is refused (FR-526).
     #[error("the correction relation is refused: {0}")]
-    Correction(#[from] super::clause::CorrectionRefusal),
+    Correction(#[from] super::CorrectionRefusal),
     /// The report's progress ledger has no document form.
     #[error("cannot write the progress ledger: {0}")]
     Ledger(LocatedReason),
@@ -2333,7 +2333,7 @@ pub fn read_native_run_result_bounded(
                 )
             };
             let bytes = serde_json::to_vec(ledger).map_err(|error| invalid(error.to_string()))?;
-            super::clause::read_ledger(&bytes).map_err(|error| invalid(error.to_string()))?;
+            super::read_ledger(&bytes).map_err(|error| invalid(error.to_string()))?;
         }
         if let Some(value) = splice.temporal.into_inner() {
             let record = temporal::decode_native(value, &mut budget)?;
@@ -3889,7 +3889,7 @@ fn write_document(
     let ledger = report
         .ledger
         .as_ref()
-        .map(|ledger| super::clause::write_ledger(ledger).map_err(NativeRunResultError::Ledger))
+        .map(|ledger| super::write_ledger(ledger).map_err(NativeRunResultError::Ledger))
         .transpose()?;
     let window = report.finite_window.as_ref();
     // FR-526: the result's place in its correction chain, settled from the

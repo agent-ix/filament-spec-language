@@ -37,12 +37,10 @@ mod clause_state;
 mod correction;
 mod disposition_walk;
 mod late_data;
-mod ledger_wire;
 pub(crate) mod model_trace;
 mod native_failure;
 mod package_authentication;
 mod package_state;
-mod progress;
 mod temporal;
 mod trace_refusal;
 mod trace_subject;
@@ -52,12 +50,7 @@ pub use clause_state::{
     ClauseRefusal, ClauseState, ClauseTraceKind, CLAUSE_STATE_FORMAT,
 };
 pub(crate) use correction::run_correction;
-pub use correction::{
-    read_evidence_ledger, settle_correction, settle_run_correction, CorrectionRecord,
-    CorrectionRefusal, EvidenceLedgerFile, EvidenceLedgerReadError, RunRelation,
-    EVIDENCE_LEDGER_FORMAT,
-};
-pub use ledger_wire::{read_ledger, write_ledger};
+pub use correction::{settle_correction, settle_run_correction, CorrectionRecord};
 pub use model_trace::{run_package_behaviours, PackageBehaviours};
 pub use native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};
 pub use package_authentication::{
@@ -67,23 +60,16 @@ pub use package_state::{
     package_function_claim_refusal, package_function_claim_report,
     package_function_claim_snapshot_refusal, run_package_state_clause, PackageStateClauseRequest,
 };
-pub use progress::{
-    ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
-    ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
-    ProgressLimitReached, ProgressLowerBoundary, ProgressValue,
-};
 pub use temporal::TemporalBounds;
 use temporal::TemporalRun;
 pub use temporal::{
     admit_progress, authenticate_package_trace, clause_trace_binding, disposition_report,
     name_clause_atom, render_clause_atom, run_package_sampled, run_package_snapshots,
-    run_package_temporal, run_package_valuation, sample_position, AdmittedLate,
-    FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
-    FiniteWindowSupport, LateEntry, LateInputs, OverObject, PackageSampledRequest,
-    PackageSelectionNotRead, PackageSnapshotRequest, PackageTemporalRequest, ProgressRefusal,
-    RenderedClauseAtom, SharedFiniteWindowReport, SharedWindowEvaluation, TemporalAuthentication,
-    TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
-    TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
+    run_package_temporal, run_package_valuation, AdmittedLate, FiniteWindowAssessment,
+    FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView, FiniteWindowSupport,
+    LateEntry, PackageSampledRequest, PackageSelectionNotRead, PackageSnapshotRequest,
+    PackageTemporalRequest, ProgressRefusal, RenderedClauseAtom, SharedFiniteWindowReport,
+    SharedWindowEvaluation, TemporalAuthentication,
 };
 pub(crate) use temporal::{trace_refusal, verdict};
 pub use trace_refusal::profile_reads;
@@ -98,7 +84,12 @@ use super::call::{
     convert_call_failure, convert_outcome, run_compiled as run_call_compiled, select, CallSources,
 };
 pub(crate) use super::call::{CallOutcome, CallValue, RunRefusal};
+use super::clause_request::Unit;
 use super::lifecycle as front_end;
+use super::{
+    ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
+    ProgressContradiction, ProgressLedger, ProgressLimitReached, ProgressValue,
+};
 use super::{
     ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
 };
@@ -109,215 +100,6 @@ pub use fsl_foundation::consequent::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
     ConsequentState,
 };
-
-/// FR-109's `Function` selection argument value: FR-100's canonical
-/// integer, or an object reference resolved in the selection's current
-/// snapshot.
-#[derive(Clone, Debug)]
-pub enum ClauseArgumentValue {
-    /// A canonical integer (FR-100's rule): the integer itself, or `0`/`1`
-    /// for a `Boolean` parameter.
-    Integer(i64),
-    /// `{"reference": {population, key}}`.
-    Reference {
-        /// The population identity.
-        population: fsl_semantics::model::key::PopulationKey,
-        /// The object's declared key.
-        key: String,
-    },
-    /// Any other FR-650 run value form, read against the parameter's type.
-    Form(serde_json::Value),
-}
-
-/// One `{parameter, value}` argument of a `Function` selection.
-#[derive(Clone, Debug)]
-pub struct ClauseArgument {
-    /// The parameter's declared name.
-    pub parameter: String,
-    /// The argument's value.
-    pub value: ClauseArgumentValue,
-}
-
-/// FR-109's selection: a state clause (FR-106's [`ClauseSelection`]), a
-/// Boolean function run as a claim, (FR-115) an operation frame, or (FR-330)
-/// a temporal clause over a supplied trace.
-#[derive(Clone, Debug)]
-pub enum ClauseRunSelection {
-    /// A state clause, admitted per FR-106.
-    Clause(ClauseSelection),
-    /// A state clause with its selected current snapshot's caller path.
-    ClauseWithPath {
-        /// The selected state clause.
-        selection: ClauseSelection,
-        /// The caller's path for its current snapshot, when retained.
-        snapshot_path: Option<String>,
-    },
-    /// A function, called as a claim (FR-109's own `Function` selection).
-    Function {
-        /// The function's name (FR-100's `function` rule; one segment,
-        /// resolved by `super::call::select`).
-        name: String,
-        /// The call's arguments, one per parameter, in any order.
-        arguments: Vec<ClauseArgument>,
-        /// The current snapshot each object argument resolves against.
-        snapshot: DocumentRef,
-        /// The caller's path for the snapshot, when retained by its adapter.
-        snapshot_path: Option<String>,
-    },
-    /// A public-command function claim with canonical arguments and the
-    /// caller's supplied-value limits and cancellation handle.
-    CanonicalFunction {
-        /// The selected predicate's name.
-        name: String,
-        /// Canonical values exactly as the public request supplied them.
-        arguments: Vec<super::WireArgument>,
-        /// The caller's current snapshot, including its genuine document bytes.
-        snapshot: super::SuppliedObservation,
-        /// The caller's cumulative supplied-value ceilings.
-        supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
-        /// The handle shared by compilation, conversion and execution.
-        cancel: Cancel,
-    },
-    /// FR-115: an operation's frame, checked over one invocation. The
-    /// request carries no frame and no permission: the frame comes only from
-    /// the compiled package (FSpec FR-013-AC-3).
-    Frame {
-        /// The operation `M::T::op`.
-        operation: OperationName,
-        /// The `filament.state.invocation/v1` document, with its pre and post
-        /// snapshots in the provision.
-        invocation: DocumentRef,
-    },
-    /// FR-330: a temporal clause, run over a supplied trace.
-    Temporal {
-        /// The temporal clause's declared name.
-        name: String,
-        /// The observations the clause is run over.
-        trace: TraceInput,
-        /// The object the clause's `over` parameter names, resolved in the
-        /// observation at position 0.
-        over: OverObject,
-        /// FR-502: the progress ledger the caller carries from its earlier
-        /// requests of this clause; `None` evaluates the trace alone.
-        ledger: Option<ProgressLedger>,
-    },
-    /// FR-641: a temporal clause over a declared record trace subject, run over
-    /// a trace of record samples. Each position of `trace` is a sample carried
-    /// as [`sample_position`]; the clause's subject parameter is bound to the
-    /// sample at each position and no `over` object exists.
-    SampledTemporal {
-        /// The temporal clause's declared name.
-        name: String,
-        /// The samples the clause is run over.
-        trace: TraceInput,
-        /// FR-502: the progress ledger carried from earlier requests.
-        ledger: Option<ProgressLedger>,
-    },
-}
-
-impl ClauseRunSelection {
-    /// The name an FR-286 `monitor` item carries for this selection: the
-    /// clause, function or temporal clause name, or the frame's operation
-    /// as `M::T::op`.
-    #[must_use]
-    pub fn clause_name(&self) -> String {
-        match self {
-            Self::Clause(selection) | Self::ClauseWithPath { selection, .. } => {
-                selection.name.clone()
-            }
-            Self::CanonicalFunction { name, .. }
-            | Self::Function { name, .. }
-            | Self::Temporal { name, .. }
-            | Self::SampledTemporal { name, .. } => name.clone(),
-            Self::Frame { operation, .. } => format!(
-                "{}::{}::{}",
-                operation.model.as_str(),
-                operation.object.as_str(),
-                operation.operation.as_str()
-            ),
-        }
-    }
-
-    /// FR-645: the member path, from `clause`, of the part of the request's
-    /// trace that the trace refusal `reason` is about; `None` for a selection
-    /// that holds no trace.
-    pub fn request_pointer(&self, reason: &str) -> Option<String> {
-        match self {
-            Self::Temporal { trace, .. } | Self::SampledTemporal { trace, .. } => {
-                Some(trace.request_pointer(reason))
-            }
-            Self::Clause(_)
-            | Self::ClauseWithPath { .. }
-            | Self::Function { .. }
-            | Self::CanonicalFunction { .. }
-            | Self::Frame { .. } => None,
-        }
-    }
-}
-
-/// FR-109 Inputs' unit: the program source, or an I3 extracted source.
-///
-/// `#[non_exhaustive]`: the `Extracted` variant exists only under the
-/// `filament-extraction` feature, and Cargo unifies features across a build,
-/// so a downstream match must not rely on which variants it sees.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum ClauseRunSource {
-    /// The unit's source bytes and its four FR-001 labels.
-    Program {
-        /// The unit's four FR-001 labels.
-        identity: SourceIdentity,
-        /// The source's display path; only displayed, never opened.
-        path: String,
-        /// The unit's source bytes.
-        bytes: Vec<u8>,
-    },
-    /// An I3 extracted source (ADR-011 I3, `fsl-source`): the verified body
-    /// `fsl_source::extract` returned. Its body, with the body's own
-    /// identity and path, is the unit `compile` reads. Its declared fence language
-    /// must be `ix:native`, or the run reports
-    /// [`ClauseDisposition::UnknownLanguage`] at stage `compile`.
-    #[cfg(feature = "filament-extraction")]
-    Extracted(fsl_source::ExtractedSource),
-}
-
-/// The unit a [`ClauseRunSource`] compiles, borrowed from it.
-struct Unit<'a> {
-    identity: &'a SourceIdentity,
-    path: &'a str,
-    bytes: &'a [u8],
-    /// The I3 extracted clause's declared fence language; `None` for a
-    /// program source, whose language is its own header's.
-    language: Option<&'a str>,
-}
-
-impl ClauseRunSource {
-    fn unit(&self) -> Unit<'_> {
-        match self {
-            Self::Program {
-                identity,
-                path,
-                bytes,
-            } => Unit {
-                identity,
-                path,
-                bytes,
-                language: None,
-            },
-            #[cfg(feature = "filament-extraction")]
-            Self::Extracted(extracted) => {
-                let map = extracted.map();
-                let body = map.body();
-                Unit {
-                    identity: body.identity(),
-                    path: body.path(),
-                    bytes: body.text().as_bytes(),
-                    language: Some(extracted.language()),
-                }
-            }
-        }
-    }
-}
 
 /// The number of clauses an extracted unit declares, or `None` for a program
 /// source. A clause is a state clause or a temporal clause. It reads the
@@ -338,33 +120,6 @@ fn extracted_clause_count(unit: &Unit<'_>, parsed: &front_end::ParsedUnitSource)
             })
             .count(),
     )
-}
-
-/// FR-109 Inputs: one clause-run request.
-pub struct ClauseRunRequest {
-    /// The unit: program source bytes, or an I3 extracted source.
-    pub source: ClauseRunSource,
-    /// The package manifest's top-level name; never derived from source.
-    pub package_name: String,
-    /// FR-056's package input.
-    pub packages: fsl_semantics::model::intake::ModelPackageInput,
-    /// FR-099's dependency input.
-    pub dependencies: DependencyInput,
-    /// FR-106's snapshot provision.
-    pub snapshots: fsl_semantics::model::observation::DocumentProvision,
-    /// FR-106's invocation provision.
-    pub invocations: fsl_semantics::model::observation::DocumentProvision,
-    /// The selection.
-    pub selection: ClauseRunSelection,
-    /// The spine's stage limits.
-    pub limits: SpineLimits,
-    /// FR-106's observation limits.
-    pub observation_limits: ObservationLimits,
-    /// The evaluation meter's accounting limits (FR-100's `accounting` object).
-    pub accounting: ScalarLimits,
-    /// FR-640: the clock configurations of the unit's clock-bearing
-    /// declarations, by clock name; empty when the request supplied none.
-    pub clocks: RequestClocks,
 }
 
 /// Why [`run_clause`] returned no report: a request that cannot be formed

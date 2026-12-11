@@ -1645,10 +1645,7 @@ fn observed_replay_request(
                 .nodes()
                 .iter()
                 .position(|node| {
-                    matches!(
-                        node,
-                        filament_checked::model::temporal::FormulaNode::Holds
-                    )
+                    matches!(node, filament_checked::model::temporal::FormulaNode::Holds)
                 })
                 .and_then(|index| clause_node.clause().formula().node_id(index))
                 .map(|node| {
@@ -2896,7 +2893,8 @@ fn window_report(report: &ClauseRunReport) -> crate::spine::FiniteWindowReport {
 fn snapshot_window_report(
     view: &crate::spine::clause::FiniteWindowReportView,
 ) -> crate::spine::FiniteWindowReport {
-    use crate::spine::clause::{FiniteWindowAssessment, FiniteWindowReportView, TimestampedCover};
+    use crate::spine::clause::{FiniteWindowAssessment, FiniteWindowReportView};
+    use crate::spine::TimestampedCover;
     match view {
         FiniteWindowReportView::Owned(report) => report.clone(),
         FiniteWindowReportView::Shared(report) => {
