@@ -422,6 +422,16 @@ does the reader `DigitalProductKeyInput::read`, now the extension trait
 `probability_certificate` only, so at extraction it is widened to the checker
 (criterion 3).
 
+**Replay requests and refusals below the engines (QSL-4419).** The handoff
+supply, the protocol trace run and end, the closure and protocol certificate
+requests and the state-record refusal are base data. `ReadDocument` and
+`ReproducedContractViolation` stay above, as stated for the operation-contract
+data. `HandoffSupply::admit_package` stays above as a separate `impl` block
+and becomes a free function at extraction. The new files stay under their
+parents' FR-1051 classes: `certificate/closure/vocabulary.rs`,
+`contract_check/vocabulary.rs` and `model_check/replay/vocabulary.rs` are
+checker code (`certificate/**`, `contract_check/**`, `model_check/replay/**`).
+
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
 extraction (criterion 3); until then no visibility changes and no `widened`
