@@ -91,15 +91,15 @@ pub enum Read {
     /// The read admitted the bytes.
     Verified {
         /// See [`V2Read::package`].
-        pub package: ImportView,
+        package: ImportView,
         /// See [`V2Read::source_map`].
-        pub source_map: PackageSourceMap,
+        source_map: PackageSourceMap,
         /// See [`V2Read::effective_limits`].
-        pub effective_limits: V2ReadLimits,
+        effective_limits: V2ReadLimits,
         /// The complete IR-admitted graph retained by the reader.
-        pub admitted: Arc<CheckedPackageV2>,
+        admitted: Arc<CheckedPackageV2>,
         /// Typed timed-model projections reconstructed from the admitted graph.
-        pub timed_models: Vec<TimedModelNodes>,
+        timed_models: Vec<TimedModelNodes>,
     },
     /// `StageFailure::Refused`.
     Refused(V2ReadRefusal),
