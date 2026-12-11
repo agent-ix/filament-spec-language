@@ -72,6 +72,26 @@ pub struct ReproducedViolation {
         Option<Result<serde_json::Value, crate::outcome::counterexample::CounterexampleWireError>>,
 }
 
+impl ReproducedViolation {
+    /// The violating assignment, in the target's parameter order.
+    pub fn assignment(&self) -> &[Value] {
+        &self.assignment
+    }
+
+    /// The violation the replay reproduced.
+    pub fn violation(&self) -> &Violation {
+        &self.violation
+    }
+
+    /// The assignment encoded with package-authenticated declarations, when replayed from bytes.
+    pub fn package_wire(
+        &self,
+    ) -> Option<&Result<serde_json::Value, crate::outcome::counterexample::CounterexampleWireError>>
+    {
+        self.package_wire.as_ref()
+    }
+}
+
 /// What evaluating one assignment showed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ValueCheckVerdict {
