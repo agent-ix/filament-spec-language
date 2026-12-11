@@ -177,10 +177,12 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
         &emitted,
         &models,
         limits,
-        source_invocation,
-        invocation,
-        observation,
-        source_documents,
+        fsl_replay::PluginReplayInvocation::new(
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
+        ),
     )
 }
 
