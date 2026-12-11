@@ -105,7 +105,8 @@ pub(super) use self::timed::timed_prefix;
 
 use crate::bounds::ReplayLimits;
 use crate::certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage, TimedReplay};
-use crate::execute::{recompile_with_temporal_selections, request_limits, ReplayRefusal};
+use crate::execute::recompile::{recompile_with_temporal_selections, request_limits};
+use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
     ClosureStutter, CounterexampleKind, Lasso, StepSite, TemporalCounterexample,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
@@ -1064,7 +1065,7 @@ impl HandoffSupply<'_> {
         ReplayRefusal,
     > {
         let malformed =
-            || ReplayRefusal::PackageRead(crate::execute::PackageReadRefusal::Malformed);
+            || ReplayRefusal::PackageRead(crate::execute::refusal::PackageReadRefusal::Malformed);
         let admission_refusal =
             |refusal: fsl_package::PackageAdmissionRefusal| admission_replay_refusal(refusal);
         let mut evidence =
@@ -1151,7 +1152,7 @@ pub(crate) fn handoff_join_refusal(
 ) -> ReplayRefusal {
     match refusal {
         fsl_package_base::DependencyJoinRefusal::Name { .. } => {
-            ReplayRefusal::PackageRead(crate::execute::PackageReadRefusal::Malformed)
+            ReplayRefusal::PackageRead(crate::execute::refusal::PackageReadRefusal::Malformed)
         }
         fsl_package_base::DependencyJoinRefusal::Native(failure) => {
             native_join_refusal(failure, budget, "handoff-supply-joins")
@@ -1201,7 +1202,8 @@ fn native_join_refusal(
 
 #[cfg(test)]
 mod host_allocation_admission_tests {
-    use super::{admission_replay_refusal, HandoffSupply, ReplayRefusal};
+    use crate::execute::refusal::ReplayRefusal;
+    use crate::model_check::replay::{admission_replay_refusal, HandoffSupply};
     use filament_contract_model::{
         CatalogReadError, CheckedPackageBudgetIncomplete, CheckedPackageHostAllocationFailed,
         CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadExhausted,
@@ -4878,7 +4880,7 @@ impl<State> Constraints<State> for NoConstraints {
 
 #[cfg(test)]
 mod automaton_refusal_tests {
-    use super::ModelTraceRefusal;
+    use crate::model_check::replay::ModelTraceRefusal;
     use fsl_eval::automaton::AutomatonError;
     use fsl_foundation::diagnostic::Code;
 

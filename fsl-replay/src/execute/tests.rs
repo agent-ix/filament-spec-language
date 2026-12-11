@@ -16,9 +16,10 @@ use ix_trace_rs::trace;
 
 use super::recompile::{
     check_recorded_modes, locate_refinement_internals, noop_parse_call_count,
-    reset_noop_parse_calls,
+    recompile_with_temporal_selections, reset_noop_parse_calls,
 };
 use super::*;
+use crate::DependencySelectionsCause;
 use crate::limits::spine_limits::LimitAboveReader;
 use crate::proof_result::{InconclusiveCause, TerminalValue};
 use crate::request::StateEnvironment;

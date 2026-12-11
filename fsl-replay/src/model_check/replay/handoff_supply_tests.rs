@@ -3,7 +3,7 @@
 //! (FR-850 "Admission").
 
 use super::{handoff_identities_refusal, handoff_join_refusal, HandoffSupply, ReplayRefusal};
-use crate::execute::PackageReadRefusal;
+use crate::execute::refusal::PackageReadRefusal;
 use filament_contract_model::{
     encode_checked_package_v2, CheckedDependencySelection, CheckedPackageRefusalCause,
     CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef, CheckedPackageV2,

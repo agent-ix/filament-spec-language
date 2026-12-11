@@ -3,7 +3,7 @@
 //! request's limits, the recompile of its source unit against its
 //! dependency input, and the recorded check modes it must reproduce.
 
-use super::{DependencySelectionsCause, ReplayRefusal};
+use super::refusal::{DependencySelectionsCause, ReplayRefusal};
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::DefinitionSourceRef;
 use crate::limits::spine_limits::LimitAboveReader;
@@ -967,8 +967,9 @@ fn verify_recorded_modes(
 
 #[cfg(test)]
 mod external_package_bound_tests {
-    use super::{external_package_bound, CompileRefusal, ReplayRefusal, ReplayRequestRefusal};
     use crate::bounds::BoundExceeded;
+    use crate::execute::recompile::{external_package_bound, CompileRefusal, ReplayRequestRefusal};
+    use crate::execute::refusal::ReplayRefusal;
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::Setting;
     use fsl_semantics::library::LibraryName;
@@ -1017,7 +1018,7 @@ mod external_package_bound_tests {
 
 #[cfg(test)]
 mod deep_dependency_tests {
-    use super::replay_input_limit;
+    use crate::execute::recompile::replay_input_limit;
     use crate::spine::CompileRefusal;
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::setting::Setting;

@@ -27,8 +27,8 @@ use crate::witness::{DecodeRefusal, FrameOperation};
 use fsl_foundation::QualifiedName;
 
 mod catalog;
-mod causes;
-pub use causes::{
+pub(crate) mod causes;
+pub(crate) use causes::{
     ClauseIdentityMismatch, DependencySelectionsCause, FrameIdentityMismatch,
     MalformedOperationReason, ObjectEnvironmentFailure, PackageReadRefusal, ParityBoundRefusal,
     ScalarIdentityMismatch, Unresolved,

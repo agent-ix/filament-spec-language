@@ -7,8 +7,8 @@ use fsl_semantics::check::AbstractSide;
 use ix_trace_rs::implements;
 
 use crate::certificate::simulation::{find_declared, Declared, SimulationCertificateRequest};
+use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
-use crate::ReplayRefusal;
 
 use super::{
     open_systems_with_initial_limit, with_protocol_systems_with_initial_limit,

@@ -34277,28 +34277,28 @@ baseline	fsl-replay	enum	contract_check::entry::ContractRefusal
 origin	fsl-replay	enum	contract_check::state_read::StateRecordRefusal
 baseline	fsl-replay	enum	contract_check::state_read::StateRecordRefusal
 origin	fsl-replay	enum	execute::DependencySelectionsCause
-baseline	fsl-replay	enum	execute::DependencySelectionsCause
+baseline	fsl-replay	enum	execute::refusal::causes::DependencySelectionsCause	replaces	fsl-replay	enum	execute::DependencySelectionsCause
 origin	fsl-replay	enum	execute::MalformedOperationReason
-baseline	fsl-replay	enum	execute::MalformedOperationReason
+baseline	fsl-replay	enum	execute::refusal::causes::MalformedOperationReason	replaces	fsl-replay	enum	execute::MalformedOperationReason
 origin	fsl-replay	enum	execute::ReplayRoute
 baseline	fsl-replay	enum	execute::ReplayRoute
 origin	fsl-replay	enum	execute::composite_domain::ParityBoundRefusal
-baseline	fsl-replay	enum	execute::composite_domain::ParityBoundRefusal
+baseline	fsl-replay	enum	execute::refusal::causes::ParityBoundRefusal	replaces	fsl-replay	enum	execute::composite_domain::ParityBoundRefusal
 origin	fsl-replay	enum	execute::frame::FrameIdentityMismatch
-baseline	fsl-replay	enum	execute::frame::FrameIdentityMismatch
+baseline	fsl-replay	enum	execute::refusal::causes::FrameIdentityMismatch	replaces	fsl-replay	enum	execute::frame::FrameIdentityMismatch
 origin	fsl-replay	enum	execute::object_environment::ObjectEnvironmentFailure
-baseline	fsl-replay	enum	execute::object_environment::ObjectEnvironmentFailure
+baseline	fsl-replay	enum	execute::refusal::causes::ObjectEnvironmentFailure	replaces	fsl-replay	enum	execute::object_environment::ObjectEnvironmentFailure
 origin	fsl-replay	enum	execute::object_environment::Unresolved
-baseline	fsl-replay	enum	execute::object_environment::Unresolved
+baseline	fsl-replay	enum	execute::refusal::causes::Unresolved	replaces	fsl-replay	enum	execute::object_environment::Unresolved
 origin	fsl-replay	enum	execute::operator_parity::ScalarIdentityMismatch
-baseline	fsl-replay	enum	execute::operator_parity::ScalarIdentityMismatch
+baseline	fsl-replay	enum	execute::refusal::causes::ScalarIdentityMismatch	replaces	fsl-replay	enum	execute::operator_parity::ScalarIdentityMismatch
 origin	fsl-replay	enum	execute::parity_identity::Domain
 baseline	fsl-replay	enum	execute::parity_identity::Domain
 origin	fsl-replay	enum	execute::parity_identity::IdentityEncodeError
 origin	fsl-replay	enum	execute::refusal::ReplayRefusal
 baseline	fsl-replay	enum	execute::refusal::ReplayRefusal
 origin	fsl-replay	enum	execute::state_clause::ClauseIdentityMismatch
-baseline	fsl-replay	enum	execute::state_clause::ClauseIdentityMismatch
+baseline	fsl-replay	enum	execute::refusal::causes::ClauseIdentityMismatch	replaces	fsl-replay	enum	execute::state_clause::ClauseIdentityMismatch
 origin	fsl-replay	enum	execute::value_parity::ValueParityResult
 baseline	fsl-replay	enum	execute::value_parity::ValueParityResult
 origin	fsl-replay	enum	hybrid::ClaimHorizon
@@ -41382,21 +41382,21 @@ baseline	fsl-replay	method	exact_probabilistic::ExactProbBuildRecord::with_backe
 origin	fsl-replay	method	execute::ReplayJob::with_cancel
 baseline	fsl-replay	method	execute::ReplayJob::with_cancel
 origin	fsl-replay	method	execute::ReplayRefusal::cause
-baseline	fsl-replay	method	execute::ReplayRefusal::cause
+baseline	fsl-replay	method	execute::refusal::catalog::ReplayRefusal::cause	replaces	fsl-replay	method	execute::ReplayRefusal::cause
 origin	fsl-replay	method	execute::ReplayRefusal::code
-baseline	fsl-replay	method	execute::ReplayRefusal::code
+baseline	fsl-replay	method	execute::refusal::catalog::ReplayRefusal::code	replaces	fsl-replay	method	execute::ReplayRefusal::code
 origin	fsl-replay	method	execute::ReplayRefusal::input_refusal
-baseline	fsl-replay	method	execute::ReplayRefusal::input_refusal
+baseline	fsl-replay	method	execute::refusal::catalog::ReplayRefusal::input_refusal	replaces	fsl-replay	method	execute::ReplayRefusal::input_refusal
 origin	fsl-replay	method	execute::ReplayRefusal::output_admission_failure
-baseline	fsl-replay	method	execute::ReplayRefusal::output_admission_failure
+baseline	fsl-replay	method	execute::refusal::catalog::ReplayRefusal::output_admission_failure	replaces	fsl-replay	method	execute::ReplayRefusal::output_admission_failure
 origin	fsl-replay	method	execute::ReplayRefusal::pointer
-baseline	fsl-replay	method	execute::ReplayRefusal::pointer
+baseline	fsl-replay	method	execute::refusal::catalog::ReplayRefusal::pointer	replaces	fsl-replay	method	execute::ReplayRefusal::pointer
 origin	fsl-replay	method	execute::ReplayRefusal::protocol_results
-baseline	fsl-replay	method	execute::ReplayRefusal::protocol_results
+baseline	fsl-replay	method	execute::refusal::catalog::ReplayRefusal::protocol_results	replaces	fsl-replay	method	execute::ReplayRefusal::protocol_results
 origin	fsl-replay	method	execute::ReplayRefusal::selection
-baseline	fsl-replay	method	execute::ReplayRefusal::selection
+baseline	fsl-replay	method	execute::refusal::catalog::ReplayRefusal::selection	replaces	fsl-replay	method	execute::ReplayRefusal::selection
 origin	fsl-replay	method	execute::composite_domain::ParityBoundRefusal::code
-baseline	fsl-replay	method	execute::composite_domain::ParityBoundRefusal::code
+baseline	fsl-replay	method	execute::refusal::causes::ParityBoundRefusal::code	replaces	fsl-replay	method	execute::composite_domain::ParityBoundRefusal::code
 origin	fsl-replay	method	execute::frame::FrameReplayResult::anchor
 baseline	fsl-replay	method	execute::frame::FrameReplayResult::anchor
 origin	fsl-replay	method	execute::frame::FrameReplayResult::claimed
@@ -41422,11 +41422,11 @@ baseline	fsl-replay	method	execute::frame::FrameReplayResult::result
 origin	fsl-replay	method	execute::frame::FrameReplayResult::source
 baseline	fsl-replay	method	execute::frame::FrameReplayResult::source
 origin	fsl-replay	method	execute::object_environment::ObjectEnvironmentFailure::cause
-baseline	fsl-replay	method	execute::object_environment::ObjectEnvironmentFailure::cause
+baseline	fsl-replay	method	execute::refusal::causes::ObjectEnvironmentFailure::cause	replaces	fsl-replay	method	execute::object_environment::ObjectEnvironmentFailure::cause
 origin	fsl-replay	method	execute::object_environment::ObjectEnvironmentFailure::code
-baseline	fsl-replay	method	execute::object_environment::ObjectEnvironmentFailure::code
+baseline	fsl-replay	method	execute::refusal::causes::ObjectEnvironmentFailure::code	replaces	fsl-replay	method	execute::object_environment::ObjectEnvironmentFailure::code
 origin	fsl-replay	method	execute::object_environment::ObjectEnvironmentFailure::is_incomplete
-baseline	fsl-replay	method	execute::object_environment::ObjectEnvironmentFailure::is_incomplete
+baseline	fsl-replay	method	execute::refusal::causes::ObjectEnvironmentFailure::is_incomplete	replaces	fsl-replay	method	execute::object_environment::ObjectEnvironmentFailure::is_incomplete
 origin	fsl-replay	method	execute::parity_identity::BoundEntries::entries
 baseline	fsl-replay	method	execute::parity_identity::BoundEntries::entries
 origin	fsl-replay	method	execute::parity_identity::BoundEntries::new
@@ -45896,9 +45896,7 @@ baseline	fsl-replay	reexport	DependencyInputRefusal::host_cause
 origin	fsl-replay	reexport	DependencySelectionsCause
 baseline	fsl-replay	reexport	DependencySelectionsCause
 origin	fsl-replay	reexport	DependencySelectionsCause::Unordered
-baseline	fsl-replay	reexport	DependencySelectionsCause::Unordered
 origin	fsl-replay	reexport	DependencySelectionsCause::Unselected
-baseline	fsl-replay	reexport	DependencySelectionsCause::Unselected
 origin	fsl-replay	reexport	DerivationRefusal
 baseline	fsl-replay	reexport	DerivationRefusal
 origin	fsl-replay	reexport	DiagnosticProjectionError
@@ -47002,9 +47000,7 @@ baseline	fsl-replay	reexport	LuBounds::upper
 origin	fsl-replay	reexport	MalformedOperationReason
 baseline	fsl-replay	reexport	MalformedOperationReason
 origin	fsl-replay	reexport	MalformedOperationReason::NotAnObjectType
-baseline	fsl-replay	reexport	MalformedOperationReason::NotAnObjectType
 origin	fsl-replay	reexport	MalformedOperationReason::OnlyInherited
-baseline	fsl-replay	reexport	MalformedOperationReason::OnlyInherited
 origin	fsl-replay	reexport	MalformedTranscript
 baseline	fsl-replay	reexport	MalformedTranscript
 origin	fsl-replay	reexport	MalformedTranscript::MultipleAssertionBlocks
@@ -48614,19 +48610,12 @@ baseline	fsl-replay	reexport	ReplayRecord::exact
 origin	fsl-replay	reexport	ReplayRecord::static_outcome
 baseline	fsl-replay	reexport	ReplayRecord::static_outcome
 origin	fsl-replay	reexport	ReplayRefusal::cause
-baseline	fsl-replay	reexport	ReplayRefusal::cause
 origin	fsl-replay	reexport	ReplayRefusal::code
-baseline	fsl-replay	reexport	ReplayRefusal::code
 origin	fsl-replay	reexport	ReplayRefusal::input_refusal
-baseline	fsl-replay	reexport	ReplayRefusal::input_refusal
 origin	fsl-replay	reexport	ReplayRefusal::output_admission_failure
-baseline	fsl-replay	reexport	ReplayRefusal::output_admission_failure
 origin	fsl-replay	reexport	ReplayRefusal::pointer
-baseline	fsl-replay	reexport	ReplayRefusal::pointer
 origin	fsl-replay	reexport	ReplayRefusal::protocol_results
-baseline	fsl-replay	reexport	ReplayRefusal::protocol_results
 origin	fsl-replay	reexport	ReplayRefusal::selection
-baseline	fsl-replay	reexport	ReplayRefusal::selection
 origin	fsl-replay	reexport	ReplayRequest
 baseline	fsl-replay	reexport	ReplayRequest
 origin	fsl-replay	reexport	ReplayRequest::accounting_limits
@@ -50604,30 +50593,24 @@ baseline	fsl-replay	reexport	evaluate_model_trace
 origin	fsl-replay	reexport	execute::BoundEntries
 baseline	fsl-replay	reexport	execute::BoundEntries
 origin	fsl-replay	reexport	execute::ClauseIdentityMismatch
-baseline	fsl-replay	reexport	execute::ClauseIdentityMismatch
 origin	fsl-replay	reexport	execute::Domain
 baseline	fsl-replay	reexport	execute::Domain
 origin	fsl-replay	reexport	execute::FrameIdentityMismatch
-baseline	fsl-replay	reexport	execute::FrameIdentityMismatch
 origin	fsl-replay	reexport	execute::FrameReplayResult
 baseline	fsl-replay	reexport	execute::FrameReplayResult
 origin	fsl-replay	reexport	execute::IdentityEncodeError
 origin	fsl-replay	reexport	execute::ObjectEnvironmentFailure
-baseline	fsl-replay	reexport	execute::ObjectEnvironmentFailure
 origin	fsl-replay	reexport	execute::ParityArgument
 baseline	fsl-replay	reexport	execute::ParityArgument
 origin	fsl-replay	reexport	execute::ParityBoundRefusal
-baseline	fsl-replay	reexport	execute::ParityBoundRefusal
 origin	fsl-replay	reexport	execute::ParityPreimage
 baseline	fsl-replay	reexport	execute::ParityPreimage
 origin	fsl-replay	reexport	execute::ReplayRefusal
 baseline	fsl-replay	reexport	execute::ReplayRefusal
 origin	fsl-replay	reexport	execute::ScalarIdentityMismatch
-baseline	fsl-replay	reexport	execute::ScalarIdentityMismatch
 origin	fsl-replay	reexport	execute::StateClauseReplayResult
 baseline	fsl-replay	reexport	execute::StateClauseReplayResult
 origin	fsl-replay	reexport	execute::Unresolved
-baseline	fsl-replay	reexport	execute::Unresolved
 origin	fsl-replay	reexport	execute::ValueParityArgument
 origin	fsl-replay	reexport	execute::ValueParityPreimage
 origin	fsl-replay	reexport	execute::ValueParityReport
@@ -55338,77 +55321,77 @@ baseline	fsl-replay	variant	contract_check::state_read::StateRecordRefusal::TooF
 origin	fsl-replay	variant	contract_check::state_read::StateRecordRefusal::TypeNotCovered
 baseline	fsl-replay	variant	contract_check::state_read::StateRecordRefusal::TypeNotCovered
 origin	fsl-replay	variant	execute::DependencySelectionsCause::Unordered
-baseline	fsl-replay	variant	execute::DependencySelectionsCause::Unordered
+baseline	fsl-replay	variant	execute::refusal::causes::DependencySelectionsCause::Unordered	replaces	fsl-replay	variant	execute::DependencySelectionsCause::Unordered
 origin	fsl-replay	variant	execute::DependencySelectionsCause::Unselected
-baseline	fsl-replay	variant	execute::DependencySelectionsCause::Unselected
+baseline	fsl-replay	variant	execute::refusal::causes::DependencySelectionsCause::Unselected	replaces	fsl-replay	variant	execute::DependencySelectionsCause::Unselected
 origin	fsl-replay	variant	execute::MalformedOperationReason::NotAnObjectType
-baseline	fsl-replay	variant	execute::MalformedOperationReason::NotAnObjectType
+baseline	fsl-replay	variant	execute::refusal::causes::MalformedOperationReason::NotAnObjectType	replaces	fsl-replay	variant	execute::MalformedOperationReason::NotAnObjectType
 origin	fsl-replay	variant	execute::MalformedOperationReason::OnlyInherited
-baseline	fsl-replay	variant	execute::MalformedOperationReason::OnlyInherited
+baseline	fsl-replay	variant	execute::refusal::causes::MalformedOperationReason::OnlyInherited	replaces	fsl-replay	variant	execute::MalformedOperationReason::OnlyInherited
 origin	fsl-replay	variant	execute::ReplayRoute::CheckedPackage
 baseline	fsl-replay	variant	execute::ReplayRoute::CheckedPackage
 origin	fsl-replay	variant	execute::ReplayRoute::Source
 baseline	fsl-replay	variant	execute::ReplayRoute::Source
 origin	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::DeclaredDuplicate
-baseline	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::DeclaredDuplicate
+baseline	fsl-replay	variant	execute::refusal::causes::ParityBoundRefusal::DeclaredDuplicate	replaces	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::DeclaredDuplicate
 origin	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::DeclaredKind
-baseline	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::DeclaredKind
+baseline	fsl-replay	variant	execute::refusal::causes::ParityBoundRefusal::DeclaredKind	replaces	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::DeclaredKind
 origin	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::DeclaredOverAuthored
-baseline	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::DeclaredOverAuthored
+baseline	fsl-replay	variant	execute::refusal::causes::ParityBoundRefusal::DeclaredOverAuthored	replaces	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::DeclaredOverAuthored
 origin	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::DeclaredUnknownKey
-baseline	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::DeclaredUnknownKey
+baseline	fsl-replay	variant	execute::refusal::causes::ParityBoundRefusal::DeclaredUnknownKey	replaces	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::DeclaredUnknownKey
 origin	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::HarnessDuplicate
-baseline	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::HarnessDuplicate
+baseline	fsl-replay	variant	execute::refusal::causes::ParityBoundRefusal::HarnessDuplicate	replaces	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::HarnessDuplicate
 origin	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::HarnessKind
-baseline	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::HarnessKind
+baseline	fsl-replay	variant	execute::refusal::causes::ParityBoundRefusal::HarnessKind	replaces	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::HarnessKind
 origin	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::HarnessUnknownKey
-baseline	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::HarnessUnknownKey
+baseline	fsl-replay	variant	execute::refusal::causes::ParityBoundRefusal::HarnessUnknownKey	replaces	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::HarnessUnknownKey
 origin	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::HarnessUnknownVariant
-baseline	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::HarnessUnknownVariant
+baseline	fsl-replay	variant	execute::refusal::causes::ParityBoundRefusal::HarnessUnknownVariant	replaces	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::HarnessUnknownVariant
 origin	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::PositionLimit
-baseline	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::PositionLimit
+baseline	fsl-replay	variant	execute::refusal::causes::ParityBoundRefusal::PositionLimit	replaces	fsl-replay	variant	execute::composite_domain::ParityBoundRefusal::PositionLimit
 origin	fsl-replay	variant	execute::frame::FrameIdentityMismatch::Anchor
-baseline	fsl-replay	variant	execute::frame::FrameIdentityMismatch::Anchor
+baseline	fsl-replay	variant	execute::refusal::causes::FrameIdentityMismatch::Anchor	replaces	fsl-replay	variant	execute::frame::FrameIdentityMismatch::Anchor
 origin	fsl-replay	variant	execute::frame::FrameIdentityMismatch::EnvelopeFrame
-baseline	fsl-replay	variant	execute::frame::FrameIdentityMismatch::EnvelopeFrame
+baseline	fsl-replay	variant	execute::refusal::causes::FrameIdentityMismatch::EnvelopeFrame	replaces	fsl-replay	variant	execute::frame::FrameIdentityMismatch::EnvelopeFrame
 origin	fsl-replay	variant	execute::frame::FrameIdentityMismatch::EnvelopeOccurrence
-baseline	fsl-replay	variant	execute::frame::FrameIdentityMismatch::EnvelopeOccurrence
+baseline	fsl-replay	variant	execute::refusal::causes::FrameIdentityMismatch::EnvelopeOccurrence	replaces	fsl-replay	variant	execute::frame::FrameIdentityMismatch::EnvelopeOccurrence
 origin	fsl-replay	variant	execute::frame::FrameIdentityMismatch::Frame
-baseline	fsl-replay	variant	execute::frame::FrameIdentityMismatch::Frame
+baseline	fsl-replay	variant	execute::refusal::causes::FrameIdentityMismatch::Frame	replaces	fsl-replay	variant	execute::frame::FrameIdentityMismatch::Frame
 origin	fsl-replay	variant	execute::frame::FrameIdentityMismatch::Occurrence
-baseline	fsl-replay	variant	execute::frame::FrameIdentityMismatch::Occurrence
+baseline	fsl-replay	variant	execute::refusal::causes::FrameIdentityMismatch::Occurrence	replaces	fsl-replay	variant	execute::frame::FrameIdentityMismatch::Occurrence
 origin	fsl-replay	variant	execute::object_environment::ObjectEnvironmentFailure::Admission
-baseline	fsl-replay	variant	execute::object_environment::ObjectEnvironmentFailure::Admission
+baseline	fsl-replay	variant	execute::refusal::causes::ObjectEnvironmentFailure::Admission	replaces	fsl-replay	variant	execute::object_environment::ObjectEnvironmentFailure::Admission
 origin	fsl-replay	variant	execute::object_environment::ObjectEnvironmentFailure::Reference
-baseline	fsl-replay	variant	execute::object_environment::ObjectEnvironmentFailure::Reference
+baseline	fsl-replay	variant	execute::refusal::causes::ObjectEnvironmentFailure::Reference	replaces	fsl-replay	variant	execute::object_environment::ObjectEnvironmentFailure::Reference
 origin	fsl-replay	variant	execute::object_environment::Unresolved::Dangling
-baseline	fsl-replay	variant	execute::object_environment::Unresolved::Dangling
+baseline	fsl-replay	variant	execute::refusal::causes::Unresolved::Dangling	replaces	fsl-replay	variant	execute::object_environment::Unresolved::Dangling
 origin	fsl-replay	variant	execute::object_environment::Unresolved::Undecidable
-baseline	fsl-replay	variant	execute::object_environment::Unresolved::Undecidable
+baseline	fsl-replay	variant	execute::refusal::causes::Unresolved::Undecidable	replaces	fsl-replay	variant	execute::object_environment::Unresolved::Undecidable
 origin	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Encoding
-baseline	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Encoding
+baseline	fsl-replay	variant	execute::refusal::causes::ScalarIdentityMismatch::Encoding	replaces	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Encoding
 origin	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Equality
-baseline	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Equality
+baseline	fsl-replay	variant	execute::refusal::causes::ScalarIdentityMismatch::Equality	replaces	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Equality
 origin	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Function
-baseline	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Function
+baseline	fsl-replay	variant	execute::refusal::causes::ScalarIdentityMismatch::Function	replaces	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Function
 origin	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::LiteralValue
-baseline	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::LiteralValue
+baseline	fsl-replay	variant	execute::refusal::causes::ScalarIdentityMismatch::LiteralValue	replaces	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::LiteralValue
 origin	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Node
-baseline	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Node
+baseline	fsl-replay	variant	execute::refusal::causes::ScalarIdentityMismatch::Node	replaces	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Node
 origin	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::NotInlineLiteral
-baseline	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::NotInlineLiteral
+baseline	fsl-replay	variant	execute::refusal::causes::ScalarIdentityMismatch::NotInlineLiteral	replaces	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::NotInlineLiteral
 origin	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Obligation
-baseline	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Obligation
+baseline	fsl-replay	variant	execute::refusal::causes::ScalarIdentityMismatch::Obligation	replaces	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Obligation
 origin	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Occurrence
-baseline	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Occurrence
+baseline	fsl-replay	variant	execute::refusal::causes::ScalarIdentityMismatch::Occurrence	replaces	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Occurrence
 origin	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Operand
-baseline	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Operand
+baseline	fsl-replay	variant	execute::refusal::causes::ScalarIdentityMismatch::Operand	replaces	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Operand
 origin	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::OperandChild
-baseline	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::OperandChild
+baseline	fsl-replay	variant	execute::refusal::causes::ScalarIdentityMismatch::OperandChild	replaces	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::OperandChild
 origin	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::OperandCount
-baseline	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::OperandCount
+baseline	fsl-replay	variant	execute::refusal::causes::ScalarIdentityMismatch::OperandCount	replaces	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::OperandCount
 origin	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Operator
-baseline	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Operator
+baseline	fsl-replay	variant	execute::refusal::causes::ScalarIdentityMismatch::Operator	replaces	fsl-replay	variant	execute::operator_parity::ScalarIdentityMismatch::Operator
 origin	fsl-replay	variant	execute::parity_identity::Domain::Bounds
 baseline	fsl-replay	variant	execute::parity_identity::Domain::Bounds
 origin	fsl-replay	variant	execute::parity_identity::Domain::Range
@@ -55577,9 +55560,9 @@ baseline	fsl-replay	variant	execute::refusal::ReplayRefusal::WrongProtocolAnalys
 origin	fsl-replay	variant	execute::refusal::ReplayRefusal::WrongReplayTarget
 baseline	fsl-replay	variant	execute::refusal::ReplayRefusal::WrongReplayTarget
 origin	fsl-replay	variant	execute::state_clause::ClauseIdentityMismatch::Node
-baseline	fsl-replay	variant	execute::state_clause::ClauseIdentityMismatch::Node
+baseline	fsl-replay	variant	execute::refusal::causes::ClauseIdentityMismatch::Node	replaces	fsl-replay	variant	execute::state_clause::ClauseIdentityMismatch::Node
 origin	fsl-replay	variant	execute::state_clause::ClauseIdentityMismatch::Occurrence
-baseline	fsl-replay	variant	execute::state_clause::ClauseIdentityMismatch::Occurrence
+baseline	fsl-replay	variant	execute::refusal::causes::ClauseIdentityMismatch::Occurrence	replaces	fsl-replay	variant	execute::state_clause::ClauseIdentityMismatch::Occurrence
 origin	fsl-replay	variant	execute::value_parity::ValueParityResult::Agrees
 baseline	fsl-replay	variant	execute::value_parity::ValueParityResult::Agrees
 origin	fsl-replay	variant	execute::value_parity::ValueParityResult::Diverged

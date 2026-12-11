@@ -15,7 +15,8 @@ relationships:
 Accepted, 2026-12-09 (QSL-4407). Proposed 2026-12-04. Refines the layer-6 row of ADR-011 section
 6.1: `fsl-replay` stays the one crate that consumers name, and its body moves
 into the crates below. Amended 2026-12-10 (QSL-4421): the outcome document
-crate, settled cut 2, criterion 3 and the extraction plan.
+crate, settled cut 2, criterion 3 and the extraction plan. Amended 2026-12-10
+(QSL-4425): settled cuts 1 and 2 keep `protocol_analysis` in the engine rank.
 
 ## Context
 
@@ -73,22 +74,31 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
    `hyper_replay`, `finite_hyper_replay`, `graph_replay`, `race_replay`,
    `graph_evidence_read`), all of `refinement`, and `contract_check` move
    from the engine rank to the certificate rank, so each crate holds one
-   FR-1051 class. The B-11 service types they name in `execute`
-   (`PackageReadRefusal`, `recompile_with_temporal_selections`,
-   `ReplayRefusal`), `not_digitisable` and `protocol_analysis` move down with
-   them. Measured on the plan at acceptance: remapping the paths alone lowers
-   `items_upward` from 428 to 411 but raises `upward` from 116 to 127, so the
-   path rows in `replay-split.toml` change in the same pull request as the code
-   that moves those types down, not before it.
-2. The protocol engine's edge to the replay engine rank is cut. Cut 1 places
-   `protocol_analysis`, `ReplayRefusal` and `CauseCodecError` at the
-   certificate rank, below the engine, and they stay there. `ReplayRefusal`'s
-   fields reach above the base crate, so criterion 2 inverts it: a base item
-   that names `ReplayRefusal` or `CauseCodecError` carries a base-owned
-   payload. `protocol_analysis::arena` moves to the base crate only if a base
-   item names it, and its error type then carries that payload. The two
-   sources of the edge are `realize.rs` and `refinement_kernel/step_view.rs`;
-   `engine-homes.toml` records them as the only temporary edges until then.
+   FR-1051 class. The B-11 service items they name in `execute` (`ReplayRefusal` with its field types,
+   `PackageReadRefusal`, `request_limits`, `recompile`,
+   `recompile_with_temporal_selections`) and the B-12 module `not_digitisable`
+   move down with them, together with `model_check::graph_hyper`. The moved
+   services stay FR-1051 producer code that checker code may name; the
+   certificate rank holds checker code and these services only.
+   `protocol_analysis` stays in the engine rank (QSL-4425): FR-1051 classes it
+   as producer and out-of-scope code, and `protocol_analysis/settle.rs`
+   settles results without a checker. `refinement::protocol_witness` and
+   `refinement::step_view`, which name its types and which only producers use,
+   stay in the engine rank with it as producer code. Until `fsl-replay-engine`
+   is extracted, the two `pub use` lines of `refinement.rs` that re-export them
+   are the only upward references from the certificate rank. Measured on the
+   plan at acceptance: remapping the paths alone lowers `items_upward` from 428
+   to 411 but raises `upward` from 116 to 127, so the path rows in
+   `replay-split.toml` change in the same pull request as the code that moves
+   those types down, not before it.
+2. The protocol engine's edge to the replay engine rank stays open. Cut 1
+   places `ReplayRefusal` and `CauseCodecError` at the certificate rank, below
+   the engine; `protocol_analysis` stays at the engine rank. A base item that
+   names `ReplayRefusal` or `CauseCodecError` carries a base-owned payload
+   (criterion 2). The two sources of the edge, `realize.rs` and
+   `refinement_kernel/step_view.rs`, name `protocol_analysis::arena`;
+   `engine-homes.toml` records them as the only temporary edges until the arena
+   items they name move to the base crate or are inverted (criterion 1).
 3. The certified item carries the emitted package, so that
    `zone_certificate.rs` stops calling `emit_checked` (QSL-4442, QSL-4425).
 

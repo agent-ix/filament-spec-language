@@ -56,9 +56,9 @@ pub(super) const B9_NATIVE_STATE: &[&str] = &[
 pub(super) const B10: &[&str] = &["fsl_eval_kernel::probabilistic::MonitorVerdict"];
 pub(super) const B11: &[&str] = &[
     "fsl_replay::bounds::BoundExceeded::check",
-    "fsl_replay::execute::recompile",
-    "fsl_replay::execute::recompile_with_temporal_selections",
-    "fsl_replay::execute::request_limits",
+    "fsl_replay::execute::recompile::recompile",
+    "fsl_replay::execute::recompile::recompile_with_temporal_selections",
+    "fsl_replay::execute::recompile::request_limits",
     "fsl_replay::identity::DefinitionSourceRef::from_wire",
     "fsl_replay::limits::AccountingLimits::setting_of",
     "fsl_replay::limits::AccountingLimits::setting_name",

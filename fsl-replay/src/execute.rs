@@ -82,8 +82,8 @@ pub(crate) mod recompile;
 #[cfg(test)]
 pub(crate) use recompile::spine_run_count;
 pub(crate) use recompile::{
-    recompile, recompile_with_temporal_selections, request_limits,
-    run_spine_with_temporal_selections_and_execution_points, Declaring, Recompiled, SpineUnit,
+    recompile, request_limits, run_spine_with_temporal_selections_and_execution_points, Declaring,
+    Recompiled, SpineUnit,
 };
 use recompile::{
     recompile_with_temporal_selections_and_counter, NoopParseCallCounter, ParseCallCounter,
@@ -93,10 +93,11 @@ pub(crate) use parity_identity::process_provider_obligation;
 pub use parity_identity::{
     parity_obligation, BoundEntries, Domain, ParityArgument, ParityPreimage,
 };
-pub use refusal::{
-    ClauseIdentityMismatch, DependencySelectionsCause, FrameIdentityMismatch,
+pub use refusal::ReplayRefusal;
+pub(crate) use refusal::{
+    ClauseIdentityMismatch, FrameIdentityMismatch,
     MalformedOperationReason, ObjectEnvironmentFailure, PackageReadRefusal, ParityBoundRefusal,
-    ReplayRefusal, ScalarIdentityMismatch, Unresolved,
+    ScalarIdentityMismatch, Unresolved,
 };
 pub(crate) mod scalar_site;
 pub use composite_parity::{replay_composite_parity, settle_verified_shadow};
