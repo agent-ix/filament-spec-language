@@ -40,12 +40,6 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "certificate::product::ProductClosureCertificate"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> certificate"
-
-[[item]]
 item = "certificate::subject::CheckedSubject"
 class = "move-down"
 held_by = []
@@ -54,30 +48,6 @@ note = "envelopes -> certificate"
 [[item]]
 item = "certificate::subject::SubjectPackage"
 class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::task_product::wire::TaskProductShapeRefusal"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::zone_certificate::CertEdge"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::zone_certificate::CertNode"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::zone_certificate::ZoneCertificate"
-class = "invert"
 held_by = []
 note = "envelopes -> certificate"
 
@@ -139,7 +109,7 @@ note = "Base-owned verdict vocabulary; compatibility re-export remains at model_
 item = "proof_result::verdict_label::ResultLabel"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "Base-owned verdict vocabulary; compatibility re-export remains at model_check::settle. The #5467-protected spine/native_result/protocol.rs:293 reference still emits model_check::settle::ResultLabel::Proved and is intentionally unchanged."
+note = "Base-owned verdict vocabulary; compatibility re-export remains at model_check::settle."
 
 [[item]]
 item = "proof_result::verdict_label::Truth"
@@ -160,21 +130,9 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "probability_certificate::ProbabilityProductKey"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
 item = "probability_certificate::ProbabilityUndefinedWitness"
 class = "move-down"
 held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilityWitnessError"
-class = "move-down"
-held_by = ["#4555"]
 note = "envelopes -> certificate"
 
 [[item]]
@@ -412,12 +370,6 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
-item = "spine::clause::ClauseRunReport"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> clause"
-
-[[item]]
 item = "spine::clause::ClauseRunUsage"
 class = "move-down"
 held_by = ["#4555"]
@@ -482,12 +434,6 @@ item = "spine::clause::correction::CorrectionRecord"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::correction::run_correction"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
 item = "spine::clause::correction::settle_correction"
@@ -890,11 +836,6 @@ item = "spine::identity_form::is_effective_form"
 class = "move-down"
 held_by = []
 note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
-item = "spine::native_result::protocol::ProtocolAnalysisRecord"
-class = "move-down"
-note = "spine -> engine"
 
 [[item]]
 item = "spine::native_result::temporal::FairnessRead"

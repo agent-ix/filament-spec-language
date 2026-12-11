@@ -5,10 +5,10 @@
 
 use super::refinement::current_report;
 use super::*;
+use crate::spine::clause::ClauseRunReport;
 use crate::spine::{run_clause, ConsequentContextKind, ConsequentObservationLimits};
 use crate::spine::{
-    ClauseRunReport, ConsequentEventRefusal, ConsequentSourceEvent, ConsequentSourceEvents,
-    ConsequentState,
+    ConsequentEventRefusal, ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState,
 };
 use filament_checked::node::{Connective, NodeKind};
 use fsl_foundation::source::provenance::SourceRegion;

@@ -1040,7 +1040,7 @@ impl BackendDescriptor {
     /// `same_kind`): `cargo xtask seam-probe` builds this crate under
     /// `RUSTFLAGS=--cfg seam_probe --cfg seam_probe_downstream`, which adds a
     /// `#[cfg(seam_probe)]` probe variant to `Capability`
-    /// (`fsl-semantics/src/check/capability.rs`), and confirms this match
+    /// (`fsl-semantics-check/src/check/capability.rs`), and confirms this match
     /// fails to compile with `E0004` (non-exhaustive) against it.
     fn advertises_kind(&self, kind: Capability) -> bool {
         /// FR-063-AC-7: `#[deny(...)]` closes the `_ => unsupported(...)`

@@ -4339,7 +4339,7 @@ mod package_admission_tests {
                     report.disposition.stage(),
                     super::super::ClauseRunStage::Admit
                 );
-                let bytes = crate::spine::write_clause_run_result(&report)
+                let bytes = crate::spine::write_clause_run_result(report.as_ref())
                     .expect("the admission report writes");
                 let wire: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
                 assert_eq!(

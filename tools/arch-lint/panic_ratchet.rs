@@ -5,9 +5,10 @@ use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
 
 use syn::{ext::IdentExt, visit::Visit};
 
-const CRATES: [&str; 9] = [
+const CRATES: [&str; 10] = [
     "fsl-semantics",
     "fsl-semantics-library",
+    "fsl-semantics-check",
     "fsl-eval",
     "fsl-replay",
     "fsl-analyze",
@@ -29,7 +30,7 @@ const METRICS: [&str; 6] = [
 pub const BASELINE: &str = include_str!("panic-ratchet.baseline");
 
 /// Fingerprint of the ratchet data; new allowances require an explicit code review.
-pub const BASELINE_FINGERPRINT: u64 = 0xa68cd3e86e7a366a;
+pub const BASELINE_FINGERPRINT: u64 = 0xdce79b3621692f4c;
 
 /// One crate's counts for the six guarded source constructs.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

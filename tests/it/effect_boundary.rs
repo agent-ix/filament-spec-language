@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use ix_trace_rs::trace;
 
 /// The crates NFR-139 covers.
-const CRATES: [&str; 7] = [
+const CRATES: [&str; 8] = [
     "fsl-semantics",
     "fsl-semantics-library",
+    "fsl-semantics-check",
     "fsl-package",
     "fsl-eval",
     "fsl-analyze",

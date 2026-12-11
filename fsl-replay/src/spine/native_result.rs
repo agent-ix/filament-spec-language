@@ -15,21 +15,21 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use super::call::{CallOutcome, CallRefusal, CallValue};
-use super::{ClauseDisposition, ClauseRunReport};
+use super::ClauseDisposition;
 use crate::limits::AccountingLimits;
 use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
-use crate::shared_wire::witness_record::RecordWire;
 use crate::shared_wire::LocatedReason;
 use fsl_semantics::model::observation::FrameWitness;
 use fsl_semantics::value::environment_stage::membership_failure_cause;
 use ix_trace_rs::implements;
 
+mod clause_report;
 mod wire;
 use wire::{
-    present, AdmissionUsage, AdmittedWire, Category, ClauseRunDocument, CounterUsage, Disposition,
-    FrameWitnessRecord, InternalFault, LateWire, ModelLimits, Outcome, OutcomeValue, RefusalRecord,
-    RunResultFormat, Stage, SupportWire, Usage,
+    present, AdmissionUsage, Category, ClauseRunDocument, Disposition, FrameWitnessRecord,
+    InternalFault, ModelLimits, Outcome, OutcomeValue, RefusalRecord, RunResultFormat, Stage,
+    Usage,
 };
 use wire::{source_identity_uri, validate_extraction, OperationContract};
 pub use wire::{
@@ -45,8 +45,9 @@ mod protocol;
 pub use protocol::ProtocolAnalysisRecord;
 mod protocol_entry;
 pub use protocol_entry::{
-    ProtocolAnalysisKind, ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis,
-    ProtocolRecordError, ProtocolSettlementEntry, UnsupportedDiagnostic,
+    ProtocolAnalysisKind, ProtocolAnalysisSettlement, ProtocolIncompleteCause,
+    ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError, ProtocolSettlementEntry,
+    UnsupportedDiagnostic,
 };
 mod temporal;
 pub(crate) use crate::shared_wire::model_step::ModelStepRead;
@@ -2464,9 +2465,9 @@ mod family_incomplete_call_wire_tests {
         read_native_run_result, write_clause_run_result, NativeRunOutcome, NativeRunResult,
     };
     use crate::proof_result::SettlementBasis;
+    use crate::spine::clause::ClauseRunReport;
     use crate::spine::{
-        CallIncomplete, CallOutcome, CallRefusal, ClauseDisposition, ClauseRunReport,
-        ClauseRunUsage,
+        CallIncomplete, CallOutcome, CallRefusal, ClauseDisposition, ClauseRunUsage,
     };
     use filament_exact::{ChargePoint, Incomplete, LimitKind};
     use filament_semantic_value::catalog::CatalogCode;
@@ -3345,116 +3346,16 @@ pub(crate) struct ItemRecord {
     pub min_count: Option<u64>,
 }
 
-pub(crate) fn item_record(report: &ClauseRunReport) -> Result<ItemRecord, NativeRunResultError> {
-    use super::{TemporalIndeterminateReason as Reason, TemporalUndefinedCause, TemporalVerdict};
-    let witness = match &report.disposition {
-        ClauseDisposition::FrameViolation(frame_witness) => {
-            let mut witness =
-                serde_json::to_value(FrameWitnessRecord::from(frame_witness.as_ref()))?;
-            if let Some((before, after)) = &report.frame_field_values {
-                witness["before"] = serde_json::Value::String(before.clone());
-                witness["after"] = serde_json::Value::String(after.clone());
-            }
-            Some(witness)
-        }
-        _ => report
-            .state_clause_counterexample
-            .as_ref()
-            .and_then(|counterexample| counterexample.witness.as_ref())
-            .or(report.witness.as_ref())
-            .map(|witness| RecordWire::of(witness).and_then(|wire| Ok(serde_json::to_value(wire)?)))
-            .transpose()?,
-    };
-    let base = ItemRecord {
-        witness,
-        ..ItemRecord::default()
-    };
-    let ClauseDisposition::Temporal(verdict) = &report.disposition else {
-        return Ok(base);
-    };
-    // FR-266: only a violated temporal run settles a separating witness; a
-    // held, pending or undefined verdict has no record to write.
-    let base = if matches!(verdict, TemporalVerdict::Violated { .. }) {
-        base
-    } else {
-        ItemRecord {
-            witness: None,
-            ..base
-        }
-    };
-    let counterexample = temporal::item_counterexample(verdict, report.counterexample.as_ref())?;
-    Ok(match verdict {
-        TemporalVerdict::Violated { at } => ItemRecord {
-            position: Some(*at),
-            counterexample,
-            decisive: report
-                .decisive
-                .as_ref()
-                .map(|decisive| {
-                    crate::result::DecisiveWire::of(decisive)
-                        .and_then(|wire| Ok(serde_json::to_value(wire)?))
-                })
-                .transpose()?,
-            ..base
-        },
-        TemporalVerdict::Undefined {
-            at,
-            cause:
-                TemporalUndefinedCause::InsufficientData {
-                    count, min_count, ..
-                },
-        } => ItemRecord {
-            position: Some(*at),
-            count: Some(*count),
-            min_count: Some(*min_count),
-            ..base
-        },
-        TemporalVerdict::Undefined { at, .. } => ItemRecord {
-            position: Some(*at),
-            counterexample,
-            ..base
-        },
-        TemporalVerdict::SharedWindowUndefined(evaluation) => {
-            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) =
-                &evaluation.as_inner().verdict
-            else {
-                return Err(NativeRunResultError::Counterexample);
-            };
-            ItemRecord {
-                position: Some(undefined.at.index()),
-                counterexample,
-                ..base
-            }
-        }
-        TemporalVerdict::Indeterminate {
-            reason:
-                Reason::MissingValuation { position, .. }
-                | Reason::ConflictingValuation { position, .. },
-            ..
-        } => ItemRecord {
-            position: Some(*position),
-            ..base
-        },
-        TemporalVerdict::Indeterminate {
-            reason: Reason::IncompleteInput | Reason::MissingHistory | Reason::StraddlesBound,
-            ..
-        }
-        | TemporalVerdict::Inactive
-        | TemporalVerdict::Holds
-        | TemporalVerdict::Pending
-        | TemporalVerdict::PendingWindow { .. }
-        | TemporalVerdict::PendingNextEvent { .. }
-        | TemporalVerdict::MissingFairnessPremise { .. }
-        | TemporalVerdict::Incomplete(_)
-        | TemporalVerdict::FamilyIncomplete(_)
-        | TemporalVerdict::SharedFamilyIncomplete(_)
-        | TemporalVerdict::SharedWindowFamilyIncomplete(_)
-        | TemporalVerdict::Cancelled(_)
-        | TemporalVerdict::ActivationIncomplete { .. }
-        | TemporalVerdict::WindowLimitReached { .. }
-        | TemporalVerdict::ProgressLimitReached(_)
-        | TemporalVerdict::ExpansionLimitReached(_) => base,
-    })
+/// A run that gives a monitor item its record members. The clause rank
+/// implements it for its report.
+pub(crate) trait ClauseItemSource {
+    fn item_record(&self) -> Result<ItemRecord, NativeRunResultError>;
+}
+
+pub(crate) fn item_record<R: ClauseItemSource>(
+    report: &R,
+) -> Result<ItemRecord, NativeRunResultError> {
+    report.item_record()
 }
 
 /// FSpec FR-352's `disposition` object for the temporal evaluator's `result`
@@ -3751,47 +3652,53 @@ pub fn item_run_result_value(
     Ok(serde_json::to_value(&document)?)
 }
 
+/// A clause run this writer reads. The clause rank implements it for its
+/// report, so the writer's entry points name no clause-rank type.
+pub trait NativeClauseRun {
+    /// The `native-run-result/2` bytes of this run, after the refusals every
+    /// writer applies before it writes.
+    fn write_native(
+        &self,
+        selection: Option<&super::ClauseRunSelection>,
+        extraction: Option<ExtractionRecord>,
+        output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    ) -> Result<Vec<u8>, NativeRunResultError>;
+
+    /// Whether `after` publishes this run's disposition and basis.
+    fn same_native_disposition(
+        &self,
+        after: &Self,
+        selection: Option<&super::ClauseRunSelection>,
+    ) -> Result<bool, NativeRunResultError>;
+}
+
 /// Compare the published disposition and basis of two reports through the native writer.
 /// Usage and unpublished retained state do not determine whether the public disposition changed.
 ///
 /// # Errors
 /// Returns the same report/selection and projection errors as the native clause writer.
-#[implements("FR-644-AC-7")]
-pub fn same_clause_run_disposition(
-    before: &ClauseRunReport,
-    after: &ClauseRunReport,
+pub fn same_clause_run_disposition<R: NativeClauseRun>(
+    before: &R,
+    after: &R,
     selection: Option<&super::ClauseRunSelection>,
 ) -> Result<bool, NativeRunResultError> {
-    check_report(before, selection)?;
-    check_report(after, selection)?;
-    Ok(before.basis == after.basis
-        && Disposition::of(
-            &before.disposition,
-            before.counterexample.as_ref(),
-            selection,
-            before.refused_at,
-            None,
-        )? == Disposition::of(
-            &after.disposition,
-            after.counterexample.as_ref(),
-            selection,
-            after.refused_at,
-            None,
-        )?)
+    before.same_native_disposition(after, selection)
 }
 
 /// Serialize one FR-109 report as RFC 8785 `native-run-result/2` bytes.
 /// A carried model witness requires [`write_clause_run_result_for`] with its
 /// actual model selection; this entry refuses rather than guessing its limits.
-pub fn write_clause_run_result(report: &ClauseRunReport) -> Result<Vec<u8>, NativeRunResultError> {
+pub fn write_clause_run_result<R: NativeClauseRun>(
+    report: &R,
+) -> Result<Vec<u8>, NativeRunResultError> {
     write_clause_run_result_for(report, None)
 }
 
 /// [`write_clause_run_result`] for a report of the request whose selection is
 /// `selection`: a trace refusal also names the request member it is about
 /// (FR-645 `request_pointer`).
-pub fn write_clause_run_result_for(
-    report: &ClauseRunReport,
+pub fn write_clause_run_result_for<R: NativeClauseRun>(
+    report: &R,
     selection: Option<&super::ClauseRunSelection>,
 ) -> Result<Vec<u8>, NativeRunResultError> {
     write_clause_run_result_for_with_extraction(report, selection, None)
@@ -3799,252 +3706,25 @@ pub fn write_clause_run_result_for(
 
 /// [`write_clause_run_result_for`] with the source extraction record required
 /// for a command run that selected a Markdown clause through Quire.
-#[implements("FR-267-AC-17")]
-pub fn write_clause_run_result_for_with_extraction(
-    report: &ClauseRunReport,
+pub fn write_clause_run_result_for_with_extraction<R: NativeClauseRun>(
+    report: &R,
     selection: Option<&super::ClauseRunSelection>,
     extraction: Option<ExtractionRecord>,
 ) -> Result<Vec<u8>, NativeRunResultError> {
-    check_report(report, selection)?;
-    write_document(report, selection, extraction, None)
+    report.write_native(selection, extraction, None)
 }
 
 /// Write a clause result at its originating request's funded output boundary.
 ///
 /// The caller supplies the request-scoped owner shared with field projection;
 /// this function charges canonical path and document bytes to that same owner.
-pub fn write_clause_run_result_for_with_admission(
-    report: &ClauseRunReport,
+pub fn write_clause_run_result_for_with_admission<R: NativeClauseRun>(
+    report: &R,
     selection: Option<&super::ClauseRunSelection>,
     extraction: Option<ExtractionRecord>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Vec<u8>, NativeRunResultError> {
-    check_report(report, selection)?;
-    write_document(report, selection, extraction, Some(output_owner))
-}
-
-/// The refusals every writer applies before it writes a clause run: a model
-/// counterexample without its model selection, and a basis that does not
-/// match the witness or the disposition.
-#[implements("FR-267-AC-1")]
-fn check_report(
-    report: &ClauseRunReport,
-    selection: Option<&super::ClauseRunSelection>,
-) -> Result<(), NativeRunResultError> {
-    if matches!(
-        report.counterexample,
-        Some(crate::ClauseRunCounterexample::Model(_))
-    ) && !matches!(
-        selection,
-        Some(super::ClauseRunSelection::Temporal {
-            trace: super::TraceInput::Model { .. },
-            ..
-        })
-    ) {
-        return Err(NativeRunResultError::ModelSelectionRequired);
-    }
-    if report.basis.is_decisive() != report.witness.is_some() {
-        return Err(NativeRunResultError::BasisWitness);
-    }
-    if let ClauseDisposition::Temporal(verdict) = &report.disposition {
-        if report.basis != verdict.basis() {
-            return Err(NativeRunResultError::TemporalBasis);
-        }
-    } else if !verdict_basis(report) {
-        return Err(NativeRunResultError::BasisDisposition);
-    }
-    Ok(())
-}
-
-/// FR-266: a verdict has a decisive or closed settlement, a non-verdict
-/// `unavailable`.
-fn verdict_basis(report: &ClauseRunReport) -> bool {
-    let verdict = matches!(
-        report.disposition.category(),
-        filament_semantic_value::catalog::Category::Success
-            | filament_semantic_value::catalog::Category::Violation
-    );
-    if verdict {
-        matches!(
-            report.basis,
-            crate::proof_result::SettlementBasis::ClosedScope
-                | crate::proof_result::SettlementBasis::DecisiveWitness
-                | crate::proof_result::SettlementBasis::DecisiveCounterexample
-        )
-    } else {
-        matches!(
-            report.basis,
-            crate::proof_result::SettlementBasis::Unavailable
-        )
-    }
-}
-
-#[implements("FR-267-AC-1", "FR-267-AC-38", "FR-267-AC-39")]
-#[implements("FR-090-AC-27")]
-fn write_document(
-    report: &ClauseRunReport,
-    selection: Option<&super::ClauseRunSelection>,
-    extraction: Option<ExtractionRecord>,
-    mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
-) -> Result<Vec<u8>, NativeRunResultError> {
-    let witness = report.witness.as_ref().map(RecordWire::of).transpose()?;
-    let ledger = report
-        .ledger
-        .as_ref()
-        .map(|ledger| super::write_ledger(ledger).map_err(NativeRunResultError::Ledger))
-        .transpose()?;
-    let window = report.finite_window.as_ref();
-    // FR-526: the result's place in its correction chain, settled from the
-    // selection when the report does not already carry it.
-    let correction = match selection {
-        Some(selection) => {
-            super::clause::run_correction(report, selection, output_owner.as_deref_mut())?
-        }
-        None => window
-            .and_then(|window| window.correction())
-            .map(std::borrow::Cow::Borrowed),
-    };
-    let correction = correction.as_deref();
-    // FR-267 "Run identity wire": a compile-stage disposition names neither
-    // a package nor a claim.
-    let binding = report
-        .binding
-        .as_deref()
-        .filter(|_| !matches!(report.disposition.stage(), super::ClauseRunStage::Compile));
-    let document = ClauseRunDocument {
-        format: RunResultFormat::new(),
-        disposition: Disposition::of(
-            &report.disposition,
-            report.counterexample.as_ref(),
-            selection,
-            report.refused_at,
-            output_owner.as_deref_mut(),
-        )?,
-        usage: Usage {
-            admission: AdmissionUsage {
-                document_bytes: report.usage.admission_consumed.document_bytes,
-                objects: report.usage.admission_consumed.objects,
-                values: report.usage.admission_consumed.values,
-            },
-            evaluation_admissions: report.usage.evaluation_admissions,
-            evaluation_consumed: report
-                .usage
-                .evaluation_consumed
-                .iter()
-                .map(|(kind, consumed)| CounterUsage {
-                    kind: kind.as_str().to_owned(),
-                    consumed: *consumed,
-                })
-                .collect(),
-        },
-        basis: report.basis,
-        package_id: binding.map(|binding| binding.package_id.clone()),
-        claim: binding
-            .and_then(|binding| binding.claim.as_ref())
-            .map(crate::outcome::WireLocus::of),
-        witness,
-        extraction,
-        ledger,
-        limits: run_limits(selection),
-        axes: report.axes(),
-        support: window
-            .map(|window| -> Result<Vec<SupportWire>, NativeRunResultError> {
-                match window {
-                    super::FiniteWindowReportView::Owned(window) => Ok(window
-                        .support
-                        .iter()
-                        .map(|pair| SupportWire {
-                            position: pair.position,
-                            atom: pair.atom.clone(),
-                        })
-                        .collect()),
-                    super::FiniteWindowReportView::Shared(window) => {
-                        let owner = output_owner
-                            .as_deref_mut()
-                            .ok_or(crate::CauseCodecError::OutputAdmissionUnavailable)?;
-                        let evaluation = window.evaluation.as_inner();
-                        let bytes = evaluation
-                            .support
-                            .len()
-                            .checked_mul(std::mem::size_of::<SupportWire>())
-                            .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?;
-                        owner
-                            .admit_output_materialization(bytes)
-                            .map_err(crate::CauseCodecError::OutputAdmission)?;
-                        let mut support = Vec::with_capacity(evaluation.support.len());
-                        for pair in &evaluation.support {
-                            owner
-                                .admit_work(1)
-                                .map_err(crate::CauseCodecError::OutputAdmission)?;
-                            let atom = window
-                                .atom_names
-                                .get(&filament_checked::model::temporal::FormulaNodeId::from_arena_index(
-                                    pair.atom.index(),
-                                ))
-                                .ok_or(NativeRunResultError::Counterexample)?;
-                            owner
-                                .admit_output_materialization(atom.len())
-                                .map_err(crate::CauseCodecError::OutputAdmission)?;
-                            support.push(SupportWire {
-                                position: pair.position.index(),
-                                atom: atom.clone(),
-                            });
-                        }
-                        Ok(support)
-                    }
-                }
-            })
-            .transpose()?,
-        late: window.and_then(|window| window.late()).map(|late| {
-            late.iter()
-                .map(|entry| LateWire {
-                    position: entry.position,
-                    observation: entry.observation.clone(),
-                    stamp: entry.stamp,
-                    arrival: entry.arrival,
-                    anchors: entry.anchors.clone(),
-                })
-                .collect()
-        }),
-        admitted_late: window
-            .filter(|window| {
-                window.correction().is_some_and(|correction| {
-                    matches!(correction.relation, super::RunRelation::Superseding(_))
-                }) || !window.admitted_late().is_empty()
-            })
-            .map(|window| {
-                window
-                    .admitted_late()
-                    .iter()
-                    .map(|entry| AdmittedWire {
-                        position: entry.position,
-                        observation: entry.observation.clone(),
-                    })
-                    .collect()
-            }),
-        result_identity: correction.map(|correction| correction.result_identity.clone()),
-        input_identity: correction.map(|correction| correction.input_identity.clone()),
-        relation: correction.map(|correction| correction.relation.wire()),
-        lineage: correction.map(|correction| correction.lineage),
-        evidence_ledger: correction.map(|correction| correction.ledger.clone()),
-    };
-    let json = serde_json::to_vec(&document)?;
-    if let Some(owner) = output_owner.as_deref_mut() {
-        owner
-            .admit_output_bytes(json.len())
-            .map_err(crate::CauseCodecError::OutputAdmission)
-            .map_err(NativeRunResultError::Witness)?;
-    }
-    let parsed = filament_canonical::read(&json, u64::MAX)?;
-    let canonical =
-        filament_canonical::to_vec(&parsed.root(), filament_canonical::Limits::new(u64::MAX))?;
-    if let Some(owner) = output_owner.as_deref_mut() {
-        owner
-            .admit_output_bytes(canonical.len())
-            .map_err(crate::CauseCodecError::OutputAdmission)
-            .map_err(NativeRunResultError::Witness)?;
-    }
-    Ok(canonical)
+    report.write_native(selection, extraction, Some(output_owner))
 }
 
 /// FR-641-AC-8: the limits member of a run over `selection`: a `model`

@@ -5,7 +5,7 @@ use super::*;
 use crate::spine::{CallIncomplete, TemporalVerdict};
 use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind};
 
-fn state_rule_report(work_units: u64) -> crate::spine::ClauseRunReport {
+fn state_rule_report(work_units: u64) -> crate::spine::clause::ClauseRunReport {
     let label = config_version_document_ref("accounting-boundary-snapshot");
     let snapshot = config_version_snapshot(&label, 1, Some(2));
     let selection = config_version_current_selection("ParentOrder", label, "child");
@@ -19,7 +19,7 @@ fn state_rule_report(work_units: u64) -> crate::spine::ClauseRunReport {
     run_clause(request).expect("valid request returns a clause report")
 }
 
-fn item(report: &crate::spine::ClauseRunReport) -> serde_json::Value {
+fn item(report: &crate::spine::clause::ClauseRunReport) -> serde_json::Value {
     let item = crate::OutcomeItem::from_clause_run(
         crate::RequestIndex::new(0),
         "Config::ConfigVersion::ParentOrder",

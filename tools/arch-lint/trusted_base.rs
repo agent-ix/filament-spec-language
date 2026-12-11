@@ -75,7 +75,8 @@ pub(crate) enum Extent {
     /// Every item of the module and its submodules, except the parts the
     /// listed exception rows concern.
     Module,
-    /// The module's types, and the functions the row records.
+    /// The module's types, and the functions the row records. A nested row
+    /// of this extent narrows a broader whole-crate or module row.
     TypeItems,
     /// Only the items the row records.
     Recorded,
@@ -95,7 +96,8 @@ pub(crate) struct BaseRow {
     pub(crate) except: &'static [&'static str],
     /// The items recorded under the row, canonical.
     pub(crate) recorded: &'static [&'static str],
-    /// Exact native interface type items admitted in addition to the module extent.
+    /// Exact native interface types, or the types retained when this row
+    /// narrows a broader whole-crate or module row.
     pub(crate) type_items: &'static [&'static str],
 }
 
@@ -428,6 +430,21 @@ impl Check<'_> {
         })
     }
 
+    /// Whether a type-items row names a submodule of a broader base row.
+    fn row_is_nested_under(&self, row: &BaseRow, broader: &BaseRow) -> bool {
+        let selector = |row: &BaseRow, module: &str| match row.extent {
+            Extent::WholeCrate => module.replace('-', "_"),
+            _ => format!("{}{}", row.prefix, module.replace('-', "_")),
+        };
+        row.modules.iter().any(|module| {
+            let nested = selector(row, module);
+            broader.modules.iter().any(|broader_module| {
+                let broader = selector(broader, broader_module);
+                nested.starts_with(&format!("{broader}::"))
+            })
+        })
+    }
+
     /// Whether checker code may name `named` (FR-1051 "Trusted base").
     #[implements("FR-1051-AC-1")]
     fn in_base(&self, named: &Named) -> bool {
@@ -443,6 +460,26 @@ impl Check<'_> {
                 .iter()
                 .any(|row| row.extent == Extent::WholeCrate && row.modules.contains(&krate));
         };
+        // A nested type-items row narrows an enclosing whole-crate or module
+        // row to its types and recorded functions.
+        if let Some(row) = self
+            .policy
+            .base
+            .iter()
+            .filter(|row| {
+                row.extent == Extent::TypeItems
+                    && self.row_holds(row, item)
+                    && self.policy.base.iter().any(|broader| {
+                        matches!(broader.extent, Extent::WholeCrate | Extent::Module)
+                            && self.row_holds(broader, item)
+                            && self.row_is_nested_under(row, broader)
+                    })
+            })
+            .max_by_key(|row| row.modules.iter().map(|name| name.len()).max())
+        {
+            return (item.kind == Kind::Type && self.row_holds(row, item))
+                || row.recorded.contains(&item.path.as_str());
+        }
         // A module row nested in another governs its own items, so that its
         // exceptions are not undone by the outer row.
         let nested = self

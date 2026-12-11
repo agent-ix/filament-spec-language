@@ -17,6 +17,8 @@ Accepted, 2026-12-09 (QSL-4407). Proposed 2026-12-04. Refines the layer-6 row of
 into the crates below. Amended 2026-12-10 (QSL-4421): the outcome document
 crate, settled cut 2, criterion 3 and the extraction plan. Amended 2026-12-10
 (QSL-4425): settled cuts 1 and 2 keep `protocol_analysis` in the engine rank.
+Amended 2026-12-10 (QSL-4421): the rows for the certificate data that base
+modules read.
 
 ## Context
 
@@ -60,6 +62,10 @@ type, when it needs only lower items, or becomes a free function or an
 extension trait in the higher crate. Decision tables (settlement, soundness,
 coverage) stay in the crate that owns the decision. Only wire codecs and
 invariant-guarding constructors move down with a data type.
+
+`result::identity_admission` is base codec support alongside `CauseCodecError`:
+it owns the request-funded canonical identity reads and comparisons used by
+result producers. `result::wire` remains in settle.
 
 The clause-specific replay callers in `execute/frame.rs` and
 `execute/state_clause.rs`, together with `prepare_state_clause` and the
@@ -215,6 +221,7 @@ its body.
 | `TerminalRecord::proved_by_smt_proof`, `from_smt_settlement` | `SmtProofSettlement` | Settle, with the cross-check table |
 | `TerminalRecord::{with_cross_check, settle_beside, settled_beside_handed_cross_check}` | the FR-290 table | Settle, as an extension trait that the facade re-exports. The accessors and the data types stay in base |
 | `TerminalRecord::of_protocol_analysis` | `ProtocolAnalysisSettlement` | Stays in base and takes the settlement's `TerminalValue`; it reads no other member of the settlement |
+| `ProtocolAnalysisSettlement::of` | `ProtocolAnalysisResult` | Stays written in `protocol_analysis::settle`; at extraction a free function or extension trait in the engine crate. The tests in `spine::native_result::protocol::tests` that call it, and that use `crate::protocol_analysis::*`, move up or change |
 | `TerminalRecord::of_model_settlement` | `TemporalCounterexample` | Free function in the crate that owns the argument |
 | `TerminalRecord::from_plugin_counterexample` | `ReplayRefusal` | Free function in settle |
 | `TerminalRecord::from_hybrid_plugin_proof`, `SolverMethod::is_sound_for`, `SolverCoverage::covers` | hybrid decisions | Certificate crate; only the data moves down |
@@ -241,12 +248,24 @@ functions in the higher crate.
 
 | Item | Read by | Verdict |
 | --- | --- | --- |
-| `ProductClosureCertificate` | `model_check::existential_outcome`, `model_check::hyper_outcome` | Open. Ranking the two modules as replay engine does not hold: the layer-A crate `fsl-engine-explicit` builds these outcomes, and ADR-040 lets an engine crate depend on `fsl-replay-base` only. `arch-lint crate-split` reads `fsl-replay/src` only, so it does not see that edge and its count would fall while the edge stayed |
-| `ProbabilityWitnessError` | `exact_probabilistic` | Open. Ranking `exact_probabilistic` as certificate check does not hold: ADR-040 D-3 keeps `ExactProbBuildIssue` and `ExactProbBuildRecord` in base, the probabilistic engine in `fsl-analyze` names `ExactProbBuildIssue` (an edge `arch-lint crate-split` does not see), and FR-1051 classes the file as producer code, which settled cut 1 keeps out of the checker crate |
+| `ProductClosureCertificate` | `model_check::existential_outcome`, `model_check::hyper_outcome` | Moved to `model_check::outcome` (base) with its field types (`ProductClosure`, `ProductStateKey`, `HyperSubjectClosure`, `HyperExecutionEdges`, `HyperTransitionEdge`), `HyperTransitionTuple`, which shares the edge writer, and the key writer `product_key_wire`, which `CertificateLocus` also calls and the trusted-base data records as a codec. `relation_bytes` returns the checker's refusal, so it stays written in `certificate::product` and becomes an extension trait in the certificate crate. The two outcome modules stay base, because `fsl-engine-explicit` builds their types |
+| `ProbabilityWitnessError` | `exact_probabilistic` | Moved to `exact_probabilistic` (base, FR-1051 producer code) with the rejection it holds: `ProbabilityCertificateRejection`, `ProbabilityCertificateRule`, `ProbabilityCertificatePart` and `ProbabilityCertificateLocus`. `ExactProbBuildIssue` and `ExactProbBuildRecord` stay in base (ADR-040 D-3), and the `From<QualifiedBoundedError>` impl the producer calls stays beside the type. `From<MonitorError>` takes a checker type and stays in the checker |
 | `TaskTransitionTemplate` | `reference_codec` | The struct is in `task_transition` (base). Its methods are written in `certificate::task_product::wire`. At extraction `to_wire_with_references` and `from_wire_with_references` move down with the type. `from_wire`, `to_wire`, `same_identity` and the `pub(crate)` `read`, which `certificate::zone_certificate::wire` calls, use checker helpers: they become an extension trait in the certificate crate, and `read` is widened to it. The tests below that rank that call `from_wire` and `same_identity` (in `reference_codec` and `spine::run_value::accounting_tests`) move with them or compare wire values instead |
-| `TaskProductShapeRefusal` | `reference_codec::output` | Open. Moving the struct and its reason enum down adds public re-export member rows to the public-surface inventory, whichever path re-exports them |
-| `ZoneCertificate`, `CertEdge`, `CertNode` | `model_check::state_graph`, `reference_codec::output` | Open. Inversion (the envelope holds the certificate behind a base trait the checker implements) compiles, but `GraphEvidenceEnvelope::with_zone_certificate`, which the producer calls, is then written outside the type's module and the public-surface inventory counts it as new and unused |
-| `ProbabilityProductKey` | `product_action`, `proof_result` | Open. `from_canonical_bytes` is a checker codec entry in the FR-1051 lists; below the checker it needs a new trusted-base record |
+| `TaskProductShapeRefusal` | `reference_codec::output` | Moved to `task_transition` (base) with `TaskProductShapeReason`. `rejection` returns a checker type, so it stays written in `certificate::task_product::wire` and becomes an extension trait in the certificate crate |
+| `ZoneCertificate`, `CertEdge`, `CertNode` | `model_check::state_graph`, `reference_codec::output` | Inverted (criterion 2): `GraphEvidenceEnvelope` holds the certificate behind the base trait `RetainedZoneCertificate`, which `certificate::zone_certificate::retention` implements, and takes the retained size from it, so `CertNode` and `CertEdge` are no longer named below the checker. `with_zone_certificate`, `zone_certificate` and `ReferenceScope::retain_zone_certificate` are written in that module. Producer code calls two of them as method calls, which the trusted-base scan does not see, so they are recorded as codec functions: `GraphEvidenceEnvelope::with_zone_certificate` as C-2, it stores the certificate its caller built and derives no member value; `ReferenceScope::retain_zone_certificate` as C-1, it writes the typed certificate to its wire value through `ZoneCertificate::to_wire_with_references` and keeps that value. The writer places the stored members (the stored LU bounds once for each distinct node state and clock, the clock names as the supplied source spells them, `automaton` as 0, the only admitted value), refuses the forms it cannot write, and judges no claim. At extraction the three methods become extension traits that the facade re-exports, and the base trait and the envelope's two slot methods become `pub`. `request` asks whether the slot is filled and `model_check::graph_replay` asks whether it gives back a zone certificate; with one implementor the answers are equal. Rust cannot seal a trait that another crate implements, so the extraction change makes `graph_replay` refuse an envelope whose slot is filled with anything else, and the two reads then differ only on a refused request |
+| `ProbabilityProductKey` | `product_action`, `proof_result` | Moved to `product_action` (base) with `from_canonical_bytes` and `as_bytes`; the trusted-base codec record names that path. The other methods call checker codecs, so they stay written in `probability_certificate` and become an extension trait in the certificate crate that the facade re-exports |
+
+**Clause run report readers below clause rank.** `native_result` and
+`refinement` are spine modules whose public entries take a `ClauseRunReport`.
+Each declares a trait (`NativeClauseRun`, `ClauseItemSource`,
+`ClassifiableClauseRun`) and its `clause_report` child, which
+`replay-split.toml` gives to the clause rank, implements it for the report.
+The traits are in private modules, so no other crate can name or implement
+them. `fsl_replay::ClauseRunReport` is the report's public path. At extraction
+the traits are widened to the clause crate (criterion 3) and the two child
+files move into it, which needs the wire types they build to be widened too.
+`ClauseDisposition`'s own projections (`Disposition::of`) are still written in
+`native_result`.
 
 ### Known tool limits
 

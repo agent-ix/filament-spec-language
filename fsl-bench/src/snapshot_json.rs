@@ -127,7 +127,7 @@ pub fn mutated_snapshot(
 }
 
 /// Run a mutated snapshot through invariant admission and evaluation.
-pub fn run(data: &[u8]) -> Result<fsl_replay::spine::ClauseRunReport, SnapshotRunError> {
+pub fn run(data: &[u8]) -> Result<fsl_replay::ClauseRunReport, SnapshotRunError> {
     let (source, packages, snapshots) = mutated_snapshot(data)?;
     let selection = ClauseRunSelection::Clause(ClauseSelection {
         name: "Nonnegative".to_owned(),

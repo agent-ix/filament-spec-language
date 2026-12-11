@@ -24,7 +24,7 @@ pub(crate) fn selected_source_collection_row_to_ir(
     budget: &mut filament_contract_model::NativeJoinBudget,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<filament_contract_model::SelectedSourceCollectionRow, crate::NativeRowError> {
-    crate::read::selected_rows::selected_source_collection_row_to_ir(row, budget, locus)
+    fsl_package_base::selected_source_collection_row_to_ir(row, budget, locus)
 }
 
 /// One explicit observer supplied for one emission. Production entrypoints

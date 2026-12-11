@@ -28,6 +28,7 @@ pub mod accounting;
 pub(crate) mod diagnostic;
 pub mod engine;
 pub(crate) mod front_end_values;
+pub mod recording_accounting;
 pub use self::diagnostic::{
     native_allocation_details, ItemDiagnostic, OutcomeDiagnostic, RecordingDiagnostic,
     RecordingDocumentDiagnostics,
@@ -50,15 +51,18 @@ use filament_semantic_value::catalog::CatalogCoded;
 mod attempt_outcome;
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
 mod recording;
+pub(crate) mod recording_vocabulary;
+pub use recording_vocabulary::{
+    ConformanceClosureOutput, ConformanceInstanceRecoveryOutput, ConformanceObligationOutput,
+    ConformanceRecordingIdentity, ConformanceRecoveryOutcome, OutcomeReadError,
+    RecordingResultCause,
+};
 mod recording_header;
 mod schema;
 pub(crate) mod spine_stage;
 mod unspelled;
+pub use recording::read_recording_result_entry;
 pub(crate) use recording::{is_recording_result_entry, is_recording_result_member};
-pub use recording::{
-    read_recording_result_entry, ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome,
-    RecordingResultCause,
-};
 use recording_header::{RecordingHeaderDetail, RecordingHeaderScalar, RecordingHeaderValue};
 use schema::outcome_schema;
 pub use unspelled::UnspelledMember;
@@ -117,11 +121,12 @@ use crate::proof_result::{
 use crate::result::{DisagreementCause, ReplayResult};
 use crate::shared_wire::bound::verdict::Decision;
 use crate::shared_wire::{LocatedReason, StateLocus, TransitionIdentity};
+use crate::spine::clause::ClauseRunReport;
 use crate::spine::{
     cancelled_diagnostic, classify_clause_run, fault_diagnostic, front_end_failure_report,
-    item_record, CallOutcome, CallRefusal, CheckedUnit, ClauseDisposition, ClauseRunReport,
-    CompileRefusal, EmittedUnit, FrontEndFailure, ParsedUnitSource, ReasonWire, RunRefusal,
-    TemporalUndefinedCause, TemporalVerdict,
+    item_record, CallOutcome, CallRefusal, CheckedUnit, ClauseDisposition, CompileRefusal,
+    EmittedUnit, FrontEndFailure, ParsedUnitSource, ReasonWire, RunRefusal, TemporalUndefinedCause,
+    TemporalVerdict,
 };
 use crate::statistical::verdict::StatisticalVerdict;
 use crate::ReplayRefusal;
@@ -1424,8 +1429,8 @@ pub struct OutcomeItem<D = crate::RecordedDiagnosticStream> {
     /// beside `CertificateRejected` is carried in the FR-621 item note instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     cross_check: Option<CrossCheck>,
-    #[serde(skip_serializing_if = "accounting::OutcomeAccounting::is_empty")]
-    accounting: accounting::OutcomeAccounting,
+    #[serde(skip_serializing_if = "recording_accounting::OutcomeAccounting::is_empty")]
+    accounting: recording_accounting::OutcomeAccounting,
     /// Completion remains present even for an incomplete empty prefix.
     #[serde(skip_serializing_if = "Option::is_none")]
     load_buffering_diagnostics: Option<D>,
@@ -2115,7 +2120,7 @@ impl RecordingHeaderStorage {
     fn into_original_partial(
         self,
         record: &TerminalRecord,
-        original: accounting::RecordedRecordingAccounting,
+        original: recording_accounting::RecordedRecordingAccounting,
         row: SharedRecordingOutput,
     ) -> Option<OutcomeItem> {
         let value = record.value();
@@ -2161,7 +2166,8 @@ impl RecordingHeaderStorage {
         item.cause = cause;
         item.diagnostics =
             ItemDiagnostics::from_recording(record.recording_document_diagnostics().cloned());
-        item.accounting = accounting::OutcomeAccounting::from_partial_recording_failure(original);
+        item.accounting =
+            recording_accounting::OutcomeAccounting::from_partial_recording_failure(original);
         Some(item)
     }
 
@@ -2566,7 +2572,7 @@ impl RecordingFailureStorage {
     pub fn retain_original_partial_record(
         &mut self,
         record: &TerminalRecord,
-        original: accounting::RecordedRecordingAccounting,
+        original: recording_accounting::RecordedRecordingAccounting,
     ) -> bool {
         let Some(at) = self
             .pending
@@ -3726,57 +3732,11 @@ pub struct ConformanceMessageBoundOutput {
     pub reached: bool,
 }
 
-/// The command-level identity under which a protocol recording was provisioned.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ConformanceRecordingIdentity {
-    /// The authority that provisioned the recording.
-    pub authority: String,
-    /// The provisioned recording identity.
-    pub identity: String,
-}
-
 /// The in-process replay result for a global-conformance counterexample.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ConformanceReplayOutput {
     /// Whether replay reproduced the claimed violation.
     pub reproduced: bool,
-}
-
-/// One FR-990 verdict and its evidence.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ConformanceObligationOutput {
-    /// Distinct original attempts; required, including empty, on compensation.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub attempt_outcomes: Option<Vec<ConformanceAttemptOutcomeOutput>>,
-    /// The obligation's typed protocol identity.
-    pub obligation: serde_json::Value,
-    /// `satisfied`, `violated` or `pending`.
-    pub verdict: String,
-    /// The FSpec FR-059 cause of a violation, when one is reported.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cause: Option<String>,
-    /// The basis for the decision.
-    pub basis: String,
-    /// The witness index or recording observations supporting a result.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub witness: Option<serde_json::Value>,
-    /// FR-059 compensation ordering and retry violations, when any.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub violations: Vec<String>,
-    /// FR-059 inputs still expected on an open compensation entry.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub awaiting: Vec<String>,
-}
-
-/// The independent FR-990 closure record.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ConformanceClosureOutput {
-    /// `closed`, `open`, `incomplete` or `contradicted`.
-    pub state: String,
-    /// The complete set of closure premises.
-    pub premises: Vec<serde_json::Value>,
-    /// `engine` or `recording`.
-    pub producer: String,
 }
 
 /// The joined FR-990 global result.
@@ -4242,7 +4202,7 @@ impl OutcomeItem {
                 .is_some()
                 .then(|| record.cross_check().cloned())
                 .flatten(),
-            accounting: accounting::OutcomeAccounting::from_terminal(record),
+            accounting: recording_accounting::OutcomeAccounting::from_terminal(record),
             load_buffering_diagnostics: None,
             measured,
             verdict,
@@ -4324,7 +4284,7 @@ impl OutcomeItem {
         }
         let preparation = BasisPreparation::for_record(record, owner)?;
         let mut item = Self::terminal_item_with_basis(record, preparation);
-        item.accounting = accounting::OutcomeAccounting::from_admitted_terminal(record);
+        item.accounting = recording_accounting::OutcomeAccounting::from_admitted_terminal(record);
         if let Some(cause) = family_cause {
             let fields = crate::incomplete_fields_json(cause, owner)?;
             let value_path = cause
@@ -4536,7 +4496,7 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            accounting: accounting::OutcomeAccounting::from_identity(
+            accounting: recording_accounting::OutcomeAccounting::from_identity(
                 index,
                 accounting::AccountingSettlement::Disposition,
             ),
@@ -4567,9 +4527,9 @@ impl OutcomeItem {
     #[implements("FR-621-AC-42")]
     pub fn with_recording_accounting_owner(
         mut self,
-        original: accounting::RecordedRecordingAccounting,
+        original: recording_accounting::RecordedRecordingAccounting,
     ) -> Self {
-        self.accounting = accounting::OutcomeAccounting::from_recording_owner(original);
+        self.accounting = recording_accounting::OutcomeAccounting::from_recording_owner(original);
         self
     }
 
@@ -4580,7 +4540,8 @@ impl OutcomeItem {
         mut self,
         original: Result<accounting::ItemAccounting, accounting::AccountingError>,
     ) -> Self {
-        self.accounting = accounting::OutcomeAccounting::from_original_recording(original);
+        self.accounting =
+            recording_accounting::OutcomeAccounting::from_original_recording(original);
         self
     }
 
@@ -4610,7 +4571,8 @@ impl OutcomeItem {
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, OutcomeItemError> {
         let mut item = Self::from_terminal_using(record, owner)?;
-        item.accounting = accounting::OutcomeAccounting::from_graph(record.request_index(), graph);
+        item.accounting =
+            recording_accounting::OutcomeAccounting::from_graph(record.request_index(), graph);
         let output_record = item
             .record
             .as_mut()
@@ -4702,7 +4664,7 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            accounting: accounting::OutcomeAccounting::from_identity(
+            accounting: recording_accounting::OutcomeAccounting::from_identity(
                 request_index,
                 accounting::AccountingSettlement::Result,
             ),
@@ -4786,7 +4748,7 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            accounting: accounting::OutcomeAccounting::empty(),
+            accounting: recording_accounting::OutcomeAccounting::empty(),
             load_buffering_diagnostics: None,
             measured: None,
             verdict: None,
@@ -5769,45 +5731,6 @@ impl OutcomeDocumentRead {
     pub fn as_json(&self) -> serde_json::Value {
         serde_json::to_value(self).expect("the outcome read model is JSON serializable")
     }
-}
-
-/// Why a complete `filament-outcome/1` document could not be read.
-#[derive(Debug, thiserror::Error)]
-pub enum OutcomeReadError {
-    /// A new diagnostic stream lacks or contradicts actual caller context.
-    #[error(transparent)]
-    Diagnostics(#[from] crate::DiagnosticReadError),
-    /// A closed recording subtree violates its result contract.
-    #[error("invalid_result/{cause} at {pointer}")]
-    Recording {
-        /// Enclosing document/item location, separate from the entry pointer.
-        locus: String,
-        /// Stable catalog cause, separate from the enclosing item locus.
-        cause: RecordingResultCause,
-        /// Entry-relative RFC 6901 pointer.
-        pointer: String,
-    },
-    /// The canonical JSON reader refused the input.
-    #[error("invalid outcome JSON: {0}")]
-    Canonical(#[from] filament_canonical::ReadError),
-    /// The document could not be encoded as RFC 8785 JSON.
-    #[error("invalid outcome JSON: {0}")]
-    Encoding(#[from] fsl_foundation::canonical_json::CanonicalJsonError),
-    /// The JSON value does not satisfy the published outcome schema.
-    #[error("outcome schema violation at {0}")]
-    Schema(LocatedReason),
-    /// The embedded published schema could not be compiled.
-    #[error("the published outcome schema could not be compiled: {0}")]
-    SchemaDefinition(String),
-    /// A typed document member could not be decoded.
-    #[error("invalid outcome member at {path}: {source}")]
-    Member {
-        /// The failing member path.
-        path: String,
-        /// The JSON decoder error.
-        #[source]
-        source: serde_json::Error,
-    },
 }
 
 /// Strict-read the complete `filament-outcome/1` document.

@@ -187,6 +187,7 @@ pub struct CrateDefinitions {
 
 /// Scan the FSL crate's `src/` tree and its extracted layer-3, layer-4 and
 /// layer-5 crates' (`fsl-semantics/src/`, `fsl-semantics-library/src/`,
+/// `fsl-semantics-check/src/`,
 /// `fsl-package/src/`, `fsl-eval/src/`), once, as one set of definitions:
 /// `check`, `model`, `library`, the S4 `CheckedPackage` and the S6a
 /// `value::expression` moved there, and the checks below still ask where in
@@ -198,6 +199,7 @@ pub fn scan_crate(workspace_root: &Path) -> Result<CrateDefinitions> {
             "src",
             "fsl-semantics/src",
             "fsl-semantics-library/src",
+            "fsl-semantics-check/src",
             "fsl-package/src",
             "fsl-eval/src",
         ],
@@ -342,17 +344,17 @@ mod tests {
         }
     }
 
-    /// TC-170 step 1: `check` is declared at the root of `fsl-semantics`,
-    /// the layer-3 crate it moved into.
+    /// TC-170 step 1: `check` is declared at the root of
+    /// `fsl-semantics-check`, the layer-3 member crate it moved into.
     #[trace("TC-170", "FR-068-AC-1")]
     #[test]
     fn crate_root_declares_check() {
-        let mods =
-            mod_declarations(&workspace_root(), "fsl-semantics/src/lib.rs").expect("scan runs");
+        let mods = mod_declarations(&workspace_root(), "fsl-semantics-check/src/lib.rs")
+            .expect("scan runs");
         assert!(mods.iter().any(|name| name == "check"));
     }
 
-    /// Asserts `name` is defined exactly once under `fsl-semantics/src/check/` and not at
+    /// Asserts `name` is defined exactly once under `fsl-semantics-check/src/check/` and not at
     /// all under `fsl-eval/src/value/expression/` -- TC-170's own actual intent ("no
     /// leftover in `value::expression`, no duplicate under `check`"), not a
     /// literal crate-wide uniqueness claim. Some CON-3/TC-173 names (e.g.
@@ -366,19 +368,21 @@ mod tests {
         let relevant: Vec<&Definition> = locations
             .iter()
             .filter(|location| {
-                location.file.starts_with("fsl-semantics/src/check/")
+                location.file.starts_with("fsl-semantics-check/src/check/")
                     || location.file.starts_with("fsl-eval/src/value/expression/")
             })
             .collect();
         assert_eq!(
             relevant.len(),
             1,
-            "{name} has {} defining location(s) under fsl-semantics/src/check/ or fsl-eval/src/value/expression/: {relevant:?} (all locations: {locations:?})",
+            "{name} has {} defining location(s) under fsl-semantics-check/src/check/ or fsl-eval/src/value/expression/: {relevant:?} (all locations: {locations:?})",
             relevant.len()
         );
         assert!(
-            relevant[0].file.starts_with("fsl-semantics/src/check/"),
-            "{name} is defined at {:?}, not under fsl-semantics/src/check/",
+            relevant[0]
+                .file
+                .starts_with("fsl-semantics-check/src/check/"),
+            "{name} is defined at {:?}, not under fsl-semantics-check/src/check/",
             relevant[0]
         );
     }
@@ -504,8 +508,10 @@ mod tests {
         let locations = definitions.items.get(name).cloned().unwrap_or_default();
         assert_eq!(locations.len(), 1, "{name}: {locations:?}");
         assert!(
-            locations[0].file.starts_with("fsl-semantics/src/check/"),
-            "{name} must now live in fsl-semantics/src/check/: {locations:?}"
+            locations[0]
+                .file
+                .starts_with("fsl-semantics-check/src/check/"),
+            "{name} must now live in fsl-semantics-check/src/check/: {locations:?}"
         );
         assert!(
             !locations[0].file.starts_with("fsl-semantics/src/model/"),

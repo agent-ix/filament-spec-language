@@ -262,7 +262,7 @@ fn native_premise_presence_reaches_structural_keys() {
                     cause.clone(),
                 ),
             };
-        let settlement = fsl_replay::protocol_analysis::ProtocolAnalysisSettlement::of(&result);
+        let settlement = fsl_replay::spine::ProtocolAnalysisSettlement::of(&result);
         assert!(is_expected_cause(&settlement.value));
         let wire = fsl_replay::spine::ProtocolAnalysisRecord::new(result.key, &settlement, None)
             .expect("native key and settlement have a protocol wire record")

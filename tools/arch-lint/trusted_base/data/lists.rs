@@ -192,9 +192,6 @@ pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_eval::simulation::model::task_product::TaskProductStateKeyRefusal",
     "fsl_eval::simulation::model::task_product::TaskProductTask",
     "fsl_eval::simulation::model::task_product::TaskProductTrace",
-    "fsl_foundation::task_transition::TaskProductTransition",
-    "fsl_foundation::task_transition::TaskTransitionAction",
-    "fsl_foundation::task_transition::TaskTransitionIdentity",
     "fsl_eval::value::collections::ValueCollectionHalt",
     "fsl_eval::value::collections::Shape",
     "fsl_eval::value::collections::Spec",
@@ -225,6 +222,12 @@ pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_replay::plan_certificate_transport::PlanCertificateTransport",
 ];
 
+pub(super) const B15_TYPE_ITEMS: &[&str] = &[
+    "fsl_foundation::task_transition::TaskProductTransition",
+    "fsl_foundation::task_transition::TaskTransitionAction",
+    "fsl_foundation::task_transition::TaskTransitionIdentity",
+];
+
 pub(super) const B12: &[&str] = &[
     "fsl_replay::not_digitisable::digital_closed_constraint",
     "fsl_replay::model_check::counterexample::UndefinedEvaluation::of_contract",
@@ -233,7 +236,7 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::outcome::counterexample::state_key_wire",
     "fsl_replay::outcome::counterexample::task_source_transition_wire",
     "fsl_replay::outcome::OutcomeDocumentRead",
-    "fsl_replay::outcome::OutcomeReadError",
+    "fsl_replay::outcome::recording_vocabulary::OutcomeReadError",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentError",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentPathSegment",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentWireLocus",
@@ -616,6 +619,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_eval::simulation::model::task_automaton::TaskLocation::source_key", "C-3"),
     ("fsl_eval::simulation::model::task_automaton::TaskLocation::control", "C-3"),
     ("fsl_replay::certificate::product::product_state_key", "C-1"),
+    ("fsl_replay::model_check::outcome::product_key_wire", "C-1"),
     ("fsl_eval::simulation::protocol::fairness::ProtocolFairness::encode_into", "C-1"),
     ("fsl_replay::probability_certificate::document::activation::read_general_activation_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::activation::write_general_activation_probability_certificate", "C-1"),
@@ -638,7 +642,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::shared_wire::read_safe_count", "C-1"),
     ("fsl_replay::shared_wire::transition::TransitionIdentity::borrowed", "C-2"),
     ("fsl_replay::shared_wire::transition::TransitionIdentity::into_model", "C-3"),
-    ("fsl_replay::spine::native_result::temporal::fairness_wire", "C-1"),
+    ("fsl_replay::shared_wire::fairness::fairness_wire", "C-1"),
     ("fsl_replay::model_check::replay::native_wire::project_native_protocol_output", "C-1"),
     ("fsl_replay::model_check::replay::native_wire::read_native_protocol_node_key", "C-1"),
     ("fsl_replay::model_check::replay::native_wire::read_native_protocol_step_owned", "C-1"),
@@ -675,7 +679,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::model_check::graph_evidence_read::read_item_evidence", "C-1"),
     ("fsl_replay::outcome::counterexample::probabilistic_undefined_wire", "C-1"),
     ("fsl_replay::shared_wire::bound::ProbabilisticBound::read", "C-1"),
-    ("fsl_replay::probability_certificate::ProbabilityProductKey::from_canonical_bytes", "C-1"),
+    ("fsl_replay::product_action::ProbabilityProductKey::from_canonical_bytes", "C-1"),
     ("fsl_replay::probability_certificate::document::read_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::value_bounds::read_value_bounds_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::write_probability_certificate", "C-1"),
@@ -717,7 +721,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentLimits::for_interval", "C-4"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentLimits::interval_scalar_setting", "C-4"),
     ("fsl_replay::probability_certificate::key_admission::ProbabilityKeyAdmission::new", "C-4"),
-    ("fsl_replay::probability_certificate::witness::ProbabilityWitnessError::from", "C-4"),
+    ("fsl_replay::exact_probabilistic::ProbabilityWitnessError::from", "C-4"),
     ("fsl_replay::certificate::zone_certificate::ZoneCertificate::from_wire", "C-1"),
     ("fsl_replay::certificate::zone_certificate::ZoneCertificate::from_wire_with_source", "C-1"),
     ("fsl_replay::limits::CertificateCheckLimits::default", "C-4"),
@@ -751,4 +755,6 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::refinement::step::RefinementPosition::candidate_clock_block", "C-3"),
     ("fsl_replay::refinement::history::HistoryValues::key", "C-1"),
     ("fsl_replay::refinement::subject::AbstractInitial::from", "C-2"),
+    ("fsl_replay::model_check::state_graph::GraphEvidenceEnvelope::with_zone_certificate", "C-2"),
+    ("fsl_replay::reference_codec::ReferenceScope::retain_zone_certificate", "C-1"),
 ];

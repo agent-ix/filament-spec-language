@@ -247,7 +247,7 @@ impl World {
         )
     }
 
-    fn batch_report(&self, name: &str, levels: &[i64]) -> fsl_replay::spine::ClauseRunReport {
+    fn batch_report(&self, name: &str, levels: &[i64]) -> fsl_replay::ClauseRunReport {
         let trace = TraceInput::Finite(
             levels
                 .iter()
@@ -2059,9 +2059,9 @@ fn a_finite_session_ignores_a_non_matching_selection_list() {
 // clause state, so its own properties are tested here, over the unit above.
 
 use fsl_replay::spine::{
-    AdmittedPosition, AdmittedValue, CarriedClauseLimits, ClauseOpen, ClauseRunReport, ClauseState,
-    ClauseTraceKind,
+    AdmittedPosition, AdmittedValue, CarriedClauseLimits, ClauseOpen, ClauseState, ClauseTraceKind,
 };
+use fsl_replay::ClauseRunReport;
 
 fn clause_node<'a>(
     world: &'a World,

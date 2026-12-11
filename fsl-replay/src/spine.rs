@@ -315,8 +315,8 @@ pub use clause::{
     AdmittedPosition, AdmittedValue, Advance, AuthenticatedTemporalSelection,
     AuthenticationFailure, CarriedClauseLimits, ClauseDisposition, ClauseMark, ClauseOpen,
     ClauseProgress, ClauseRefusal, ClauseRun, ClauseRunBatchOutcome, ClauseRunBatchRefusal,
-    ClauseRunRefusal, ClauseRunReport, ClauseRunUsage, ClauseState, ClauseTraceKind,
-    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentEventRefusal,
+    ClauseRunRefusal, ClauseRunUsage, ClauseState, ClauseTraceKind, ConsequentContext,
+    ConsequentContextKind, ConsequentContextRef, ConsequentEventRefusal,
     ConsequentObservationLimits, ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState,
     CorrectionRecord, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
     FiniteWindowSupport, LateEntry, PackageAuthentication, PackageBehaviours,
@@ -356,10 +356,10 @@ pub use native_result::{
     FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead, ItemRunOutcome,
     Located, ModelBindingRead, NativeRunLimits, NativeRunOutcome, NativeRunReadError,
     NativeRunResult, NativeRunResultError, OutcomeDiagnosticRead, ProgressValueRead,
-    ProtocolAnalysisKind, ProtocolAnalysisRecord, ProtocolIncompleteCause,
-    ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError, ProtocolSettlementEntry,
-    RefusalLocus, RunPosition, RunSpan, SourceRef, TemporalRecord, UndefinedLocusRead,
-    UnsupportedDiagnostic,
+    ProtocolAnalysisKind, ProtocolAnalysisRecord, ProtocolAnalysisSettlement,
+    ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError,
+    ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, TemporalRecord,
+    UndefinedLocusRead, UnsupportedDiagnostic,
 };
 pub(crate) use native_result::{replay_locus_wire, replay_outcome_wire};
 pub use native_result::{

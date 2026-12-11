@@ -440,7 +440,7 @@ fn the_outer_adapter_requires_a_decimal_parameter_policy() {
 
 mod protocol_attempt_fixture {
     use fsl_semantics as semantics;
-    include!("../../fsl-semantics/tests/fixtures/protocol_attempt.rs");
+    include!("../../fsl-semantics-check/tests/fixtures/protocol_attempt.rs");
 }
 
 fn private_tc465_identity(document: Vec<u8>) {
@@ -598,7 +598,7 @@ fn private_protocol_shared_binder_keeps_format_identity() {
 #[trace("FR-003-AC-9")]
 #[test]
 fn private_protocol_named_contract_keeps_format_identity() {
-    let source = include_str!("../../fsl-semantics/src/check/protocol_clause/tests/attempts.rs");
+    let source = include_str!("../../fsl-semantics-check/src/check/protocol_clause/tests/attempts.rs");
     let template = function_literal(
         source,
         "an_empty_contracts_list_binds_with_no_refusal",
@@ -1426,7 +1426,7 @@ fn emitter_authored_units_keep_format_identity() {
 #[trace("TC-885", "FR-003-AC-9")]
 #[test]
 fn checked_claim_and_extent_fixture_units_keep_format_identity() {
-    let claims = include_str!("../../fsl-semantics/src/check/claims/tests.rs");
+    let claims = include_str!("../../fsl-semantics-check/src/check/claims/tests.rs");
     let header = source_literal(claims, "HEADER");
     let declarations: Vec<_> = function_literals(claims, "fixtures")
         .into_iter()
@@ -1479,7 +1479,7 @@ fn checked_claim_and_extent_fixture_units_keep_format_identity() {
 #[trace("TC-885", "FR-003-AC-9")]
 #[test]
 fn assembler_checked_owner_and_declaration_variants_keep_format_identity() {
-    let fixture = include_str!("../../fsl-semantics/src/check/assemble/tests.rs");
+    let fixture = include_str!("../../fsl-semantics-check/src/check/assemble/tests.rs");
     let profile = source_literal(fixture, "PROFILE_V");
     let header = format!("language \"ix:native\" edition \"1-draft\";\n{profile}");
     for (function, prefix) in [
@@ -2253,7 +2253,7 @@ fn source_literal(test_source: &str, name: &str) -> String {
 #[trace("TC-885", "FR-003-AC-9")]
 #[test]
 fn checker_family_authored_units_keep_format_identity() {
-    let fixture = include_str!("../../fsl-semantics/src/check/family.rs");
+    let fixture = include_str!("../../fsl-semantics-check/src/check/family.rs");
     plain_fixture(&source_literal(fixture, "UNIT"));
     let terms = vec!["1"; 1_000].join(" + ");
     let source = fixture_text(

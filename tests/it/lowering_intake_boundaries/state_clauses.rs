@@ -4,7 +4,7 @@ use crate::support::config_version_spine::{spine, Case};
 use fsl_replay::spine::{run_clause, ClauseRunSelection, ClauseRunSource, ClauseRunStage};
 use ix_trace_rs::trace;
 
-fn custom_post(case: Case, body: &str) -> fsl_replay::spine::ClauseRunReport {
+fn custom_post(case: Case, body: &str) -> fsl_replay::ClauseRunReport {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), case).unwrap();
     let mut request = spine::request(directory.path(), case).unwrap();
