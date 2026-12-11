@@ -24,6 +24,9 @@ paths = [
 name = "fsl-eval"
 rank = 1
 paths = [
+    "automaton::capture_vector",
+    "automaton::policy",
+    "automaton::timed_window",
     "bare",
     "execution",
     "fault",
