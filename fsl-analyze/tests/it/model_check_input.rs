@@ -745,6 +745,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         }
         crate::model_intake_support::replay_model_graph(
             wire,
+            &world.package,
             &fsl_replay::ModelTraceSubject {
                 timed: Some(fsl_replay::TimedReplay {
                     model: "M".to_owned(),
@@ -2140,6 +2141,7 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
         wire.source = fsl_replay::ReplaySource::ModelGraph(Box::new(envelope));
         let replayed = crate::model_intake_support::replay_model_graph(
             wire,
+            &world.package,
             &fsl_replay::ModelTraceSubject {
                 timed: Some(fsl_replay::TimedReplay {
                     model: "M".to_owned(),
