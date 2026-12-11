@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FSL-only facts about the nodes of provider-owned checked bodies (FR-400).
+//! FSL-only facts about the nodes of provider-owned checked bodies (FR-400),
+//! and the fact types a checked graph carries.
 //!
 //! A checked body is the provider's `filament_checked::CheckedBody`. The
 //! facts the typer and the state-clause checker attach to its nodes, and the
@@ -25,10 +26,10 @@ mod temporal;
 mod timed;
 pub use hyper::{HyperClauseFacts, MatchConjunctFacts, RelationFacts};
 pub use plan::PlanFacts;
+pub(crate) use probabilistic::form_predicates;
 pub use probabilistic::{
     claim_predicates, ClaimFacts, ClaimPredicateFacts, ClockPartFacts, ProbabilisticModelFacts,
 };
-pub(crate) use probabilistic::form_predicates;
 pub use protocol::ProtocolFacts;
 pub use refinement::{
     admit_universes, admitted_population_type, is_step_for_step, refinement_rows, RefinementFacts,
@@ -79,8 +80,8 @@ impl NodeFacts {
     }
 }
 
-/// The FSL facts of one checked state clause, keyed by its node identity and
-/// claim occurrence (FR-104-AC-6: equal clauses share an identity, never an
+/// The FSL facts of one checked state clause, keyed by its [`StateClauseKey`]
+/// (FR-104-AC-6: equal clauses share an identity, never an
 /// occurrence).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StateClauseFacts {
@@ -90,6 +91,9 @@ pub(crate) struct StateClauseFacts {
     /// no package clause node (CW-05).
     pub(crate) presence_only: bool,
 }
+
+/// The key of a checked state clause: its node identity and claim occurrence.
+pub(crate) type StateClauseKey = (filament_exact::NodeKey, filament_exact::Origin);
 
 /// The key of a kept operation clause: its operation, whether it is a
 /// `requires`, and its position among the operation's clauses of that kind.
@@ -118,8 +122,6 @@ struct BodyEntry {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SourceFacts {
     bodies: BTreeMap<BodyLookupKey, BodyEntry>,
-    state_clauses: BTreeMap<(filament_exact::NodeKey, filament_exact::Origin), StateClauseFacts>,
-    operation_clauses: BTreeMap<OperationClauseKey, OperationClauseFacts>,
 }
 
 impl SourceFacts {
@@ -290,48 +292,15 @@ impl BodyBuilder {
 /// The per-unit accumulator behind a shared reference, so every typing pass
 /// and the lowering of one unit read and write the same facts.
 /// A clone of a scope shares its unit's accumulator.
+///
+/// This is the one channel the checking stages share besides their typed
+/// outputs. Every body published in any stage writes to it, and a read is
+/// keyed by a [`CheckedBody`] the reader holds, which only publishing
+/// builds, so no read can precede its write.
 #[derive(Clone, Debug, Default)]
 pub struct SourceFactsCell(std::sync::Arc<std::sync::Mutex<SourceFacts>>);
 
 impl SourceFactsCell {
-    /// Record the FSL facts of `clause`.
-    pub(crate) fn set_state_clause_facts(
-        &self,
-        clause: &filament_checked::model::state_clause::CheckedStateClause,
-        facts: StateClauseFacts,
-    ) {
-        self.with(|all| {
-            all.state_clauses
-                .insert((clause.identity().clone(), clause.claim().clone()), facts);
-        });
-    }
-
-    /// Record the FSL facts of a kept operation clause.
-    pub(crate) fn set_operation_clause_facts(
-        &self,
-        key: OperationClauseKey,
-        facts: OperationClauseFacts,
-    ) {
-        self.with(|all| {
-            all.operation_clauses.insert(key, facts);
-        });
-    }
-
-    /// Move out the facts recorded for kept operation clauses.
-    pub(crate) fn take_operation_clause_facts(
-        &self,
-    ) -> BTreeMap<OperationClauseKey, OperationClauseFacts> {
-        self.with(|all| std::mem::take(&mut all.operation_clauses))
-    }
-
-    /// Move out the facts recorded for state clauses, to hold them on the
-    /// checked graph.
-    pub(crate) fn take_state_clause_facts(
-        &self,
-    ) -> BTreeMap<(filament_exact::NodeKey, filament_exact::Origin), StateClauseFacts> {
-        self.with(|all| std::mem::take(&mut all.state_clauses))
-    }
-
     fn with<R>(&self, read: impl FnOnce(&mut SourceFacts) -> R) -> R {
         let mut guard = self
             .0

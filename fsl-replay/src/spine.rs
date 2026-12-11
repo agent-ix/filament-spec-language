@@ -268,43 +268,63 @@ pub use run_value::{
     admit_canonical_value_form, ArgumentDefect, CanonicalValueReadError, UnitBoundDefect,
 };
 
+mod clause_request;
+pub use clause_request::{
+    ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
+};
+mod evidence_ledger;
+pub use evidence_ledger::{
+    read_evidence_ledger, CorrectionRefusal, EvidenceLedgerFile, EvidenceLedgerReadError,
+    RunRelation, EVIDENCE_LEDGER_FORMAT,
+};
+mod ledger_wire;
+pub use ledger_wire::{read_ledger, write_ledger};
+mod progress;
+pub use progress::{
+    ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
+    ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
+    ProgressLimitReached, ProgressLowerBoundary, ProgressValue,
+};
+mod native_failure;
+pub use native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};
+mod temporal_verdict;
+pub use temporal_verdict::{
+    FiniteWindowAssessment, ProgressRefusal, TemporalIndeterminateReason, TemporalPositionRefusal,
+    TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
+};
+mod trace_input;
+pub use trace_input::{
+    sample_position, LateInputs, OverObject, TimedObservation, TimestampedCover,
+    TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
+    TraceBinding, TraceInput,
+};
 pub(crate) mod clause;
 mod refusal_types;
 pub use clause::{
     admit_progress, assertion_json, assertion_of, authenticate_emission,
     authenticate_package_trace, clause_trace_binding, disposition_report, incomplete_json,
     incomplete_of, name_clause_atom, package_function_claim_refusal, package_function_claim_report,
-    package_function_claim_snapshot_refusal, pending_report, profile_reads, read_evidence_ledger,
-    read_ledger, render_clause_atom, run_bare_value_invariants, run_clause, run_clause_batch,
-    run_package_behaviours, run_package_sampled, run_package_snapshots, run_package_state_clause,
-    run_package_temporal, run_package_trace_subject, run_package_valuation, run_program_batch,
-    run_temporal_behaviours, run_temporal_valuation, run_trace_subject_clause,
-    run_value_invariants, sample_position, settle_correction, settle_run_correction,
-    temporal_batch_exit_code, temporal_batch_outcome, write_ledger, AdmittedLate, AdmittedPosition,
-    AdmittedValue, Advance, AuthenticatedTemporalSelection, AuthenticationFailure,
-    CarriedClauseLimits, ClauseArgument, ClauseArgumentValue, ClauseDisposition, ClauseMark,
-    ClauseOpen, ClauseProgress, ClauseRefusal, ClauseRun, ClauseRunBatchOutcome,
-    ClauseRunBatchRefusal, ClauseRunRefusal, ClauseRunReport, ClauseRunRequest, ClauseRunSelection,
-    ClauseRunSource, ClauseRunUsage, ClauseState, ClauseTraceKind, ConsequentContext,
-    ConsequentContextKind, ConsequentContextRef, ConsequentEventRefusal,
+    package_function_claim_snapshot_refusal, pending_report, profile_reads, render_clause_atom,
+    run_bare_value_invariants, run_clause, run_clause_batch, run_package_behaviours,
+    run_package_sampled, run_package_snapshots, run_package_state_clause, run_package_temporal,
+    run_package_trace_subject, run_package_valuation, run_program_batch, run_temporal_behaviours,
+    run_temporal_valuation, run_trace_subject_clause, run_value_invariants, settle_correction,
+    settle_run_correction, temporal_batch_exit_code, temporal_batch_outcome, AdmittedLate,
+    AdmittedPosition, AdmittedValue, Advance, AuthenticatedTemporalSelection,
+    AuthenticationFailure, CarriedClauseLimits, ClauseDisposition, ClauseMark, ClauseOpen,
+    ClauseProgress, ClauseRefusal, ClauseRun, ClauseRunBatchOutcome, ClauseRunBatchRefusal,
+    ClauseRunRefusal, ClauseRunReport, ClauseRunUsage, ClauseState, ClauseTraceKind,
+    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentEventRefusal,
     ConsequentObservationLimits, ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState,
-    ContradictedDimension, CorrectionRecord, CorrectionRefusal, EvidenceLedgerFile,
-    EvidenceLedgerReadError, FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport,
-    FiniteWindowReportView, FiniteWindowSupport, IdentityEncodingRefusal, LateEntry, LateInputs,
-    LedgerBinding, NativeConstructionFailure, ObservedPosition, OverObject, PackageAuthentication,
-    PackageBehaviours, PackageSampledRequest, PackageSelectionNotRead, PackageSnapshotRequest,
+    CorrectionRecord, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
+    FiniteWindowSupport, LateEntry, PackageAuthentication, PackageBehaviours,
+    PackageSampledRequest, PackageSelectionNotRead, PackageSnapshotRequest,
     PackageStateClauseRequest, PackageTemporalRequest, PackageTraceSubjectRequest, PackagesStage,
     ProgramBatchCallOutcome, ProgramBatchItemResult, ProgramBatchOutcome, ProgramBatchRefusal,
-    ProgramBatchSelection, ProgramCompilationRequest, ProgressAssertion, ProgressClosure,
-    ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
-    ProgressLimitReached, ProgressLowerBoundary, ProgressRefusal, ProgressValue,
-    RenderedClauseAtom, RunBinding, RunRelation, SharedFiniteWindowReport, TemporalAuthentication,
-    TemporalBounds, TemporalIndeterminateReason, TemporalPositionRefusal, TemporalTraceRefusal,
-    TemporalUndefinedCause, TemporalValuation, TemporalVerdict, TemporalWindowRefusal,
-    TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
-    TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput, TraceRefusal,
-    TraceSubjectClauseRequest, ValueInvariantsBatchFailure, ValueInvariantsBatchOutcome,
-    ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT, EVIDENCE_LEDGER_FORMAT,
+    ProgramBatchSelection, ProgramCompilationRequest, RenderedClauseAtom, RunBinding,
+    SharedFiniteWindowReport, TemporalAuthentication, TemporalBounds, TemporalValuation,
+    TraceRefusal, TraceSubjectClauseRequest, ValueInvariantsBatchFailure,
+    ValueInvariantsBatchOutcome, ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
 };
 pub(crate) use refusal_types::LocatedAssemblyRefusal;
 mod refinement;
