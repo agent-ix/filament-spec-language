@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Plain records shared by the closure checker and engine crates.
 
-use crate::certificate::{CertificateLocus, CertificateRule};
+use crate::proof_result::certificate_locus::CertificateLocus;
+use crate::proof_result::certificate_rule::CertificateRule;
 use crate::proof_result::{IncompleteCause, InstanceBound, MemoryBound};
 
 /// A certificate rule that failed and where (wire `certificate-rejected{rule,
