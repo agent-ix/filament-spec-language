@@ -25,6 +25,12 @@ use crate::scalar::OperandRefusal;
 use crate::witness::WitnessValue;
 use fsl_package_base::ObligationIdentity;
 
+pub(crate) mod parity;
+#[cfg(test)]
+mod tests;
+
+pub use parity::{replay_composite_parity, settle_verified_shadow};
+
 /// One equality evaluation's outcome: the verdict under the claimed
 /// operator and the occurrence-pair count, counted with no early exit after
 /// an unequal pair (FSpec FR-149).

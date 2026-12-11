@@ -412,10 +412,13 @@ pub use execute::refusal::causes::{
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{
-    parity_obligation, replay, replay_composite_parity, replay_operator_parity,
-    replay_value_parity, settle_verified_shadow, BoundEntries, Domain, ParityArgument,
+    parity_obligation, replay, replay_operator_parity,
+    replay_value_parity, BoundEntries, Domain, ParityArgument,
     ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute, ValueParityReport, ValueParityResult,
 };
+pub use composite::{replay_composite_parity, settle_verified_shadow};
+#[cfg(test)]
+pub(crate) use composite::parity::{identity_tie, parity_preimage};
 pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use hybrid::{
     check_exact_hybrid_plan_certificate, hybrid_locus_site, hybrid_locus_wire,
