@@ -13,11 +13,8 @@
 //! built by FR-127's own row builders, so the two maps settle each shared
 //! row alike.
 
-use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_exact::Cancel;
-use fsl_eval::model_subject::ModelSubject;
 use fsl_foundation::budget::OutputAdmission;
-use fsl_package_base::TemporalClockSelection;
 use ix_trace_rs::implements;
 
 use crate::certificate::closure::TemporalCertificateCheck;
@@ -38,45 +35,8 @@ use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
 
-/// The method parameters of the run that decided the outcome: what every
-/// FR-169 record states beside its value.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StateGraphMethod {
-    /// The run's limits, applied or defaulted.
-    pub limits: ModelCheckLimits,
-    /// The search horizon; `None` when the run set none.
-    pub max_depth: Option<u64>,
-    /// Phase 0's seed, applied or defaulted.
-    pub seed: u64,
-    /// Whether the run applied the state constraint selected in its request
-    /// (FR-621-AC-25(k); the request member is specified by FR-160).
-    pub state_constraint: bool,
-}
-
-/// Request context used to settle one state-graph item instance.
-pub struct StateGraphSettlementContext<'context, 'subject> {
-    method: &'context StateGraphMethod,
-    subject: &'context ModelSubject<'subject>,
-    claim: &'context CheckedStateGraphClaim,
-    temporal_clock_selections: &'context [TemporalClockSelection],
-}
-
-impl<'context, 'subject> StateGraphSettlementContext<'context, 'subject> {
-    /// Build the settlement context from the run's checked claim and subject.
-    pub fn new(
-        method: &'context StateGraphMethod,
-        subject: &'context ModelSubject<'subject>,
-        claim: &'context CheckedStateGraphClaim,
-        temporal_clock_selections: &'context [TemporalClockSelection],
-    ) -> Self {
-        Self {
-            method,
-            subject,
-            claim,
-            temporal_clock_selections,
-        }
-    }
-}
+mod vocabulary;
+pub use vocabulary::{StateGraphMethod, StateGraphSettlementContext};
 
 pub use crate::proof_result::state_graph_record::StateGraphRecord;
 
