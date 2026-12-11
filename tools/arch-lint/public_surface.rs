@@ -2748,4 +2748,60 @@ mod tests {
             "wire row must name a variant of a serialized enum on the crate root surface"
         ));
     }
+
+    /// A type defined in one module, with its public inherent methods in
+    /// another and the type re-exported at the crate root, is used when a
+    /// consumer crate calls those methods through the root facade.
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn external_calls_count_for_methods_implemented_outside_the_type_module() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("fixture file");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"provider\", \"consumer\"]\nresolver = \"2\"\n",
+        );
+        write(
+            "provider/Cargo.toml",
+            "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(
+            "provider/src/lib.rs",
+            "mod record;\nmod record_methods;\npub use record::Record;\n",
+        );
+        write("provider/src/record.rs", "pub struct Record;\n");
+        write(
+            "provider/src/record_methods.rs",
+            "use crate::record::Record;\nimpl Record { pub fn build() -> Record { Record } pub fn inspect(&self) {} pub fn dormant(&self) {} }\n",
+        );
+        write(
+            "consumer/Cargo.toml",
+            "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\" }\n",
+        );
+        write(
+            "consumer/src/lib.rs",
+            "pub fn use_api() { let record = provider::Record::build(); record.inspect(); }\n",
+        );
+
+        let unused = scan_public_surface(root.path())
+            .expect("source scan")
+            .unused;
+        let paths: Vec<_> = unused.keys().map(|key| key.path.as_str()).collect();
+        assert!(
+            paths.iter().any(|path| path.ends_with("Record::dormant")),
+            "the uncalled method stays unused: {paths:?}"
+        );
+        assert!(
+            !paths.iter().any(|path| path.ends_with("Record::build")),
+            "Record::build is called by the consumer: {paths:?}"
+        );
+        assert!(
+            !paths.iter().any(|path| path.ends_with("Record::inspect")),
+            "Record::inspect is called by the consumer: {paths:?}"
+        );
+    }
 }
