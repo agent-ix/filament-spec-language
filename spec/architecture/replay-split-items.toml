@@ -88,12 +88,6 @@ held_by = []
 note = "envelopes -> engine"
 
 [[item]]
-item = "model_check::replay::native_wire::project_native_protocol_recording_witness"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> engine; function or constant, body not checked"
-
-[[item]]
 item = "model_check::settle::CertificateChecker"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -836,12 +830,6 @@ item = "spine::identity_form::is_effective_form"
 class = "move-down"
 held_by = []
 note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
-item = "spine::native_result::temporal::FairnessRead"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> spine"
 
 [[item]]
 item = "spine::protocol_proof::ProtocolProofCause"
