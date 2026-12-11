@@ -310,7 +310,7 @@ fn delay_declarations_parse_each_family_and_reserve_no_word() {
 }
 
 /// The significant content of every `probabilistic` claim, in source order.
-fn claim_contents(text: &str) -> Vec<fsl_cst::SignificantContent> {
+fn claim_contents(text: &str) -> Vec<fsl_foundation::SignificantContent> {
     let parsed = parse(text);
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let cst = parsed.cst();
