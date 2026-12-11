@@ -259,7 +259,7 @@ fn settle(
         &joined,
         &limits,
         &mut run,
-        &compiled.reference_model(package),
+        &super::argument::reference_model(&compiled, package),
     ) {
         Ok(converted) => converted,
         Err(Stopped::Refusal(refusal)) => return Err(*refusal),

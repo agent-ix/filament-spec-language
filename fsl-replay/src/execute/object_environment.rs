@@ -102,7 +102,7 @@ pub(super) fn admit(
     admit_from_projection(
         request,
         package.checked().scope().types(),
-        &compiled.reference_model(package),
+        &super::argument::reference_model(compiled, package),
         function,
         references,
         limits,

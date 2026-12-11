@@ -14,12 +14,18 @@ use fsl_model_intake::package_input;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
 
+use super::recompile::{
+    check_recorded_modes, locate_refinement_internals, noop_parse_call_count,
+    reset_noop_parse_calls,
+};
 use super::*;
+use crate::limits::spine_limits::LimitAboveReader;
 use crate::proof_result::{InconclusiveCause, TerminalValue};
 use crate::request::StateEnvironment;
 use crate::result::{InputSettlement, WitnessSettlement};
 use crate::scalar::{ScalarOutcome, ValueIdentity};
 use crate::spine::{compose, ComposedUnit, SpineLimits, SpineStage};
+use crate::spine::{CompileRefusal, DependencyInput, SuppliedLibrary};
 use crate::witness::{
     CanonicalAssignment, DecodeRefusal, Witness, WitnessBinding, WitnessValue, WitnessValueType,
 };
