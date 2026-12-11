@@ -22,7 +22,6 @@ use ix_trace_rs::implements;
 use super::{AnalyzeRefusal, Refusal};
 
 /// The FR-281 "Engine refusals" row of an EN-6 settlement refusal.
-#[implements("FSpec-FR-331-AC-87")]
 pub(super) fn zone_settle_refusal(refusal: ZoneSettleRefusal) -> Result<Refusal, AnalyzeRefusal> {
     match refusal {
         ZoneSettleRefusal::ReplayMaterialization(original) => {
