@@ -45,9 +45,6 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
 mod clause_root;
-#[cfg(not(feature = "test-support"))]
-pub(crate) mod equality_reader;
-#[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod equality_reader;
 #[cfg(not(feature = "test-support"))]
@@ -74,9 +71,6 @@ pub use terminal::{
 };
 #[cfg(test)]
 mod extraction_tests;
-#[cfg(not(feature = "test-support"))]
-pub(crate) mod identity_rows;
-#[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod identity_rows;
 use fsl_package_base::CheckedPackage;

@@ -438,7 +438,7 @@ fn fairness(
     use filament_semantic_value::fairness::FairnessOperation;
     FairnessConstraint::new(
         kind,
-        FairnessOperation::new(crate::fixture_effective(7), name.to_owned()),
+        FairnessOperation::new(crate::test_support::fixture_effective(7), name.to_owned()),
         granularity,
     )
 }
@@ -906,7 +906,7 @@ fn a_spelled_test_binding_counts_toward_the_reader_bound() {
 
 fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
     ScalarClaim::Function(Box::new(crate::ValueIdentity {
-        obligation: crate::ObligationIdentity::new(crate::fixture_node(1), None, 0),
+        obligation: crate::ObligationIdentity::new(crate::test_support::fixture_node(1), None, 0),
         package: crate::request::raw_package_descriptor("fixture", &[]),
         function: Some(
             crate::QualifiedName::new(vec![filament_exact::Identifier::new("f").unwrap()]).unwrap(),
@@ -1437,7 +1437,7 @@ fn tc_177_every_fr331_value_maps_to_its_exact_category() {
 fn a_replay_refusal_settles_inconclusive_with_its_code_and_a_fault_failed() {
     use filament_semantic_value::catalog::InternalFault;
 
-    let refusal = ReplayRefusal::UnboundParameter(crate::fixture_node(1));
+    let refusal = ReplayRefusal::UnboundParameter(crate::test_support::fixture_node(1));
     assert!(matches!(
         TerminalValue::from(&refusal),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(code))
@@ -1577,7 +1577,7 @@ fn retained_witness_path_cannot_bypass_envelope_bound() {
     use filament_semantic_value::value_path::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 
     let occurrence = OccurrenceKey::new(
-        crate::fixture_node(7),
+        crate::test_support::fixture_node(7),
         Origin::new(Role::new("expression"), 0),
     );
     let record = crate::SeparatingWitnessRecord {
@@ -1717,7 +1717,10 @@ fn retained_field_growth_increases_measured_size() {
     }
 
     fn base_witness() -> crate::SeparatingWitnessRecord {
-        let quantifier = OccurrenceKey::new(crate::fixture_node(7), Origin::new(Role::new("q"), 0));
+        let quantifier = OccurrenceKey::new(
+            crate::test_support::fixture_node(7),
+            Origin::new(Role::new("q"), 0),
+        );
         crate::SeparatingWitnessRecord {
             quantifier: Some(quantifier.clone()),
             deciding_comparison: None,
@@ -1837,7 +1840,7 @@ fn retained_field_growth_increases_measured_size() {
     let witness_edits: &[WitnessEdit] = &[
         ("quantifier role String", |record| {
             record.quantifier = Some(OccurrenceKey::new(
-                crate::fixture_node(7),
+                crate::test_support::fixture_node(7),
                 Origin::new(Role::new("qq"), 0),
             ));
         }),
@@ -1853,7 +1856,7 @@ fn retained_field_growth_increases_measured_size() {
         }),
         ("subject role String", |record| {
             record.value_path.subject = ValuePathSubject::Built(OccurrenceKey::new(
-                crate::fixture_node(7),
+                crate::test_support::fixture_node(7),
                 Origin::new(Role::new("qq"), 0),
             ));
         }),
@@ -2116,7 +2119,7 @@ fn tc_178_refuses_an_oversized_scalar_agreement_cause() {
     let oversized = ScalarAgreement::new(
         function_claim(vec![
             CanonicalAssignment {
-                parameter: crate::fixture_node(0),
+                parameter: crate::test_support::fixture_node(0),
                 value: WitnessValue::Integer(0),
             };
             DEFAULT_INPUT_BYTES / 40 + 1
@@ -2236,8 +2239,8 @@ fn partial_value_bounds_serialize_positive_infinity_and_exploration() {
 fn exact_entry_bindings_use_the_actual_typed_reference_wire_form() {
     let reference = |identity| {
         ObjectReference::new(
-            crate::fixture_universe(1),
-            crate::fixture_effective(2),
+            crate::test_support::fixture_universe(1),
+            crate::test_support::fixture_effective(2),
             filament_exact::ObjectId::new(identity).unwrap(),
         )
     };

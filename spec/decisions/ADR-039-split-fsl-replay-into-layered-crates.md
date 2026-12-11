@@ -300,6 +300,16 @@ constructors that take it stay inherent in base.
 | `ExactProbabilityCertificate`, `ProbabilisticCounterexample`, `ProbabilityUndefinedWitness` | `proof_result`, `outcome::counterexample` | Moved to `exact_probabilistic` (base) with their field types (`ExactProbabilityValue`, `ProbabilityWitnessPath`, `ProbabilityWitnessStep`, `ProbabilitySubsystemCertificate` and its `as_bytes`). The `ProbabilitySubsystemCertificate` constructors call checker codecs, so they stay written in `probability_certificate::witness`, where the trusted-base data records them as codecs. They wrap their bytes through the base `from_canonical_bytes`, recorded as a codec, so the member stays private. At extraction they become free functions or an extension trait in the certificate crate and `from_canonical_bytes` is widened to it. Accepted limit: Rust cannot restrict it to that crate, so that only admitted or written bytes are wrapped is then a convention, and native replay checks the bytes again |
 | `CheckedSubject`, `SubjectPackage` | `outcome::counterexample` | Not moved: their one reader below the checker was `replay_task_product_trace`, which FR-1051 classes as checker code and which builds its model input with the checker's own `CheckedSubject::simulation`. It and `TaskProductTraceReplayRefusal` moved up to `certificate::task_product::replay`; `outcome` re-exports both at their paths. The step alphabet bound `Spelling` and the `outcome::counterexample` module are widened to the crate; at extraction `Spelling` is public in base (criterion 3) |
 
+**Operation-contract and realizability data (QSL-4419).** The engine crates
+name this data, so it is at base rank. `contract_check::vocabulary` holds the
+claim, the subject, the cases, the counterexample, its wire document and
+`ContractRefusal`; it stays FR-1051 checker code (`contract_check/**`).
+`protocol_analysis::strategy`, the realizability artifacts, is remapped whole.
+`ReadDocument` and `ReproducedContractViolation` do not move: only the checker
+builds the token (criterion 3). `ContractClaim::refusal` stays written in
+`contract_check`; at extraction it is an extension trait or free function of
+the certificate crate.
+
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
 extraction (criterion 3); until then no visibility changes and no `widened`

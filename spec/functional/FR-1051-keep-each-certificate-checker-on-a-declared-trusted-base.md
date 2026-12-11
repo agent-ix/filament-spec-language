@@ -487,7 +487,7 @@ The canonical JCS `impl Encode for ProtocolFairness` (recorded as the C-1
 entry `fsl_eval::simulation::protocol::fairness::ProtocolFairness::encode_into`)
 writes a member's four fields to canonical bytes; the checker orders and
 deduplicates its rebuilt set by those bytes. It derives no member.
-`fsl_replay::contract_check::DocumentLocus::new` is C-2 document assembly from
+`fsl_replay::contract_check::vocabulary::DocumentLocus::new` is C-2 document assembly from
 the supplied node and origin role/ordinal; it resolves no claim or occurrence.
 `fsl_replay::certificate::zone::Zone::from_stored_bounds` is C-2 supplied-member
 assembly: it checks that `dim * dim` bounds were supplied and stores them in the

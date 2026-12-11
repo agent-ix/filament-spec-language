@@ -1,5 +1,3 @@
-#![cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
-
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-531: derive reader identity rows from the producer emission.
 
@@ -14,6 +12,17 @@ use ix_trace_rs::implements;
 
 use crate::native_row as charge;
 use crate::{IdentityFileRefusal, NativeRowError, ReadIdentityRows};
+
+macro_rules! test_support_api {
+    ($(#[$meta:meta])* fn $name:ident $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$meta])*
+        pub fn $name $($item)*
+        #[cfg(not(feature = "test-support"))]
+        $(#[$meta])*
+        pub(crate) fn $name $($item)*
+    };
+}
 
 /// Derive reader identity rows from one emission and its admitted package.
 #[implements("FR-531-AC-21")]
@@ -31,7 +40,8 @@ pub fn identity_rows(
     identity_output_rows(emission, package, &joined, budget)
 }
 
-pub fn identity_input_rows(
+test_support_api! {
+fn identity_input_rows(
     emission: &Emission,
     budget: &mut NativeJoinBudget,
 ) -> Result<(Vec<SelectedExactDeclarationRow>, Vec<SelectedExactFieldRow>), IdentityFileRefusal> {
@@ -63,8 +73,10 @@ pub fn identity_input_rows(
     }
     Ok((declarations, fields))
 }
+}
 
-pub fn identity_output_rows(
+test_support_api! {
+fn identity_output_rows(
     emission: &Emission,
     package: &filament_contract_model::CheckedPackageV2,
     joined: &SelectedExactIdentities,
@@ -307,6 +319,7 @@ pub fn identity_output_rows(
     .with_model_tuples(model_tuples)
     .with_model_unions(emission.selected_model_union_rows().to_vec()))
 }
+}
 
 fn copy_source_object(
     row: &SelectedSourceObjectRow,
@@ -359,8 +372,9 @@ fn copy_source_operation(
     Ok(row.clone())
 }
 
+test_support_api! {
 /// Convert one authentic retained record after all of its copies are paid.
-pub fn copy_source_record(
+fn copy_source_record(
     row: &PackageSourceRecordRow,
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
@@ -439,9 +453,11 @@ pub fn copy_source_record(
         members: copied_members,
     })
 }
+}
 
+test_support_api! {
 /// Copy one authentic retained union only after charging its full owned payload.
-pub fn copy_source_union(
+fn copy_source_union(
     row: &SelectedSourceUnionRow,
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
@@ -449,6 +465,7 @@ pub fn copy_source_union(
     charge::work(budget, locus, 1)?;
     union(budget, locus, row)?;
     Ok(row.clone())
+}
 }
 
 fn adapter_locus(index: usize, form: &'static str) -> NativeJoinLocus {
