@@ -3,16 +3,15 @@
 //! forms of it.
 
 use filament_semantic_value::location::ExpressionLocation;
-use fsl_foundation::diagnostic::{Code, Locus, RequestKind};
+use fsl_foundation::diagnostic::{Code, Locus};
 use fsl_foundation::source::{SourceLabel, SourceReadCause};
 use ix_trace_rs::implements;
 use serde::Serialize;
 
+use crate::outcome::call_record::CallRefusal;
 use crate::outcome::hint;
-use crate::outcome::label::Operation;
 use crate::outcome::locus::{snapshot_admission_locus, OutcomeLocus};
 use crate::outcome::recording_header::{RecordingHeaderDetail, RecordingHeaderScalar, FIELDS};
-use crate::spine::{CallRefusal, CompileRefusal};
 
 /// The diagnostic a disposition-settled item carries: its catalog code and
 /// cause, and its `detail` keyed by FR-272 payload names (FSpec FR-331).
@@ -152,21 +151,21 @@ pub struct OutcomeDiagnostic {
     use_shared_recording_details: bool,
     cause: Option<Box<str>>,
     code: String,
-    construct: Option<String>,
-    declaration: Option<String>,
+    pub(crate) construct: Option<String>,
+    pub(crate) declaration: Option<String>,
     /// FR-286 "Diagnostic details": `null`, or the closed object that locates
     /// the refusal inside the request and the call.
     details: Option<serde_json::Map<String, serde_json::Value>>,
     /// FR-286's catalog hint for the diagnostic's code and cause.
     pub(super) hint: Option<&'static str>,
     label: Option<SourceLabel>,
-    locus: Option<OutcomeLocus>,
-    pub(super) message: String,
-    profile: Option<String>,
+    pub(crate) locus: Option<OutcomeLocus>,
+    pub(crate) message: String,
+    pub(crate) profile: Option<String>,
     /// FR-286 "Missing selections": the kind of thing a
     /// `missing_import`/`missing-selection` diagnostic says is missing.
     pub(super) selection: Option<hint::MissingSelection>,
-    text: Option<String>,
+    pub(crate) text: Option<String>,
 }
 
 impl Serialize for OutcomeDiagnostic {
@@ -417,85 +416,6 @@ impl OutcomeDiagnostic {
         projected
     }
 
-    /// The diagnostic of a spine compile refusal: its catalog code, cause,
-    /// region and message.
-    pub fn from_compile_refusal(refusal: &CompileRefusal) -> Self {
-        if let CompileRefusal::Source(diagnostic) = refusal {
-            return Self::project_source_diagnostic(diagnostic);
-        }
-        let mut diagnostic = Self::new(
-            refusal.cause(),
-            refusal.code().as_str(),
-            refusal
-                .region()
-                .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
-            refusal.to_string(),
-        );
-        if let Some(origin) = refusal.unbounded_parameter_origin() {
-            diagnostic.locus = origin.map(|origin| OutcomeLocus::ImportedLocated {
-                file: origin.path.clone(),
-                source_identity: origin.artifact.clone(),
-                span: origin.span,
-            });
-        }
-        if let CompileRefusal::Forms { failure, .. } = refusal {
-            match &failure.cause {
-                fsl_forms::FormsCause::NoDispatchEntry {
-                    construct,
-                    text,
-                    declaration,
-                    profile,
-                    ..
-                }
-                | fsl_forms::FormsCause::UnrepresentedConstruct {
-                    construct,
-                    text,
-                    declaration,
-                    profile,
-                    ..
-                } => {
-                    diagnostic.construct = Some(construct.as_str().to_owned());
-                    diagnostic.text = Some(text.to_string());
-                    diagnostic.declaration = declaration.as_deref().map(str::to_owned);
-                    diagnostic.profile = profile.as_deref().map(str::to_owned);
-                }
-                _ => {}
-            }
-        }
-        diagnostic.with_selection(refusal.selection())
-    }
-
-    /// Project a compile refusal with the limit advice of the request the
-    /// named operation takes: replay also names its `stage_limits` entry,
-    /// every other operation only the CLI `--limit` option.
-    pub(crate) fn from_compile_refusal_for_operation(
-        operation: Operation,
-        refusal: &CompileRefusal,
-    ) -> Self {
-        let diagnostic = Self::from_compile_refusal(refusal);
-        Self::for_operation(operation, refusal, diagnostic)
-    }
-
-    /// Project every retained compile diagnostic with the limit advice of
-    /// the request the named operation takes.
-    pub(crate) fn from_compile_refusal_diagnostics_for_operation(
-        operation: Operation,
-        refusal: &CompileRefusal,
-    ) -> Vec<Self> {
-        refusal
-            .outcome_diagnostics()
-            .into_iter()
-            .map(|diagnostic| Self::for_operation(operation, refusal, diagnostic))
-            .collect()
-    }
-
-    fn for_operation(operation: Operation, refusal: &CompileRefusal, mut diagnostic: Self) -> Self {
-        if operation == Operation::Replay && refusal.limit().is_some() {
-            diagnostic.message = refusal.render_for(RequestKind::Replay);
-        }
-        diagnostic
-    }
-
     /// The diagnostic of a refused call: its catalog code and cause, and
     /// the resolved region its record carries as locus.
     pub fn from_call_refusal(refusal: &CallRefusal) -> Self {
@@ -533,18 +453,6 @@ impl OutcomeDiagnostic {
             }
             _ => diagnostic,
         }
-    }
-
-    /// The diagnostic of a refused call site: its catalog code and cause, the
-    /// kind of a missing selection and the refusal's message.
-    pub fn from_call_site_refusal(refusal: &crate::CallSiteRefusal) -> Self {
-        Self::new(
-            refusal.cause(),
-            refusal.code().as_str(),
-            None,
-            refusal.to_string(),
-        )
-        .with_selection(refusal.selection())
     }
 
     /// The catalog code.

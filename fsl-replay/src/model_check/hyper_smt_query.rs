@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::HyperForm;
 use filament_exact::Meter;
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::smt::{
@@ -17,6 +16,7 @@ use fsl_eval::smt::{
 };
 use ix_trace_rs::implements;
 
+pub use crate::model_check::hyper_smt_outcome::HyperProductIdentity;
 use crate::model_check::subject_identity::SubjectIdentity;
 
 /// FR-315's request for one instance of an HP-2 clause.
@@ -47,45 +47,6 @@ pub struct HyperQuery {
     pub kind: SmtQueryKind,
     /// The canonical SMT-LIB 2 script.
     pub script: Vec<u8>,
-}
-
-/// FSL's identity of the HP-2 product and instance a hyper query encodes.
-///
-/// It is made of existing canonical identities only, has no digest of its
-/// own and no wire form, and only [`HyperProductIdentity::of`] and
-/// `encode_hyper_query` make one: a caller cannot write one as a struct
-/// literal, serialize one or deserialize one (FR-315-AC-14).
-///
-/// ```compile_fail,E0451
-/// use fsl_replay::HyperProductIdentity;
-///
-/// fn minted() -> HyperProductIdentity {
-///     HyperProductIdentity {
-///         clause: todo!(),
-///         subjects: Vec::new(),
-///         instance: Vec::new(),
-///     }
-/// }
-/// ```
-///
-/// ```compile_fail,E0277
-/// use fsl_replay::HyperProductIdentity;
-///
-/// fn serializes<T: serde::Serialize>() {}
-/// serializes::<HyperProductIdentity>();
-/// ```
-///
-/// ```compile_fail,E0277
-/// use fsl_replay::HyperProductIdentity;
-///
-/// fn deserializes<T: serde::de::DeserializeOwned>() {}
-/// deserializes::<HyperProductIdentity>();
-/// ```
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct HyperProductIdentity {
-    clause: OccurrenceKey,
-    subjects: Vec<SubjectIdentity>,
-    instance: Vec<(String, String)>,
 }
 
 impl HyperProductIdentity {
@@ -135,22 +96,6 @@ impl HyperProductIdentity {
             subjects,
             instance: request.instance.to_vec(),
         })
-    }
-
-    /// The clause's `hyperproperty` claim occurrence in the checked-package
-    /// v2 emission.
-    pub const fn clause(&self) -> &OccurrenceKey {
-        &self.clause
-    }
-
-    /// FR-336's projection of each subject, in `clause.aliases()` order.
-    pub fn subjects(&self) -> &[SubjectIdentity] {
-        &self.subjects
-    }
-
-    /// The request's instance, in parameter order.
-    pub fn instance(&self) -> &[(String, String)] {
-        &self.instance
     }
 }
 

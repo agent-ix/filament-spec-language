@@ -5,13 +5,13 @@
 //! to the identity it was written from.
 
 use filament_exact::{
-    EffectiveId, NodeKey, NodeKeyView, OriginalDeclarationKey, PathSegment, PathSegmentView,
-    UniverseId, MAX_NODE_ORDINAL,
+    EffectiveId, NodeKey, NodeKeyView, PathSegment, PathSegmentView, UniverseId, MAX_NODE_ORDINAL,
 };
 use fsl_foundation::diagnostic::Code;
 use serde_json::{json, Map, Value as Json};
 
 use super::run_value::{defect, defect_below, wrong_kind, wrong_kind_at, Path, ReadStop};
+use crate::identity::{exact_members, read_effective_chain, FormDefectKind};
 
 /// The universe as `{"package", "path", "ordinal"}`: the node id of the
 /// declaration of the universe's least root type (FSpec FR-181's
@@ -94,18 +94,7 @@ pub(crate) fn closed_object(
     members: &[&str],
     path: &Path,
 ) -> Result<(), ReadStop> {
-    if let Some(extra) = object.keys().find(|name| !members.contains(&name.as_str())) {
-        return Err(defect_below(
-            Code::InvalidRuntimeInput,
-            "unknown-member",
-            path,
-            &[extra],
-        ));
-    }
-    if members.iter().any(|member| !object.contains_key(*member)) {
-        return Err(defect(Code::InvalidRuntimeInput, "missing-member", path));
-    }
-    Ok(())
+    exact_members(object, members).map_err(|kind| form_stop(kind, path))
 }
 
 /// The universe `form` spells, at `path`.
@@ -218,41 +207,25 @@ fn read_node(form: &Json, path: &mut Path) -> Result<NodeKey, ReadStop> {
 
 /// The effective id `form` spells, at `path`.
 pub(crate) fn read_effective(form: &Json, path: &Path) -> Result<EffectiveId, ReadStop> {
-    // Read from the leaf down to the root, then fold root first, so the
-    // nesting depth costs no call stack.
-    let mut originals = Vec::new();
-    let mut here = path.clone();
-    let mut current = form;
-    loop {
-        let object = closed(current, &["owner_effective_type", "original"], &here)?;
-        let mut below = here.clone();
-        below.push("original");
-        let original = closed(&object["original"], &["package", "node"], &below)?;
-        let (Json::String(package), Json::String(node)) = (&original["package"], &original["node"])
-        else {
-            return Err(wrong_kind(&below));
-        };
-        originals.push(OriginalDeclarationKey::new(package.clone(), node.clone()));
-        match &object["owner_effective_type"] {
-            Json::Null => break,
-            owner @ Json::Object(_) => {
-                here.push("owner_effective_type");
-                current = owner;
-            }
-            _ => return Err(wrong_kind_at(&here, "owner_effective_type")),
+    read_effective_chain(form).map_err(|defect| {
+        let mut here = path.clone();
+        for member in defect.at {
+            here.push(member);
         }
-    }
-    let mut identity: Option<EffectiveId> = None;
-    for original in originals.into_iter().rev() {
-        identity = Some(EffectiveId::new(identity, original));
-    }
-    identity.ok_or(ReadStop::Fault("effective-id-has-an-original"))
+        form_stop(defect.kind, &here)
+    })
 }
 
-/// Whether `form` spells an effective id: `effective_form`'s object, never
-/// its `null` of an empty chain.
-pub(crate) fn is_effective_form(form: &Json) -> bool {
-    !form.is_null() && read_effective(form, &Path::new()).is_ok()
+/// The read stop of a form defect at `path`.
+fn form_stop(kind: FormDefectKind<'_>, path: &Path) -> ReadStop {
+    match kind {
+        FormDefectKind::WrongKind => wrong_kind(path),
+        FormDefectKind::UnknownMember(member) => {
+            defect_below(Code::InvalidRuntimeInput, "unknown-member", path, &[member])
+        }
+        FormDefectKind::MissingMember => defect(Code::InvalidRuntimeInput, "missing-member", path),
+        FormDefectKind::NoOriginal => ReadStop::Fault("effective-id-has-an-original"),
+    }
 }
 
 /// A node id in the universe spelling, for a refusal that holds the node of

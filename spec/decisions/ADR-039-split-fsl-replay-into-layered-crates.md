@@ -229,10 +229,19 @@ its body.
 | `HybridTrace` and its state, jump and interval types; the FR-148 assumption evidence (`ProtocolAssumptionWitness` and its field types) | data of a solver outcome and of an `inconclusive` cause | Base (`proof_result::{hybrid_trace, assumption_witness}`). The trace reader, writer and admission stay written in `hybrid_replay::trace`; at extraction they become extension traits or free functions in the certificate crate |
 | `RecordedWarning`, `RecordedWarningView` | `StrongFairnessHint`, whose codec reads the spine's `FairnessRead` | Move down after `FairnessRead` does |
 
-`CompileRefusal` and `CallRefusal` move down as classified, so the
-`OutcomeDiagnostic` constructors that take them stay inherent in base.
 `ReplayResult::to_function_json` and `HyperProductIdentity::of` become free
 functions in the higher crate.
+
+**Diagnostic and identity data that base modules read.**
+
+| Item | Verdict |
+| --- | --- |
+| `CallRefusal`, `CallLocus`, `CallIncomplete` | Base (`outcome::call_record`); the spine re-exports them. `OutcomeDiagnostic::from_call_refusal` and `From<&CallIncomplete> for ResultLimit` stay in base |
+| `kernel_undefined_reason` | Base (`outcome::label`) |
+| `is_effective_form` | Base (`identity`), with the one reader of an effective id's owner chain. That reader returns a base `FormDefect`, which `spine::identity_form` turns into its read stop. At extraction the reader, the member check and the defect types are widened to the spine (criterion 3) |
+| `CompileRefusal`, `CallSiteRefusal` | Inverted: they stay in the spine, because the base crate reads them only to project diagnostics, and a move would take the front end's refusal types and message writers with them. The `OutcomeDiagnostic` constructors that take them are written in `spine::refusal_diagnostic` and `call_site`. At extraction they become an extension trait that the facade re-exports, and the members they set are widened to the spine |
+| `HyperProductIdentity` | The struct and its accessors are base (`model_check::hyper_smt_outcome`). `of` stays written in `model_check::hyper_smt_query`; at extraction the fields it writes are widened to the engine |
+| `TemporalValuation` | Open. It holds `BehaviourValuations`, a certificate-rank type, so it cannot move down. The public `canonical_atom::source_labels` takes it and reads the module's private printer, so moving the function up needs a re-export that is itself an upward reference. Inverting it behind a base trait makes that trait a new public path, which criterion 3 does not allow |
 
 **Certificate data that base modules read.**
 

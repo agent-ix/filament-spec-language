@@ -262,7 +262,6 @@ pub use call::{
 #[cfg(test)]
 pub(crate) use call::{run_compiled, CallSources};
 pub(crate) use call::{run_reading, run_reading_with_policy, CallEmissionPolicy};
-pub(crate) use identity_form::is_effective_form;
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{
     run_package, DomainPackages, EvaluationUsage, PackageCallResult, PackageRun,
@@ -302,6 +301,7 @@ pub use trace_input::{
     TraceBinding, TraceInput,
 };
 pub(crate) mod clause;
+mod refusal_diagnostic;
 mod refusal_types;
 pub use clause::{
     admit_progress, assertion_json, assertion_of, authenticate_emission,
@@ -393,7 +393,8 @@ pub use request::{
 pub(crate) use clause::{check_clause_admitted, check_frame, ClauseCheck, CompiledRun, FrameCheck};
 // FR-268: the separation check settles a stopped evaluation through
 // FR-100's outcome mapping.
-pub(crate) use call::{convert_outcome, kernel_undefined_reason};
+pub(crate) use crate::outcome::label::kernel_undefined_reason;
+pub(crate) use call::convert_outcome;
 
 /// Why the spine's front-end operations produced no output. Each
 /// variant is the stage that refused, with its typed cause and, where the

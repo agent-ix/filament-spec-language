@@ -33,6 +33,7 @@ pub use self::diagnostic::{
     RecordingDocumentDiagnostics,
 };
 use diagnostic::ItemDiagnosticDetail;
+pub(crate) mod call_record;
 pub(crate) mod label;
 pub use self::label::{
     undefined_reason, ItemLabel, Operation, ResultLimit, Stop, OUTCOME_FORMAT, OUTCOME_SCHEMA_1,
