@@ -77,6 +77,9 @@ paths = [
     # Plain task-product certificate data; the checked-task-set derivation
     # stays at certificate rank.
     "certificate::task_product::vocabulary",
+    # Plain zone certificate data; the checker and its zones stay at
+    # certificate rank.
+    "certificate::zone_certificate::vocabulary",
     # The `outcome` re-exports of those modules: a `Type::member` path written
     # through the re-export is matched by name.
     "outcome::CounterexampleWireError", "outcome::ItemLabel", "outcome::OutcomeDiagnostic",
