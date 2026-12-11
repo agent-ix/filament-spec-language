@@ -12,24 +12,15 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::Activation;
-use fsl_eval::temporal::{ClockCover, LateObservation, Lateness, StampInterval};
+use fsl_eval::temporal::{LateObservation, Lateness};
 
-use super::progress::ProgressAssertion;
-use super::temporal::{
-    document_identity, observation_identity, refused, AdmittedLate, LateEntry, LateInputs,
-    TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TimestampedWindow,
-    TraceInput,
-};
+use super::temporal::{refused, AdmittedLate, LateEntry};
 use super::ClauseDisposition;
-
-/// The cover a trace's stamps are read under, as the evaluator names it.
-pub(super) fn eval_cover(cover: Option<TimestampedCover>) -> ClockCover {
-    match cover.unwrap_or(TimestampedCover::Exact) {
-        TimestampedCover::Exact => ClockCover::Exact,
-        TimestampedCover::Counter { uncertainty } => ClockCover::Counter { uncertainty },
-        TimestampedCover::Bounded { uncertainty } => ClockCover::Bounded { uncertainty },
-    }
-}
+use crate::spine::progress::ProgressAssertion;
+use crate::spine::trace_input::{
+    document_identity, eval_cover, interval_at, observation_identity, LateInputs,
+    TimestampedMissingValuation, TimestampedObservation, TimestampedWindow, TraceInput,
+};
 
 /// A timestamped trace with its late observations taken out.
 pub(super) struct Screened {
@@ -205,11 +196,6 @@ pub(super) fn screen(
         unmatched,
         kept: kept.iter().map(|(position, _)| *position).collect(),
     }))
-}
-
-/// The interval stamp of the observation at input `position`, if any.
-pub(super) fn interval_at(late: &LateInputs, position: usize) -> Option<StampInterval> {
-    late.intervals.get(position).copied().flatten()
 }
 
 /// The canonical positions of the activations whose windows hold `instant`:

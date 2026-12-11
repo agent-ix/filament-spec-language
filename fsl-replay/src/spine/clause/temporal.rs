@@ -9,13 +9,13 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Meter, Rational, Value, ValueType};
+use filament_exact::{Meter, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::temporal::{
     evaluate_observed_decisive, DecisiveAtom, DecisiveSearch, DecisiveStop, FirstUndefined,
-    HoldsStop, ObservedPositions, PositionRefusal, ProgressedRefusal, TemporalOutcome,
-    TemporalOutcomeView, TemporalPosition, TemporalRefusal, TemporalTrace, TimestampedTrace,
-    UndefinedCause, UndefinedEvaluation, WindowRefusal,
+    HoldsStop, ObservedPositions, ProgressedRefusal, TemporalOutcome, TemporalOutcomeView,
+    TemporalPosition, TemporalRefusal, TemporalTrace, TimestampedTrace, UndefinedCause,
+    UndefinedEvaluation,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::Source;
@@ -27,19 +27,26 @@ use fsl_semantics::model::observation::{
 };
 use ix_trace_rs::implements;
 
-use super::progress::{
-    ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
-    ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
-    ProgressLowerBoundary, ProgressValue, Refusal,
-};
 use super::trace_refusal::{ClauseSite, TraceSite};
 use super::{
     convert_call_failure, convert_outcome, ClauseDisposition, ClauseRunReport, ClauseRunUsage,
-    CompiledRun, ConsequentEventRefusal, ConsequentSourceEvents, IdentityEncodingRefusal,
-    NativeConstructionFailure, RunRefusal, TemporalIndeterminateReason, TemporalPositionRefusal,
-    TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
+    CompiledRun, ConsequentEventRefusal, ConsequentSourceEvents, NativeConstructionFailure,
+    RunRefusal, TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause,
+    TemporalVerdict,
 };
 use crate::proof_result::SettlementBasis;
+use crate::spine::progress::{
+    LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure, ProgressCompleteness,
+    ProgressLedger, ProgressLedgerEntry, ProgressLowerBoundary, Refusal,
+};
+use crate::spine::temporal_verdict::{
+    trace_refusal, verdict, FiniteWindowAssessment, SharedWindowEvaluation,
+};
+use crate::spine::trace_input::{
+    observation_identity, ordered_timestamped_positions, sample_index, OverObject, Timestamped,
+    TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TraceBinding,
+    TraceInput,
+};
 use crate::spine::SAMPLE_AUTHORITY;
 
 mod package_selection;
@@ -48,275 +55,6 @@ mod source_render;
 pub use package_selection::{
     run_package_snapshots, PackageSelectionNotRead, PackageSnapshotRequest,
 };
-
-/// FR-330 Inputs: the observations a temporal clause is run over, each a
-/// snapshot named by its labels (FR-106).
-#[derive(Clone, Debug)]
-pub enum TraceInput {
-    /// A finite trace: a closed trace under a bounded profile, a finite
-    /// prefix under the infinite-trace profile.
-    Finite(Vec<DocumentRef>),
-    /// A finite event-position or fixed-sample trace with progress (FR-504).
-    Progressed {
-        /// The admitted observations.
-        trace: Vec<DocumentRef>,
-        /// The progress assertion for this request.
-        progress: ProgressAssertion,
-        /// Whether the first position is an authoritative origin.
-        lower_boundary: ProgressLowerBoundary,
-        /// The profile, clock binding name and clock parameters the trace
-        /// asserts (FR-522), compared with the clause's before any position
-        /// is visited.
-        binding: TraceBinding,
-    },
-    /// A timestamped-event trace with progress (FR-501).
-    Timestamped {
-        /// The observations, in any order: the evaluator reads them in
-        /// canonical order (FR-501 "Canonical order") and never consults the
-        /// listing.
-        observations: Vec<TimestampedObservation>,
-        /// The progress assertion for this request.
-        progress: ProgressAssertion,
-        /// The rest of the finite-window input (FR-330, FR-501 Inputs).
-        window: Box<TimestampedWindow>,
-    },
-    /// A finite timed prefix or exact timed lasso (FR-642).
-    Timed {
-        /// The stamped positions before the loop.
-        prefix: Vec<TimedObservation>,
-        /// The repeating positions; empty for a finite trace.
-        repeat: Vec<TimedObservation>,
-        /// The timed lasso's period, required when `repeat` is non-empty.
-        period: Option<Rational>,
-        /// The finite recording's completeness boundary.
-        through: Option<Rational>,
-        /// The time binding asserted by an in-process caller; request-file
-        /// traces instead take the binding from their authenticated clock row.
-        binding: Option<TraceBinding>,
-    },
-    /// A lasso: `prefix`, then `repeat` forever. Its last position re-enters
-    /// the first position of `repeat`.
-    Lasso {
-        /// The positions before the loop.
-        prefix: Vec<DocumentRef>,
-        /// The positions of the loop; the loop is empty only in a malformed
-        /// lasso, which the evaluator refuses.
-        repeat: Vec<DocumentRef>,
-    },
-    /// A model-arm behaviour (FR-641 `model`, FSpec FR-364): an initial state,
-    /// the universes, and the steps of its prefix and loop; FR-330 reconstructs
-    /// its positions as FR-329 states for `Lasso::Model`.
-    Model {
-        /// The initial-state snapshot.
-        initial: DocumentRef,
-        /// The snapshots whose complete populations are the universes.
-        universes: Vec<DocumentRef>,
-        /// The steps before the loop.
-        prefix: Vec<crate::ModelStep>,
-        /// The steps of the loop, a terminal stutter step excluded.
-        repeat: Vec<crate::ModelStep>,
-        /// Whether the loop is the one terminal stutter step.
-        terminal_stutter: bool,
-        /// FR-641, FR-255 `expansion.max_candidates`: the most candidates one
-        /// step reconstruction expands before the run stops `incomplete`.
-        max_candidates: u64,
-    },
-}
-
-/// One snapshot or sample at an exact rational time stamp (FR-642).
-#[derive(Clone, Debug)]
-pub struct TimedObservation {
-    /// The position's admitted observation.
-    pub document: DocumentRef,
-    /// The exact stamp in the bound clock unit.
-    pub stamp: Rational,
-}
-
-impl TraceInput {
-    /// The wire member that names this trace's kind (FR-641 "Trace kinds"):
-    /// the kind FR-645 reports as `supplied`.
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Finite(_) => "finite",
-            Self::Progressed { .. } => "progressed",
-            Self::Timestamped { .. } => "timestamped",
-            Self::Timed { .. } => "timed",
-            Self::Lasso { .. } => "lasso",
-            Self::Model { .. } => "model",
-        }
-    }
-
-    /// FR-645: the member path, from `clause`, of the part of a request-file
-    /// trace the refusal `reason` is about.
-    pub fn request_pointer(&self, reason: &str) -> String {
-        let kind = self.kind();
-        match (reason, self) {
-            ("ledger-without-progress", _) => "selection.temporal.ledger".to_owned(),
-            ("empty-lasso-loop", Self::Model { .. }) => {
-                "selection.temporal.trace.model.loop".to_owned()
-            }
-            ("empty-lasso-loop", _) => "selection.temporal.trace.lasso.loop".to_owned(),
-            ("empty-finite-trace", Self::Progressed { .. }) => {
-                "selection.temporal.trace.progressed.positions".to_owned()
-            }
-            _ => format!("selection.temporal.trace.{kind}"),
-        }
-    }
-
-    /// Whether the trace carries a progress assertion a ledger can retain
-    /// (FR-502 Inputs). A `Finite` trace and a `Lasso` carry none: a lasso is
-    /// the whole infinite behavior and a finite trace is its own closure.
-    fn carries_progress(&self) -> bool {
-        match self {
-            Self::Progressed { .. } | Self::Timestamped { .. } => true,
-            Self::Finite(_) | Self::Timed { .. } | Self::Lasso { .. } | Self::Model { .. } => false,
-        }
-    }
-
-    /// The progress assertion and position identities carried by this trace.
-    fn progress(&self) -> Option<(ProgressAssertion, Vec<ObservedPosition>)> {
-        self.progress_from(0)
-    }
-
-    /// The progress assertion, and the identities of the positions listed
-    /// from index `from` on (FR-820: a carried state lists only the ones its
-    /// ledger has not admitted).
-    fn progress_from(&self, from: usize) -> Option<(ProgressAssertion, Vec<ObservedPosition>)> {
-        match self {
-            Self::Progressed {
-                trace, progress, ..
-            } => Some((
-                *progress,
-                (from..trace.len())
-                    .map(|index| self.position_at(index))
-                    .collect::<Option<Vec<_>>>()?,
-            )),
-            Self::Timestamped {
-                observations,
-                progress,
-                ..
-            } => Some((
-                *progress,
-                (from..observations.len())
-                    .map(|index| self.position_at(index))
-                    .collect::<Option<Vec<_>>>()?,
-            )),
-            Self::Finite(_) | Self::Timed { .. } | Self::Lasso { .. } | Self::Model { .. } => None,
-        }
-    }
-
-    /// The identity and stamp of the position listed at `index` of a
-    /// progress-carrying trace.
-    fn position_at(&self, index: usize) -> Option<ObservedPosition> {
-        match self {
-            Self::Progressed { trace, .. } => {
-                let document = trace.get(index)?;
-                Some(ObservedPosition {
-                    identity: document_identity(document),
-                    stamp: u64::try_from(index).ok()?,
-                    fingerprint: document_fingerprint(document),
-                })
-            }
-            Self::Timestamped { observations, .. } => {
-                let observation = observations.get(index)?;
-                Some(ObservedPosition {
-                    identity: document_identity(&observation.document),
-                    stamp: observation.stamp,
-                    fingerprint: document_fingerprint(&observation.document),
-                })
-            }
-            Self::Finite(_) | Self::Timed { .. } | Self::Lasso { .. } | Self::Model { .. } => None,
-        }
-    }
-
-    /// The number of positions a progress-carrying trace lists.
-    fn listed(&self) -> usize {
-        match self {
-            Self::Progressed { trace, .. } => trace.len(),
-            Self::Timestamped { observations, .. } => observations.len(),
-            Self::Timed { prefix, repeat, .. } => prefix.len().saturating_add(repeat.len()),
-            Self::Finite(positions) => positions.len(),
-            Self::Lasso { prefix, repeat } => prefix.len().saturating_add(repeat.len()),
-            Self::Model { .. } => 0,
-        }
-    }
-
-    /// Every observation, in position order.
-    pub fn documents(&self) -> Box<dyn Iterator<Item = &DocumentRef> + '_> {
-        match self {
-            Self::Finite(positions)
-            | Self::Progressed {
-                trace: positions, ..
-            } => Box::new(positions.iter()),
-            Self::Timestamped {
-                observations,
-                progress,
-                window,
-            } => Box::new(
-                ordered_timestamped_positions(&Timestamped {
-                    observations,
-                    progress: *progress,
-                    window,
-                })
-                .into_iter()
-                .map(|(_, observation)| &observation.document),
-            ),
-            Self::Timed { prefix, repeat, .. } => Box::new(
-                prefix
-                    .iter()
-                    .chain(repeat)
-                    .map(|observation| &observation.document),
-            ),
-            Self::Lasso { prefix, repeat } => Box::new(prefix.iter().chain(repeat)),
-            Self::Model {
-                initial, universes, ..
-            } => Box::new(std::iter::once(initial).chain(universes)),
-        }
-    }
-
-    /// The trace's shape, or `None` when its length exceeds `u64`.
-    fn shape(&self) -> Option<TemporalTrace> {
-        match self {
-            Self::Finite(positions)
-            | Self::Progressed {
-                trace: positions, ..
-            } => Some(TemporalTrace::Finite {
-                len: u64::try_from(positions.len()).ok()?,
-            }),
-            Self::Timestamped { observations, .. } => Some(TemporalTrace::Finite {
-                len: u64::try_from(observations.len()).ok()?,
-            }),
-            Self::Timed { prefix, repeat, .. } if repeat.is_empty() => {
-                Some(TemporalTrace::Finite {
-                    len: u64::try_from(prefix.len()).ok()?,
-                })
-            }
-            Self::Timed { prefix, repeat, .. } => Some(TemporalTrace::Lasso {
-                prefix: u64::try_from(prefix.len()).ok()?,
-                loop_len: u64::try_from(repeat.len()).ok()?,
-            }),
-            Self::Lasso { prefix, repeat } => Some(TemporalTrace::Lasso {
-                prefix: u64::try_from(prefix.len()).ok()?,
-                loop_len: u64::try_from(repeat.len()).ok()?,
-            }),
-            // A model behaviour is reconstructed from its steps, not read as
-            // observations.
-            Self::Model { .. } => None,
-        }
-    }
-}
-
-/// FR-641: a record sample as one position of a
-/// [`ClauseRunSelection::SampledTemporal`](super::ClauseRunSelection)
-/// trace. `canonical` is the sample's canonical JSON object text; it is the
-/// position's identity, so the progress ledger and the canonical order of a
-/// timestamped trace read a sample as they read a snapshot's labels.
-pub fn sample_position(canonical: &str) -> DocumentRef {
-    DocumentRef {
-        authority: SAMPLE_AUTHORITY.to_owned(),
-        identity: canonical.to_owned(),
-    }
-}
 
 /// FR-993: the content fingerprint of the record sample whose canonical JSON
 /// text is `text`: `sha256:` and the 64 lowercase hexadecimal digits of the
@@ -362,36 +100,6 @@ pub(crate) fn sample_fingerprint_with(
         fingerprint.push_str(&format!("{byte:02x}"));
     }
     Ok(fingerprint)
-}
-
-/// FR-330-AC-18, FR-643 Decision, FR-993: the record sample at `index` of a
-/// trace, cited by its index, never by its value. A progress-carrying trace
-/// also carries the sample's content `fingerprint` ([`sample_fingerprint_with`])
-/// for its ledger entry: the run holds it after the index (`<index>#<fp>`),
-/// and every identity, citation and order reads the index alone
-/// ([`indexed_sample`]).
-pub(crate) fn sample_index(index: u64, fingerprint: Option<&str>) -> DocumentRef {
-    DocumentRef {
-        authority: SAMPLE_AUTHORITY.to_owned(),
-        identity: match fingerprint {
-            Some(fingerprint) => format!("{index}#{fingerprint}"),
-            None => index.to_string(),
-        },
-    }
-}
-
-/// The index of a record sample [`sample_index`] names, and the content
-/// fingerprint it carries, if any. `None` for a sample named by its text and
-/// for every other document.
-#[ix_trace_rs::string_edge]
-pub(crate) fn indexed_sample(document: &DocumentRef) -> Option<(u64, Option<&str>)> {
-    if document.authority != SAMPLE_AUTHORITY {
-        return None;
-    }
-    match document.identity.split_once('#') {
-        Some((index, fingerprint)) => Some((index.parse().ok()?, Some(fingerprint))),
-        None => Some((document.identity.parse().ok()?, None)),
-    }
 }
 
 /// FR-330-AC-18, FR-643 Decision: a progress-carrying trace of record samples
@@ -488,105 +196,6 @@ fn indexed_samples(
     }
 }
 
-/// The ledger identity of a position's document: its labels, and for a
-/// record sample named by its index, the index alone (FR-330, FR-993): the
-/// content fingerprint is the covered entry's own member, never part of the
-/// identity.
-pub(super) fn document_identity(document: &DocumentRef) -> String {
-    let index = indexed_sample(document).map(|(index, _)| index.to_string());
-    let identity = index.as_deref().unwrap_or(document.identity.as_str());
-    format!(
-        "{}:{}{}:{}",
-        document.authority.len(),
-        document.authority,
-        identity.len(),
-        identity,
-    )
-}
-
-/// The content fingerprint a record sample named by its index carries
-/// (FR-993), for its covered ledger entry.
-fn document_fingerprint(document: &DocumentRef) -> Option<String> {
-    indexed_sample(document).and_then(|(_, fingerprint)| fingerprint.map(str::to_owned))
-}
-
-/// FR-522 `TraceBinding`: what a trace of tick-valued quantities asserts
-/// about the clause it is run under.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TraceBinding {
-    /// The profile identity the trace asserts.
-    pub profile: String,
-    /// The clock binding name the trace asserts.
-    pub clock_name: String,
-    /// The clock configuration the trace asserts.
-    pub parameters: fsl_package::ClockConfiguration,
-}
-
-/// One timestamped atom valuation, absent from its observation, named by
-/// position and atom.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TimestampedMissingValuation {
-    /// Zero-based trace position.
-    pub position: u64,
-    /// Zero-based checked formula node of the `holds` atom.
-    pub atom: u64,
-}
-
-/// An admitted order key comparable only within one authority.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TimestampedOrderKey {
-    /// Identity of the authority that assigned the key.
-    pub authority: String,
-    /// Key within that authority's ordered domain.
-    pub key: i64,
-}
-
-/// FR-330 Inputs: the finite-window input beyond its observations and
-/// progress.
-#[derive(Clone, Debug)]
-pub struct TimestampedWindow {
-    /// The profile, clock binding name and clock parameters the trace asserts
-    /// (FR-522), required: a trace with no binding is refused at stage
-    /// `admit` (FR-330-AC-11).
-    pub binding: Option<TraceBinding>,
-    /// Whether the first represented position is an authoritative origin
-    /// (the lower-boundary kind).
-    pub authoritative_origin: bool,
-    /// The cover the trace declares for its stamps (FR-501 Inputs); `None` is
-    /// `Exact`. The checked clause's clock configuration names the timestamp
-    /// unit only, so the cover has no other source.
-    pub cover: Option<TimestampedCover>,
-    /// Atom valuations absent from an admitted observation (FSpec FR-160):
-    /// each is a position, by its index in `observations`, and the zero-based
-    /// `holds` formula node of the checked clause.
-    pub missing_valuations: Vec<TimestampedMissingValuation>,
-    /// The interval stamps, arrival watermarks and late-data cutoff, and
-    /// the late observations a repair admits (FR-501, FR-526, FR-966).
-    pub late: LateInputs,
-}
-
-/// FR-501 "Bounded cover and interval stamps" and "Late-data cutoff",
-/// FR-526: the per-observation uncertainty and arrival of a timestamped
-/// trace, each list by the observation's index in `observations` (an empty
-/// list gives no observation the member).
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct LateInputs {
-    /// Each observation's interval stamp, when it has one.
-    pub intervals: Vec<Option<crate::spine_eval_api::SpineEvalStampInterval>>,
-    /// Each observation's arrival watermark, when it states one.
-    pub arrivals: Vec<Option<u64>>,
-    /// The late-data cutoff, when one is selected.
-    pub cutoff: Option<crate::spine_eval_api::SpineEvalLateCutoff>,
-    /// The late observations a superseding repair admits, by observation
-    /// identity (FR-526).
-    pub admit_late: Vec<String>,
-    /// FR-526: the relation of the run's result to an earlier one.
-    pub relation: super::correction::RunRelation,
-    /// FR-526: the evidence ledger a prior run wrote, which a correction
-    /// reads.
-    pub evidence_ledger: Option<super::correction::EvidenceLedgerFile>,
-}
-
 /// One observation the late-data cutoff excluded, as the result's `late`
 /// list writes it (FR-501 "Request-file spelling").
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -610,148 +219,6 @@ pub struct AdmittedLate {
     pub position: u64,
     /// The observation's identity.
     pub observation: String,
-}
-
-/// The finite-window input as the evaluator reads it.
-struct Timestamped<'a> {
-    observations: &'a [TimestampedObservation],
-    progress: ProgressAssertion,
-    window: &'a TimestampedWindow,
-}
-
-/// One timestamped observation in a progress-carrying trace.
-#[derive(Clone, Debug)]
-pub struct TimestampedObservation {
-    /// The admitted snapshot identity.
-    pub document: DocumentRef,
-    /// The non-negative tick stamp.
-    pub stamp: u64,
-    /// The order key, when the observation has one: an order-authority
-    /// identity and a key within it.
-    pub order_key: Option<TimestampedOrderKey>,
-}
-
-/// The identity of an observation's document for ordering (FR-106): its two
-/// labels joined by NUL, which orders as the labels do field by field.
-/// A record sample named by its index (FR-330-AC-18) spells the index after
-/// its two-digit length, so the identities order as the indices do.
-pub(super) fn observation_identity(document: &DocumentRef) -> String {
-    if let Some((index, _)) = indexed_sample(document) {
-        // The index alone, after its length: the identities order as the
-        // indices do, and the content fingerprint is no part of it (FR-993).
-        let index = index.to_string();
-        return format!("{}\0{:02}:{}", document.authority, index.len(), index);
-    }
-    format!("{}\0{}", document.authority, document.identity)
-}
-
-/// FR-501 "Canonical order": ascending earliest and then latest instant (an
-/// observation's interval stamp, or the cover of its stamp), then ascending
-/// stamp, then ascending order-authority identity (an observation without an
-/// order key after every keyed one), then ascending key within the
-/// authority, then ascending observation identity. A total order over
-/// distinct observations: the listing order decides nothing. Each entry is
-/// the observation's index in `observations` and the observation.
-fn ordered_timestamped_positions<'a>(
-    input: &Timestamped<'a>,
-) -> Vec<(usize, &'a TimestampedObservation)> {
-    fn order(position: &TimestampedObservation) -> Option<(&str, i64)> {
-        position
-            .order_key
-            .as_ref()
-            .map(|order| (order.authority.as_str(), order.key))
-    }
-    let cover = super::late_data::eval_cover(input.window.cover);
-    let span = |index: usize, position: &TimestampedObservation| {
-        cover.order_span(
-            position.stamp,
-            super::late_data::interval_at(&input.window.late, index),
-        )
-    };
-    let mut positions: Vec<_> = input.observations.iter().enumerate().collect();
-    positions.sort_by(|(left_index, left), (right_index, right)| {
-        span(*left_index, left)
-            .cmp(&span(*right_index, right))
-            .then_with(|| left.stamp.cmp(&right.stamp))
-            .then_with(|| match (order(left), order(right)) {
-                (Some(left), Some(right)) => left.cmp(&right),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => std::cmp::Ordering::Equal,
-            })
-            .then_with(|| {
-                observation_identity(&left.document).cmp(&observation_identity(&right.document))
-            })
-    });
-    positions
-}
-
-/// FR-330 Inputs: the `{population, key}` object the clause's `over`
-/// parameter names, resolved in the observation at position 0.
-#[derive(Clone, Debug)]
-pub struct OverObject {
-    /// The population identity.
-    pub population: fsl_semantics::model::key::PopulationKey,
-    /// The object's declared key.
-    pub key: String,
-}
-
-/// A progress contradiction as the spine reports it (FR-330, FR-502 Outputs):
-/// the typed contradiction and the `invalid_runtime_input`/`invalid-value`
-/// record that carries `contradicted_dimension`, `clock`, `retained` and
-/// `asserted` as fields.
-#[derive(Clone, Debug)]
-pub struct ProgressRefusal {
-    /// The contradiction.
-    pub contradiction: ProgressContradiction,
-    /// Its record.
-    pub record: AdmissionRecord,
-}
-
-/// One value of a contradiction as a record field.
-fn progress_field(value: &ProgressValue) -> String {
-    let closure = |closure: &ProgressClosure| match closure {
-        ProgressClosure::Closed => "Closed",
-        ProgressClosure::Open => "Open",
-    };
-    match value {
-        ProgressValue::Watermark(watermark) => watermark.to_string(),
-        ProgressValue::Completeness(ProgressCompleteness::Complete { through }) => {
-            format!("Complete{{through: {through}}}")
-        }
-        ProgressValue::Completeness(ProgressCompleteness::Incomplete) => "Incomplete".to_owned(),
-        ProgressValue::DecisionScope(value) => format!("scope {}", closure(value)),
-        ProgressValue::SurroundingExecution(value) => format!("execution {}", closure(value)),
-        ProgressValue::Position(position) => {
-            format!("position {} stamped {}", position.identity, position.stamp)
-        }
-    }
-}
-
-impl From<ProgressContradiction> for ProgressRefusal {
-    fn from(contradiction: ProgressContradiction) -> Self {
-        let dimension = match contradiction.dimension {
-            ContradictedDimension::Watermark => "Watermark",
-            ContradictedDimension::Completeness => "Completeness",
-            ContradictedDimension::Closure => "Closure",
-        };
-        let fields = BTreeMap::from([
-            ("contradicted_dimension", dimension.to_owned()),
-            ("clock", contradiction.clock.clone()),
-            ("retained", progress_field(&contradiction.retained)),
-            ("asserted", progress_field(&contradiction.asserted)),
-        ]);
-        let record = AdmissionRecord {
-            catalog: CatalogCode::new(Code::InvalidRuntimeInput.as_str(), "invalid-value"),
-            fields,
-            path: Vec::new(),
-            kernel: None,
-        };
-        Self {
-            contradiction,
-            record,
-        }
-    }
 }
 
 /// FR-502: admit one request's progress into its ledger. FR-501 and FR-504
@@ -3419,7 +2886,7 @@ fn run_finite_window_core<E>(
             .map(|(index, position)| {
                 (
                     window_observation(position),
-                    super::late_data::interval_at(late, *index),
+                    crate::spine::trace_input::interval_at(late, *index),
                 )
             })
             .collect(),
@@ -4247,7 +3714,7 @@ fn finite_window_report_named<E>(
         fsl_eval::temporal::Premises,
         fsl_eval::temporal::ResultIdentity,
     ),
-    key: super::correction::EvidenceKey,
+    key: crate::spine::evidence_ledger::EvidenceKey,
     names: &dyn Fn(filament_checked::model::temporal::FormulaNodeId) -> Result<String, E>,
 ) -> Result<FiniteWindowReport, E> {
     use fsl_eval::temporal::{Assessment, Basis, ClockCover, LowerBoundary};
@@ -4302,7 +3769,7 @@ fn finite_window_report_named<E>(
 fn evidence_key(
     run: &CompiledRun<'_>,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
-) -> Result<super::correction::EvidenceKey, Box<RunRefusal>> {
+) -> Result<crate::spine::evidence_ledger::EvidenceKey, Box<RunRefusal>> {
     let clause = fsl_foundation::node_wire::node_key_to_text(node.identity()).map_err(|_| {
         Box::new(RunRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
@@ -4311,7 +3778,7 @@ fn evidence_key(
             ),
         ))
     })?;
-    Ok(super::correction::EvidenceKey::new(
+    Ok(crate::spine::evidence_ledger::EvidenceKey::new(
         run.package_name.to_owned(),
         clause,
         node.claim().role().as_str().to_owned(),
@@ -4590,34 +4057,6 @@ fn shared_window_verdict<E>(
     }))
 }
 
-/// The declared cover of a trace's stamps (FR-501 Inputs).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TimestampedCover {
-    /// A stamp is the instant itself.
-    Exact,
-    /// A counter reading `k` covers `[k, k+1)` widened by `uncertainty` ticks
-    /// on each side.
-    Counter {
-        /// The widening `u`, in ticks.
-        uncertainty: u64,
-    },
-    /// A point stamp `t` covers the closed interval `[t-u, t+u]` (FR-501
-    /// "Bounded cover and interval stamps").
-    Bounded {
-        /// The widening `u`, in ticks.
-        uncertainty: u64,
-    },
-}
-
-/// Whether the evaluator produced an outcome (FR-501 "Result report").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FiniteWindowAssessment {
-    /// The evaluator produced an outcome.
-    Completed,
-    /// The evaluator returned `Incomplete` or a refusal.
-    Failed,
-}
-
 /// One `(position, atom)` pair of a decision support.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct FiniteWindowSupport {
@@ -4682,7 +4121,7 @@ pub struct FiniteWindowReport {
     pub correction: Option<super::correction::CorrectionRecord>,
     /// FR-975: the obligation instance the result is of, the key of its
     /// evidence ledger entry.
-    pub key: super::correction::EvidenceKey,
+    pub key: crate::spine::evidence_ledger::EvidenceKey,
 }
 
 /// A finite-window report that retains a carried terminal instead of copying it.
@@ -4717,81 +4156,7 @@ pub struct SharedFiniteWindowReport {
     /// This report's correction-chain record, when settled.
     pub correction: Option<super::correction::CorrectionRecord>,
     /// The obligation instance whose evidence this report retains.
-    pub key: super::correction::EvidenceKey,
-}
-
-/// Private evaluator storage kept behind the replay-owned public view.
-#[derive(Debug)]
-struct SharedWindowEvaluationStorage(std::sync::Arc<fsl_eval::temporal::WindowEvaluation>);
-
-/// A replay-owned view of a carried finite-window evaluation.
-///
-/// The evaluator result remains retained internally, while its public API
-/// exposes only replay-owned values and primitive support identities.
-#[derive(Clone, Debug)]
-pub struct SharedWindowEvaluation {
-    inner: std::sync::Arc<SharedWindowEvaluationStorage>,
-}
-
-impl SharedWindowEvaluation {
-    fn from_arc(inner: std::sync::Arc<fsl_eval::temporal::WindowEvaluation>) -> Self {
-        Self {
-            inner: std::sync::Arc::new(SharedWindowEvaluationStorage(inner)),
-        }
-    }
-
-    pub(crate) fn as_inner(&self) -> &fsl_eval::temporal::WindowEvaluation {
-        &self.inner.0
-    }
-
-    /// The retained content identity.
-    #[implements("FR-100-AC-8")]
-    pub fn identity(&self) -> &str {
-        &self.inner.0.identity.0
-    }
-
-    /// The finite-window settlement basis.
-    #[implements("FR-100-AC-8")]
-    pub fn basis(&self) -> SettlementBasis {
-        window_basis(self.inner.0.basis)
-    }
-
-    /// The retained premise assessment.
-    #[implements("FR-100-AC-8")]
-    pub fn assessment(&self) -> FiniteWindowAssessment {
-        match self.inner.0.premises.assessment {
-            fsl_eval::temporal::Assessment::Completed => FiniteWindowAssessment::Completed,
-            fsl_eval::temporal::Assessment::Failed => FiniteWindowAssessment::Failed,
-        }
-    }
-
-    /// Support position and producer atom indices, in evaluator order.
-    #[implements("FR-100-AC-8")]
-    pub fn support_positions(&self) -> impl ExactSizeIterator<Item = (u64, usize)> + '_ {
-        self.inner
-            .0
-            .support
-            .iter()
-            .map(|pair| (pair.position.index(), pair.atom.index()))
-    }
-
-    /// The carried undefined position, when this is an undefined terminal.
-    #[implements("FR-100-AC-8")]
-    pub fn undefined_position(&self) -> Option<u64> {
-        match &self.inner.0.verdict {
-            fsl_eval::temporal::WindowVerdict::Undefined(undefined) => Some(undefined.at.index()),
-            _ => None,
-        }
-    }
-
-    /// Whether the carried terminal is family-incomplete.
-    #[implements("FR-100-AC-8")]
-    pub fn is_family_incomplete(&self) -> bool {
-        matches!(
-            &self.inner.0.verdict,
-            fsl_eval::temporal::WindowVerdict::FamilyIncomplete(_)
-        )
-    }
+    pub key: crate::spine::evidence_ledger::EvidenceKey,
 }
 
 impl FiniteWindowReportView {
@@ -4841,7 +4206,7 @@ impl FiniteWindowReportView {
     }
 
     /// The obligation instance of this report.
-    pub fn key(&self) -> &super::correction::EvidenceKey {
+    pub fn key(&self) -> &crate::spine::evidence_ledger::EvidenceKey {
         match self {
             Self::Owned(report) => &report.key,
             Self::Shared(report) => &report.key,
@@ -4905,146 +4270,12 @@ impl FiniteWindowReportView {
     }
 }
 
-fn window_basis(basis: fsl_eval::temporal::Basis) -> SettlementBasis {
-    match basis {
-        fsl_eval::temporal::Basis::ClosedScope => SettlementBasis::ClosedScope,
-        fsl_eval::temporal::Basis::DecisiveWitness => SettlementBasis::DecisiveWitness,
-        fsl_eval::temporal::Basis::DecisiveCounterexample => {
-            SettlementBasis::DecisiveCounterexample
-        }
-        fsl_eval::temporal::Basis::Unsettled => SettlementBasis::Unsettled,
-        fsl_eval::temporal::Basis::Unavailable => SettlementBasis::Unavailable,
-    }
-}
-
-/// The spine's own form of the evaluator's outcome (FR-100-AC-8).
-#[implements("FR-100-AC-8", "FSpec-FR-331-AC-87")]
-pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
-    match outcome {
-        TemporalOutcome::Holds => TemporalVerdict::Holds,
-        TemporalOutcome::Violated { at } => TemporalVerdict::Violated { at: at.index() },
-        TemporalOutcome::Undefined(UndefinedEvaluation { at, cause }) => {
-            TemporalVerdict::Undefined {
-                at: at.index(),
-                cause: match cause {
-                    UndefinedCause::Kernel(undefined) => TemporalUndefinedCause::Kernel(undefined),
-                    UndefinedCause::Family(record) => TemporalUndefinedCause::Family(record),
-                    UndefinedCause::InsufficientData(data) => {
-                        TemporalUndefinedCause::InsufficientData {
-                            atom: 0,
-                            count: data.count,
-                            min_count: data.min_count,
-                        }
-                    }
-                },
-            }
-        }
-        TemporalOutcome::InsufficientData(insufficient) => TemporalVerdict::Undefined {
-            at: insufficient.at.index(),
-            cause: TemporalUndefinedCause::InsufficientData {
-                atom: insufficient.atom.index(),
-                count: insufficient.data.count,
-                min_count: insufficient.data.min_count,
-            },
-        },
-        TemporalOutcome::Pending => TemporalVerdict::Pending,
-        TemporalOutcome::MissingFairnessPremise { constraint } => {
-            TemporalVerdict::MissingFairnessPremise { constraint }
-        }
-        TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
-        TemporalOutcome::FamilyIncomplete(cause) => {
-            TemporalVerdict::FamilyIncomplete(Box::new(*cause))
-        }
-        TemporalOutcome::FamilyIncompleteShared(cause) => {
-            TemporalVerdict::SharedFamilyIncomplete(cause)
-        }
-        TemporalOutcome::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
-            limit: "max_window_values",
-            value: reached.limit,
-            setting: reached.setting,
-        },
-    }
-}
-
 #[implements("FR-100-AC-8")]
 fn verdict_view(outcome: TemporalOutcomeView) -> TemporalVerdict {
     match outcome {
         TemporalOutcomeView::Owned(outcome) => verdict(outcome),
         TemporalOutcomeView::FamilyIncomplete(cause) => {
             TemporalVerdict::SharedFamilyIncomplete(cause)
-        }
-    }
-}
-
-/// The spine's own form of the evaluator's trace refusal (FR-100-AC-8).
-#[implements("FR-259-AC-6", "FR-259-AC-7")]
-pub(crate) fn trace_refusal(refusal: TemporalRefusal) -> TemporalTraceRefusal {
-    match refusal {
-        TemporalRefusal::NativeConstruction(outcome) => TemporalTraceRefusal::NativeConstruction(
-            NativeConstructionFailure::from_outcome(*outcome),
-        ),
-        TemporalRefusal::Encoding(error) => {
-            TemporalTraceRefusal::Encoding(IdentityEncodingRefusal::from_refusal(error))
-        }
-        TemporalRefusal::EmptyTrace => TemporalTraceRefusal::EmptyTrace,
-        TemporalRefusal::TupleArity { expected, found } => {
-            TemporalTraceRefusal::TupleArity { expected, found }
-        }
-        TemporalRefusal::AlignSkipNotLockstep => TemporalTraceRefusal::AlignSkipNotLockstep,
-        TemporalRefusal::NotProjectionAligned => TemporalTraceRefusal::NotProjectionAligned,
-        TemporalRefusal::EmptyLoop => TemporalTraceRefusal::EmptyLoop,
-        TemporalRefusal::TraceTooLong => TemporalTraceRefusal::TraceTooLong,
-        TemporalRefusal::LassoUnderBoundedProfile { profile } => {
-            TemporalTraceRefusal::LassoUnderBoundedProfile { profile: profile }
-        }
-        TemporalRefusal::ProfileNotEvaluated { profile } => {
-            TemporalTraceRefusal::ProfileNotEvaluated { profile: profile }
-        }
-        TemporalRefusal::Position(position) => TemporalTraceRefusal::Position(match position {
-            PositionRefusal::NotDecimal => TemporalPositionRefusal::NotDecimal,
-            PositionRefusal::LeadingZero => TemporalPositionRefusal::LeadingZero,
-            PositionRefusal::Overflow => TemporalPositionRefusal::Overflow,
-            PositionRefusal::OutsideTrace { position } => TemporalPositionRefusal::OutsideTrace {
-                position: position.index(),
-            },
-        }),
-        TemporalRefusal::Window(window) => TemporalTraceRefusal::Window(match window {
-            WindowRefusal::OutsideTrace { position } => {
-                TemporalWindowRefusal::OutsideTrace { position }
-            }
-            WindowRefusal::WindowKindMismatch => TemporalWindowRefusal::WindowKindMismatch,
-            WindowRefusal::TimestampsDecrease => TemporalWindowRefusal::TimestampsDecrease,
-        }),
-        TemporalRefusal::UnorderedTie { position } => {
-            TemporalTraceRefusal::SameStampOrderUnavailable {
-                position: position.index(),
-            }
-        }
-        TemporalRefusal::Fault(fault) => TemporalTraceRefusal::Fault(fault),
-        // The observed letters keep every refused condition whole, and the
-        // caller reports that stop before it reads this refusal.
-        TemporalRefusal::ConditionRefused { .. } => {
-            TemporalTraceRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
-                "temporal",
-                "refused-condition-keeps-its-evaluation",
-            ))
-        }
-        // The timed evaluator's refusals: the spine reads a clause through
-        // the step evaluator only, which never returns them.
-        TemporalRefusal::NotTimedProfile { .. }
-        | TemporalRefusal::NotFiniteWindowProfile { .. }
-        | TemporalRefusal::TraceCarriesNoStamps { .. }
-        | TemporalRefusal::NegativeStamp { .. }
-        | TemporalRefusal::DecreasingStamp { .. }
-        | TemporalRefusal::ThroughBeforeLastStamp
-        | TemporalRefusal::LockBeforeLastStamp
-        | TemporalRefusal::LockedLasso
-        | TemporalRefusal::NonPositiveLoopDelay
-        | TemporalRefusal::LoopReentersBeforeLastStamp => {
-            TemporalTraceRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
-                "temporal",
-                "step-evaluator-refusal",
-            ))
         }
     }
 }

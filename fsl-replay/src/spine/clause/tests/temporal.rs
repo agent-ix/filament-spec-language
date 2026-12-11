@@ -2896,7 +2896,8 @@ fn window_report(report: &ClauseRunReport) -> crate::spine::FiniteWindowReport {
 fn snapshot_window_report(
     view: &crate::spine::clause::FiniteWindowReportView,
 ) -> crate::spine::FiniteWindowReport {
-    use crate::spine::clause::{FiniteWindowAssessment, FiniteWindowReportView, TimestampedCover};
+    use crate::spine::clause::{FiniteWindowAssessment, FiniteWindowReportView};
+    use crate::spine::TimestampedCover;
     match view {
         FiniteWindowReportView::Owned(report) => report.clone(),
         FiniteWindowReportView::Shared(report) => {
