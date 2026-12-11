@@ -44,7 +44,7 @@ pub(crate) mod zone_certificate;
 mod tests {
     use super::*;
     use crate::certificate::closure::ProductStateRef;
-    use crate::certificate::simulation::{FailedStep, UndeterminedStep};
+    use crate::certificate::simulation::{undetermined_step, FailedStep};
     use crate::hybrid_replay::HybridCertificateRule as Hybrid;
     use crate::refinement::Undetermined;
     use fsl_eval::automaton::AutomatonStateKey;
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn a_step_form_locus_must_agree_with_its_rule_on_edge_and_verdict() {
         let verdict = || {
-            Some(Box::new(FailedStep::Undetermined(UndeterminedStep::new(
+            Some(Box::new(FailedStep::Undetermined(undetermined_step(
                 Undetermined::UndecidedSuccessor,
             ))))
         };

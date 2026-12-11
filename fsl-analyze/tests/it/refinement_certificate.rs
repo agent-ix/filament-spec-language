@@ -27,7 +27,9 @@ use fsl_replay::{
     SimulationCertificateRequest, SimulationRefusal, StaleIdentity, StepRejection, StepVerdict,
     Taken, TemporalCertificateCheck, TerminalValue,
 };
-use fsl_replay::{EvalFailure, MappingRowRef, MappingUndetermined, Undetermined, UndeterminedStep};
+use fsl_replay::{
+    undetermined_step, EvalFailure, MappingRowRef, MappingUndetermined, Undetermined,
+};
 use fsl_replay::{UndefinedEvaluation, UndefinedLocus, UndefinedSite};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
@@ -1214,7 +1216,7 @@ fn a_rejection_serializes_its_locus_and_verdict() {
             }),
         ),
         (
-            FailedStep::Undetermined(UndeterminedStep::new(Undetermined::Mapping(Box::new(
+            FailedStep::Undetermined(undetermined_step(Undetermined::Mapping(Box::new(
                 MappingUndetermined {
                     row: MappingRowRef::Object {
                         concrete_type: key(CAS, "Counter"),
@@ -1238,7 +1240,7 @@ fn a_rejection_serializes_its_locus_and_verdict() {
             }),
         ),
         (
-            FailedStep::Undetermined(UndeterminedStep::new(Undetermined::UndecidedSuccessor)),
+            FailedStep::Undetermined(undetermined_step(Undetermined::UndecidedSuccessor)),
             serde_json::json!({
                 "kind": "Undetermined",
                 "cause": "UndecidedSuccessor",

@@ -12,7 +12,7 @@ pub(crate) mod failure;
 mod history;
 mod liveness;
 pub(crate) mod map;
-mod outcome;
+pub(crate) mod outcome;
 pub(crate) mod package;
 mod protocol_system;
 mod protocol_witness;

@@ -49,6 +49,7 @@ use crate::proof_result::refinement_values::{
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
+use crate::refinement::outcome::safety_undecided_cause;
 use crate::refinement::{
     LivenessHalf, ProtocolAssumptionWitness, RefinementOutcome, SafetyOutcome, SafetyUndecided,
 };
@@ -618,7 +619,7 @@ fn settle_refinement_safety_retaining(
             depth = Some(*reached);
             Row::inconclusive(InconclusiveCause::BoundReached { depth: *reached })
         }
-        SafetyOutcome::Undecided { cause, .. } => Row::inconclusive(cause.cause()),
+        SafetyOutcome::Undecided { cause, .. } => Row::inconclusive(safety_undecided_cause(cause)),
         SafetyOutcome::Stopped { .. } => unreachable!("stopped outcomes are moved above"),
         SafetyOutcome::Fault { .. } => Row::failed(),
     };
