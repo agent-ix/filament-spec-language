@@ -8024,7 +8024,7 @@ mod tests {
             source: NativeJoinLocusSource::Package,
             form: "recording-package-clock",
         };
-        super::recording_input::raw_budget_charge(
+        super::super::recording_input::raw_budget_charge(
             &mut budget,
             NativeJoinChargeKind::Work,
             4,
@@ -8035,7 +8035,7 @@ mod tests {
         assert_eq!(budget.work_limit() - budget.consumed().work, 7);
 
         let attempted = u128::from(u64::MAX) + 23;
-        let refusal = super::recording_input::raw_budget_charge(
+        let refusal = super::super::recording_input::raw_budget_charge(
             &mut budget,
             NativeJoinChargeKind::Work,
             attempted,
@@ -8049,7 +8049,7 @@ mod tests {
         assert_eq!(budget.consumed().work, 4);
         assert_eq!(budget.work_limit() - budget.consumed().work, 7);
 
-        let later = super::recording_input::raw_budget_charge(
+        let later = super::super::recording_input::raw_budget_charge(
             &mut budget,
             NativeJoinChargeKind::Storage,
             2,
